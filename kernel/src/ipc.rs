@@ -19,6 +19,7 @@ use kcore::{
         WaitOutcome, Woken,
     },
     object::ObjectId,
+    schedule::Callers,
 };
 
 static mut ROUTER: Router<MAX_THREADS> = Router::new();
@@ -47,6 +48,15 @@ fn with_router<T>(f: impl FnOnce(&mut Router<MAX_THREADS>) -> T) -> T {
     f(unsafe { &mut *router })
 }
 
+/// Whom each server works for.
+pub fn callers() -> &'static impl Callers {
+    smp::assert_locked();
+    let router = &raw const ROUTER;
+    // SAFETY: as in `with_router`. The scheduler never holds on to this while it calls
+    // anything here.
+    unsafe { &*router }
+}
+
 /// Sends the current thread's message and waits for the reply.
 pub fn call(handle: u64) -> Result<(), Error> {
     let caller = thread::current();
@@ -64,6 +74,7 @@ pub fn call(handle: u64) -> Result<(), Error> {
 
 pub fn receive(handle: u64) -> Result<(), Error> {
     let from = find_receiver(handle)?;
+    thread::settle();
     take_call(from).unwrap_or_else(|Blocked| thread::block(deadline()))
 }
 
@@ -71,6 +82,7 @@ pub fn receive(handle: u64) -> Result<(), Error> {
 pub fn receive_or_wait(endpoint: u64, notification: u64) -> Result<(), Error> {
     let server = thread::current();
     let from = find_receiver(endpoint)?;
+    thread::settle();
     let outcome = kernel::with(|kernel| {
         let on = kernel.look_up(|objects, table| objects.waiter(table, notification))?;
         let pending = kernel.objects.bits(on.notification());
@@ -95,6 +107,8 @@ pub fn receive_or_wait(endpoint: u64, notification: u64) -> Result<(), Error> {
 pub fn reply() -> Result<(), Error> {
     let server = thread::current();
     check_capability(server)?;
+    // The caller pays for the work up to here.
+    thread::settle();
     let caller = with_router(|router| router.reply(server)).ok_or(Error::NoCaller)?;
     copy_message(server, caller);
     thread::wake(caller, Ok(()));
@@ -106,6 +120,8 @@ pub fn reply_receive(handle: u64) -> Result<(), Error> {
     // Before replying, so that a bad handle changes nothing.
     let from = find_receiver(handle)?;
     check_capability(server)?;
+    // The caller pays for the work up to here.
+    thread::settle();
     let caller = with_router(|router| router.reply(server));
     if let Some(caller) = caller {
         copy_message(server, caller);

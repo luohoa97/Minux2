@@ -3,7 +3,7 @@
 //! The router only decides. The kernel copies the messages, and blocks and wakes
 //! threads. Threads are plain numbers here, below `THREADS`.
 
-use crate::object::ObjectId;
+use crate::{object::ObjectId, schedule::Callers};
 
 /// The right to call an endpoint. Like the three types below, it only comes out
 /// of a capability table, so the kernel can't route IPC without a capability.
@@ -413,6 +413,12 @@ impl<const THREADS: usize> Router<THREADS> {
             self.states[thread] == State::Free,
             "a blocked thread can't act"
         );
+    }
+}
+
+impl<const THREADS: usize> Callers for Router<THREADS> {
+    fn caller(&self, server: usize) -> Option<usize> {
+        self.callers[server]
     }
 }
 

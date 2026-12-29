@@ -16,6 +16,8 @@ pub enum Object {
     Registers(Span),
     /// Learning where frames are in physical memory, which devices need to know.
     Dma,
+    /// Making threads more urgent, up to these numbers of [`abi::urgency`].
+    Urgency(Span),
     /// The screen's pixels.
     Screen,
     /// A file that was loaded with the kernel, by its number.
@@ -105,7 +107,7 @@ pub struct Capability {
 pub enum CopyError {
     /// The capability has a badge, which can't change any more.
     HasBadge,
-    /// The capability is not for ports, interrupts or registers, or doesn't cover these.
+    /// The capability is for something without numbers, or doesn't cover these.
     BadSpan,
 }
 
@@ -131,7 +133,8 @@ impl Capability {
         })
     }
 
-    /// The same capability for only some of its ports, interrupts or registers.
+    /// The same capability for only some of its ports, interrupts, registers or
+    /// urgencies.
     pub fn narrow(self, to: Span) -> Result<Self, CopyError> {
         let object = match self.object {
             Object::Ports(all) if all.contains(to.first) && all.contains(to.last) => {
@@ -142,6 +145,9 @@ impl Capability {
             }
             Object::Registers(all) if all.contains(to.first) && all.contains(to.last) => {
                 Object::Registers(to)
+            }
+            Object::Urgency(all) if all.contains(to.first) && all.contains(to.last) => {
+                Object::Urgency(to)
             }
             _ => return Err(CopyError::BadSpan),
         };
@@ -358,7 +364,8 @@ mod proofs {
             match (original.object, narrow.object) {
                 (Object::Ports(all), Object::Ports(some))
                 | (Object::Interrupts(all), Object::Interrupts(some))
-                | (Object::Registers(all), Object::Registers(some)) => {
+                | (Object::Registers(all), Object::Registers(some))
+                | (Object::Urgency(all), Object::Urgency(some)) => {
                     assert!(!some.contains(number) || all.contains(number));
                 }
                 _ => panic!("the kind changed"),
