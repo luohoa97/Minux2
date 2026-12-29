@@ -2,7 +2,7 @@
 name = "libc-archive"
 version.workspace = true
 edition.workspace = true
-license = "MIT AND BSD-2-Clause"
+license = "MIT AND BSD-2-Clause AND SunPro"
 publish.workspace = true
 
 [lib]

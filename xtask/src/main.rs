@@ -7,6 +7,7 @@ mod keys;
 mod network;
 mod oci;
 mod sound;
+mod sysroot;
 mod versions;
 
 use disk::Entry;
@@ -177,6 +178,8 @@ struct Test {
     sound: Sound,
     /// Whether the system trusts the certificates of the fake internet. Only for a CD.
     trusts_fake: bool,
+    /// Whether it also has the program in `examples/c/`, built with nothing but the sysroot.
+    c_example: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -184,6 +187,9 @@ struct Test {
     /// If there is any, it runs a second time with the same disk, and the output must
     /// contain these.
     second_run: &'static [&'static str],
+    /// How often it runs again with the same disk after it stopped while a program wrote
+    /// to that.
+    cuts: usize,
 }
 
 impl Test {
@@ -207,9 +213,11 @@ impl Test {
         network: Wire::None,
         sound: Sound::None,
         trusts_fake: false,
+        c_example: false,
         distro: false,
         versions: false,
         second_run: &[],
+        cuts: 0,
     };
 
     /// These go on until someone turns the computer off.
@@ -540,6 +548,7 @@ const TESTS: &[Test] = &[
         "printf says 42 0.50 ok",
         "fprintf says 42 0.50 ok"
     ),
+    c_test!("c-general", 14, "general: 0 failures"),
     // The checksums are what Pixman 0.46.4 gets on Linux.
     c_test!(
         "c-pixman",
@@ -780,6 +789,11 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(139, 159, "> _"),
+            // The browser, which needs no terminal.
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            Log("init: started browser"),
             Quit,
         ],
         doom: true,
@@ -852,7 +866,7 @@ const TESTS: &[Test] = &[
             Serial("minux\r\n"),
             Type("cd ..\r"),
             Type("ls -p\r"),
-            Serial("me/\r\n"),
+            Serial("me\x1b[0m/\r\n"),
             Type("cd /usr/lib\r"),
             Type("grep NAME= os-release\r"),
             Serial("NAME="),
@@ -923,6 +937,22 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "sysroot",
+        options: HEADLESS_OPTIONS,
+        c_example: true,
+        steps: &[
+            Serial("me\x1b[m@"),
+            Type("hello\r"),
+            Serial("usage: hello WORD...\r\n"),
+            Type("hello kernel os minux\r"),
+            Serial("From the shortest to the longest: os minux kernel\r\n"),
+            Serial("The square root of 3 is 1.7321.\r\n"),
+            Serial(", and home is /var/users/me.\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "blood-run",
         options: BLOOD_OPTIONS,
         steps: &[Log("init: greeter is ready"), Quit],
@@ -982,7 +1012,8 @@ const TESTS: &[Test] = &[
             Attach,
             Serial("me\x1b[m@"),
             Type("ls -p /; echo it was $status\r"),
-            Serial("etc/  usr/  var/"),
+            // Folders are blue.
+            Serial("etc\x1b[0m/  \x1b[1;34musr\x1b[0m/  \x1b[1;34mvar\x1b[0m/"),
             Serial("it was 0\r\n"),
             Type("printf '%s\\n' b c a > list; sort < list | tr a-z A-Z | nl\r"),
             Serial("1\tA\r\n"),
@@ -990,6 +1021,9 @@ const TESTS: &[Test] = &[
             Serial("3-Minux\r\n"),
             Type("false; or echo no\r"),
             Serial("no\r\n"),
+            // The length has a byte above 127 in it.
+            Type("yes | head -c 200 | cksum\r"),
+            Serial("2557870776 200\r\n"),
             // Ctrl-C ends a program, and not fish.
             Type("sleep 60\r"),
             Serial("\x1b]0;sleep 60"),
@@ -1594,6 +1628,53 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // The browser's button in the panel, and fish's help, which opens it too.
+        name: "weston-browser",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(139, 159, "> _"),
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            // The page that it starts with.
+            Pixel(300, 300, 0xff_ff_ff),
+            Point(864, 97),
+            Button(true),
+            Button(false),
+            Log("init: browser finished: Exited(0)"),
+            // It could make its own directory, though no shell started it.
+            Keys("l s spc dot n e t s u r f ret"),
+            Terminal(139, 159, "\nCookies  log\n"),
+            Keys("h e l p ret"),
+            Pixel(600, 500, 0x20_50_30),
+            // The prompt is back, and works while the page is still open.
+            Point(920, 400),
+            Button(true),
+            Button(false),
+            Keys("e c h o spc shift-h i ret"),
+            Terminal(139, 159, "\nHi\n"),
+            Point(878, 121),
+            Button(true),
+            Button(false),
+            // Its memory is free again, and fish said nothing about the end.
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
+            Pixel(600, 500, 0x20_30_50),
+            Point(862, 132),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "minux  > _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "weston-netsurf-large",
         options: "exit argument=37",
         network: Wire::Fake,
@@ -1798,6 +1879,7 @@ const TESTS: &[Test] = &[
         options: "exit argument=16",
         output: &[
             "init: disk is ready",
+            "files: the disk has a journal now",
             "files: /var is on the disk",
             "files: changes to /etc go there too",
             "demo: left a note",
@@ -1812,6 +1894,17 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "disk-cuts",
+        options: "exit argument=26",
+        exit: 0,
+        output: &["files: /var is on the disk", "demo: found", "demo: saved"],
+        steps: &[Log("demo: saved"), Quit],
+        disk: true,
+        crashes_disk: true,
+        cuts: 8,
+        ..Test::DEFAULT
+    },
+    Test {
         name: "disk-driver-crash",
         options: "exit argument=17",
         output: &[
@@ -1819,6 +1912,7 @@ const TESTS: &[Test] = &[
             "init: restarting demo: it used files",
             "init: restarting files: it used disk",
             "init: restarting disk: Exited(666)",
+            "files: finished what was in the disk's journal",
             "files: /var is on the disk",
             "demo: nothing is lost",
             "init: demo finished: Exited(0)",
@@ -2087,10 +2181,11 @@ fn main() -> ExitCode {
             (Some(file), Some(key)) => sign_distro(Path::new(file), Path::new(key)).map(|path| println!("{}", path.display())),
             _ => Err("sign needs the image, and the path of the private key".into()),
         },
+        Some("sysroot") => sysroot::make().map(|path| println!("{}", path.display())),
         Some("test") => test(argument(1).unwrap_or(""), cores),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|test [name]|verify> [--cores N]"
+            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|test [name]|verify> [--cores N]"
                 .into(),
         ),
     };
@@ -2370,7 +2465,6 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "files-core",
         "--package",
-        "libc-core",
         "--package",
         "start-page",
         "--package",
@@ -2471,6 +2565,18 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
+        if test.c_example {
+            let needs = root().join("examples/c/hello.needs");
+            for (path, file) in [
+                ("bin/hello", sysroot::example()?),
+                ("share/needs/hello.needs", needs),
+            ] {
+                usr.push(Entry {
+                    path: path.to_owned(),
+                    contents: Some(fs::read(file)?),
+                });
+            }
+        }
         for entry in &mut usr {
             if entry.path == "lib/os-release"
                 && let Some(contents) = &mut entry.contents
@@ -2570,6 +2676,24 @@ fn run_test(test: &Test, iso: &Path, cores: usize) -> Result<()> {
     run(test.output)?;
     if !test.second_run.is_empty() {
         run(test.second_run)?;
+    }
+    let numbers = |before: &str| -> Result<Vec<u32>> {
+        let log = fs::read(iso.with_extension("log"))?;
+        let log = String::from_utf8_lossy(&log).into_owned();
+        // The last line can be incomplete.
+        let lines = log
+            .split_inclusive('\n')
+            .filter(|line| line.ends_with('\n'));
+        let numbers = lines.filter_map(|line| line.split_once(before)?.1.trim().parse().ok());
+        Ok(numbers.collect())
+    };
+    for _ in 0..test.cuts {
+        let saved = numbers("demo: saved ")?.pop();
+        run(test.output)?;
+        let found = numbers("demo: found ")?.pop();
+        if found < saved {
+            return Err(format!("{saved:?} was saved, but only {found:?} was there").into());
+        }
     }
     if test.disk {
         fs::remove_file(&disk)?;

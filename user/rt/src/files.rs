@@ -274,6 +274,12 @@ impl Files {
         self.call(RESIZE, [file.0, size, 0, 0]).map(|_| ())
     }
 
+    /// Waits until everything written so far stays, even without power. Otherwise that
+    /// takes up to a second.
+    pub fn save(&mut self, open: Open) -> Result<(), Failure> {
+        self.call(SAVE, [open.0, 0, 0, 0]).map(|_| ())
+    }
+
     /// Makes a grant to hand to another program, with at most the rights that this
     /// connection has. Delete it after that.
     pub fn share(&mut self, open: Open, rights: u8) -> Result<Endpoint, Failure> {
@@ -321,7 +327,8 @@ impl<'a> Iterator for Entries<'a> {
 }
 
 /// Asks for a grant of an absolute path, with the [`ROOT`] capability. There is
-/// none if the service refuses, for example because the path doesn't exist.
+/// none if the service refuses, for example because the path doesn't exist. If the grant
+/// is to write there, missing directories get made first.
 pub fn grant(
     root: Endpoint,
     path: &str,
@@ -332,8 +339,12 @@ pub fn grant(
     let place = bytes.get_mut(..path.len()).ok_or(Error::TooLong)?;
     place.copy_from_slice(path.as_bytes());
     let (words, _) = bytes.as_chunks::<8>();
+    let missing = match rights & rights::WRITE {
+        0 => 0,
+        _ => MAKE,
+    };
     let request = Message {
-        label: GRANT | u64::from(rights) << 32,
+        label: GRANT | u64::from(rights) << 32 | missing,
         words: core::array::from_fn(|i| u64::from_le_bytes(words[i])),
     };
     let extra = Extra {

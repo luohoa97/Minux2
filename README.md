@@ -18,12 +18,13 @@ cargo xtask test   # boot once per test and check the output and exit code (need
 cargo xtask verify # run the Kani proofs (takes several minutes)
 cargo xtask build  # only build target/images/minux.img
 cargo xtask base   # make the container images that distros start from, see below
+cargo xtask sysroot # make what compilers need to build C programs for Minux, see below
 cargo xtask test snake # only the tests with this in their name
 ```
 
-`run` gives Minux 2 GB of memory, and boots into fish in a window. Type `snake` or `doom` to play, or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
+`run` gives Minux 2 GB of memory and four CPUs, or as many as your computer has if that's fewer, and boots into fish in a window. Type `snake` or `doom` to play, or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
-`run` also connects Minux to the internet, through QEMU. Try `ping example.com`, `wget -O - https://example.com/` or `netsurf example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but it can't follow a link to any other. The browser, `netsurf`, can reach every public computer, but none in your own network. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it.
+`run` also connects Minux to the internet, through QEMU. Try `ping example.com`, `wget -O - https://example.com/` or `netsurf example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but it can't follow a link to any other. The browser, `netsurf`, can reach every public computer, but none in your own network. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it. One test builds a C program, for which it needs `clang`, `lld` and `make`.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -45,7 +46,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/terminal/` | The terminal: draws text in a window or on the whole screen, and takes the keys for the shell and its programs. What escape codes do is in `user/rt/vt/`, with unit tests that run on your computer |
 | `user/window/` | A library for programs that run in a window |
 | `user/files/` | The file service. Its rules are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
-| `user/ext2/` | The ext2 file system, with unit tests that run on your computer. The build uses it too, to make disks |
+| `user/ext2/` | The ext2 file system, with ext3's journal, and with unit tests that run on your computer. The build uses it too, to make disks |
 | `user/store/` | Keeps the files of `/usr` and checks them against their hashes, with unit tests that run on your computer. The build uses it too |
 | `user/signed/` | Decides which signed versions a computer takes, with unit tests that run on your computer. Only the build uses it so far |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
@@ -54,6 +55,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
+| `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
@@ -63,8 +65,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
-| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys, sound and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they have memory for programs, and connect them with pipes. There is no `fork`. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. Regular expressions, UTF-8 and dates come from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
+| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock |
+| `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they have memory for programs, and connect them with pipes. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only the library and only for `http://` and `https://`. NetSurf needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version |
@@ -83,6 +85,14 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/ctests/` | Tests the C library, Pixman, Cairo, libxkbcommon and libwayland, with tests written in C |
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
 | `xtask/` | Build, image, run and test commands, and the fake internet for tests |
+
+## CPUs
+
+`cargo xtask run --cores 2` gives Minux two CPUs. It uses up to 16 and leaves the rest off. `--cores 1` helps to find out whether a bug has to do with several CPUs. Tests have one CPU if they check a single part, and four if they boot what people get. `cargo xtask test --cores 4` gives four to all of them, except for the `stress` tests, which always have one, two and four.
+
+Programs run on all CPUs at once, but the kernel runs on one at a time. A CPU takes the kernel's only lock when a program makes a syscall or an interrupt arrives, and gives it back when it returns to a program or has nothing to do. All CPUs take the next thread from the same queue. When memory is taken from a program, the kernel first makes every CPU that runs the program forget it, and when a program is killed while it runs, its CPU drops it before its memory is used again.
+
+The first CPU handles the interrupts of all devices. A program with a single thread doesn't get faster with more CPUs.
 
 ## What Kani proves
 
@@ -108,7 +118,7 @@ Each proof starts from any valid state and shows that one operation is correct a
 | When a server ends, its caller is released, and when an endpoint or notification is destroyed, no thread stays blocked on it | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
-The proofs don't cover asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
 
 ## Easton
 
@@ -132,14 +142,17 @@ Which program is the compositor is up to init's service list, so another one can
 
 This is what `cargo xtask run` starts. Programs don't notice whether Weston or Easton shows their windows, and init's service list decides which one runs. It's the desktop shell, so windows can be dragged by their titles, resized by their edges, and maximized with the button or a double click on the title. F11 gives a window the full screen. Programs only ask for these, and Weston decides on the size and the place. Snake and other windows with a fixed size leave them out, and there is no button to minimize our own windows, because nothing in the panel could bring them back. The panel and the background come from Weston's own program for that, which init starts like any other. Its settings are in `user/weston/weston.ini`, which is part of the program. It has these limits:
 
-- The terminal is Weston's own, too. For the programs in it, `forkpty` leads to the endpoint that init hands out as "console", so nothing forks. The button in the panel opens up to four. Copy and paste work between all windows whose programs support it, with Ctrl+Shift+C and Ctrl+Shift+V or the right-click menu.
+- The terminal is Weston's own, too. For the programs in it, `forkpty` leads to the endpoint that init hands out as "console", so nothing forks. The first button in the panel opens up to four. Copy and paste work between all windows whose programs support it, with Ctrl+Shift+C and Ctrl+Shift+V or the right-click menu.
 - Only one program can draw the panel and the background, the one that init gave this role. It gets 12 MB for its pictures, which is enough for a screen of 1280 by 800 pixels.
-- There is no Xwayland, and nothing to start programs from except the shell.
+- There is no Xwayland. The panel can only start the terminal and the browser, because init gave it nothing else. More `[launcher]` sections in `weston.ini` do nothing.
 - It draws with Pixman, on the CPU.
 
 ## NetSurf
 
-`netsurf example.com` opens a web page in a window. It only runs with Weston.
+The round button in the panel opens it, or `netsurf example.com` in the shell. It only runs with Weston, where it's also the default browser: `BROWSER` says so, and fish's `help` opens its pages there. `browser example.com` does the same as `netsurf`, but the prompt comes right back.
+
+- The button opens one, and each terminal can have one more, because every NetSurf takes 128 MB. Those from a terminal close together with it.
+- The button gives it the same as `netsurf.needs`. That's `BROWSER` in `user/init/src/services.rs`.
 
 - There is no JavaScript, so it's for simple pages. Pictures can be JPEG, PNG, GIF or BMP, but not WebP or SVG.
 - It has a few built-in fonts made of pixels.
@@ -162,7 +175,7 @@ A program can play sound if it was handed a capability for that. In the shell, t
 
 `cargo xtask run` tries which way of playing sound works in your QEMU: PipeWire, PulseAudio, ALSA or SDL. If none does, it says so, and Minux is silent. On Fedora, QEMU needs the package `qemu-audio-pipewire` or `qemu-audio-pa` for that.
 
-- Doom has sound effects, but no music yet.
+- Doom's music comes from an imitation of the sound chip on cards from 1994, the way most people heard it then.
 - There is no volume control inside Minux.
 
 ## Files
@@ -199,14 +212,16 @@ When something changed since the last `cargo xtask run`, the new version goes fi
 
 `run weston`, `run console`, `run headless` and `run blood` each have their own disk with their own versions. `run headless` has no screen to show the menu on, so it always starts the newest. `cargo clean` deletes all of these disks, but not `disk.img`.
 
-`disk.img` has an ext2 file system, so Linux can open it while Minux isn't running:
+`disk.img` has an ext3 file system, so Linux can open it while Minux isn't running:
 
 ```sh
 debugfs -R 'ls -l /users' disk.img      # look inside
 sudo mount -o loop disk.img /mnt        # or mount it
 ```
 
-To start over, delete `disk.img`. A change reaches the disk before the program that made it goes on, and about half a second later it's also safe from a power cut. There is no journal: if Minux stops in the middle of a change, files stay whole, but some space can stay taken until `e2fsck -f disk.img` frees it.
+To start over, delete `disk.img`. Changes collect in memory for half a second, or up to five if the disk is slow, or until a program calls `fsync`. Then they all go to the journal on the disk first, and to their places after that. If Minux or your computer stops at any moment, the next start finishes or drops the last changes as a whole, so files and directories stay in order. You only lose those last moments.
+
+An older `disk.img` without a journal gets one the next time Minux starts, and keeps all its files. If the disk is too full for the 4 MB, it works as before, and Minux says so.
 
 The driver in `user/disk/` only moves blocks, and runs once per disk. A disk reads and writes memory by itself, and there is no IOMMU to limit it, so that driver is as trusted as the kernel. Init resets the disk before it frees the memory of a driver that crashed.
 
@@ -214,6 +229,21 @@ The driver in `user/disk/` only moves blocks, and runs once per disk. A disk rea
 - About 16 MB for changes in memory, 4096 files and directories, and 32 programs at a time. One program can use all of that up.
 - Nothing can move between `/var` and `/etc`, only be copied.
 - No links, owners or permission bits. Files that came with the image have no dates.
+
+## Programs in C
+
+Ordinary C programs can be built for Minux like for any other system. `cargo xtask sysroot` makes `target/sysroot`, with the headers, `libc.a` and settings for compilers, and prints where it is. You can move it anywhere. The target is called `x86_64-unknown-minux`, and it needs Clang and LLD:
+
+```fish
+set config (cargo xtask sysroot)/etc/x86_64-unknown-minux.cfg
+clang --config=$config hello.c -o hello
+```
+
+With Make and most `configure` scripts, `CC="clang --config=$config"` is enough. CMake takes `-DCMAKE_TOOLCHAIN_FILE=.../share/cmake/minux.cmake`, and Meson `--cross-file .../share/meson/minux.ini`. `examples/c/` has a program with files for all three. Lua, bzip2, bc, expat and PCRE2 build and run without changes.
+
+A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goes a file `/usr/share/needs/NAME.needs` that says what it gets, since it can't have anything else. `console` lets it write in the terminal, and `memory 2048` gives it 8 MiB, which is about the least for a C program. Files need an `arguments` line, as in `user/toybox/toybox.needs`.
+
+Not there: `fork`, dynamic libraries, `popen`, `wordexp`, and languages other than English in messages. A C++ program needs a C++ library of its own.
 
 ## Making a distro
 
@@ -309,11 +339,11 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it.
 - JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses, and so do the [keyboard layouts](user/xkbcommon/data/README.md). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
-- The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), and its regular expressions the 2-clause BSD license.
+- The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), its regular expressions the 2-clause BSD license, and some of its mathematics a similar one from Sun.
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).
 - [Toybox](user/toybox/source/LICENSE) has the 0BSD license.
 - [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.
-- [NetSurf](user/netsurf/source/netsurf/COPYING) has the GPL, version 2 only. The libraries it comes with, beside it in `user/netsurf/source/`, are under the MIT license, and so is what we added.
+- [NetSurf](user/netsurf/source/netsurf/COPYING) has the GPL, version 2 only. The libraries it comes with, beside it in `user/netsurf/source/`, are under the MIT license, and so is what we added. Its picture in the panel is cut out of `netsurf.png` and has the MIT license too, like all of NetSurf's artwork.
 - [libjpeg-turbo](user/libjpeg/source/LICENSE.md) has the license of the Independent JPEG Group and the 3-clause BSD license. This software is based in part on the work of the Independent JPEG Group.
 - [curl](user/curl/source/COPYING) has its own license, much like the MIT one.
 - The [list of trusted certificates](image/usr/share/certificates/README) is Mozilla's, under the Mozilla Public License 2.0.

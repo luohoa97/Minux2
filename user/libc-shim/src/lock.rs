@@ -8,6 +8,7 @@
 use crate::threads;
 use core::{
     marker::PhantomData,
+    mem,
     sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
 };
 use rt::yield_now;
@@ -62,6 +63,16 @@ pub fn hold() -> Held {
         take(1);
     }
     Held(PhantomData)
+}
+
+/// For `flockfile`. The thread keeps it until [`let_go`].
+pub fn keep() {
+    mem::forget(hold());
+}
+
+/// Gives back what [`keep`] took.
+pub fn let_go() {
+    drop(Held(PhantomData));
 }
 
 impl Drop for Held {
