@@ -1,0 +1,19 @@
+[package]
+name = "soundcard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "soundcard"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+rt = { path = "../rt" }
+virtio = { path = "../virtio" }
+
+[lints]
+workspace = true

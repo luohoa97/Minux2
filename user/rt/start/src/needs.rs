@@ -35,6 +35,8 @@ pub struct Needs<'a> {
     /// `memory` and a number: untyped memory, in frames.
     pub memory: u64,
     pub network: Network,
+    /// `sound`: a way to play sound. Nothing can listen.
+    pub sound: bool,
     /// `directory`: the current directory of whoever starts it, and what is in it.
     pub directory: bool,
     /// `directories`: every directory that whoever starts it has, under its own path.
@@ -59,6 +61,7 @@ impl<'a> Needs<'a> {
             console: false,
             memory: 0,
             network: Network::Nothing,
+            sound: false,
             directory: false,
             directories: false,
             only: [None; MAX_DIRECTORIES],
@@ -79,6 +82,7 @@ impl<'a> Needs<'a> {
             ("program", name) if !name.is_empty() => self.program = Some(name),
             ("window", "") => self.window = true,
             ("console", "") => self.console = true,
+            ("sound", "") => self.sound = true,
             ("network", "") => self.network = Network::Named,
             ("network", "www") => self.network = Network::NamedWithWww,
             ("network", "internet") => self.network = Network::Internet,

@@ -5,6 +5,7 @@
 
 mod files;
 mod network;
+mod sound;
 
 use abi::{Error, kind};
 use core::num::NonZeroU32;
@@ -44,6 +45,11 @@ fn main(what: usize) -> u64 {
         14 => network::crash_driver(),
         15 => network::ping_router(),
         16 => files::read_version(),
+        // 480 and 960 waves in a second.
+        17 => sound::play(0, 100),
+        18 => sound::play_after_rest(1, 50),
+        19 => sound::find_no_card(),
+        20 => sound::is_not_allowed(),
         _ => None,
     };
     result.is_none().into()

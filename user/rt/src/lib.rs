@@ -22,6 +22,8 @@ pub mod screen;
 pub mod service;
 pub mod services;
 pub mod shell;
+pub mod sound;
+pub mod soundcard;
 pub mod start;
 pub mod terminal;
 pub mod text;
