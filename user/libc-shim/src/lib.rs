@@ -27,6 +27,7 @@ mod lock;
 pub mod modules;
 mod news;
 mod paths;
+mod picker;
 mod pipes;
 mod posix;
 pub mod processes;

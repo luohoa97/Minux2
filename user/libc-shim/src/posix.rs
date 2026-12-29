@@ -80,6 +80,7 @@ pub extern "C" fn strerror(error: i32) -> *const c_char {
         111 => c"Connection refused",
         114 => c"Operation already in progress",
         115 => c"Operation now in progress",
+        125 => c"Operation canceled",
         _ => c"Unknown error",
     };
     text.as_ptr()

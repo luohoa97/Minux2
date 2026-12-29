@@ -45,6 +45,9 @@ pub enum Extra {
     Network(&'static str),
     /// Lets the program play sound. It must use the role "sound".
     Sound,
+    /// Lets the program introduce those that it starts to the picker, so that they can ask
+    /// the user for a file. It must use the role "picker".
+    Picker,
     /// Lets the program find out where its memory is, to tell a device. The device can
     /// use any memory, so this program is as trusted as the kernel.
     Dma,
@@ -589,6 +592,29 @@ const WESTON_TERMINAL: Service = Service {
     ..TERMINAL_WINDOW
 };
 
+/// Asks the user where to save something, for programs that must not see their files. It
+/// only has a window while it asks.
+const PICKER: Service = Service {
+    name: "picker",
+    file: &[],
+    loaded: Some("picker"),
+    argument: 0,
+    frames: 5100,
+    uses: &[USES_WESTON[0], FROM_FILES],
+    environment: &[("XDG_RUNTIME_DIR", "/var/run"), ("HOME", "/var/users/me")],
+    extras: &[
+        Extra::OwnSpace,
+        Extra::Memory(3600),
+        Extra::OwnEndpoint,
+        Extra::Log,
+        Extra::Directory("/var/users", READ_WRITE),
+        FONTS,
+        FONT_SETTINGS,
+    ],
+    keep: Keep::AnsweringSlowly,
+    ..NAME_SERVER
+};
+
 /// What the shell in a terminal of Weston uses.
 macro_rules! uses_terminal {
     ($terminal:literal $(, $role:literal: $provider:literal)*) => {
@@ -622,7 +648,7 @@ const WESTON_SHELL: Service = Service {
 
 /// That with internet too, and enough memory for a browser.
 const ONLINE_WESTON_SHELL: Service = Service {
-    uses: uses_terminal!("terminal", "network": "net", "sound": "sound"),
+    uses: uses_terminal!("terminal", "network": "net", "sound": "sound", "picker": "picker"),
     environment: SHELL_ENVIRONMENT,
     frames: 34900,
     extras: &desktop_shell_extras(34600),
@@ -667,7 +693,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-2",
-        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound"),
+        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound", "picker": "picker"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
@@ -677,7 +703,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-3",
-        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound"),
+        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound", "picker": "picker"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
@@ -687,10 +713,11 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-4",
-        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound"),
+        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound", "picker": "picker"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
+    PICKER,
 ];
 
 /// The same, but it ends with fish, and has only one.
@@ -720,6 +747,7 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NETWORK_SERVICE,
     SOUND_CARD_DRIVER,
     SOUND_SERVICE,
+    PICKER,
 ];
 
 /// That without internet, and with more terminals.
@@ -881,11 +909,17 @@ const EASTON_FISH: Service = Service {
     ..SERIAL_FISH
 };
 
+/// The same with a picker, for a desktop with a browser.
+const fn weston_fish_extras(memory: u64, program_frames: u64) -> [Extra; 10] {
+    let [a, b, c, d, e, f, g, h, i] = desktop_fish_extras(memory, program_frames);
+    [a, b, c, d, e, f, g, h, i, Extra::Picker]
+}
+
 /// This has enough memory for a browser.
 const WESTON_FISH: Service = Service {
     uses: ONLINE_WESTON_SHELL.uses,
     frames: 47600,
-    extras: &desktop_fish_extras(10000, 34600),
+    extras: &weston_fish_extras(10000, 34600),
     ..EASTON_FISH
 };
 

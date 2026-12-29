@@ -1,0 +1,148 @@
+//! How a program asks the user for a file. It never sees directories, lists or paths: the
+//! picker shows a window, the user picks, and the program gets a capability for that one
+//! file.
+//!
+//! Whoever starts a program [introduces](introduce) it to the picker, with the name that
+//! the system knows it by. So the window can say who asks, and a program can't lie about
+//! that. It gets a connection, which works for as long as the program runs.
+//!
+//! The user may take minutes, so [`Picker::save`] only opens the window, and
+//! [`Picker::answer`] says how it went.
+
+use crate::{
+    Endpoint, Extra, Message,
+    object::{delete, make},
+};
+use abi::{Error, kind, rights};
+
+/// The badge of the capability that may use [`INTRODUCE`]. Init's own badges are small
+/// numbers.
+pub const MAY_INTRODUCE: u64 = 1 << 62;
+
+/// Only with [`MAY_INTRODUCE`]. The words are the program's name, with zeros at the end.
+/// Takes a notification that goes away with the program, and returns a connection.
+pub const INTRODUCE: u64 = 1;
+/// The others are for connections. This adds to the name that the picker suggests. The
+/// text is in the words, and its length in the label's upper half.
+pub const SUGGEST: u64 = 2;
+/// Opens a window that asks where to save something.
+pub const SAVE: u64 = 3;
+/// Returns [`WAITING`] while the window is open, and a grant of the file once the user
+/// picked one. That's only to write, and the file is empty.
+pub const ANSWER: u64 = 4;
+/// Closes the window, and forgets what was suggested.
+pub const FORGET: u64 = 5;
+
+/// Reply labels.
+pub const OK: u64 = 0;
+pub const REFUSED: u64 = 1;
+/// There is a window already, maybe for another program.
+pub const BUSY: u64 = 2;
+pub const WAITING: u64 = 3;
+/// The user doesn't want to.
+pub const CANCELLED: u64 = 4;
+
+/// How much text fits in one message.
+pub const SHORT: usize = 32;
+/// How long a suggested name can be. The picker makes it shorter, too.
+pub const MAX_SUGGESTION: usize = 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    Busy,
+    Waiting,
+    Cancelled,
+    /// The picker is gone, or doesn't know this program.
+    Refused,
+}
+
+impl From<Error> for Failure {
+    fn from(_: Error) -> Self {
+        Self::Refused
+    }
+}
+
+fn check(reply: Message) -> Result<(), Failure> {
+    match reply.label {
+        OK => Ok(()),
+        BUSY => Err(Failure::Busy),
+        WAITING => Err(Failure::Waiting),
+        CANCELLED => Err(Failure::Cancelled),
+        _ => Err(Failure::Refused),
+    }
+}
+
+fn words(text: &[u8]) -> [u64; 4] {
+    let mut bytes = [0; SHORT];
+    bytes[..text.len()].copy_from_slice(text);
+    let words = bytes.as_chunks().0;
+    core::array::from_fn(|i| u64::from_le_bytes(words[i]))
+}
+
+/// The bytes in the words of a message.
+pub fn bytes(words: [u64; 4]) -> [u8; SHORT] {
+    let mut bytes = [0; SHORT];
+    for (part, word) in bytes.as_chunks_mut().0.iter_mut().zip(words) {
+        *part = word.to_le_bytes();
+    }
+    bytes
+}
+
+/// Makes a connection for a program that is about to start. `region` pays for what tells
+/// the picker that the program is gone, so it must go away with the program. Only the
+/// first [`SHORT`] bytes of the name count. Delete the result once the program has it.
+pub fn introduce(picker: Endpoint, name: &str, region: u64) -> Result<u64, Failure> {
+    let name = &name.as_bytes()[..name.floor_char_boundary(SHORT)];
+    let notification = make(region, kind::NOTIFICATION)?;
+    let request = Message {
+        label: INTRODUCE,
+        words: words(name),
+    };
+    let extra = Extra {
+        send: Some((notification, rights::SEND)),
+        accept: true,
+    };
+    let reply = picker.call_with(request, extra);
+    delete(notification)?;
+    let reply = reply?;
+    check(reply.message)?;
+    reply.capability.ok_or(Failure::Refused)
+}
+
+/// A program's connection to the picker.
+#[derive(Clone, Copy)]
+pub struct Picker(pub Endpoint);
+
+impl Picker {
+    fn call(self, label: u64, words: [u64; 4]) -> Result<(), Failure> {
+        check(self.0.call(Message { label, words })?)
+    }
+
+    /// Asks where to save something. The name is only a suggestion, and can be any bytes.
+    pub fn save(self, name: &[u8]) -> Result<(), Failure> {
+        self.forget()?;
+        for part in name[..name.len().min(MAX_SUGGESTION)].chunks(SHORT) {
+            self.call(SUGGEST | (part.len() as u64) << 32, words(part))?;
+        }
+        self.call(SAVE, [0; 4])
+    }
+
+    /// Returns a [grant](crate::files) of the file, or [`Failure::Waiting`].
+    pub fn answer(self) -> Result<Endpoint, Failure> {
+        let request = Message {
+            label: ANSWER,
+            ..Message::default()
+        };
+        let extra = Extra {
+            send: None,
+            accept: true,
+        };
+        let reply = self.0.call_with(request, extra)?;
+        check(reply.message)?;
+        reply.capability.map(Endpoint).ok_or(Failure::Refused)
+    }
+
+    pub fn forget(self) -> Result<(), Failure> {
+        self.call(FORGET, [0; 4])
+    }
+}

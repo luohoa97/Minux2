@@ -33,7 +33,8 @@ use rt::{
     loader::{self, LoadError},
     network::{self, MAX_RULES, host_in, www_form},
     object::{Status, copy, delete, make_region, reset, status, watch},
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SOUND, SPACE},
+    picker,
+    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PICKER, PROGRAM_MEMORY, SOUND, SPACE},
     start::{self, Builder, Full, Mode, Needs, Network},
 };
 
@@ -438,7 +439,8 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
         .ok()
         .and_then(|text| Needs::parse(text).ok());
     let needs = needs.ok_or(ENOEXEC)?;
-    // Some more is for the grant of the network, and for the region itself.
+    // Some more is for the grant of the network, what the picker watches, and the region
+    // itself.
     let frames = loader::frames_for(&file).map_err(|_| ENOEXEC)? + needs.memory + 8;
     let slot = take_slot(frames)?;
     let region = SLOTS.with(|slots| slots[slot].region);
@@ -566,6 +568,15 @@ fn start_in(
     {
         give(SOUND, sound, rights::SEND)?;
     }
+    if needs.picker
+        && let Ok(picker) = start::capability(PICKER)
+        // Without one, the program can say best what it misses.
+        && let Ok(connection) = picker::introduce(Endpoint(picker), program_in(command), region)
+    {
+        let result = give(PICKER, connection, rights::SEND);
+        let _ = delete(connection);
+        result?;
+    }
     for (name, rights) in files_for(needs, command)? {
         // It may be gone by now.
         if let Some(grant) = share_file(&name, rights) {
@@ -642,6 +653,13 @@ fn start_in(
     };
     start().map_err(number_of)?;
     Ok((child.thread, has_terminal))
+}
+
+/// The name of its file, whatever its first argument says.
+fn program_in<'a>(command: &'a Command) -> &'a str {
+    let name = command.name.get();
+    let start = name.iter().rposition(|byte| *byte == b'/');
+    str::from_utf8(&name[start.map_or(0, |at| at + 1)..]).unwrap_or("A program")
 }
 
 /// For the frames, the notifications and the one for the maker.

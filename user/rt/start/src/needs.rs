@@ -39,6 +39,9 @@ pub struct Needs<'a> {
     pub network: Network,
     /// `sound`: a way to play sound. Nothing can listen.
     pub sound: bool,
+    /// `picker`: a way to ask the user where to save something. The program gets only the
+    /// file that they pick.
+    pub picker: bool,
     /// `directory`: the current directory of whoever starts it, and what is in it.
     pub directory: bool,
     /// The whole text, for the lines with `arguments`.
@@ -64,6 +67,7 @@ impl<'a> Needs<'a> {
             memory: 0,
             network: Network::Nothing,
             sound: false,
+            picker: false,
             directory: false,
             text,
             only: [None; MAX_DIRECTORIES],
@@ -85,6 +89,7 @@ impl<'a> Needs<'a> {
             ("window", "") => self.window = true,
             ("console", "") => self.console = true,
             ("sound", "") => self.sound = true,
+            ("picker", "") => self.picker = true,
             ("network", "") => self.network = Network::Named,
             ("network", "www") => self.network = Network::NamedWithWww,
             ("network", "internet") => self.network = Network::Internet,

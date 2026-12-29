@@ -1590,6 +1590,102 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "weston-netsurf-download",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Terminal(139, 159, "> _"),
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash f i l e s ret"),
+            Pixel(600, 500, 0xff_e0_a0),
+            Pixel(300, 240, 0x30_60_c0),
+            // The picker's window covers the page.
+            Move(-979, -559),
+            Button(true),
+            Button(false),
+            Pixel(700, 300, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(700, 300, 0xff_e0_a0),
+            // The same file again, now that there is one with this name. Weston puts the
+            // window somewhere else.
+            Button(true),
+            Button(false),
+            Pixel(1000, 550, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(650, 680, 0xbf_26_19),
+            // Only the button replaces it.
+            Keys("ret"),
+            Move(1017, 438),
+            Button(true),
+            Button(false),
+            Pixel(800, 450, 0xff_e0_a0),
+            Move(-274, -582),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "> _"),
+            Keys("c l e a r semicolon l s spc minus shift-a spc shift-d o w n l o a d s ret"),
+            Terminal(139, 159, "hello\\ you.zip\n"),
+            Keys("c l e a r semicolon c a t spc shift-d o w n l o a d s slash shift-8 ret"),
+            Terminal(139, 159, "This is a file\n"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "weston-netsurf-download-odd",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Terminal(139, 159, "> _"),
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash f i l e s ret"),
+            Pixel(600, 500, 0xff_e0_a0),
+            Pixel(300, 240, 0x30_60_c0),
+            // The name that the server sends for this one leads out of the directory.
+            Move(-979, -485),
+            Button(true),
+            Button(false),
+            Pixel(700, 300, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(700, 300, 0xff_e0_a0),
+            // A large one.
+            Move(0, 148),
+            Button(true),
+            Button(false),
+            Pixel(1000, 550, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(800, 450, 0xff_e0_a0),
+            // This one breaks off. That's the N of "Not saved", instead of the S of "Saved".
+            Move(0, -74),
+            Button(true),
+            Button(false),
+            Pixel(79, 701, 0x00_00_00),
+            Move(743, -292),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "> _"),
+            Keys("c l e a r semicolon c d spc shift-d o w n l o a d s semicolon"),
+            Keys("l s spc minus shift-a semicolon w c spc minus c spc shift-8 ret"),
+            Terminal(
+                139,
+                159,
+                "evil.zip\nlarge.zip\n17 evil.zip\n300000 large.zip\n",
+            ),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "shaking-window",
         options: "exit argument=10",
         output: &["init: shell finished: ", "init: all done"],
@@ -2319,6 +2415,8 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "sound-core",
         "--package",
+        "picker-core",
+        "--package",
         "build-c",
         "xtask",
     ]))?;
@@ -2784,8 +2882,14 @@ const C_TESTS: &[&str] = &["ctests"];
 /// The shell.
 const FISH: &[&str] = &["fish"];
 /// The desktop that people get: the compositor, its program for the panel and the
-/// background, its terminal and the shell.
-const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal", "fish"];
+/// background, its terminal, the shell, and what asks people where to save something.
+const WESTON: &[&str] = &[
+    "weston",
+    "weston-panel",
+    "weston-terminal",
+    "fish",
+    "picker",
+];
 
 /// The large programs for what people can start.
 fn own_programs(options: &str) -> &'static [&'static str] {

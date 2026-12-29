@@ -39,6 +39,7 @@ const FILES: &str = "files";
 /// The role of the one that has the internet.
 const NETWORK: &str = "network";
 const SOUND: &str = "sound";
+const PICKER: &str = "picker";
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
 
@@ -219,6 +220,9 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
         }
         if !has(SOUND) && service.extras.contains(&Extra::Sound) {
             return Err("a service may play sound, but doesn't use the sound service");
+        }
+        if !has(PICKER) && service.extras.contains(&Extra::Picker) {
+            return Err("a service introduces programs, but doesn't use the picker");
         }
     }
     // Start them in theory, until nothing changes.
@@ -592,17 +596,19 @@ impl Init {
             },
             Extra::Dma => (copy(init::DMA, rights::ALL, 0)?, rights::READ),
             Extra::Services => (copy(self.list_frame, rights::ALL, 0)?, rights::READ),
-            Extra::Sound => {
+            Extra::Sound | Extra::Picker => {
+                let (role, badge) = match extra {
+                    Extra::Sound => (SOUND, rt::sound::MAY_PLAY),
+                    _ => (PICKER, rt::picker::MAY_INTRODUCE),
+                };
                 let service = &self.services[i];
                 let mut uses = service.uses.iter();
-                let used = uses
-                    .find(|used| used.role == SOUND)
-                    .expect("checked before");
+                let used = uses.find(|used| used.role == role).expect("checked before");
                 let provider = self.services.iter().position(|s| s.name == used.provider);
                 let provider = self.running[provider.expect("checked before")];
                 let provider = provider.expect("every service has one").endpoint;
                 let keep = rights::SEND | rights::GRANT;
-                (copy(provider, keep, rt::sound::MAY_PLAY)?, keep)
+                (copy(provider, keep, badge)?, keep)
             }
             Extra::OwnEndpoint => (
                 copy(endpoint, rights::ALL, 0)?,
@@ -631,6 +637,7 @@ impl Init {
             Extra::Directory(path, _) if granted.is_some() => path,
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
             Extra::Sound => shell::SOUND,
+            Extra::Picker => shell::PICKER,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));

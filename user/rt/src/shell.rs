@@ -14,6 +14,9 @@ pub const MEMORY: &str = "memory";
 pub const NETWORK: &str = "network";
 /// Lets the program play [sound](crate::sound).
 pub const SOUND: &str = "sound";
+/// Lets the program ask the user for a file. See [`crate::picker`]. Shells get the one
+/// that introduces programs.
+pub const PICKER: &str = "picker";
 /// Comes after the name of a program, and makes that the file of its needs.
 pub const NEEDS: &str = ".needs";
 

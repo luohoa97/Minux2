@@ -53,6 +53,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
+| `user/picker/` | The file picker, which asks the user where to save something, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
@@ -144,8 +145,20 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 - There is no JavaScript, so it's for simple pages. Pictures can be JPEG, PNG, GIF or BMP, but not WebP or SVG.
 - It has a few built-in fonts made of pixels.
 - Its needs say `network internet`. That is every public address, and none in a private network: a web page can't make it talk to your router. No other program has this.
-- From your files, it can only reach `~/.netsurf`. Cookies are there, and `log` in there says what went wrong if it doesn't start. It can't save pages.
+- From your files, it can only reach `~/.netsurf`. Cookies are there, and `log` in there says what went wrong if it doesn't start.
+- When you click a link to a file, the [file picker](#the-file-picker) asks where to save it. The bar at the bottom of NetSurf's window says how it goes. It can't save pages. If you close NetSurf before a download ends, only a part of the file is there.
 - NetSurf is under the GPL, version 2 only, so nothing under the GPL 3 or only under the Apache License may be built into it.
+
+## The file picker
+
+A program that wants to save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That shows a window with your files, you pick a place and a name, and the program gets a capability to write to that one file. It doesn't learn where the file is or what you called it, and it can't see what else is there.
+
+- A program can only ask if its `.needs` file has a line `picker`. So far, only NetSurf's does.
+- The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program.
+- The program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
+- It never replaces a file unless you click on "Replace". Then the old one is gone at once, even if the new one never arrives.
+- It shows one window at a time, and others wait. When the program ends, its window closes.
+- In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages. There is only saving so far, not opening.
 
 ## Doom
 

@@ -63,6 +63,16 @@ const LONG: &str = r#"<!DOCTYPE html>
 "#;
 const STYLE: &str = "body { background: #ffe0a0 } .big { display: block; background: #3060c0; \
     color: white; padding: 20px; width: 300px }\n";
+/// A page with links to files.
+const FILES: &str = r#"<!DOCTYPE html>
+<html><head><title>Files</title><link rel="stylesheet" href="/style.css"></head>
+<body><h1>Files</h1>
+<p><a class="big" href="/hello%20you.zip">Fine</a></p>
+<p><a class="big" href="/evil.zip">Evil</a></p>
+<p><a class="big" href="/cut.zip">Cut off</a></p>
+<p><a class="big" href="/large.zip">Large</a></p>
+</body></html>
+"#;
 /// One red pixel.
 const PICTURE: &[u8] =
     b"GIF89a\x01\0\x01\0\x80\0\0\xe0\x20\x30\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
@@ -473,6 +483,18 @@ impl Visitor {
             "/picture.gif" => ("200 OK", PICTURE.into()),
             "/picture.jpg" => ("200 OK", include_bytes!("picture.jpg").into()),
             "/away" => ("302 Found\r\nLocation: http://two.example.com/", Vec::new()),
+            "/files" => ("200 OK", FILES.into()),
+            "/hello%20you.zip" => ("200 OK", b"This is a file\n".to_vec()),
+            // Its name leads out of the directory, and hides itself.
+            "/evil.zip" => (
+                "200 OK\r\nContent-Disposition: attachment; filename=\"../.config/.evil.zip\"",
+                b"This one is evil\n".to_vec(),
+            ),
+            // The first promises more than it sends, and then hangs up politely.
+            "/cut.zip" | "/large.zip" => (
+                "200 OK",
+                (0..LARGE).map(|i| b'a' + (i % 23) as u8).collect(),
+            ),
             "/many" => ("200 OK", many().into()),
             "/busy" => ("200 OK", busy().into()),
             "/many/large.jpg" => {
@@ -496,13 +518,15 @@ impl Visitor {
         self.curt = matches!(path, "/www" | "/curt");
         let kind = match path {
             "/page" | "/busy" | "/long" | "/next" | "/next?A_b" => "text/html",
-            "/many" => "text/html",
+            "/many" | "/files" => "text/html",
+            path if path.ends_with(".zip") => "application/zip",
             path if path.ends_with(".css") => "text/css",
             path if path.ends_with(".gif") => "image/gif",
             path if path.ends_with(".jpg") => "image/jpeg",
             _ => "text/plain",
         };
-        let length = body.len() + if self.rude { 100 } else { 0 };
+        let is_cut = self.rude || path == "/cut.zip";
+        let length = body.len() + if is_cut { 100 } else { 0 };
         let connection = if self.stays { "keep-alive" } else { "close" };
         let head = format!(
             "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nConnection: {connection}\r\n\r\n"
