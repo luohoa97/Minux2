@@ -5,6 +5,10 @@
 #include <sys/uio.h>
 #include <fcntl.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define AF_UNSPEC 0
 #define AF_UNIX 1
 #define AF_LOCAL AF_UNIX
@@ -26,6 +30,7 @@
 #define SO_ERROR 4
 #define SO_KEEPALIVE 9
 #define SO_PEERCRED 17
+#define SO_ACCEPTCONN 30
 #define SCM_RIGHTS 1
 
 #define MSG_CTRUNC 8
@@ -101,3 +106,7 @@ ssize_t sendmsg(int socket, const struct msghdr *message, int flags);
 ssize_t recvmsg(int socket, struct msghdr *message, int flags);
 int getsockopt(int socket, int level, int option, void *result, socklen_t *length);
 int setsockopt(int socket, int level, int option, const void *value, socklen_t length);
+
+#ifdef __cplusplus
+}
+#endif

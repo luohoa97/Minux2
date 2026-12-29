@@ -1,14 +1,15 @@
 /* The clock, and what musl keeps in files that don't fit here. There is one time zone,
    UTC. */
 
+#include "locale_impl.h"
 #include "time_impl.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <wchar.h>
 
 static const struct minux_category utf8 = {"C.UTF-8"};
-const struct minux_locale minux_locale = {{&utf8, &utf8, &utf8, &utf8, &utf8, &utf8}};
-const struct minux_locale *minux_current_locale = &minux_locale;
+const struct __locale_struct minux_locale = {{&utf8, &utf8, &utf8, &utf8, &utf8, &utf8}};
+locale_t minux_current_locale = &minux_locale;
 const char __utc[] = "UTC";
 
 const char *__tm_to_tzname(const struct tm *date) {
@@ -23,6 +24,9 @@ time_t time(time_t *result) {
     return now.tv_sec;
 }
 
+char *tzname[2] = {(char *)__utc, (char *)__utc};
+long timezone;
+int daylight;
 void tzset(void) {}
 
 struct tm *gmtime_r(const time_t *time, struct tm *result) {
@@ -53,7 +57,3 @@ time_t mktime(struct tm *date) {
     return timegm(date);
 }
 
-/* It's the same as a double here. */
-long double strtold(const char *text, char **end) {
-    return strtod(text, end);
-}

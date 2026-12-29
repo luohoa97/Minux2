@@ -1,6 +1,10 @@
 /* Part of Minux's C library. */
 #pragma once
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define FNM_PATHNAME 1
 #define FNM_NOESCAPE 2
 #define FNM_PERIOD 4
@@ -11,3 +15,7 @@
 #define FNM_NOMATCH 1
 
 int fnmatch(const char *pattern, const char *text, int flags);
+
+#ifdef __cplusplus
+}
+#endif

@@ -4,6 +4,10 @@
 #include <signal.h>
 #include <time.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define POLLIN 1
 #define POLLPRI 2
 #define POLLOUT 4
@@ -25,3 +29,7 @@ struct pollfd {
 
 int poll(struct pollfd *files, nfds_t count, int timeout);
 int ppoll(struct pollfd *files, nfds_t count, const struct timespec *timeout, const sigset_t *mask);
+
+#ifdef __cplusplus
+}
+#endif
