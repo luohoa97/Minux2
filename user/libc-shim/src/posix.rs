@@ -5,6 +5,7 @@ use crate::{Local, Output, lock::hold, threads};
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
+    sync::atomic::{AtomicU64, Ordering},
 };
 use rt::{now, random, sleep};
 
@@ -432,13 +433,26 @@ unsafe extern "C" fn clock_gettime(clock: i32, result: *mut Time) -> i32 {
     0
 }
 
+/// The date in microseconds, which is always later than the last one. The kernel's clock
+/// stands still for [`abi::CLOCK_STEP`], and a program that does things in parts, each
+/// later than the one before, must not wait that long for every part. NetSurf does that
+/// for every ten elements of a page.
+fn precise_now() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let start = now() * 1000;
+    let end = start + abi::CLOCK_STEP * 1000 - 1;
+    let next = |last: u64| (last + 1).clamp(start, end);
+    let last = LAST.update(Ordering::Relaxed, Ordering::Relaxed, next);
+    next(last)
+}
+
 /// # Safety
 /// `result` must be valid for a write.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gettimeofday(result: *mut [i64; 2], _zone: *mut c_void) -> i32 {
-    let now = now() as i64;
+    let now = precise_now() as i64;
     // SAFETY: the caller guarantees it.
-    unsafe { result.write([now / 1000, now % 1000 * 1000]) };
+    unsafe { result.write([now / 1_000_000, now % 1_000_000]) };
     0
 }
 

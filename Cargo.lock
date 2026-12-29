@@ -712,6 +712,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libjpeg"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+]
+
+[[package]]
 name = "libpng"
 version = "0.1.0"
 dependencies = [
@@ -820,6 +828,7 @@ dependencies = [
  "cairo",
  "curl",
  "libc-shim",
+ "libjpeg",
  "libpng",
  "libwayland",
  "pixman",

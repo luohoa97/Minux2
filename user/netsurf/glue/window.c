@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include <linux/input.h>
+#include <sys/timerfd.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include "libnsfb.h"
@@ -353,15 +354,29 @@ window_finalise(nsfb_t *nsfb)
 	return 0;
 }
 
+/* Starts the timer that ends display_run. */
+static void
+start_timer(int timeout)
+{
+	/* A timer of 0 would never end. One that should have ended long ago ends at once,
+	 * but the shortest one lasts until the kernel's clock moves, up to 10 ms. NetSurf
+	 * asks for no time at all after every ten elements of a page. */
+	struct itimerspec past = { .it_value.tv_nsec = 1 };
+
+	if (timeout > 0)
+		toytimer_arm_once_usec(&screen.timer, timeout * 1000);
+	else
+		timerfd_settime(screen.timer.fd, TFD_TIMER_ABSTIME, &past, NULL);
+}
+
 static bool
 window_input(nsfb_t *nsfb, nsfb_event_t *event, int timeout)
 {
 	if (screen.count == 0) {
 		/* Even without any time, the toolkit has to look once at what the
-		 * compositor sent. A timer of 0 would never end. */
+		 * compositor sent. */
 		if (timeout >= 0)
-			toytimer_arm_once_usec(&screen.timer,
-					       timeout > 0 ? timeout * 1000 : 1);
+			start_timer(timeout);
 		display_run(screen.display);
 		toytimer_disarm(&screen.timer);
 	}

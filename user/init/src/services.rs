@@ -1336,7 +1336,7 @@ const NETWORK_SERVICE: Service = Service {
     name: "net",
     file: NET,
     // Mostly for what waits to be sent or read.
-    frames: 640,
+    frames: 2300,
     uses: &[Use {
         role: "card",
         provider: "netcard",

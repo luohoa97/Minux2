@@ -22,16 +22,19 @@ use smoltcp::{
 pub const MAX_CLIENTS: usize = 16;
 /// How many grants there can be.
 pub const MAX_GRANTS: usize = 32;
-/// How many streams there can be, and how many of one program.
-pub const MAX_STREAMS: usize = 16;
-const MAX_STREAMS_EACH: usize = 8;
+/// How many streams there can be, and how many of one program. A browser wants 30, and
+/// gives up on pictures when it can't have them.
+pub const MAX_STREAMS: usize = 48;
+pub const MAX_STREAMS_EACH: usize = 32;
 /// How many pings can wait for an answer.
 const MAX_PINGS: usize = 16;
 /// How many addresses a program can use because of their names.
 const MAX_KNOWN: usize = 16;
 
-/// Bytes that wait for the program, and for the network.
-const RECEIVE_ROOM: usize = 32 << 10;
+/// Bytes that wait for the program, and for the network. The other side sends only as many
+/// as there is room for, and then waits for an answer. That can take a third of a second
+/// from the other end of the world.
+const RECEIVE_ROOM: usize = 128 << 10;
 const SEND_ROOM: usize = 16 << 10;
 const PING_PACKETS: usize = 4;
 /// Every packet has 8 bytes before the data.
@@ -76,15 +79,18 @@ impl Storage<'_> {
 
 /// More memory, for the data of streams. It's all zeros, so it takes up no room in a
 /// program's file.
-pub struct Buffers {
-    receive: [[u8; RECEIVE_ROOM]; MAX_STREAMS],
-    send: [[u8; SEND_ROOM]; MAX_STREAMS],
+pub type Buffers = [StreamBuffers; MAX_STREAMS];
+
+#[derive(Clone, Copy)]
+pub struct StreamBuffers {
+    receive: [u8; RECEIVE_ROOM],
+    send: [u8; SEND_ROOM],
 }
 
-impl Buffers {
+impl StreamBuffers {
     pub const NEW: Self = Self {
-        receive: [[0; RECEIVE_ROOM]; MAX_STREAMS],
-        send: [[0; SEND_ROOM]; MAX_STREAMS],
+        receive: [0; RECEIVE_ROOM],
+        send: [0; SEND_ROOM],
     };
 }
 
@@ -267,9 +273,9 @@ impl<'a> Stack<'a> {
         icmp.bind(icmp::Endpoint::Ident(ping_id))
             .expect("it's a new socket");
         let icmp = sockets.add(icmp);
-        let mut buffers = buffers.receive.iter_mut().zip(&mut buffers.send);
+        let mut buffers = buffers.iter_mut();
         let streams = core::array::from_fn(|_| {
-            let (receive, send) = buffers.next().expect("there are as many");
+            let StreamBuffers { receive, send } = buffers.next().expect("there are as many");
             let receive = tcp::SocketBuffer::new(&mut receive[..]);
             let mut socket = tcp::Socket::new(receive, tcp::SocketBuffer::new(&mut send[..]));
             socket.set_timeout(Some(Duration::from_millis(STREAM_TIMEOUT)));
