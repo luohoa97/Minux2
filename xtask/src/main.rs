@@ -1683,7 +1683,7 @@ const TESTS: &[Test] = &[
             Terminal(
                 139,
                 159,
-                "evil.zip\nlarge.zip\n17 evil.zip\n300000 large.zip\n",
+                "evil.zip  large.zip\n     17 evil.zip\n 300000 large.zip\n",
             ),
             Keys("e x i t ret"),
         ],
