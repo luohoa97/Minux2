@@ -765,6 +765,25 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // A right click opens a menu for a terminal.
+        name: "labwc-run",
+        options: LABWC_OPTIONS,
+        steps: &[
+            Log("init: ps2 is ready"),
+            Point(60, 60),
+            RightButton(true),
+            RightButton(false),
+            Pixel(125, 80, 0xfcfbfa),
+            Point(90, 72),
+            Button(true),
+            Button(false),
+            Terminal(240, 170, "> _"),
+            Quit,
+        ],
+        doom: true,
+        ..Test::AS_RUN
+    },
+    Test {
         name: "doom-sound-run",
         options: WESTON_OPTIONS,
         steps: &[
