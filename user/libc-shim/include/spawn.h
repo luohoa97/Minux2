@@ -38,6 +38,7 @@ int posix_spawn_file_actions_init(posix_spawn_file_actions_t *actions);
 int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *actions);
 int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *actions, int from, int to);
 int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *actions, int file);
+int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *actions, const char *path);
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *actions, int file,
                                      const char *path, int flags, mode_t mode);
 

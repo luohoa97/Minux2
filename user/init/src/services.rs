@@ -1082,7 +1082,7 @@ const C_PROGRAMS_SERVICE: Service = Service {
     name: "ctests",
     loaded: Some("ctests"),
     argument: 12,
-    frames: 7300,
+    frames: 7800,
     uses: USES_FILES,
     extras: &[
         Extra::Log,

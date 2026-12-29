@@ -63,3 +63,6 @@ extern "C" fn first_thread(_: *mut c_void) -> *mut c_void {
         exit(main(count as c_int, list, environ))
     }
 }
+
+// Rust and headers of other C libraries call it that. What it does is the same here.
+core::arch::global_asm!(".globl __isoc99_sscanf", "__isoc99_sscanf: jmp sscanf");

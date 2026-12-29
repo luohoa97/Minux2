@@ -39,6 +39,12 @@ const FILE: u32 = 0o100_000;
 const PIPE: u32 = 0o010_000;
 const SOCKET: u32 = 0o140_000;
 
+impl Stat {
+    pub fn is_directory(&self) -> bool {
+        self.mode & 0o170_000 == DIRECTORY
+    }
+}
+
 fn stat_of(open: &Open) -> Result<Stat, Failure> {
     let (mode, size) = match &open.what {
         What::File(file) => return Ok(stat_of_own(file.0)),

@@ -455,6 +455,12 @@ extern "C" fn dl_iterate_phdr(_f: *const c_void, _argument: *mut c_void) -> i32 
     0
 }
 
+/// Doesn't know the names of functions.
+#[unsafe(no_mangle)]
+extern "C" fn dladdr(_address: *const c_void, _result: *mut c_void) -> i32 {
+    0
+}
+
 /// `struct statfs`. Only says that it's a usual file system.
 ///
 /// # Safety

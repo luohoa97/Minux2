@@ -214,6 +214,7 @@ enum Action {
     Open(i32, Vec<u8>, i32),
     Copy(i32, i32),
     Close(i32),
+    Directory(Vec<u8>),
 }
 
 /// `posix_spawn_file_actions_t`.
@@ -239,8 +240,9 @@ const _: () = assert!(size_of::<Attributes>() == 336);
 
 type Files = Vec<(i32, Rc<Open>)>;
 
-/// The open files that a new program gets.
-fn files_after(actions: &[Action]) -> Result<Files, i32> {
+/// The open files that a new program gets, and its current directory.
+fn files_after(actions: &[Action]) -> Result<(Files, Name), i32> {
+    let mut directory = Name::current();
     let mut files: Files = Vec::new();
     for number in 0..3 {
         if let Ok(open) = descriptors::get(number) {
@@ -254,7 +256,7 @@ fn files_after(actions: &[Action]) -> Result<Files, i32> {
     for action in actions {
         match action {
             Action::Open(number, path, flags) => {
-                let name = Name::new(path).map_err(|why| why as i32)?;
+                let name = directory.join(path).map_err(|why| why as i32)?;
                 let opened = descriptors::open_path(name, *flags).map_err(|why| why as i32)?;
                 let open = descriptors::get(opened).map_err(|why| why as i32)?;
                 descriptors::close(opened);
@@ -269,9 +271,16 @@ fn files_after(actions: &[Action]) -> Result<Files, i32> {
                 put(&mut files, *to, open);
             }
             Action::Close(number) => files.retain(|(other, _)| other != number),
+            Action::Directory(path) => {
+                directory = directory.join(path).map_err(|why| why as i32)?;
+                let status = crate::status::status_of(&directory);
+                if !status.map_err(|why| why as i32)?.is_directory() {
+                    return Err(Failure::NotDirectory as i32);
+                }
+            }
         }
     }
-    Ok(files)
+    Ok((files, directory))
 }
 
 fn read_all(name: &Name) -> Result<(u64, Rc<Vec<u8>>), i32> {
@@ -392,6 +401,7 @@ struct Command<'a> {
     arguments: Vec<String>,
     environment: Vec<&'a str>,
     files: Files,
+    directory: Name,
     /// None for that of this program, and 0 for a new one.
     group: Option<i32>,
 }
@@ -495,7 +505,7 @@ fn start_in(
     for argument in &command.arguments {
         fits = fits.and(page.argument(argument));
     }
-    let current = [b"/", Name::current().get()].concat();
+    let current = [b"/", command.directory.get()].concat();
     let current = str::from_utf8(&current).map_err(|_| EILSEQ)?;
     let variables = command
         .environment
@@ -542,7 +552,7 @@ fn start_in(
         }
     }
     if needs.directory
-        && let Some(grant) = share_directory(&Name::current())
+        && let Some(grant) = share_directory(&command.directory)
     {
         let result = give(".", grant.0, rights::SEND);
         let _ = delete(grant.0);
@@ -937,11 +947,13 @@ unsafe extern "C" fn posix_spawn(
         (|| {
             let attributes = attributes.as_ref();
             let attributes = attributes.filter(|this| this.flags & SETPGROUP != 0);
+            let (files, directory) = files_after(actions.map_or(&[], Vec::as_slice))?;
             spawn(Command {
                 name: Name::new(CStr::from_ptr(path).to_bytes()).map_err(|why| why as i32)?,
                 arguments: texts(arguments)?.into_iter().map(String::from).collect(),
                 environment: texts(environment)?,
-                files: files_after(actions.map_or(&[], Vec::as_slice))?,
+                files,
+                directory,
                 group: attributes.map(|attributes| attributes.group),
             })
         })()
@@ -1138,6 +1150,20 @@ unsafe extern "C" fn posix_spawn_file_actions_addopen(
     unsafe {
         let path = CStr::from_ptr(path).to_bytes().to_vec();
         add_action(actions, &[number], Action::Open(number, path, flags))
+    }
+}
+
+/// # Safety
+/// As for [`posix_spawn_file_actions_destroy`], and `path` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawn_file_actions_addchdir_np(
+    actions: *mut Actions,
+    path: *const c_char,
+) -> i32 {
+    // SAFETY: passed on to the caller.
+    unsafe {
+        let path = CStr::from_ptr(path).to_bytes().to_vec();
+        add_action(actions, &[], Action::Directory(path))
     }
 }
 
