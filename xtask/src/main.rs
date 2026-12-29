@@ -1098,7 +1098,7 @@ const TESTS: &[Test] = &[
             Point(90, 72),
             Button(true),
             Button(false),
-            Terminal(280, 170, "> _"),
+            Terminal(280, 173, "> _"),
             Keys(
                 "c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s ret",
             ),
@@ -1114,7 +1114,7 @@ const TESTS: &[Test] = &[
             Keys("tab ret"),
             Pause(500),
             Keys("c l e a r semicolon spc c a t spc l ret"),
-            Terminal(280, 170, "yes\ncat     yes     ~/cat   ~/D\n"),
+            Terminal(280, 173, "\ncat     yes     ~/cat   ~/D"),
             Quit,
         ],
         ..Test::AS_RUN

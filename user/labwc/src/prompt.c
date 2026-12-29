@@ -114,8 +114,9 @@ surface_commit(struct wlr_surface *surface)
 		/*view*/ NULL, /*data*/ NULL);
 	end_grabs();
 	cursor_context_save(&server.seat.pressed, NULL);
-	/* As `session-lock.c` does it. */
-	manager->last_active_view = server.active_view;
+	/* As `session-lock.c` does it. Usually `still` knows already. */
+	if (!manager->last_active_view)
+		manager->last_active_view = server.active_view;
 	seat_focus_surface(&server.seat, NULL);
 	manager->locked = true;
 	/* The surface only has its picture after this. */
@@ -179,6 +180,9 @@ still(struct wl_client *client, struct wl_resource *resource, struct wl_resource
 			"the picture doesn't fit");
 		return;
 	}
+	/* The user gets back what they see behind the question, and not what opened since. */
+	if (!prompt.tree)
+		server.session_lock_manager->last_active_view = server.active_view;
 	fits = to_stride / 4 >= (size_t)frame->width && to_stride % 4 == 0;
 	if (fits && wlr_buffer_begin_data_ptr_access(frame, WLR_BUFFER_DATA_PTR_ACCESS_READ,
 			&from, &from_format, &from_stride)) {
