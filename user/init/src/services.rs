@@ -361,7 +361,7 @@ const GPU: &[u8] = include_bytes!(env!("PROGRAM_GPU"));
 
 /// The driver for the screen of a desktop. Only the compositor uses it, so nobody else can put
 /// anything there.
-const SCREEN_DRIVER: Service = Service {
+pub const SCREEN_DRIVER: Service = Service {
     name: "gpu",
     file: GPU,
     // It has the pictures of the compositor and the memory of other programs mapped, so it

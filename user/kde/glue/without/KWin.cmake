@@ -1,0 +1,43 @@
+# What KWin needs besides Qt and KDE. It draws in memory so far, so what it knows about graphics
+# cards are stand-ins from `include/`, except for libdrm, and Vulkan is only headers. Two other
+# libraries are built from their own sources.
+foreach(minux_name EGL::EGL Libdrm::Libdrm UDev::UDev gbm::gbm)
+    add_library(${minux_name} INTERFACE IMPORTED GLOBAL)
+endforeach()
+target_include_directories(Libdrm::Libdrm INTERFACE "${CMAKE_SYSROOT}/include/libdrm")
+target_link_libraries(Libdrm::Libdrm INTERFACE drm)
+
+# Only for finding out where a program with X11 runs.
+add_compile_definitions(AI_CANONNAME=0)
+
+add_library(Vulkan::Vulkan INTERFACE IMPORTED GLOBAL)
+target_include_directories(Vulkan::Vulkan INTERFACE "${MINUX_GLUE}/../../mesa/source/include")
+
+enable_language(C)
+set(minux_source "${CMAKE_SOURCE_DIR}/../lcms2")
+file(GLOB minux_files "${minux_source}/src/*.c")
+add_library(minux_lcms2 STATIC ${minux_files})
+target_include_directories(minux_lcms2 PUBLIC "${minux_source}/include")
+add_library(lcms2::lcms2 ALIAS minux_lcms2)
+
+# Writes the functions that look for OpenGL's when they are first called.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(minux_source "${CMAKE_SOURCE_DIR}/../libepoxy")
+set(minux_made "${CMAKE_BINARY_DIR}/epoxy")
+set(minux_files "")
+file(MAKE_DIRECTORY "${minux_made}/include/epoxy" "${minux_made}/src")
+foreach(minux_name gl egl)
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" -I "${minux_source}/src/gen_dispatch.py" --source --header
+            "--outputdir=${minux_made}/src" "${minux_source}/registry/${minux_name}.xml"
+        COMMAND_ERROR_IS_FATAL ANY)
+    file(RENAME "${minux_made}/src/${minux_name}_generated.h" "${minux_made}/include/epoxy/${minux_name}_generated.h")
+    list(APPEND minux_files "${minux_made}/src/${minux_name}_generated_dispatch.c")
+endforeach()
+file(WRITE "${minux_made}/src/config.h" "#define ENABLE_EGL 1\n#define EPOXY_PUBLIC __attribute__((visibility(\"default\"))) extern\n")
+add_library(minux_epoxy STATIC ${minux_files} "${minux_source}/src/dispatch_common.c" "${minux_source}/src/dispatch_egl.c")
+target_include_directories(minux_epoxy
+    PUBLIC "${minux_made}/include" "${minux_source}/include"
+    PRIVATE "${minux_made}/src" "${minux_source}/src")
+target_compile_options(minux_epoxy PRIVATE -w)
+add_library(epoxy::epoxy ALIAS minux_epoxy)

@@ -12,7 +12,7 @@ use crate::{
     qt::{self, Tools},
     root,
 };
-use packages::{PACKAGES, Package, SHELL};
+use packages::{PACKAGES, Package, SHELL, SOURCES};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -78,7 +78,11 @@ const HOST_SETTINGS: &[&str] = &[
 ];
 
 /// The programs, with the package that each comes from.
-const PROGRAMS: &[(&str, &str)] = &[("plasmashell", "plasma-workspace"), ("dolphin", "dolphin")];
+const PROGRAMS: &[(&str, &str)] = &[
+    ("plasmashell", "plasma-workspace"),
+    ("dolphin", "dolphin"),
+    ("kwin_wayland", "kwin"),
+];
 
 /// What init starts, in place of its own list.
 pub const SERVICES: &str = include_str!("../services/kde");
@@ -93,6 +97,7 @@ const SHARED: &[&str] = &[
     "icons",
     "kf6",
     "kio",
+    "kwin",
     "knotifications6",
     "plasma",
     "solid",
@@ -154,7 +159,7 @@ pub fn parts() -> Result<Parts> {
     Ok(Parts {
         usr,
         etc,
-        programs: vec![strip("plasmashell")?],
+        programs: vec![strip("kwin_wayland")?, strip("plasmashell")?],
         others: vec![strip("dolphin")?],
     })
 }
@@ -182,7 +187,7 @@ fn build() -> Result<PathBuf> {
     let place = tools.qt.with_file_name("kde");
     let tree = place.join("root");
     let mut keys = BTreeMap::new();
-    for package in PACKAGES {
+    for package in PACKAGES.iter().chain(SOURCES) {
         keys.insert(package.name, source(&sources, package)?);
     }
     let all_keys: String = keys.values().map(String::as_str).collect();
@@ -273,6 +278,10 @@ fn settings(tools: &Tools, place: &Path, glue: &Path) -> Vec<String> {
             "QtWaylandScanner_EXECUTABLE",
             tools.host.join("libexec/qtwaylandscanner"),
         ),
+        (
+            "QTWAYLANDSCANNER_KDE_EXECUTABLE",
+            place.join("host-kde/bin/qtwaylandscanner_kde"),
+        ),
     ] {
         settings.push(format!("{name}={}", path.display()));
     }
@@ -356,6 +365,7 @@ impl Build {
                 "kf6-kcmutils",
                 "kf6-kconfig",
                 "kf6-sonnet",
+                "kwin",
             ],
         )?;
         let sources = format!("KDE={}", self.sources.display());

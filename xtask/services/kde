@@ -19,29 +19,35 @@ ports 0x5658 0x565b
 keep running
 
 service compositor
-program labwc
+program kwin_wayland
 # The panel may place itself at the edge of the screen (1), and see and control windows (2).
 argument caller ps2
 # In front of everything, and nobody else can answer.
 prompts ask-permission
 allow plasmashell 3
-frames 7200
+frames 40000
 urgency high
 use files files
 use memory memory
+use bus bus
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env XDG_RUNTIME_DIR /var/run
+env XDG_CURRENT_DESKTOP KDE
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env LANG C.UTF-8
+env LOG_NAME kwin
+env KWIN_COMPOSE Q
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
 space
-memory 128
+memory 512
 endpoint
-log
-directory /etc/xdg/labwc read
-directory /usr/share/fonts read
-directory /etc/fonts read
 pool
 calls gpu
-gpu gpu
-# Its keys and menu start programs. The launcher waits for labwc, so labwc can't wait for it.
-calls launcher
+directory /usr read
+directory /etc read
+bus own org.kde.KWin, own org.kde.KWin.*, own org.kde.kglobalaccel, talk org.kde.*
 forgets
 # A busy computer can hold it up, and with a new one all windows are gone.
 keep answering-slowly

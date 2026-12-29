@@ -20,7 +20,8 @@ add_executable(generate-symbolic-dark ${KDE}/kf6-breeze-icons/tools/generate-sym
 add_executable(qrcAlias ${KDE}/kf6-breeze-icons/tools/qrcAlias.cpp)
 add_executable(parsetrigrams6 ${KDE}/kf6-sonnet/data/parsetrigrams.cpp)
 add_executable(kcmdesktopfilegenerator ${KDE}/kf6-kcmutils/tools/kcmmetadatagenerator.cpp)
-foreach(program generate-symbolic-dark qrcAlias parsetrigrams6 kcmdesktopfilegenerator)
+add_executable(qtwaylandscanner_kde ${KDE}/kwin/src/wayland/tools/qtwaylandscanner.cpp)
+foreach(program generate-symbolic-dark qrcAlias parsetrigrams6 kcmdesktopfilegenerator qtwaylandscanner_kde)
     target_link_libraries(${program} Qt6::Core)
 endforeach()
 

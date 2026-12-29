@@ -1243,6 +1243,7 @@ impl Init {
             Extra::Bus(_) if introduced => shell::BUS,
             Extra::Window => shell::COMPOSITOR,
             Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
+            Extra::Calls(name) if name == services::SCREEN_DRIVER.name => shell::SCREEN,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));
