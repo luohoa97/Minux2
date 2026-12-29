@@ -4725,12 +4725,11 @@ fn boot_test(
         .stdout(Stdio::null())
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
-    let end = Instant::now()
-        + if test.doom || test.slow {
-            DOOM_TIMEOUT
-        } else {
-            TEST_TIMEOUT
-        };
+    let once = match test.doom || test.slow {
+        true => DOOM_TIMEOUT,
+        false => TEST_TIMEOUT,
+    };
+    let end = Instant::now() + if test.reboots { once * 2 } else { once };
 
     let mut monitor = qemu.stdin.take().expect("it's a pipe");
     // Stays connected, because QEMU could lose text otherwise.
