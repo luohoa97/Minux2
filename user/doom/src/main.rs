@@ -1,8 +1,8 @@
 //! Doom, in a window. The game itself is C code in `source/`, unchanged. This
 //! gives it a screen, a keyboard and a clock.
 //!
-//! `doom.needs` says what it gets from the shell. That includes a file with the
-//! levels, pictures and so on.
+//! `doom.needs` says what it gets from the shell. That includes the directory
+//! with the levels, pictures and so on, and one for saved games.
 
 #![no_std]
 #![no_main]
@@ -15,7 +15,6 @@ use core::{
 };
 use rt::{
     Endpoint, clock, layout,
-    loader::map_whole_file,
     shell::{COMPOSITOR, MEMORY, SPACE},
     sleep,
     start::{self, capability},
@@ -28,15 +27,12 @@ rt::entry!(main);
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 400;
 
-/// Where the game's data goes. The heap ends before this.
-const DATA_START: u64 = 0x40_0000_0000;
-
 /// More can follow. How much memory Doom manages itself, in megabytes, is one of
 /// them.
 const ARGUMENTS: [&CStr; 6] = [
     c"doom",
     c"-iwad",
-    c"freedoom1.wad",
+    c"/usr/share/doom/freedoom1.wad",
     c"-mb",
     c"16",
     c"-nogui",
@@ -50,6 +46,7 @@ const MAX_TEXT: usize = 600;
 unsafe extern "C" {
     fn minux_start(count: c_int, arguments: *const *const c_char, quit: extern "C" fn());
     fn doomgeneric_Tick();
+    fn chdir(path: *const c_char) -> c_int;
     fn atexit(function: extern "C" fn()) -> c_int;
     static DG_ScreenBuffer: *const u32;
 }
@@ -107,9 +104,16 @@ fn start() -> Result<(), Error> {
     unsafe { *GAME.0.get() = Some(new) };
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { libc_shim::init(space, memory, print) }?;
-    // SAFETY: nothing else uses addresses from there on.
-    let data = unsafe { map_whole_file(start::file("freedoom1.wad")?, space, memory, DATA_START) }?;
-    libc_shim::files::add("freedoom1.wad", data).map_err(|_| Error::OutOfMemory)?;
+    // Doom keeps saved games and settings where it starts. The other directory that it
+    // has is only to read.
+    let mut own = start::page().capabilities().map(|(name, _)| name);
+    if let Some(own) = own.find(|name| name.ends_with("/.doom")) {
+        let mut path = [0; 256];
+        let place = path.get_mut(..own.len()).filter(|_| own.len() < 256);
+        place.ok_or(Error::TooLong)?.copy_from_slice(own.as_bytes());
+        // Without it, they are gone when Doom ends. SAFETY: it's a C string.
+        unsafe { chdir(path.as_ptr().cast()) };
+    }
 
     // The one after the last must stay null.
     let mut arguments = [core::ptr::null(); MAX_ARGUMENTS + 1];

@@ -109,6 +109,28 @@ impl Directories {
         }
     }
 
+    /// A grant for one directory, with the rights that this shell has there, and its
+    /// absolute path. Delete the grant after handing it over.
+    pub fn share(&mut self, path: &str, home: Option<&str>) -> Result<(Path, Endpoint), Failure> {
+        let path = match path.strip_prefix("~/") {
+            Some(rest) => {
+                let home = Path::TOP.join(home.ok_or(Failure::NotFound)?);
+                let path = home.and_then(|home| home.join(rest));
+                let path = path.map_err(|_| Failure::NameTooLong)?;
+                self.make(path.as_str())?;
+                path
+            }
+            None => Path::TOP.join(path).map_err(|_| Failure::NameTooLong)?,
+        };
+        let (at, rest) = self.find(&path).ok_or(Failure::NotFound)?;
+        let rights = self.files.status(at, rest.as_bytes())?.rights;
+        let flags = u64::from(rights) | flags::DIRECTORY;
+        let open = self.files.open(at, rest.as_bytes(), flags)?;
+        let grant = self.files.share(open, rights);
+        self.files.close(open)?;
+        Ok((path, grant?))
+    }
+
     /// The innermost directory that has this path, and the path from there.
     fn find<'a>(&self, path: &'a Path) -> Option<(Open, &'a str)> {
         let all = self.all.iter().flatten();

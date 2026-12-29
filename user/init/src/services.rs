@@ -399,8 +399,27 @@ pub const DESKTOP_ONCE: &[Service] = &[
     TERMINAL_WINDOW,
     Service {
         keep: Keep::Once,
+        uses: &[
+            Use {
+                role: "console",
+                provider: "terminal",
+            },
+            Use {
+                role: "compositor",
+                provider: "easton",
+            },
+            Use {
+                role: "files",
+                provider: "files",
+            },
+        ],
+        environment: SHELL_ENVIRONMENT,
+        extras: &shell_extras_with_files(5500),
         ..SHELL_WITH_DOOM
     },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
 ];
 
 /// That without Doom.
@@ -502,11 +521,17 @@ const WESTON_SHELL: Service = Service {
             role: "compositor",
             provider: "weston",
         },
+        Use {
+            role: "files",
+            provider: "files",
+        },
     ],
+    environment: SHELL_ENVIRONMENT,
+    extras: &shell_extras_with_files(5500),
     ..SHELL_WITH_DOOM
 };
 
-/// That with internet and files.
+/// That with internet too.
 const ONLINE_WESTON_SHELL: Service = Service {
     uses: &[
         Use {
@@ -555,6 +580,9 @@ pub const WESTON_ONCE: &[Service] = &[
         keep: Keep::Once,
         ..WESTON_SHELL
     },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
 ];
 
 /// That of one shell, but the compositor crashes when someone presses F12.

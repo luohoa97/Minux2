@@ -67,6 +67,8 @@ enum Step {
     Log(&'static str),
     /// Presses keys, by QEMU's names for them.
     Keys(&'static str),
+    /// Presses a key again and again, until the serial output contains this.
+    KeyUntil(&'static str, &'static str),
     /// Waits until the screen shows this text.
     Screen(&'static str),
     /// The same for text in a window. Says where its first column and row are, in
@@ -90,7 +92,9 @@ enum Step {
     /// Turns the computer off.
     Quit,
 }
-use Step::{Button, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Type, Window};
+use Step::{
+    Button, KeyUntil, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Type, Window,
+};
 
 struct Test {
     name: &'static str,
@@ -833,6 +837,8 @@ const TESTS: &[Test] = &[
         name: "doom",
         options: "exit argument=12",
         doom: true,
+        system: true,
+        disk: true,
         output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
@@ -849,17 +855,24 @@ const TESTS: &[Test] = &[
             Pixel(418, 332, 0x80_01_01),
             Keys("ctrl"),
             Pixel(144, 446, 0x30_30_30),
+            // It goes into the first place, under the name a.
+            Keys("f2"),
+            Keys("ret"),
+            Keys("a"),
+            Keys("ret"),
             Keys("f10"),
             Keys("y"),
             // The window is gone, and there was no error.
             Pixel(700, 300, 0x2b_3a_4a),
             Window(SHELL.0, SHELL.1, "sh> doom\nsh> _"),
-            // The memory is free again. The shell can end it, too.
-            Keys("d o o m ret"),
-            Pixel(418, 300, 0x28_54_1c),
+            // The memory is free again, and the saved game goes on with 49. The shell can
+            // end it, too.
+            Keys("d o o m spc minus l o a d g a m e spc 0 ret"),
+            Pixel(700, 480, 0x38_38_38),
+            Pixel(144, 446, 0x30_30_30),
             Keys("alt-tab"),
             Keys("ctrl-c"),
-            Window(SHELL.0, SHELL.1, "sh> doom\n^C\nsh> _"),
+            Window(SHELL.0, SHELL.1, "sh> doom -loadgame 0\n^C\nsh> _"),
             Pixel(700, 560, 0x2b_3a_4a),
             Keys("e x i t ret"),
         ],
@@ -925,6 +938,8 @@ const TESTS: &[Test] = &[
     Test {
         name: "weston",
         options: "exit argument=18",
+        system: true,
+        disk: true,
         output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
@@ -963,6 +978,8 @@ const TESTS: &[Test] = &[
         name: "weston-doom",
         options: "exit argument=18",
         doom: true,
+        system: true,
+        disk: true,
         output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
@@ -1133,7 +1150,8 @@ const TESTS: &[Test] = &[
     Test {
         name: "versions-rollback",
         options: "exit argument=23",
-        steps: &[Log("Minux before"), Keys("down ret")],
+        // As someone who holds a key while the computer starts.
+        steps: &[KeyUntil("x", "Minux before"), Keys("down ret")],
         output: &["demo: VERSION=before", "init: demo finished: Exited(0)"],
         versions: true,
         ..Test::DEFAULT
@@ -1366,7 +1384,7 @@ fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let date = Command::new("date").arg("+%Y-%m-%d %H:%M:%S").output()?;
     let title = format!("Minux from {}", str::from_utf8(&date.stdout)?.trim());
     let own = weston.then_some(WESTON);
-    install(name, options, doom, own, usr()?, &title, "")
+    install(name, options, doom, own, usr(doom)?, &title, "")
 }
 
 /// Whether QEMU can run Minux directly on this computer's CPU. Tests never do, so
@@ -1422,7 +1440,7 @@ fn run(name: &str, options: &str) -> Result<()> {
         println!("Booting Minux. Close its window to quit.");
         if versions > 1 {
             println!(
-                "To start one of the last {versions} versions, press an arrow key in the boot menu."
+                "To pick one of the last {versions} versions, run it again and hold a key while it starts."
             );
         }
     } else {
@@ -1551,7 +1569,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     let disk = root().join("target/images").join(format!("{name}.img"));
     let _ = fs::remove_file(&disk);
     let add = |title, change: &str| {
-        let mut usr = usr()?;
+        let mut usr = usr(test.doom)?;
         for entry in &mut usr {
             if entry.path == "lib/os-release"
                 && let Some(contents) = &mut entry.contents
@@ -1864,7 +1882,7 @@ const TARGET: &str = "x86_64-unknown-none";
 
 /// Builds the kernel and the user programs.
 fn build_guest(blood: bool, doom: bool) -> Result<()> {
-    make_system_disk()?;
+    make_system_disk(doom)?;
     build(PROGRAMS)?;
     build(EMBEDDED)?;
     if blood {
@@ -1963,6 +1981,12 @@ impl Step {
                     }
                     true
                 }
+                KeyUntil(key, text) => {
+                    writeln!(monitor, "sendkey {key} 20")?;
+                    thread::sleep(Duration::from_millis(30));
+                    fs::read(log)
+                        .is_ok_and(|output| String::from_utf8_lossy(&output).contains(text))
+                }
                 Screen(text) => {
                     last = Picture::take(monitor, iso)?.text(0, 0);
                     last.contains(text)
@@ -2042,6 +2066,7 @@ impl Step {
             _ if !looked => format!("no time left for {self:?}"),
             Log(text) => format!("the log never said {text:?}"),
             Keys(keys) => format!("ended before pressing {keys:?}"),
+            KeyUntil(key, text) => format!("pressing {key:?} never led to {text:?}"),
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
             Quit => "ended by itself".into(),
@@ -2186,8 +2211,8 @@ fn files_archive(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The disk with `/usr`, and the list of what is in there. Both are the same for all
-/// images.
+/// The disk with `/usr` for the tests that start from a CD, and the list of what is in
+/// there.
 fn system_disk() -> PathBuf {
     root().join("target/images/system.img")
 }
@@ -2195,10 +2220,10 @@ fn system_disk() -> PathBuf {
 /// The list of what is in `/usr`, under the name that init looks for.
 const USR_LIST: &str = "usr.list";
 
-fn make_system_disk() -> Result<()> {
+fn make_system_disk(doom: bool) -> Result<()> {
     let disk = system_disk();
     fs::create_dir_all(disk.parent().expect("it's in a directory"))?;
-    let list = disk::create_system(&disk, &usr()?)?;
+    let list = disk::create_system(&disk, &usr(doom)?)?;
     fs::write(disk.with_file_name(USR_LIST), list)?;
     Ok(())
 }
@@ -2248,25 +2273,41 @@ fn install(
     for name in iter::once("kernel").chain(modules.iter().map(String::as_str)) {
         files.push((name.to_owned(), fs::read(boot.join(name))?));
     }
-    if doom {
-        files.push((DOOM_LICENSE.to_owned(), fs::read(boot.join(DOOM_LICENSE))?));
-    }
     let version = versions::Version::new(title, options, files, modules.len(), usr)?;
     let disk = target.join("images").join(format!("{name}.img"));
     let count = versions::install(&disk, version, &limine(&target)?, |count| {
-        // The menu is only there if there's a choice.
-        let wait = if count > 1 { MENU_SECONDS } else { 0 };
-        format!("timeout: {wait}\ninterface_branding: Minux\n{more_settings}")
+        // The menu only shows if someone holds a key while the computer starts, and
+        // only if there's a choice.
+        let wait = if count > 1 { MENU_WAIT } else { "0" };
+        format!("timeout: {wait}\nquiet: yes\ninterface_branding: Minux\n{more_settings}")
     })?;
     Ok((disk, count))
 }
 
-/// How long the boot menu waits for a key before it starts the newest version.
-const MENU_SECONDS: u32 = 3;
+/// For how many seconds the bootloader looks for a key that opens the menu. Without any
+/// wait, it doesn't look at all.
+const MENU_WAIT: &str = "0.1";
 
 /// The files of `/usr`.
-fn usr() -> Result<Vec<Entry>> {
-    entries(&root().join("image/usr"))
+fn usr(doom: bool) -> Result<Vec<Entry>> {
+    let mut all = entries(&root().join("image/usr"))?;
+    if doom {
+        let data = freedoom(&root().join("target"))?;
+        let mut add = |path: &str, contents| {
+            all.push(Entry {
+                path: path.to_owned(),
+                contents,
+            })
+        };
+        if !root().join("image/usr/share").exists() {
+            add("share", None);
+        }
+        add("share/doom", None);
+        add("share/doom/freedoom1.wad", Some(fs::read(&data)?));
+        let license = fs::read(data.with_file_name("COPYING.txt"))?;
+        add("share/doom/license.txt", Some(license));
+    }
+    Ok(all)
 }
 
 /// Puts what the bootloader loads for Minux into the `boot` directory of an image. Returns
@@ -2311,15 +2352,6 @@ fn boot_files(name: &str, doom: bool, own: Option<&str>) -> Result<Vec<String>> 
         let program = target.join(TARGET).join("release").join(name);
         fs::copy(program, files.join("boot").join(name))?;
         modules.push(name.to_owned());
-    }
-    if doom {
-        let data = freedoom(&target)?;
-        fs::copy(&data, files.join("boot").join(DOOM_DATA))?;
-        fs::copy(
-            data.with_file_name("COPYING.txt"),
-            files.join("boot").join(DOOM_LICENSE),
-        )?;
-        modules.push(DOOM_DATA.to_owned());
     }
     Ok(modules)
 }
@@ -2379,11 +2411,7 @@ fn limine(target: &Path) -> Result<PathBuf> {
     Ok(dir.join("limine-binary"))
 }
 
-/// Downloads the pinned Blood release once and returns the compiler's path.
-/// The free game data for Doom, under the name that the shell and Doom look for.
-const DOOM_DATA: &str = "freedoom1.wad";
-const DOOM_LICENSE: &str = "freedoom-license.txt";
-
+/// The free game data for Doom. Its license is beside it.
 fn freedoom(target: &Path) -> Result<PathBuf> {
     let dir = target.join(format!("freedoom-{FREEDOOM_VERSION}"));
     if !dir.exists() {
@@ -2398,9 +2426,10 @@ fn freedoom(target: &Path) -> Result<PathBuf> {
     )?;
     Ok(dir
         .join(format!("freedoom-{FREEDOOM_VERSION}"))
-        .join(DOOM_DATA))
+        .join("freedoom1.wad"))
 }
 
+/// Downloads the pinned Blood release once and returns the compiler's path.
 fn blood(target: &Path) -> Result<PathBuf> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("building the Blood service needs x86-64 Linux".into());
