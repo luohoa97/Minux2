@@ -863,6 +863,12 @@ const TESTS: &[Test] = &[
             Keys("ret"),
             Keys("a"),
             Keys("ret"),
+            // The mouse fires, too, so 48. It may have to wait for the last shot.
+            Move(-579, -400),
+            Button(true),
+            Pixel(180, 461, 0x30_30_30),
+            Button(false),
+            Move(1000, 1000),
             Keys("f10"),
             Keys("y"),
             // The window is gone, and there was no error.
