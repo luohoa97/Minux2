@@ -10,6 +10,7 @@ pub mod disk;
 pub mod display;
 pub mod files;
 pub mod gpu;
+pub mod gpu3d;
 pub mod greeter;
 pub mod keyboard;
 pub mod launcher;

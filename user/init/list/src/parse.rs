@@ -354,6 +354,7 @@ fn read_line<'a>(
         }),
         "file" => Extra::File(one(rest)?),
         "calls" => Extra::Calls(one(rest)?),
+        "gpu" => Extra::Gpu(one(rest)?),
         "drives" => Extra::Drives(one(rest)?),
         "directory" => {
             let path = next()?;

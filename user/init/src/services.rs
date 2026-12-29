@@ -353,9 +353,10 @@ const GPU: &[u8] = include_bytes!(env!("PROGRAM_GPU"));
 const SCREEN_DRIVER: Service = Service {
     name: "gpu",
     file: GPU,
-    // It has the compositor's pictures mapped, so it has to end with the pool.
+    // It has the pictures of the compositor and the memory of other programs mapped, so it
+    // has to end with the pool.
     uses: &[FROM_POOL],
-    frames: 256,
+    frames: 320,
     extras: &[
         Extra::Virtio(virtio::kind::GRAPHICS, 0),
         Extra::Dma,
@@ -363,11 +364,17 @@ const SCREEN_DRIVER: Service = Service {
         Extra::Screen,
         Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
         Extra::OwnSpace,
-        Extra::Memory(96),
+        Extra::Memory(128),
         Extra::Log,
+        // For programs that use the card's 3D commands.
+        Extra::OwnEndpoint,
+        Extra::Pool,
     ],
     ..NAME_SERVER
 };
+
+/// Lets a program use the card's 3D commands, which has nothing to do with the screen.
+const USES_GPU: Extra = Extra::Gpu(SCREEN_DRIVER.name);
 
 /// Lets a compositor use the screen, and go on when the driver crashes.
 const CALLS_SCREEN: Extra = Extra::Calls(SCREEN_DRIVER.name);
@@ -489,6 +496,7 @@ const LAUNCHER: Service = Service {
         Extra::Network("*"),
         Extra::Sound,
         Extra::Picker,
+        USES_GPU,
     ],
     // Loading a large program takes a while, and it answers nobody then. A restart would end
     // everything that it started.
@@ -704,8 +712,8 @@ const LOGIN_SCREEN: Service = Service {
 const ACCOUNTS_FISH: Service = Service {
     uses: uses_terminal!("terminal", "network": "net", "sound": "sound", "picker": "picker", "accounts": "accounts"),
     extras: &{
-        let [a, b, c, d, e, f, g, h, i, j, k, l, m] = weston_fish_extras();
-        [a, b, c, d, e, f, g, h, i, j, k, l, m, Extra::Accounts]
+        let [a, b, c, d, e, f, g, h, i, j, k, l, m, n] = weston_fish_extras();
+        [a, b, c, d, e, f, g, h, i, j, k, l, m, n, Extra::Accounts]
     },
     ..WESTON_FISH
 };
@@ -713,12 +721,15 @@ const ACCOUNTS_FISH: Service = Service {
 /// The same for the button that logs out.
 const ACCOUNTS_LAUNCHER: Service = Service {
     uses: &{
+        assert!(LAUNCHER.uses.len() == 6);
         let [a, b, c, d, e, f] = *LAUNCHER.uses.first_chunk().unwrap();
         [a, b, c, d, e, f, FROM_ACCOUNTS]
     },
     extras: &{
-        let [a, b, c, d, e, f, g, h, i, j, k, l] = *LAUNCHER.extras.first_chunk().unwrap();
-        [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Accounts]
+        // Or some would be left out.
+        assert!(LAUNCHER.extras.len() == 13);
+        let [a, b, c, d, e, f, g, h, i, j, k, l, m] = *LAUNCHER.extras.first_chunk().unwrap();
+        [a, b, c, d, e, f, g, h, i, j, k, l, m, Extra::Accounts]
     },
     ..LAUNCHER
 };
@@ -1238,10 +1249,10 @@ const OFFLINE_EASTON_FISH: Service = Service {
     ..EASTON_FISH
 };
 
-/// The same with a picker, for a desktop with a browser.
-const fn weston_fish_extras() -> [Extra<'static>; 13] {
+/// The same with a picker, for a desktop with a browser, and with the graphics card.
+const fn weston_fish_extras() -> [Extra<'static>; 14] {
     let [a, b, c, d, e, f, g, h, i, j, k, l] = desktop_fish_extras();
-    [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Picker]
+    [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Picker, USES_GPU]
 }
 
 /// This also says which browser opens links.
@@ -1252,11 +1263,16 @@ const WESTON_FISH: Service = Service {
     ..EASTON_FISH
 };
 
+const fn offline_weston_fish_extras() -> [Extra<'static>; 11] {
+    let [a, b, c, d, e, f, g, h, i, j] = fish_extras_offline();
+    [a, b, c, d, e, f, g, h, i, j, USES_GPU]
+}
+
 /// Without internet and sound.
 const OFFLINE_WESTON_FISH: Service = Service {
     uses: uses_terminal!("terminal"),
     environment: FISH_ENVIRONMENT,
-    extras: &fish_extras_offline(),
+    extras: &offline_weston_fish_extras(),
     ..WESTON_FISH
 };
 
@@ -1293,7 +1309,31 @@ pub const FISH_ONCE: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
-/// That, with a memory service that crashes when nothing is left.
+const fn gpu_fish_extras() -> [Extra<'static>; 12] {
+    let [a, b, c, d, e, f, g, h, i, j, k] = fish_extras();
+    [a, b, c, d, e, f, g, h, i, j, k, USES_GPU]
+}
+
+/// Fish at the serial port, whose programs can use the graphics card. Nobody uses the
+/// screen.
+pub const FISH_WITH_GPU: &[Service] = &[
+    NAME_SERVER,
+    TERMINAL_SERIAL,
+    Service {
+        keep: Keep::Once,
+        extras: &gpu_fish_extras(),
+        ..SERIAL_FISH
+    },
+    NETWORK_SERVICE,
+    CARD_DRIVER,
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    MEMORY_SERVICE,
+    SCREEN_DRIVER,
+];
+
+/// Fish at the serial port, with a memory service that crashes when nothing is left.
 pub const MEMORY_CRASHES: &[Service] = &[
     NAME_SERVER,
     TERMINAL_SERIAL,
