@@ -692,9 +692,8 @@ const TESTS: &[Test] = &[
             // Nobody can ask for that, because everything ends with it.
             Type("service restart memory\r"),
             Serial("all of them would end"),
-            // But it could crash. Here it does when it makes its sixth account, and `service`
-            // had the fourth.
-            Type("seq 7; seq 8\r"),
+            // But it could crash. Here it does when a program wants more than there is.
+            Type("yes | sort\r"),
             Log("init: restarting fish"),
             // The new fish has memory again, and so do its programs.
             Serial("me\x1b[m@"),
