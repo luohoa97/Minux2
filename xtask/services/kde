@@ -22,7 +22,7 @@ program labwc
 argument caller ps2
 # In front of everything, and nobody else can answer.
 prompts permissions
-# allow plasmashell 3
+allow plasmashell 3
 frames 2950
 use files files
 use memory memory
@@ -75,6 +75,39 @@ picker
 gpu gpu
 keep running
 
+service plasmashell
+program plasmashell
+frames 40000
+use compositor compositor
+use files files
+use memory memory
+use launcher launcher
+user
+env PATH /usr/bin
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env LOG_NAME plasmashell
+env QT_LOGGING_RULES kde.plasmashell*.debug=true;qt.qpa.wayland*.debug=true;kf.plasma*.debug=true;kf.svg*.warning=false;layershellqt*.debug=true
+env WAYLAND_DEBUG 1
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
+window
+space
+memory 512
+pool
+directory /usr read
+directory /etc read
+directory /var/home write
+directory /var/tmp write
+keep running
+
 service dolphin
 program dolphin
 frames 24000
@@ -91,6 +124,7 @@ env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
 env XDG_DATA_DIRS /usr/share
+env LOG_NAME dolphin
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME kde
 env QT_QUICK_BACKEND software

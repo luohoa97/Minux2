@@ -32,7 +32,7 @@ pub fn parts() -> Result<Parts> {
     let tree = place.join("root");
     let prefix = tree.join("usr");
     let mut programs = Vec::new();
-    for name in ["dolphin"] {
+    for name in ["dolphin", "plasmashell"] {
         let stripped = place.join(name).with_extension("stripped");
         qt::strip(&prefix.join("bin").join(name), &stripped)?;
         programs.push((name, stripped));
@@ -49,6 +49,12 @@ pub fn parts() -> Result<Parts> {
         }
     }
     usr.retain(|entry| !is_spare(&entry.path));
+    let modules = entries(&prefix.join("lib/qml"))?;
+    usr.extend(["lib", "lib/qml"].map(|path| Entry { path: path.to_owned(), contents: None }));
+    usr.extend(below("lib/qml/", modules).into_iter().filter(|entry| {
+        let end = entry.path.rsplit(['.', '/']).next().unwrap_or_default();
+        entry.contents.is_none() || !["a", "o", "qmltypes"].contains(&end)
+    }));
     let mut etc = Vec::new();
     // KDE's settings that differ from what its programs do without any.
     replace(&mut usr, entries(&ours.join("files/usr"))?);
