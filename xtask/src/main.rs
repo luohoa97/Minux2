@@ -2815,6 +2815,7 @@ fn main() -> ExitCode {
             Some("console") => run("minux-console", CONSOLE_OPTIONS, cores),
             Some("headless") => run("minux-headless", HEADLESS_OPTIONS, cores),
             Some("blood") => run("minux-blood", BLOOD_OPTIONS, cores),
+            Some("qt") => run_qt(cores),
             Some(file) if file.ends_with(".tar") => run_distro(Path::new(file), cores),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
         },
@@ -2842,7 +2843,7 @@ fn main() -> ExitCode {
         Some("test") => test(argument(1).unwrap_or(""), cores),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
+            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|qt|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
                 .into(),
         ),
     };
@@ -3015,6 +3016,33 @@ fn can_open_windows() -> bool {
 fn run(name: &str, options: &str, cores: Option<usize>) -> Result<()> {
     let (system, versions) = normal_image(name, options)?;
     start(&system, versions, options, &root().join("disk.img"), cores)
+}
+
+/// The desktop with one more program: the one that tests Qt.
+fn run_qt(cores: Option<usize>) -> Result<()> {
+    let options = WESTON_OPTIONS;
+    let own = own_programs(options);
+    build_guest(false, true, own)?;
+    let mut usr = usr(true)?;
+    let needs = "user/qt/test/qt-test.needs";
+    add_program(&mut usr, "qt-test", qt::test_program()?, needs)?;
+    let title = format!("Minux with Qt from {}", now()?);
+    let system = system(true, own, usr, None)?;
+    let (system, versions) = install("minux-qt", new_version(options, system, &title)?, "")?;
+    println!("Click the terminal in the panel and type qt-test to open a window from Qt.");
+    start(&system, versions, options, &root().join("disk.img"), cores)
+}
+
+/// Puts a program in `/usr`, with what it needs.
+fn add_program(usr: &mut Vec<Entry>, name: &str, program: PathBuf, needs: &str) -> Result<()> {
+    for (path, file) in [
+        (format!("bin/{name}"), program),
+        (format!("share/needs/{name}.needs"), root().join(needs)),
+    ] {
+        let contents = Some(fs::read(file)?);
+        usr.push(Entry { path, contents });
+    }
+    Ok(())
 }
 
 /// Each distro has its own disk, because the settings on it are for that one.
@@ -3229,16 +3257,8 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
-        let mut add_program = |name: &str, program: PathBuf, needs: &str| -> Result<()> {
-            for (path, file) in [
-                (format!("bin/{name}"), program),
-                (format!("share/needs/{name}.needs"), root().join(needs)),
-            ] {
-                let contents = Some(fs::read(file)?);
-                usr.push(Entry { path, contents });
-            }
-            Ok(())
-        };
+        let mut add_program =
+            |name: &str, program: PathBuf, needs: &str| add_program(&mut usr, name, program, needs);
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
         }

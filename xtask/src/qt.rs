@@ -134,6 +134,14 @@ fn directory() -> PathBuf {
 
 /// Gets or builds what is missing.
 fn tools() -> Result<Tools> {
+    for (program, package) in [("c++", "gcc-c++"), ("pkg-config", "pkgconf-pkg-config")] {
+        if output(Command::new(program).arg("--version")).is_err() {
+            return Err(format!(
+                "Qt needs `{program}` on this computer. On Fedora: sudo dnf install {package}"
+            )
+            .into());
+        }
+    }
     let target = root().join("target");
     let cmake = download(&target.join("cmake-4.5.2"), CMAKE, CMAKE_SHA256)?;
     let ninja = download(&target.join("ninja-1.13.2"), NINJA, NINJA_SHA256)?;
