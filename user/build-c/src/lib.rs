@@ -32,6 +32,8 @@ const FLAGS: &[&str] = &[
     "-fcf-protection=none",
     "-fno-asynchronous-unwind-tables",
     "-U_FORTIFY_SOURCE",
+    // See `math.h`.
+    "-DMINUX_IN_RUST",
 ];
 
 const C_FLAGS: &[&str] = &[

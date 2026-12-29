@@ -856,7 +856,7 @@ const TESTS: &[Test] = &[
             Serial("minux\r\n"),
             Type("cd ..\r"),
             Type("ls -p\r"),
-            Serial("me/\r\n"),
+            Serial("me\x1b[0m/\r\n"),
             Type("cd /usr/lib\r"),
             Type("grep NAME= os-release\r"),
             Serial("NAME="),
@@ -931,8 +931,7 @@ const TESTS: &[Test] = &[
         options: HEADLESS_OPTIONS,
         c_example: true,
         steps: &[
-            Attach,
-            Serial("~\x1b[m\x1b[m> "),
+            Serial("me\x1b[m@"),
             Type("hello\r"),
             Serial("usage: hello WORD...\r\n"),
             Type("hello kernel os minux\r"),
@@ -1003,7 +1002,8 @@ const TESTS: &[Test] = &[
             Attach,
             Serial("me\x1b[m@"),
             Type("ls -p /; echo it was $status\r"),
-            Serial("etc/  usr/  var/"),
+            // Folders are blue.
+            Serial("etc\x1b[0m/  \x1b[1;34musr\x1b[0m/  \x1b[1;34mvar\x1b[0m/"),
             Serial("it was 0\r\n"),
             Type("printf '%s\\n' b c a > list; sort < list | tr a-z A-Z | nl\r"),
             Serial("1\tA\r\n"),
@@ -1011,6 +1011,9 @@ const TESTS: &[Test] = &[
             Serial("3-Minux\r\n"),
             Type("false; or echo no\r"),
             Serial("no\r\n"),
+            // The length has a byte above 127 in it.
+            Type("yes | head -c 200 | cksum\r"),
+            Serial("2557870776 200\r\n"),
             // Ctrl-C ends a program, and not fish.
             Type("sleep 60\r"),
             Serial("\x1b]0;sleep 60"),
@@ -2433,7 +2436,6 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "files-core",
         "--package",
-        "libc-core",
         "--package",
         "start-page",
         "--package",

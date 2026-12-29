@@ -419,7 +419,7 @@ classes! {
     isupper: u8::is_ascii_uppercase;
     islower: u8::is_ascii_lowercase;
     ispunct: u8::is_ascii_punctuation;
-    isspace: |c| libc_core::number::is_space(*c);
+    isspace: |c| matches!(c, b' ' | b'\t'..=b'\r');
     isprint: |c| matches!(c, b' '..=b'~');
     isgraph: u8::is_ascii_graphic;
     iscntrl: u8::is_ascii_control;

@@ -109,6 +109,7 @@ fn main(argument: usize) -> u64 {
             return 6;
         }
         10 => test_drawing(),
+        14 => test_general(),
         18 => {
             // After the log, the program's space and its memory.
             use_fonts(Endpoint(EXTRAS + 3), Endpoint(EXTRAS + 4));

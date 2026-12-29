@@ -697,16 +697,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "libc-core"
-version = "0.1.0"
-
-[[package]]
 name = "libc-shim"
 version = "0.1.0"
 dependencies = [
  "abi",
  "build-c",
- "libc-core",
  "rt",
  "wayland",
 ]

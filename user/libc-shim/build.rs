@@ -40,7 +40,8 @@ fn flags(file: &str) -> &'static [&'static str] {
         // These look into a `FILE`.
         "scan" | "vfscanf" | "vfwscanf" | "vsscanf" | "vswscanf" | "__uflow" | "__toread"
         | "fgetwc" | "ungetwc" | "fwide" | "shgetc" | "intscan" | "floatscan" | "wcstol"
-        | "wcstod" => &["-DMINUX_READER"],
+        | "wcstod" | "strtol" | "strtod" | "print" | "vfprintf" | "vfwprintf" | "vsnprintf"
+        | "vswprintf" | "fwrite" | "fputwc" | "__towrite" | "__overflow" => &["-DMINUX_INNER_FILE"],
         "exp10" | "exp10f" | "exp10l" | "remainder" | "remainderf" => &["-DMINUX_MATH_ALIAS"],
         _ => &[],
     }

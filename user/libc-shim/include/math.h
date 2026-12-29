@@ -3,9 +3,14 @@
 
 #include <bits/alltypes.h>
 
-/* These have another name for the linker, `c_sin` instead of `sin`. Rust's own library can
-   have a function with the plain name, and it expects fractions in other registers. */
+/* In programs that are written in Rust, these have another name for the linker, `c_sin`
+ * instead of `sin`. Rust's own library can have functions with the usual names, and passes
+ * them numbers in another way. Everyone else gets a C library where they have those names. */
+#ifdef MINUX_IN_RUST
 #define MINUX_MATH(result, name, ...) result name(__VA_ARGS__) __asm__("c_" #name)
+#else
+#define MINUX_MATH(result, name, ...) result name(__VA_ARGS__)
+#endif
 #define MINUX_ALL(name) \
     MINUX_MATH(double, name, double x); \
     MINUX_MATH(float, name##f, float x); \

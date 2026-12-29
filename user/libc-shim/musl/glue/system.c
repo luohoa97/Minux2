@@ -169,13 +169,6 @@ int clearenv(void) {
     return 0;
 }
 
-intmax_t strtoimax(const char *__restrict text, char **__restrict end, int base) {
-    return strtol(text, end, base);
-}
-uintmax_t strtoumax(const char *__restrict text, char **__restrict end, int base) {
-    return strtoul(text, end, base);
-}
-
 /* Programs. */
 
 enum { MAX_ARGUMENTS = 256 };

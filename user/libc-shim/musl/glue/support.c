@@ -57,7 +57,3 @@ time_t mktime(struct tm *date) {
     return timegm(date);
 }
 
-/* It's the same as a double here. */
-long double strtold(const char *text, char **end) {
-    return strtod(text, end);
-}

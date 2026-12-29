@@ -197,50 +197,18 @@ int fputws(const wchar_t *__restrict text, FILE *__restrict file) {
 /* Files don't have to decide. */
 int fwide(FILE *file, int mode) { return mode; }
 
-static char *narrow(const wchar_t *text) {
-    size_t size = wcstombs(0, text, 0) + 1;
-    char *result = size ? malloc(size) : 0;
-
-    if (result)
-        wcstombs(result, text, size);
-    return result;
+int vprintf(const char *__restrict format, va_list arguments) {
+    return vfprintf(stdout, format, arguments);
 }
-
-/* `printf` with the format in UTF-8. A width counts bytes. */
-static char *print(const wchar_t *format, va_list arguments) {
-    char *bytes = narrow(format), *result = 0;
-
-    if (bytes && vasprintf(&result, bytes, arguments) < 0)
-        result = 0;
-    free(bytes);
-    return result;
+int printf(const char *__restrict format, ...) {
+    WITH_ARGUMENTS(vfprintf(stdout, format, arguments));
 }
-
-int vfwprintf(FILE *__restrict file, const wchar_t *__restrict format, va_list arguments) {
-    char *text = print(format, arguments);
-    int count = text ? (int)mbstowcs(0, text, 0) : -1;
-
-    if (text && fputs(text, file) < 0)
-        count = -1;
-    free(text);
-    return count;
+int fprintf(FILE *__restrict file, const char *__restrict format, ...) {
+    WITH_ARGUMENTS(vfprintf(file, format, arguments));
 }
-
-int vswprintf(wchar_t *__restrict to, size_t size, const wchar_t *__restrict format,
-              va_list arguments) {
-    char *text = print(format, arguments);
-    size_t count = text && size ? mbstowcs(to, text, size) : (size_t)-1;
-
-    free(text);
-    if (count < size)
-        return count;
-    if (count == size)
-        errno = EOVERFLOW;
-    if (size)
-        to[count == size ? size - 1 : 0] = 0;
-    return -1;
+int dprintf(int file, const char *__restrict format, ...) {
+    WITH_ARGUMENTS(vdprintf(file, format, arguments));
 }
-
 int vwprintf(const wchar_t *__restrict format, va_list arguments) {
     return vfwprintf(stdout, format, arguments);
 }

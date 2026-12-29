@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 #define hidden __attribute__((visibility("hidden")))
-#if defined MINUX_READER
+#if defined MINUX_INNER_FILE
 /* Those would be second names for functions that only work inside. */
 #define weak_alias(old, new) extern int minux_no_alias
 #elif defined MINUX_MATH_ALIAS

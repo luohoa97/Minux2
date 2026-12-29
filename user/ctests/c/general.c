@@ -95,6 +95,40 @@ static void test_scanning(void) {
     fclose(file);
 }
 
+static void test_printing(void) {
+    CHECK_TEXT("0x1.8p+0 -0X1.FEP+7 0x0p+0", "%a %A %a", 1.5, -255.0, 0.0);
+    CHECK_TEXT("two one    3", "%2$s %1$s %4$*3$d", "one", "two", 4, 3);
+    CHECK_TEXT("größe ö|   ab", "%ls %lc|%5.2ls", L"größe", L'ö', L"abc");
+    CHECK_TEXT("1e+100 1.7976931348623157e+308 5e-324", "%g %.17g %.1g", 1e100, DBL_MAX, 5e-324);
+    CHECK_TEXT("0.1000000000000000055511151231257827", "%.34f", 0.1);
+    CHECK_TEXT("-1 65535 18446744073709551615 -0x5", "%hhd %hu %zu -%#x", 255, 65535, SIZE_MAX, 5);
+    CHECK_TEXT("+7| 7|7   |0007|  007", "%+d|% d|%-4d|%04d|%5.3d", 7, 7, 7, 7, 7);
+    CHECK_TEXT("inf -INF nan", "%f %F %g", INFINITY, -INFINITY, NAN);
+    int middle = 0;
+    CHECK_TEXT("abcdef", "abc%ndef", &middle);
+    CHECK(middle == 3);
+    errno = ENOENT;
+    CHECK_TEXT("No such file or directory", "%m");
+
+    char *end;
+    CHECK(strtod("0x1.8p1z", &end) == 3 && *end == 'z' && isinf(strtod("1e999", 0)));
+    CHECK(strtod("4.9e-324", 0) == 4.9e-324 && strtof("16777217", 0) == 16777216);
+    CHECK(strtod("nan", &end) != 0 && !*end && strtold("1e1", 0) == 10);
+    errno = 0;
+    CHECK(strtol("99999999999999999999", &end, 10) == LONG_MAX && errno == ERANGE && !*end);
+    CHECK(strtoul("-1", 0, 0) == ULONG_MAX && strtol("0777", 0, 0) == 511 && strtol("zz", 0, 36) == 1295);
+    CHECK(strtol(" x", &end, 10) == 0 && *end == ' ' && atoi("-12a") == -12);
+
+    FILE *file = tmpfile();
+    char text[400], back[400];
+    memset(text, 'x', sizeof text);
+    text[399] = 0;
+    CHECK(file && fprintf(file, "%s", text) == 399 && fprintf(file, "%c%d", 0, 5) == 2);
+    rewind(file);
+    CHECK(fread(back, 1, 400, file) == 400 && !memcmp(text, back, 400) && getc(file) == '5');
+    CHECK(fclose(file) == 0);
+}
+
 static void test_wide(void) {
     wchar_t text[40], *end, *rest;
     mbstate_t state = {0};
@@ -208,6 +242,7 @@ int test_general(void) {
     setlocale(LC_ALL, "C.UTF-8");
     test_more_math();
     test_scanning();
+    test_printing();
     test_wide();
     test_searching();
     test_text();
