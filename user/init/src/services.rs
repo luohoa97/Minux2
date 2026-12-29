@@ -523,7 +523,18 @@ const WESTON_PANEL: Service = Service {
 };
 
 const WESTON_TERMINAL: Service = Service {
+    file: &[],
+    loaded: Some("weston-terminal"),
+    argument: 0,
+    frames: 2800,
     uses: USES_WESTON,
+    environment: WESTON_PANEL.environment,
+    extras: &[
+        Extra::OwnSpace,
+        Extra::Memory(2000),
+        Extra::OwnEndpoint,
+        Extra::Log,
+    ],
     ..TERMINAL_WINDOW
 };
 

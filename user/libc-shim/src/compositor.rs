@@ -138,21 +138,52 @@ impl Pages {
         };
         let first = match found {
             Some(first) => first,
-            None => {
-                let first = self.end.get();
-                while self.end.get() < first + count {
-                    if self.add_frame().is_err() {
-                        self.release(first, self.end.get() - first);
-                        return None;
-                    }
-                }
-                first
-            }
+            None => self.add_frames(count)?,
         };
+        Some(self.clear(first, count))
+    }
+
+    /// Makes that many frames in a row, and returns the first.
+    fn add_frames(&self, count: u64) -> Option<u64> {
+        let first = self.end.get();
+        while self.end.get() < first + count {
+            if self.add_frame().is_err() {
+                self.release(first, self.end.get() - first);
+                return None;
+            }
+        }
+        Some(first)
+    }
+
+    /// The caller has just got these pages.
+    fn clear(&self, first: u64, count: u64) -> *mut u8 {
         let start = (self.start + first * FRAME_SIZE) as *mut u8;
         // SAFETY: it's mapped, and nothing uses it any more.
         unsafe { start.write_bytes(0, (count * FRAME_SIZE) as usize) };
-        Some(start)
+        start
+    }
+
+    /// Adds zeroed pages at the end of what [`Self::allocate`] returned, if nothing else
+    /// is there.
+    pub fn extend(&self, start: *mut u8, old: usize, new: usize) -> bool {
+        let next = self.page(start) + (old as u64).div_ceil(FRAME_SIZE);
+        let count = self.page(start) + (new as u64).div_ceil(FRAME_SIZE) - next;
+        let is_free = {
+            let mut free = self.free.borrow_mut();
+            let range = free.iter_mut().find(|range| range.0 == next);
+            range.is_some_and(|range| {
+                let is_enough = range.1 >= count;
+                if is_enough {
+                    *range = (range.0 + count, range.1 - count);
+                }
+                is_enough
+            })
+        };
+        if !is_free && (next != self.end.get() || self.add_frames(count).is_none()) {
+            return false;
+        }
+        self.clear(next, count);
+        true
     }
 
     /// The compositor may still show what was there. Then it shows what comes next,
