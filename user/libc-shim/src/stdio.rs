@@ -5,17 +5,16 @@ use crate::{
     descriptors::{self, AT_FDCWD, close, fail, name_at, open_path, write_bytes},
     files::Failure,
     heap::{free, malloc, realloc},
-    lock::hold,
+    lock::{self, hold},
     posix::{EINVAL, ENOSYS, errno, output, set_errno, strerror},
     shared::private_memory,
     stdlib::abort,
 };
 use core::{
-    ffi::{CStr, VaList, c_char, c_void},
+    ffi::{CStr, c_char, c_void},
     ptr::{self, null_mut},
     slice,
 };
-use libc_core::{format, scan};
 
 const EOF: i32 = -1;
 const ROOM: usize = 1024;
@@ -284,6 +283,48 @@ unsafe extern "C" fn fdopen(number: i32, mode: *const c_char) -> *mut Stream {
         return null_mut();
     }
     make(number)
+}
+
+/// Opens another file in place of a stream's, under the same number. Without a name it
+/// fails, because the mode of an open file can't change.
+///
+/// # Safety
+/// `stream` must be open, and the others C strings or null.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn freopen(
+    name: *const c_char,
+    mode: *const c_char,
+    stream: *mut Stream,
+) -> *mut Stream {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        (*stream).settle();
+        let flags = flags_of(CStr::from_ptr(mode).to_bytes());
+        let opened = match flags {
+            Some(flags) if !name.is_null() => {
+                name_at(AT_FDCWD, name).and_then(|name| open_path(name, flags))
+            }
+            _ => {
+                set_errno(EINVAL);
+                fclose(stream);
+                return null_mut();
+            }
+        };
+        match opened {
+            Ok(number) => {
+                descriptors::dup2(number, (*stream).number);
+                close(number);
+                ((*stream).ended, (*stream).failed) = (false, false);
+                stream
+            }
+            Err(why) => {
+                fclose(stream);
+                fail(why);
+                null_mut()
+            }
+        }
+    }
 }
 
 /// A file without a name, in this program's own memory. It's gone once it's closed.
@@ -821,150 +862,6 @@ unsafe extern "C" fn puts(text: *const c_char) -> i32 {
     }
 }
 
-/// Formats text and hands it to `write`, which returns whether that worked.
-///
-/// # Safety
-/// As for `printf` in C.
-unsafe fn print(
-    text: *const c_char,
-    arguments: &mut VaList,
-    mut write: impl FnMut(&[u8]) -> bool,
-) -> i32 {
-    /// Pieces are collected here, because each one can be a call to another
-    /// program.
-    const ROOM: usize = 256;
-    let (mut buffer, mut used) = ([0; ROOM], 0);
-    let (mut length, mut works) = (0_usize, true);
-    let mut add = |bytes: &[u8]| {
-        length += bytes.len();
-        if used + bytes.len() > ROOM {
-            works &= write(&buffer[..used]);
-            used = 0;
-        }
-        match buffer.get_mut(used..used + bytes.len()) {
-            Some(place) => {
-                place.copy_from_slice(bytes);
-                used += bytes.len();
-            }
-            None => works &= write(bytes),
-        }
-    };
-    // SAFETY: the caller guarantees it.
-    let result = unsafe { format::format(&mut add, CStr::from_ptr(text), arguments) };
-    if used > 0 {
-        works &= write(&buffer[..used]);
-    }
-    match result {
-        Ok(()) if works => length as i32,
-        Ok(()) => EOF,
-        Err(_) => set_errno(EINVAL),
-    }
-}
-
-// The ones without a `v` are in `float.rs`.
-
-/// # Safety
-/// As in C.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vfprintf(
-    stream: *mut Stream,
-    text: *const c_char,
-    mut arguments: VaList,
-) -> i32 {
-    let _lock = hold();
-    // SAFETY: the caller guarantees it.
-    unsafe { print(text, &mut arguments, |bytes| write(stream, bytes)) }
-}
-
-/// # Safety
-/// As in C.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vprintf(text: *const c_char, mut arguments: VaList) -> i32 {
-    let _lock = hold();
-    // SAFETY: the caller guarantees it.
-    unsafe { print(text, &mut arguments, print_all) }
-}
-
-/// # Safety
-/// As in C.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vdprintf(file: i32, text: *const c_char, mut arguments: VaList) -> i32 {
-    let _lock = hold();
-    let write = |bytes: &[u8]| write_bytes(file, bytes).map_err(fail).is_ok();
-    // SAFETY: the caller guarantees it.
-    unsafe { print(text, &mut arguments, write) }
-}
-
-/// # Safety
-/// As in C.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vsnprintf(
-    result: *mut u8,
-    size: usize,
-    text: *const c_char,
-    mut arguments: VaList,
-) -> i32 {
-    let _lock = hold();
-    // The last byte is for the zero at the end.
-    let room = size.saturating_sub(1);
-    let mut used = 0;
-    let add = |bytes: &[u8]| {
-        let fits = bytes.len().min(room - used);
-        if fits > 0 {
-            // SAFETY: the caller guarantees `size` bytes, which this stays inside.
-            unsafe {
-                result
-                    .add(used)
-                    .copy_from_nonoverlapping(bytes.as_ptr(), fits)
-            };
-        }
-        used += fits;
-        true
-    };
-    // SAFETY: the caller guarantees it.
-    let length = unsafe { print(text, &mut arguments, add) };
-    if size > 0 {
-        // SAFETY: at most `room`, which is inside.
-        unsafe { result.add(used).write(0) };
-    }
-    length
-}
-
-/// # Safety
-/// As in C.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vsprintf(result: *mut u8, text: *const c_char, arguments: VaList) -> i32 {
-    let _lock = hold();
-    // SAFETY: the caller guarantees that there is enough room.
-    unsafe { vsnprintf(result, i32::MAX as usize, text, arguments) }
-}
-
-/// # Safety
-/// As in C.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vasprintf(
-    result: *mut *mut u8,
-    text: *const c_char,
-    arguments: VaList,
-) -> i32 {
-    let _lock = hold();
-    // SAFETY: the caller guarantees it. The copy leaves the arguments for the
-    // second time.
-    let length = unsafe { vsnprintf(null_mut(), 0, text, arguments.clone()) };
-    let Ok(size) = usize::try_from(length) else {
-        return length;
-    };
-    let block = malloc(size + 1);
-    if block.is_null() {
-        return -1;
-    }
-    // SAFETY: as above, and the block has this size.
-    unsafe {
-        result.write(block);
-        vsnprintf(block, size + 1, text, arguments)
-    }
-}
-
 /// Ends the program because an `assert` failed.
 ///
 /// # Safety
@@ -1003,14 +900,13 @@ unsafe extern "C" fn __assert_fail(
     abort()
 }
 
-/// # Safety
-/// As in C.
+/// Every file has the same lock.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn sscanf(from: *const c_char, format: *const c_char, mut arguments: ...) -> i32 {
-    let _lock = hold();
-    // SAFETY: the caller guarantees it.
-    unsafe {
-        let from = CStr::from_ptr(from).to_bytes();
-        scan::scan(from, CStr::from_ptr(format), &mut arguments)
-    }
+extern "C" fn flockfile(_stream: *mut Stream) {
+    lock::keep();
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn funlockfile(_stream: *mut Stream) {
+    lock::let_go();
 }

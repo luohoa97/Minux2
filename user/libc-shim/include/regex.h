@@ -3,6 +3,10 @@
 
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef long regoff_t;
 
 typedef struct {
@@ -45,3 +49,7 @@ int regexec(const regex_t *pattern, const char *text, size_t count, regmatch_t *
             int flags);
 void regfree(regex_t *pattern);
 size_t regerror(int error, const regex_t *pattern, char *to, size_t size);
+
+#ifdef __cplusplus
+}
+#endif

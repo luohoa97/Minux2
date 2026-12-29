@@ -439,20 +439,6 @@ fn grants_fit_in_a_badge_and_run_out() {
 }
 
 #[test]
-fn makes_paths() {
-    let mut s = server();
-    assert_eq!(s.make_path(b"/var/users/me/.new", 0), Ok(()));
-    let made = s.grant(b"/var/users/me/.new", BOTH).unwrap();
-    // It leaves what is there alone.
-    assert_eq!(s.make_path(b"/var/users/me/.new", 0), Ok(()));
-    assert_eq!(s.grant(b"/var/users/me/.new", BOTH), Ok(made));
-    assert_eq!(s.make_path(b"/..", 0), Err(NotAllowed));
-    assert_eq!(s.make_path(b"var", 0), Err(BadArgument));
-    s.make("f", "1");
-    assert_eq!(s.make_path(b"/f/g", 0), Err(NotDirectory));
-}
-
-#[test]
 fn open_flags() {
     let mut s = server();
     assert_eq!(s.o(0, "f", RW), Err(NotFound));

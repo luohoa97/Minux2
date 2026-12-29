@@ -26,8 +26,7 @@ pub enum Extra {
     File(&'static str),
     /// A directory by its absolute path, or a file, and the [`abi::rights`] to read
     /// or write there. The program must use the role "files". If it doesn't exist,
-    /// this is like a missing [`Self::File`], but if the program may write there, the
-    /// directory gets made.
+    /// this is like a missing [`Self::File`].
     Directory(&'static str, u8),
     /// Every program that was loaded with the kernel, with the files that those
     /// need, only to read.
@@ -46,10 +45,6 @@ pub enum Extra {
     Network(&'static str),
     /// Lets the program play sound. It must use the role "sound".
     Sound,
-    /// Lets the program open windows, as if a shell had started it: it finds the compositor
-    /// on its start page, and never says that it's ready. It must use the role
-    /// "compositor".
-    Window,
     /// Lets the program find out where its memory is, to tell a device. The device can
     /// use any memory, so this program is as trusted as the kernel.
     Dma,
@@ -57,7 +52,7 @@ pub enum Extra {
     /// callers apart, and hand them out.
     OwnEndpoint,
     /// A notification that makes init start the first of these services that doesn't run.
-    /// A program can have several, but no two may begin with the same service.
+    /// A program can have one of these.
     Opener(&'static [&'static str]),
 }
 
@@ -573,52 +568,6 @@ const WESTON_PANEL: Service = Service {
     ..NAME_SERVER
 };
 
-/// That with a button for the browser. Without this, the button does nothing.
-const fn online_panel_extras(terminals: &'static [&'static str]) -> [Extra; 9] {
-    [
-        Extra::OwnSpace,
-        Extra::Memory(6000),
-        Extra::Log,
-        WESTON_SETTINGS,
-        Extra::Directory("/usr/share/backgrounds", rights::READ),
-        Extra::Opener(terminals),
-        FONTS,
-        FONT_SETTINGS,
-        Extra::Opener(&[BROWSER.name]),
-    ]
-}
-
-/// The browser that the panel opens. It gets what `user/netsurf/netsurf.needs` says and no
-/// more, as from a shell, so a change there belongs here too.
-const BROWSER: Service = Service {
-    name: "browser",
-    file: &[],
-    loaded: Some("netsurf"),
-    argument: 0,
-    frames: 34600,
-    uses: &[
-        USES_WESTON[0],
-        FROM_FILES,
-        Use {
-            role: "network",
-            provider: "net",
-        },
-    ],
-    environment: &[("HOME", "/var/users/me"), ("LANG", "C.UTF-8")],
-    extras: &[
-        Extra::Window,
-        Extra::OwnSpace,
-        Extra::Memory(32768),
-        Extra::Network("internet"),
-        Extra::Directory("/usr/share/netsurf", rights::READ),
-        Extra::Directory("/usr/share/certificates", rights::READ),
-        Extra::Directory("/etc/certificates", rights::READ),
-        Extra::Directory("/var/users/me/.netsurf", READ_WRITE),
-    ],
-    keep: Keep::WhenAsked,
-    ..NAME_SERVER
-};
-
 const WESTON_TERMINAL: Service = Service {
     file: &[],
     loaded: Some("weston-terminal"),
@@ -696,10 +645,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     WESTON,
-    Service {
-        extras: &online_panel_extras(TERMINALS),
-        ..WESTON_PANEL
-    },
+    WESTON_PANEL,
     Service {
         keep: Keep::WhenAsked,
         ..WESTON_TERMINAL
@@ -745,7 +691,6 @@ pub const WESTON_DESKTOP: &[Service] = &[
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
-    BROWSER,
 ];
 
 /// The same, but it ends with fish, and has only one.
@@ -754,8 +699,13 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     WESTON_INPUT_DRIVER,
     WESTON,
     Service {
-        // That one always runs, so nothing opens another.
-        extras: &online_panel_extras(&[WESTON_TERMINAL.name]),
+        extras: &[
+            Extra::OwnSpace,
+            Extra::Memory(6000),
+            Extra::Log,
+            WESTON_SETTINGS,
+            Extra::Directory("/usr/share/backgrounds", rights::READ),
+        ],
         ..WESTON_PANEL
     },
     WESTON_TERMINAL,
@@ -770,7 +720,6 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NETWORK_SERVICE,
     SOUND_CARD_DRIVER,
     SOUND_SERVICE,
-    BROWSER,
 ];
 
 /// That without internet, and with more terminals.
@@ -913,16 +862,6 @@ const FISH_ENVIRONMENT: &[(&str, &str)] = &[
     ("TERM", "xterm-256color"),
 ];
 
-/// That and one more.
-const fn fish_environment_with(
-    more: (&'static str, &'static str),
-) -> [(&'static str, &'static str); FISH_ENVIRONMENT.len() + 1] {
-    let mut all = [more; FISH_ENVIRONMENT.len() + 1];
-    let (first, _) = all.split_at_mut(FISH_ENVIRONMENT.len());
-    first.copy_from_slice(FISH_ENVIRONMENT);
-    all
-}
-
 /// Fish with a console, internet and files.
 const SERIAL_FISH: Service = Service {
     name: "fish",
@@ -942,10 +881,9 @@ const EASTON_FISH: Service = Service {
     ..SERIAL_FISH
 };
 
-/// This has enough memory for a browser, so it also says which one opens links.
+/// This has enough memory for a browser.
 const WESTON_FISH: Service = Service {
     uses: ONLINE_WESTON_SHELL.uses,
-    environment: &fish_environment_with(("BROWSER", "netsurf")),
     frames: 47600,
     extras: &desktop_fish_extras(10000, 34600),
     ..EASTON_FISH
@@ -954,7 +892,6 @@ const WESTON_FISH: Service = Service {
 /// Without internet, sound and a browser.
 const OFFLINE_WESTON_FISH: Service = Service {
     uses: WESTON_SHELL.uses,
-    environment: FISH_ENVIRONMENT,
     frames: 18500,
     extras: &fish_extras_offline(10000, 5500),
     ..WESTON_FISH
