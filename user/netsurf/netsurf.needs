@@ -1,3 +1,5 @@
+# The button in Weston's panel starts it without a shell, so `BROWSER` in
+# `user/init/src/services.rs` has to say the same.
 window
 memory 32768
 # A page can lead to any computer, so it may reach all public ones. None in the same

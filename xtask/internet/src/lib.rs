@@ -380,6 +380,8 @@ impl Visitor {
     fn answer(&mut self, request: &str, visits: &mut usize) -> Vec<u8> {
         let path = request.split(' ').nth(1).unwrap_or("");
         let host = request.lines().find_map(|line| line.strip_prefix("Host: "));
+        // Fish's version is part of the path.
+        let is_help = host == Some("fishshell.com") && path.starts_with("/docs/");
         // Some have another header after the status.
         let (status, body) = match path {
             "/" => ("200 OK", HELLO.into()),
@@ -401,6 +403,7 @@ impl Visitor {
             "/page" => ("200 OK", PAGE.into()),
             "/next" | "/next?A_b" => ("200 OK", NEXT.into()),
             "/long" => ("200 OK", LONG.into()),
+            _ if is_help => ("200 OK", NEXT.into()),
             "/style.css" => ("200 OK", STYLE.into()),
             "/picture.gif" => ("200 OK", PICTURE.into()),
             "/away" => ("302 Found\r\nLocation: http://two.example.com/", Vec::new()),
@@ -410,6 +413,7 @@ impl Visitor {
         self.curt = matches!(path, "/www" | "/curt");
         let kind = match path {
             "/page" | "/long" | "/next" | "/next?A_b" => "text/html",
+            _ if is_help => "text/html",
             "/style.css" => "text/css",
             "/picture.gif" => "image/gif",
             _ => "text/plain",

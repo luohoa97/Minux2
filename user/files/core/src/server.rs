@@ -154,6 +154,22 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         self.make_grant(node, rights)
     }
 
+    /// Makes the directories of an absolute path that are missing.
+    pub fn make_path(&mut self, path: &[u8], now: u64) -> Result<(), Failure> {
+        let path = path.strip_prefix(b"/").ok_or(Failure::BadArgument)?;
+        let mut at = TOP;
+        for name in path.split(|byte| *byte == b'/').filter(|n| !n.is_empty()) {
+            at = match self.tree.walk(at, name) {
+                Err(Failure::NotFound) => {
+                    let last = self.tree.walk_to_last(at, name)?;
+                    self.tree.create(last.directory, last.name, true, now)?
+                }
+                result => result?,
+            };
+        }
+        Ok(())
+    }
+
     fn make_grant(&self, node: u32, rights: u8) -> Result<Grant, Failure> {
         if rights & RIGHTS == 0 {
             return Err(Failure::NotAllowed);

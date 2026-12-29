@@ -44,6 +44,12 @@ const HOSTS: &[Host] = &[
         certificate_for: "www.example.com",
         ..GOOD
     },
+    // Where fish's `help` leads.
+    Host {
+        name: "fishshell.com",
+        certificate_for: "fishshell.com",
+        ..GOOD
+    },
     Host {
         name: "old.example.com",
         certificate_for: "old.example.com",
