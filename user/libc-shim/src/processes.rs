@@ -30,7 +30,7 @@ use rt::{
     Endpoint,
     files::flags,
     loader::{self, LoadError},
-    network::{self, MAX_RULES, host_in},
+    network::{self, MAX_RULES, host_in, www_form},
     object::{Status, copy, delete, make_region, reset, status, watch},
     shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SPACE},
     start::{self, Builder, Full, Needs, Network},
@@ -656,9 +656,17 @@ fn grant_network(needs: Network, arguments: &[String], region: u64) -> Result<Op
     let rules = match needs {
         Network::Nothing => return Ok(None),
         Network::All => String::from("*"),
-        Network::Named => {
+        Network::Named | Network::NamedWithWww => {
             let hosts = arguments.iter().skip(1).filter_map(|text| host_in(text));
-            hosts.collect::<Vec<_>>().join(" ")
+            let forms = hosts.flat_map(|host| {
+                let other = match needs {
+                    Network::NamedWithWww => www_form(host),
+                    _ => None,
+                };
+                let all = [Some(("", host)), other].into_iter().flatten();
+                all.map(|(before, rest)| [before, rest].concat())
+            });
+            forms.collect::<Vec<_>>().join(" ")
         }
     };
     if rules.is_empty() {
