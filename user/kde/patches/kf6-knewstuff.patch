@@ -1,0 +1,13 @@
+diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
+index d8e411f..10bf0a8 100644
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -149,7 +149,7 @@ ecm_generate_headers(KNewStuffCore_CamelCase_HEADERS
+   REQUIRED_HEADERS KNewStuffCore_HEADERS
+ )
+ 
+-install(TARGETS KF6NewStuffCore EXPORT KF6NewStuffCoreTargets ${KF_INSTALL_TARGETS_DEFAULT_ARGS})
++install(TARGETS KF6NewStuffCore knscore_jobs_static EXPORT KF6NewStuffCoreTargets ${KF_INSTALL_TARGETS_DEFAULT_ARGS})
+ 
+ install(
+     FILES

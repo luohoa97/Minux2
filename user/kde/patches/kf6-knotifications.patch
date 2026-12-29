@@ -1,0 +1,13 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 829872e..f11b0df 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -77,7 +77,7 @@ find_package(KF6Config ${KF_DEP_VERSION} REQUIRED)
+ 
+ if (NOT APPLE AND NOT ANDROID AND NOT WIN32 AND NOT HAIKU OR (WIN32 AND NOT WITH_SNORETOAST))
+     find_package(Qt6 ${REQUIRED_QT_VERSION} CONFIG REQUIRED DBus)
+-    find_package(Canberra REQUIRED)
++    find_package(Canberra)
+     set_package_properties(Canberra PROPERTIES
+         PURPOSE "Needed to build audio notification support")
+     if (TARGET Canberra::Canberra)

@@ -1,0 +1,506 @@
+//! KDE for Minux, with the Qt from [`crate::qt`]: Plasma's desktop, and Dolphin.
+//!
+//! The sources are too big for this repository, so they get downloaded. `user/kde/patches`
+//! has what Minux changes in them. Each package gets installed into a directory that looks
+//! like the root of a system, where the next one finds it.
+
+mod packages;
+
+use crate::{
+    Entry, Result, download, entries,
+    lxqt::{Parts, below, replace},
+    qt::{self, Tools},
+    root,
+};
+use packages::{PACKAGES, Package, SHELL};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// Where the paths of the packages start.
+const SERVER: &str = "https://snapshot.ubuntu.com/ubuntu/20261229T000000Z/";
+
+/// What no package needs here. `find.cmake` skips them if they aren't there.
+const LEFT_OUT: &[&str] = &[
+    "autotests",
+    "coin",
+    "dist",
+    "doc",
+    "docs",
+    "examples",
+    "po",
+    "poqm",
+    "tests",
+];
+
+/// For every package.
+const SETTINGS: &[&str] = &[
+    "BUILD_SHARED_LIBS=OFF",
+    "CMAKE_INSTALL_PREFIX=/usr",
+    "BUILD_DESIGNERPLUGIN=OFF",
+    "BUILD_PYTHON_BINDINGS=OFF",
+    "BUILD_TESTING=OFF",
+    "BUILD_WITH_QT6=ON",
+    "KDE_INSTALL_USE_QT_SYS_PATHS=OFF",
+    "KF_IGNORE_PLATFORM_CHECK=ON",
+    "QT_BUILD_EXAMPLES=OFF",
+    "QT_BUILD_TESTS=OFF",
+    "QT_GENERATE_SBOM=OFF",
+    "QT_QML_NO_CACHEGEN=ON",
+    "WITH_X11=OFF",
+    // There are no translations yet.
+    "GETTEXT_MSGFMT_EXECUTABLE=/bin/false",
+    "GETTEXT_MSGMERGE_EXECUTABLE=/bin/false",
+];
+
+/// The packages that have programs for this computer, which the build for Minux runs.
+const HOST_PACKAGES: &[(&str, &[&str])] = &[
+    ("qt6-shadertools", &[]),
+    (
+        "qt6-declarative",
+        &[
+            "CMAKE_DISABLE_FIND_PACKAGE_Qt6ShaderTools=ON",
+            "CMAKE_DISABLE_FIND_PACKAGE_Qt6ShaderToolsTools=ON",
+        ],
+    ),
+];
+
+const HOST_SETTINGS: &[&str] = &[
+    "BUILD_SHARED_LIBS=OFF",
+    "CMAKE_BUILD_TYPE=Release",
+    "QT_BUILD_EXAMPLES=OFF",
+    "QT_BUILD_TESTS=OFF",
+    "QT_GENERATE_SBOM=OFF",
+    "QT_SKIP_AUTO_PLUGIN_INCLUSION=ON",
+];
+
+/// The programs, with the package that each comes from.
+const PROGRAMS: &[(&str, &str)] = &[("plasmashell", "plasma-workspace"), ("dolphin", "dolphin")];
+
+/// What init starts, in place of its own list.
+pub const SERVICES: &str = include_str!("../services/kde");
+
+/// What programs read from `/usr/share`. The rest is for building other programs.
+const SHARED: &[&str] = &[
+    "applications",
+    "color-schemes",
+    "config.kcfg",
+    "desktop-directories",
+    "dolphin",
+    "icons",
+    "kf6",
+    "kio",
+    "knotifications6",
+    "plasma",
+    "solid",
+];
+
+/// Builds what is missing.
+pub fn parts() -> Result<Parts> {
+    let ours = root().join("user/kde");
+    let place = build()?;
+    let tree = place.join("root");
+    let prefix = tree.join("usr");
+    let strip = |name: &'static str| -> Result<_> {
+        let stripped = place.join(name).with_extension("stripped");
+        qt::strip(&prefix.join("bin").join(name), &stripped)?;
+        Ok((name, stripped))
+    };
+    let mut usr = Vec::new();
+    for &name in SHARED {
+        let directory = prefix.join("share").join(name);
+        if directory.exists() {
+            usr.push(Entry {
+                path: format!("share/{name}"),
+                contents: None,
+            });
+            usr.extend(below(&format!("share/{name}/"), entries(&directory)?));
+        }
+    }
+    let paths: BTreeSet<_> = usr.iter().map(|entry| entry.path.clone()).collect();
+    // Without the one for `NAME-symbolic`, KDE takes the one for `NAME`.
+    let has_twin = |path: &str| {
+        let name = path.strip_suffix("-symbolic.svg");
+        name.is_some_and(|name| paths.contains(&format!("{name}.svg")))
+    };
+    usr.retain(|entry| !is_spare(&entry.path) && !has_twin(&entry.path));
+    let modules = entries(&prefix.join("lib/qml"))?;
+    usr.extend(["lib", "lib/qml"].map(|path| Entry {
+        path: path.to_owned(),
+        contents: None,
+    }));
+    usr.extend(below("lib/qml/", modules).into_iter().filter(|entry| {
+        let end = entry.path.rsplit(['.', '/']).next().unwrap_or_default();
+        entry.contents.is_none() || !["a", "o", "qmltypes"].contains(&end)
+    }));
+    // For KDE, there is only a type of file if it finds one of these by its name. What it
+    // knows about them is in Qt.
+    usr.extend(mime_types()?);
+    let menus = entries(&tree.join("etc/xdg/menus"))?;
+    let mut etc = below("etc/xdg/menus/", menus);
+    etc.push(Entry {
+        path: "etc/xdg/menus".to_owned(),
+        contents: None,
+    });
+    // The programs of Minux itself have their buttons from here.
+    let ours_too = entries(&root().join("user/lxqt/files/usr/share/applications"))?;
+    replace(&mut usr, below("share/applications/", ours_too));
+    // KDE's settings that differ from what its programs do without any.
+    replace(&mut usr, entries(&ours.join("files/usr"))?);
+    replace(&mut etc, below("etc/", entries(&ours.join("files/etc"))?));
+    Ok(Parts {
+        usr,
+        etc,
+        programs: vec![strip("plasmashell")?],
+        others: vec![strip("dolphin")?],
+    })
+}
+
+/// Where everything is while it gets built.
+struct Build {
+    tools: Tools,
+    sources: PathBuf,
+    /// Has a directory for each package.
+    place: PathBuf,
+    /// Has what the packages installed.
+    tree: PathBuf,
+    /// For every package, with the paths.
+    settings: Vec<String>,
+    /// What [`source`] says about each package.
+    keys: BTreeMap<&'static str, String>,
+}
+
+/// Builds and installs all packages, and returns the directory with everything.
+fn build() -> Result<PathBuf> {
+    let tools = qt::tools()?;
+    let sources = root().join("target/kde");
+    let glue = root().join("user/kde/glue");
+    // Beside the Qt that it was built with.
+    let place = tools.qt.with_file_name("kde");
+    let tree = place.join("root");
+    let mut keys = BTreeMap::new();
+    for package in PACKAGES {
+        keys.insert(package.name, source(&sources, package)?);
+    }
+    let all_keys: String = keys.values().map(String::as_str).collect();
+    let settings = settings(&tools, &place, &glue);
+    let mut build = Build {
+        tools,
+        sources,
+        place,
+        tree,
+        settings,
+        keys,
+    };
+    let descriptions = build.tree.join("usr/share/pkgconfig");
+    describe_wayland(&build.tools, &descriptions)?;
+    build.tools.packages = Some(descriptions);
+
+    // Asking Ninja about every package takes minutes, even if there's nothing to do.
+    let mut parts = [
+        all_keys.clone(),
+        build.settings.concat(),
+        include_str!("kde/packages.rs").to_owned(),
+    ]
+    .concat()
+    .into_bytes();
+    for directory in [&glue, &root().join("user/kde/tools"), &build.tools.sysroot] {
+        for entry in entries(directory)? {
+            // The programs get linked again below if only this one changed.
+            if entry.path != "lib/libc.a" {
+                parts.extend(entry.path.into_bytes());
+                parts.extend(entry.contents.unwrap_or_default());
+            }
+        }
+    }
+    let state = hash_of(&parts);
+    let done = build.place.join("done");
+    if fs::read_to_string(&done).is_ok_and(|old| old == state) {
+        for (name, package) in PROGRAMS {
+            let directory = build.place.join(package);
+            build.tools.forget_old(&directory.join("bin").join(name))?;
+            build.tools.install(&directory, &build.tree)?;
+        }
+        return Ok(build.place);
+    }
+
+    build.host_tools()?;
+    let find = fs::read_to_string(glue.join("find.cmake"))?;
+    for (number, package) in PACKAGES.iter().enumerate() {
+        println!(
+            "Building {} ({} of {})",
+            package.name,
+            number + 1,
+            PACKAGES.len()
+        );
+        build.package(package, &[], &find)?;
+    }
+    // This one is in the middle, but its program has to have the parts from all of them.
+    println!("Building Plasma's desktop");
+    for package in PACKAGES
+        .iter()
+        .filter(|package| package.name == "plasma-workspace")
+    {
+        build.package(package, SHELL, &[find.as_str(), &all_keys].concat())?;
+    }
+    fs::write(done, state)?;
+    Ok(build.place)
+}
+
+/// What CMake has to know for every package, without the `-D`.
+fn settings(tools: &Tools, place: &Path, glue: &Path) -> Vec<String> {
+    let mut settings: Vec<_> = SETTINGS.iter().map(|&setting| setting.to_owned()).collect();
+    let prefixes = format!("{};{}", place.join("root/usr").display(), glue.display());
+    for name in [
+        "CMAKE_PREFIX_PATH",
+        "CMAKE_FIND_ROOT_PATH",
+        "QT_ADDITIONAL_PACKAGES_PREFIX_PATH",
+    ] {
+        settings.push(format!("{name}={prefixes}"));
+    }
+    for (name, path) in [
+        ("CMAKE_PROJECT_INCLUDE", glue.join("find.cmake")),
+        ("KF6_HOST_TOOLING", place.join("host-kde")),
+        ("MINUX_GLUE", glue.to_owned()),
+        (
+            "QT_ADDITIONAL_HOST_PACKAGES_PREFIX_PATH",
+            place.join("host"),
+        ),
+        (
+            "QtWaylandScanner_EXECUTABLE",
+            tools.host.join("libexec/qtwaylandscanner"),
+        ),
+    ] {
+        settings.push(format!("{name}={}", path.display()));
+    }
+    settings
+}
+
+impl Build {
+    /// Builds and installs a package. `key` is what else its settings depend on.
+    fn package(&self, package: &Package, more: &[&str], key: &str) -> Result<()> {
+        let own = [package.settings, more].concat();
+        let own = own.into_iter().map(str::to_owned);
+        let settings: Vec<_> = self.settings.iter().cloned().chain(own).collect();
+        let key = hash_of([&settings.concat(), key].concat().as_bytes());
+        let build = self.place.join(package.name);
+        self.start(&build, &[package.name])?;
+        let configured = build.join(if more.is_empty() {
+            "configured"
+        } else {
+            "configured-again"
+        });
+        if fs::read_to_string(&configured).is_ok_and(|old| old == key) {
+            return self.tools.install(&build, &self.tree);
+        }
+        // Old settings would stay in there. And the first build is without what only the
+        // second one has.
+        for file in ["CMakeCache.txt", "configured", "configured-again"] {
+            if file != "configured" || more.is_empty() {
+                forget(&build.join(file))?;
+            }
+        }
+        let settings: Vec<_> = settings
+            .iter()
+            .map(|setting| format!("-D{setting}"))
+            .collect();
+        let source = self.sources.join(package.name);
+        self.tools.configure_program(&source, &build, &settings)?;
+        self.tools.install(&build, &self.tree)?;
+        fs::write(configured, key)?;
+        Ok(())
+    }
+
+    /// Makes the directory for a build. Unpacked files have old times, so Ninja wouldn't see
+    /// that a package is another one now.
+    fn start(&self, build: &Path, packages: &[&str]) -> Result<()> {
+        let keys = packages.iter().filter_map(|name| self.keys.get(name));
+        let key: String = keys.map(String::as_str).collect();
+        let sources = build.join("sources");
+        if !fs::read_to_string(&sources).is_ok_and(|old| old == key) {
+            if build.exists() {
+                fs::remove_dir_all(build)?;
+            }
+            fs::create_dir_all(build)?;
+            fs::write(sources, key)?;
+        }
+        Ok(())
+    }
+
+    /// Builds the programs that run on this computer while the packages are built.
+    fn host_tools(&self) -> Result<()> {
+        let installed = self.place.join("host");
+        for (name, settings) in HOST_PACKAGES {
+            let build = self.place.join(format!("host-{name}"));
+            self.start(&build, &[name])?;
+            let configured = build.join("configured");
+            if !configured.exists() {
+                println!("Building the tools of {name} for this computer");
+                let prefix = format!("CMAKE_INSTALL_PREFIX={}", installed.display());
+                let settings = [HOST_SETTINGS, settings, &[&prefix]].concat();
+                self.tools
+                    .configure_host(&self.sources.join(name), &build, &settings)?;
+                fs::write(configured, "")?;
+            }
+            // The prefix is the whole path already.
+            self.tools.install(&build, Path::new(""))?;
+        }
+        let build = self.place.join("host-kde");
+        self.start(
+            &build,
+            &[
+                "kf6-breeze-icons",
+                "kf6-kcmutils",
+                "kf6-kconfig",
+                "kf6-sonnet",
+            ],
+        )?;
+        let sources = format!("KDE={}", self.sources.display());
+        let settings = [HOST_SETTINGS, &[&sources]].concat();
+        self.tools
+            .configure_host(&root().join("user/kde/tools"), &build, &settings)?;
+        self.tools.build(&build, &[])
+    }
+}
+
+/// Tells packages where the descriptions of Wayland's protocols are, as Wayland's own
+/// packages would.
+fn describe_wayland(tools: &Tools, directory: &Path) -> Result<()> {
+    fs::create_dir_all(directory)?;
+    let protocols = root().join("user/lxqt/source/wayland-protocols");
+    let wayland = root().join("user/libwayland/source/protocol");
+    let scanner = tools.programs.join("wayland-scanner");
+    for (name, version, text) in [
+        (
+            "wayland-protocols",
+            "1.50",
+            format!("pkgdatadir={}", protocols.display()),
+        ),
+        (
+            "wayland-scanner",
+            "1.25.0",
+            format!(
+                "pkgdatadir={}\nwayland_scanner={}",
+                wayland.display(),
+                scanner.display()
+            ),
+        ),
+    ] {
+        let text = format!("{text}\n\nName: {name}\nDescription: {name}\nVersion: {version}\n");
+        fs::write(directory.join(format!("{name}.pc")), text)?;
+    }
+    Ok(())
+}
+
+/// Downloads a package and changes what its patch says, unless that's done. Returns what
+/// tells this version of it from others.
+fn source(sources: &Path, package: &Package) -> Result<String> {
+    let name = package.name;
+    let patch = root()
+        .join("user/kde/patches")
+        .join(name)
+        .with_extension("patch");
+    let change = if patch.exists() {
+        fs::read(&patch)?
+    } else {
+        Vec::new()
+    };
+    let key = hash_of(&[package.sha256.as_bytes(), &change].concat());
+    let directory = sources.join(name);
+    let done = sources.join(format!("{name}.done"));
+    if fs::read_to_string(&done).is_ok_and(|old| old == key) {
+        return Ok(key);
+    }
+    println!("Downloading {name}");
+    let new = sources.join("new");
+    for old in [&directory, &new] {
+        if old.exists() {
+            fs::remove_dir_all(old)?;
+        }
+    }
+    download(&new, &format!("{SERVER}{}", package.path), package.sha256)?;
+    // Everything is in one directory, which has the version in its name.
+    let inside = fs::read_dir(&new)?.filter_map(|entry| Some(entry.ok()?.path()));
+    let inside = inside.into_iter().find(|path| path.is_dir());
+    fs::rename(inside.ok_or("a package has no directory")?, &directory)?;
+    fs::remove_dir_all(&new)?;
+    for name in LEFT_OUT {
+        let path = directory.join(name);
+        if path.exists() {
+            fs::remove_dir_all(path)?;
+        }
+    }
+    if patch.exists() {
+        qt::apply(&patch, &directory)?;
+    }
+    fs::write(done, &key)?;
+    Ok(key)
+}
+
+fn hash_of(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn forget(file: &Path) -> Result<()> {
+    if file.exists() {
+        fs::remove_file(file)?;
+    }
+    Ok(())
+}
+
+/// An empty file for each type of file that Qt knows, in a directory for each kind.
+fn mime_types() -> Result<Vec<Entry>> {
+    let list = qt::source(&root().join("target"))?
+        .join("src/corelib/mimetypes/3rdparty/tika-mimetypes.xml");
+    let list = fs::read_to_string(list)?;
+    let types = list.split("<mime-type type=\"").skip(1);
+    let types: BTreeSet<_> = types
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|name| !name.contains([';', ' ']) && name.split('/').count() == 2)
+        .collect();
+    let kinds: BTreeSet<_> = types
+        .iter()
+        .filter_map(|name| name.split('/').next())
+        .collect();
+    let directories = kinds.iter().map(|kind| format!("share/mime/{kind}"));
+    let directories = ["share/mime".to_owned()].into_iter().chain(directories);
+    let files = types.iter().map(|name| Entry {
+        path: format!("share/mime/{name}.xml"),
+        contents: Some(Vec::new()),
+    });
+    Ok(directories
+        .map(|path| Entry {
+            path,
+            contents: None,
+        })
+        .chain(files)
+        .collect())
+}
+
+/// Whether this is an icon that nothing here needs. The file service has a limit, and
+/// there are 28000.
+fn is_spare(path: &str) -> bool {
+    let Some(path) = path.strip_prefix("share/icons/") else {
+        return false;
+    };
+    // The dark ones are for a dark theme. The others are for screens with more pixels per
+    // inch, or for sizes that are drawn from the next one.
+    const SPARE: &[&str] = &[
+        "breeze/actions/12",
+        "breeze/actions/48",
+        "breeze/actions/64",
+        "breeze/places/96",
+        "breeze/status/64",
+    ];
+    let is_below = |start: &&str| {
+        path.strip_prefix(*start)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    path.starts_with("breeze-dark")
+        || path.contains("@2x")
+        || path.contains("@3x")
+        || SPARE.iter().any(is_below)
+}

@@ -8,6 +8,7 @@ mod distro;
 mod fish;
 mod gtk;
 mod hatpak;
+mod kde;
 mod keys;
 mod libraries;
 mod lxqt;
@@ -346,7 +347,7 @@ impl Test {
             Some("fish") => FISH,
             Some("weston") if self.name == "weston-rights" => WESTON_AND_C_TESTS,
             Some("weston") => WESTON,
-            Some("lxqt") => LXQT,
+            Some("lxqt" | "kde") => LXQT,
             Some("home") => HOME_TESTS,
             _ if self.services.is_some() => FISH,
             Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
@@ -1955,6 +1956,41 @@ const TESTS: &[Test] = &[
             Button(false),
             // It asks for the internet only when it uses that.
             Log("launcher: started jump"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "kde",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The panel, and the line above the tab in the start menu.
+            Pixel(800, 770, 0xe0_df_e0),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(700, 606, 0xeb_ec_ec),
+            Button(true),
+            Button(false),
+            // The wallpaper again.
+            Pixel(700, 606, 0x7c_75_72),
+            // Dolphin's title bar and its list of files.
+            Point(76, 772),
+            Button(true),
+            Button(false),
+            Log("launcher: started dolphin"),
+            Pixel(330, 110, 0xe1_de_db),
+            Pixel(700, 400, 0xff_ff_ff),
+            Point(172, 772),
+            Button(true),
+            Button(false),
+            Terminal(280, 153, "> _"),
+            Keys("e c h o spc minus n spc h i ret"),
+            Terminal(280, 153, "\nhi"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -4699,8 +4735,9 @@ fn main() -> ExitCode {
                 What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
                 What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
                 What::Mode(Mode::Qt) => run_qt((cores, gpu)),
-                What::Mode(Mode::Lxqt) => run_lxqt(false, (cores, gpu)),
-                What::Mode(Mode::Gtk) => run_lxqt(true, (cores, gpu)),
+                What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
+                    run_desktop(&mode, (cores, gpu))
+                }
                 What::Image(file) => run_distro(&file, (cores, gpu)),
             },
             Task::Base => base(),
@@ -4930,28 +4967,25 @@ fn run_qt(hardware: Hardware) -> Result<()> {
     )
 }
 
-/// LXQt in place of Weston, and with it maybe the programs that use GTK 4.
-fn run_lxqt(gtk: bool, hardware: Hardware) -> Result<()> {
+/// LXQt or KDE in place of Weston, or LXQt with the programs that use GTK 4.
+fn run_desktop(mode: &Mode, hardware: Hardware) -> Result<()> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
-    let lxqt = lxqt::parts()?;
-    lxqt.add_to_usr(&mut usr)?;
-    let (name, title) = if gtk {
-        gtk::add_to_usr(&mut usr)?;
-        (
-            "minux-gtk",
-            format!("Minux with LXQt and GTK from {}", now()?),
-        )
-    } else {
-        ("minux-lxqt", format!("Minux with LXQt from {}", now()?))
+    let (image, name, services, desktop) = match mode {
+        Mode::Kde => ("minux-kde", "KDE", kde::SERVICES, kde::parts()?),
+        Mode::Gtk => ("minux-gtk", "LXQt and GTK", lxqt::SERVICES, lxqt::parts()?),
+        _ => ("minux-lxqt", "LXQt", lxqt::SERVICES, lxqt::parts()?),
     };
+    desktop.add_to_usr(&mut usr)?;
+    if matches!(mode, Mode::Gtk) {
+        gtk::add_to_usr(&mut usr)?;
+    }
+    let title = format!("Minux with {name} from {}", now()?);
     let mut system = system(LXQT, usr, None)?;
-    lxqt.add_to_system(&mut system)?;
-    system
-        .boot
-        .push((SERVICES.to_owned(), lxqt::SERVICES.into()));
+    desktop.add_to_system(&mut system)?;
+    system.boot.push((SERVICES.to_owned(), services.into()));
     let offer = new_version(WESTON_OPTIONS, system, &title)?;
-    let (system, versions) = install(name, offer, "")?;
+    let (system, versions) = install(image, offer, "")?;
     let disk = root().join("disk.img");
     start(&system, versions, WESTON_OPTIONS, &disk, hardware)
 }
@@ -5340,11 +5374,11 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
         }
-        let lxqt = test
-            .name
-            .starts_with("lxqt")
-            .then(lxqt::parts)
-            .transpose()?;
+        let desktop = match test.name.split('-').next() {
+            Some("lxqt") => Some(lxqt::parts()?),
+            Some("kde") => Some(kde::parts()?),
+            _ => None,
+        };
         if test.qt_test {
             add_program("qt-test", qt::test_program()?, "user/qt/test/qt-test.needs")?;
         }
@@ -5365,8 +5399,8 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
                 "user/cxx/test/cxx-test.needs",
             )?;
         }
-        if let Some(lxqt) = &lxqt {
-            lxqt.add_to_usr(&mut usr)?;
+        if let Some(desktop) = &desktop {
+            desktop.add_to_usr(&mut usr)?;
         }
         for entry in &mut usr {
             if entry.path == "lib/os-release"
@@ -5379,8 +5413,8 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         let settings = "serial: yes\n";
         let trusted = test.trusts_fake.then(internet::authority);
         let mut system = system(test.own_programs(), usr, trusted)?;
-        if let Some(lxqt) = &lxqt {
-            lxqt.add_to_system(&mut system)?;
+        if let Some(desktop) = &desktop {
+            desktop.add_to_system(&mut system)?;
         }
         if let Some(services) = test.services {
             system.boot.push((SERVICES.to_owned(), services.into()));
@@ -5982,7 +6016,7 @@ const LABWC: &[&str] = &[
     "accounts",
     "login",
 ];
-/// The same with LXQt, whose panel is built by [`lxqt`].
+/// The same for LXQt and KDE, whose own programs are built by [`lxqt`] and [`kde`].
 const LXQT: &[&str] = &[
     "labwc",
     "launcher",
@@ -6883,7 +6917,9 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     let archive = dir.join("archive");
     check(
         Command::new("curl")
-            .args(["-fsSL", "-o"])
+            .args(["-fsSL", "--retry", "5", "--connect-timeout", "20"])
+            // Some servers stop in the middle and say nothing.
+            .args(["--speed-time", "20", "--speed-limit", "1000", "-o"])
             .arg(&archive)
             .arg(url),
     )?;

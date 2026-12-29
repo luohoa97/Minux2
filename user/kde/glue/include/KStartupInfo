@@ -1,0 +1,9 @@
+/* Only X11 has these, but some packages include them anyway. Nothing here gets to call them. */
+#pragma once
+
+#include <QByteArray>
+
+struct KStartupInfoId {
+    void initId() {}
+    QByteArray id() const { return {}; }
+};

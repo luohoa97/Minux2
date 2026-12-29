@@ -154,6 +154,8 @@ extern char **environ;
 
 #define _POSIX_VERSION 200809L
 #define _POSIX_THREADS _POSIX_VERSION
+/* A thread's stack can have a size: pthread_attr_setstacksize */
+#define _POSIX_THREAD_ATTR_STACKSIZE _POSIX_VERSION
 #define _POSIX_MAPPED_FILES _POSIX_VERSION
 #define _POSIX_MONOTONIC_CLOCK _POSIX_VERSION
 

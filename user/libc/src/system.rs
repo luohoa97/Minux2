@@ -299,6 +299,18 @@ extern "C" fn setpwent() {}
 #[unsafe(no_mangle)]
 extern "C" fn endpwent() {}
 
+/// The list of groups is empty too.
+#[unsafe(no_mangle)]
+extern "C" fn getgrent() -> *const c_void {
+    null()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn setgrent() {}
+
+#[unsafe(no_mangle)]
+extern "C" fn endgrent() {}
+
 /// Copies a text with its end. Returns whether there is room.
 ///
 /// # Safety

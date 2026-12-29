@@ -1,0 +1,15 @@
+diff --git a/tools/CMakeLists.txt b/tools/CMakeLists.txt
+index 7358ade..acdfd17 100644
+--- a/tools/CMakeLists.txt
++++ b/tools/CMakeLists.txt
+@@ -1,8 +1,8 @@
+ include(ECMMarkNonGuiExecutable)
+ 
+ if (CMAKE_CROSSCOMPILING AND KF6_HOST_TOOLING)
+-    find_program(GENERATE_SYMBOLIC_DARK generate-symbolic-dark PATHS ${KF6_HOST_TOOLING} NO_CACHE NO_CMAKE_FIND_ROOT_PATH)
+-    find_program(QRC_ALIAS qrcAlias PATHS ${KF6_HOST_TOOLING} NO_CACHE NO_CMAKE_FIND_ROOT_PATH)
++    find_program(GENERATE_SYMBOLIC_DARK generate-symbolic-dark PATHS ${KF6_HOST_TOOLING}/bin NO_CACHE NO_CMAKE_FIND_ROOT_PATH)
++    find_program(QRC_ALIAS qrcAlias PATHS ${KF6_HOST_TOOLING}/bin NO_CACHE NO_CMAKE_FIND_ROOT_PATH)
+     if (GENERATE_SYMBOLIC_DARK)
+         add_executable(generate-symbolic-dark IMPORTED GLOBAL)
+         set_target_properties(generate-symbolic-dark PROPERTIES IMPORTED_LOCATION

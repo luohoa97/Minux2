@@ -17,6 +17,12 @@ struct group {
 
 struct group *getgrnam(const char *name);
 struct group *getgrgid(gid_t group);
+/* Always an empty list. */
+struct group *getgrent(void);
+void setgrent(void);
+void endgrent(void);
+/* Always fails with EPERM. */
+int setgroups(size_t count, const gid_t *groups);
 int getgrnam_r(const char *name, struct group *to, char *space, size_t size,
                struct group **result);
 int getgrgid_r(gid_t group, struct group *to, char *space, size_t size,

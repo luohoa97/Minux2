@@ -1,0 +1,6 @@
+# What opens what, until you choose something else.
+[Default Applications]
+inode/directory=org.kde.dolphin.desktop
+text/html=netsurf.desktop
+x-scheme-handler/http=netsurf.desktop
+x-scheme-handler/https=netsurf.desktop

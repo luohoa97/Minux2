@@ -247,6 +247,19 @@ index 67eba63..1b8a968 100644
  
  #endif // QT_CONFIG(process)
  
+diff --git a/src/network/configure.cmake b/src/network/configure.cmake
+--- a/src/network/configure.cmake
++++ b/src/network/configure.cmake
+@@ -249,7 +249,8 @@ qt_feature("schannel" PUBLIC
+ qt_feature_definition("schannel" "QT_SCHANNEL")
+ qt_feature("ssl" PUBLIC
+     LABEL "SSL"
+-    CONDITION QT_FEATURE_securetransport OR QT_FEATURE_openssl OR QT_FEATURE_schannel
++    # KDE's libraries don't build without its classes. On Minux nothing is behind them.
++    CONDITION QT_FEATURE_securetransport OR QT_FEATURE_openssl OR QT_FEATURE_schannel OR CMAKE_SYSTEM_NAME STREQUAL "Minux"
+ )
+ qt_feature_definition("ssl" "QT_NO_SSL" NEGATE VALUE "1")
+ qt_feature("dtls" PUBLIC
 diff --git a/src/corelib/io/qsavefile.cpp b/src/corelib/io/qsavefile.cpp
 index 0a65ab8..97cbfc6 100644
 --- a/src/corelib/io/qsavefile.cpp

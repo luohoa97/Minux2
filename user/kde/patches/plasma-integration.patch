@@ -1,0 +1,71 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b9cb98d..63652e9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -57,7 +57,7 @@ find_package(XCB COMPONENTS XCB)
+ set_package_properties(XCB PROPERTIES
+     DESCRIPTION "X protocol C-language Binding"
+     URL "https://xcb.freedesktop.org"
+-    TYPE REQUIRED
++    TYPE OPTIONAL
+     PURPOSE "Required to pass style properties to native Windows on X11 Platform"
+ )
+ 
+diff --git a/qt6/src/platformtheme/CMakeLists.txt b/qt6/src/platformtheme/CMakeLists.txt
+index f26d50e..8c38753 100644
+--- a/qt6/src/platformtheme/CMakeLists.txt
++++ b/qt6/src/platformtheme/CMakeLists.txt
+@@ -1,7 +1,7 @@
+ find_package(X11)
+ set_package_properties(X11 PROPERTIES DESCRIPTION "Required for updating the Cursor theme on X11"
+                         URL "https://www.x.org"
+-                        TYPE REQUIRED
++                        TYPE OPTIONAL
+                         )
+ set(HAVE_X11 ${X11_FOUND})
+ if(HAVE_X11)
+@@ -21,7 +21,6 @@ set(platformtheme_SRCS
+     kdeplatformmessagedialoghelper.cpp kdeplatformmessagedialoghelper.h
+     kdeplatformsystemtrayicon.cpp kdeplatformsystemtrayicon.h
+     kwaylandintegration.cpp kwaylandintegration.h
+-    x11integration.cpp x11integration.h
+     main.cpp
+     qxdgdesktopportalfiledialog.cpp
+     qtquickrenderersettings.cpp
+@@ -45,6 +44,10 @@ qt6_generate_wayland_protocol_client_sources(KDEPlasmaPlatformTheme6
+ )
+ 
+ target_sources(KDEPlasmaPlatformTheme6 PRIVATE ${platformtheme_SRCS})
++if(HAVE_X11)
++    target_sources(KDEPlasmaPlatformTheme6 PRIVATE x11integration.cpp x11integration.h)
++    target_link_libraries(KDEPlasmaPlatformTheme6 PRIVATE XCB::XCB)
++endif()
+ 
+ target_link_libraries(KDEPlasmaPlatformTheme6
+     PRIVATE
+@@ -64,7 +67,6 @@ target_link_libraries(KDEPlasmaPlatformTheme6
+         KF6::Notifications
+         KF6::WindowSystem
+         KF6::GuiAddons
+-        XCB::XCB
+         Qt6::WaylandClient
+         Qt6::GuiPrivate
+         Wayland::Client
+diff --git a/qt6/src/platformtheme/kdeplatformtheme.cpp b/qt6/src/platformtheme/kdeplatformtheme.cpp
+index 12b7de2..5a261ed 100644
+--- a/qt6/src/platformtheme/kdeplatformtheme.cpp
++++ b/qt6/src/platformtheme/kdeplatformtheme.cpp
+@@ -17,7 +17,13 @@
+ #include "khintssettings.h"
+ #include "kiodelegate.h"
+ #include "kwaylandintegration.h"
++#if HAVE_X11
+ #include "x11integration.h"
++#else
++class X11Integration
++{
++};
++#endif
+ 
+ #include <QApplication>
+ #include <QDBusConnection>

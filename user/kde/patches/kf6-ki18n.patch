@@ -1,0 +1,17 @@
+diff --git a/src/i18n/kcatalog.cpp b/src/i18n/kcatalog.cpp
+index c644d63..cbb4c06 100644
+--- a/src/i18n/kcatalog.cpp
++++ b/src/i18n/kcatalog.cpp
+@@ -323,10 +323,10 @@ void KCatalogPrivate::setupGettextEnv()
+         if (localeDir.startsWith("assets:/")) {
+             androidAssetBindtextdomain(domain, localeDir);
+         } else {
+-            bindtextdomain(domain, localeDir);
++            bindtextdomain(domain, localeDir.constData());
+         }
+ #else
+-        bindtextdomain(domain, localeDir);
++        bindtextdomain(domain, localeDir.constData());
+ #endif
+ 
+ #if HAVE_NL_MSG_CAT_CNTR

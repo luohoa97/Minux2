@@ -135,7 +135,7 @@ keep answering-slowly
 
 service files
 program files
-frames 7300
+frames 9000
 use disk disk
 use disk-2 disk-2
 log
