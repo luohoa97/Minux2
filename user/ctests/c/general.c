@@ -6,8 +6,10 @@
 #endif
 #include "tests.h"
 
+#include <arpa/inet.h>
 #include <complex.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <fenv.h>
@@ -18,7 +20,10 @@
 #include <limits.h>
 #include <locale.h>
 #include <math.h>
+#include <netinet/in.h>
 #include <search.h>
+#include <setjmp.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -232,9 +237,180 @@ int test_trees(void) {
     globfree(&found);
     CHECK(glob("nothing*", 0, 0, &found) == GLOB_NOMATCH);
     CHECK(truncate("a.txt", 5) == 0);
+    DIR *directory = opendir(".");
+    struct dirent *entry = readdir(directory);
+    long second = telldir(directory);
+    entry = readdir(directory);
+    char name[256];
+    strcpy(name, entry->d_name);
+    while (readdir(directory)) {}
+    seekdir(directory, second);
+    entry = readdir(directory);
+    CHECK(entry && !strcmp(entry->d_name, name));
+    closedir(directory);
     CHECK(chdir("/") == 0 && nftw(place, visit, 4, FTW_DEPTH | FTW_PHYS) == 0 && visited == 203);
     CHECK(access(place, F_OK) < 0 && errno == ENOENT);
     return failures;
+}
+
+static void test_random(void) {
+    char state[64], *old;
+    long first[3];
+
+    srandom(5);
+    for (int i = 0; i < 3; i++) first[i] = random();
+    old = initstate(7, state, sizeof state);
+    CHECK(old != 0);
+    long other = random();
+    CHECK(other >= 0 && other != first[0]);
+    CHECK(setstate(old) == state);
+    srandom(5);
+    for (int i = 0; i < 3; i++) CHECK(random() == first[i]);
+    int sign;
+    CHECK(lgammal_r(-half, &sign) > 1.26L && sign == -1);
+}
+
+struct cookie {
+    char text[8];
+    int position, closed;
+};
+
+static ssize_t cookie_read(void *cookie, char *to, size_t length) {
+    struct cookie *c = cookie;
+    size_t rest = sizeof c->text - c->position;
+    if (length > rest)
+        length = rest;
+    memcpy(to, c->text + c->position, length);
+    c->position += length;
+    return length;
+}
+
+static int cookie_seek(void *cookie, off_t *offset, int from) {
+    struct cookie *c = cookie;
+    if (from == SEEK_CUR)
+        *offset += c->position;
+    if (from == SEEK_END || *offset < 0 || *offset > (off_t)sizeof c->text)
+        return -1;
+    c->position = *offset;
+    return 0;
+}
+
+static int cookie_close(void *cookie) {
+    ((struct cookie *)cookie)->closed = 1;
+    return 0;
+}
+
+/* Streams that aren't files. */
+static void test_memory_streams(void) {
+    char *text = NULL, buffer[10], line[10];
+    size_t length = 9;
+    FILE *f = open_memstream(&text, &length);
+    CHECK(f && !fflush(f) && length == 0 && !strcmp(text, ""));
+    CHECK(fseek(f, 1, SEEK_CUR) == 0 && fputc('q', f) == 'q');
+    CHECK(!fflush(f) && length == 2 && !memcmp(text, "\0q", 3));
+    errno = 0;
+    CHECK(fseek(f, -3, SEEK_CUR) == -1 && errno == EINVAL);
+    CHECK(ftell(f) == 2);
+    CHECK(fseek(f, 0, SEEK_SET) == 0 && fputc('e', f) == 'e');
+    CHECK(!fflush(f) && !memcmp(text, "eq", 3));
+    CHECK(fseek(f, 2, SEEK_SET) == 0 && ftell(f) == 2);
+    for (int i = 0; i < 3000; i++)
+        fprintf(f, "%d,", i % 10);
+    CHECK(!fclose(f) && length == 6002 && !strcmp(text + 5998, "8,9,"));
+    free(text);
+
+    memset(buffer, 'x', sizeof buffer);
+    f = fmemopen(buffer, sizeof buffer, "w+");
+    CHECK(f && buffer[0] == 0);
+    CHECK(fputs("hello", f) >= 0 && !fflush(f) && !strcmp(buffer, "hello"));
+    rewind(f);
+    CHECK(fgetc(f) == 'h' && fgets(line, sizeof line, f) && !strcmp(line, "ello"));
+    CHECK(fgetc(f) == EOF && feof(f));
+    CHECK(fseek(f, 11, SEEK_SET) == -1 && ftell(f) == 5);
+    CHECK(!fclose(f));
+    f = fmemopen(buffer, sizeof buffer, "a+");
+    CHECK(ftell(f) == 5 && fseek(f, 0, SEEK_SET) == 0 && fgetc(f) == 'h');
+    CHECK(fseek(f, 0, SEEK_CUR) == 0 && fprintf(f, "%d", 104) == 3);
+    CHECK(!fflush(f) && ftell(f) == 8 && !strcmp(buffer, "hello104"));
+    fputs("too long", f);
+    CHECK(fflush(f) == EOF);
+    fclose(f);
+    f = fmemopen("12 34", 5, "r");
+    int a = 0, b = 0;
+    CHECK(fscanf(f, "%d %d", &a, &b) == 2 && a == 12 && b == 34);
+    fclose(f);
+    f = fmemopen(NULL, 4, "w+");
+    CHECK(f && fputs("abc", f) >= 0 && fseek(f, 1, SEEK_SET) == 0 && fgetc(f) == 'b');
+    fclose(f);
+
+    struct cookie cookie = {"abcdefgh"};
+    f = fopencookie(&cookie, "r", (cookie_io_functions_t){cookie_read, NULL, cookie_seek,
+                                                          cookie_close});
+    CHECK(fgetc(f) == 'a' && ftell(f) == 1);
+    CHECK(fseek(f, 6, SEEK_SET) == 0 && fgets(line, sizeof line, f) && !strcmp(line, "gh"));
+    CHECK(fgetc(f) == EOF && !fclose(f) && cookie.closed);
+
+    /* Before anything was read. */
+    f = fmemopen("bc", 2, "r");
+    CHECK(ungetc('a', f) == 'a' && fgetc(f) == 'a' && fgetc(f) == 'b');
+    CHECK(ungetc('b', f) == 'b' && ftell(f) == 0 && fgetc(f) == 'b');
+    CHECK(fgetc(f) == 'c' && fgetc(f) == EOF && ungetc('z', f) == 'z' && !feof(f));
+    CHECK(fgetc(f) == 'z');
+    fclose(f);
+}
+
+/* `siglongjmp` also puts back what is blocked, if `sigsetjmp` was asked to. */
+static void test_signal_jumps(void) {
+    sigset_t usr1, now;
+    sigemptyset(&usr1);
+    sigaddset(&usr1, SIGUSR1);
+    for (volatile int save = 0; save < 2; save++) {
+        sigjmp_buf place;
+        sigprocmask(SIG_UNBLOCK, &usr1, NULL);
+        int value = sigsetjmp(place, save);
+        if (value == 0) {
+            sigprocmask(SIG_BLOCK, &usr1, NULL);
+            siglongjmp(place, 5);
+        }
+        sigprocmask(SIG_SETMASK, NULL, &now);
+        CHECK(value == 5 && sigismember(&now, SIGUSR1) == !save);
+    }
+    sigprocmask(SIG_UNBLOCK, &usr1, NULL);
+}
+
+static void test_addresses(void) {
+    unsigned char address[16];
+    char text[INET6_ADDRSTRLEN];
+    CHECK(inet_pton(AF_INET6, "2001:db8::ff:1", address) == 1);
+    CHECK(address[0] == 0x20 && address[3] == 0xb8 && address[13] == 0xff && address[15] == 1);
+    CHECK(inet_ntop(AF_INET6, address, text, sizeof text) == text);
+    CHECK(!strcmp(text, "2001:db8::ff:1"));
+    CHECK(inet_pton(AF_INET6, "::ffff:10.0.2.15", address) == 1 && address[12] == 10);
+    CHECK(!strcmp(inet_ntop(AF_INET6, address, text, sizeof text), "::ffff:10.0.2.15"));
+    CHECK(inet_pton(AF_INET6, "1::2::3", address) == 0);
+    CHECK(inet_pton(AF_INET, "10.0.2.256", address) == 0);
+    CHECK(inet_pton(AF_INET, "10.0.2.15", address) == 1 && address[3] == 15);
+    errno = 0;
+    CHECK(!inet_ntop(AF_INET, address, text, 5) && errno == ENOSPC);
+    CHECK(inet_pton(-1, "10.0.2.15", address) == -1 && errno == EAFNOSUPPORT);
+}
+
+static void test_zones(void) {
+    char text[40];
+    time_t summer = 1798539615, winter = 1782900000;
+    setenv("TZ", "AEST-10AEDT,M10.1.0,M4.1.0/3", 1);
+    struct tm date = *localtime(&summer);
+    strftime(text, sizeof text, "%F %T %z %Z", &date);
+    CHECK(!strcmp(text, "2026-12-29 21:20:15 +1100 AEDT"));
+    CHECK(date.tm_isdst == 1 && mktime(&date) == summer);
+    localtime_r(&winter, &date);
+    strftime(text, sizeof text, "%F %T %z %Z", &date);
+    CHECK(!strcmp(text, "2026-07-01 20:00:00 +1000 AEST"));
+    CHECK(date.tm_isdst == 0 && mktime(&date) == winter);
+    CHECK(timezone == -36000 && daylight == 1 && !strcmp(tzname[1], "AEDT"));
+    CHECK(gmtime(&summer)->tm_hour == 10);
+    unsetenv("TZ");
+    CHECK(localtime(&summer)->tm_hour == 10);
 }
 
 int test_general(void) {
@@ -246,6 +422,11 @@ int test_general(void) {
     test_wide();
     test_searching();
     test_text();
+    test_random();
+    test_memory_streams();
+    test_signal_jumps();
+    test_addresses();
+    test_zones();
     printf("general: %d failures\n", failures);
     return failures;
 }

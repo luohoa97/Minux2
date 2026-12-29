@@ -6,7 +6,7 @@ use crate::{
     files::Failure,
     heap::{free, malloc, realloc},
     lock::{self, hold},
-    posix::{EINVAL, ENOSYS, errno, output, set_errno, strerror},
+    posix::{EINVAL, errno, output, set_errno, strerror},
     shared::private_memory,
     stdlib::abort,
 };
@@ -18,6 +18,8 @@ use core::{
 
 const EOF: i32 = -1;
 const ROOM: usize = 1024;
+/// How much `ungetc` can always give back, before what was read.
+const SPARE: usize = 8;
 
 /// What a `FILE *` points to.
 pub struct Stream {
@@ -37,28 +39,51 @@ pub struct Stream {
     buffer: [u8; ROOM],
 }
 
-/// Where the bytes go.
+/// What the bytes come from and go to.
 #[derive(Clone, Copy)]
 enum Target {
-    /// To the file with the stream's number.
+    /// The file with the stream's number.
     File,
     /// From `open_memstream`.
     Text(Text),
+    /// From `fmemopen`.
+    Memory(Memory),
     /// From `fopencookie`.
     Functions(*mut c_void, Functions),
 }
 
 impl Target {
-    fn write(self, number: i32, bytes: &[u8]) -> Result<(), Failure> {
+    /// # Safety
+    /// `to` must have room for `length` bytes.
+    unsafe fn read(&mut self, number: i32, to: *mut u8, length: usize) -> isize {
+        match self {
+            // SAFETY: passed on to the caller.
+            Self::File => unsafe { descriptors::read(number, to, length) },
+            Self::Text(_) => fail(Failure::NotOpen) as isize,
+            // SAFETY: as above.
+            Self::Memory(memory) => unsafe { memory.read(to, length) },
+            Self::Functions(cookie, functions) => match functions.read {
+                // SAFETY: as above, and the cookie is for these functions.
+                Some(read) => unsafe { read(*cookie, to, length) },
+                None => 0,
+            },
+        }
+    }
+
+    fn write(&mut self, number: i32, bytes: &[u8]) -> Result<(), Failure> {
         match self {
             Self::File => write_bytes(number, bytes),
-            Self::Text(text) => text.add(bytes),
+            Self::Text(text) => text.write(bytes),
+            Self::Memory(memory) => memory.write(bytes),
             Self::Functions(cookie, functions) => {
-                let write = functions.write.ok_or(Failure::NotOpen)?;
+                // Without a function, they go nowhere.
+                let Some(write) = functions.write else {
+                    return Ok(());
+                };
                 let mut rest = bytes;
                 while !rest.is_empty() {
                     // SAFETY: the cookie is for these functions.
-                    let count = unsafe { write(cookie, rest.as_ptr(), rest.len()) };
+                    let count = unsafe { write(*cookie, rest.as_ptr(), rest.len()) };
                     if count <= 0 {
                         return Err(Failure::Broken);
                     }
@@ -68,6 +93,55 @@ impl Target {
             }
         }
     }
+
+    /// Like `lseek`.
+    fn seek(&mut self, number: i32, offset: i64, from: i32) -> i64 {
+        let result = match self {
+            Self::File => return descriptors::lseek(number, offset, from),
+            Self::Text(text) => place(offset, from, text.position, text.end, MOST),
+            Self::Memory(memory) => place(offset, from, memory.position, memory.end, memory.size),
+            Self::Functions(cookie, functions) => {
+                let Some(seek) = functions.seek else {
+                    return fail(Failure::NotSupported).into();
+                };
+                let mut place = offset;
+                // SAFETY: the cookie is for these functions.
+                return match unsafe { seek(*cookie, &raw mut place, from) } {
+                    0 => place,
+                    _ => -1,
+                };
+            }
+        };
+        match (result, self) {
+            (
+                Ok(new),
+                Self::Text(Text { position, .. }) | Self::Memory(Memory { position, .. }),
+            ) => {
+                *position = new;
+                new as i64
+            }
+            (Err(why), _) => fail(why).into(),
+            _ => -1,
+        }
+    }
+}
+
+/// The most that fits into memory.
+const MOST: usize = isize::MAX as usize - 1;
+
+/// Where `fseek` goes.
+fn place(offset: i64, from: i32, now: usize, end: usize, most: usize) -> Result<usize, Failure> {
+    let start = match from {
+        0 => 0,
+        1 => now,
+        2 => end,
+        _ => return Err(Failure::BadArgument),
+    };
+    let place = (start as i64).checked_add(offset);
+    let place = place.and_then(|place| usize::try_from(place).ok());
+    place
+        .filter(|place| *place <= most)
+        .ok_or(Failure::BadArgument)
 }
 
 /// `cookie_io_functions_t`.
@@ -85,25 +159,100 @@ struct Functions {
 struct Text {
     start: *mut *mut u8,
     length: *mut usize,
+    position: usize,
+    /// How long it is, which the caller only learns if the position is there.
+    end: usize,
+    /// How much is allocated.
+    room: usize,
 }
 
 impl Text {
-    fn add(self, bytes: &[u8]) -> Result<(), Failure> {
+    /// Also says how long it is, up to the position.
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        let after = self.position.checked_add(bytes.len());
+        let after = after.filter(|after| *after <= MOST);
+        let after = after.ok_or(Failure::NoSpace)?;
         // SAFETY: who called `open_memstream` keeps both, and leaves them alone until
-        // it closes the stream. The new room is for the bytes and a zero.
+        // it closes the stream. There is room for the bytes and a zero.
         unsafe {
-            let length = *self.length;
-            let start = realloc((*self.start).cast(), length + bytes.len() + 1).cast::<u8>();
-            if start.is_null() {
-                return Err(Failure::NoSpace);
+            if after >= self.room {
+                let room = (after + 1).max(self.room.saturating_mul(2)).min(MOST + 1);
+                let start = realloc((*self.start).cast(), room).cast::<u8>();
+                if start.is_null() {
+                    return Err(Failure::NoSpace);
+                }
+                // So what is skipped is zero, and what comes after the end is too.
+                start.add(self.room).write_bytes(0, room - self.room);
+                (*self.start, self.room) = (start, room);
             }
-            start
-                .add(length)
+            (*self.start)
+                .add(self.position)
                 .copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
-            start.add(length + bytes.len()).write(0);
-            (*self.start, *self.length) = (start, length + bytes.len());
+            *self.length = after;
         }
+        self.position = after;
+        self.end = self.end.max(after);
         Ok(())
+    }
+}
+
+/// Memory of the caller, or its own, that can't grow.
+#[derive(Clone, Copy)]
+struct Memory {
+    start: *mut u8,
+    size: usize,
+    position: usize,
+    /// Reading stops there.
+    end: usize,
+    can_read: bool,
+    can_write: bool,
+    appends: bool,
+    is_own: bool,
+}
+
+impl Memory {
+    /// # Safety
+    /// `to` must have room for `length` bytes.
+    unsafe fn read(&mut self, to: *mut u8, length: usize) -> isize {
+        if !self.can_read {
+            return fail(Failure::NotOpen) as isize;
+        }
+        let count = self.end.saturating_sub(self.position).min(length);
+        // SAFETY: that is before the end, and the caller guarantees the rest. It may read
+        // the memory into itself.
+        unsafe { self.start.add(self.position).copy_to(to, count) };
+        self.position += count;
+        count as isize
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        if !self.can_write {
+            return Err(Failure::NotOpen);
+        }
+        if self.appends {
+            self.position = self.end;
+        }
+        let count = bytes.len().min(self.size - self.position);
+        // SAFETY: the position is never after the size, and whoever called `fmemopen`
+        // keeps the memory until it closes the stream.
+        unsafe {
+            let to = self.start.add(self.position);
+            bytes.as_ptr().copy_to(to, count);
+            self.position += count;
+            if self.position > self.end {
+                self.end = self.position;
+                // Text ends with a zero, if there is room.
+                if self.end < self.size {
+                    self.start.add(self.end).write(0);
+                } else if !self.can_read {
+                    self.start.add(self.size - 1).write(0);
+                }
+            }
+        }
+        match count == bytes.len() {
+            true => Ok(()),
+            false => Err(Failure::NoSpace),
+        }
     }
 }
 
@@ -152,10 +301,26 @@ impl Stream {
         }
         if !self.is_writing {
             // This fails if it can't go back, and then nothing can.
-            descriptors::lseek(self.number, -((end - start) as i64), 1);
+            self.seek(-((end - start) as i64), 1);
             return true;
         }
         self.write_now(start, end)
+    }
+
+    fn seek(&mut self, offset: i64, from: i32) -> i64 {
+        self.target.seek(self.number, offset, from)
+    }
+
+    /// Reads past the buffer.
+    ///
+    /// # Safety
+    /// `to` must have room for `length` bytes.
+    unsafe fn read_now(&mut self, to: *mut u8, length: usize) -> isize {
+        // SAFETY: passed on to the caller.
+        let count = unsafe { self.target.read(self.number, to, length) };
+        self.failed |= count < 0;
+        self.ended |= count == 0;
+        count
     }
 
     /// Writes a part of the buffer.
@@ -205,11 +370,10 @@ impl Stream {
         if self.start < self.end {
             return true;
         }
+        let to = self.buffer[SPARE..].as_mut_ptr();
         // SAFETY: the buffer has that much room.
-        let count = unsafe { descriptors::read(self.number, self.buffer.as_mut_ptr(), ROOM) };
-        (self.start, self.end) = (0, count.max(0) as usize);
-        self.failed |= count < 0;
-        self.ended |= count == 0;
+        let count = unsafe { self.read_now(to, ROOM - SPARE) };
+        (self.start, self.end) = (SPARE, SPARE + count.max(0) as usize);
         count > 0
     }
 
@@ -349,15 +513,21 @@ extern "C" fn tmpfile() -> *mut Stream {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn open_memstream(start: *mut *mut u8, length: *mut usize) -> *mut Stream {
     let _lock = hold();
-    let text = Text { start, length };
+    let mut text = Text {
+        start,
+        length,
+        position: 0,
+        end: 0,
+        room: 0,
+    };
     // SAFETY: the caller guarantees it.
     unsafe { (*start, *length) = (null_mut(), 0) };
-    if text.add(&[]).is_err() {
+    if text.write(&[]).is_err() {
         return null_mut();
     }
     let new = make(-1);
     if new.is_null() {
-        // SAFETY: `add` just allocated it.
+        // SAFETY: `write` just allocated it.
         unsafe { free((*start).cast()) };
     } else {
         // SAFETY: it's new.
@@ -366,7 +536,7 @@ unsafe extern "C" fn open_memstream(start: *mut *mut u8, length: *mut usize) -> 
     new
 }
 
-/// Only writing works.
+/// The mode makes no difference, because the functions decide what works.
 #[unsafe(no_mangle)]
 extern "C" fn fopencookie(
     cookie: *mut c_void,
@@ -382,12 +552,62 @@ extern "C" fn fopencookie(
     new
 }
 
-/// There are no streams for the caller's memory.
+/// A stream for memory that already exists, or for new memory if it's null.
+///
+/// # Safety
+/// `start` must have `size` bytes, until the stream is closed. `mode` must be a C string.
 #[unsafe(no_mangle)]
-extern "C" fn fmemopen(_: *mut c_void, _: usize, _: *const c_char) -> *mut Stream {
+unsafe extern "C" fn fmemopen(start: *mut u8, size: usize, mode: *const c_char) -> *mut Stream {
     let _lock = hold();
-    set_errno(ENOSYS);
-    null_mut()
+    // SAFETY: the caller guarantees it.
+    let mode = unsafe { CStr::from_ptr(mode) }.to_bytes();
+    if flags_of(mode).is_none() {
+        set_errno(EINVAL);
+        return null_mut();
+    }
+    let is_own = start.is_null();
+    let start = match is_own {
+        true => malloc(size.max(1)).cast::<u8>(),
+        false => start,
+    };
+    if start.is_null() {
+        return null_mut();
+    }
+    let both = mode.contains(&b'+');
+    // SAFETY: all of it is inside.
+    let end = unsafe {
+        if is_own {
+            start.write_bytes(0, size);
+        } else if mode[0] == b'w' && size > 0 {
+            start.write(0);
+        }
+        match mode[0] {
+            b'r' => size,
+            b'w' => 0,
+            _ => (0..size)
+                .find(|at| start.add(*at).read() == 0)
+                .unwrap_or(size),
+        }
+    };
+    let new = make(-1);
+    if !new.is_null() {
+        let memory = Memory {
+            start,
+            size,
+            position: if mode[0] == b'a' { end } else { 0 },
+            end,
+            can_read: both || mode[0] == b'r',
+            can_write: both || mode[0] != b'r',
+            appends: mode[0] == b'a',
+            is_own,
+        };
+        // SAFETY: it's new.
+        unsafe { (*new).target = Target::Memory(memory) };
+    } else if is_own {
+        // SAFETY: it's from above.
+        unsafe { free(start.cast()) };
+    }
+    new
 }
 
 /// Every stream has its own buffer, so only turning that off makes a difference.
@@ -447,6 +667,11 @@ unsafe extern "C" fn fclose(stream: *mut Stream) -> i32 {
         Target::Functions(cookie, Functions { close: Some(f), .. }) => {
             // SAFETY: the cookie is for these functions.
             unsafe { f(cookie) }
+        }
+        Target::Memory(memory) if memory.is_own => {
+            // SAFETY: `fmemopen` allocated it, and nothing else knows it.
+            unsafe { free(memory.start.cast()) };
+            0
         }
         _ => 0,
     };
@@ -521,9 +746,7 @@ unsafe extern "C" fn fread(to: *mut u8, size: usize, count: usize, stream: *mut 
     while done < length {
         if stream.start == stream.end && !stream.is_writing && length - done >= ROOM {
             // SAFETY: the caller guarantees that there is room.
-            let count = unsafe { descriptors::read(stream.number, to.add(done), length - done) };
-            stream.failed |= count < 0;
-            stream.ended |= count == 0;
+            let count = unsafe { stream.read_now(to.add(done), length - done) };
             if count <= 0 {
                 break;
             }
@@ -580,7 +803,7 @@ unsafe extern "C" fn fseek(stream: *mut Stream, offset: i64, from: i32) -> i32 {
     let _lock = hold();
     // SAFETY: as in `fread`.
     let stream = unsafe { &mut *stream };
-    if !stream.settle() || descriptors::lseek(stream.number, offset, from) < 0 {
+    if !stream.settle() || stream.seek(offset, from) < 0 {
         return -1;
     }
     stream.ended = false;
@@ -619,7 +842,7 @@ unsafe extern "C" fn ftell(stream: *mut Stream) -> i64 {
         // Only then is it clear where the bytes go, if it's for appending.
         stream.settle();
     }
-    match descriptors::lseek(stream.number, 0, 1) {
+    match stream.seek(0, 1) {
         -1 => -1,
         position => position - (stream.end - stream.start) as i64,
     }
@@ -681,7 +904,7 @@ unsafe extern "C" fn getc(stream: *mut Stream) -> i32 {
     unsafe { fgetc(stream) }
 }
 
-/// Works at least once after each read.
+/// Works at least [`SPARE`] times in a row.
 ///
 /// # Safety
 /// `stream` must be open.
@@ -690,7 +913,17 @@ unsafe extern "C" fn ungetc(character: i32, stream: *mut Stream) -> i32 {
     let _lock = hold();
     // SAFETY: as in `fread`.
     let stream = unsafe { &mut *stream };
-    if character == EOF || stream.is_writing || stream.start == 0 {
+    if character == EOF {
+        return EOF;
+    }
+    if stream.is_writing {
+        stream.settle();
+        stream.is_writing = false;
+    }
+    if stream.start == stream.end {
+        (stream.start, stream.end) = (SPARE, SPARE);
+    }
+    if stream.start == 0 {
         return EOF;
     }
     stream.start -= 1;

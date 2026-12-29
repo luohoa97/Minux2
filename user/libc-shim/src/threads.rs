@@ -750,6 +750,29 @@ unsafe extern "C" fn pthread_attr_setdetachstate(attributes: *mut Attributes, st
 }
 
 /// # Safety
+/// As for [`pthread_attr_setstacksize`], and `state` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pthread_attr_getdetachstate(
+    attributes: *const Attributes,
+    state: *mut c_int,
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { state.write((*attributes).is_detached) };
+    0
+}
+
+/// There is always unmapped memory below a stack, much more than anyone asks for.
+///
+/// # Safety
+/// As for [`pthread_attr_setstacksize`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pthread_attr_setguardsize(attributes: *mut Attributes, size: usize) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { (*attributes).guard = size };
+    0
+}
+
+/// # Safety
 /// As for [`pthread_attr_setstacksize`], and `size` must be valid for a write.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pthread_attr_getguardsize(
@@ -1084,10 +1107,23 @@ unsafe extern "C" fn pthread_mutexattr_settype(attributes: *mut i32, kind: i32) 
     0
 }
 
+/// # Safety
+/// Both must be valid.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pthread_mutexattr_gettype(attributes: *const i32, kind: *mut i32) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { kind.write(attributes.read()) };
+    0
+}
+
 // Condition variables. The word counts how often someone signaled.
 
+/// # Safety
+/// `clock` must be valid for a write.
 #[unsafe(no_mangle)]
-extern "C" fn pthread_condattr_init(_attributes: *mut c_int) -> i32 {
+unsafe extern "C" fn pthread_condattr_init(clock: *mut c_int) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { clock.write(0) };
     0
 }
 
@@ -1096,9 +1132,30 @@ extern "C" fn pthread_condattr_destroy(_attributes: *mut c_int) -> i32 {
     0
 }
 
-/// All clocks are the same.
+/// Times say themselves which clock they are of, see [`since_boot`], so this only
+/// remembers it.
+///
+/// # Safety
+/// `attributes` must come from [`pthread_condattr_init`].
 #[unsafe(no_mangle)]
-extern "C" fn pthread_condattr_setclock(_attributes: *mut c_int, _clock: c_int) -> i32 {
+unsafe extern "C" fn pthread_condattr_setclock(attributes: *mut c_int, clock: c_int) -> i32 {
+    // Those that count how long something ran can't wake anyone.
+    const PROCESS_TIME: c_int = 2;
+    const THREAD_TIME: c_int = 3;
+    if clock < 0 || clock == PROCESS_TIME || clock == THREAD_TIME {
+        return EINVAL;
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe { attributes.write(clock) };
+    0
+}
+
+/// # Safety
+/// Both must be valid.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pthread_condattr_getclock(attributes: *const c_int, clock: *mut c_int) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { clock.write(attributes.read()) };
     0
 }
 
@@ -1188,7 +1245,7 @@ extern "C" fn pthread_rwlock_destroy(_lock: *mut c_void) -> i32 {
     0
 }
 
-fn take_shared(word: &AtomicI32, writes: bool, waits: bool) -> i32 {
+fn take_shared(word: &AtomicI32, writes: bool, waits: bool, end: Option<u64>) -> i32 {
     loop {
         let old = word.load(Ordering::Relaxed);
         let new = match (writes, old) {
@@ -1197,8 +1254,10 @@ fn take_shared(word: &AtomicI32, writes: bool, waits: bool) -> i32 {
             _ if !waits => return EBUSY,
             _ => {
                 // SAFETY: it's a reference.
-                unsafe { wait_for_word(word.as_ptr().cast(), old as u32, None) };
-                continue;
+                match unsafe { wait_for_word(word.as_ptr().cast(), old as u32, end) } {
+                    ETIMEDOUT => return ETIMEDOUT,
+                    _ => continue,
+                }
             }
         };
         let result = word.compare_exchange(old, new, Ordering::Acquire, Ordering::Relaxed);
@@ -1215,7 +1274,7 @@ macro_rules! lock_functions {
         #[unsafe(no_mangle)]
         unsafe extern "C" fn $name(lock: *const AtomicI32) -> i32 {
             // SAFETY: the caller guarantees it.
-            take_shared(unsafe { &*lock }, $writes, $waits)
+            take_shared(unsafe { &*lock }, $writes, $waits, None)
         }
     )* };
 }
@@ -1225,6 +1284,27 @@ lock_functions! {
     pthread_rwlock_tryrdlock(false, false);
     pthread_rwlock_wrlock(true, true);
     pthread_rwlock_trywrlock(true, false);
+}
+
+macro_rules! timed_lock_functions {
+    ($($name:ident($writes:literal);)*) => { $(
+        /// # Safety
+        /// `lock` must be one, and `end` valid.
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn $name(lock: *const AtomicI32, end: *const Time) -> i32 {
+            // SAFETY: the caller guarantees it.
+            match unsafe { end_at(end) } {
+                // SAFETY: as above.
+                Ok(end) => take_shared(unsafe { &*lock }, $writes, true, end),
+                Err(error) => error,
+            }
+        }
+    )* };
+}
+
+timed_lock_functions! {
+    pthread_rwlock_timedrdlock(false);
+    pthread_rwlock_timedwrlock(true);
 }
 
 /// # Safety
@@ -1309,5 +1389,14 @@ unsafe extern "C" fn sem_timedwait(semaphore: *const AtomicU32, end: *const Time
             return set_errno(ETIMEDOUT);
         }
     }
+    0
+}
+
+/// # Safety
+/// `semaphore` must be one, and `count` valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sem_getvalue(semaphore: *const AtomicU32, count: *mut u32) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { count.write((*semaphore).load(Ordering::Relaxed)) };
     0
 }

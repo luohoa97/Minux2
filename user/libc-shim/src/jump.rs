@@ -1,7 +1,8 @@
 //! `setjmp` and `longjmp`, which can't be written in Rust. Blood uses them to get
 //! out of an exported function after a trap.
 
-use core::arch::naked_asm;
+use crate::{signals::pthread_sigmask, threads};
+use core::{arch::naked_asm, ptr::null_mut};
 
 /// Saves the registers that a function must preserve, the stack pointer and the
 /// return address. Returns 0 now, and later whatever `_longjmp` says.
@@ -44,7 +45,36 @@ pub unsafe extern "C" fn _longjmp(_buffer: *const u64, _value: i32) -> ! {
     )
 }
 
-/// The same, since there are no signals.
+/// The part of `sigsetjmp` before `_setjmp`. What the thread blocks goes after the
+/// registers.
+///
+/// # Safety
+/// `buffer` must be a `sigjmp_buf`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __sigsetjmp_mask(buffer: *mut u64, save: i32) {
+    let mask = threads::current().mask.get();
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        buffer.add(8).write((save != 0).into());
+        buffer.add(9).write(mask);
+    }
+}
+
+/// # Safety
+/// As for [`_longjmp`], but the buffer must be from `sigsetjmp`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn siglongjmp(buffer: *const u64, value: i32) -> ! {
+    const SET: i32 = 2;
+    // SAFETY: passed on to the caller.
+    unsafe {
+        if buffer.add(8).read() != 0 {
+            pthread_sigmask(SET, buffer.add(9), null_mut());
+        }
+        _longjmp(buffer, value)
+    }
+}
+
+/// The same as [`_longjmp`], since `setjmp` doesn't keep what is blocked.
 ///
 /// # Safety
 /// As for [`_longjmp`].
