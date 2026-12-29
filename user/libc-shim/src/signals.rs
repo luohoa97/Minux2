@@ -18,7 +18,7 @@ use crate::{
 use core::{ffi::c_void, mem::transmute, ptr::null};
 
 pub const SIGINT: i32 = 2;
-const SIGKILL: i32 = 9;
+pub const SIGKILL: i32 = 9;
 pub const SIGPIPE: i32 = 13;
 pub const SIGCHLD: i32 = 17;
 const SIGCONT: i32 = 18;
@@ -310,7 +310,8 @@ pub extern "C" fn raise(signal: i32) -> i32 {
     0
 }
 
-/// This program can only reach itself, and those that it started. They can't get
+/// This program can only reach itself, those that it started, and those that it was lent
+/// for this. They can't get
 /// signals, so what would end them does that at once, and nothing else has an effect.
 #[unsafe(no_mangle)]
 extern "C" fn kill(process: i32, signal: i32) -> i32 {

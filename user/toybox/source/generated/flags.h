@@ -1757,7 +1757,7 @@
 #undef FLAG_l
 #endif
 
-// kill   ?ls: 
+// kill ?ls:  ?ls: 
 #undef OPTSTR_kill
 #define OPTSTR_kill "?ls: "
 #ifdef CLEANUP_kill
@@ -5667,8 +5667,8 @@
 #ifndef TT
 #define TT this.kill
 #endif
-#define FLAG_s (FORCED_FLAG<<0)
-#define FLAG_l (FORCED_FLAG<<1)
+#define FLAG_s (1LL<<0)
+#define FLAG_l (1LL<<1)
 #endif
 
 #ifdef FOR_killall
