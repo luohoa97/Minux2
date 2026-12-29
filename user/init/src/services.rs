@@ -1163,6 +1163,25 @@ pub const FISH_ONCE: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
+/// That, with a memory service that crashes when nothing is left.
+pub const MEMORY_CRASHES: &[Service] = &[
+    NAME_SERVER,
+    TERMINAL_SERIAL,
+    Service {
+        keep: Keep::Once,
+        ..SERIAL_FISH
+    },
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    Service {
+        argument: 1,
+        ..MEMORY_SERVICE
+    },
+];
+
 /// Without any screen: the shell is at the serial port.
 pub const HEADLESS: &[Service] = &[
     NAME_SERVER,

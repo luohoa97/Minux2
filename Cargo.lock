@@ -1069,6 +1069,7 @@ name = "ping"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "minux-libc",
  "rt",
 ]
 
@@ -1090,6 +1091,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 name = "printenv"
 version = "0.1.0"
 dependencies = [
+ "minux-libc",
  "rt",
 ]
 
@@ -1271,6 +1273,7 @@ name = "service"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "minux-libc",
  "rt",
 ]
 
@@ -1383,6 +1386,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 name = "sudo"
 version = "0.1.0"
 dependencies = [
+ "minux-libc",
  "rt",
 ]
 

@@ -1,5 +1,6 @@
 # Only to look.
 program service
 console
+memory
 services
 programs
