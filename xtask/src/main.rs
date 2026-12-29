@@ -1024,9 +1024,10 @@ const TESTS: &[Test] = &[
             // The length has a byte above 127 in it.
             Type("yes | head -c 200 | cksum\r"),
             Serial("2557870776 200\r\n"),
-            // Ctrl-C ends a program, and not fish.
-            Type("sleep 60\r"),
-            Serial("\x1b]0;sleep 60"),
+            // Ctrl-C ends a program, and not fish. Until the program runs, fish would get
+            // it, so this one says something first.
+            Type("cat list -\r"),
+            Serial("b\r\nc\r\na\r\n"),
             Type("\x03"),
             Serial("\x1b]133;D;130"),
             Type("sleep 60 &\r"),
@@ -1034,9 +1035,11 @@ const TESTS: &[Test] = &[
             Type("jobs; cat </etc/hostname; fg\r"),
             Serial("running\tsleep 60 &"),
             Serial("minux\r\n"),
-            Serial("Send job 1 (sleep 60 &) to foreground"),
+            // The title is the last thing before the job gets the terminal.
+            Serial("Send job 1 (sleep 60 &) to foreground\r\n\x1b]0;sleep 60"),
             Type("\x03"),
-            Serial("133;D;130\x1b\\\x1b[?25h\x1b[2m⏎\x1b[m"),
+            // The job didn't leave the screen tidy, and fish goes on.
+            Serial("^C\x1b[?1047l\x1b[0m\x1b[?25h\x1b]133;D;0"),
             Type("exit\r"),
         ],
         system: true,
