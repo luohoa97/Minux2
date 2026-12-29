@@ -41,8 +41,5 @@ fn main() {
                 ],
             )
         });
-    library
-        .include("source/egl")
-        .file("source/egl/wayland-egl.c")
-        .compile("wayland");
+    library.compile("wayland");
 }

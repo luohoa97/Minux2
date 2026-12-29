@@ -270,7 +270,6 @@ pub fn add(sysroot: &Path) -> Result<()> {
                 "source/src",
                 "source/egl",
                 "source/cursor",
-                "source/egl",
                 "config/generated",
             ]
             .iter()
