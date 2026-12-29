@@ -1,7 +1,32 @@
-//! Text on the screen, in a grid of characters.
+//! Text in a grid of characters, on the screen or in a window.
 
-use crate::pixels::Pixels;
-use rt::display::{CHARACTER, Color, Rectangle};
+use crate::display::{CHARACTER, Color, Rectangle};
+
+/// Something to draw on.
+pub trait Canvas {
+    /// Width and height in pixels.
+    fn size(&self) -> (u32, u32);
+
+    /// Sets one pixel, which must be inside.
+    fn set(&mut self, x: u32, y: u32, color: Color);
+
+    /// Says that an area changed, for canvases that need to know. It can go
+    /// over the edge.
+    fn changed(&mut self, _: Rectangle) {}
+
+    /// Fills the part of a rectangle that is inside.
+    fn fill(&mut self, area: Rectangle, color: Color) {
+        let (width, height) = self.size();
+        let right = area.left.saturating_add(area.width).min(width);
+        let bottom = area.top.saturating_add(area.height).min(height);
+        for y in area.top..bottom {
+            for x in area.left..right {
+                self.set(x, y, color);
+            }
+        }
+        self.changed(area);
+    }
+}
 
 /// Terminus, by Dimitar Toshkov Zhekov. See `font/OFL.txt`.
 static FONT: &[u8] = include_bytes!("../font/ter-u16n.psf");
@@ -23,10 +48,40 @@ const COVERED: u8 = 0;
 /// What characters outside ASCII turn into.
 const UNKNOWN: u8 = b'?';
 
-pub struct Console {
-    pixels: Pixels,
+/// Draws a character of the font, which only has ASCII.
+pub fn draw_character(
+    canvas: &mut impl Canvas,
+    (left, top): (u32, u32),
+    character: u8,
+    text: Color,
+    background: Color,
+) {
+    // The font starts with the space, as its glyph 1.
+    let glyph = character.clamp(b' ', b'~') - b' ' + 1;
+    let start = FONT_HEADER + usize::from(glyph) * GLYPH;
+    for (y, bits) in (top..).zip(&FONT[start..start + GLYPH]) {
+        for x in 0..WIDTH {
+            let on = bits & 0x80 >> x != 0;
+            canvas.set(left + x, y, if on { text } else { background });
+        }
+    }
+    canvas.changed(Rectangle {
+        left,
+        top,
+        width: WIDTH,
+        height: HEIGHT,
+    });
+}
+
+/// The characters of a console. They need a static, because they are large for a
+/// stack.
+pub type Cells = [[u8; MAX_COLUMNS]; MAX_ROWS];
+pub const NO_CELLS: Cells = [[b' '; MAX_COLUMNS]; MAX_ROWS];
+
+pub struct Console<C> {
+    canvas: C,
     /// What is on the screen.
-    cells: [[u8; MAX_COLUMNS]; MAX_ROWS],
+    cells: &'static mut Cells,
     columns: usize,
     rows: usize,
     column: usize,
@@ -34,35 +89,43 @@ pub struct Console {
     cursor: bool,
 }
 
-impl Console {
-    pub fn new(pixels: Pixels) -> Self {
+impl<C: Canvas> Console<C> {
+    pub fn new(canvas: C, cells: &'static mut Cells) -> Self {
+        let (width, height) = canvas.size();
         let mut console = Self {
-            cells: [[b' '; MAX_COLUMNS]; MAX_ROWS],
-            columns: MAX_COLUMNS.min((pixels.width / WIDTH) as usize),
-            rows: MAX_ROWS.min((pixels.height / HEIGHT) as usize),
+            cells,
+            columns: MAX_COLUMNS.min((width / WIDTH) as usize),
+            rows: MAX_ROWS.min((height / HEIGHT) as usize),
             column: 0,
             row: 0,
             cursor: true,
-            pixels,
+            canvas,
         };
         assert!(console.columns > 0 && console.rows > 0);
         console.clear();
         console
     }
 
-    pub fn size(&self) -> [u32; 2] {
-        [self.pixels.width, self.pixels.height]
+    pub fn canvas(&mut self) -> &mut C {
+        &mut self.canvas
+    }
+
+    /// Width and height in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        self.canvas.size()
     }
 
     pub fn clear(&mut self) {
         let everything = Rectangle {
             left: 0,
             top: 0,
-            width: self.pixels.width,
-            height: self.pixels.height,
+            width: self.size().0,
+            height: self.size().1,
         };
-        self.pixels.fill(everything, BACKGROUND);
-        self.cells = [[b' '; MAX_COLUMNS]; MAX_ROWS];
+        self.canvas.fill(everything, BACKGROUND);
+        for row in &mut *self.cells {
+            row.fill(b' ');
+        }
         (self.column, self.row) = (0, 0);
         self.draw_cursor();
     }
@@ -84,7 +147,7 @@ impl Console {
     }
 
     pub fn fill(&mut self, area: Rectangle, color: Color) {
-        self.pixels.fill(area, color);
+        self.canvas.fill(area, color);
         let covered = |start: u32, length: u32, size: u32, limit: usize| {
             let end = start.saturating_add(length).div_ceil(size) as usize;
             (start / size) as usize..end.min(limit)
@@ -167,24 +230,17 @@ impl Console {
     }
 
     fn draw(&mut self, column: usize, row: usize, underline: bool) {
-        // The font starts with the space, as its glyph 1.
-        let glyph = self.cells[row][column].max(b' ') - b' ' + 1;
-        let start = FONT_HEADER + usize::from(glyph) * GLYPH;
-        for (y, bits) in (0..).zip(&FONT[start..start + GLYPH]) {
-            let bits = if underline && y >= HEIGHT - 2 {
-                0xff
-            } else {
-                *bits
+        let place = (column as u32 * WIDTH, row as u32 * HEIGHT);
+        let character = self.cells[row][column];
+        draw_character(&mut self.canvas, place, character, TEXT, BACKGROUND);
+        if underline {
+            let line = Rectangle {
+                left: place.0,
+                top: place.1 + HEIGHT - 2,
+                width: WIDTH,
+                height: 2,
             };
-            for x in 0..WIDTH {
-                let color = if bits & 0x80 >> x != 0 {
-                    TEXT
-                } else {
-                    BACKGROUND
-                };
-                let (left, top) = (column as u32 * WIDTH, row as u32 * HEIGHT);
-                self.pixels.set(left + x, top + y, color);
-            }
+            self.canvas.fill(line, TEXT);
         }
     }
 }

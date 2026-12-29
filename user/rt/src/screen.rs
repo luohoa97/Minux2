@@ -1,18 +1,20 @@
-//! The screen's memory.
+//! The screen's memory, for the one program that has it.
 
-use abi::{Error, FRAME_SIZE};
-use rt::{
-    display::{Color, Rectangle},
+use crate::{
+    console::Canvas,
+    display::Color,
     loader::add_tables,
     object::{map_screen, screen},
 };
+use abi::{Error, FRAME_SIZE};
 
 /// Nothing else in this program uses addresses from here on.
 const START: u64 = 0x10_0000_0000;
 
+/// Only one may exist, because it writes to fixed addresses.
 pub struct Pixels {
-    pub width: u32,
-    pub height: u32,
+    width: u32,
+    height: u32,
     /// Pixels from one row to the next.
     row: usize,
 }
@@ -42,22 +44,27 @@ impl Pixels {
         })
     }
 
-    /// Sets one pixel, which must be on the screen.
-    pub fn set(&mut self, x: u32, y: u32, color: Color) {
-        assert!(x < self.width && y < self.height);
-        let offset = y as usize * self.row + x as usize;
-        // SAFETY: `map` mapped every row, and the pixel is in one of them.
-        unsafe { (START as *mut Color).add(offset).write_volatile(color) };
+    /// Copies pixels to a part of one row, which must be on the screen.
+    pub fn write(&mut self, x: usize, y: usize, colors: &[Color]) {
+        assert!(x + colors.len() <= self.width as usize && y < self.height as usize);
+        for (x, color) in (x..).zip(colors) {
+            // SAFETY: `map` mapped every row, and the pixel is in one of them.
+            unsafe {
+                (START as *mut Color)
+                    .add(y * self.row + x)
+                    .write_volatile(*color)
+            };
+        }
+    }
+}
+
+impl Canvas for Pixels {
+    fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
     }
 
-    /// Fills the part of a rectangle that is on the screen.
-    pub fn fill(&mut self, area: Rectangle, color: Color) {
-        let right = area.left.saturating_add(area.width).min(self.width);
-        let bottom = area.top.saturating_add(area.height).min(self.height);
-        for y in area.top..bottom {
-            for x in area.left..right {
-                self.set(x, y, color);
-            }
-        }
+    fn set(&mut self, x: u32, y: u32, color: Color) {
+        assert!(x < self.width);
+        self.write(x as usize, y as usize, &[color]);
     }
 }

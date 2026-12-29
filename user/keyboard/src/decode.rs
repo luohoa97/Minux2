@@ -1,83 +1,93 @@
-//! Turns the codes of a PS/2 keyboard (set 1) into keys.
-
-use rt::keyboard::Key;
-
-/// The keys by their code. Zero means that a key does nothing on its own.
-const PLAIN: &[u8; 58] =
-    b"\0\x1b1234567890-=\x08\tqwertyuiop[]\n\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
-const SHIFTED: &[u8; 58] =
-    b"\0\x1b!@#$%^&*()_+\x08\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+//! Turns what a PS/2 keyboard (set 1) and mouse send into keys, by their Linux
+//! numbers, and movements.
 
 const RELEASED: u8 = 0x80;
 const EXTENDED: u8 = 0xe0;
-
-const CONTROL: u8 = 0x1d;
-const LEFT_SHIFT: u8 = 0x2a;
-const RIGHT_SHIFT: u8 = 0x36;
-const CAPS_LOCK: u8 = 0x3a;
 
 #[derive(Default)]
 pub struct Decoder {
     /// The last byte was [`EXTENDED`].
     extended: bool,
-    left_shift: bool,
-    right_shift: bool,
-    control: bool,
-    caps_lock: bool,
 }
 
 impl Decoder {
-    /// Takes the next byte, and returns the key if it completes one.
-    pub fn decode(&mut self, byte: u8) -> Option<Key> {
+    /// Takes the next byte. Returns a key and whether it's down, if the byte
+    /// completes one. A key that is held down comes again and again.
+    pub fn decode(&mut self, byte: u8) -> Option<(u8, bool)> {
         if byte == EXTENDED {
             self.extended = true;
             return None;
         }
-        let (code, pressed) = (byte & !RELEASED, byte & RELEASED == 0);
-        if core::mem::take(&mut self.extended) {
-            return self.decode_extended(code, pressed);
-        }
-        match code {
-            CONTROL => self.control = pressed,
-            LEFT_SHIFT => self.left_shift = pressed,
-            RIGHT_SHIFT => self.right_shift = pressed,
-            CAPS_LOCK if pressed => self.caps_lock = !self.caps_lock,
-            _ if pressed => return self.character(code),
-            _ => {}
-        }
-        None
-    }
-
-    fn character(&self, code: u8) -> Option<Key> {
-        let plain = *PLAIN.get(usize::from(code)).filter(|c| **c != 0)?;
-        if self.control && plain.is_ascii_lowercase() {
-            return Some(Key::control(plain));
-        }
-        let shift = self.left_shift || self.right_shift;
-        let caps = self.caps_lock && plain.is_ascii_lowercase();
-        let keys = if shift != caps { SHIFTED } else { PLAIN };
-        Some(Key(keys[usize::from(code)].into()))
-    }
-
-    /// Keys that older keyboards didn't have. They also send shift codes here
-    /// that nobody pressed, which must not count.
-    fn decode_extended(&mut self, code: u8, pressed: bool) -> Option<Key> {
-        let key = match code {
-            CONTROL => {
-                self.control = pressed;
-                return None;
+        let (code, down) = (byte & !RELEASED, byte & RELEASED == 0);
+        let number = if core::mem::take(&mut self.extended) {
+            // Keys that older keyboards didn't have. They also send shift codes
+            // here that nobody pressed, which must not count.
+            match code {
+                0x1c => 96,
+                0x1d => 97,
+                0x35 => 98,
+                0x38 => 100,
+                0x47 => 102,
+                0x48 => 103,
+                0x4b => 105,
+                0x4d => 106,
+                0x4f => 107,
+                0x50 => 108,
+                0x53 => 111,
+                _ => return None,
             }
-            0x1c => Key::ENTER,
-            0x35 => Key(b'/'.into()),
-            0x47 => Key::HOME,
-            0x48 => Key::UP,
-            0x4b => Key::LEFT,
-            0x4d => Key::RIGHT,
-            0x4f => Key::END,
-            0x50 => Key::DOWN,
-            0x53 => Key::DELETE,
-            _ => return None,
+        } else {
+            // Linux took its numbers from this set. F12 is the last.
+            match code {
+                1..=0x58 => code,
+                _ => return None,
+            }
         };
-        pressed.then_some(key)
+        Some((number, down))
+    }
+}
+
+/// What the mouse did since its last packet.
+#[derive(Clone, Copy)]
+pub struct Movement {
+    pub right: i32,
+    pub down: i32,
+    /// The left, right and middle button, as bits.
+    pub buttons: u8,
+}
+
+#[derive(Default)]
+pub struct Packets {
+    bytes: [u8; 3],
+    length: usize,
+}
+
+impl Packets {
+    /// Takes the next byte, and returns the movement if it completes one.
+    pub fn decode(&mut self, byte: u8) -> Option<Movement> {
+        const ALWAYS_SET: u8 = 1 << 3;
+        const LEFT: u8 = 1 << 4;
+        const DOWN: u8 = 1 << 5;
+        const TOO_FAR: u8 = 1 << 6 | 1 << 7;
+        if self.length == 0 && byte & ALWAYS_SET == 0 {
+            // It's in the middle of a packet whose start got lost.
+            return None;
+        }
+        self.bytes[self.length] = byte;
+        self.length = (self.length + 1) % self.bytes.len();
+        if self.length != 0 {
+            return None;
+        }
+        let [flags, x, y] = self.bytes;
+        let distance = |low: u8, negative: u8| match flags {
+            _ if flags & TOO_FAR != 0 => 0,
+            _ if flags & negative != 0 => i32::from(low) - 256,
+            _ => i32::from(low),
+        };
+        Some(Movement {
+            right: distance(x, LEFT),
+            down: -distance(y, DOWN),
+            buttons: flags & 0b111,
+        })
     }
 }

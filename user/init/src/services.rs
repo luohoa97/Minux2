@@ -15,6 +15,9 @@ pub enum Extra {
     OwnSpace,
     /// Untyped memory of its own, in frames.
     Memory(u64),
+    /// The endpoint where others call it. With this it can make copies that tell
+    /// callers apart, and hand them out.
+    OwnEndpoint,
 }
 
 /// Lets a program find another one.
@@ -152,15 +155,91 @@ const SHELL_PROGRAM: Service = Service {
     name: "shell",
     file: SHELL,
     argument: 0,
-    frames: 256,
+    frames: 300,
     uses: USES_CONSOLE,
     shares: true,
     // The programs it starts get their memory from its own.
-    extras: &[Extra::OwnSpace, Extra::Memory(136)],
+    extras: &[Extra::OwnSpace, Extra::Memory(180)],
     keep: Keep::Running,
 };
 
+const EASTON: &[u8] = include_bytes!(env!("PROGRAM_EASTON"));
+
+/// The compositor. Another one could take its place here.
+const COMPOSITOR: Service = Service {
+    name: "easton",
+    file: EASTON,
+    // The second service calls with this badge, and is the input driver.
+    argument: crate::client_badge(1),
+    // Room for the windows of eight programs, 1024 frames each.
+    frames: 8500,
+    extras: &[
+        Extra::Screen,
+        Extra::OwnSpace,
+        Extra::Memory(8300),
+        Extra::OwnEndpoint,
+    ],
+    ..NAME_SERVER
+};
+
+const INPUT_DRIVER: Service = Service {
+    argument: 1,
+    uses: &[Use {
+        role: "compositor",
+        provider: "easton",
+    }],
+    extras: &[
+        Extra::Ports(0x60, 0x60),
+        Extra::Ports(0x64, 0x64),
+        Extra::Interrupt(1),
+        Extra::Memory(4),
+        Extra::Interrupt(12),
+    ],
+    // It waits for the hardware, and never for calls.
+    keep: Keep::Running,
+    ..KEYBOARD_DRIVER
+};
+
+const WINDOWED_SHELL: Service = Service {
+    argument: 1,
+    frames: 700,
+    uses: &[Use {
+        role: "compositor",
+        provider: "easton",
+    }],
+    extras: &[Extra::OwnSpace, Extra::Memory(560)],
+    ..SHELL_PROGRAM
+};
+
 /// What people get.
+pub const DESKTOP: &[Service] = &[NAME_SERVER, INPUT_DRIVER, COMPOSITOR, WINDOWED_SHELL];
+
+/// The same, but it ends with the shell.
+pub const ONE_WINDOW: &[Service] = &[
+    NAME_SERVER,
+    INPUT_DRIVER,
+    COMPOSITOR,
+    Service {
+        keep: Keep::Once,
+        ..WINDOWED_SHELL
+    },
+];
+
+/// The same, but the compositor crashes when someone presses F12.
+pub const FRAGILE: &[Service] = &[
+    NAME_SERVER,
+    INPUT_DRIVER,
+    Service {
+        argument: COMPOSITOR.argument | 88 << 32,
+        ..COMPOSITOR
+    },
+    Service {
+        keep: Keep::Once,
+        ..WINDOWED_SHELL
+    },
+];
+
+/// Without windows: the shell has the whole screen.
 pub const CONSOLE: &[Service] = &[NAME_SERVER, DISPLAY_DRIVER, KEYBOARD_DRIVER, SHELL_PROGRAM];
 
 /// The same, but it ends with the shell.

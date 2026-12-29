@@ -7,6 +7,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -22,6 +23,9 @@ const BLOOD_SHA256: &str = "48d8559540831112ae35d5699db990eec5176566eee8e3ac2950
 /// Starts the services that show off Blood.
 const BLOOD_OPTIONS: &str = "argument=5";
 
+/// Starts the shell on the whole screen, without windows.
+const CONSOLE_OPTIONS: &str = "argument=9";
+
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// QEMU's exit codes for the kernel's `qemu::ExitCode` values.
@@ -29,6 +33,7 @@ const SUCCESS: i32 = 33;
 const FAILURE: i32 = 35;
 
 /// Something a test does through QEMU while Minux runs.
+#[derive(Clone, Copy, Debug)]
 enum Step {
     /// Waits until the serial output contains this.
     Log(&'static str),
@@ -36,10 +41,17 @@ enum Step {
     Keys(&'static str),
     /// Waits until the screen shows this text.
     Screen(&'static str),
+    /// The same for text in a window. Says where its first column and row are, in
+    /// pixels.
+    Window(usize, usize, &'static str),
+    /// Moves the mouse to the right and down.
+    Move(i32, i32),
+    /// Presses the left mouse button, or lets it go.
+    Button(bool),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
 }
-use Step::{Keys, Log, Pixel, Screen};
+use Step::{Button, Keys, Log, Move, Pixel, Screen, Window};
 
 struct Test {
     name: &'static str,
@@ -104,6 +116,30 @@ macro_rules! ipc_test {
         }
     };
 }
+
+/// Where the text starts in the first window, and in the second.
+const SHELL: (usize, usize) = (42, 64);
+const SNAKE: (usize, usize) = (98, 104);
+
+/// Opens and closes one window after another, more than fit at once. Each comes
+/// up a bit further to the right and down.
+const MANY_WINDOWS: [Step; 32] = {
+    let mut steps = [Log("init: ps2 is ready"); 32];
+    steps[1] = Move(1000, 1000);
+    steps[2] = Window(SHELL.0, SHELL.1, "sh> _");
+    steps[3] = Keys("s n a k e");
+    let mut i = 1;
+    while i < 10 {
+        let place = i % 8;
+        let (left, top) = (SHELL.0 + 56 * place, SHELL.1 + 40 * place);
+        steps[3 * i + 1] = Keys(if i == 1 { "ret" } else { "up ret" });
+        steps[3 * i + 2] = Window(left, top, "Arrows or WASD steer");
+        steps[3 * i + 3] = Keys("q");
+        i += 1;
+    }
+    steps[31] = Keys("e x i t ret");
+    steps
+};
 
 const TESTS: &[Test] = &[
     Test {
@@ -471,6 +507,130 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "desktop",
+        options: "exit argument=10",
+        output: &["init: shell finished: Exited(0)", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            // Out of the way, in the bottom right corner.
+            Move(1000, 1000),
+            Window(SHELL.0, SHELL.1, "Type help for a list of commands.\nsh> _"),
+            Pixel(20, 20, 0x2b_3a_4a),
+            Keys("e c h o spc shift-h i ret"),
+            Window(SHELL.0, SHELL.1, "sh> echo Hi\nHi\nsh> _"),
+            Keys("s n a k e spc 1 2 4 ret"),
+            Window(
+                SNAKE.0,
+                SNAKE.1,
+                "Score: 0     Best: 0     Arrows or WASD steer",
+            ),
+            // Only the window in front gets keys.
+            Keys("up"),
+            Window(SNAKE.0, SNAKE.1, "Score: 1     Best: 1     Game over"),
+            // A click on the shell brings it to the front.
+            Move(-1229, -499),
+            Button(true),
+            Button(false),
+            Keys("p r o g r a m s ret"),
+            Window(
+                SHELL.0,
+                SHELL.1,
+                "sh> snake 124\nsh> programs\n1  snake\nsh> _",
+            ),
+            Keys("alt-tab ret"),
+            Window(
+                SNAKE.0,
+                SNAKE.1,
+                "Score: 0     Best: 1     Arrows or WASD steer",
+            ),
+            // Drag it by its title bar, and close it with the button.
+            Move(250, -210),
+            Button(true),
+            Move(400, 200),
+            Button(false),
+            Window(
+                SNAKE.0 + 400,
+                SNAKE.1 + 200,
+                "Score: 0     Best: 1     Arrows or WASD steer",
+            ),
+            Move(348, 2),
+            Button(true),
+            Button(false),
+            Pixel(900, 600, 0x2b_3a_4a),
+            Keys("p r o g r a m s ret"),
+            Window(SHELL.0, SHELL.1, "sh> programs\nNothing is running\nsh> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "hanging-window",
+        options: "exit argument=10",
+        output: &["init: shell finished: Exited(0)", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Window(SHELL.0, SHELL.1, "sh> _"),
+            Keys("h a n g ret"),
+            Window(SNAKE.0, SNAKE.1, "This program hangs on purpose."),
+            Keys("a b c"),
+            Move(-1229, -499),
+            Button(true),
+            Button(false),
+            Keys("p r o g r a m s ret"),
+            Window(SHELL.0, SHELL.1, "sh> hang\nsh> programs\n1  hang\nsh> _"),
+            Keys("s t o p spc 1 ret p r o g r a m s ret"),
+            Window(
+                SHELL.0,
+                SHELL.1,
+                "sh> stop 1\nsh> programs\nNothing is running\nsh> _",
+            ),
+            // Its memory and its place are free again.
+            Keys("s n a k e ret"),
+            Window(SNAKE.0 + 56, SNAKE.1 + 40, "Arrows or WASD steer"),
+            Keys("q"),
+            Window(SHELL.0, SHELL.1, "sh> snake\nsh> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "many-windows",
+        options: "exit argument=10",
+        output: &["init: shell finished: Exited(0)", "init: all done"],
+        steps: &MANY_WINDOWS,
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "crashing-compositor",
+        options: "exit argument=11",
+        output: &[
+            "init: restarting shell: it used easton",
+            "init: restarting easton: Exited(101)",
+            "init: started easton",
+            "init: shell is ready",
+            "init: shell finished: Exited(0)",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Window(SHELL.0, SHELL.1, "sh> _"),
+            Keys("s n a k e ret"),
+            Window(SNAKE.0, SNAKE.1, "Arrows or WASD steer"),
+            Keys("f12"),
+            Log("init: restarting easton"),
+            // The new one comes after that.
+            Window(SHELL.0, SHELL.1, "Type help"),
+            Move(1000, 1000),
+            Window(SHELL.0, SHELL.1, "Type help for a list of commands.\nsh> _"),
+            Keys("e c h o spc o k ret"),
+            Window(SHELL.0, SHELL.1, "sh> echo ok\nok\nsh> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -482,15 +642,16 @@ const TESTS: &[Test] = &[
 fn main() -> ExitCode {
     let command = env::args().nth(1);
     let result = match command.as_deref() {
-        Some("build") => normal_image(false).map(|iso| println!("{}", iso.display())),
+        Some("build") => normal_image("minux", "").map(|iso| println!("{}", iso.display())),
         Some("run") => match env::args().nth(2).as_deref() {
-            None => run(false),
-            Some("blood") => run(true),
+            None => run("minux", ""),
+            Some("console") => run("minux-console", CONSOLE_OPTIONS),
+            Some("blood") => run("minux-blood", BLOOD_OPTIONS),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
         },
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
-        _ => Err("usage: cargo xtask <build|run [blood]|test [name]|verify>".into()),
+        _ => Err("usage: cargo xtask <build|run [console|blood]|test [name]|verify>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -503,13 +664,9 @@ fn main() -> ExitCode {
 
 /// An image for people. Blood takes a large download, so it's only in there if
 /// they ask.
-fn normal_image(blood: bool) -> Result<PathBuf> {
-    build_guest(blood)?;
-    if blood {
-        image("minux-blood", BLOOD_OPTIONS)
-    } else {
-        image("minux", "")
-    }
+fn normal_image(name: &str, options: &str) -> Result<PathBuf> {
+    build_guest(options == BLOOD_OPTIONS)?;
+    image(name, options)
 }
 
 fn can_open_windows() -> bool {
@@ -517,8 +674,8 @@ fn can_open_windows() -> bool {
     cfg!(not(target_os = "linux")) || set("DISPLAY") || set("WAYLAND_DISPLAY")
 }
 
-fn run(blood: bool) -> Result<()> {
-    let iso = normal_image(blood)?;
+fn run(name: &str, options: &str) -> Result<()> {
+    let iso = normal_image(name, options)?;
     let mut qemu = qemu(&iso);
     if can_open_windows() {
         println!("Booting Minux. Close its window to quit.");
@@ -555,6 +712,10 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "kcore",
         "--package",
+        "wayland",
+        "--package",
+        "easton-core",
+        "--package",
         "snake-game",
     ]))?;
     build_guest(true)?;
@@ -563,19 +724,33 @@ fn test(name: &str) -> Result<()> {
         .map(|test| image(&format!("test-{}", test.name), test.options))
         .collect::<Result<Vec<_>>>()?;
     // Each test is its own single-CPU virtual machine, so they run in parallel.
-    let results: Vec<Result<()>> = thread::scope(|scope| {
-        let running: Vec<_> = tests
-            .iter()
-            .zip(&isos)
-            .map(|(test, iso)| scope.spawn(|| run_test(test, iso)))
+    // No more than there are CPUs, or the time limit would measure how busy this
+    // computer is.
+    let cpus = thread::available_parallelism().map_or(1, usize::from);
+    let next = AtomicUsize::new(0);
+    let mut results: Vec<(usize, Result<()>)> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..cpus)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut results = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(test) = tests.get(i) else {
+                            return results;
+                        };
+                        results.push((i, run_test(test, &isos[i])));
+                    }
+                })
+            })
             .collect();
-        running
+        workers
             .into_iter()
-            .map(|thread| thread.join().expect("test thread panicked"))
+            .flat_map(|worker| worker.join().expect("test thread panicked"))
             .collect()
     });
+    results.sort_by_key(|(i, _)| *i);
     let mut failed = 0;
-    for (test, result) in tests.iter().zip(results) {
+    for (test, (_, result)) in tests.iter().zip(results) {
         let result = result.and_then(|()| match test.name.ends_with(slow!()) {
             true => compare_paths(test.name),
             false => Ok(()),
@@ -598,6 +773,10 @@ fn test(name: &str) -> Result<()> {
 fn run_test(test: &Test, iso: &Path) -> Result<()> {
     let log = iso.with_extension("log");
     let second_log = iso.with_extension("second.log");
+    // QEMU empties them too, but `Log` could read the last run's before that.
+    for log in [&log, &second_log] {
+        fs::write(log, "")?;
+    }
     let mut qemu = qemu(iso)
         .args(["-display", "none"])
         .arg("-serial")
@@ -698,7 +877,7 @@ fn root() -> &'static Path {
 
 /// Programs that others contain, so they get built first.
 const EMBEDDED: &[&str] = &[
-    "adder", "demo", "display", "ipc", "keyboard", "names", "probe", "serial", "shell",
+    "adder", "demo", "display", "easton", "ipc", "keyboard", "names", "probe", "serial", "shell",
 ];
 
 /// Programs that the kernel can start first.
@@ -788,7 +967,9 @@ impl Step {
         mut running: impl FnMut() -> bool,
     ) -> Result<()> {
         let mut last = String::new();
+        let mut looked = false;
         while running() {
+            looked = true;
             let done = match *self {
                 Log(text) => fs::read(log)
                     .is_ok_and(|output| String::from_utf8_lossy(&output).contains(text)),
@@ -802,8 +983,27 @@ impl Step {
                     true
                 }
                 Screen(text) => {
-                    last = Picture::take(monitor, iso)?.text();
+                    last = Picture::take(monitor, iso)?.text(0, 0);
                     last.contains(text)
+                }
+                Window(left, top, text) => {
+                    last = Picture::take(monitor, iso)?.text(left, top);
+                    last.contains(text)
+                }
+                Move(mut x, mut y) => {
+                    // A mouse can't report more at once.
+                    while (x, y) != (0, 0) {
+                        let (right, down) = (x.clamp(-120, 120), y.clamp(-120, 120));
+                        writeln!(monitor, "mouse_move {right} {down}")?;
+                        thread::sleep(Duration::from_millis(40));
+                        (x, y) = (x - right, y - down);
+                    }
+                    true
+                }
+                Button(down) => {
+                    writeln!(monitor, "mouse_button {}", u8::from(down))?;
+                    thread::sleep(Duration::from_millis(40));
+                    true
                 }
                 Pixel(x, y, color) => {
                     let got = Picture::take(monitor, iso)?.pixel(x, y);
@@ -817,9 +1017,13 @@ impl Step {
             thread::sleep(Duration::from_millis(50));
         }
         Err(match self {
+            _ if !looked => format!("no time left for {self:?}"),
             Log(text) => format!("the log never said {text:?}"),
             Keys(keys) => format!("ended before pressing {keys:?}"),
-            Screen(text) => format!("the screen never showed {text:?}, but:\n{last}\n"),
+            Move(..) | Button(_) => "ended before using the mouse".into(),
+            Screen(text) | Window(_, _, text) => {
+                format!("the screen never showed {text:?}, but:\n{last}\n")
+            }
             Pixel(x, y, color) => {
                 format!("pixel {x}, {y} was never {color:#08x}, but {last}")
             }
@@ -876,10 +1080,10 @@ impl Picture {
         color.iter().fold(0, |all, c| all << 8 | u32::from(*c))
     }
 
-    /// The text on it, without spaces at the end of lines. Anything that isn't a
+    /// The text on it from some place on, without spaces at the end of lines. Anything that isn't a
     /// character of the display's font becomes `\u{fffd}`. The cursor becomes `_`.
-    fn text(&self) -> String {
-        const FONT: &[u8] = include_bytes!("../../user/display/font/ter-u16n.psf");
+    fn text(&self, left: usize, top: usize) -> String {
+        const FONT: &[u8] = include_bytes!("../../user/rt/font/ter-u16n.psf");
         // The same layout that the display driver relies on.
         let glyphs = FONT[32 + 16..].chunks(16).zip(' '..='~');
         const CURSOR: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
@@ -887,18 +1091,19 @@ impl Picture {
         let cell = |column: usize, row: usize| {
             let line = |y| {
                 (0..8).fold(0, |bits: u8, x| {
-                    let on = self.pixel(column * 8 + x, row * 16 + y) != 0;
+                    let on = self.pixel(left + column * 8 + x, top + row * 16 + y) != 0;
                     bits << 1 | u8::from(on)
                 })
             };
             let bits: [u8; 16] = std::array::from_fn(line);
             *glyphs.get(&bits[..]).unwrap_or(&'\u{fffd}')
         };
-        let lines = (0..self.height / 16).map(|row| {
-            let line: String = (0..self.width / 8)
+        let lines = (0..(self.height - top) / 16).map(|row| {
+            let line: String = (0..(self.width - left) / 8)
                 .map(|column| cell(column, row))
                 .collect();
-            line.trim_end().to_owned() + "\n"
+            // What isn't text can be next to a window.
+            line.trim_end_matches(['\u{fffd}', ' ']).to_owned() + "\n"
         });
         lines.collect()
     }

@@ -4,16 +4,13 @@
 #![no_std]
 #![no_main]
 
-mod console;
-mod pixels;
-
 use abi::{Error, FRAME_SIZE};
-use console::Console;
-use pixels::Pixels;
 use rt::{
     Extra, Message, Received,
+    console::{Cells, Console, NO_CELLS},
     display::{CLEAR, FILL, MOVE, Rectangle, SHOW_CURSOR, SIZE},
     object::delete,
+    screen::Pixels,
     service::{self, CALLS, EXTRAS},
     text::{self, OK, REFUSED, WRITE, WRITE_SHARED},
 };
@@ -33,7 +30,11 @@ fn main(_: usize) -> u64 {
 }
 
 fn run() -> Result<(), Error> {
-    let mut console = Console::new(Pixels::map(SCREEN, SPACE, MEMORY)?);
+    static mut CELLS: Cells = NO_CELLS;
+    let cells = &raw mut CELLS;
+    // SAFETY: this function runs once, and nothing else uses them.
+    let cells = unsafe { &mut *cells };
+    let mut console = Console::new(Pixels::map(SCREEN, SPACE, MEMORY)?, cells);
     let mut buffer = [0; FRAME_SIZE as usize];
     service::ready()?;
     let mut next = CALLS.recv_with(true)?;
@@ -56,7 +57,11 @@ fn run() -> Result<(), Error> {
     }
 }
 
-fn answer(console: &mut Console, request: &Received, buffer: &mut [u8]) -> Option<[u64; 2]> {
+fn answer(
+    console: &mut Console<Pixels>,
+    request: &Received,
+    buffer: &mut [u8],
+) -> Option<[u64; 2]> {
     let Message { label, words } = request.message;
     if matches!(label & 0xffff_ffff, WRITE | WRITE_SHARED) {
         console.print(text::take(SPACE, request, buffer)?);
@@ -68,7 +73,10 @@ fn answer(console: &mut Console, request: &Received, buffer: &mut [u8]) -> Optio
     }
     let [a, b, c, _] = words;
     match label {
-        SIZE => return Some(console.size().map(u64::from)),
+        SIZE => {
+            let (width, height) = console.size();
+            return Some([width.into(), height.into()]);
+        }
         FILL => {
             let halves = |word: u64| (word as u32, (word >> 32) as u32);
             let ((left, top), (width, height)) = (halves(a), halves(b));

@@ -1,7 +1,8 @@
 //! What init gives every program it starts.
 
-use crate::{Endpoint, Extra, Message, Notification, Received, object::delete};
+use crate::{Endpoint, Extra, Message, Notification, Received, object::delete, reply};
 use abi::Error;
+use core::num::NonZeroU32;
 
 /// Finds the services this program may use. See [`crate::names`].
 pub const NAMES: Endpoint = Endpoint(0);
@@ -32,6 +33,21 @@ impl Calls {
 
     pub fn recv_with(self, accept: bool) -> Result<Received, Error> {
         self.answer_pings(self.0.recv_with(accept), accept)
+    }
+
+    /// Like [`Self::recv_with`], but gives up with [`Error::TimedOut`] after
+    /// about this many milliseconds. Answer callers with [`crate::reply`] first.
+    pub fn recv_for(self, accept: bool, limit: NonZeroU32) -> Result<Received, Error> {
+        loop {
+            let next = self.0.recv_for(accept, limit)?;
+            if next.message.label != PING {
+                return Ok(next);
+            }
+            if let Some(handle) = next.capability {
+                delete(handle)?;
+            }
+            reply(Message::default())?;
+        }
     }
 
     pub fn reply_recv(self, reply: Message) -> Result<Received, Error> {

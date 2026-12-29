@@ -53,6 +53,13 @@ enum State {
     Stopped,
 }
 
+/// What happens to a service that ended.
+enum Next {
+    Restart,
+    Stop,
+    GiveUp,
+}
+
 /// What init keeps about each service. All but the thread outlives a restart.
 #[derive(Clone, Copy)]
 struct Running {
@@ -75,12 +82,15 @@ struct Init {
 }
 
 /// The lower half of the argument picks the service list. Init ends
-/// when all programs that run once have, except with lists 0 and 5, which are for
+/// when all programs that run once have, except with lists 0, 5 and 9, which are for
 /// people to watch.
 fn main(argument: usize) -> u64 {
     let (regions, list) = (argument as u64 >> 32, argument as u32);
     let services = match list {
-        0 => services::CONSOLE,
+        0 => services::DESKTOP,
+        9 => services::CONSOLE,
+        10 => services::ONE_WINDOW,
+        11 => services::FRAGILE,
         1 => services::NORMAL,
         2 => services::CRASHES,
         4 | 5 => services::BLOOD,
@@ -95,7 +105,7 @@ fn main(argument: usize) -> u64 {
     }
     let result = Init::new(services, regions)
         .map_err(LoadError::from)
-        .and_then(|mut init| init.run(!matches!(list, 0 | 5)));
+        .and_then(|mut init| init.run(!matches!(list, 0 | 5 | 9)));
     match result {
         Ok(()) => 0,
         Err(error) => {
@@ -237,7 +247,7 @@ impl Init {
         child.grant(self.events, rights::SEND, 1 << (READY + i))?;
         child.grant(endpoint, rights::RECV, 0)?;
         for extra in service.extras {
-            grant_extra(child, region, *extra)?;
+            grant_extra(child, region, endpoint, *extra)?;
         }
         let ended = copy(self.events, rights::SEND, 1 << i)?;
         watch(child.thread, ended)?;
@@ -350,25 +360,67 @@ impl Init {
 
     /// Frees what a program used, and starts it again if it should always run.
     fn clean_up(&mut self, i: usize, why: fmt::Arguments) -> Result<(), Error> {
-        let service = &self.services[i];
+        let exited = status(self.running(i).thread)? == Status::Exited(0);
+        let keep = self.services[i].keep;
         let running = self.running(i);
-        // Someone left the shell, for example. That's no crash.
-        let meant_to =
-            service.keep == Keep::Running && status(running.thread)? == Status::Exited(0);
+        let next = match keep {
+            Keep::Once => Next::Stop,
+            // Someone left the shell, for example. That's no crash.
+            Keep::Running if exited => Next::Restart,
+            _ if running.restarts == MAX_RESTARTS => Next::GiveUp,
+            _ => {
+                running.restarts += 1;
+                Next::Restart
+            }
+        };
+        self.end(i, next, why)
+    }
+
+    fn end(&mut self, i: usize, next: Next, why: fmt::Arguments) -> Result<(), Error> {
+        let name = self.services[i].name;
+        let running = *self.running(i);
         delete(running.thread)?;
-        reset(running.region)?;
-        if service.keep == Keep::Once {
-            running.state = State::Stopped;
-            log!("init: {} finished: {why}", service.name);
-        } else if meant_to || running.restarts < MAX_RESTARTS {
-            running.restarts += u32::from(!meant_to);
-            running.state = State::Waiting;
-            log!("init: restarting {}: {why}", service.name);
-        } else {
-            running.state = State::Stopped;
-            // Nobody will answer any more, so let callers know.
-            reset(running.endpoint_region)?;
-            log!("init: giving up on {}: {why}", service.name);
+        match reset(running.region) {
+            Err(Error::InUse) => {
+                // Others have its memory mapped, like the windows of a
+                // compositor. They can't go on without it.
+                self.end_users(i)?;
+                reset(running.region)?;
+            }
+            result => result?,
+        }
+        self.running(i).state = match next {
+            Next::Restart => State::Waiting,
+            Next::Stop | Next::GiveUp => State::Stopped,
+        };
+        match next {
+            Next::Restart => {
+                log!("init: restarting {name}: {why}");
+            }
+            Next::Stop => {
+                log!("init: {name} finished: {why}");
+            }
+            Next::GiveUp => {
+                // Nobody will answer any more, so let callers know.
+                reset(running.endpoint_region)?;
+                log!("init: giving up on {name}: {why}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Ends all programs that use a service.
+    fn end_users(&mut self, i: usize) -> Result<(), Error> {
+        let provider = self.services[i].name;
+        for (user, service) in self.services.iter().enumerate() {
+            let state = self.running(user).state;
+            if matches!(state, State::Starting | State::Ready)
+                && service.uses.iter().any(|used| used.provider == provider)
+            {
+                // That's not its fault, and even one that runs once hasn't
+                // finished.
+                self.end(user, Next::Restart, format_args!("it used {provider}"))?;
+            }
         }
         Ok(())
     }
@@ -376,11 +428,11 @@ impl Init {
 
 /// Tells services and the name server which program calls. Never zero, which
 /// would mean no badge.
-fn client_badge(i: usize) -> u64 {
+const fn client_badge(i: usize) -> u64 {
     i as u64 + 1
 }
 
-fn grant_extra(child: Child, region: u64, extra: Extra) -> Result<(), Error> {
+fn grant_extra(child: Child, region: u64, endpoint: u64, extra: Extra) -> Result<(), Error> {
     let read_write = rights::READ | rights::WRITE;
     let (handle, keep) = match extra {
         Extra::Log => (copy(init::LOG, rights::ALL, 0)?, rights::WRITE),
@@ -389,6 +441,10 @@ fn grant_extra(child: Child, region: u64, extra: Extra) -> Result<(), Error> {
         Extra::Screen => (copy(init::SCREEN, rights::ALL, 0)?, read_write),
         Extra::OwnSpace => (copy(child.space, rights::ALL, 0)?, rights::WRITE),
         Extra::Memory(frames) => (make_region(region, frames)?, rights::WRITE),
+        Extra::OwnEndpoint => (
+            copy(endpoint, rights::ALL, 0)?,
+            rights::SEND | rights::GRANT,
+        ),
     };
     child.grant(handle, keep, 0)?;
     delete(handle)
