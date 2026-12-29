@@ -1,0 +1,272 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1693761..93300ba 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -75,7 +75,7 @@ find_package(PlasmaActivitiesStats ${PROJECT_DEP_VERSION} REQUIRED)
+ find_package(KSysGuard ${PROJECT_DEP_VERSION} CONFIG)
+ set_package_properties(KSysGuard PROPERTIES
+     DESCRIPTION "Components to monitor the system"
+-    TYPE REQUIRED
++    TYPE OPTIONAL
+ )
+ find_package(KF6Screen ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
+ find_package(LayerShellQt ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
+@@ -121,8 +121,8 @@ set_package_properties(KF6Baloo PROPERTIES DESCRIPTION "File Searching"
+ pkg_check_modules(QALCULATE libqalculate>2.0 IMPORTED_TARGET)
+ set_package_properties(QALCULATE PROPERTIES
+    DESCRIPTION "A library for calculations, used in runners/calculator"
+-   TYPE REQUIRED)
+-pkg_check_modules(DBus dbus-1 REQUIRED IMPORTED_TARGET)
++   TYPE OPTIONAL)
++pkg_check_modules(DBus dbus-1 IMPORTED_TARGET)
+ 
+ find_package(KWinDBusInterface CONFIG REQUIRED)
+ find_package(ScreenSaverDBusInterface CONFIG REQUIRED)
+@@ -333,9 +333,10 @@ endif()
+ find_package(ICU COMPONENTS i18n uc)
+ set_package_properties(ICU
+         PROPERTIES DESCRIPTION "Unicode and Globalization support for software applications"
+-        TYPE REQUIRED
++        TYPE OPTIONAL
+         PURPOSE "Better application groups in Kicker, timezone support"
+         )
++set(HAVE_ICU FALSE)
+ if(ICU_FOUND)
+     set(HAVE_ICU TRUE)
+ endif()
+diff --git a/applets/digital-clock/plugin/CMakeLists.txt b/applets/digital-clock/plugin/CMakeLists.txt
+index a110509..3190aef 100644
+--- a/applets/digital-clock/plugin/CMakeLists.txt
++++ b/applets/digital-clock/plugin/CMakeLists.txt
+@@ -34,8 +34,10 @@ target_link_libraries(digitalclockplugin
+         KF6::I18nLocaleData
+         KF6::KIOGui
+         KF6::Service
+-        ICU::i18n
+-        ICU::uc
+ )
++if(ICU_FOUND)
++    target_link_libraries(digitalclockplugin PRIVATE ICU::i18n ICU::uc)
++    target_compile_definitions(digitalclockplugin PRIVATE HAVE_ICU)
++endif()
+ 
+ ecm_finalize_qml_module(digitalclockplugin)
+diff --git a/applets/digital-clock/plugin/timezonesi18n.cpp b/applets/digital-clock/plugin/timezonesi18n.cpp
+index 081ec89..8a55cfe 100644
+--- a/applets/digital-clock/plugin/timezonesi18n.cpp
++++ b/applets/digital-clock/plugin/timezonesi18n.cpp
+@@ -9,7 +9,9 @@
+ #include <KCountry>
+ #include <KLocalizedString>
+ 
++#ifdef HAVE_ICU
+ #include <unicode/localebuilder.h>
++#endif
+ 
+ #include "timezonesi18n_generated.h"
+ 
+@@ -48,6 +50,9 @@ QString TimeZonesI18n::i18nCity(const QString &timezoneId)
+         init();
+     }
+ 
++#ifndef HAVE_ICU
++    return timezoneId.section(QLatin1Char('/'), -1).replace(QLatin1Char('_'), QLatin1Char(' '));
++#else
+     if (!m_tzNames) {
+         return timezoneId;
+     }
+@@ -56,18 +61,21 @@ QString TimeZonesI18n::i18nCity(const QString &timezoneId)
+     const auto &cityName = m_tzNames->getExemplarLocationName(icu::UnicodeString::fromUTF8(icu::StringPiece(timezoneId.toStdString())), result);
+ 
+     return cityName.isBogus() ? timezoneId : QStringView(cityName.getBuffer(), cityName.length()).toString();
++#endif
+ }
+ 
+ void TimeZonesI18n::init()
+ {
+     m_i18nContinents = TimeZonesI18nData::timezoneContinentToL10nMap();
+ 
++#ifdef HAVE_ICU
+     const auto locale = icu::Locale(QLocale::system().name().toLatin1().constData());
+     UErrorCode error = U_ZERO_ERROR;
+     m_tzNames.reset(icu::TimeZoneNames::createInstance(locale, error));
+     if (!U_SUCCESS(error)) {
+         qWarning() << "failed to create timezone names:" << u_errorName(error);
+     }
++#endif
+ 
+     m_isInitialized = true;
+ }
+diff --git a/applets/digital-clock/plugin/timezonesi18n.h b/applets/digital-clock/plugin/timezonesi18n.h
+index 0663b7e..2d8de8f 100644
+--- a/applets/digital-clock/plugin/timezonesi18n.h
++++ b/applets/digital-clock/plugin/timezonesi18n.h
+@@ -11,7 +11,9 @@
+ #include <QObject>
+ #include <QQmlEngine>
+ 
++#ifdef HAVE_ICU
+ #include <unicode/tznames.h>
++#endif
+ 
+ class TimeZonesI18n : public QObject
+ {
+@@ -29,6 +31,8 @@ private:
+     void init();
+ 
+     QHash<QString, QString> m_i18nContinents;
++#ifdef HAVE_ICU
+     QScopedPointer<icu::TimeZoneNames> m_tzNames;
++#endif
+     bool m_isInitialized;
+ };
+diff --git a/components/dbus/CMakeLists.txt b/components/dbus/CMakeLists.txt
+index ab26eed..dee6a04 100644
+--- a/components/dbus/CMakeLists.txt
++++ b/components/dbus/CMakeLists.txt
+@@ -27,8 +27,10 @@ target_link_libraries(dbusplugin
+     PRIVATE
+         Qt::DBus
+         Qt::Qml
+-        PkgConfig::DBus
+ )
++if(DBus_FOUND)
++    target_link_libraries(dbusplugin PRIVATE PkgConfig::DBus)
++endif()
+ ecm_finalize_qml_module(dbusplugin)
+ 
+ if (BUILD_TESTING)
+diff --git a/components/dbus/dbusencoder.cpp b/components/dbus/dbusencoder.cpp
+index 922f547..69f93ad 100644
+--- a/components/dbus/dbusencoder.cpp
++++ b/components/dbus/dbusencoder.cpp
+@@ -4,7 +4,9 @@
+     SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+ 
++#if __has_include(<dbus/dbus.h>)
+ #include <dbus/dbus.h>
++#endif
+ 
+ #include <QDBusArgument>
+ #include <QDBusObjectPath>
+@@ -13,6 +15,16 @@
+ 
+ #include "dbustype.h"
+ 
++#if !__has_include(<dbus/dbus.h>)
++// Without a bus there is nobody to send this to.
++namespace Encoder
++{
++QVariant encode(const QVariant &arg, const char *)
++{
++    return arg;
++}
++}
++#else
+ namespace
+ {
+ template<typename T>
+@@ -232,3 +244,4 @@ QVariant encode(const QVariant &arg, const char *signature)
+     } // switch
+ }
+ }
++#endif
+diff --git a/libnotificationmanager/CMakeLists.txt b/libnotificationmanager/CMakeLists.txt
+index fa08a7f..3294bb8 100644
+--- a/libnotificationmanager/CMakeLists.txt
++++ b/libnotificationmanager/CMakeLists.txt
+@@ -114,7 +114,7 @@ set_target_properties(notificationmanager PROPERTIES
+                       EXPORT_NAME LibNotificationManager)
+ 
+ ecm_add_qml_module(notificationmanager URI org.kde.notificationmanager GENERATE_PLUGIN_SOURCE)
+-ecm_finalize_qml_module(notificationmanager)
++ecm_finalize_qml_module(notificationmanager EXPORT notificationmanagerLibraryTargets)
+ 
+ install(TARGETS notificationmanager EXPORT notificationmanagerLibraryTargets ${KDE_INSTALL_TARGETS_DEFAULT_ARGS} )
+ 
+diff --git a/libtaskmanager/CMakeLists.txt b/libtaskmanager/CMakeLists.txt
+index bba86df..27168e2 100644
+--- a/libtaskmanager/CMakeLists.txt
++++ b/libtaskmanager/CMakeLists.txt
+@@ -135,7 +135,7 @@ if (HAVE_X11)
+     )
+ endif()
+ 
+-ecm_finalize_qml_module(taskmanager)
++ecm_finalize_qml_module(taskmanager EXPORT libtaskmanagerLibraryTargets)
+ 
+ write_basic_config_version_file(${CMAKE_CURRENT_BINARY_DIR}/LibTaskManagerConfigVersion.cmake VERSION "${PROJECT_VERSION}" COMPATIBILITY AnyNewerVersion)
+ 
+diff --git a/libtaskmanager/virtualdesktopinfo.cpp b/libtaskmanager/virtualdesktopinfo.cpp
+index 2c9800d..9876e6c 100644
+--- a/libtaskmanager/virtualdesktopinfo.cpp
++++ b/libtaskmanager/virtualdesktopinfo.cpp
+@@ -28,6 +28,7 @@
+ #include <netwm.h>
+ #endif // HAVE_X11
+ 
++#if HAVE_X11
+ namespace X11Info
+ {
+ [[nodiscard]] inline auto connection()
+@@ -35,6 +36,7 @@ namespace X11Info
+     return qGuiApp->nativeInterface<QNativeInterface::QX11Application>()->connection();
+ }
+ }
++#endif
+ 
+ namespace TaskManager
+ {
+diff --git a/lookandfeel/components/componentsplugin.cpp b/lookandfeel/components/componentsplugin.cpp
+index 1cf88d3..c339e70 100644
+--- a/lookandfeel/components/componentsplugin.cpp
++++ b/lookandfeel/components/componentsplugin.cpp
+@@ -3,7 +3,7 @@
+ 
+ #include <Plasma/Plasma>
+ 
+-class ComponentsPlugin : public QQmlExtensionPlugin
++class BreezeComponentsPlugin : public QQmlExtensionPlugin
+ {
+     Q_PLUGIN_METADATA(IID QQmlExtensionInterface_iid)
+     Q_OBJECT
+diff --git a/shell/desktopview.cpp b/shell/desktopview.cpp
+index 2a8cef0..fa87c94 100644
+--- a/shell/desktopview.cpp
++++ b/shell/desktopview.cpp
+@@ -22,7 +22,10 @@
+ #include <PlasmaQuick/AppletQuickItem>
+ 
+ #include <KAuthorized>
++#include <config-X11.h>
++#if HAVE_X11
+ #include <KStartupInfo>
++#endif
+ #include <KWaylandExtras>
+ #include <KX11Extras>
+ #include <klocalizedstring.h>
+@@ -477,9 +480,11 @@ void DesktopView::showConfigurationInterface(Plasma::Applet *applet)
+         } else {
+             m_configView->show();
+             auto window = qobject_cast<QWindow *>(m_configView);
++#if HAVE_X11
+             if (window && qGuiApp->nativeInterface<QNativeInterface::QX11Application>()) {
+                 KStartupInfo::setNewStartupId(window, qgetenv("DESKTOP_STARTUP_ID"));
+             }
++#endif
+             m_configView->requestActivate();
+             return;
+         }
+@@ -520,9 +525,11 @@ void DesktopView::showConfigurationInterface(Plasma::Applet *applet)
+     });
+ 
+     auto window = qobject_cast<QWindow *>(m_configView);
++#if HAVE_X11
+     if (window && qGuiApp->nativeInterface<QNativeInterface::QX11Application>()) {
+         KStartupInfo::setNewStartupId(window, qgetenv("DESKTOP_STARTUP_ID"));
+     }
++#endif
+     m_configView->requestActivate();
+ }
+ 

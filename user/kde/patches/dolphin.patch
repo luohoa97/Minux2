@@ -1,0 +1,44 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 58266d1..ad72fc9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -66,7 +66,7 @@ if (Qt6Gui_VERSION VERSION_GREATER_EQUAL "6.10.0")
+     find_package(Qt6GuiPrivate ${QT_MIN_VERSION} REQUIRED NO_MODULE)
+ endif()
+ 
+-if (UNIX AND NOT APPLE AND NOT HAIKU)
++if (UNIX AND NOT APPLE AND NOT HAIKU AND NOT CMAKE_CROSSCOMPILING)
+     set(HAVE_X11 TRUE)
+ endif()
+ 
+diff --git a/src/kitemviews/private/kdirectorycontentscounterworker.cpp b/src/kitemviews/private/kdirectorycontentscounterworker.cpp
+index 8a69fb4..f77359d 100644
+--- a/src/kitemviews/private/kdirectorycontentscounterworker.cpp
++++ b/src/kitemviews/private/kdirectorycontentscounterworker.cpp
+@@ -8,7 +8,7 @@
+ #include "kdirectorycontentscounterworker.h"
+ 
+ // Required includes for countDirectoryContents():
+-#if defined(Q_OS_WIN) || defined(Q_OS_HAIKU)
++#if defined(Q_OS_WIN) || defined(Q_OS_HAIKU) || defined(__minux__)
+ #include <QDir>
+ #else
+ #include <QElapsedTimer>
+@@ -23,7 +23,7 @@ KDirectoryContentsCounterWorker::KDirectoryContentsCounterWorker(QObject *parent
+     qRegisterMetaType<KDirectoryContentsCounterWorker::Options>();
+ }
+ 
+-#if !defined(Q_OS_WIN) && !defined(Q_OS_HAIKU)
++#if !defined(Q_OS_WIN) && !defined(Q_OS_HAIKU) && !defined(__minux__)
+ void KDirectoryContentsCounterWorker::walkDir(const QString &dirPath, bool countHiddenFiles, uint allowedRecursiveLevel)
+ {
+     QByteArray text = dirPath.toLocal8Bit();
+@@ -138,7 +138,7 @@ void KDirectoryContentsCounterWorker::countDirectoryContents(const QString &path
+ {
+     const bool countHiddenFiles = options & CountHiddenFiles;
+ 
+-#if defined(Q_OS_WIN) || defined(Q_OS_HAIKU)
++#if defined(Q_OS_WIN) || defined(Q_OS_HAIKU) || defined(__minux__)
+     QDir dir(path);
+     QDir::Filters filters = QDir::NoDotAndDotDot | QDir::System | QDir::AllEntries;
+     if (countHiddenFiles) {

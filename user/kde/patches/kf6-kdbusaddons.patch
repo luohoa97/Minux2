@@ -1,0 +1,14 @@
+diff --git a/src/kdbusservice.cpp b/src/kdbusservice.cpp
+index 1fd49bd..ef4e8d9 100644
+--- a/src/kdbusservice.cpp
++++ b/src/kdbusservice.cpp
+@@ -106,7 +106,8 @@ public:
+             registerOnBus();
+         }
+ 
+-        if (!d->registered && ((options & KDBusService::NoExitOnFailure) == 0)) {
++        // Minux has no bus yet. Then nobody else could know the name anyway.
++        if (bus && !d->registered && ((options & KDBusService::NoExitOnFailure) == 0)) {
+             qCCritical(KDBUSADDONS_LOG) << qPrintable(d->errorMessage);
+             exit(1);
+         }

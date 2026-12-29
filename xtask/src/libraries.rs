@@ -115,14 +115,53 @@ const LIBRARIES: &[Library] = &[
     Library {
         name: "libwayland",
         archive: "wayland",
-        packages: &["wayland-client", "wayland-cursor", "wayland-server"],
+        packages: &[
+            "wayland-client",
+            "wayland-cursor",
+            "wayland-server",
+            "wayland-egl",
+        ],
         version: "1.26.0",
         needs: "",
         directory: "",
         headers: &[
             ("source/src", &["wayland-*.h"]),
             ("source/cursor", &["wayland-cursor.h"]),
+            ("source/egl", &["wayland-egl*.h"]),
             ("config/generated", &["wayland-*.h"]),
+        ],
+    },
+    Library {
+        name: "dbus",
+        archive: "dbus-1",
+        packages: &["dbus-1"],
+        version: "1.16.4",
+        needs: "",
+        directory: "dbus-1.0",
+        headers: &[
+            (
+                "source/dbus",
+                &[
+                    "dbus.h",
+                    "dbus-address.h",
+                    "dbus-bus.h",
+                    "dbus-connection.h",
+                    "dbus-errors.h",
+                    "dbus-macros.h",
+                    "dbus-memory.h",
+                    "dbus-message.h",
+                    "dbus-misc.h",
+                    "dbus-pending-call.h",
+                    "dbus-protocol.h",
+                    "dbus-server.h",
+                    "dbus-shared.h",
+                    "dbus-signature.h",
+                    "dbus-syntax.h",
+                    "dbus-threads.h",
+                    "dbus-types.h",
+                ],
+            ),
+            ("config/dbus", &["dbus-arch-deps.h"]),
         ],
     },
     Library {
@@ -135,20 +174,48 @@ const LIBRARIES: &[Library] = &[
         headers: &[("source/include/xkbcommon", &["*.h"])],
     },
     Library {
-        name: "nogl",
-        archive: "GLESv2",
-        packages: &["glesv2", "EGL"],
-        version: "3.2",
+        name: "libdrm",
+        archive: "drm",
+        packages: &["libdrm"],
+        version: "2.4.134",
         needs: "",
+        directory: "libdrm",
+        headers: &[
+            ("source", &["xf86drm.h", "xf86drmMode.h", "libsync.h"]),
+            ("source/include/drm", &["*.h"]),
+        ],
+    },
+    Library {
+        name: "mesa",
+        archive: "mesa",
+        packages: &["egl", "glesv2", "gbm"],
+        version: "26.2.8",
+        needs: "libdrm wayland-client",
         directory: "",
         headers: &[
             ("source/include/EGL", &["*.h"]),
+            ("source/include/GLES", &["*.h"]),
             ("source/include/GLES2", &["*.h"]),
             ("source/include/GLES3", &["*.h"]),
             ("source/include/KHR", &["*.h"]),
+            ("source/src/gbm/main", &["gbm.h"]),
         ],
     },
+    // For Qt, which would only make its programs larger with Mesa: it draws in memory. Its
+    // headers are Mesa's.
+    Library {
+        name: "nogl",
+        archive: "nogl",
+        packages: &["nogl"],
+        version: "3.2",
+        needs: "",
+        directory: "",
+        headers: &[],
+    },
 ];
+
+/// Other names that programs look for, and the archive that has it all.
+const ALIASES: &[(&str, &str)] = &[("EGL", "mesa"), ("GLESv2", "mesa")];
 
 /// Adds all of them to a sysroot.
 pub fn add(sysroot: &Path) -> Result<()> {
@@ -157,6 +224,12 @@ pub fn add(sysroot: &Path) -> Result<()> {
     let library = sysroot.join("lib");
     let packages = library.join("pkgconfig");
     fs::create_dir_all(&packages)?;
+    for (name, archive) in ALIASES {
+        fs::write(
+            library.join(format!("lib{name}.a")),
+            format!("INPUT(-l{archive})\n"),
+        )?;
+    }
     for this in LIBRARIES {
         let archive = format!("lib{}.a", this.archive);
         // CMake doesn't know what a static library needs. The linker does if the library
@@ -181,8 +254,11 @@ pub fn add(sysroot: &Path) -> Result<()> {
         for (directory, patterns) in this.headers {
             // What follows these is how programs name the header.
             let inside = [
+                "source/include/drm",
                 "source/include",
+                "source/src/gbm/main",
                 "source/src",
+                "source/egl",
                 "source/cursor",
                 "config/generated",
             ]
@@ -192,6 +268,10 @@ pub fn add(sysroot: &Path) -> Result<()> {
             .ok_or("headers are in source or config")?;
             let from = root().join("user").join(this.name).join(directory);
             copy_headers(&from, &headers.join(inside), patterns)?;
+        }
+        let for_cmake = root().join("user").join(this.name).join("cmake");
+        if for_cmake.exists() {
+            sysroot::copy(&for_cmake, &library.join("cmake"))?;
         }
         for package in this.packages {
             if *package != this.packages[0] || package.starts_with("wayland") {

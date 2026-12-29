@@ -1,6 +1,7 @@
 use build_c::{Library, export_headers};
 
 const FILES: &[&str] = &[
+    "source/egl/wayland-egl.c",
     "source/src/connection.c",
     "source/src/event-loop.c",
     "source/src/wayland-client.c",
@@ -12,7 +13,12 @@ const FILES: &[&str] = &[
 ];
 
 fn main() {
-    export_headers(&["source/src", "source/cursor", "config/generated"]);
+    export_headers(&[
+        "source/src",
+        "source/cursor",
+        "source/egl",
+        "config/generated",
+    ]);
     let library = Library::new()
         .include("source/src")
         // They look for `../config.h` from here.

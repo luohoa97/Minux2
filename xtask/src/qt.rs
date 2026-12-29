@@ -30,9 +30,7 @@ const SETTINGS: &[&str] = &[
     "-DQT_BUILD_EXAMPLES=OFF",
     "-DQT_BUILD_TESTS=OFF",
     "-DQT_GENERATE_SBOM=OFF",
-    // Looks for the library of D-Bus when a program uses it. Without one, there is no bus.
     "-DFEATURE_dbus=ON",
-    "-DINPUT_dbus=runtime",
     "-DFEATURE_glib=OFF",
     "-DFEATURE_icu=OFF",
 ];
@@ -63,6 +61,8 @@ const HOST_SETTINGS: &[&str] = &[
     "-DFEATURE_gif=OFF",
     "-DFEATURE_wayland=ON",
     "-DFEATURE_qtwaylandscanner=ON",
+    // Only for a tool that writes code. It never talks to a bus.
+    "-DINPUT_dbus=runtime",
     // What this computer has shouldn't matter.
     "-DFEATURE_system_pcre2=OFF",
     "-DFEATURE_system_zlib=OFF",
@@ -71,6 +71,8 @@ const HOST_SETTINGS: &[&str] = &[
 
 /// Only for Minux.
 const MINUX_SETTINGS: &[&str] = &[
+    // Minux can't load a library later.
+    "-DINPUT_dbus=linked",
     "-DQT_QMAKE_TARGET_MKSPEC=minux-clang",
     "-DQT_QPA_DEFAULT_PLATFORM=wayland",
     // Otherwise it only looks for the keyboard library on systems that it knows.
@@ -93,7 +95,7 @@ const MINUX_SETTINGS: &[&str] = &[
     "-DFEATURE_testlib=ON",
     "-DFEATURE_sql=ON",
     "-DFEATURE_sql_sqlite=ON",
-    // KWin and QML want OpenGL to be there. `nogl` is, but finds no graphics card, so
+    // KDE and QML want OpenGL to be there. `nogl` is, but finds no graphics card, so
     // everything still gets drawn in memory.
     "-DINPUT_opengl=es2",
     "-DFEATURE_egl=ON",
@@ -128,13 +130,16 @@ pub struct Tools {
     /// Some systems only have it as `pkgconf`.
     pkg_config: PathBuf,
     /// Has `wayland-scanner`.
-    programs: PathBuf,
+    pub programs: PathBuf,
     /// A sysroot in which only what changed gets a new time, so that Ninja builds only
     /// what needs it.
-    sysroot: PathBuf,
+    pub sysroot: PathBuf,
     /// Qt for Minux.
     pub qt: PathBuf,
-    host: PathBuf,
+    /// Qt's tools for this computer.
+    pub host: PathBuf,
+    /// A directory with more descriptions of packages for `pkg-config`.
+    pub packages: Option<PathBuf>,
 }
 
 /// Builds the program of the test, and returns where it is.
@@ -215,6 +220,7 @@ pub fn tools() -> Result<Tools> {
         sysroot,
         qt: place.join("minux"),
         host: place.join("host"),
+        packages: None,
     };
     build_scanner(&tools.programs)?;
 
@@ -223,7 +229,7 @@ pub fn tools() -> Result<Tools> {
         let mut command = tools.cmake(&source, &tools.host);
         command.args(SETTINGS).args(HOST_SETTINGS);
         quietly(&mut command, &tools.host.join("configure.log"))?;
-        tools.build(&tools.host, &["host_tools", "src/gui/all"])?;
+        tools.build(&tools.host, &["host_tools", "src/gui/all", "src/xml/all"])?;
         fs::write(tools.host.join("built"), "")?;
     }
     if !tools.qt.join("configured").exists() {
@@ -258,12 +264,24 @@ impl Tools {
     ) -> Result<()> {
         let mut command = self.cmake(source, build);
         command
+            .args(self.without_graphics_card())
             .args(settings)
             .arg("-DCMAKE_BUILD_TYPE=Release")
             .arg(format!(
                 "-DCMAKE_TOOLCHAIN_FILE={}/lib/cmake/Qt6/qt.toolchain.cmake",
                 self.qt.display()
             ));
+        quietly(&mut command, &build.join("configure.log"))
+    }
+
+    /// Prepares a build of programs for this computer, with its Qt.
+    pub fn configure_host(&self, source: &Path, build: &Path, settings: &[&str]) -> Result<()> {
+        let mut command = self.cmake(source, build);
+        command
+            .arg(format!("-DCMAKE_PREFIX_PATH={}", self.host.display()))
+            .args(settings.iter().map(|setting| format!("-D{setting}")))
+            // The packages of the sysroot are for Minux.
+            .env("PKG_CONFIG_LIBDIR", self.host.join("no-packages"));
         quietly(&mut command, &build.join("configure.log"))
     }
 
@@ -280,8 +298,23 @@ impl Tools {
                 "-DQT_HOST_PATH_CMAKE_DIR={}/lib/cmake",
                 self.host.display()
             ))
+            .args(self.without_graphics_card())
             .args(settings);
         quietly(&mut command, &build.join("configure.log"))
+    }
+
+    /// Where CMake finds `nogl` instead of Mesa.
+    fn without_graphics_card(&self) -> impl Iterator<Item = String> {
+        let library = self.sysroot.join("lib/libnogl.a");
+        let names = [
+            "GLESv2",
+            "EGL",
+            "OPENGL_egl",
+            "OPENGL_gles2",
+            "OPENGL_gles3",
+        ];
+        let set = move |name| format!("-D{name}_LIBRARY={}", library.display());
+        names.into_iter().map(set)
     }
 
     /// Links a program again if the C library changed since. Ninja doesn't know that it's
@@ -320,6 +353,11 @@ impl Tools {
         path.extend(std::env::split_paths(
             &std::env::var_os("PATH").unwrap_or_default(),
         ));
+        let mut packages = self.sysroot.join("lib/pkgconfig").into_os_string();
+        if let Some(more) = &self.packages {
+            packages.push(":");
+            packages.push(more);
+        }
         // Only a path with a `:` in it can't be in there, and then CMake finds no Clang.
         let path = std::env::join_paths(path).unwrap_or_default();
         command
@@ -327,7 +365,7 @@ impl Tools {
             // Qt's tools complain about others.
             .env("LC_ALL", "C.UTF-8")
             .env("PKG_CONFIG", &self.pkg_config)
-            .env("PKG_CONFIG_LIBDIR", self.sysroot.join("lib/pkgconfig"))
+            .env("PKG_CONFIG_LIBDIR", packages)
             .env_remove("PKG_CONFIG_PATH")
             // The flags of whoever builds this are for something else.
             .env_remove("CFLAGS")

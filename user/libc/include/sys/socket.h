@@ -48,6 +48,8 @@ extern "C" {
 #define MSG_NOSIGNAL 0x4000
 #define MSG_CMSG_CLOEXEC 0x40000000
 
+#define SOMAXCONN 128
+
 #define SHUT_RD 0
 #define SHUT_WR 1
 #define SHUT_RDWR 2
@@ -58,6 +60,13 @@ typedef unsigned short sa_family_t;
 struct sockaddr {
     sa_family_t sa_family;
     char sa_data[14];
+};
+
+/* Has room for any address. */
+struct sockaddr_storage {
+    sa_family_t ss_family;
+    char __room[128 - sizeof(sa_family_t) - sizeof(long)];
+    long __align;
 };
 
 struct ucred {

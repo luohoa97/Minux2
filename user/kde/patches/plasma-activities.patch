@@ -1,0 +1,31 @@
+diff --git a/src/lib/activitiescache_p.cpp b/src/lib/activitiescache_p.cpp
+index b11e2dc..424f713 100644
+--- a/src/lib/activitiescache_p.cpp
++++ b/src/lib/activitiescache_p.cpp
+@@ -71,7 +71,12 @@ void ActivitiesCache::setServiceStatus(Manager::ServiceStatus status)
+     auto oldStatus = m_status;
+     switch (status) {
+     case Manager::NotRunning:
+-        m_status = Consumer::NotRunning;
++        // There is no D-Bus on Minux yet, so there is always this one activity.
++        m_currentActivity = QStringLiteral("6d696e75-7800-4000-8000-000000000001");
++        m_activities.clear();
++        m_activities << ActivityInfo(m_currentActivity, QStringLiteral("Default"), QString(), QString());
++        m_status = Consumer::Running;
++        Q_EMIT activityListChanged();
+         break;
+     case Manager::Starting:
+         m_status = Consumer::Unknown;
+diff --git a/src/lib/manager_p.cpp b/src/lib/manager_p.cpp
+index ca1d03d..c4b45e2 100644
+--- a/src/lib/manager_p.cpp
++++ b/src/lib/manager_p.cpp
+@@ -61,7 +61,7 @@ Manager *Manager::self()
+ 
+                 qCDebug(KAMD_CORELIB) << "Should we start the daemon?";
+                 // start only if not disabled and we have a dbus connection at all
+-                if (!disableAutolaunch && QDBusConnection::sessionBus().interface()) {
++                if (!disableAutolaunch && QDBusConnection::sessionBus().isConnected()) {
+                     qCDebug(KAMD_CORELIB) << "Starting the activity manager daemon";
+                     auto busInterface = QDBusConnection::sessionBus().interface();
+                     auto pending = busInterface->asyncCall(QStringLiteral("StartServiceByName"), KAMD_DBUS_SERVICE, uint(0));

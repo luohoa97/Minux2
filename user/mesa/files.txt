@@ -1,0 +1,4568 @@
+-Igenerated/src/compiler
+-Isource/src/compiler
+-Isource/include
+-Igenerated/src
+-Isource/src
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  generated/src/compiler/builtin_types.c
+  source/src/compiler/glsl_types.c
+  source/src/compiler/shader_enums.c
+-Igenerated/src/compiler/glsl/glcpp
+-Isource/src/compiler/glsl/glcpp
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/mesa
+-Isource/src/mesa
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  generated/src/compiler/glsl/glcpp/glcpp-lex.c
+  generated/src/compiler/glsl/glcpp/glcpp-parse.c
+  source/src/compiler/glsl/glcpp/pp.c
+-Igenerated/src/compiler/glsl
+-Isource/src/compiler/glsl
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/mesa
+-Isource/src/mesa
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Igenerated/src/compiler/nir
+-Isource/src/compiler/nir
+-Igenerated/src/compiler
+-Isource/src/compiler
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  generated/src/compiler/glsl/glsl_lexer.cpp
+  generated/src/compiler/glsl/glsl_parser.cpp
+  source/src/compiler/glsl/ast_array_index.cpp
+  source/src/compiler/glsl/ast_expr.cpp
+  source/src/compiler/glsl/ast_function.cpp
+  source/src/compiler/glsl/ast_to_hir.cpp
+  source/src/compiler/glsl/ast_type.cpp
+  source/src/compiler/glsl/builtin_functions.cpp
+  source/src/compiler/glsl/builtin_types.cpp
+  source/src/compiler/glsl/builtin_variables.cpp
+  source/src/compiler/glsl/gl_nir_detect_function_recursion.c
+  source/src/compiler/glsl/gl_nir_link_atomics.c
+  source/src/compiler/glsl/gl_nir_link_functions.c
+  source/src/compiler/glsl/gl_nir_link_interface_blocks.c
+  source/src/compiler/glsl/gl_nir_link_uniform_blocks.c
+  source/src/compiler/glsl/gl_nir_link_uniform_initializers.c
+  source/src/compiler/glsl/gl_nir_link_uniforms.c
+  source/src/compiler/glsl/gl_nir_link_varyings.c
+  source/src/compiler/glsl/gl_nir_link_xfb.c
+  source/src/compiler/glsl/gl_nir_linker.c
+  source/src/compiler/glsl/gl_nir_lower_atomics.c
+  source/src/compiler/glsl/gl_nir_lower_blend_equation_advanced.c
+  source/src/compiler/glsl/gl_nir_lower_buffers.c
+  source/src/compiler/glsl/gl_nir_lower_discard_flow.c
+  source/src/compiler/glsl/gl_nir_lower_images.c
+  source/src/compiler/glsl/gl_nir_lower_named_interface_blocks.c
+  source/src/compiler/glsl/gl_nir_lower_packed_varyings.c
+  source/src/compiler/glsl/gl_nir_lower_samplers.c
+  source/src/compiler/glsl/gl_nir_lower_samplers_as_deref.c
+  source/src/compiler/glsl/gl_nir_lower_xfb_varying.c
+  source/src/compiler/glsl/glsl_parser_extras.cpp
+  source/src/compiler/glsl/glsl_symbol_table.cpp
+  source/src/compiler/glsl/glsl_to_nir.cpp
+  source/src/compiler/glsl/hir_field_selection.cpp
+  source/src/compiler/glsl/ir.cpp
+  source/src/compiler/glsl/ir_basic_block.cpp
+  source/src/compiler/glsl/ir_builder.cpp
+  source/src/compiler/glsl/ir_clone.cpp
+  source/src/compiler/glsl/ir_constant_expression.cpp
+  source/src/compiler/glsl/ir_expression_flattening.cpp
+  source/src/compiler/glsl/ir_function.cpp
+  source/src/compiler/glsl/ir_function_detect_recursion.cpp
+  source/src/compiler/glsl/ir_hierarchical_visitor.cpp
+  source/src/compiler/glsl/ir_hv_accept.cpp
+  source/src/compiler/glsl/ir_print_visitor.cpp
+  source/src/compiler/glsl/ir_rvalue_visitor.cpp
+  source/src/compiler/glsl/ir_validate.cpp
+  source/src/compiler/glsl/ir_variable_refcount.cpp
+  source/src/compiler/glsl/linker_util.cpp
+  source/src/compiler/glsl/lower_builtins.cpp
+  source/src/compiler/glsl/lower_instructions.cpp
+  source/src/compiler/glsl/lower_jumps.cpp
+  source/src/compiler/glsl/lower_mat_op_to_vec.cpp
+  source/src/compiler/glsl/lower_packing_builtins.cpp
+  source/src/compiler/glsl/lower_precision.cpp
+  source/src/compiler/glsl/lower_subroutine.cpp
+  source/src/compiler/glsl/lower_vec_index_to_cond_assign.cpp
+  source/src/compiler/glsl/lower_vector_derefs.cpp
+  source/src/compiler/glsl/opt_algebraic.cpp
+  source/src/compiler/glsl/opt_dead_builtin_variables.cpp
+  source/src/compiler/glsl/opt_dead_code.cpp
+  source/src/compiler/glsl/opt_flatten_nested_if_blocks.cpp
+  source/src/compiler/glsl/opt_function_inlining.cpp
+  source/src/compiler/glsl/opt_if_simplification.cpp
+  source/src/compiler/glsl/opt_minmax.cpp
+  source/src/compiler/glsl/opt_rebalance_tree.cpp
+  source/src/compiler/glsl/opt_tree_grafting.cpp
+  source/src/compiler/glsl/propagate_invariance.cpp
+  source/src/compiler/glsl/serialize.cpp
+  source/src/compiler/glsl/shader_cache.cpp
+  source/src/compiler/glsl/string_to_uint_map.cpp
+-Igenerated/src/compiler/nir
+-Isource/src/compiler/nir
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/compiler
+-Isource/src/compiler
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  generated/src/compiler/nir/nir_constant_expressions.c
+  generated/src/compiler/nir/nir_intrinsics.c
+  generated/src/compiler/nir/nir_opcodes.c
+  generated/src/compiler/nir/nir_opt_algebraic.c
+  source/src/compiler/nir/nir.c
+  source/src/compiler/nir/nir_builder.c
+  source/src/compiler/nir/nir_builtin_builder.c
+  source/src/compiler/nir/nir_clip_cull_distance_io_utils.c
+  source/src/compiler/nir/nir_clone.c
+  source/src/compiler/nir/nir_control_flow.c
+  source/src/compiler/nir/nir_convert_address_format.c
+  source/src/compiler/nir/nir_deref.c
+  source/src/compiler/nir/nir_divergence_analysis.c
+  source/src/compiler/nir/nir_dominance.c
+  source/src/compiler/nir/nir_dominance_lca.c
+  source/src/compiler/nir/nir_fixup_is_exported.c
+  source/src/compiler/nir/nir_format_convert.c
+  source/src/compiler/nir/nir_from_ssa.c
+  source/src/compiler/nir/nir_functions.c
+  source/src/compiler/nir/nir_gather_info.c
+  source/src/compiler/nir/nir_gather_output_deps.c
+  source/src/compiler/nir/nir_gather_tcs_info.c
+  source/src/compiler/nir/nir_gather_types.c
+  source/src/compiler/nir/nir_gather_xfb_info.c
+  source/src/compiler/nir/nir_gs_count_vertices.c
+  source/src/compiler/nir/nir_inline_sysval.c
+  source/src/compiler/nir/nir_inline_uniforms.c
+  source/src/compiler/nir/nir_instr_set.c
+  source/src/compiler/nir/nir_io_add_xfb_info.c
+  source/src/compiler/nir/nir_legacy.c
+  source/src/compiler/nir/nir_linking_helpers.c
+  source/src/compiler/nir/nir_liveness.c
+  source/src/compiler/nir/nir_loop_analyze.c
+  source/src/compiler/nir/nir_lower_abort.c
+  source/src/compiler/nir/nir_lower_alpha.c
+  source/src/compiler/nir/nir_lower_alu.c
+  source/src/compiler/nir/nir_lower_alu_width.c
+  source/src/compiler/nir/nir_lower_amul.c
+  source/src/compiler/nir/nir_lower_array_deref_of_vec.c
+  source/src/compiler/nir/nir_lower_atomics.c
+  source/src/compiler/nir/nir_lower_atomics_to_ssbo.c
+  source/src/compiler/nir/nir_lower_bit_size.c
+  source/src/compiler/nir/nir_lower_bitmap.c
+  source/src/compiler/nir/nir_lower_blend.c
+  source/src/compiler/nir/nir_lower_bool_to_float.c
+  source/src/compiler/nir/nir_lower_bool_to_int32.c
+  source/src/compiler/nir/nir_lower_calls_to_builtins.c
+  source/src/compiler/nir/nir_lower_cl_images.c
+  source/src/compiler/nir/nir_lower_clamp_color_outputs.c
+  source/src/compiler/nir/nir_lower_clip.c
+  source/src/compiler/nir/nir_lower_clip_disable.c
+  source/src/compiler/nir/nir_lower_clip_halfz.c
+  source/src/compiler/nir/nir_lower_const_arrays_to_uniforms.c
+  source/src/compiler/nir/nir_lower_continue_constructs.c
+  source/src/compiler/nir/nir_lower_convert_alu_types.c
+  source/src/compiler/nir/nir_lower_cooperative_matrix.c
+  source/src/compiler/nir/nir_lower_discard_if.c
+  source/src/compiler/nir/nir_lower_double_ops.c
+  source/src/compiler/nir/nir_lower_explicit_io.c
+  source/src/compiler/nir/nir_lower_fb_read.c
+  source/src/compiler/nir/nir_lower_flatshade.c
+  source/src/compiler/nir/nir_lower_floats.c
+  source/src/compiler/nir/nir_lower_flrp.c
+  source/src/compiler/nir/nir_lower_fp16_conv.c
+  source/src/compiler/nir/nir_lower_frag_coord_to_pixel_coord.c
+  source/src/compiler/nir/nir_lower_fragcolor.c
+  source/src/compiler/nir/nir_lower_fragcoord_wtrans.c
+  source/src/compiler/nir/nir_lower_frexp.c
+  source/src/compiler/nir/nir_lower_global_vars_to_local.c
+  source/src/compiler/nir/nir_lower_goto_ifs.c
+  source/src/compiler/nir/nir_lower_gs_intrinsics.c
+  source/src/compiler/nir/nir_lower_halt_to_return.c
+  source/src/compiler/nir/nir_lower_helper_writes.c
+  source/src/compiler/nir/nir_lower_idiv.c
+  source/src/compiler/nir/nir_lower_image.c
+  source/src/compiler/nir/nir_lower_image_atomics_to_global.c
+  source/src/compiler/nir/nir_lower_indirect_derefs_to_if_else_trees.c
+  source/src/compiler/nir/nir_lower_input_attachments.c
+  source/src/compiler/nir/nir_lower_int64.c
+  source/src/compiler/nir/nir_lower_int_to_float.c
+  source/src/compiler/nir/nir_lower_interpolation.c
+  source/src/compiler/nir/nir_lower_io.c
+  source/src/compiler/nir/nir_lower_io_array_vars_to_elements.c
+  source/src/compiler/nir/nir_lower_io_indirect_loads.c
+  source/src/compiler/nir/nir_lower_io_to_scalar.c
+  source/src/compiler/nir/nir_lower_io_vars_to_scalar.c
+  source/src/compiler/nir/nir_lower_io_vars_to_temporaries.c
+  source/src/compiler/nir/nir_lower_is_helper_invocation.c
+  source/src/compiler/nir/nir_lower_load_const_to_scalar.c
+  source/src/compiler/nir/nir_lower_locals_to_regs.c
+  source/src/compiler/nir/nir_lower_mediump.c
+  source/src/compiler/nir/nir_lower_mem_access_bit_sizes.c
+  source/src/compiler/nir/nir_lower_memcpy.c
+  source/src/compiler/nir/nir_lower_memory_model.c
+  source/src/compiler/nir/nir_lower_multiview.c
+  source/src/compiler/nir/nir_lower_non_uniform_access.c
+  source/src/compiler/nir/nir_lower_packing.c
+  source/src/compiler/nir/nir_lower_passthrough_edgeflags.c
+  source/src/compiler/nir/nir_lower_patch_vertices.c
+  source/src/compiler/nir/nir_lower_phis_to_scalar.c
+  source/src/compiler/nir/nir_lower_pntc_ytransform.c
+  source/src/compiler/nir/nir_lower_point_size.c
+  source/src/compiler/nir/nir_lower_point_smooth.c
+  source/src/compiler/nir/nir_lower_poly_line_smooth.c
+  source/src/compiler/nir/nir_lower_printf.c
+  source/src/compiler/nir/nir_lower_readonly_images_to_tex.c
+  source/src/compiler/nir/nir_lower_reg_intrinsics_to_ssa.c
+  source/src/compiler/nir/nir_lower_returns.c
+  source/src/compiler/nir/nir_lower_robust_access.c
+  source/src/compiler/nir/nir_lower_sample_shading.c
+  source/src/compiler/nir/nir_lower_samplers.c
+  source/src/compiler/nir/nir_lower_scratch.c
+  source/src/compiler/nir/nir_lower_scratch_to_var.c
+  source/src/compiler/nir/nir_lower_shader_calls.c
+  source/src/compiler/nir/nir_lower_single_sampled.c
+  source/src/compiler/nir/nir_lower_ssbo.c
+  source/src/compiler/nir/nir_lower_subgroups.c
+  source/src/compiler/nir/nir_lower_system_values.c
+  source/src/compiler/nir/nir_lower_sysvals_to_varyings.c
+  source/src/compiler/nir/nir_lower_task_shader.c
+  source/src/compiler/nir/nir_lower_terminate_to_demote.c
+  source/src/compiler/nir/nir_lower_tess_coord_z.c
+  source/src/compiler/nir/nir_lower_tex.c
+  source/src/compiler/nir/nir_lower_tex_shadow.c
+  source/src/compiler/nir/nir_lower_texcoord_replace.c
+  source/src/compiler/nir/nir_lower_texcoord_replace_late.c
+  source/src/compiler/nir/nir_lower_two_sided_color.c
+  source/src/compiler/nir/nir_lower_ubo_vec4.c
+  source/src/compiler/nir/nir_lower_undef_to_zero.c
+  source/src/compiler/nir/nir_lower_uniforms_to_ubo.c
+  source/src/compiler/nir/nir_lower_var_copies.c
+  source/src/compiler/nir/nir_lower_variable_initializers.c
+  source/src/compiler/nir/nir_lower_vars_to_ssa.c
+  source/src/compiler/nir/nir_lower_vec3_to_vec4.c
+  source/src/compiler/nir/nir_lower_vec_to_regs.c
+  source/src/compiler/nir/nir_lower_view_index_to_device_index.c
+  source/src/compiler/nir/nir_lower_viewport_transform.c
+  source/src/compiler/nir/nir_lower_workgroup_size.c
+  source/src/compiler/nir/nir_lower_wpos_center.c
+  source/src/compiler/nir/nir_lower_wpos_ytransform.c
+  source/src/compiler/nir/nir_lower_wrmasks.c
+  source/src/compiler/nir/nir_metadata.c
+  source/src/compiler/nir/nir_mod_analysis.c
+  source/src/compiler/nir/nir_move_output_stores_to_end.c
+  source/src/compiler/nir/nir_move_vec_src_uses_to_dest.c
+  source/src/compiler/nir/nir_normalize_cubemap_coords.c
+  source/src/compiler/nir/nir_normalize_sin_cos.c
+  source/src/compiler/nir/nir_opt_access.c
+  source/src/compiler/nir/nir_opt_barriers.c
+  source/src/compiler/nir/nir_opt_barycentric.c
+  source/src/compiler/nir/nir_opt_call.c
+  source/src/compiler/nir/nir_opt_clip_cull_const.c
+  source/src/compiler/nir/nir_opt_combine_stores.c
+  source/src/compiler/nir/nir_opt_comparison_pre.c
+  source/src/compiler/nir/nir_opt_constant_folding.c
+  source/src/compiler/nir/nir_opt_copy_prop_vars.c
+  source/src/compiler/nir/nir_opt_copy_propagate.c
+  source/src/compiler/nir/nir_opt_cse.c
+  source/src/compiler/nir/nir_opt_dce.c
+  source/src/compiler/nir/nir_opt_dead_cf.c
+  source/src/compiler/nir/nir_opt_dead_write_vars.c
+  source/src/compiler/nir/nir_opt_find_array_copies.c
+  source/src/compiler/nir/nir_opt_fp_math_ctrl.c
+  source/src/compiler/nir/nir_opt_frag_coord_to_pixel_coord.c
+  source/src/compiler/nir/nir_opt_fragdepth.c
+  source/src/compiler/nir/nir_opt_gcm.c
+  source/src/compiler/nir/nir_opt_generate_bfi.c
+  source/src/compiler/nir/nir_opt_group_loads.c
+  source/src/compiler/nir/nir_opt_idiv_const.c
+  source/src/compiler/nir/nir_opt_if.c
+  source/src/compiler/nir/nir_opt_intrinsics.c
+  source/src/compiler/nir/nir_opt_large_constants.c
+  source/src/compiler/nir/nir_opt_licm.c
+  source/src/compiler/nir/nir_opt_load_skip_helpers.c
+  source/src/compiler/nir/nir_opt_load_store_vectorize.c
+  source/src/compiler/nir/nir_opt_loop.c
+  source/src/compiler/nir/nir_opt_loop_unroll.c
+  source/src/compiler/nir/nir_opt_memcpy.c
+  source/src/compiler/nir/nir_opt_move.c
+  source/src/compiler/nir/nir_opt_move_discards_to_top.c
+  source/src/compiler/nir/nir_opt_move_to_top.c
+  source/src/compiler/nir/nir_opt_mqsad.c
+  source/src/compiler/nir/nir_opt_non_uniform_access.c
+  source/src/compiler/nir/nir_opt_offsets.c
+  source/src/compiler/nir/nir_opt_peephole_select.c
+  source/src/compiler/nir/nir_opt_phi_precision.c
+  source/src/compiler/nir/nir_opt_phi_to_bool.c
+  source/src/compiler/nir/nir_opt_preamble.c
+  source/src/compiler/nir/nir_opt_ray_queries.c
+  source/src/compiler/nir/nir_opt_reassociate.c
+  source/src/compiler/nir/nir_opt_reassociate_bfi.c
+  source/src/compiler/nir/nir_opt_rematerialize_compares.c
+  source/src/compiler/nir/nir_opt_remove_phis.c
+  source/src/compiler/nir/nir_opt_shared_vars_to_subgroup.c
+  source/src/compiler/nir/nir_opt_shrink_stores.c
+  source/src/compiler/nir/nir_opt_shrink_vectors.c
+  source/src/compiler/nir/nir_opt_sink.c
+  source/src/compiler/nir/nir_opt_undef.c
+  source/src/compiler/nir/nir_opt_uniform_atomics.c
+  source/src/compiler/nir/nir_opt_uniform_subgroup.c
+  source/src/compiler/nir/nir_opt_uub.c
+  source/src/compiler/nir/nir_opt_varyings.c
+  source/src/compiler/nir/nir_opt_vectorize.c
+  source/src/compiler/nir/nir_opt_vectorize_io.c
+  source/src/compiler/nir/nir_opt_vectorize_io_vars.c
+  source/src/compiler/nir/nir_passthrough_gs.c
+  source/src/compiler/nir/nir_passthrough_tcs.c
+  source/src/compiler/nir/nir_phi_builder.c
+  source/src/compiler/nir/nir_print.c
+  source/src/compiler/nir/nir_propagate_invariant.c
+  source/src/compiler/nir/nir_range_analysis.c
+  source/src/compiler/nir/nir_recompute_io_bases.c
+  source/src/compiler/nir/nir_remove_dead_variables.c
+  source/src/compiler/nir/nir_remove_outputs.c
+  source/src/compiler/nir/nir_remove_tex_shadow.c
+  source/src/compiler/nir/nir_repair_ssa.c
+  source/src/compiler/nir/nir_scale_fdiv.c
+  source/src/compiler/nir/nir_schedule.c
+  source/src/compiler/nir/nir_search.c
+  source/src/compiler/nir/nir_separate_merged_clip_cull_io.c
+  source/src/compiler/nir/nir_serialize.c
+  source/src/compiler/nir/nir_shader_bisect.c
+  source/src/compiler/nir/nir_split_64bit_vec3_and_vec4.c
+  source/src/compiler/nir/nir_split_conversions.c
+  source/src/compiler/nir/nir_split_per_member_structs.c
+  source/src/compiler/nir/nir_split_var_copies.c
+  source/src/compiler/nir/nir_split_vars.c
+  source/src/compiler/nir/nir_sweep.c
+  source/src/compiler/nir/nir_to_lcssa.c
+  source/src/compiler/nir/nir_trivialize_registers.c
+  source/src/compiler/nir/nir_unlower_io_to_vars.c
+  source/src/compiler/nir/nir_use_dominance.c
+  source/src/compiler/nir/nir_validate.c
+  source/src/compiler/nir/nir_worklist.c
+-Igenerated/src/compiler/spirv
+-Isource/src/compiler/spirv
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/compiler/nir
+-Isource/src/compiler/nir
+-Igenerated/src/compiler
+-Isource/src/compiler
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  generated/src/compiler/spirv/spirv_info.c
+  generated/src/compiler/spirv/vtn_gather_types.c
+  source/src/compiler/spirv/gl_spirv.c
+  source/src/compiler/spirv/spirv_to_nir.c
+  source/src/compiler/spirv/vtn_alu.c
+  source/src/compiler/spirv/vtn_amd.c
+  source/src/compiler/spirv/vtn_cfg.c
+  source/src/compiler/spirv/vtn_cmat.c
+  source/src/compiler/spirv/vtn_debug.c
+  source/src/compiler/spirv/vtn_glsl450.c
+  source/src/compiler/spirv/vtn_opencl.c
+  source/src/compiler/spirv/vtn_structured_cfg.c
+  source/src/compiler/spirv/vtn_subgroup.c
+  source/src/compiler/spirv/vtn_variables.c
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Igenerated/src/loader
+-Isource/src/loader
+-Isource/src/gallium/include
+-Igenerated/src
+-Isource/src
+-Isource/include
+-Isource/src/gallium/auxiliary/util
+-Igenerated/src/compiler/nir
+-Isource/src/compiler/nir
+-Igenerated/src/compiler
+-Isource/src/compiler
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  generated/src/gallium/auxiliary/draw_nir_lower_opcodes.c
+  generated/src/gallium/auxiliary/tr_util.c
+  generated/src/gallium/auxiliary/u_indices_gen.c
+  generated/src/gallium/auxiliary/u_tracepoints.c
+  generated/src/gallium/auxiliary/u_unfilled_gen.c
+  source/src/gallium/auxiliary/cso_cache/cso_cache.c
+  source/src/gallium/auxiliary/cso_cache/cso_context.c
+  source/src/gallium/auxiliary/cso_cache/cso_hash.c
+  source/src/gallium/auxiliary/draw/draw_context.c
+  source/src/gallium/auxiliary/draw/draw_fs.c
+  source/src/gallium/auxiliary/draw/draw_gs.c
+  source/src/gallium/auxiliary/draw/draw_mesh.c
+  source/src/gallium/auxiliary/draw/draw_mesh_prim.c
+  source/src/gallium/auxiliary/draw/draw_pipe.c
+  source/src/gallium/auxiliary/draw/draw_pipe_aaline.c
+  source/src/gallium/auxiliary/draw/draw_pipe_aapoint.c
+  source/src/gallium/auxiliary/draw/draw_pipe_clip.c
+  source/src/gallium/auxiliary/draw/draw_pipe_cull.c
+  source/src/gallium/auxiliary/draw/draw_pipe_flatshade.c
+  source/src/gallium/auxiliary/draw/draw_pipe_offset.c
+  source/src/gallium/auxiliary/draw/draw_pipe_pstipple.c
+  source/src/gallium/auxiliary/draw/draw_pipe_stipple.c
+  source/src/gallium/auxiliary/draw/draw_pipe_twoside.c
+  source/src/gallium/auxiliary/draw/draw_pipe_unfilled.c
+  source/src/gallium/auxiliary/draw/draw_pipe_user_cull.c
+  source/src/gallium/auxiliary/draw/draw_pipe_util.c
+  source/src/gallium/auxiliary/draw/draw_pipe_validate.c
+  source/src/gallium/auxiliary/draw/draw_pipe_vbuf.c
+  source/src/gallium/auxiliary/draw/draw_pipe_wide_line.c
+  source/src/gallium/auxiliary/draw/draw_pipe_wide_point.c
+  source/src/gallium/auxiliary/draw/draw_prim_assembler.c
+  source/src/gallium/auxiliary/draw/draw_pt.c
+  source/src/gallium/auxiliary/draw/draw_pt_emit.c
+  source/src/gallium/auxiliary/draw/draw_pt_fetch.c
+  source/src/gallium/auxiliary/draw/draw_pt_fetch_shade_emit.c
+  source/src/gallium/auxiliary/draw/draw_pt_fetch_shade_pipeline.c
+  source/src/gallium/auxiliary/draw/draw_pt_mesh_pipeline.c
+  source/src/gallium/auxiliary/draw/draw_pt_post_vs.c
+  source/src/gallium/auxiliary/draw/draw_pt_so_emit.c
+  source/src/gallium/auxiliary/draw/draw_pt_util.c
+  source/src/gallium/auxiliary/draw/draw_pt_vsplit.c
+  source/src/gallium/auxiliary/draw/draw_tess.c
+  source/src/gallium/auxiliary/draw/draw_vertex.c
+  source/src/gallium/auxiliary/draw/draw_vs.c
+  source/src/gallium/auxiliary/draw/draw_vs_exec.c
+  source/src/gallium/auxiliary/draw/draw_vs_variant.c
+  source/src/gallium/auxiliary/driver_ddebug/dd_context.c
+  source/src/gallium/auxiliary/driver_ddebug/dd_draw.c
+  source/src/gallium/auxiliary/driver_ddebug/dd_screen.c
+  source/src/gallium/auxiliary/driver_noop/noop_pipe.c
+  source/src/gallium/auxiliary/driver_noop/noop_state.c
+  source/src/gallium/auxiliary/driver_trace/tr_context.c
+  source/src/gallium/auxiliary/driver_trace/tr_dump.c
+  source/src/gallium/auxiliary/driver_trace/tr_dump_state.c
+  source/src/gallium/auxiliary/driver_trace/tr_screen.c
+  source/src/gallium/auxiliary/driver_trace/tr_texture.c
+  source/src/gallium/auxiliary/driver_trace/tr_video.c
+  source/src/gallium/auxiliary/hud/font.c
+  source/src/gallium/auxiliary/hud/hud_context.c
+  source/src/gallium/auxiliary/hud/hud_cpu.c
+  source/src/gallium/auxiliary/hud/hud_cpufreq.c
+  source/src/gallium/auxiliary/hud/hud_diskstat.c
+  source/src/gallium/auxiliary/hud/hud_driver_query.c
+  source/src/gallium/auxiliary/hud/hud_fps.c
+  source/src/gallium/auxiliary/hud/hud_nic.c
+  source/src/gallium/auxiliary/hud/hud_sensors_temp.c
+  source/src/gallium/auxiliary/indices/u_primconvert.c
+  source/src/gallium/auxiliary/nir/nir_draw_helpers.c
+  source/src/gallium/auxiliary/nir/nir_to_tgsi.c
+  source/src/gallium/auxiliary/nir/tgsi_to_nir.c
+  source/src/gallium/auxiliary/pipebuffer/pb_buffer_fenced.c
+  source/src/gallium/auxiliary/pipebuffer/pb_bufmgr_cache.c
+  source/src/gallium/auxiliary/pipebuffer/pb_bufmgr_debug.c
+  source/src/gallium/auxiliary/pipebuffer/pb_bufmgr_mm.c
+  source/src/gallium/auxiliary/pipebuffer/pb_bufmgr_slab.c
+  source/src/gallium/auxiliary/pipebuffer/pb_cache.c
+  source/src/gallium/auxiliary/pipebuffer/pb_validate.c
+  source/src/gallium/auxiliary/renderonly/renderonly.c
+  source/src/gallium/auxiliary/rtasm/rtasm_execmem.c
+  source/src/gallium/auxiliary/rtasm/rtasm_x86sse.c
+  source/src/gallium/auxiliary/tgsi/tgsi_aa_point.c
+  source/src/gallium/auxiliary/tgsi/tgsi_build.c
+  source/src/gallium/auxiliary/tgsi/tgsi_dump.c
+  source/src/gallium/auxiliary/tgsi/tgsi_dynamic_indexing.c
+  source/src/gallium/auxiliary/tgsi/tgsi_exec.c
+  source/src/gallium/auxiliary/tgsi/tgsi_from_mesa.c
+  source/src/gallium/auxiliary/tgsi/tgsi_info.c
+  source/src/gallium/auxiliary/tgsi/tgsi_iterate.c
+  source/src/gallium/auxiliary/tgsi/tgsi_parse.c
+  source/src/gallium/auxiliary/tgsi/tgsi_point_sprite.c
+  source/src/gallium/auxiliary/tgsi/tgsi_sanity.c
+  source/src/gallium/auxiliary/tgsi/tgsi_scan.c
+  source/src/gallium/auxiliary/tgsi/tgsi_strings.c
+  source/src/gallium/auxiliary/tgsi/tgsi_text.c
+  source/src/gallium/auxiliary/tgsi/tgsi_transform.c
+  source/src/gallium/auxiliary/tgsi/tgsi_two_side.c
+  source/src/gallium/auxiliary/tgsi/tgsi_ureg.c
+  source/src/gallium/auxiliary/tgsi/tgsi_util.c
+  source/src/gallium/auxiliary/tgsi/tgsi_vpos.c
+  source/src/gallium/auxiliary/translate/translate.c
+  source/src/gallium/auxiliary/translate/translate_cache.c
+  source/src/gallium/auxiliary/translate/translate_generic.c
+  source/src/gallium/auxiliary/translate/translate_sse.c
+  source/src/gallium/auxiliary/util/u_async_debug.c
+  source/src/gallium/auxiliary/util/u_bitmask.c
+  source/src/gallium/auxiliary/util/u_blitter.c
+  source/src/gallium/auxiliary/util/u_debug_describe.c
+  source/src/gallium/auxiliary/util/u_debug_flush.c
+  source/src/gallium/auxiliary/util/u_debug_image.c
+  source/src/gallium/auxiliary/util/u_debug_refcnt.c
+  source/src/gallium/auxiliary/util/u_draw.c
+  source/src/gallium/auxiliary/util/u_draw_quad.c
+  source/src/gallium/auxiliary/util/u_driconf.c
+  source/src/gallium/auxiliary/util/u_dump_defines.c
+  source/src/gallium/auxiliary/util/u_dump_state.c
+  source/src/gallium/auxiliary/util/u_framebuffer.c
+  source/src/gallium/auxiliary/util/u_gen_mipmap.c
+  source/src/gallium/auxiliary/util/u_handle_table.c
+  source/src/gallium/auxiliary/util/u_helpers.c
+  source/src/gallium/auxiliary/util/u_index_modify.c
+  source/src/gallium/auxiliary/util/u_live_shader_cache.c
+  source/src/gallium/auxiliary/util/u_log.c
+  source/src/gallium/auxiliary/util/u_prim.c
+  source/src/gallium/auxiliary/util/u_prim_restart.c
+  source/src/gallium/auxiliary/util/u_pstipple.c
+  source/src/gallium/auxiliary/util/u_resource.c
+  source/src/gallium/auxiliary/util/u_sample_positions.c
+  source/src/gallium/auxiliary/util/u_sampler.c
+  source/src/gallium/auxiliary/util/u_screen.c
+  source/src/gallium/auxiliary/util/u_simple_shaders.c
+  source/src/gallium/auxiliary/util/u_split_draw.c
+  source/src/gallium/auxiliary/util/u_suballoc.c
+  source/src/gallium/auxiliary/util/u_surface.c
+  source/src/gallium/auxiliary/util/u_tests.c
+  source/src/gallium/auxiliary/util/u_texture.c
+  source/src/gallium/auxiliary/util/u_threaded_context.c
+  source/src/gallium/auxiliary/util/u_tile.c
+  source/src/gallium/auxiliary/util/u_trace_gallium.c
+  source/src/gallium/auxiliary/util/u_transfer.c
+  source/src/gallium/auxiliary/util/u_transfer_helper.c
+  source/src/gallium/auxiliary/util/u_upload_mgr.c
+  source/src/gallium/auxiliary/util/u_vbuf.c
+  source/src/gallium/auxiliary/util/u_vertex_state_cache.c
+-Isource/src/egl
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Isource/src/egl/main
+-Igenerated/src/loader
+-Isource/src/loader
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Igenerated/src/mesa
+-Isource/src/mesa
+-Isource/src/gallium/frontends/dri
+-Isource/src/gbm/backends/dri
+-Isource/src/gbm
+-Isource/src/gbm/main
+-Igenerated/src/mesa/glapi/glapi/gen
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DBUILT_WITH_ASAN=0
+-D_EGL_NATIVE_PLATFORM=_EGL_PLATFORM_SURFACELESS
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  generated/src/loader/linux-dmabuf-unstable-v1-protocol.c
+  generated/src/loader/presentation-time-protocol.c
+  source/src/egl/drivers/dri2/egl_dri2.c
+  source/src/egl/drivers/dri2/platform_device.c
+  source/src/egl/drivers/dri2/platform_drm.c
+  source/src/egl/drivers/dri2/platform_surfaceless.c
+  source/src/egl/drivers/dri2/platform_wayland.c
+  source/src/egl/main/eglapi.c
+  source/src/egl/main/eglarray.c
+  source/src/egl/main/eglconfig.c
+  source/src/egl/main/eglconfigdebug.c
+  source/src/egl/main/eglcontext.c
+  source/src/egl/main/eglcurrent.c
+  source/src/egl/main/egldevice.c
+  source/src/egl/main/egldisplay.c
+  source/src/egl/main/eglglobals.c
+  source/src/egl/main/eglimage.c
+  source/src/egl/main/egllog.c
+  source/src/egl/main/eglsurface.c
+  source/src/egl/main/eglsync.c
+-Igenerated/src/loader
+-Isource/src/loader
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Isource/src/gallium/include
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  generated/src/loader/presentation-time-protocol.c
+  source/src/loader/loader_wayland_helper.c
+-Igenerated/src/mesa
+-Isource/src/mesa
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Isource/src/mesa/main
+-Igenerated/src/compiler/nir
+-Isource/src/compiler/nir
+-Igenerated/src/compiler
+-Isource/src/compiler
+-Igenerated/src/mesa/program
+-Igenerated/src/mesa/glapi/glapi/gen
+-Igenerated/src/compiler/glsl
+-Igenerated/src/util
+-Igenerated/src/util/format
+-Igenerated/src/compiler/spirv
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  generated/src/mesa/format_fallback.c
+  generated/src/mesa/glapi/glapi/gen/api_exec_init.c
+  generated/src/mesa/glapi/glapi/gen/api_trace.c
+  generated/src/mesa/glapi/glapi/gen/enums.c
+  generated/src/mesa/glapi/glapi/gen/marshal_generated0.c
+  generated/src/mesa/glapi/glapi/gen/marshal_generated1.c
+  generated/src/mesa/glapi/glapi/gen/marshal_generated2.c
+  generated/src/mesa/glapi/glapi/gen/marshal_generated3.c
+  generated/src/mesa/glapi/glapi/gen/marshal_generated4.c
+  generated/src/mesa/glapi/glapi/gen/marshal_generated5.c
+  generated/src/mesa/glapi/glapi/gen/marshal_generated6.c
+  generated/src/mesa/glapi/glapi/gen/marshal_generated7.c
+  generated/src/mesa/glapi/glapi/gen/unmarshal_table.c
+  generated/src/mesa/program/lex.yy.c
+  generated/src/mesa/program/program_parse.tab.c
+  source/src/mesa/main/accum.c
+  source/src/mesa/main/api_arrayelt.c
+  source/src/mesa/main/api_trace_helpers.c
+  source/src/mesa/main/arbprogram.c
+  source/src/mesa/main/arrayobj.c
+  source/src/mesa/main/atifragshader.c
+  source/src/mesa/main/attrib.c
+  source/src/mesa/main/barrier.c
+  source/src/mesa/main/bbox.c
+  source/src/mesa/main/blend.c
+  source/src/mesa/main/blit.c
+  source/src/mesa/main/bufferobj.c
+  source/src/mesa/main/buffers.c
+  source/src/mesa/main/clear.c
+  source/src/mesa/main/clip.c
+  source/src/mesa/main/compute.c
+  source/src/mesa/main/condrender.c
+  source/src/mesa/main/conservativeraster.c
+  source/src/mesa/main/context.c
+  source/src/mesa/main/copyimage.c
+  source/src/mesa/main/debug.c
+  source/src/mesa/main/debug_output.c
+  source/src/mesa/main/depth.c
+  source/src/mesa/main/dlist.c
+  source/src/mesa/main/draw.c
+  source/src/mesa/main/draw_validate.c
+  source/src/mesa/main/drawpix.c
+  source/src/mesa/main/drawtex.c
+  source/src/mesa/main/enable.c
+  source/src/mesa/main/errors.c
+  source/src/mesa/main/es1_conversion.c
+  source/src/mesa/main/eval.c
+  source/src/mesa/main/extensions.c
+  source/src/mesa/main/extensions_table.c
+  source/src/mesa/main/externalobjects.c
+  source/src/mesa/main/fbobject.c
+  source/src/mesa/main/feedback.c
+  source/src/mesa/main/ff_fragment_shader.c
+  source/src/mesa/main/ffvertex_prog.c
+  source/src/mesa/main/fog.c
+  source/src/mesa/main/format_utils.c
+  source/src/mesa/main/formatquery.c
+  source/src/mesa/main/formats.c
+  source/src/mesa/main/framebuffer.c
+  source/src/mesa/main/genmipmap.c
+  source/src/mesa/main/get.c
+  source/src/mesa/main/getstring.c
+  source/src/mesa/main/glformats.c
+  source/src/mesa/main/glspirv.c
+  source/src/mesa/main/glthread.c
+  source/src/mesa/main/glthread_bufferobj.c
+  source/src/mesa/main/glthread_draw.c
+  source/src/mesa/main/glthread_draw_unroll.c
+  source/src/mesa/main/glthread_get.c
+  source/src/mesa/main/glthread_list.c
+  source/src/mesa/main/glthread_pixels.c
+  source/src/mesa/main/glthread_shaderobj.c
+  source/src/mesa/main/glthread_varray.c
+  source/src/mesa/main/hash.c
+  source/src/mesa/main/hint.c
+  source/src/mesa/main/image.c
+  source/src/mesa/main/light.c
+  source/src/mesa/main/lines.c
+  source/src/mesa/main/matrix.c
+  source/src/mesa/main/mesh_shader.c
+  source/src/mesa/main/mipmap.c
+  source/src/mesa/main/multisample.c
+  source/src/mesa/main/objectlabel.c
+  source/src/mesa/main/pack.c
+  source/src/mesa/main/pbo.c
+  source/src/mesa/main/performance_monitor.c
+  source/src/mesa/main/performance_query.c
+  source/src/mesa/main/pipelineobj.c
+  source/src/mesa/main/pixel.c
+  source/src/mesa/main/pixelstore.c
+  source/src/mesa/main/pixeltransfer.c
+  source/src/mesa/main/points.c
+  source/src/mesa/main/polygon.c
+  source/src/mesa/main/program_binary.c
+  source/src/mesa/main/program_resource.c
+  source/src/mesa/main/querymatrix.c
+  source/src/mesa/main/queryobj.c
+  source/src/mesa/main/rastpos.c
+  source/src/mesa/main/readpix.c
+  source/src/mesa/main/renderbuffer.c
+  source/src/mesa/main/robustness.c
+  source/src/mesa/main/samplerobj.c
+  source/src/mesa/main/scissor.c
+  source/src/mesa/main/shader_query.cpp
+  source/src/mesa/main/shaderapi.c
+  source/src/mesa/main/shaderimage.c
+  source/src/mesa/main/shaderobj.c
+  source/src/mesa/main/shared.c
+  source/src/mesa/main/spirv_capabilities.c
+  source/src/mesa/main/spirv_extensions.c
+  source/src/mesa/main/state.c
+  source/src/mesa/main/stencil.c
+  source/src/mesa/main/syncobj.c
+  source/src/mesa/main/texcompress.c
+  source/src/mesa/main/texcompress_bptc.c
+  source/src/mesa/main/texcompress_cpal.c
+  source/src/mesa/main/texcompress_etc.c
+  source/src/mesa/main/texcompress_fxt1.c
+  source/src/mesa/main/texcompress_rgtc.c
+  source/src/mesa/main/texcompress_s3tc.c
+  source/src/mesa/main/texenv.c
+  source/src/mesa/main/texgen.c
+  source/src/mesa/main/texgetimage.c
+  source/src/mesa/main/teximage.c
+  source/src/mesa/main/texobj.c
+  source/src/mesa/main/texparam.c
+  source/src/mesa/main/texstate.c
+  source/src/mesa/main/texstorage.c
+  source/src/mesa/main/texstore.c
+  source/src/mesa/main/texturebindless.c
+  source/src/mesa/main/textureview.c
+  source/src/mesa/main/transformfeedback.c
+  source/src/mesa/main/uniform_query.cpp
+  source/src/mesa/main/uniforms.c
+  source/src/mesa/main/varray.c
+  source/src/mesa/main/version.c
+  source/src/mesa/main/viewport.c
+  source/src/mesa/math/m_eval.c
+  source/src/mesa/math/m_matrix.c
+  source/src/mesa/program/arbprogparse.c
+  source/src/mesa/program/prog_cache.c
+  source/src/mesa/program/prog_instruction.c
+  source/src/mesa/program/prog_parameter.c
+  source/src/mesa/program/prog_parameter_layout.c
+  source/src/mesa/program/prog_print.c
+  source/src/mesa/program/prog_statevars.c
+  source/src/mesa/program/prog_to_nir.c
+  source/src/mesa/program/program.c
+  source/src/mesa/program/program_parse_extra.c
+  source/src/mesa/program/symbol_table.c
+  source/src/mesa/state_tracker/st_atifs_to_nir.c
+  source/src/mesa/state_tracker/st_atom_array.cpp
+  source/src/mesa/state_tracker/st_atom_atomicbuf.c
+  source/src/mesa/state_tracker/st_atom_blend.c
+  source/src/mesa/state_tracker/st_atom_clip.c
+  source/src/mesa/state_tracker/st_atom_constbuf.c
+  source/src/mesa/state_tracker/st_atom_depth.c
+  source/src/mesa/state_tracker/st_atom_framebuffer.c
+  source/src/mesa/state_tracker/st_atom_image.c
+  source/src/mesa/state_tracker/st_atom_msaa.c
+  source/src/mesa/state_tracker/st_atom_pixeltransfer.c
+  source/src/mesa/state_tracker/st_atom_rasterizer.c
+  source/src/mesa/state_tracker/st_atom_sampler.c
+  source/src/mesa/state_tracker/st_atom_scissor.c
+  source/src/mesa/state_tracker/st_atom_shader.c
+  source/src/mesa/state_tracker/st_atom_stipple.c
+  source/src/mesa/state_tracker/st_atom_storagebuf.c
+  source/src/mesa/state_tracker/st_atom_tess.c
+  source/src/mesa/state_tracker/st_atom_texture.c
+  source/src/mesa/state_tracker/st_atom_viewport.c
+  source/src/mesa/state_tracker/st_cb_bitmap.c
+  source/src/mesa/state_tracker/st_cb_clear.c
+  source/src/mesa/state_tracker/st_cb_copyimage.c
+  source/src/mesa/state_tracker/st_cb_drawpixels.c
+  source/src/mesa/state_tracker/st_cb_drawtex.c
+  source/src/mesa/state_tracker/st_cb_eglimage.c
+  source/src/mesa/state_tracker/st_cb_feedback.c
+  source/src/mesa/state_tracker/st_cb_flush.c
+  source/src/mesa/state_tracker/st_cb_rasterpos.c
+  source/src/mesa/state_tracker/st_cb_readpixels.c
+  source/src/mesa/state_tracker/st_cb_texture.c
+  source/src/mesa/state_tracker/st_context.c
+  source/src/mesa/state_tracker/st_copytex.c
+  source/src/mesa/state_tracker/st_debug.c
+  source/src/mesa/state_tracker/st_draw.c
+  source/src/mesa/state_tracker/st_draw_feedback.c
+  source/src/mesa/state_tracker/st_draw_hw_select.c
+  source/src/mesa/state_tracker/st_extensions.c
+  source/src/mesa/state_tracker/st_format.c
+  source/src/mesa/state_tracker/st_gen_mipmap.c
+  source/src/mesa/state_tracker/st_glsl_to_nir.cpp
+  source/src/mesa/state_tracker/st_interop.c
+  source/src/mesa/state_tracker/st_manager.c
+  source/src/mesa/state_tracker/st_nir_builtins.c
+  source/src/mesa/state_tracker/st_nir_lower_alpha_test.c
+  source/src/mesa/state_tracker/st_nir_lower_builtin.c
+  source/src/mesa/state_tracker/st_nir_lower_drawpixels.c
+  source/src/mesa/state_tracker/st_nir_lower_fog.c
+  source/src/mesa/state_tracker/st_nir_lower_point_size_mov.c
+  source/src/mesa/state_tracker/st_nir_lower_position_invariant.c
+  source/src/mesa/state_tracker/st_nir_lower_tex_src_plane.c
+  source/src/mesa/state_tracker/st_pbo.c
+  source/src/mesa/state_tracker/st_pbo_compute.c
+  source/src/mesa/state_tracker/st_program.c
+  source/src/mesa/state_tracker/st_sampler_view.c
+  source/src/mesa/state_tracker/st_scissor.c
+  source/src/mesa/state_tracker/st_shader_cache.c
+  source/src/mesa/state_tracker/st_texcompress_compute.c
+  source/src/mesa/state_tracker/st_texture.c
+  source/src/mesa/vbo/vbo_context.c
+  source/src/mesa/vbo/vbo_exec.c
+  source/src/mesa/vbo/vbo_exec_api.c
+  source/src/mesa/vbo/vbo_exec_draw.c
+  source/src/mesa/vbo/vbo_exec_eval.c
+  source/src/mesa/vbo/vbo_minmax_index.c
+  source/src/mesa/vbo/vbo_noop.c
+  source/src/mesa/vbo/vbo_save.c
+  source/src/mesa/vbo/vbo_save_api.c
+  source/src/mesa/vbo/vbo_save_draw.c
+  source/src/mesa/vbo/vbo_save_loopback.c
+-Igenerated/src/util
+-Isource/src/util
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/util/format
+-Isource/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  generated/src/util/format/u_format_table.c
+  generated/src/util/format_srgb.c
+  source/src/util/anon_file.c
+  source/src/util/bitscan.c
+  source/src/util/blob.c
+  source/src/util/build_id.c
+  source/src/util/cnd_monotonic.c
+  source/src/util/compress.c
+  source/src/util/crc32.c
+  source/src/util/dag.c
+  source/src/util/disk_cache.c
+  source/src/util/disk_cache_os.c
+  source/src/util/double.c
+  source/src/util/fast_idiv_by_const.c
+  source/src/util/float8.c
+  source/src/util/format/u_format.c
+  source/src/util/format/u_format_bptc.c
+  source/src/util/format/u_format_etc.c
+  source/src/util/format/u_format_fxt1.c
+  source/src/util/format/u_format_latc.c
+  source/src/util/format/u_format_other.c
+  source/src/util/format/u_format_rgtc.c
+  source/src/util/format/u_format_s3tc.c
+  source/src/util/format/u_format_tests.c
+  source/src/util/format/u_format_unpack_neon.c
+  source/src/util/format/u_format_yuv.c
+  source/src/util/format/u_format_zs.c
+  source/src/util/fossilize_db.c
+  source/src/util/futex.c
+  source/src/util/half_float.c
+  source/src/util/hash_table.c
+  source/src/util/helpers.c
+  source/src/util/log.c
+  source/src/util/lut.c
+  source/src/util/memstream.c
+  source/src/util/mesa-blake3.c
+  source/src/util/mesa_cache_db.c
+  source/src/util/mesa_cache_db_multipart.c
+  source/src/util/os_file.c
+  source/src/util/os_file_notify.c
+  source/src/util/os_memory_fd.c
+  source/src/util/os_misc.c
+  source/src/util/os_socket.c
+  source/src/util/os_time.c
+  source/src/util/pb_slab.c
+  source/src/util/perf/u_trace.c
+  source/src/util/ralloc.c
+  source/src/util/rand_xor.c
+  source/src/util/range_minimum_query.c
+  source/src/util/rb_tree.c
+  source/src/util/register_allocate.c
+  source/src/util/rgtc.c
+  source/src/util/rwlock.c
+  source/src/util/set.c
+  source/src/util/simple_mtx.c
+  source/src/util/slab.c
+  source/src/util/softfloat.c
+  source/src/util/sparse_array.c
+  source/src/util/string_buffer.c
+  source/src/util/strndup.c
+  source/src/util/strtod.c
+  source/src/util/texcompress_astc.cpp
+  source/src/util/texcompress_astc_luts.cpp
+  source/src/util/texcompress_astc_luts_wrap.cpp
+  source/src/util/thread_sched.c
+  source/src/util/u_atomic.c
+  source/src/util/u_call_once.c
+  source/src/util/u_cpu_detect.c
+  source/src/util/u_debug.c
+  source/src/util/u_debug_memory.c
+  source/src/util/u_debug_stack.c
+  source/src/util/u_debug_symbol.c
+  source/src/util/u_dl.c
+  source/src/util/u_dynarray.c
+  source/src/util/u_hash_table.c
+  source/src/util/u_idalloc.c
+  source/src/util/u_math.c
+  source/src/util/u_mm.c
+  source/src/util/u_printf.c
+  source/src/util/u_process.c
+  source/src/util/u_qsort.cpp
+  source/src/util/u_queue.c
+  source/src/util/u_range_remap.c
+  source/src/util/u_shader_variant_cache.c
+  source/src/util/u_string.c
+  source/src/util/u_sync_provider.c
+  source/src/util/u_thread.c
+  source/src/util/u_vector.c
+  source/src/util/u_worklist.c
+  source/src/util/vl_zscan_data.c
+  source/src/util/vma.c
+-Isource/src/c11/impl
+-Igenerated/src
+-Isource/src
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/c11/impl/threads_posix.c
+  source/src/c11/impl/time.c
+-Isource/src/gallium/auxiliary/pipe-loader
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/loader
+-Isource/src/loader
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Isource/src/gallium/winsys
+-Isource/src/gallium/drivers
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/auxiliary/pipe-loader/pipe_loader.c
+  source/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
+  source/src/gallium/auxiliary/pipe-loader/pipe_loader_sw.c
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Isource/src/gallium/include
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/compiler/nir
+-Isource/src/compiler/nir
+-Igenerated/src/compiler
+-Isource/src/compiler
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/auxiliary/vl/vl_codec.c
+  source/src/gallium/auxiliary/vl/vl_compositor.c
+  source/src/gallium/auxiliary/vl/vl_compositor_cs.c
+  source/src/gallium/auxiliary/vl/vl_compositor_gfx.c
+  source/src/gallium/auxiliary/vl/vl_compositor_proc.c
+  source/src/gallium/auxiliary/vl/vl_csc.c
+  source/src/gallium/auxiliary/vl/vl_deint_filter.c
+  source/src/gallium/auxiliary/vl/vl_deint_filter_cs.c
+  source/src/gallium/auxiliary/vl/vl_mpeg12_bitstream.c
+  source/src/gallium/auxiliary/vl/vl_proc.c
+  source/src/gallium/auxiliary/vl/vl_vertex_buffers.c
+  source/src/gallium/auxiliary/vl/vl_video_buffer.c
+-Isource/src/gallium/drivers/virgl
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Isource/src/virtio
+-Igenerated/src/compiler/nir
+-Isource/src/compiler/nir
+-Igenerated/src/compiler
+-Isource/src/compiler
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/drivers/virgl/virgl_buffer.c
+  source/src/gallium/drivers/virgl/virgl_context.c
+  source/src/gallium/drivers/virgl/virgl_encode.c
+  source/src/gallium/drivers/virgl/virgl_query.c
+  source/src/gallium/drivers/virgl/virgl_resource.c
+  source/src/gallium/drivers/virgl/virgl_screen.c
+  source/src/gallium/drivers/virgl/virgl_staging_mgr.c
+  source/src/gallium/drivers/virgl/virgl_streamout.c
+  source/src/gallium/drivers/virgl/virgl_texture.c
+  source/src/gallium/drivers/virgl/virgl_tgsi.c
+  source/src/gallium/drivers/virgl/virgl_transfer_queue.c
+  source/src/gallium/drivers/virgl/virgl_video.c
+-Isource/src/gallium/frontends/dri
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/mesa
+-Isource/src/mesa
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Isource/src/gallium/drivers
+-Igenerated/src/loader
+-Isource/src/loader
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/frontends/dri/dri2.c
+  source/src/gallium/frontends/dri/dri_context.c
+  source/src/gallium/frontends/dri/dri_drawable.c
+  source/src/gallium/frontends/dri/dri_helpers.c
+  source/src/gallium/frontends/dri/dri_query_renderer.c
+  source/src/gallium/frontends/dri/dri_screen.c
+  source/src/gallium/frontends/dri/dri_util.c
+  source/src/gallium/frontends/dri/drisw.c
+  source/src/gallium/frontends/dri/kopper_stubs.c
+-Isource/src/gallium/targets/dri
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/mesa
+-Isource/src/mesa
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Isource/src/gallium/drivers
+-Isource/src/gallium/winsys
+-Isource/src/gallium/frontends/dri
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DGALLIUM_VIRGL
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/targets/dri/dri_target.c
+-Isource/src/gallium/winsys/sw/dri
+-Isource/src/gallium/include
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/winsys/sw/dri/dri_sw_winsys.c
+-Isource/src/gallium/winsys/sw/kms-dri
+-Isource/src/gallium/include
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/winsys/sw/kms-dri/kms_dri_sw_winsys.c
+-Isource/src/gallium/winsys/sw/null
+-Isource/src/gallium/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Isource/include
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/winsys/sw/null/null_sw_winsys.c
+-Isource/src/gallium/winsys/sw/wrapper
+-Isource/src/gallium/include
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/winsys/sw/wrapper/wrapper_sw_winsys.c
+-Isource/src/gallium/winsys/virgl/common
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Isource/src/gallium/drivers
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/winsys/virgl/common/virgl_resource_cache.c
+-Isource/src/gallium/winsys/virgl/drm
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Isource/src/gallium/drivers
+-Isource/src/virtio
+-Isource/src/gallium/winsys/virgl/common
+-Igenerated/src/compiler/nir
+-Isource/src/compiler/nir
+-Igenerated/src/compiler
+-Isource/src/compiler
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
+-Isource/src/gallium/winsys/virgl/vtest
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Isource/src/gallium/drivers
+-Isource/src/virtio
+-Isource/src/gallium/winsys/virgl/common
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gallium/winsys/virgl/vtest/virgl_vtest_socket.c
+  source/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.c
+-Isource/src/gbm/backends/dri
+-Isource/src/gallium/include
+-Igenerated/src/mesa
+-Isource/src/mesa
+-Igenerated/src/loader
+-Isource/src/loader
+-Isource/src/gallium/frontends/dri
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-Isource/src/gbm
+-Isource/src/gbm/main
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gbm/backends/dri/gbm_dri.c
+-Isource/src/gbm
+-Isource/src/gbm/main
+-Igenerated/src/loader
+-Isource/src/loader
+-Isource/src/gallium/include
+-Isource/include
+-Igenerated/src
+-Isource/src
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DDEFAULT_BACKENDS_PATH="/usr/local/lib/gbm"
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/gbm/main/backend.c
+  source/src/gbm/main/gbm.c
+-Igenerated/src/loader
+-Isource/src/loader
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Isource/src/gallium/include
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DUSE_DRICONF
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/loader/loader.c
+  source/src/loader/loader_dri_helper.c
+-Igenerated/src/mesa/glapi/es2api
+-Isource/src/mesa/glapi/es2api
+-Igenerated/src/mesa
+-Isource/src/mesa
+-Igenerated/src
+-Isource/src
+-Isource/include
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/mesa/glapi/es2api/libgles2_public.c
+-Igenerated/src/mesa/glapi/shared-glapi
+-Isource/src/mesa/glapi/shared-glapi
+-Igenerated/src/mesa
+-Isource/src/mesa
+-Igenerated/src
+-Isource/src
+-Isource/include
+-Igenerated/src/util
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DMAPI_MODE_SHARED_GLAPI
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/mesa/glapi/shared-glapi/core.c
+-Igenerated/src/mesa
+-Isource/src/mesa
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Isource/src/gallium/include
+-Igenerated/src/gallium/auxiliary
+-Isource/src/gallium/auxiliary
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-msse4.1
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/mesa/main/sse_minmax.c
+-Isource/src/util/blake3
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/util/blake3/blake3.c
+  source/src/util/blake3/blake3_avx2_x86-64_unix.S
+  source/src/util/blake3/blake3_avx512_x86-64_unix.S
+  source/src/util/blake3/blake3_dispatch.c
+  source/src/util/blake3/blake3_portable.c
+  source/src/util/blake3/blake3_sse2_x86-64_unix.S
+  source/src/util/blake3/blake3_sse41_x86-64_unix.S
+-Igenerated/src/util
+-Isource/src/util
+-Isource/include
+-Igenerated/src
+-Isource/src
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/util/cache_ops_x86.c
+-Igenerated/src/util
+-Isource/src/util
+-Isource/include
+-Igenerated/src
+-Isource/src
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-mclflushopt
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/util/cache_ops_x86_clflushopt.c
+-Igenerated/src/util
+-Isource/src/util
+-Isource/include
+-Igenerated/src
+-Isource/src
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-msse4.1
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/util/streaming-load-memcpy.c
+-Igenerated/src/util
+-Isource/src/util
+-Isource/include
+-Igenerated/src
+-Isource/src
+-Igenerated/src/util/format
+-DNDEBUG
+-D_FILE_OFFSET_BITS=64
+-D__STDC_CONSTANT_MACROS
+-D__STDC_FORMAT_MACROS
+-D__STDC_LIMIT_MACROS
+-DPACKAGE_VERSION="26.2.8"
+-DPACKAGE_BUGREPORT="https://gitlab.freedesktop.org/mesa/mesa/-/issues"
+-DHAVE_OPENGL=1
+-DHAVE_OPENGL_ES_1=0
+-DHAVE_OPENGL_ES_2=1
+-DHAVE_VIRGL
+-DMESA_SYSTEM_HAS_KMS_DRM=1
+-DVIDEO_CODEC_VC1DEC=0
+-DVIDEO_CODEC_H264DEC=0
+-DVIDEO_CODEC_H264ENC=0
+-DVIDEO_CODEC_H265DEC=0
+-DVIDEO_CODEC_H265ENC=0
+-DVIDEO_CODEC_AV1DEC=0
+-DVIDEO_CODEC_AV1ENC=0
+-DVIDEO_CODEC_VP9DEC=0
+-DVIDEO_CODEC_MPEG12DEC=0
+-DVIDEO_CODEC_JPEGDEC=0
+-DHAVE_LIBGBM
+-DHAVE_WAYLAND_PLATFORM
+-DHAVE_SURFACELESS_PLATFORM
+-DHAVE_DRM_PLATFORM
+-DUSE_LIBGLVND=0
+-DHAVE_GFX_COMPUTE
+-DGLAPI_EXPORT_PROTO_ENTRY_POINTS=1
+-DALLOW_KCMP
+-DMESA_DEBUG=0
+-DHAVE___BUILTIN_BSWAP32
+-DHAVE___BUILTIN_BSWAP64
+-DHAVE___BUILTIN_CLZ
+-DHAVE___BUILTIN_CLZLL
+-DHAVE___BUILTIN_CTZ
+-DHAVE___BUILTIN_EXPECT
+-DHAVE___BUILTIN_FFS
+-DHAVE___BUILTIN_FFSLL
+-DHAVE___BUILTIN_POPCOUNT
+-DHAVE___BUILTIN_POPCOUNTLL
+-DHAVE___BUILTIN_UNREACHABLE
+-DHAVE___BUILTIN_TYPES_COMPATIBLE_P
+-DHAVE___BUILTIN_ADD_OVERFLOW
+-DHAVE_FUNC_ATTRIBUTE_CONST
+-DHAVE_FUNC_ATTRIBUTE_FLATTEN
+-DHAVE_FUNC_ATTRIBUTE_MALLOC
+-DHAVE_FUNC_ATTRIBUTE_PURE
+-DHAVE_FUNC_ATTRIBUTE_UNUSED
+-DHAVE_FUNC_ATTRIBUTE_WARN_UNUSED_RESULT
+-DHAVE_FUNC_ATTRIBUTE_WEAK
+-DHAVE_FUNC_ATTRIBUTE_FORMAT
+-DHAVE_FUNC_ATTRIBUTE_PACKED
+-DHAVE_FUNC_ATTRIBUTE_RETURNS_NONNULL
+-DHAVE_FUNC_ATTRIBUTE_ALIAS
+-DHAVE_FUNC_ATTRIBUTE_NORETURN
+-DHAVE_FUNC_ATTRIBUTE_COLD
+-DHAVE_FUNC_ATTRIBUTE_VISIBILITY
+-DHAVE_UINT128
+-DHAVE_REALLOCARRAY
+-DHAVE_FMEMOPEN
+-D_GNU_SOURCE
+-DUSE_SSE41
+-DHAVE___BUILTIN_IA32_CLFLUSHOPT
+-DUSE_GCC_ATOMIC_BUILTINS
+-DMAJOR_IN_SYSMACROS
+-DHAS_SCHED_H
+-DHAVE_ENDIAN_H
+-DHAVE_DLFCN_H
+-DHAVE_POLL_H
+-DHAVE_SYS_INOTIFY_H
+-DHAVE_STRTOF
+-DHAVE_MKOSTEMP
+-DHAVE_MEMFD_CREATE
+-DHAVE_FLOCK
+-DHAVE_STRTOK_R
+-DHAVE_GETRANDOM
+-DHAVE_POSIX_FALLOCATE
+-DHAVE_SECURE_GETENV
+-DHAVE_SYSCONF
+-DHAVE_STRUCT_TIMESPEC
+-DHAVE_PROGRAM_INVOCATION_NAME
+-DHAVE_POSIX_MEMALIGN
+-DHAVE_DIRENT_D_TYPE
+-DHAVE_STRTOD_L
+-DHAVE_PTHREAD
+-DHAVE_LIBDRM
+-DDRAW_LLVM_AVAILABLE=0
+-DAMD_LLVM_AVAILABLE=0
+-DGALLIVM_USE_ORCJIT=0
+-DTHREAD_SANITIZER=0
+-DWL_HIDE_DEPRECATED
+-DHAVE_DRI
+-DHAVE_DRI2
+-DHAVE_DRISW_KMS
+-DXXH_FORCE_ALIGN_CHECK=0
+-DXXH_FORCE_MEMORY_ACCESS=0
+-DWITH_XMLCONFIG=0
+-DSYSCONFDIR="/usr/local/etc"
+-DDATADIR="/usr/local/share"
+-DHAVE_WL_DISPATCH_QUEUE_TIMEOUT
+-DHAVE_WL_CREATE_QUEUE_WITH_NAME
+  source/src/util/xmlconfig.c

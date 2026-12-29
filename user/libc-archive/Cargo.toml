@@ -7,7 +7,8 @@ publish.workspace = true
 
 [lib]
 name = "minux_c"
-crate-type = ["staticlib"]
+# The second one is for programs in C that Cargo builds.
+crate-type = ["staticlib", "rlib"]
 test = false
 doctest = false
 bench = false

@@ -1,0 +1,13 @@
+# What Bison 3.8.2 made is in `generated`, so nobody needs to have it.
+macro(minux_generated kind name)
+    set(${kind}_${name}_OUTPUTS "")
+    foreach(minux_file ${ARGN})
+        get_filename_component(minux_name "${minux_file}" NAME)
+        configure_file("${MINUX_GLUE}/generated/${minux_name}" "${minux_file}" COPYONLY)
+        list(APPEND ${kind}_${name}_OUTPUTS "${minux_file}")
+    endforeach()
+endmacro()
+macro(bison_target name input output)
+    string(REGEX REPLACE "\\.c(pp)?$" ".h\\1" minux_header "${output}")
+    minux_generated(BISON ${name} "${output}" "${minux_header}")
+endmacro()

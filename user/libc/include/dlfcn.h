@@ -19,6 +19,16 @@ void *dlsym(void *library, const char *name);
 int dlclose(void *library);
 char *dlerror(void);
 
+typedef struct {
+    const char *dli_fname;
+    void *dli_fbase;
+    const char *dli_sname;
+    void *dli_saddr;
+} Dl_info;
+
+/* Never knows anything. */
+int dladdr(const void *address, Dl_info *result);
+
 #ifdef __cplusplus
 }
 #endif

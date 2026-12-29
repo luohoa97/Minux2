@@ -44,6 +44,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         .include("source/include")
         .flag("-Wno-unused-parameter")
         .file(&file)
-        .compile("GLESv2");
+        .compile("nogl");
     Ok(())
 }

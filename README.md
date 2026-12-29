@@ -12,6 +12,7 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
 cargo xtask run --gpu # programs can draw on your GPU, see below
 cargo xtask run lxqt # with LXQt instead of Weston, see below
+cargo xtask run kde # with KDE's Plasma and Dolphin, see below
 cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston
 cargo xtask run console # without windows: the shell has the whole screen
@@ -80,6 +81,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/gpu/` | The driver for the screen of Weston and labwc. It uses virtio-gpu, the graphics card of virtual machines, or else the picture that the bootloader set up. It also passes on the 3D commands of programs |
 | `user/gpu-test/` | A cube that your computer's GPU draws, or the reason why it can't |
+| `user/mesa/`, `user/libdrm/` | [Mesa](https://mesa3d.org) 26.2.8, for OpenGL ES, EGL and GBM on that GPU, with only its virgl driver, and [libdrm](https://dri.freedesktop.org) 2.4.134, which it needs |
+| `user/weston-simple-egl/` | A triangle that turns, which comes with Weston. It draws with OpenGL ES |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
 | `user/commands/` | What someone can type after our own commands. One struct for each makes its `--help`, its errors and its completions in fish |
 | `user/hang/`, `user/printenv/`, `user/ping/`, `user/sudo/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, asks other computers to answer, and asks who you think you are |
@@ -93,9 +96,13 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/libc/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start other programs with `posix_spawn`, if they were handed the directory `/usr/bin`, and connect them with pipes. A program that starts another one hands it only what its file in `/usr/share/needs` asks for, out of what it has itself, and one without such a file gets only the terminal and some memory. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
+| `user/bus/` | The [bus](#the-bus), where the programs of a desktop talk to each other with D-Bus. The rules are in `core/`, with unit tests that run on your computer |
+| `user/dbus/` | libdbus 1.16.4, with which C programs and Qt use it |
 | `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
 | `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel and the libraries for that, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
+| `user/kde/` | What changes in [KDE](https://kde.org)'s packages, which get downloaded, and what builds them as programs of one file. `patches/` has our changes, `glue/` what stands in for things that Minux doesn't have, `tools/` the programs that run on your computer during the build, and `files/` our settings. The list of packages is `xtask/src/kde/packages.rs` |
+| `user/nogl/` | Stands in for OpenGL in programs with Qt, and says that there is no graphics card. Then they draw on the CPU |
 | `user/swaybg/` | [swaybg](https://github.com/swaywm/swaybg) 1.2.2, unchanged, which draws LXQt's wallpaper |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
@@ -198,22 +205,26 @@ Easton and the modes without windows still use the bootloader's picture directly
 
 ### 3D
 
-Programs can draw on the GPU of the computer that QEMU runs on. Try it with a cube:
+Programs can draw on the GPU of the computer that QEMU runs on, with OpenGL ES. Try it with a triangle and a cube:
 
 ```fish
 cargo xtask run --gpu
-gpu-test # in the terminal in Minux
+weston-simple-egl # in the terminal in Minux
+gpu-test
 ```
 
-The window's title says which GPU draws. This takes QEMU's `virtio-vga-gl`, which Fedora has in the package `qemu-device-display-virtio-vga-gl`, and OpenGL on your computer. Without `--gpu`, nothing changes, and `gpu-test` says that there is no 3D.
+The triangle is a real program from Weston, which knows nothing about Minux. Escape closes it, F11 makes it as large as the screen, and `weston-simple-egl > log` counts its pictures. The cube's window title says which GPU draws. This takes QEMU's `virtio-vga-gl`, which Fedora has in the package `qemu-device-display-virtio-vga-gl`, and OpenGL on your computer. Without `--gpu`, nothing changes, and `gpu-test` says that there is no 3D.
 
-- The commands are those of [virgl](https://docs.mesa3d.org/drivers/virgl.html): OpenGL, more or less. The driver passes them on to QEMU, which gives them to your computer's OpenGL. `user/rt/src/gpu3d.rs` has the calls. OpenGL itself comes later, with Mesa, so only programs that write such commands themselves can use this now.
+- The commands are those of [virgl](https://docs.mesa3d.org/drivers/virgl.html): OpenGL, more or less. The driver passes them on to QEMU, which gives them to your computer's OpenGL. `user/rt/src/gpu3d.rs` has the calls.
+- OpenGL comes from Mesa, unchanged. It asks for the file `/dev/dri/renderD128`, as on Linux, and `user/libc/src/gpu.rs` stands in for Linux's driver. Programs in C find it by `pkg-config` as `egl`, `glesv2` and `gbm`. OpenGL without the ES works too, but only through `eglGetProcAddress`.
+- The compositors can't use the GPU's pictures yet. So Mesa copies each one back to memory first, which takes a while for a large window.
+- Without `--gpu`, `eglInitialize` fails, and programs have to draw on the CPU.
 - A program needs a line `gpu` in its `.needs` file. Each one has a connection of its own, and can't reach the pictures or the memory of others. When it ends, the driver throws away everything it had.
 - The commands go through your computer's virglrenderer, which has to read them safely. That is more trust than the 2D screen needs, and one reason why it's off unless you ask for it.
 - All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
 - If the driver crashes, programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
 
-The test `fish-gpu` checks what the card draws, and `weston-gpu` restarts the driver while a window uses it. Both need a GPU or Xvfb, and are left out otherwise.
+The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` runs the triangle. All need a GPU or Xvfb, and are left out otherwise.
 
 ## labwc
 
@@ -235,7 +246,18 @@ The test `fish-gpu` checks what the card draws, and `weston-gpu` restarts the dr
 - The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
 - Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
-- There is only English so far, no file manager and no notifications. LXQt's parts would talk to each other over D-Bus, which is missing too.
+- There is only English so far, no file manager and no notifications. LXQt's parts talk to each other over [the bus](#the-bus), so a page of the settings only opens once.
+
+## KDE
+
+`cargo xtask run kde` starts Plasma, KDE's desktop, on labwc: the wallpaper, the panel with its start menu, tray and clock, and [Dolphin](https://apps.kde.org/dolphin/), the file manager. The first time, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
+
+- These are KDE's real programs: Plasma 6.7, Dolphin and KDE's libraries, with small patches. All that a program would load while it runs, such as Plasma's widgets, is in its one file, because Minux loads no libraries later. So no other widgets can be added.
+- Plasma's shell draws on the CPU, like everything here without `--gpu`.
+- The start menu and the panel start programs through the [launcher](#services), as LXQt's do. Both can use your files: Plasma keeps its settings there and shows what is in `~/Desktop`.
+- Labwc arranges the windows, not KWin, which is KDE's own. So the panel doesn't show open windows yet, and the start menu opens in the middle of the screen.
+- Dolphin can't start a program for a file yet.
+- Not there yet: the settings, search, notifications, the lock screen, and KDE's other programs.
 
 ## NetSurf
 
@@ -250,6 +272,24 @@ The round button in the panel opens it, or `netsurf example.com` in the shell. I
 - From your files, it can only reach `~/.netsurf`. Cookies are there, and `log` in there says what went wrong if it doesn't start.
 - When you click a link to a file, the [file picker](#the-file-picker) asks where to save it. The bar at the bottom of NetSurf's window says how it goes. It can't save pages. If you close NetSurf before a download ends, only a part of the file is there.
 - NetSurf is under the GPL, version 2 only, so nothing under the GPL 3 or only under the Apache License may be built into it.
+
+## The bus
+
+The programs of a desktop talk to each other with D-Bus. On other systems, everyone on that bus can see who else is there, call anyone and often listen in. Here the bus is `user/bus/`, a small program of ours, and what it lets a program do is in the program's `.needs` file:
+
+| Line | What it allows |
+| --- | --- |
+| `bus own NAME` | The program can have this name, so that others find it |
+| `bus talk NAME` | It can call the program with this name, and hear what that one announces |
+
+- `.*` at the end of a name stands for all that start like that, and `*` alone for every name.
+- For a program, a name that isn't in its file doesn't exist. It can't find, call or hear it, and a program without such a line has no bus at all.
+- Whoever calls a program can be called back by it, because that is how answers and most of D-Bus work.
+- Nobody can listen to messages for someone else. The bus ignores rules that ask for that.
+- A program can only hand on what it may do itself. Init gives the first ones their names, from the lines `bus` in the [service list](#services), and the launcher and the shells pass on what the needs of a program say.
+- Downloaded programs never get on it.
+- Programs speak the normal protocol, through libdbus in `user/dbus/`, whose source is unchanged. Underneath are calls between processes, and the socket `/var/run/bus` is only what the C library shows them.
+- Passing file descriptors, starting a program because someone calls it, and a bus for the whole system are missing.
 
 ## The file picker
 
@@ -560,12 +600,15 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
 - LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). [swaybg](user/swaybg/source/LICENSE) has the MIT license.
+- KDE's packages aren't in this repository. Dolphin and Plasma are under the GPL, mostly version 2 or later, and KDE's libraries mostly under the LGPL 2.1 or later. Each file names its license, and the texts are in the `LICENSES` directory of each package. Our changes in `user/kde/patches/` have the license of the files that they change. The files in `user/kde/glue/interfaces/` and `user/kde/glue/generated/` are from KDE's packages too.
+- The headers in `user/nogl/source/` are the Khronos Group's, under licenses that allow any use.
 - [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
 - [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.
 - LLVM's C++ library, in `user/cxx/source/`, has the [Apache License 2.0 with exceptions](user/cxx/source/libcxx/LICENSE.TXT) that also allow programs under the GPL 2.
 - JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses. The [keyboard layouts](user/xkbcommon/data/README.md) from xkeyboard-config have [similar ones](user/xkbcommon/data/COPYING). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
+- [Mesa](user/mesa/source/license.rst) has the MIT license, and some of its files have similar ones, which each file names. [libdrm](user/libdrm/source/xf86drm.c) has the MIT license too.
 - The parts of musl in `user/libc/musl/` have the [MIT license](user/libc/musl/COPYRIGHT), its regular expressions the 2-clause BSD license, and some of its mathematics a similar one from Sun.
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).
 - [Toybox](user/toybox/source/LICENSE) has the 0BSD license.
@@ -578,5 +621,6 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [NetSurf](user/netsurf/source/netsurf/COPYING) has the GPL, version 2 only. The libraries it comes with, beside it in `user/netsurf/source/`, are under the MIT license, and so is what we added. Its picture in the panel is cut out of `netsurf.png` and has the MIT license too, like all of NetSurf's artwork.
 - [libjpeg-turbo](user/libjpeg/source/LICENSE.md) has the license of the Independent JPEG Group and the 3-clause BSD license. This software is based in part on the work of the Independent JPEG Group.
 - [curl](user/curl/source/COPYING) has its own license, much like the MIT one.
+- [libdbus](user/dbus/LICENSE) has the Academic Free License 2.1 or the GPL, version 2 or later, whichever you choose. What we added to it is under the same.
 - The [list of trusted certificates](image/usr/share/certificates/README) is Mozilla's, under the Mozilla Public License 2.0.
 - For Doom and its data, see [Doom](#doom).

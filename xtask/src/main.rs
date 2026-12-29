@@ -6,9 +6,9 @@ mod cxx;
 mod disk;
 mod distro;
 mod fish;
+mod kde;
 mod keys;
 mod libraries;
-mod kde;
 mod lxqt;
 mod network;
 mod oci;
@@ -23,6 +23,7 @@ use clap::Parser;
 use cli::{Cli, Mode, Task, What};
 use disk::Entry;
 use distro::Distro;
+use lxqt::Parts;
 use network::Wire;
 use sha2::{Digest, Sha256};
 use signed::Statement;
@@ -249,6 +250,8 @@ struct Test {
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
     cxx_test: bool,
+    /// Adds the programs that test the bus.
+    bus_test: bool,
     /// Whether it also has the test of Qt.
     qt_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
@@ -293,6 +296,7 @@ impl Test {
         rust_example: false,
         services: None,
         cxx_test: false,
+        bus_test: false,
         qt_test: false,
         distro: false,
         versions: false,
@@ -324,7 +328,7 @@ impl Test {
             Some("fish") => FISH,
             Some("weston") if self.name == "weston-rights" => WESTON_AND_C_TESTS,
             Some("weston") => WESTON,
-            Some("lxqt") => LXQT,
+            Some("lxqt" | "kde") => LXQT,
             _ if self.services.is_some() => FISH,
             Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
             Some("labwc") => LABWC,
@@ -1433,8 +1437,17 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started lxqt-config"),
-            // The one page that is about looks.
             Pixel(354, 236, 0x3d_ae_e9),
+            // Another one finds the first over the bus, and leaves it to that.
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(396, 731),
+            Button(true),
+            Button(false),
+            Log("launcher: lxqt-config ended"),
+            // The one page that is about looks.
             Point(368, 246),
             Button(true),
             Button(false),
@@ -1511,6 +1524,44 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started netsurf"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "kde",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[Log("init: launcher is ready"), Quit],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "lxqt-bus",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        bus_test: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            // What their needs files say decides who hears whom.
+            Keys("b u s minus s p y spc shift-7 ret"),
+            Terminal(280, 157, "listening"),
+            Keys("b u s minus s e r v e r spc shift-7 ret"),
+            Keys("b u s minus c l i e n t ret"),
+            Terminal(280, 157, "heard it"),
+            Terminal(280, 157, "heard nothing"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2316,7 +2367,7 @@ const TESTS: &[Test] = &[
             Resize(2560, 1600),
             Size(2560, 1600),
             // The panel, the background, and the window where it was.
-            Pixel(1200, 16, 0x2e_2b_2a),
+            Pixel(1200, 16, 0x29_27_26),
             Pixel(1450, 850, 0x8a_84_81),
             Terminal(489, 159, "> _"),
             Resize(1024, 768),
@@ -3970,6 +4021,31 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // OpenGL through Mesa, in a window. The program counts its pictures.
+        name: "weston-egl",
+        options: "exit argument=18",
+        gpu: Gpu::Shared,
+        slow: true,
+        system: true,
+        disk: true,
+        output: &[
+            "gpu: using the graphics card, also for 3D",
+            "init: fish finished: Exited(0)",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Pause(6000),
+            // The window takes the keyboard, and closes with Escape. Each line that it writes
+            // is about five seconds.
+            Keys("w e s t o n minus s i m p l e minus e g l spc shift-dot spc l o g semicolon spc"),
+            Keys("g r e p spc f p s spc l o g semicolon spc e x i t spc shift-4 s t a t u s ret"),
+            Pause(25_000),
+            Keys("esc"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         // The card is there, but can't draw.
         name: "fish-gpu-flat",
         options: "exit argument=53",
@@ -4013,8 +4089,10 @@ fn main() -> ExitCode {
             What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
             What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
             What::Mode(Mode::Qt) => run_qt((cores, gpu)),
-            What::Mode(Mode::Lxqt) => run_lxqt((cores, gpu)),
-            What::Mode(Mode::Kde) => run_kde((cores, gpu)),
+            What::Mode(Mode::Lxqt) => {
+                run_desktop("LXQt", lxqt::parts, lxqt::SERVICES, (cores, gpu))
+            }
+            What::Mode(Mode::Kde) => run_desktop("KDE", kde::parts, kde::SERVICES, (cores, gpu)),
             What::Image(file) => run_distro(&file, (cores, gpu)),
         },
         Task::Base => base(),
@@ -4229,38 +4307,24 @@ fn run_qt(hardware: Hardware) -> Result<()> {
     )
 }
 
-/// LXQt in place of Weston.
-fn run_lxqt(hardware: Hardware) -> Result<()> {
+/// LXQt or KDE in place of Weston.
+fn run_desktop(
+    name: &str,
+    parts: fn() -> Result<Parts>,
+    services: &str,
+    hardware: Hardware,
+) -> Result<()> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
-    let lxqt = lxqt::parts()?;
-    lxqt.add_to_usr(&mut usr)?;
-    let title = format!("Minux with LXQt from {}", now()?);
+    let desktop = parts()?;
+    desktop.add_to_usr(&mut usr)?;
+    let title = format!("Minux with {name} from {}", now()?);
     let mut system = system(LXQT, usr, None)?;
-    lxqt.add_to_system(&mut system)?;
-    system
-        .boot
-        .push((SERVICES.to_owned(), lxqt::SERVICES.into()));
+    desktop.add_to_system(&mut system)?;
+    system.boot.push((SERVICES.to_owned(), services.into()));
     let offer = new_version(WESTON_OPTIONS, system, &title)?;
-    let (system, versions) = install("minux-lxqt", offer, "")?;
-    let disk = root().join("disk.img");
-    start(&system, versions, WESTON_OPTIONS, &disk, hardware)
-}
-
-/// KDE in place of Weston.
-fn run_kde(hardware: Hardware) -> Result<()> {
-    build_guest(false, true, LXQT)?;
-    let mut usr = usr(true)?;
-    let kde = kde::parts()?;
-    kde.add_to_usr(&mut usr)?;
-    let title = format!("Minux with KDE from {}", now()?);
-    let mut system = system(LXQT, usr, None)?;
-    kde.add_to_system(&mut system)?;
-    system
-        .boot
-        .push((SERVICES.to_owned(), kde::SERVICES.into()));
-    let offer = new_version(WESTON_OPTIONS, system, &title)?;
-    let (system, versions) = install("minux-kde", offer, "")?;
+    let image = format!("minux-{}", name.to_lowercase());
+    let (system, versions) = install(&image, offer, "")?;
     let disk = root().join("disk.img");
     start(&system, versions, WESTON_OPTIONS, &disk, hardware)
 }
@@ -4473,9 +4537,14 @@ fn verify() -> Result<()> {
     ]))
 }
 
-/// Runs the tests whose name contains `name`. `cores` overrides how many CPUs each has.
+/// Runs the tests whose name contains `name`, or the only one that is called `=name`. `cores`
+/// overrides how many CPUs each has.
 fn test(name: &str, cores: Option<usize>) -> Result<()> {
-    let mut tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    let is_wanted = |test: &&Test| match name.strip_prefix('=') {
+        Some(name) => test.name == name,
+        None => test.name.contains(name),
+    };
+    let mut tests: Vec<_> = TESTS.iter().filter(is_wanted).collect();
     if name.is_empty() && !qt::is_built() {
         println!("Leaving out the test of Qt. `cargo xtask test qt` builds Qt first.");
         tests.retain(|test| !test.qt_test);
@@ -4513,6 +4582,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "signed",
         "--package",
         "net-core",
+        "--package",
+        "bus-core",
         "--package",
         "memory-core",
         "--package",
@@ -4623,16 +4694,23 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
         }
-        let lxqt = test
-            .name
-            .starts_with("lxqt")
-            .then(lxqt::parts)
-            .transpose()?;
+        let desktop = match test.name.split('-').next() {
+            Some("lxqt") => Some(lxqt::parts()?),
+            Some("kde") => Some(kde::parts()?),
+            _ => None,
+        };
         if test.qt_test {
             add_program("qt-test", qt::test_program()?, "user/qt/test/qt-test.needs")?;
         }
         if test.rust_example {
             add_program("words", toolchain::example()?, "examples/rust/words.needs")?;
+        }
+        if test.bus_test {
+            let program = sysroot::bus_test()?;
+            for name in ["bus-server", "bus-client", "bus-spy"] {
+                let needs = format!("user/dbus/test/{name}.needs");
+                add_program(name, program.clone(), &needs)?;
+            }
         }
         if test.cxx_test {
             add_program(
@@ -4641,8 +4719,8 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
                 "user/cxx/test/cxx-test.needs",
             )?;
         }
-        if let Some(lxqt) = &lxqt {
-            lxqt.add_to_usr(&mut usr)?;
+        if let Some(desktop) = &desktop {
+            desktop.add_to_usr(&mut usr)?;
         }
         for entry in &mut usr {
             if entry.path == "lib/os-release"
@@ -4655,8 +4733,8 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         let settings = "serial: yes\n";
         let trusted = test.trusts_fake.then(internet::authority);
         let mut system = system(test.own_programs(), usr, trusted)?;
-        if let Some(lxqt) = &lxqt {
-            lxqt.add_to_system(&mut system)?;
+        if let Some(desktop) = &desktop {
+            desktop.add_to_system(&mut system)?;
         }
         if let Some(services) = test.services {
             system.boot.push((SERVICES.to_owned(), services.into()));
@@ -5201,6 +5279,7 @@ const LABWC: &[&str] = &[
 const LXQT: &[&str] = &[
     "labwc",
     "launcher",
+    "bus",
     "picker",
     "ask-permission",
     "give-permission",
@@ -5255,6 +5334,7 @@ const PROGRAMS: &[&str] = &[
     "nano",
     "tree",
     "gpu-test",
+    "weston-simple-egl",
     "user",
     "leave",
 ];

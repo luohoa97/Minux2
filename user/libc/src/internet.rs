@@ -254,9 +254,16 @@ fn with_stream(number: i32, f: impl FnOnce(&Open, &Stream) -> Result<(), Failure
 unsafe extern "C" fn connect(number: i32, address: *const Address, length: u32) -> i32 {
     let _lock = hold();
     if let Ok(open) = get(number)
-        && let What::Compositor(client) = &open.what
+        && let What::Client(client) = &open.what
     {
-        return client.connect().map_or_else(fail, |()| 0);
+        // SAFETY: the caller guarantees it. The path is after the family, up to a zero.
+        let path = unsafe {
+            let all = core::slice::from_raw_parts(address.cast::<u8>(), length as usize);
+            all.get(2..).unwrap_or(&[]).split(|byte| *byte == 0).next()
+        };
+        return client
+            .connect(path.unwrap_or(&[]))
+            .map_or_else(fail, |()| 0);
     }
     with_stream(number, |open, stream| {
         if (length as usize) < size_of::<Address>() {

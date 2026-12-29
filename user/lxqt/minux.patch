@@ -123,7 +123,7 @@ index 104c6e6..742d310 100644
             NoExitOnDBusFailure will be taken as ExitOnDBusFailure (the default).
           */
 -        if (options == NoExitOnDBusFailure) {
-+        // Minux has no bus yet. Without one, a program can be open more than once.
++        // It also works without the bus. Then a program can be open more than once.
 +        Q_UNUSED(options)
 +        if (true) {
              qDebug() << Q_FUNC_INFO << errorMessage;

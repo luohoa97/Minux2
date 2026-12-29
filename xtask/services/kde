@@ -110,7 +110,7 @@ env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
 env XDG_DATA_DIRS /usr/share
 env LOG_NAME plasmashell
-env QT_LOGGING_RULES kde.plasmashell*.debug=true;kf.plasma*.debug=true;kf.svg*.warning=false
+env QT_LOGGING_RULES kf.svg*.warning=false
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME kde
 env QT_QUICK_BACKEND software
