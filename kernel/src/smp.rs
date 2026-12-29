@@ -204,6 +204,7 @@ pub fn start_others(memory: &mut Memory) -> Result<(), SpawnError> {
     /// Far more than it takes, even on a busy computer.
     const PATIENCE: u64 = 20_000_000_000;
     assert_locked();
+    thread::prepare_stacks(memory)?;
     thread::make_idle(memory, 0)?;
     if let Some(apic) = limine::first_apic() {
         APICS[0].store(apic, Ordering::Relaxed);
