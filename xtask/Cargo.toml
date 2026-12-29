@@ -6,8 +6,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+blake2 = "0.10"
 ext2 = { path = "../user/ext2" }
 internet = { path = "internet" }
+fatfs = { version = "0.3", default-features = false, features = ["alloc", "std"] }
 sha2 = "0.10"
 store = { path = "../user/store", features = ["make"] }
 tar = { version = "0.4", default-features = false }

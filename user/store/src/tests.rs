@@ -1,5 +1,5 @@
 use crate::{
-    File, LABEL, Slot, Store, digits,
+    File, LABEL, PARTITION_KIND, Slot, Store, digits, find_partition,
     list::{self, Damaged, Entry, START},
     make::{add, measure},
 };
@@ -226,4 +226,21 @@ fn lists() {
         assert_eq!(entries.len(), 1, "{list:?}");
         assert!(matches!(entries[0], Err(Damaged)), "{list:?}");
     }
+}
+
+#[test]
+fn partitions() {
+    let mut first = [0; BLOCK];
+    assert_eq!(find_partition(&first), None);
+    first[510..512].copy_from_slice(&[0x55, 0xaa]);
+    assert_eq!(find_partition(&first), None);
+    // The second one.
+    let entry = &mut first[462..478];
+    entry[4] = PARTITION_KIND;
+    entry[8..12].copy_from_slice(&4096u32.to_le_bytes());
+    entry[12..].copy_from_slice(&800u32.to_le_bytes());
+    assert_eq!(find_partition(&first), Some((512, 100)));
+    // Not at the start of a block.
+    first[470] = 1;
+    assert_eq!(find_partition(&first), None);
 }

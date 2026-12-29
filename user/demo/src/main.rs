@@ -43,6 +43,7 @@ fn main(what: usize) -> u64 {
         13 => network::use_one_host(),
         14 => network::crash_driver(),
         15 => network::ping_router(),
+        16 => files::read_version(),
         _ => None,
     };
     result.is_none().into()

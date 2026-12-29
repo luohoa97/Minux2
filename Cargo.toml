@@ -20,7 +20,10 @@ undocumented_unsafe_blocks = "deny"
 [profile.dev]
 panic = "abort"
 
-# Hashing a large file takes long without this.
+# Hashing a large file takes long without these.
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.dev.package.sha2]
 opt-level = 3
 
