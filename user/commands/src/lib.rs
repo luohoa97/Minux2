@@ -156,6 +156,44 @@ pub enum PermissionsAction<'a> {
     },
 }
 
+/// Shows who uses the computer, adds and removes users, and changes a password.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "user")]
+pub struct User<'a> {
+    #[command(subcommand)]
+    pub action: Option<UserAction<'a>>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum UserAction<'a> {
+    /// Add a user, with an empty home.
+    Add {
+        /// Up to 16 of a to z, 0 to 9, - and _, starting with a letter.
+        name: &'a str,
+        /// They may add and remove users, too.
+        #[arg(long)]
+        manages: bool,
+        /// They get the home with that name that is there already.
+        #[arg(long)]
+        with_home: bool,
+    },
+    /// Remove a user, but not their files.
+    Remove {
+        /// Who.
+        name: &'a str,
+        /// Remove their files, too.
+        #[arg(long)]
+        with_home: bool,
+    },
+    /// Change your own password.
+    Password,
+}
+
+/// Ends all your programs, and shows the login screen.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "logout")]
+pub struct Logout {}
+
 /// The arguments of a command.
 pub trait Arguments<'a>: Sized {
     const NAME: &'static str;
@@ -193,6 +231,7 @@ commands! {
     Ping<'a>, &[("true", "(__fish_print_hostnames)")];
     Printenv<'a>, &[("true", "(set -nx)")];
     Snake, &[];
+<<<<<<< HEAD
     Hatpak<'a>, &[
         (
             "__fish_seen_subcommand_from install",
@@ -203,6 +242,13 @@ commands! {
             r"(command hatpak list | string split -m 1 -f 1 \t)",
         ),
     ];
+=======
+    User<'a>, &[(
+        "__fish_seen_subcommand_from remove; and __fish_is_nth_token 2",
+        r"(command user 2>/dev/null | string match -rg '^[ *] (\S+)')",
+    )];
+    Logout, &[];
+>>>>>>> origin/main
     Permissions<'a>, &[(
         "__fish_seen_subcommand_from forget; and __fish_is_nth_token 2",
         r"(command permissions 2>/dev/null | string match -r '.*\t.*')",

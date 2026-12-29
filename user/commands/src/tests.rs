@@ -27,6 +27,14 @@ fn understands_what_people_type() {
     }
     let action = Some(PermissionsAction::Forget { name: "cat" });
     assert_eq!(try_read("forget cat"), Ok(Permissions { action }));
+    for line in ["add --manages bob", "add bob --manages"] {
+        let action = Some(UserAction::Add {
+            name: "bob",
+            manages: true,
+            with_home: false,
+        });
+        assert_eq!(try_read(line), Ok(User { action }), "{line}");
+    }
     assert_eq!(try_read("7"), Ok(Snake { seed: Some(7) }));
     let remote = |line| match try_read(line) {
         Ok(Hatpak {
@@ -58,6 +66,9 @@ fn explains_mistakes() {
         try_read::<Snake>("fast").unwrap_err(),
         try_read::<Hatpak>("").unwrap_err(),
         try_read::<Hatpak>("remove").unwrap_err(),
+        try_read::<User>("remove bob --manages").unwrap_err(),
+        try_read::<User>("add a b").unwrap_err(),
+        try_read::<Logout>("now").unwrap_err(),
         try_read::<Permissions>("forget").unwrap_err(),
     ] {
         assert_eq!((code, results.as_str()), (MISTAKE, ""));
