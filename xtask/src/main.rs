@@ -4046,6 +4046,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "permissions-core",
         "--package",
+        "service-list",
+        "--package",
         "build-c",
         "--package",
         "xtask",
