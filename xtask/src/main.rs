@@ -998,7 +998,8 @@ const TESTS: &[Test] = &[
             Terminal(489, 159, "> _"),
             Pixel(20, 20, 0x55_55_55),
             Keys("s e r v i c e ret"),
-            Terminal(489, 159, "\ncompositor       running\n"),
+            // The first lines are gone already.
+            Terminal(489, 159, "\npicker           running\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1077,6 +1078,86 @@ const TESTS: &[Test] = &[
             // Without the colors of `ls`.
             Keys("e c h o spc k shift-8 ret"),
             Terminal(489, 159, "\nkept\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // One user without a password needs no login. The second one makes the login screen
+        // show, after logging out and after a restart, and sees nothing of the first.
+        name: "accounts-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &[
+            "init: me is logged in",
+            "init: me logs out",
+            "accounts: wrong password for bob",
+            "init: bob is logged in",
+            "init: restarting the computer",
+            "init: login is ready",
+            "init: bob is logged in",
+            "init: bob logs out",
+        ],
+        reboots: true,
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("t o u c h spc m i n e ret u s e r spc a d d spc b o b ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again:\n  @minux  > _"),
+            Keys("u s e r ret"),
+            Terminal(489, 159, "\n  bob              has a password\n"),
+            Keys("l o g o u t ret"),
+            // The blue button, once it stopped moving. The other user is the second one.
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("right"),
+            Pixel(655, 303, 0xcc_6b_3d),
+            Keys("n o ret"),
+            Log("accounts: wrong password for bob"),
+            Keys("h i 1 ret"),
+            Log("init: bob is logged in"),
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            // Without the colors of the shell's own `ls`, which the test can't read.
+            Keys("p w d semicolon spc c o m m a n d spc l s spc dot dot ret"),
+            Terminal(489, 159, "\n/var/home/bob\nbob\n"),
+            Keys("u s e r spc a d d spc e v e ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("ret"),
+            Terminal(
+                489,
+                159,
+                "user: only someone who manages users may do that\n",
+            ),
+            Keys("r e b o o t ret"),
+            Log("init: restarting the computer\r\nMinux "),
+            // The log has all else already from before.
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("right"),
+            Pixel(655, 303, 0xcc_6b_3d),
+            Keys("h i 1 ret"),
+            // The button in the panel asks first.
+            Pixel(20, 20, 0x55_55_55),
+            Point(86, 16),
+            Button(true),
+            Button(false),
+            Log("launcher: started leave"),
+            Pause(3000),
+            Keys("ret"),
+            Log("init: bob logs out"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -4387,6 +4468,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "picker-core",
         "--package",
+        "accounts-core",
+        "--package",
         "permissions-core",
         "--package",
         "service-list",
@@ -4731,12 +4814,11 @@ fn boot_test(
         .stdout(Stdio::null())
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
-    let end = Instant::now()
-        + if test.doom || test.slow {
-            DOOM_TIMEOUT
-        } else {
-            TEST_TIMEOUT
-        };
+    let once = match test.doom || test.slow {
+        true => DOOM_TIMEOUT,
+        false => TEST_TIMEOUT,
+    };
+    let end = Instant::now() + if test.reboots { once * 2 } else { once };
 
     let mut monitor = qemu.stdin.take().expect("it's a pipe");
     // Stays connected, because QEMU could lose text otherwise.
@@ -5045,6 +5127,8 @@ const WESTON: &[&str] = &[
     "ask-permission",
     "give-permission",
     "launcher",
+    "accounts",
+    "login",
 ];
 
 /// The compositors that use the driver for the graphics card.
@@ -5058,6 +5142,8 @@ const LABWC: &[&str] = &[
     "ask-permission",
     "give-permission",
     "fish",
+    "accounts",
+    "login",
 ];
 /// The same with LXQt, whose panel is built by [`lxqt`].
 const LXQT: &[&str] = &[
@@ -5068,6 +5154,8 @@ const LXQT: &[&str] = &[
     "give-permission",
     "weston-terminal",
     "fish",
+    "accounts",
+    "login",
 ];
 const LABWC_AND_C_TESTS: &[&str] = &["labwc", "ctests"];
 const WESTON_AND_C_TESTS: &[&str] = &["weston", "ctests"];
@@ -5082,6 +5170,8 @@ const DISTRO: &[&str] = &[
     "labwc",
     "launcher",
     "fish",
+    "accounts",
+    "login",
 ];
 
 /// The large programs for what people can start.
@@ -5113,6 +5203,8 @@ const PROGRAMS: &[&str] = &[
     "nano",
     "tree",
     "gpu-test",
+    "user",
+    "leave",
 ];
 
 /// Commands that another program does, but with needs of their own.
@@ -5122,6 +5214,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("service", "poweroff"),
     ("service", "pstree"),
     ("service", "reboot"),
+    ("user", "logout"),
 ];
 
 const TARGET: &str = "x86_64-unknown-none";
