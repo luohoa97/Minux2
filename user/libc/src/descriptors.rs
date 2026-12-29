@@ -476,6 +476,16 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
     write_to(&open, bytes)
 }
 
+/// Writes everything, for Rust code.
+pub fn print(number: i32, mut bytes: &[u8]) -> Result<(), Failure> {
+    let _lock = hold();
+    let _changed = Changed;
+    while !bytes.is_empty() {
+        bytes = &bytes[write_some(number, bytes)?..];
+    }
+    Ok(())
+}
+
 /// The same for something that can be written to, with at least one byte.
 pub fn write_to(open: &Open, bytes: &[u8]) -> Result<usize, Failure> {
     let position = &open.position;
