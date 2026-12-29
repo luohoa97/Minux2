@@ -47,6 +47,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/files/` | The file service. Its rules are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
 | `user/ext2/` | The ext2 file system, with unit tests that run on your computer. The build uses it too, to make disks |
 | `user/store/` | Keeps the files of `/usr` and checks them against their hashes, with unit tests that run on your computer. The build uses it too |
+| `user/signed/` | Decides which signed versions a computer takes, with unit tests that run on your computer. Only the build uses it so far |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/netcard/` | The driver for the network card, which only moves packets |
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
@@ -211,6 +212,24 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - Layers can be compressed with gzip, but not with zstd.
 
 A newer image in a file with the same name becomes a new version on the same disk, `target/images/distro-example.img`, with the older ones still in the boot menu. Each distro also has its own `/var` and changes to `/etc`, on `disk-example.img` in this directory.
+
+### Signed versions
+
+With a key, a disk only takes new versions of a distro from whoever has that key.
+
+```sh
+cargo xtask key ~/example.key                   # makes ~/example.key and ~/example.key.pub
+# copy the .pub file to /usr/lib/minux/key in the image, build it and save it
+cargo xtask sign example.tar ~/example.key      # makes example.tar.sig
+cargo xtask run example.tar
+```
+
+- The private key never goes into an image or a repository. `key` refuses to make one inside a Git repository, and an image with a private key in place of the public one is an error. If you lose it, nobody who has your distro can get updates for it.
+- A disk trusts the key of the first image that it gets. After that it refuses versions that aren't signed with it, and those that are older than the newest it ever had. An older version in the boot menu still starts, because picking that is your choice.
+- To change the key, put the new public one in the image, and sign that version with the old key.
+- A signature covers everything in the version, and its name and date in the boot menu. Each version keeps its own on the boot partition. `sign` and `run` must be from the same version of this repository, or they may not agree on what's in it.
+- This is about updates. Someone who can write to the disk directly can still change everything, the trusted key too, because nothing checks the bootloader.
+- Minux itself, with a plain `cargo xtask run`, isn't signed.
 
 ## Limits of the shell
 
