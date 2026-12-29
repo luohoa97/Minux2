@@ -132,12 +132,12 @@ keep answering-slowly
 
 service files
 program files
-frames 6000
+frames 7200
 use disk disk
 use disk-2 disk-2
 log
 space
-memory 4900
+memory 6000
 endpoint
 file files.tar
 file usr.list
@@ -390,6 +390,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+use accounts accounts
 user
 env XDG_RUNTIME_DIR /var/run
 space
@@ -398,6 +399,7 @@ log
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
+confirm
 keep answering-slowly
 
 service launcher
@@ -432,7 +434,7 @@ keep running
 
 service memory
 program memory
-frames 160
+frames 170
 takes-users-along
 log
 endpoint

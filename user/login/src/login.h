@@ -12,6 +12,8 @@ enum login_answer {
 	LOGIN_RIGHT,
 	LOGIN_WRONG,
 	LOGIN_FAILED,
+	/* Even the right one doesn't count for a while. */
+	LOGIN_TOO_OFTEN,
 };
 
 /* Takes a moment. */

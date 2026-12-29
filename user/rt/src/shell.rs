@@ -37,6 +37,9 @@ pub const POWER: &str = "power";
 /// Lets the program ask for a change to the accounts, as the user who is logged in. See
 /// [`crate::accounts`]. The login screen gets another one by this name.
 pub const ACCOUNTS: &str = "accounts";
+/// A connection that lets the user confirm one thing, see
+/// [`Confirmer`](crate::permissions::Confirmer).
+pub const CONFIRM: &str = "confirm";
 /// Tells init who is logged in, which only the service for accounts gets.
 pub const SESSIONS: &str = "sessions";
 
@@ -49,6 +52,8 @@ pub const POOL_MEMORY: &str = "pool-memory";
 pub const ENDPOINT: &str = "endpoint";
 /// Where a terminal that isn't a service gets the calls of its shell.
 pub const CALLS: &str = "calls";
+/// The bus, with the names that the program may use there. See [`crate::bus`].
+pub const BUS: &str = "bus";
 /// The list of [`crate::services`]. Programs can get it from a shell, too.
 pub const SERVICES: &str = "services";
 /// The names of the programs that a shell started. See [`crate::services::Programs`].

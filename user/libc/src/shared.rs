@@ -224,8 +224,10 @@ impl Drop for Memory {
 /// Maps what a number stands for, unless that isn't shared memory.
 pub fn map(number: i32, offset: i64, length: usize) -> Result<Option<*mut u8>, Failure> {
     let open = get(number)?;
-    let What::Memory(memory) = &open.what else {
-        return Ok(None);
+    let memory = match &open.what {
+        What::Memory(memory) => memory,
+        What::Card(card) => return card.map(offset as u64, length).map(Some),
+        _ => return Ok(None),
     };
     memory.follow(length);
     // On Linux, using what is behind the end is what fails.

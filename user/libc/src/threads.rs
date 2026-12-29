@@ -13,7 +13,7 @@ use crate::{
     Local, heap, lazy,
     lock::{self, hold, pause},
     news,
-    posix::{EINVAL, Time, set_errno},
+    posix::{EINVAL, ENOSYS, Time, set_errno},
     tls,
 };
 use abi::{Error, FRAME_SIZE, THREAD_FRAMES, kind, rights};
@@ -792,6 +792,12 @@ unsafe extern "C" fn pthread_setschedparam(
 extern "C" fn sched_yield() -> i32 {
     yield_now();
     0
+}
+
+/// The kernel doesn't say it.
+#[unsafe(no_mangle)]
+extern "C" fn sched_getcpu() -> i32 {
+    set_errno(ENOSYS)
 }
 
 /// # Safety

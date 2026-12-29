@@ -18,7 +18,10 @@ use smoltcp::{
         DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, IpCidr, IpEndpoint, Ipv4Address,
     },
 };
-use std::collections::VecDeque;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::OnceLock,
+};
 
 /// The router, which does everything.
 pub const ROUTER: Ipv4Address = Ipv4Address::new(10, 0, 2, 2);
@@ -117,6 +120,15 @@ fn busy() -> String {
         page += "</p>\n";
     }
     page + "</body></html>\n"
+}
+
+/// More files, by their paths.
+static MORE: OnceLock<HashMap<String, Vec<u8>>> = OnceLock::new();
+
+/// Adds files to every host. This only works once.
+pub fn add_files(files: Vec<(String, Vec<u8>)>) {
+    MORE.set(files.into_iter().collect())
+        .expect("nobody added files before");
 }
 
 /// How to make things harder.
@@ -533,6 +545,9 @@ impl Visitor {
                 let mut picture = include_bytes!("picture.jpg").to_vec();
                 picture.resize(15_000, 0);
                 ("200 OK", picture)
+            }
+            _ if let Some(file) = MORE.get().and_then(|more| more.get(path)) => {
+                ("200 OK", file.clone())
             }
             _ => ("404 Not Found", b"There is nothing here\n".to_vec()),
         };

@@ -80,6 +80,65 @@ pub struct Snake {
     pub seed: Option<u64>,
 }
 
+/// Installs programs from .hatpak files and repositories, without changing the system.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "hatpak")]
+pub struct Hatpak<'a> {
+    #[command(subcommand)]
+    pub action: HatpakAction<'a>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum HatpakAction<'a> {
+    /// Install a program, after a question.
+    Install {
+        /// Don't ask.
+        #[arg(short, long)]
+        yes: bool,
+        /// A .hatpak file, its https:// address, or a name from your repositories.
+        #[arg(value_name = "FILE|ADDRESS|NAME")]
+        what: &'a str,
+    },
+    /// Get newer versions of what you installed.
+    Update {
+        /// Only these.
+        #[arg(value_name = "NAME")]
+        names: getargs_derive::Values<&'a str, 64>,
+    },
+    /// Remove programs. What they saved in ~/Programs stays.
+    Remove {
+        /// Which ones.
+        #[arg(value_name = "NAME", num_args = 1..)]
+        names: getargs_derive::Values<&'a str, 64>,
+    },
+    /// Show what you installed.
+    List,
+    /// Look for programs in your repositories.
+    Find {
+        /// Something in the name or the summary. Without it, this shows everything.
+        word: Option<&'a str>,
+    },
+    /// Show your repositories, or change which ones you have.
+    Remote {
+        #[command(subcommand)]
+        action: Option<RemoteAction<'a>>,
+    },
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum RemoteAction<'a> {
+    /// Add a repository.
+    Add {
+        /// Its https:// address.
+        address: &'a str,
+    },
+    /// Forget a repository. Programs from it stay, and get no more updates.
+    Remove {
+        /// Its https:// address.
+        address: &'a str,
+    },
+}
+
 /// Shows what downloaded programs may do, or forgets that.
 #[derive(Debug, PartialEq, GetArgs)]
 #[command(name = "permissions")]
@@ -96,6 +155,44 @@ pub enum PermissionsAction<'a> {
         name: &'a str,
     },
 }
+
+/// Shows who uses the computer, adds and removes users, and changes a password.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "user")]
+pub struct User<'a> {
+    #[command(subcommand)]
+    pub action: Option<UserAction<'a>>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum UserAction<'a> {
+    /// Add a user, with an empty home.
+    Add {
+        /// Up to 16 of a to z, 0 to 9, - and _, starting with a letter.
+        name: &'a str,
+        /// They may add and remove users, too.
+        #[arg(long)]
+        manages: bool,
+        /// They get the home with that name that is there already.
+        #[arg(long)]
+        with_home: bool,
+    },
+    /// Remove a user, but not their files.
+    Remove {
+        /// Who.
+        name: &'a str,
+        /// Remove their files, too.
+        #[arg(long)]
+        with_home: bool,
+    },
+    /// Change your own password.
+    Password,
+}
+
+/// Ends all your programs, and shows the login screen.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "logout")]
+pub struct Logout {}
 
 /// The arguments of a command.
 pub trait Arguments<'a>: Sized {
@@ -134,6 +231,21 @@ commands! {
     Ping<'a>, &[("true", "(__fish_print_hostnames)")];
     Printenv<'a>, &[("true", "(set -nx)")];
     Snake, &[];
+    Hatpak<'a>, &[
+        (
+            "__fish_seen_subcommand_from install",
+            "(__fish_complete_suffix .hatpak)",
+        ),
+        (
+            "__fish_seen_subcommand_from update remove; and not __fish_seen_subcommand_from remote",
+            r"(command hatpak list | string split -m 1 -f 1 \t)",
+        ),
+    ];
+    User<'a>, &[(
+        "__fish_seen_subcommand_from remove; and __fish_is_nth_token 2",
+        r"(command user 2>/dev/null | string match -rg '^[ *] (\S+)')",
+    )];
+    Logout, &[];
     Permissions<'a>, &[(
         "__fish_seen_subcommand_from forget; and __fish_is_nth_token 2",
         r"(command permissions 2>/dev/null | string match -r '.*\t.*')",

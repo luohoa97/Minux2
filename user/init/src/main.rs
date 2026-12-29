@@ -30,7 +30,7 @@ use rt::{
     start::{Builder, Full},
 };
 use service_list::{
-    ACCOUNTS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
+    ACCOUNTS, BUS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
     NETWORK, PERMISSIONS, PICKER, SOUND, Service, Storage, When, check, client_badge, in_home,
 };
 use virtio::LOCATION;
@@ -836,6 +836,8 @@ impl Init {
         let mut fits = page.argument(service.name);
         fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
+            let full = value.starts_with("~/").then(|| full_path(self.user, value));
+            let value = full.as_ref().map_or(*value, Text::as_str);
             fits = fits.and(page.variable(name, value));
         }
         let user = self.user.filter(|_| service.when == When::LoggedIn);
@@ -1084,10 +1086,11 @@ impl Init {
                 let keep = rights::SEND | rights::GRANT;
                 (copy(self.provider(i, role), keep, badge)?, keep)
             }
-            Extra::Accounts | Extra::LogIn => {
+            Extra::Accounts | Extra::LogIn | Extra::Confirm => {
                 let badge = match extra {
                     Extra::Accounts => accounts::FOR_USER,
-                    _ => accounts::LOGIN_SCREEN,
+                    Extra::LogIn => accounts::LOGIN_SCREEN,
+                    _ => accounts::PROMPT,
                 };
                 let keep = rights::SEND | rights::GRANT;
                 (copy(self.provider(i, ACCOUNTS), keep, badge)?, keep)
@@ -1097,6 +1100,22 @@ impl Init {
                 copy(self.provider(i, role), rights::SEND | rights::GRANT, DRIVER)?,
                 rights::SEND,
             ),
+            Extra::Bus(rules) => {
+                let keep = rights::SEND | rights::GRANT;
+                let bus = copy(self.provider(i, BUS), keep, rt::bus::ROOT)?;
+                let connection = rt::bus::introduce(Endpoint(bus), Some(rules), region);
+                delete(bus)?;
+                match connection {
+                    Ok(connection) => {
+                        introduced = true;
+                        (connection, keep)
+                    }
+                    Err(_) => {
+                        log!("init: {} isn't on the bus", self.services[i].name);
+                        (copy(init::LOG, rights::GRANT, 0)?, 0)
+                    }
+                }
+            }
             Extra::AskForFiles => match self.introduce(i, region)? {
                 Some(connection) => {
                     introduced = true;
@@ -1153,12 +1172,13 @@ impl Init {
                 return Ok(page.capability(full_path(self.user, path).as_str(), new));
             }
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
-            Extra::Accounts | Extra::LogIn => shell::ACCOUNTS,
+            Extra::Accounts | Extra::LogIn | Extra::Confirm => shell::ACCOUNTS,
             Extra::Sessions => shell::SESSIONS,
             Extra::Sound => shell::SOUND,
             Extra::Gpu(_) => shell::GPU,
             Extra::Picker => shell::PICKER,
             Extra::AskForFiles if introduced => shell::PICKER,
+            Extra::Bus(_) if introduced => shell::BUS,
             Extra::Window => shell::COMPOSITOR,
             Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
             Extra::Virtio(..) => {

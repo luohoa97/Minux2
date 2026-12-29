@@ -405,9 +405,10 @@ extern "C" fn sysconf(name: i32) -> i64 {
         70 => 64,
         // _SC_NPROCESSORS_CONF, _SC_NPROCESSORS_ONLN
         83 | 84 => 1,
-        // _SC_PHYS_PAGES, _SC_AVPHYS_PAGES: only what this program may use.
-        85 | 86 => match heap::pool().map(|pool| pool.usage()) {
-            Some(Ok(usage)) if name == 85 => (usage.own + usage.available) as i64,
+        // _SC_PHYS_PAGES: what this program could have at most.
+        85 => heap::most_pages() as i64,
+        // _SC_AVPHYS_PAGES
+        86 => match heap::pool().map(|pool| pool.usage()) {
             Some(Ok(usage)) => usage.available as i64,
             _ => set_errno(EINVAL).into(),
         },
@@ -527,6 +528,16 @@ extern "C" fn inotify_init1(_flags: i32) -> i32 {
 
 #[unsafe(no_mangle)]
 extern "C" fn inotify_add_watch(_number: i32, _path: *const c_char, _what: u32) -> i32 {
+    set_errno(ENOSYS)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn inotify_init() -> i32 {
+    set_errno(ENOSYS)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn inotify_rm_watch(_number: i32, _watch: i32) -> i32 {
     set_errno(ENOSYS)
 }
 

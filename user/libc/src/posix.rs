@@ -1,7 +1,8 @@
 //! Everything that isn't memory. Most of these answer that something doesn't
 //! exist.
 
-use crate::{Local, Output, lock::hold, threads};
+use crate::{Local, Output, descriptors::get, lock::hold, threads};
+use alloc::rc::Rc;
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
@@ -526,7 +527,7 @@ unsafe extern "C" fn nanosleep(time: *const Time, _left: *mut Time) -> i32 {
 }
 
 /// Rust and Blood make one Linux syscall directly, `futex`, to wait for other threads
-/// and to wake them.
+/// and to wake them. Mesa has another one, `kcmp`, to compare open files.
 ///
 /// # Safety
 /// For `futex`, the address must be valid, and `limit` null or valid when it waits.
@@ -537,11 +538,13 @@ unsafe extern "C" fn syscall(
     operation: i32,
     value: u32,
     limit: *const Time,
+    last: usize,
 ) -> i64 {
     const FUTEX: i64 = 202;
     const GETTID: i64 = 186;
     const GETRANDOM: i64 = 318;
     const EXIT_GROUP: i64 = 231;
+    const COMPARE: i64 = 312;
     const WAIT: i32 = 0;
     const WAKE: i32 = 1;
     const WAIT_BITS: i32 = 9;
@@ -554,6 +557,13 @@ unsafe extern "C" fn syscall(
         return unsafe {
             crate::system::getrandom(address.cast_mut().cast(), operation as usize, value)
         } as i64;
+    }
+    if number == COMPARE && value == 0 {
+        // Whether two numbers stand for the same open file. Both are in this program.
+        return match (get(limit as usize as i32), get(last as i32)) {
+            (Ok(first), Ok(second)) => (!Rc::ptr_eq(&first, &second)).into(),
+            _ => set_errno(EBADF).into(),
+        };
     }
     if number == GETTID {
         return gettid().into();

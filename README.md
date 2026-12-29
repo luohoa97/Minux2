@@ -61,7 +61,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/files/` | The file service. Its rules are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
 | `user/ext2/` | The ext2 file system, with ext3's journal, and with unit tests that run on your computer. The build uses it too, to make disks |
 | `user/store/` | Keeps the files of `/usr` and checks them against their hashes, with unit tests that run on your computer. The build uses it too |
-| `user/signed/` | Decides which signed versions a computer takes, with unit tests that run on your computer. Only the build uses it so far |
+| `user/signed/` | Decides which signed versions, programs and repositories a computer takes, with unit tests that run on your computer |
+| `user/hatpak/` | The command [`hatpak`](#hatpaks), which installs programs. What the files and repositories look like is in `core/`, with unit tests that run on your computer |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/netcard/` | The driver for the network card, which only moves packets |
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
@@ -80,6 +81,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/gpu/` | The driver for the screen of Weston and labwc. It uses virtio-gpu, the graphics card of virtual machines, or else the picture that the bootloader set up. It also passes on the 3D commands of programs |
 | `user/gpu-test/` | A cube that your computer's GPU draws, or the reason why it can't |
+| `user/mesa/`, `user/libdrm/` | [Mesa](https://mesa3d.org) 26.2.8, for OpenGL ES, EGL and GBM on that GPU, with only its virgl driver, and [libdrm](https://dri.freedesktop.org) 2.4.134, which it needs |
+| `user/weston-simple-egl/` | A triangle that turns, which comes with Weston. It draws with OpenGL ES |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
 | `user/commands/` | What someone can type after our own commands. One struct for each makes its `--help`, its errors and its completions in fish |
 | `user/hang/`, `user/printenv/`, `user/ping/`, `user/sudo/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, asks other computers to answer, and asks who you think you are |
@@ -93,6 +96,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/libc/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start other programs with `posix_spawn`, if they were handed the directory `/usr/bin`, and connect them with pipes. A program that starts another one hands it only what its file in `/usr/share/needs` asks for, out of what it has itself, and one without such a file gets only the terminal and some memory. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
+| `user/bus/` | The [bus](#the-bus), where the programs of a desktop talk to each other with D-Bus. The rules are in `core/`, with unit tests that run on your computer |
+| `user/dbus/` | libdbus 1.16.4, with which C programs and Qt use it |
 | `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
 | `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel and the libraries for that, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
@@ -198,22 +203,26 @@ Easton and the modes without windows still use the bootloader's picture directly
 
 ### 3D
 
-Programs can draw on the GPU of the computer that QEMU runs on. Try it with a cube:
+Programs can draw on the GPU of the computer that QEMU runs on, with OpenGL ES. Try it with a triangle and a cube:
 
 ```fish
 cargo xtask run --gpu
-gpu-test # in the terminal in Minux
+weston-simple-egl # in the terminal in Minux
+gpu-test
 ```
 
-The window's title says which GPU draws. This takes QEMU's `virtio-vga-gl`, which Fedora has in the package `qemu-device-display-virtio-vga-gl`, and OpenGL on your computer. Without `--gpu`, nothing changes, and `gpu-test` says that there is no 3D.
+The triangle is a real program from Weston, which knows nothing about Minux. Escape closes it, F11 makes it as large as the screen, and `weston-simple-egl > log` counts its pictures. The cube's window title says which GPU draws. This takes QEMU's `virtio-vga-gl`, which Fedora has in the package `qemu-device-display-virtio-vga-gl`, and OpenGL on your computer. Without `--gpu`, nothing changes, and `gpu-test` says that there is no 3D.
 
-- The commands are those of [virgl](https://docs.mesa3d.org/drivers/virgl.html): OpenGL, more or less. The driver passes them on to QEMU, which gives them to your computer's OpenGL. `user/rt/src/gpu3d.rs` has the calls. OpenGL itself comes later, with Mesa, so only programs that write such commands themselves can use this now.
+- The commands are those of [virgl](https://docs.mesa3d.org/drivers/virgl.html): OpenGL, more or less. The driver passes them on to QEMU, which gives them to your computer's OpenGL. `user/rt/src/gpu3d.rs` has the calls.
+- OpenGL comes from Mesa, unchanged. It asks for the file `/dev/dri/renderD128`, as on Linux, and `user/libc/src/gpu.rs` stands in for Linux's driver. Programs in C find it by `pkg-config` as `egl`, `glesv2` and `gbm`. OpenGL without the ES works too, but only through `eglGetProcAddress`.
+- The compositors can't use the GPU's pictures yet. So Mesa copies each one back to memory first, which takes a while for a large window.
+- Without `--gpu`, `eglInitialize` fails, and programs have to draw on the CPU.
 - A program needs a line `gpu` in its `.needs` file. Each one has a connection of its own, and can't reach the pictures or the memory of others. When it ends, the driver throws away everything it had.
 - The commands go through your computer's virglrenderer, which has to read them safely. That is more trust than the 2D screen needs, and one reason why it's off unless you ask for it.
 - All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
 - If the driver crashes, programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
 
-The test `fish-gpu` checks what the card draws, and `weston-gpu` restarts the driver while a window uses it. Both need a GPU or Xvfb, and are left out otherwise.
+The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` runs the triangle. All need a GPU or Xvfb, and are left out otherwise.
 
 ## labwc
 
@@ -235,7 +244,7 @@ The test `fish-gpu` checks what the card draws, and `weston-gpu` restarts the dr
 - The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
 - Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
-- There is only English so far, no file manager and no notifications. LXQt's parts would talk to each other over D-Bus, which is missing too.
+- There is only English so far, no file manager and no notifications. LXQt's parts talk to each other over [the bus](#the-bus), so a page of the settings only opens once.
 
 ## NetSurf
 
@@ -250,6 +259,24 @@ The round button in the panel opens it, or `netsurf example.com` in the shell. I
 - From your files, it can only reach `~/.netsurf`. Cookies are there, and `log` in there says what went wrong if it doesn't start.
 - When you click a link to a file, the [file picker](#the-file-picker) asks where to save it. The bar at the bottom of NetSurf's window says how it goes. It can't save pages. If you close NetSurf before a download ends, only a part of the file is there.
 - NetSurf is under the GPL, version 2 only, so nothing under the GPL 3 or only under the Apache License may be built into it.
+
+## The bus
+
+The programs of a desktop talk to each other with D-Bus. On other systems, everyone on that bus can see who else is there, call anyone and often listen in. Here the bus is `user/bus/`, a small program of ours, and what it lets a program do is in the program's `.needs` file:
+
+| Line | What it allows |
+| --- | --- |
+| `bus own NAME` | The program can have this name, so that others find it |
+| `bus talk NAME` | It can call the program with this name, and hear what that one announces |
+
+- `.*` at the end of a name stands for all that start like that, and `*` alone for every name.
+- For a program, a name that isn't in its file doesn't exist. It can't find, call or hear it, and a program without such a line has no bus at all.
+- Whoever calls a program can be called back by it, because that is how answers and most of D-Bus work.
+- Nobody can listen to messages for someone else. The bus ignores rules that ask for that.
+- A program can only hand on what it may do itself. Init gives the first ones their names, from the lines `bus` in the [service list](#services), and the launcher and the shells pass on what the needs of a program say.
+- Downloaded programs never get on it.
+- Programs speak the normal protocol, through libdbus in `user/dbus/`, whose source is unchanged. Underneath are calls between processes, and the socket `/var/run/bus` is only what the C library shows them.
+- Passing file descriptors, starting a program because someone calls it, and a bus for the whole system are missing.
 
 ## The file picker
 
@@ -380,7 +407,7 @@ A downloaded program starts with next to nothing, and Minux asks you when it fir
 Nothing asks when it starts. Once it opens a file in such a directory or connects to something, the question covers the whole screen, with your blurred desktop behind it, and the program waits. "Allow" gives it that one thing, and "Don't Allow" is an ordinary error for it, like a file that it may not open. Minux remembers both. Escape is "not now": it gets the error too, but asks again after the next start.
 
 - A yes to a directory is one to everything in it. `directory ~` is all of your home, except hidden files and directories and `~/Programs`, which have other programs' private data.
-- An answer is for that exact file, so a new version asks again.
+- An answer is for that exact file, so a new version asks again. For a [hatpak](#hatpaks), it's for all versions with the same signature, and an update that wants something new makes Minux ask about that.
 - Each [user](#users) has their own answers.
 - What isn't in the list fails without a question. The same goes for a directory that doesn't exist when the program starts.
 - `permissions` lists the answers, and `permissions forget thing` makes Minux ask again when it starts next. Neither that command nor any other program can allow something.
@@ -390,7 +417,61 @@ Nothing asks when it starts. Once it opens a file in such a directory or connect
 - Three parts work together, and none has more than it needs. The [C library](user/libc/src/processes.rs) in your shell starts the program and leaves exactly what is on its list with the service `permissions`. That one keeps your answers, and after a yes hands over that one thing. It has nothing else to give, and only until the program ends. `ask-permission` draws the question and says what you chose. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
 - A program finds your directories through `USER_HOME`, because `HOME` is its own.
 - Without a desktop, in Easton and at the serial port, nothing can ask, so what is on the list fails too.
-- A list of services needs the services `permissions` and `ask-permission`, a line `prompts ask-permission` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
+- A list of services needs the services `permissions` and `ask-permission`, a line `prompts ask-permission` for the compositor and `calls permissions` for each shell. With accounts, `ask-permission` also needs `use accounts accounts` and `confirm`, or nobody can remove a user. A distro with a list of its own has to add them.
+
+### Hatpaks
+
+A `.hatpak` is a program in one file, with everything that belongs to it. Installing one changes nothing in `/usr`, so it needs no new version of the system.
+
+```sh
+hatpak install thing.hatpak                     # or its https:// address
+thing                                           # or from the menu of LXQt
+hatpak update                                   # all, or only the names after it
+hatpak remove thing
+hatpak list
+```
+
+There is no central repository. Each hatpak can name the one that it gets updates from, and you can add any others:
+
+```sh
+hatpak remote add https://example.com/programs
+hatpak find chess
+hatpak install chess
+```
+
+- `install` shows which program it is and where it and its updates come from, and asks if you want that. It doesn't ask about permissions. The [permission prompt](#permissions) does that when the program first reaches for something, as for any downloaded program.
+- An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, and saves things in its own directory below `~/Programs`, which stays the same after an update. `remove` leaves that directory alone.
+- Every hatpak is signed. The first install remembers the key, and after that only the same key can update the program. An older version than the installed one is refused.
+- The first key is taken on trust, like the first time with SSH: `install` can't know if the address you were given is the right one.
+- A repository only updates programs with its own key, and it can't go back to an older list than you have seen.
+- A program can't have the name of one in `/usr/bin`, and fish looks there first.
+- Everything is in `~/.local/hatpak`, only for you. No downloaded program can get at that, not even by asking.
+- `hatpak update` only runs when you type it. The menu entry only has a name, a comment, categories and a PNG icon from the hatpak. What it starts is always that program.
+
+To make one, build the program [for Minux](#programs-in-c) and put it into a directory:
+
+```
+thing/about                                     # see below
+thing/bin/thing
+thing/share/needs/thing.needs                   # what it needs, optional
+thing/share/applications/thing.desktop          # for the menu, optional, and so is its icon:
+thing/share/icons/thing.png
+```
+
+```
+name thing
+version 1.2
+repository https://example.com/programs
+summary Does a thing
+```
+
+```sh
+cargo xtask key ~/programs.key                  # once. Keep it, and never publish it
+cargo xtask hatpak thing ~/programs.key         # makes thing-1.2.hatpak
+cargo xtask repository programs ~/programs.key "My programs"
+```
+
+The last one writes the signed list `programs/programs` for all hatpaks in that directory. Upload the whole directory to any web server with HTTPS, with nothing to run there. [`hatpak-core`](user/hatpak/core/src/lib.rs) describes both formats. If you lose the key, nobody who has your programs can get updates for them.
 
 ## Making a distro
 
@@ -461,8 +542,8 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 | Command | What it does |
 | --- | --- |
 | `user` | Shows all users |
-| `user add NAME` | Asks for a password and adds a user with an empty home. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already |
-| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too |
+| `user add NAME` | Asks for a password and adds a user with an empty home. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
+| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too. Minux asks you first |
 | `user password` | Changes your own password. An empty one means none |
 | `logout` | Ends all your programs and shows the login screen. So does the last button in the panel, which asks first |
 
@@ -470,6 +551,8 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 - Only one user is logged in at a time. To switch, log out first.
 - The accounts service, `user/accounts/`, has the list of users, in `/var/lib/accounts`, where no program of a user can reach it. Of a password, it only keeps an Argon2id hash. It decides who may do what, and init only starts the desktop when it says so.
 - Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home, by removing its user and adding the name again `--with-home`. Only encryption will stop that.
+- Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds.
+- After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`, and it starts over when the computer does.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
 - **Homes aren't encrypted yet.** Whoever has `disk.img` can read all of them. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
@@ -535,7 +618,8 @@ The limits of all that:
 A program outside `/usr/bin` can save things in one directory, such as `~/Programs/thing-33d18558…` for `./thing`. It has no other, and it finds this one as its home, in `HOME`. The [C library](user/libc/src/downloads.rs) makes it when the program starts, and removes it when the program ends without having saved anything. To see them all, use `ls ~/Programs`, and `rm -r` to delete one.
 
 - The directory belongs to that exact file, by its SHA-256 hash. The name in front is only for you. So another program that is also called `thing` gets another directory, and you can rename or move the program and it still finds its own.
-- A new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
+- A program from a [hatpak](#hatpaks) keeps its directory after an update, because the same key signed it.
+- Any other new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
 - For a script, the hash is of the script and of the program after `#!`, if that is a download too.
 - The file service limits each directory to a quarter of the disk and 512 files and directories. What you put there counts too. Several programs together can still fill the disk.
 - This only works in `/var/home/NAME/Programs`. With another `HOME` in the shell, a download gets no directory.
@@ -566,6 +650,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - LLVM's C++ library, in `user/cxx/source/`, has the [Apache License 2.0 with exceptions](user/cxx/source/libcxx/LICENSE.TXT) that also allow programs under the GPL 2.
 - JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses. The [keyboard layouts](user/xkbcommon/data/README.md) from xkeyboard-config have [similar ones](user/xkbcommon/data/COPYING). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
+- [Mesa](user/mesa/source/license.rst) has the MIT license, and some of its files have similar ones, which each file names. [libdrm](user/libdrm/source/xf86drm.c) has the MIT license too.
 - The parts of musl in `user/libc/musl/` have the [MIT license](user/libc/musl/COPYRIGHT), its regular expressions the 2-clause BSD license, and some of its mathematics a similar one from Sun.
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).
 - [Toybox](user/toybox/source/LICENSE) has the 0BSD license.
@@ -578,5 +663,6 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [NetSurf](user/netsurf/source/netsurf/COPYING) has the GPL, version 2 only. The libraries it comes with, beside it in `user/netsurf/source/`, are under the MIT license, and so is what we added. Its picture in the panel is cut out of `netsurf.png` and has the MIT license too, like all of NetSurf's artwork.
 - [libjpeg-turbo](user/libjpeg/source/LICENSE.md) has the license of the Independent JPEG Group and the 3-clause BSD license. This software is based in part on the work of the Independent JPEG Group.
 - [curl](user/curl/source/COPYING) has its own license, much like the MIT one.
+- [libdbus](user/dbus/LICENSE) has the Academic Free License 2.1 or the GPL, version 2 or later, whichever you choose. What we added to it is under the same.
 - The [list of trusted certificates](image/usr/share/certificates/README) is Mozilla's, under the Mozilla Public License 2.0.
 - For Doom and its data, see [Doom](#doom).

@@ -358,6 +358,11 @@ fn read_line<'a>(
         } else {
             rest
         }),
+        "bus" => Extra::Bus(if rest.is_empty() {
+            return Err(WRONG);
+        } else {
+            rest
+        }),
         "file" => Extra::File(one(rest)?),
         "calls" => Extra::Calls(one(rest)?),
         "gpu" => Extra::Gpu(one(rest)?),
@@ -400,6 +405,7 @@ fn read_line<'a>(
                 "power" => Extra::Power,
                 "accounts" => Extra::Accounts,
                 "log-in" => Extra::LogIn,
+                "confirm" => Extra::Confirm,
                 "sessions" => Extra::Sessions,
                 "virtio-interrupt" => Extra::VirtioInterrupt,
                 "dma" => Extra::Dma,

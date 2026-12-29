@@ -20,7 +20,7 @@
 //! | `use ROLE NAME` | It may call that service, and calls it `ROLE` |
 //! | `shares` | It may pass those on to programs that it starts |
 //! | `takes-users-along` | The programs that use it end when it does |
-//! | `env NAME VALUE` | An environment variable. The value is the rest of the line |
+//! | `env NAME VALUE` | An environment variable. The value is the rest of the line, and can start with `~/` for the user's home |
 //! | `user` | It works for the one who is logged in, and only runs while someone is. That sets `HOME`, `USER`, `USER_ID` and `PWD`, and gives it no files |
 //! | `login-screen` | It only runs while nobody is logged in |
 //! | `forgets` | It starts again when a user logs out, with all that use it, so that the next one finds nothing of theirs |
@@ -31,7 +31,8 @@
 //!
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
-//! `ask-for-files`, `restart`, `power`, `accounts`, `log-in`, `sessions`, `file NAME`,
+//! `ask-for-files`, `bus RULES`, `restart`, `power`, `accounts`, `log-in`, `confirm`,
+//! `sessions`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading; in a service with `user`, a path
 //! can be `~` or start with `~/`, for the user's home), `network RULES`,
 //! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`, `gpu SERVICE`,
@@ -91,6 +92,8 @@ pub const COMPOSITOR: &str = "compositor";
 pub const SOUND: &str = "sound";
 /// The role of the one that asks people for files.
 pub const PICKER: &str = "picker";
+/// The role of the one that passes on the messages of a desktop.
+pub const BUS: &str = "bus";
 /// The role of the one that knows the users.
 pub const ACCOUNTS: &str = "accounts";
 /// The name, not a role, of the one that asks people what a program may do. A program that
@@ -148,10 +151,13 @@ pub enum Extra<'a> {
     /// directory gets made.
     Directory(&'a str, u8),
     /// Lets the program ask the service for accounts to change something for the user who is
-    /// logged in. It must use the role "accounts", and so must the next one.
+    /// logged in. It must use the role "accounts", and so must the next two.
     Accounts,
     /// Lets the program log someone in who knows the password.
     LogIn,
+    /// Lets the program tell the service for accounts that the user confirmed something. That
+    /// one still checks that it was them.
+    Confirm,
     /// Lets the program tell init who is logged in. Only one may have it.
     Sessions,
     /// The list of services and how they are, only to read.
@@ -175,6 +181,9 @@ pub enum Extra<'a> {
     /// Lets the program introduce those that it starts to the picker, so that they can ask
     /// the user for a file. It must use the role "picker".
     Picker,
+    /// The names that the program may have and talk to on the bus, by the rules of
+    /// `rt::bus`. It must use the role "bus". What it starts can get some of them from it.
+    Bus(&'a str),
     /// Lets the program itself ask the user for a file, like a line `picker` in a file of
     /// needs. It must use the role "picker".
     AskForFiles,

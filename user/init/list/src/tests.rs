@@ -152,6 +152,8 @@ fn users_log_in() {
     );
     assert!(read(&list("log-in\n")).is_err());
     assert!(read(&list("accounts\n")).is_err());
+    assert!(read(&list("confirm\n")).is_err());
+    assert!(read(&list("confirm\nuse accounts files\n")).is_ok());
     // Whoever says that somebody is there can't wait for that.
     assert!(read(&list("sessions\n")).is_err());
     let sessions = |count: usize| {

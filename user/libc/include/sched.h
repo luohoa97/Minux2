@@ -25,6 +25,8 @@ int sched_get_priority_max(int kind);
 int sched_getscheduler(pid_t thread);
 int sched_getparam(pid_t thread, struct sched_param *result);
 int sched_setscheduler(pid_t thread, int kind, const struct sched_param *priority);
+/* Programs can't find that out, so this fails. */
+int sched_getcpu(void);
 
 #ifdef __cplusplus
 }

@@ -68,7 +68,7 @@ const MEMORY_SERVICE: Service = Service {
     name: "memory",
     file: MEMORY,
     // Mostly for the list of who has what.
-    frames: 160,
+    frames: 170,
     extras: &[Extra::Log, Extra::OwnEndpoint, Extra::AllMemory],
     takes_users_along: true,
     ..NAME_SERVER
@@ -784,6 +784,21 @@ const ACCOUNTS_FISH: Service = Service {
     ..WESTON_FISH
 };
 
+/// With accounts, which say whether it's the user who answers.
+const ACCOUNTS_QUESTIONS: Service = Service {
+    uses: &[USES_WESTON[0], FROM_FILES, FROM_POOL, FROM_ACCOUNTS],
+    extras: &[
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::Log,
+        FONTS,
+        FONT_SETTINGS,
+        Extra::Pool,
+        Extra::Confirm,
+    ],
+    ..QUESTIONS
+};
+
 /// The same for the button that logs out.
 const ACCOUNTS_LAUNCHER: Service = Service {
     uses: &{
@@ -861,7 +876,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     PICKER,
     PERMISSIONS,
-    QUESTIONS,
+    ACCOUNTS_QUESTIONS,
     ACCOUNTS_LAUNCHER,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
@@ -925,7 +940,7 @@ pub const LABWC_DESKTOP: &[Service] = &[
     },
     PICKER,
     PERMISSIONS,
-    QUESTIONS,
+    ACCOUNTS_QUESTIONS,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
     ACCOUNTS_SERVICE,
@@ -1554,11 +1569,11 @@ const FILE_SERVICE: Service = Service {
     name: "files",
     file: FILES,
     // Most of it is for the contents of files, about 16 MB.
-    frames: 6000,
+    frames: 7200,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(4900),
+        Extra::Memory(6000),
         Extra::OwnEndpoint,
         Extra::File("files.tar"),
         Extra::File("usr.list"),
