@@ -58,8 +58,11 @@ pub trait Host {
     /// multiple of 4, and everything is inside the memory.
     fn read(&self, client: usize, memory: u32, offset: usize, pixels: &mut [u32]);
 
-    /// Puts pixels on the screen, all in one row.
-    fn draw(&mut self, x: usize, y: usize, pixels: &[u32]);
+    /// Puts pixels in one of the pictures, all in one row.
+    fn draw(&mut self, picture: usize, x: usize, y: usize, pixels: &[u32]);
+
+    /// Shows a picture that is finished.
+    fn show(&mut self, picture: usize);
 }
 
 /// The client is gone, and so is everything that it had.
@@ -179,9 +182,21 @@ pub struct Server {
     placed: i32,
     serial: u32,
     input: Input,
-    /// What to draw again.
-    damage: List<Rect, 8>,
+    /// What to draw again in each picture. Only the first `pictures` count.
+    damage: [Damage; MAX_PICTURES],
+    pictures: usize,
+    /// Where the next frame goes.
+    picture: usize,
+    /// Whether something is different since the last frame.
+    changed: bool,
 }
+
+type Damage = List<Rect, 8>;
+
+/// Frames take turns between this many pictures. The more there are, the longer
+/// one stays as it is after another replaced it, and QEMU may still be reading it
+/// for up to one refresh.
+pub const MAX_PICTURES: usize = 4;
 
 impl Server {
     /// For a screen of this size, in pixels.
@@ -195,13 +210,20 @@ impl Server {
             placed: 0,
             serial: 0,
             input: Input::new(width / 2, height / 2),
-            damage: List::EMPTY,
+            damage: [List::EMPTY; MAX_PICTURES],
+            pictures: 1,
+            picture: 0,
+            changed: false,
         }
     }
 
-    /// Changes the size of the screen, before the first client connects.
-    pub fn resize(&mut self, width: usize, height: usize) {
+    /// Changes the size of the screen, and how many pictures there are, before
+    /// the first client connects. With only one, people can see it being drawn.
+    pub fn resize(&mut self, width: usize, height: usize, pictures: usize) {
         assert!(self.clients.iter().all(Option::is_none));
+        assert!((1..=MAX_PICTURES).contains(&pictures));
+        // The first one may be on the screen already.
+        (self.pictures, self.picture) = (pictures, pictures - 1);
         let (width, height) = check_size(width, height);
         (self.width, self.height) = (width, height);
         self.input = Input::new(width / 2, height / 2);
@@ -334,11 +356,10 @@ impl Server {
         let Some(area) = area.intersection(self.screen()) else {
             return;
         };
-        if !self.damage.push(area) {
-            let everything = self.damage.iter().fold(area, Rect::union);
-            self.damage = List::EMPTY;
-            self.damage.push(everything);
+        for damage in &mut self.damage[..self.pictures] {
+            add(damage, area);
         }
+        self.changed = true;
     }
 
     /// Asks a window to draw itself for its new state. It picks its own size.
@@ -372,5 +393,23 @@ fn send(host: &mut impl Host, client: usize, event: &mut Writer) -> Result {
     match host.send(client, event.finish()) {
         true => Ok(()),
         false => Err(Fault::Full),
+    }
+}
+
+/// Joins areas where that means less drawing than both on their own.
+fn add(damage: &mut Damage, mut area: Rect) {
+    let worth_it = |old: &Rect, area: Rect| old.union(area).size() <= old.size() + area.size();
+    loop {
+        let found = damage.iter().find(|old| worth_it(old, area));
+        let Some(old) = found else {
+            break;
+        };
+        damage.remove(old);
+        area = area.union(old);
+    }
+    if !damage.push(area) {
+        let everything = damage.iter().fold(area, Rect::union);
+        *damage = List::EMPTY;
+        damage.push(everything);
     }
 }

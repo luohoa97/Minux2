@@ -7,7 +7,7 @@ use rt::{
     loader::{Child, WINDOW, read_shared, write_shared},
     object::{
         Status, acknowledge, bind, copy, copy_to, delete, make, make_region, map, map_table,
-        narrow, port_read, port_write, reset, status, unmap, watch,
+        narrow, port_read, port_write, port_write_16, reset, status, unmap, watch,
     },
     syscall,
 };
@@ -215,6 +215,15 @@ pub fn devices(t: &mut Tests) {
     let error = port_write(read_only, SCRATCH, 0);
     check(error, Err(Error::MissingRight));
     check(port_read(init::INTERRUPTS, 1), Err(Error::BadHandle));
+    // Two bytes at once need both ports.
+    ok(port_write_16(ports, SCRATCH - 1, 0x3c << 8));
+    check(port_read(ports, SCRATCH), Ok(0x3c));
+    let error = port_write_16(ports, SCRATCH, 0);
+    check(error, Err(Error::BadArgument));
+    let error = port_write_16(read_only, SCRATCH - 1, 0);
+    check(error, Err(Error::MissingRight));
+    let error = port_write_16(init::PORTS, 0x3f7, 0);
+    check(error, Err(Error::BadArgument));
 
     // The interrupt controllers, the timer and the kernel's serial port.
     for port in [0x20, 0x21, 0x40, 0x43, 0xa0, 0xa1, 0x3f8, 0x3ff] {
@@ -252,7 +261,12 @@ pub fn screen(t: &mut Tests) {
     check(rt::object::screen(write_only), Err(Error::MissingRight));
     check(map(init::SPACE, read_only, 0), Err(Error::MissingRight));
     check(map(init::SPACE, write_only, 0), Err(Error::MissingRight));
-    let pages = (layout.row * layout.height).div_ceil(abi::FRAME_SIZE);
+    // QEMU has room for several pictures.
+    let pages = layout.pages;
+    check(
+        pages * abi::FRAME_SIZE >= 4 * layout.row * layout.height,
+        true,
+    );
     check(
         map(init::SPACE, init::SCREEN, pages),
         Err(Error::BadArgument),

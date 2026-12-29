@@ -27,6 +27,15 @@ pub struct Screen {
     pub height: u64,
     /// Bytes from one row of pixels to the next.
     pub row: u64,
+    /// Bytes of memory for pixels, from `address` on. There can be room for more
+    /// than what fits on the screen.
+    pub size: u64,
+}
+
+impl Screen {
+    pub fn pages(&self) -> u64 {
+        self.size.div_ceil(FRAME_SIZE)
+    }
 }
 
 /// Everything the kernel needs to manage memory after boot.
@@ -230,8 +239,7 @@ impl Kernel {
         page: u64,
         number: u64,
     ) -> Result<(), Error> {
-        let pages = (screen.row * screen.height).div_ceil(FRAME_SIZE);
-        if !paging::is_user_page(page) || number >= pages {
+        if !paging::is_user_page(page) || number >= screen.pages() {
             return Err(Error::BadArgument);
         }
         let frame = Frame::containing(screen.address + number * FRAME_SIZE);

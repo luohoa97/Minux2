@@ -113,12 +113,17 @@ pub const SLEEP: u64 = 26;
 /// Describes the screen that the capability in `rdi` is for: its width in
 /// `rdi`, its height in `rsi`, and in `rdx` how many bytes one row of pixels is
 /// after the last. A pixel is 32 bits: blue in the lowest byte, then green, then
-/// red. Needs the read right.
+/// red. `r10` is the number of pages that [`MAP_SCREEN`] can map. If those are
+/// enough for more pictures, one after another, the screen has a Bochs display
+/// adapter that can show any of them. Needs the read right.
 pub const SCREEN: u64 = 27;
 /// Maps page `r10` of the pixels of the screen in `rsi` at address `rdx` of the
 /// space in `rdi`, to read and write. Needs the write right on both, and the
 /// read right on the screen.
 pub const MAP_SCREEN: u64 = 28;
+/// Writes the 16 bits in `rdx` to I/O port `rsi`. The capability in `rdi` must
+/// cover the next port too. Needs the write right.
+pub const PORT_WRITE_16: u64 = 29;
 
 /// How exact times are, in milliseconds. Blocking syscalls never stop early,
 /// and up to two steps late, or more if other programs are busy.

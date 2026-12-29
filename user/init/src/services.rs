@@ -1,5 +1,7 @@
 //! The service list: which programs run, and what each may use.
 
+use rt::screen::Flipper;
+
 /// Something init gives a program directly.
 #[derive(Clone, Copy)]
 pub enum Extra {
@@ -172,12 +174,14 @@ const COMPOSITOR: Service = Service {
     // The second service calls with this badge, and is the input driver.
     argument: crate::client_badge(1),
     // Room for the windows of eight programs, 1024 frames each.
-    frames: 8500,
+    frames: 8510,
     extras: &[
         Extra::Screen,
         Extra::OwnSpace,
-        Extra::Memory(8300),
+        Extra::Memory(8310),
         Extra::OwnEndpoint,
+        // To choose which picture the screen shows.
+        Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
     ],
     ..NAME_SERVER
 };

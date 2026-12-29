@@ -18,7 +18,7 @@ cargo xtask build  # only build target/images/minux.iso
 cargo xtask test snake # only the tests with this in their name
 ```
 
-`run` boots into a shell in a window. Type `help` for its commands, or `snake` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. QEMU keeps the mouse to itself after a click until you press Ctrl-Alt-G. Without a graphical session there is no window, only the log.
+`run` boots into a shell in a window. Type `help` for its commands, or `snake` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. QEMU keeps the mouse to itself after a click until you press Ctrl-Alt-G. Without a graphical session there is no window, only the log. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -74,6 +74,8 @@ The proofs don't cover asm, page tables, hardware or how `kernel` uses `kcore`. 
 ## Easton
 
 Easton implements `wl_compositor`, `wl_shm`, `wl_seat`, `wl_output` and `xdg_wm_base`. The messages are the ones that Linux programs use. Only the transport is different: ring buffers in shared memory, and capabilities where Linux passes file descriptors. `user/rt/src/compositor.rs` describes it.
+
+Each frame is drawn in a hidden part of the screen's memory, and shown when it's finished.
 
 A program can't see the screen, other windows or keys that go to other windows, and only the input driver can report input. A program that breaks the protocol or stops reading its events loses its windows, and the others carry on. If Easton crashes, init restarts it together with the programs that had windows.
 

@@ -11,7 +11,7 @@ use rt::{
     compositor::{RING_FRAMES, Receiver, Sender, compositor_side},
     loader::add_tables,
     object::{copy, delete, make, make_region, map, reset, unmap},
-    screen::Pixels,
+    screen::{Flipper, Pixels},
 };
 use wayland::wire::MAX_MESSAGE;
 
@@ -59,13 +59,14 @@ struct Program {
 
 pub struct Programs {
     screen: Pixels,
+    flipper: Flipper,
     programs: [Program; MAX_CLIENTS],
     connections: u64,
     message: [u32; MAX_MESSAGE],
 }
 
 impl Programs {
-    pub fn new(screen: Pixels) -> Result<Self, Error> {
+    pub fn new(screen: Pixels, flipper: Flipper) -> Result<Self, Error> {
         let mut regions = [0; MAX_CLIENTS];
         for (client, region) in regions.iter_mut().enumerate() {
             // It can't use one of its frames itself.
@@ -77,6 +78,7 @@ impl Programs {
         }
         Ok(Self {
             screen,
+            flipper,
             programs: regions.map(|region| Program {
                 state: State::Free,
                 region,
@@ -299,7 +301,14 @@ impl Host for Programs {
         }
     }
 
-    fn draw(&mut self, x: usize, y: usize, pixels: &[u32]) {
-        self.screen.write(x, y, pixels);
+    fn draw(&mut self, picture: usize, x: usize, y: usize, pixels: &[u32]) {
+        self.screen.write_to(picture, x, y, pixels);
+    }
+
+    fn show(&mut self, picture: usize) {
+        if self.screen.pictures() > 1 {
+            let shown = self.flipper.show(picture);
+            shown.expect("init granted the ports");
+        }
     }
 }

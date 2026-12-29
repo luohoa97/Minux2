@@ -4,7 +4,7 @@ use crate::{
     interrupts, ipc,
     kernel::{self, Kernel},
     paging::Access,
-    port::{inb, outb},
+    port::{inb, outb, outw},
     serial,
     thread::{self, ExitStatus, Program, Progress},
     timer,
@@ -55,6 +55,7 @@ pub fn handle(frame: *mut TrapFrame) {
                 (*frame).rdi = screen.width;
                 (*frame).rsi = screen.height;
                 (*frame).rdx = screen.row;
+                (*frame).r10 = screen.pages();
             }
         }),
         abi::CLOCK => {
@@ -120,6 +121,14 @@ pub fn handle(frame: *mut TrapFrame) {
                 let value = u8::try_from(c).map_err(|_| Error::BadArgument)?;
                 // SAFETY: as above.
                 unsafe { outb(port, value) };
+                Ok(None)
+            }
+            abi::PORT_WRITE_16 => {
+                let port = port(kernel, a, b, Rights::WRITE)?;
+                self::port(kernel, a, u64::from(port) + 1, Rights::WRITE)?;
+                let value = u16::try_from(c).map_err(|_| Error::BadArgument)?;
+                // SAFETY: as above.
+                unsafe { outw(port, value) };
                 Ok(None)
             }
             _ => Err(Error::UnknownSyscall),

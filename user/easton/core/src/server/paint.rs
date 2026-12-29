@@ -10,15 +10,20 @@ impl Server {
     /// Whether [`Self::frame`] has anything to do.
     pub fn needs_frame(&self) -> bool {
         let waits = |window| !self.surface(window).callbacks.is_empty();
-        !self.damage.is_empty() || self.windows.iter().any(waits)
+        self.changed || self.windows.iter().any(waits)
     }
 
     /// Draws what changed, and tells clients that they can draw again. The host
     /// decides how often this happens. The time is in milliseconds.
     pub fn frame(&mut self, host: &mut impl Host, time: u32) {
-        let damage = core::mem::replace(&mut self.damage, List::EMPTY);
-        for area in damage.iter() {
-            self.draw(host, area);
+        if core::mem::take(&mut self.changed) {
+            // It misses everything since the last time it was its turn.
+            let damage = core::mem::replace(&mut self.damage[self.picture], List::EMPTY);
+            for area in damage.iter() {
+                self.draw(host, area);
+            }
+            host.show(self.picture);
+            self.picture = (self.picture + 1) % self.pictures;
         }
         let windows = self.windows;
         for window in windows.iter() {
@@ -47,8 +52,7 @@ impl Server {
         Ok(())
     }
 
-    /// Draws part of the screen, row by row. Every pixel changes only once, so
-    /// nothing flickers.
+    /// Draws part of the next picture, row by row.
     fn draw(&self, host: &mut impl Host, area: Rect) {
         let mut row = [0; MAX_WIDTH];
         let row = &mut row[..(area.right - area.left) as usize];
@@ -63,7 +67,7 @@ impl Server {
                 self.draw_window(host, window, line, row);
             }
             self.draw_cursor(line, row);
-            host.draw(area.left as usize, y as usize, row);
+            host.draw(self.picture, area.left as usize, y as usize, row);
         }
     }
 
