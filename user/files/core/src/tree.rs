@@ -28,6 +28,10 @@ pub const NUMBER_BITS: u32 = 44;
 pub const TOP: u32 = 0;
 const NONE: u32 = 0;
 
+/// The permission bits of what is new, as on the disk.
+const DIRECTORY_MODE: u16 = 0o755;
+const FILE_MODE: u16 = 0o644;
+
 /// The directories at the top, and whether their contents are fixed.
 const TOP_NAMES: [(&[u8], bool); 3] = [(b"usr", true), (b"etc", false), (b"var", false)];
 
@@ -41,6 +45,8 @@ pub struct Node {
     place: u64,
     modified: u64,
     size: u64,
+    /// The permission bits. They decide nothing.
+    mode: u16,
     /// Where it starts in the image, if it's still in there, or where its hash is in
     /// the list of the store's files.
     image_start: usize,
@@ -77,6 +83,7 @@ impl Node {
         place: 0,
         modified: 0,
         size: 0,
+        mode: 0,
         image_start: 0,
         content: Content::EMPTY,
         parent: NONE,
@@ -111,6 +118,14 @@ impl Node {
 
     pub fn modified(&self) -> u64 {
         self.modified
+    }
+
+    pub fn mode(&self) -> u16 {
+        self.mode
+    }
+
+    pub(crate) fn set_mode(&mut self, mode: u16) {
+        self.mode = mode;
     }
 
     pub fn is_directory(&self) -> bool {
@@ -198,6 +213,7 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         tree.nodes[TOP as usize] = Node {
             number,
             is_directory: true,
+            mode: DIRECTORY_MODE,
             fixed: true,
             ..Node::FREE
         };
@@ -372,6 +388,10 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         self.nodes[place] = Node {
             number,
             modified: now,
+            mode: match is_directory {
+                true => DIRECTORY_MODE,
+                false => FILE_MODE,
+            },
             is_directory,
             fixed: self.node(directory).fixed,
             keeps_changes: self.node(directory).keeps_changes,
@@ -719,6 +739,27 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         self.pages.cut(&mut content, size);
         let file = self.node_mut(i);
         (file.content, file.size, file.modified) = (content, size, now);
+        Ok(())
+    }
+
+    /// Keeps permission bits, on the disk too if it's there.
+    pub fn set_mode(&mut self, i: u32, mode: u16, now: u64) -> Result<(), Failure> {
+        self.leave_image(i, u64::MAX)?;
+        if self.node(i).is_directory && !self.node(i).removed {
+            self.need_directory(i)?;
+        }
+        let inode = self.node(i).inode;
+        let mode = match inode {
+            // The same as what the disk keeps.
+            0 => mode & 0o1777,
+            _ => {
+                let disk = self.disk();
+                let changed = disk.set_mode(inode, mode, seconds(now));
+                changed.map_err(failure)?;
+                disk.inode(inode).map_err(failure)?.permissions()
+            }
+        };
+        self.node_mut(i).mode = mode;
         Ok(())
     }
 

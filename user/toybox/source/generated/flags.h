@@ -296,7 +296,7 @@
 #undef FLAG_h
 #endif
 
-// chmod   <2?cvfR[-cvf]
+// chmod <2?cvfR[-cvf] <2?cvfR[-cvf]
 #undef OPTSTR_chmod
 #define OPTSTR_chmod "<2?cvfR[-cvf]"
 #ifdef CLEANUP_chmod
@@ -4321,10 +4321,10 @@
 #ifndef TT
 #define TT this.chmod
 #endif
-#define FLAG_R (FORCED_FLAG<<0)
-#define FLAG_f (FORCED_FLAG<<1)
-#define FLAG_v (FORCED_FLAG<<2)
-#define FLAG_c (FORCED_FLAG<<3)
+#define FLAG_R (1LL<<0)
+#define FLAG_f (1LL<<1)
+#define FLAG_v (1LL<<2)
+#define FLAG_c (1LL<<3)
 #endif
 
 #ifdef FOR_chroot

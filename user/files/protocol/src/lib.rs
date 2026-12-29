@@ -42,8 +42,8 @@ pub const READ: u64 = 20;
 /// how many it wrote and where they end. Fewer than asked if memory runs out.
 pub const WRITE: u64 = 21;
 /// Words: what is open and the length of the path. Returns the size, the
-/// [`node`] kind with the rights in the second byte, the file's number, and when
-/// it last changed.
+/// [`node`] kind with the rights in the second byte and the permission bits in the two
+/// after that, the file's number, and when it last changed.
 pub const STATUS: u64 = 22;
 /// Words: the open directory, where to go on or 0, and how many bytes there is
 /// room for. Returns how many it put in the buffer, each name after an [`entry`].
@@ -63,6 +63,9 @@ pub const SHARE: u64 = 28;
 /// Words: what is open. Returns once all changes so far, from anyone, stay even without
 /// power.
 pub const SAVE: u64 = 29;
+/// Words: what is open, the length of the path, and the permission bits. Those are only
+/// kept for programs that expect them. What a program may do never depends on them.
+pub const SET_MODE: u64 = 30;
 
 /// The badge of the capability that may use [`GRANT`]. Only init has it.
 pub const ROOT: u64 = u64::MAX;

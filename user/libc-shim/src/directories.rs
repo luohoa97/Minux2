@@ -185,3 +185,51 @@ unsafe extern "C" fn closedir(listing: *mut Listing) -> i32 {
         close(number)
     }
 }
+
+/// # Safety
+/// It must come from [`opendir`] or [`fdopendir`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn telldir(listing: *mut Listing) -> i64 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    unsafe { (*listing).place as i64 }
+}
+
+/// # Safety
+/// It must come from [`opendir`] or [`fdopendir`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn seekdir(listing: *mut Listing, place: i64) {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    unsafe { (*listing).place = place as u64 };
+}
+
+/// # Safety
+/// The listing must come from [`opendir`] or [`fdopendir`], and the others be valid for a
+/// write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn readdir_r(
+    listing: *mut Listing,
+    to: *mut Entry,
+    result: *mut *mut Entry,
+) -> i32 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let listing = &mut *listing;
+        let found = listing.next();
+        result.write(null_mut());
+        match found {
+            Ok(true) => {
+                to.copy_from_nonoverlapping(&raw const listing.entry, 1);
+                result.write(to);
+                0
+            }
+            Ok(false) => 0,
+            Err(why) => {
+                fail(why);
+                *crate::threads::errno()
+            }
+        }
+    }
+}

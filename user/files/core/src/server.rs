@@ -76,6 +76,8 @@ pub struct Status {
     pub rights: u8,
     pub number: u64,
     pub modified: u64,
+    /// The permission bits, which have nothing to do with the rights.
+    pub mode: u16,
 }
 
 pub struct Server<'a, M, D> {
@@ -350,6 +352,25 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         self.tree.resize(file, size, now)
     }
 
+    /// Keeps permission bits for something, which is a change to it like any other. They
+    /// never decide anything.
+    pub fn set_mode(
+        &mut self,
+        client: usize,
+        at: u64,
+        path: &[u8],
+        mode: u16,
+        now: u64,
+    ) -> Result<(), Failure> {
+        let at = self.handle(client, at)?;
+        may_write(at)?;
+        let node = self.tree.walk(at.node, path)?;
+        if self.tree.node(node).is_fixed() {
+            return Err(Failure::NotAllowed);
+        }
+        self.tree.set_mode(node, mode, now)
+    }
+
     pub fn status(&self, client: usize, at: u64, path: &[u8]) -> Result<Status, Failure> {
         let at = self.handle(client, at)?;
         if !path.is_empty() {
@@ -367,6 +388,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
             rights: at.rights & !lost,
             number: node.number(),
             modified: node.modified(),
+            mode: node.mode(),
         })
     }
 
