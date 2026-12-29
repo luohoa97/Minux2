@@ -12,6 +12,7 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
 cargo xtask run --gpu # programs can draw on your GPU, see below
 cargo xtask run lxqt # with LXQt instead of Weston, see below
+cargo xtask run gtk  # LXQt with programs from GNOME, see below
 cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston
 cargo xtask run console # without windows: the shell has the whole screen
@@ -100,7 +101,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/dbus/` | libdbus 1.16.4, with which C programs and Qt use it |
 | `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
-| `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel and the libraries for that, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
+| `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel, settings and notifications, and the libraries for them, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
+| `user/gtk/` | What changes in [GTK](https://www.gtk.org) 4.24.1 and the libraries from GNOME around it, in `patches/`, what stands in for programs that a computer may not have, in `host/`, and what each program needs. `xtask/src/gtk.rs` lists all packages |
 | `user/swaybg/` | [swaybg](https://github.com/swaywm/swaybg) 1.2.2, unchanged, which draws LXQt's wallpaper |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
@@ -131,9 +133,13 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 
 `cargo xtask run --cores 2` gives Minux two CPUs. It uses up to 16 and leaves the rest off. `--cores 1` helps to find out whether a bug has to do with several CPUs. Tests have one CPU if they check a single part, and four if they boot what people get. `cargo xtask test --cores 4` gives four to all of them, except for the `stress` tests, which always have one, two and four.
 
-Programs run on all CPUs at once, but the kernel runs on one at a time. A CPU takes the kernel's only lock when a program makes a syscall or an interrupt arrives, and gives it back when it returns to a program or has nothing to do. All CPUs take the next thread from the same queue. When memory is taken from a program, the kernel first makes every CPU that runs the program forget it, and when a program is killed while it runs, its CPU drops it before its memory is used again.
+Programs run on all CPUs at once, but the kernel runs on one at a time. A CPU takes the kernel's only lock when a program makes a syscall or an interrupt arrives, and gives it back when it returns to a program or has nothing to do. When memory is taken from a program, the kernel first makes every CPU that runs the program forget it, and when a program is killed while it runs, its CPU drops it before its memory is used again.
 
 The first CPU handles the interrupts of all devices. A program with a single thread doesn't get faster with more CPUs.
+
+If more threads want a CPU than there are, the one that got the least time so far is next. So programs that use all they can get end up with the same share, as a thread that starts others passes on the time it used. A thread that wakes up takes the CPU of one that has worked for longer, right away. That's what keeps the mouse, typing and windows quick while other programs are busy, and the kernel doesn't need to know which programs those are. If a thread sleeps for long, that doesn't earn it more than about 20 ms of this.
+
+Services can be more urgent than others: `background`, `normal`, `high` or `highest`, by a line `urgency` in init's service list. Each has four times the share of the one before. That only matters when there isn't enough time for everyone, and even then everyone gets some. In Minux's own lists, the drivers for input and sound and the sound service have `highest`, and the compositor and the screen's driver `high`. All else is `normal`. Any program can make its own threads less urgent, for good. Making one more urgent needs a capability, which only init has. A service that answers a call is as urgent as whoever waits for that, and the time counts for both, so programs can't use services to get more. A program with many threads still gets more than one with a single thread.
 
 The kernel counts how long CPUs work for each program, over all its threads. A program can always ask that about itself. For another one it needs a capability to one of its threads, which only the program that started it has. In fish, `time` shows it. The kernel's own work isn't told apart, so all of it counts as "usr" and "sys" is always 0. If a program starts others itself, their time is only known to that program.
 
@@ -159,6 +165,11 @@ Each proof starts from any valid state and shows that one operation is correct a
 | A thread that waits for calls and a notification at once gets one or the other, and only what was there for it | 3 threads |
 | When a call or wait times out, no message, reply or notification can reach that thread any more, and no other thread is affected | 3 threads |
 | When a server ends, its caller is released, and when an endpoint or notification is destroyed, no thread stays blocked on it | 3 threads |
+| The next thread to run is one that waits, and no other that waits is before it | 3 threads |
+| A thread that works for long enough goes behind one that waits, however urgent they are, so nobody starves | 3 threads |
+| Work costs whoever does it and whoever waits for its result, and nobody else | 3 threads |
+| Whoever yields lets one that waits go first, together with those who wait for its answer | 3 threads |
+| Sleeping, waking up and starting threads never gets a thread further ahead than a fixed limit, and a new thread is as urgent as its maker | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
 The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
@@ -222,7 +233,7 @@ The triangle is a real program from Weston, which knows nothing about Minux. Esc
 - All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
 - If the driver crashes, programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
 
-The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` runs the triangle. All need a GPU or Xvfb, and are left out otherwise.
+The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` runs the triangle. All need a GPU or Xvfb, and are left out otherwise. The first two also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
 
 ## labwc
 
@@ -239,12 +250,24 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
 - Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The wallpaper may only do the second.
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
-- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, and *File Associations* has the default programs. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
+- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
 - The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
 - Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
-- There is only English so far, no file manager and no notifications. LXQt's parts talk to each other over [the bus](#the-bus), so a page of the settings only opens once.
+- Notifications show up in a corner of the screen. A program can send some if its `.needs` file has `bus talk org.freedesktop.Notifications`, with the calls that desktops on Linux use. Where they appear and how long they stay is in *Desktop Notifications* in the settings, with a button for an example. A click on one doesn't raise the window it came from.
+- There is only English so far, and no file manager. LXQt's parts talk to each other over [the bus](#the-bus), so a page of the settings only opens once.
+
+## GTK
+
+`cargo xtask run gtk` starts LXQt with three programs that use GTK 4, also in the panel's menu: GNOME's Text Editor (`gnome-text-editor notes.txt`), and `gtk4-widget-factory` and `adwaita-1-demo`, which show what GTK and libadwaita can do. The first time, it downloads about 40 MB of source and builds that, which takes about 10 minutes, after Qt and LXQt.
+
+- It's the real GTK, with the real GLib, Pango and Cairo under it. It draws with Cairo, on the CPU, and talks to labwc over Wayland. The icons are GNOME's, from Adwaita.
+- The changes are few: no introspection, static libraries instead of shared ones, no list of mounted disks, and pictures in SVG that GTK draws itself instead of loading librsvg.
+- A program gets the files in its arguments, as always. So the Text Editor can change `notes.txt`, but its windows for opening and saving other files find nothing, because they don't ask the [file picker](#the-file-picker) yet. What you write without a file is kept as a draft.
+- Settings are in `~/.config/glib-2.0/settings/keyfile`, one file for all of these programs. What a program had to say is in `~/.cache/`, in a file with its name.
+- There is no D-Bus, no printing, no video, no spell checking and no language but English.
+- Each program has all of GTK in it, because Minux has no shared libraries. That's about 25 MB for each.
 
 ## NetSurf
 
@@ -645,6 +668,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
 - LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). [swaybg](user/swaybg/source/LICENSE) has the MIT license.
 - [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
+- GTK, GLib, Pango, GdkPixbuf, FriBidi, libadwaita, GtkSourceView and libspelling, which `cargo xtask run gtk` downloads, are under the LGPL, version 2.1 or later, or some of them version 2 or later, and so are our changes in `user/gtk/patches/`. Cairo has the LGPL 2.1 or the MPL 1.1, Graphene, libepoxy, HarfBuzz, libxml2, LibSass and wayland-protocols have MIT licenses or much like them, PCRE2 the 3-clause BSD license, and libtiff its own. GNOME's Text Editor is under the GPL, version 3 or later. The Adwaita icons are by the GNOME Project, under the LGPL 3 or CC BY-SA 3.0, whichever you choose, and come with both texts in `/usr/share/licenses`. The headers in `user/gtk/headers/` from Khronos have the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) and the MIT license.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
 - [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.
 - LLVM's C++ library, in `user/cxx/source/`, has the [Apache License 2.0 with exceptions](user/cxx/source/libcxx/LICENSE.TXT) that also allow programs under the GPL 2.

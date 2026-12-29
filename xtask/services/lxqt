@@ -8,6 +8,7 @@ service ps2
 program keyboard
 argument 1
 frames 64
+urgency highest
 use compositor compositor
 ports 0x60 0x60
 ports 0x64 0x64
@@ -19,13 +20,16 @@ keep running
 
 service compositor
 program labwc
-# The panel may place itself at the edge of the screen (1), and see and control windows (2).
+# The panel and the notifications may place themselves at the edge of the screen (1), and
+# the panel may see and control windows (2).
 argument caller ps2
 # In front of everything, and nobody else can answer.
 prompts ask-permission
 allow lxqt-panel 3
+allow lxqt-notificationd 1
 allow background 1
 frames 2950
+urgency high
 use files files
 use memory memory
 env XDG_RUNTIME_DIR /var/run
@@ -142,6 +146,35 @@ directory ~/.cache write
 bus own org.lxqt.lxqt-panel, own org.kde.StatusNotifierWatcher, talk org.lxqt.*, talk org.freedesktop.Notifications, talk org.kde.*
 keep running
 
+service lxqt-notificationd
+# The kernel has room for 16 letters.
+program notificationd
+frames 9000
+use compositor compositor
+use bus bus
+use files files
+use memory memory
+user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP LXQt:labwc
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME lxqt
+window
+space
+memory 64
+pool
+directory /usr/share read
+directory /etc/xdg read
+directory /etc/fonts read
+directory ~/.config/lxqt write
+directory ~/.cache write
+bus own org.lxqt.lxqt-notificationd, own org.freedesktop.Notifications
+keep running
+
 service terminal
 program weston-terminal
 frames 1600
@@ -251,6 +284,7 @@ keep answering
 service sound
 program sound
 frames 208
+urgency highest
 log
 space
 memory 56
@@ -260,6 +294,7 @@ keep answering
 service soundcard
 program soundcard
 frames 96
+urgency highest
 use sound sound
 virtio 25 0
 virtio-interrupt
@@ -336,6 +371,7 @@ keep when-asked
 service gpu
 program gpu
 frames 320
+urgency high
 use memory memory
 virtio 16 0
 dma

@@ -1,0 +1,12 @@
+diff --git a/meson.build b/meson.build
+index 2b6fab1..ca42329 100644
+--- a/meson.build
++++ b/meson.build
+@@ -336,7 +336,6 @@ subdir('gtksourceview')
+ subdir('data')
+ subdir('docs')
+ subdir('po')
+-subdir('tests')
+ 
+ if get_option('build-testsuite')
+   subdir('testsuite')

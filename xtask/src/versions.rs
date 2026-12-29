@@ -31,7 +31,7 @@ const BOOT_START: u64 = 2048;
 /// 1 GB. The disk only takes up what is in use.
 const BOOT_SECTORS: u64 = 1 << 21;
 const STORE_START: u64 = BOOT_START + BOOT_SECTORS;
-const STORE_SECTORS: u64 = disk::BLOCKS as u64 * ext2::BLOCK as u64 / SECTOR;
+const STORE_SECTORS: u64 = disk::STORE_BLOCKS as u64 * ext2::BLOCK as u64 / SECTOR;
 
 const MENU: &str = "limine.conf";
 const LIST: &str = crate::USR_LIST;
@@ -648,7 +648,7 @@ mod tests {
         let file = File::options().read(true).write(true).open(&path).unwrap();
         let mut image = Image::new(file, STORE_START * SECTOR);
         let mut block = [0; ext2::BLOCK];
-        let found = (0..disk::BLOCKS).find(|i| {
+        let found = (0..disk::STORE_BLOCKS).find(|i| {
             ext2::Disk::read(&mut image, *i, &mut block).unwrap();
             block.starts_with(b"first version\0")
         });

@@ -18,7 +18,8 @@ names="application-x-executable applications-all applications-development applic
     folder-open go-down go-home go-next go-previous go-up help-about internet-web-browser
     list-add list-remove media-eject preferences-desktop preferences-desktop-color
     preferences-desktop-filetype-association preferences-desktop-font
-    preferences-desktop-icons preferences-desktop-theme preferences-other preferences-plugin
+    preferences-desktop-icons preferences-desktop-notification
+    preferences-desktop-notification-bell preferences-desktop-theme preferences-other preferences-plugin
     preferences-system process-stop
     system-file-manager system-lock-screen system-log-out
     system-reboot system-search

@@ -530,6 +530,7 @@ unsafe extern "C" fn getsockopt(
     length: *mut u32,
 ) -> i32 {
     let _lock = hold();
+    const SO_TYPE: i32 = 3;
     const SO_ERROR: i32 = 4;
     const SO_PEERCRED: i32 = 17;
     let error = match get(number) {
@@ -543,6 +544,7 @@ unsafe extern "C" fn getsockopt(
         }
         Ok(open) => match &open.what {
             What::Stream(stream) if option == SO_ERROR => stream.error(),
+            What::Stream(_) if option == SO_TYPE => 0,
             What::Stream(_) => return set_errno(EINVAL),
             _ => return fail(Failure::NotSocket),
         },
@@ -550,6 +552,8 @@ unsafe extern "C" fn getsockopt(
     };
     // The process, the user and the group.
     let answer: &[i32] = match (level, option) {
+        // All of them are streams.
+        (SOL_SOCKET, SO_TYPE) => &[1],
         (SOL_SOCKET, SO_ERROR) => &[error],
         (SOL_SOCKET, SO_PEERCRED) => &[1, 0, 0],
         _ => return set_errno(EINVAL),

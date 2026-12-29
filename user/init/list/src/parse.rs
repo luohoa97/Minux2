@@ -2,11 +2,11 @@ use crate::{
     Extra, INSIDE, Keep, MAX_OPENERS, MAX_SERVICES, MAX_USES, Service, Use, When, check,
     client_badge, in_home, prompt_badge,
 };
-use abi::rights;
+use abi::{rights, urgency};
 use core::{fmt, ops::Range};
 
 /// As in the list that programs can read.
-pub const MAX_NAME: usize = 16;
+pub const MAX_NAME: usize = 24;
 
 /// What's wrong with a file, and in which line, counted from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +49,7 @@ const EMPTY: Service = Service {
     loaded: None,
     argument: 0,
     frames: 0,
+    urgency: urgency::NORMAL,
     uses: &[],
     shares: false,
     environment: &[],
@@ -102,6 +103,7 @@ struct Draft<'a> {
     allowed: [Option<(&'a str, u8)>; MAX_ALLOWED],
     prompts: Option<&'a str>,
     frames: Option<u64>,
+    urgency: Option<u64>,
     keep: Option<Keep>,
     shares: bool,
     takes_users_along: bool,
@@ -136,7 +138,7 @@ pub fn parse<'a>(
         }
         if let Some(name) = line.strip_prefix("service ") {
             if name.is_empty() || name.contains(char::is_whitespace) || name.len() > MAX_NAME {
-                return Err(at("a name has 1 to 16 letters, and no spaces"));
+                return Err(at("a name has 1 to 24 letters, and no spaces"));
             }
             let place = drafts.get_mut(count).ok_or(at("too many services"))?;
             let here = |length| length..length;
@@ -148,6 +150,7 @@ pub fn parse<'a>(
                 allowed: [None; MAX_ALLOWED],
                 prompts: None,
                 frames: None,
+                urgency: None,
                 keep: None,
                 shares: false,
                 takes_users_along: false,
@@ -218,6 +221,7 @@ pub fn parse<'a>(
                     }
                 },
             frames: draft.frames.ok_or(at("this service has no frames"))?,
+            urgency: draft.urgency.unwrap_or(urgency::NORMAL),
             uses: &uses[draft.uses.clone()],
             shares: draft.shares,
             environment: &environment[draft.environment.clone()],
@@ -299,6 +303,16 @@ fn read_line<'a>(
             let place = draft.allowed.iter_mut().find(|allowed| allowed.is_none());
             *place.ok_or("it can't allow more services something")? = Some((name, rights));
             return Ok(());
+        }
+        "urgency" => {
+            let urgency = match one(rest)? {
+                "background" => urgency::BACKGROUND,
+                "normal" => urgency::NORMAL,
+                "high" => urgency::HIGH,
+                "highest" => urgency::HIGHEST,
+                _ => return Err(WRONG),
+            };
+            return set(&mut draft.urgency, urgency);
         }
         "keep" => {
             let keep = match one(rest)? {

@@ -1,4 +1,4 @@
-/* A program with a window has no terminal, so what LXQt's programs say goes to a file
+/* A program with a window has no terminal, so what LXQt's and GTK's programs say goes to a file
  * with its name. */
 #define _GNU_SOURCE
 #include <errno.h>

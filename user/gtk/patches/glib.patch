@@ -1,0 +1,92 @@
+diff --git a/gio/gunixmounts.c b/gio/gunixmounts.c
+index 014c4ef..01f4b5c 100644
+--- a/gio/gunixmounts.c
++++ b/gio/gunixmounts.c
+@@ -1107,6 +1107,29 @@ _g_get_unix_mounts (void)
+ }
+ 
+ /* Common code {{{2 */
++/* Minux: programs only see what they were handed {{{2 */
++#elif defined (__minux__)
++
++static const char *
++get_mtab_monitor_file (void)
++{
++  return NULL;
++}
++
++static GList *
++_g_get_unix_mounts (void)
++{
++  return NULL;
++}
++
++static GUnixMountEntry **
++_g_unix_mounts_get_from_file (const char *table_path,
++                              uint64_t   *time_read_out,
++                              size_t     *n_entries_out)
++{
++  return NULL;
++}
++
+ #else
+ #error No _g_get_unix_mounts() implementation for system
+ #endif
+@@ -1721,6 +1744,23 @@ _g_unix_mount_points_get_from_file (const char *table_path,
+ }
+ 
+ /* Common code {{{2 */
++/* Minux {{{2 */
++#elif defined (__minux__)
++
++static GList *
++_g_get_unix_mount_points (void)
++{
++  return NULL;
++}
++
++static GUnixMountPoint **
++_g_unix_mount_points_get_from_file (const char *table_path,
++                                    uint64_t   *time_read_out,
++                                    size_t     *n_points_out)
++{
++  return NULL;
++}
++
+ #else
+ #error No g_get_mount_table() implementation for system
+ #endif
+diff --git a/glib/glib-unix.c b/glib/glib-unix.c
+index 24a20df..8561c7d 100644
+--- a/glib/glib-unix.c
++++ b/glib/glib-unix.c
+@@ -996,7 +996,7 @@ g_unix_fd_query_path (int      fd,
+     }
+ 
+   return g_strdup (file_path);
+-#elif defined (__GNU__)
++#elif defined (__GNU__) || defined (__minux__)
+   /*
+    * Hurd allows to open("/dev/fd/%u") to open the very same fd, but it's not
+    * possible to get the file name from it, see:
+@@ -1004,7 +1004,7 @@ g_unix_fd_query_path (int      fd,
+    * - https://gitlab.gnome.org/GNOME/glib/-/commit/8c3fda5c8d3
+    */
+   g_set_error (error, G_FILE_ERROR, G_FILE_ERROR_NOSYS,
+-               "g_unix_fd_query_path() not supported on HURD");
++               "g_unix_fd_query_path() not supported here");
+   return NULL;
+ #else
+   #error "g_unix_fd_query_path() not supported on this platform"
+diff --git a/meson.build b/meson.build
+index efa7e89..a11e8dd 100644
+--- a/meson.build
++++ b/meson.build
+@@ -2819,7 +2819,6 @@ subdir('gobject')
+ subdir('gthread')
+ subdir('gmodule')
+ subdir('gio')
+-subdir('girepository')
+ subdir('fuzzing')
+ if get_option('tests')
+   subdir('tests')

@@ -6,6 +6,7 @@ mod cxx;
 mod disk;
 mod distro;
 mod fish;
+mod gtk;
 mod hatpak;
 mod keys;
 mod libraries;
@@ -154,6 +155,9 @@ enum Step {
     /// Moves the mouse back and forth this many times, as fast as it goes. It ends where
     /// it was after a multiple of 8.
     Wiggle(usize),
+    /// Puts the mouse at one place and then another, many times, and waits until it's there
+    /// on the screen. Half of the times that takes must be below this, in milliseconds.
+    Follow(u128),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
     /// Waits for some milliseconds, for what can't be seen.
@@ -169,8 +173,8 @@ enum Step {
     Quit,
 }
 use Step::{
-    Attach, Button, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, Resize, RightButton,
-    Screen, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
+    Attach, Button, Follow, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, Resize,
+    RightButton, Screen, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -255,6 +259,8 @@ struct Test {
     bus_test: bool,
     /// Whether it also has the test of Qt.
     qt_test: bool,
+    /// Whether it also has the programs that use GTK.
+    gtk: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -300,6 +306,7 @@ impl Test {
         cxx_test: false,
         bus_test: false,
         qt_test: false,
+        gtk: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -640,9 +647,26 @@ const TESTS: &[Test] = &[
     program_test!("files", 25),
     program_test!("registers", 26),
     program_test!("page-faults", 27),
+    program_test!("urgencies", 32),
     stress_test!("stress-1", 1),
     stress_test!("stress-2", 2),
     stress_test!("stress-4", 4),
+    Test {
+        name: "busy-4",
+        options: "init=tests exit argument=31",
+        cores: 4,
+        fixed_cores: true,
+        output: &["all as expected"],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "busy-1",
+        slow: true,
+        options: "init=tests exit argument=31",
+        fixed_cores: true,
+        output: &["all as expected"],
+        ..Test::DEFAULT
+    },
     c_test!(
         "c-library",
         1,
@@ -1476,6 +1500,39 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // GNOME Text Editor makes a file, and the terminal can read it.
+        name: "gtk",
+        options: LABWC_OPTIONS,
+        gtk: true,
+        slow: true,
+        steps: &[
+            Log("init: ps2 is ready"),
+            Point(60, 60),
+            RightButton(true),
+            RightButton(false),
+            Pixel(125, 80, 0xfcfbfa),
+            Point(90, 72),
+            Button(true),
+            Button(false),
+            Terminal(280, 173, "> _"),
+            Keys("g n o m e minus t e x t minus e d i t o r spc h i dot t x t ret"),
+            // Its white page covers the terminal.
+            Pixel(640, 500, 0xff_ff_ff),
+            Keys("h e l l o"),
+            // It asks what to do with the changes, and this is the button to save them.
+            Keys("ctrl-q"),
+            Pixel(752, 480, 0x35_84_e4),
+            Point(752, 494),
+            Button(true),
+            Button(false),
+            Pixel(640, 500, 0x00_00_00),
+            Keys("c a t spc h i dot t x t ret"),
+            Terminal(280, 173, "\nhello\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         // The button for the settings in the menu.
         name: "lxqt-settings",
         options: WESTON_OPTIONS,
@@ -1525,6 +1582,45 @@ const TESTS: &[Test] = &[
             Button(false),
             // The panel is another program, and follows at once.
             Pixel(900, 790, 0x41_3e_3d),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // LXQt's notifications, asked for over the bus by their page in the settings.
+        name: "lxqt-notifications",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(396, 731),
+            Button(true),
+            Button(false),
+            Log("launcher: started lxqt-config"),
+            Pixel(354, 236, 0x3d_ae_e9),
+            Point(648, 246),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started lxqt-config-notificationd"),
+            Pixel(407, 251, 0x47_93_e8),
+            Point(458, 307),
+            Button(true),
+            Button(false),
+            Pixel(407, 307, 0x47_93_e8),
+            Point(699, 507),
+            Button(true),
+            Button(false),
+            // In the corner, in front of the wallpaper.
+            Pixel(1240, 745, 0xef_ef_ef),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2990,6 +3086,30 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // The mouse stays quick while programs use all CPUs.
+        name: "weston-busy",
+        slow: true,
+        options: "exit argument=18",
+        cores: CORES,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Follow(1000),
+            Keys("f o r spc i spc i n spc shift-9 s e q spc 1 2 shift-0 semicolon"),
+            Keys("y e s spc shift-dot spc slash d e v slash n u l l spc shift-7 semicolon"),
+            Keys("e n d ret"),
+            Pause(3000),
+            Follow(1000),
+            Keys("k i l l spc shift-9 j o b s spc minus p shift-0 ret"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "weston-wheel",
         slow: true,
         options: "exit argument=18",
@@ -3778,6 +3898,19 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // There are no gaps while programs use all CPU time.
+        name: "sound-busy",
+        options: "exit argument=54",
+        sound: Sound::Tones([480.0, 960.0]),
+        output: &[
+            "demo: played a tone",
+            "demo: played a tone",
+            "demo: played again",
+            "init: second finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "sound-driver-crash",
         options: "exit argument=52",
         sound: Sound::Tones([480.0, 960.0]),
@@ -4275,7 +4408,8 @@ fn main() -> ExitCode {
                 What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
                 What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
                 What::Mode(Mode::Qt) => run_qt((cores, gpu)),
-                What::Mode(Mode::Lxqt) => run_lxqt((cores, gpu)),
+                What::Mode(Mode::Lxqt) => run_lxqt(false, (cores, gpu)),
+                What::Mode(Mode::Gtk) => run_lxqt(true, (cores, gpu)),
                 What::Image(file) => run_distro(&file, (cores, gpu)),
             },
             Task::Base => base(),
@@ -4301,6 +4435,7 @@ fn main() -> ExitCode {
                 title,
             } => hatpak::repository(&directory, &key, &title)
                 .map(|path| println!("{}", path.display())),
+            Task::Gtk => gtk::build(),
             Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
             Task::Toolchain => sysroot::archive()
                 .and_then(|()| toolchain::make())
@@ -4504,20 +4639,28 @@ fn run_qt(hardware: Hardware) -> Result<()> {
     )
 }
 
-/// LXQt in place of Weston.
-fn run_lxqt(hardware: Hardware) -> Result<()> {
+/// LXQt in place of Weston, and with it maybe the programs that use GTK 4.
+fn run_lxqt(gtk: bool, hardware: Hardware) -> Result<()> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
     let lxqt = lxqt::parts()?;
     lxqt.add_to_usr(&mut usr)?;
-    let title = format!("Minux with LXQt from {}", now()?);
+    let (name, title) = if gtk {
+        gtk::add_to_usr(&mut usr)?;
+        (
+            "minux-gtk",
+            format!("Minux with LXQt and GTK from {}", now()?),
+        )
+    } else {
+        ("minux-lxqt", format!("Minux with LXQt from {}", now()?))
+    };
     let mut system = system(LXQT, usr, None)?;
     lxqt.add_to_system(&mut system)?;
     system
         .boot
         .push((SERVICES.to_owned(), lxqt::SERVICES.into()));
     let offer = new_version(WESTON_OPTIONS, system, &title)?;
-    let (system, versions) = install("minux-lxqt", offer, "")?;
+    let (system, versions) = install(name, offer, "")?;
     let disk = root().join("disk.img");
     start(&system, versions, WESTON_OPTIONS, &disk, hardware)
 }
@@ -4888,6 +5031,9 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
+        if test.gtk {
+            gtk::add_to_usr(&mut usr)?;
+        }
         let mut add_program =
             |name: &str, program: PathBuf, needs: &str| add_program(&mut usr, name, program, needs);
         if test.c_example {
@@ -5074,6 +5220,7 @@ fn boot_test(
 ) -> Result<()> {
     let log = iso.with_extension("log");
     let second_log = iso.with_extension("second.log");
+    let complaints = iso.with_extension("qemu.log");
     // QEMU empties them too, but `Log` could read the last run's before that.
     for log in [&log, &second_log] {
         fs::write(log, "")?;
@@ -5143,6 +5290,7 @@ fn boot_test(
         .args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
+        .stderr(fs::File::create(&complaints)?)
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
     let once = match test.doom || test.slow {
@@ -5177,12 +5325,20 @@ fn boot_test(
     let _ = fs::remove_file(serial_socket(iso));
     let _ = fs::remove_file(viewer_socket(iso));
     let output = String::from_utf8_lossy(&fs::read(&log)?).into_owned();
-    steps.map_err(|error| format!("{error}, serial output:\n{output}"))?;
+    let complaints = String::from_utf8_lossy(&fs::read(&complaints)?).into_owned();
+    // If QEMU ended, that's why nothing else happened, and only QEMU says what was wrong.
+    let ended = status.map_or(String::new(), |status| {
+        format!(
+            "QEMU ended with {status}, and said {:?}; ",
+            complaints.trim()
+        )
+    });
+    steps.map_err(|error| format!("{ended}{error}, serial output:\n{output}"))?;
     let Some(status) = status else {
         return Err(format!("timed out, serial output:\n{output}").into());
     };
     if status.code() != Some(test.exit) {
-        return Err(format!("{status}, expected {}, serial output:\n{output}", test.exit).into());
+        return Err(format!("{ended}expected {}, serial output:\n{output}", test.exit).into());
     }
     contains_in_order(&output, expected)?;
     let second = String::from_utf8_lossy(&fs::read(&second_log)?).into_owned();
@@ -5238,8 +5394,8 @@ fn control_socket(iso: &Path) -> PathBuf {
     env::temp_dir().join(format!("minux-{}-{name}", std::process::id()))
 }
 
-/// Moves the pointer to a pixel, as QEMU's window does.
-fn point(iso: &Path, x: u32, y: u32) -> Result<()> {
+/// Moves the pointer to these pixels, one right after the other, as QEMU's window does.
+fn point(iso: &Path, places: impl Iterator<Item = (u32, u32)>) -> Result<()> {
     let mut socket = UnixStream::connect(control_socket(iso))?;
     socket.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut answers = BufReader::new(socket.try_clone()?).lines();
@@ -5247,21 +5403,57 @@ fn point(iso: &Path, x: u32, y: u32) -> Result<()> {
         let value = place * 0x7fff / size;
         format!(r#"{{"type":"abs","data":{{"axis":"{name}","value":{value}}}}}"#)
     };
-    let (x, y) = (axis("x", x, 1280), axis("y", y, 800));
+    let moves = places.map(|(x, y)| {
+        let (x, y) = (axis("x", x, 1280), axis("y", y, 800));
+        format!(r#"{{"execute":"input-send-event","arguments":{{"events":[{x},{y}]}}}}"#)
+    });
+    let hello = r#"{"execute":"qmp_capabilities"}"#.to_owned();
     // It says hello first.
     answers.next().ok_or("QEMU closed the socket")??;
-    for command in [
-        r#"{"execute":"qmp_capabilities"}"#.to_owned(),
-        format!(r#"{{"execute":"input-send-event","arguments":{{"events":[{x},{y}]}}}}"#),
-    ] {
+    for command in iter::once(hello).chain(moves) {
         writeln!(socket, "{command}")?;
         let answer = answers.next().ok_or("QEMU closed the socket")??;
         if !answer.contains("return") {
             return Err(format!("QEMU refused to move the mouse: {answer}").into());
         }
     }
-    thread::sleep(Duration::from_millis(40));
     Ok(())
+}
+
+/// How long the pointer usually takes to be where the mouse is after a quick movement, in
+/// milliseconds. Both places must be on the wallpaper.
+fn follow(monitor: &mut impl Write, iso: &Path) -> Result<u128> {
+    const PLACES: [(u32, u32); 2] = [(150, 300), (250, 500)];
+    let mut times = [0; 24];
+    let mut look = |(x, y): (u32, u32)| -> Result<u32> {
+        // A bit further than its tip.
+        Ok(Picture::take(monitor, iso)?.pixel(x as usize + 2, y as usize + 5))
+    };
+    point(iso, iter::once(PLACES[1]))?;
+    thread::sleep(Duration::from_secs(2));
+    for (i, time) in times.iter_mut().enumerate() {
+        let place = PLACES[i % 2];
+        let before = look(place)?;
+        const STEPS: u32 = 100;
+        let from = PLACES[(i + 1) % 2];
+        let between = |from, to, step| (from * (STEPS - step) + to * step) / STEPS;
+        let way = (1..=STEPS).map(|step| {
+            let [x, y] = [(from.0, place.0), (from.1, place.1)];
+            (between(x.0, x.1, step), between(y.0, y.1, step))
+        });
+        point(iso, way)?;
+        let start = Instant::now();
+        while look(place)? == before {
+            if start.elapsed() > Duration::from_secs(5) {
+                return Err("the pointer never got there".into());
+            }
+        }
+        *time = start.elapsed().as_millis();
+        thread::sleep(Duration::from_millis(100));
+    }
+    times.sort_unstable();
+    println!("the mouse, in ms: {times:?}");
+    Ok(times[times.len() / 2])
 }
 
 /// Changes the size of the window that shows the screen, like dragging its corner. Tests
@@ -5728,7 +5920,16 @@ impl Step {
                     true
                 }
                 Point(x, y) => {
-                    point(iso, x, y)?;
+                    point(iso, iter::once((x, y)))?;
+                    thread::sleep(Duration::from_millis(40));
+                    true
+                }
+                Follow(most) => {
+                    let time = follow(monitor, iso)?;
+                    println!("{:?}: the mouse took {time} ms", iso.file_stem());
+                    if time > most {
+                        return Err(format!("the mouse took {time} ms, not {most}").into());
+                    }
                     true
                 }
                 Button(down) | RightButton(down) => {
@@ -5781,9 +5982,8 @@ impl Step {
             Size(width, height) => format!("the screen never was {width} by {height}, but {last}"),
             PowerButton => "ended before someone pressed the power button".into(),
             Quit => "ended by itself".into(),
-            Move(..) | Point(..) | Button(_) | RightButton(_) | Shake(_) | Wheel(_) | Wiggle(_) => {
-                "ended before using the mouse".into()
-            }
+            Move(..) | Point(..) | Button(_) | RightButton(_) | Follow(_) | Shake(_) | Wheel(_)
+            | Wiggle(_) => "ended before using the mouse".into(),
             Screen(text) | Window(_, _, text) | Terminal(_, _, text) => {
                 format!("the screen never showed {text:?}, but:\n{last}\n")
             }

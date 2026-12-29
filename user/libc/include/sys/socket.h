@@ -22,7 +22,7 @@ extern "C" {
 
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
-/* Only so that programs can ask for it, which fails. */
+/* Sockets for this fail. */
 #define SOCK_SEQPACKET 5
 #define SOMAXCONN 4096
 #define SOCK_NONBLOCK O_NONBLOCK
@@ -30,7 +30,11 @@ extern "C" {
 
 #define SOL_SOCKET 1
 #define SO_REUSEADDR 2
+#define SO_TYPE 3
 #define SO_ERROR 4
+#define SO_BROADCAST 6
+#define SO_SNDBUF 7
+#define SO_RCVBUF 8
 #define SO_KEEPALIVE 9
 #define SO_PEERCRED 17
 #define SO_RCVTIMEO 20
@@ -45,6 +49,7 @@ extern "C" {
 #define MSG_NOSIGNAL 0x4000
 #define MSG_CMSG_CLOEXEC 0x40000000
 
+/* The most connections that wait to be accepted. */
 #define SOMAXCONN 128
 
 #define SHUT_RD 0

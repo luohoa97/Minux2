@@ -53,9 +53,21 @@ fn main(what: usize) -> u64 {
         20 => sound::is_not_allowed(),
         21 => files::write_until_the_end(),
         22 => memory::use_everything(),
+        23 => stay_busy(),
         _ => None,
     };
     result.is_none().into()
+}
+
+/// Uses all the CPU time it gets for a while.
+fn stay_busy() -> Option<()> {
+    let end = clock() + 9000;
+    while clock() < end {
+        for _ in 0..100_000 {
+            core::hint::spin_loop();
+        }
+    }
+    Some(())
 }
 
 fn add(adder: Endpoint, a: u64, b: u64) -> Result<u64, Error> {

@@ -359,13 +359,11 @@ fn handle_locked(frame: *mut TrapFrame) {
         TIMER => {
             on_interrupt(TIMER);
             // The interrupted thread resumes here, with its registers in
-            // `frame`, once every other ready thread has had a turn.
-            thread::yield_now();
+            // `frame`, once it's its turn again.
+            thread::reschedule();
         }
         vector @ FIRST_LINE..=LAST_LINE => on_interrupt(vector),
-        TO_SCHEDULE => {
-            thread::yield_now();
-        }
+        TO_SCHEDULE => thread::reschedule(),
         // The program did something it may not, or touched memory that it only gets then.
         // That's its problem alone.
         vector if from_user => {
