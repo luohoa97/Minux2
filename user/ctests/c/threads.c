@@ -1,4 +1,7 @@
 /* More than one thread in a program. */
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
 #include <errno.h>
 #include <poll.h>
 #include <pthread.h>
@@ -6,6 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/eventfd.h>
+#include <threads.h>
 #include <unistd.h>
 
 #include "tests.h"
@@ -89,6 +93,156 @@ static void *post_later(void *argument) {
 /* Memory has to come back, or this runs out. */
 static void *nothing(void *argument) { return left++ == 0 ? argument : NULL; }
 
+/* All of them meet, again and again, and only one of them hears that it was the last. */
+#define MEETINGS 50
+static int arrived[MEETINGS], lasts;
+
+static void *meet(void *barrier) {
+    for (int i = 0; i < MEETINGS; i++) {
+        __atomic_add_fetch(&arrived[i], 1, __ATOMIC_SEQ_CST);
+        int result = pthread_barrier_wait(barrier);
+        CHECK(result == 0 || result == PTHREAD_BARRIER_SERIAL_THREAD);
+        CHECK(arrived[i] == 4);
+        if (result) __atomic_add_fetch(&lasts, 1, __ATOMIC_SEQ_CST);
+    }
+    return NULL;
+}
+
+/* The last one to push is the first to run. */
+static int order;
+static void note(void *digit) { order = order * 10 + (int)(long)digit; }
+
+static void *leave_early(void *argument) {
+    pthread_cleanup_push(note, (void *)1);
+    pthread_cleanup_push(note, (void *)2);
+    pthread_cleanup_push(note, (void *)3);
+    pthread_cleanup_pop(1);
+    pthread_cleanup_push(note, (void *)4);
+    pthread_cleanup_pop(0);
+    pthread_exit(argument);
+    pthread_cleanup_pop(0);
+    pthread_cleanup_pop(0);
+    return NULL;
+}
+
+static void *hold_shared(void *argument) {
+    pthread_rwlock_wrlock(&shared);
+    sem_post(&semaphore);
+    sem_wait(argument);
+    pthread_rwlock_unlock(&shared);
+    return NULL;
+}
+
+static struct timespec soon(void) {
+    struct timespec end;
+    clock_gettime(CLOCK_REALTIME, &end);
+    end.tv_nsec += 30 * 1000000;
+    if (end.tv_nsec >= 1000000000) {
+        end.tv_nsec -= 1000000000;
+        end.tv_sec++;
+    }
+    return end;
+}
+
+static void test_rare_parts(void) {
+    pthread_t threads[4];
+    void *result;
+    int value;
+
+    pthread_barrier_t barrier;
+    CHECK(pthread_barrier_init(&barrier, NULL, 0) == EINVAL);
+    CHECK(pthread_barrier_init(&barrier, NULL, 4) == 0);
+    for (int i = 0; i < 4; i++) pthread_create(&threads[i], NULL, meet, &barrier);
+    for (int i = 0; i < 4; i++) pthread_join(threads[i], NULL);
+    CHECK(lasts == MEETINGS);
+    CHECK(pthread_barrier_destroy(&barrier) == 0);
+
+    pthread_create(&threads[0], NULL, leave_early, &order);
+    CHECK(pthread_join(threads[0], &result) == 0 && result == &order);
+    CHECK(order == 321);
+
+    sem_t done;
+    sem_init(&done, 0, 0);
+    pthread_create(&threads[0], NULL, hold_shared, &done);
+    sem_wait(&semaphore);
+    struct timespec end = soon();
+    CHECK(pthread_rwlock_timedrdlock(&shared, &end) == ETIMEDOUT);
+    end = soon();
+    CHECK(pthread_rwlock_timedwrlock(&shared, &end) == ETIMEDOUT);
+    sem_post(&done);
+    pthread_join(threads[0], NULL);
+    end = soon();
+    CHECK(pthread_rwlock_timedwrlock(&shared, &end) == 0 && pthread_rwlock_unlock(&shared) == 0);
+    sem_post(&done);
+    sem_post(&done);
+    CHECK(sem_getvalue(&done, &value) == 0 && value == 2);
+
+    pthread_spinlock_t spin;
+    pthread_spin_init(&spin, PTHREAD_PROCESS_PRIVATE);
+    CHECK(pthread_spin_lock(&spin) == 0 && pthread_spin_trylock(&spin) == EBUSY);
+    CHECK(pthread_spin_unlock(&spin) == 0 && pthread_spin_trylock(&spin) == 0);
+
+    pthread_mutexattr_t how;
+    pthread_mutexattr_init(&how);
+    CHECK(pthread_mutexattr_gettype(&how, &value) == 0 && value == PTHREAD_MUTEX_DEFAULT);
+    pthread_mutexattr_settype(&how, PTHREAD_MUTEX_ERRORCHECK);
+    CHECK(pthread_mutexattr_gettype(&how, &value) == 0 && value == PTHREAD_MUTEX_ERRORCHECK);
+    pthread_condattr_t clock;
+    clockid_t which;
+    pthread_condattr_init(&clock);
+    CHECK(pthread_condattr_getclock(&clock, &which) == 0 && which == CLOCK_REALTIME);
+    CHECK(pthread_condattr_setclock(&clock, CLOCK_MONOTONIC) == 0);
+    CHECK(pthread_condattr_getclock(&clock, &which) == 0 && which == CLOCK_MONOTONIC);
+    CHECK(pthread_condattr_setclock(&clock, CLOCK_PROCESS_CPUTIME_ID) == EINVAL);
+#ifndef __linux__
+    /* No memory is shared with other programs like that, and it says so. */
+    CHECK(pthread_mutexattr_setpshared(&how, PTHREAD_PROCESS_SHARED) != 0);
+    CHECK(pthread_mutexattr_setrobust(&how, PTHREAD_MUTEX_ROBUST) != 0);
+#endif
+}
+
+/* The same things by the names that C11 has for them. */
+static once_flag c11_once = ONCE_FLAG_INIT;
+static mtx_t c11_mutex;
+static cnd_t c11_condition;
+static tss_t c11_key;
+static int c11_count, c11_cleaned;
+static void c11_clean_up(void *value) { c11_cleaned += value == &c11_count; }
+
+static int c11_work(void *argument) {
+    call_once(&c11_once, run_once);
+    tss_set(c11_key, &c11_count);
+    CHECK(tss_get(c11_key) == &c11_count);
+    mtx_lock(&c11_mutex);
+    c11_count++;
+    cnd_signal(&c11_condition);
+    mtx_unlock(&c11_mutex);
+    if (argument) thrd_exit(-7);
+    return 7;
+}
+
+static void test_c11(void) {
+    thrd_t a, b;
+    int one, other, before = once_count;
+    struct timespec end = soon();
+
+    CHECK(mtx_init(&c11_mutex, mtx_timed) == thrd_success);
+    CHECK(cnd_init(&c11_condition) == thrd_success);
+    CHECK(tss_create(&c11_key, c11_clean_up) == thrd_success);
+    mtx_lock(&c11_mutex);
+    CHECK(mtx_trylock(&c11_mutex) == thrd_busy);
+    CHECK(cnd_timedwait(&c11_condition, &c11_mutex, &end) == thrd_timedout);
+    CHECK(thrd_create(&a, c11_work, NULL) == thrd_success);
+    CHECK(thrd_create(&b, c11_work, &one) == thrd_success);
+    while (c11_count < 2) cnd_wait(&c11_condition, &c11_mutex);
+    mtx_unlock(&c11_mutex);
+    CHECK(thrd_join(a, &one) == thrd_success && one == 7);
+    CHECK(thrd_join(b, &other) == thrd_success && other == -7);
+    CHECK(once_count == before + 1 && c11_cleaned == 2);
+    CHECK(thrd_equal(thrd_current(), thrd_current()) && !thrd_equal(thrd_current(), a));
+    CHECK(thrd_sleep(&(struct timespec){0, 1000000}, NULL) == 0);
+}
+
 int test_threads(void) {
     pthread_t threads[THREADS];
     void *result;
@@ -165,5 +319,7 @@ int test_threads(void) {
         CHECK(pthread_join(threads[0], &result) == 0 && result == (void *)i);
         CHECK(pthread_create(&threads[0], &detached, nothing, NULL) == 0);
     }
+    test_rare_parts();
+    test_c11();
     return failures;
 }
