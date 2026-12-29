@@ -2,7 +2,10 @@ extern crate std;
 
 use crate::{
     rules::{Rules, is_public},
-    stack::{Buffers, MAX_CLIENTS, MAX_GRANTS, Settings, Stack, Storage},
+    stack::{
+        Buffers, MAX_CLIENTS, MAX_GRANTS, MAX_STREAMS, MAX_STREAMS_EACH, Settings, Stack, Storage,
+        StreamBuffers,
+    },
 };
 use core::net::Ipv4Addr;
 use internet::{EXAMPLE, GUEST, HELLO, Internet, LARGE, OTHER, ROUTER, SILENT, Trouble};
@@ -243,7 +246,9 @@ impl World {
             sent: VecDeque::new(),
         };
         let storage = Box::leak(Box::new(Storage::NEW));
-        let buffers = Box::leak(Box::new(Buffers::NEW));
+        // All of them at once are too much for a test's stack.
+        let buffers = vec![StreamBuffers::NEW; MAX_STREAMS].leak();
+        let buffers: &mut Buffers = buffers.try_into().expect("there are as many");
         let seed = 0x1234_5678_9abc_def0;
         let stack = Stack::new(storage, buffers, &mut cable, card, seed, 100, 0);
         Self {
@@ -414,6 +419,7 @@ fn survives_a_bad_network() {
         let mut world = World::new(Trouble {
             lose_one_of,
             nonsense: true,
+            ..Trouble::default()
         });
         world.connect(0, "internet");
         assert_eq!(world.resolve("example.com"), Ok(vec![EXAMPLE]));
@@ -449,6 +455,30 @@ fn waits_when_the_other_side_does() {
     assert_eq!(world.stack.send(0, stream, b"x"), Err(NOT_YET));
     assert_eq!(world.stack.state(0, stream), Ok(flags::OPEN));
     assert_eq!(world.wait(|stack| stack.send(0, stream, b"x")), Ok(1));
+}
+
+#[test]
+fn is_fast_from_far_away() {
+    let mut world = World::new(Trouble {
+        delay: 200,
+        ..Trouble::default()
+    });
+    world.connect(0, "*");
+    // The connection, the question and three times what there is room for.
+    let start = world.now;
+    let page = world.get(EXAMPLE, "/large").unwrap();
+    assert!(is_large(&page));
+    let time = world.now - start;
+    assert!(time < 1500, "took {time} ms");
+}
+
+#[test]
+fn is_enough_for_a_browser() {
+    let mut world = World::new(Trouble::default());
+    world.connect(0, "*");
+    for _ in 0..30 {
+        world.open(EXAMPLE, 80).unwrap();
+    }
 }
 
 #[test]
@@ -501,6 +531,7 @@ fn notices_that_there_is_no_network() {
     let mut world = World::new(Trouble {
         lose_one_of: 1,
         nonsense: false,
+        ..Trouble::default()
     });
     world.connect(0, "*");
     assert_eq!(world.open(EXAMPLE, 80), Err(Failure::Offline));
@@ -543,8 +574,8 @@ fn one_program_cannot_take_all_streams() {
     let mut world = World::new(Trouble::default());
     world.connect(0, "*");
     assert_eq!(world.resolve("example.com"), Ok(vec![EXAMPLE]));
-    let opened = (0..20).map_while(|_| world.stack.open(0, EXAMPLE, 80).ok());
-    assert_eq!(opened.count(), 8);
+    let opened = (0..MAX_STREAMS).map_while(|_| world.stack.open(0, EXAMPLE, 80).ok());
+    assert_eq!(opened.count(), MAX_STREAMS_EACH);
     // They are free again at the end.
     world.stack.disconnect(0);
     for client in 0..MAX_CLIENTS {

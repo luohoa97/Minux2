@@ -64,6 +64,7 @@ unsafe extern "C" {
     fn open(path: *const c_char, how: c_int, mode: c_int) -> c_int;
     fn dup2(file: c_int, number: c_int) -> c_int;
     fn close(file: c_int) -> c_int;
+    fn rename(from: *const c_char, to: *const c_char) -> c_int;
     fn setenv(name: *const c_char, value: *const c_char, replace: c_int) -> c_int;
     fn strdup(text: *const c_char) -> *mut c_char;
 }
@@ -122,13 +123,16 @@ fn start() -> Result<u64, Error> {
 }
 
 /// Puts what NetSurf prints into a file, because nobody sees it otherwise. It only has
-/// what the last run printed.
+/// what the last run printed, and `log.old` what the one before did.
 fn log(directory: &str) {
-    let Ok(path) = CString::new(format!("{directory}/log")) else {
+    let path = CString::new(format!("{directory}/log"));
+    let old = CString::new(format!("{directory}/log.old"));
+    let (Ok(path), Ok(old)) = (path, old) else {
         return;
     };
-    // SAFETY: it's a C string, and nothing uses the numbers yet.
+    // SAFETY: these are C strings, and nothing uses the numbers yet.
     unsafe {
+        rename(path.as_ptr(), old.as_ptr());
         let file = open(path.as_ptr(), WRITE | CREATE | EMPTY, 0o644);
         if file >= 0 {
             dup2(file, 1);

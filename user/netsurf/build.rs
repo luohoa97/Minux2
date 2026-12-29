@@ -60,7 +60,10 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=--orphan-handling=error");
     println!("cargo:rerun-if-changed=../user.ld");
 
-    let mut netsurf = Library::new();
+    // These also say what went wrong below curl. See `glue/fetch.c`.
+    let mut netsurf = Library::new()
+        .flag("-Dcurl_multi_info_read=netsurf_info_read")
+        .flag("-Dcurl_easy_strerror=netsurf_strerror");
     for flag in NETSURF {
         netsurf = netsurf.flag(flag);
     }
@@ -100,11 +103,18 @@ fn main() {
         .uses("xkbcommon")
         .file("glue/window.c")
         .compile("netsurf-window");
+    Library::new()
+        .uses("curl")
+        .file("glue/fetch.c")
+        .compile("netsurf-fetch");
 
     // Each on its own, because many have headers with the same name.
     for (name, needs) in LIBRARIES {
         let (source, generated) = (format!("source/{name}"), format!("generated/{name}"));
         let mut library = Library::new()
+            // As in their own builds. Without it, libhubbub prints a line for each tag of
+            // a page, and a page that surprises them ends the program.
+            .flag("-DNDEBUG")
             .flag("-DUTF8PROC_EXPORTS")
             .flag("-DSTMTEXPR=1")
             .flag("-D_ALIGNED=__attribute__((aligned))");
