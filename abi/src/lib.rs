@@ -163,6 +163,22 @@ pub const FRAME_ADDRESS: u64 = 36;
 /// at once. If there are bits, before a call or while it waits for one, this fails
 /// with [`Error::Notified`] and returns them in `rdi`.
 pub const RECV_OR_WAIT: u64 = 37;
+/// Reads the 16 bits at I/O port `rsi` into `rdi`. The capability in `rdi` must
+/// cover the next port too. Needs the read right.
+pub const PORT_READ_16: u64 = 38;
+/// Returns the physical address of the firmware's ACPI tables in `rdi`. The capability
+/// in `rdi` must be one for registers that covers it. Needs the read right.
+pub const FIRMWARE_TABLES: u64 = 39;
+/// Like [`MAP_REGISTERS`], but only to read, and only for memory that the firmware
+/// keeps for itself, such as those tables.
+pub const MAP_FIRMWARE: u64 = 40;
+
+/// Returns a new handle, with all rights, to a region of untyped memory that was made
+/// from the one in `rdi` or something in it, in `rdi`. `rsi` is how many frames after the
+/// start of the outer region it starts. The first object made from a region is at 1.
+/// Needs the write right, which already allows to destroy the inner region. So whoever
+/// has a large region can look after more pieces than it has handles.
+pub const REGION_AT: u64 = 41;
 
 pub const FILE_NAME: usize = 16;
 
@@ -184,9 +200,10 @@ pub const ACCEPT_CAPABILITY: u64 = 1 << 8;
 pub const OWN_TABLE: u64 = u64::MAX;
 
 /// How many handles a program has.
-pub const HANDLES: usize = 128;
+pub const HANDLES: usize = 256;
 pub const FRAME_SIZE: u64 = 4096;
-/// How many frames a thread takes. Every other object but untyped memory takes one.
+/// How many frames a thread takes. A table of capabilities takes two, and every other
+/// object but untyped memory one.
 pub const THREAD_FRAMES: u64 = 4;
 
 pub const MAX_LOG: usize = 256;

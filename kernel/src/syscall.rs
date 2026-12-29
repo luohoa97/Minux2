@@ -4,7 +4,7 @@ use crate::{
     interrupts, ipc,
     kernel::{self, Kernel},
     paging::Access,
-    port::{inb, inl, outb, outl, outw},
+    port::{inb, inl, inw, outb, outl, outw},
     serial,
     thread::{self, ExitStatus, Program, Progress},
     timer,
@@ -96,6 +96,15 @@ pub fn handle(frame: *mut TrapFrame) {
                 let region = kernel.find(a, Kind::Untyped, Rights::WRITE)?;
                 kernel.reset(region).map(|()| None)
             }
+            abi::REGION_AT => {
+                let outer = kernel.find(a, Kind::Untyped, Rights::WRITE)?;
+                let offset = u32::try_from(b).map_err(|_| Error::BadArgument)?;
+                let inner = kernel.objects.region_at(outer, offset as usize);
+                let inner = Capability::new(Object::Memory(inner.ok_or(Error::BadArgument)?));
+                kernel
+                    .insert(thread::program().capabilities, inner)
+                    .map(Some)
+            }
             abi::COPY => kernel.copy(a, Rights::from_bits(b as u8), c, d).map(Some),
             abi::NARROW => kernel.narrow(a, b, c).map(Some),
             abi::DELETE => kernel
@@ -126,6 +135,11 @@ pub fn handle(frame: *mut TrapFrame) {
             abi::MAP_REGISTERS => {
                 let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
                 kernel.map_registers(space, b, c, d).map(|()| None)
+            }
+            abi::FIRMWARE_TABLES => kernel.firmware_tables(a).map(Some),
+            abi::MAP_FIRMWARE => {
+                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                kernel.map_firmware(space, b, c, d).map(|()| None)
             }
             abi::FRAME_ADDRESS => {
                 kernel.check_device(a, Rights::READ, |object| object == Object::Dma)?;
@@ -173,6 +187,12 @@ pub fn handle(frame: *mut TrapFrame) {
                 // SAFETY: as above.
                 unsafe { outw(port, value) };
                 Ok(None)
+            }
+            abi::PORT_READ_16 => {
+                let port = port(kernel, a, b, Rights::READ)?;
+                self::port(kernel, a, u64::from(port) + 1, Rights::READ)?;
+                // SAFETY: as above.
+                Ok(Some(u64::from(unsafe { inw(port) })))
             }
             abi::PORT_READ_32 => {
                 let port = four_ports(kernel, a, b, Rights::READ)?;

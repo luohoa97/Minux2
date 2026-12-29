@@ -1,4 +1,4 @@
 # A window, or else the shell's terminal.
 window
 console
-memory 16
+memory

@@ -9,6 +9,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../embed.rs");
     embed(&[
         "names",
+        "memory",
         "serial",
         "adder",
         "demo",
