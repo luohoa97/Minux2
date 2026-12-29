@@ -1801,6 +1801,46 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // The file manager hands over a document to the program for it, and nothing else.
+    Test {
+        name: "lxqt-open",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "e c h o spc o l d spc shift-dot spc shift-d e s k t o p slash n o t e s dot t x t ret",
+            ),
+            Pixel(62, 160, 0xef_ef_ef),
+            Point(69, 150),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started featherpad"),
+            Pixel(800, 400, 0xff_ff_ff),
+            Keys("n o t spc ctrl-s"),
+            Pause(2000),
+            Keys("ctrl-q"),
+            Log("launcher: featherpad ended"),
+            Keys("c a t spc shift-d e s k t o p slash n o t e s dot t x t ret"),
+            Terminal(280, 157, "\nnot old\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // A program that the user installs is in the menu right away, and an update keeps what the
     // user allowed.
     Test {
