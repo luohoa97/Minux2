@@ -388,7 +388,12 @@ unsafe extern "C" fn epoll_ctl(
     }
     if matches!(
         open.what,
-        What::File(_) | What::Served(_) | What::Directory | What::Memory(_) | What::Null
+        What::File(_)
+            | What::Served(_)
+            | What::Directory
+            | What::Memory(_)
+            | What::Null
+            | What::Random
     ) {
         // Those never have to wait.
         return set_errno(EPERM);
