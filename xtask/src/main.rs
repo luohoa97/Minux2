@@ -4389,7 +4389,11 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
                         };
                         let cores = cores.filter(|_| !test.fixed_cores);
                         let cores = cores.unwrap_or(test.cores);
-                        results.push((i, run_test(test, &isos[i], cores, hidden.as_ref())));
+                        let result = run_test(test, &isos[i], cores, hidden.as_ref());
+                        if let Err(error) = &result {
+                            eprintln!("{} failed: {error}", test.name);
+                        }
+                        results.push((i, result));
                     }
                 })
             })
@@ -5439,10 +5443,16 @@ impl Picture {
         rows.len() + 1 == SHELL_HEIGHT && rows.into_iter().all(same)
     }
 
+    /// The color there. Next to the picture it's none, because the screen may still have
+    /// its first, smaller size.
     fn pixel(&self, x: usize, y: usize) -> u32 {
         let start = (y * self.width + x) * 3;
-        let color = &self.pixels[start..start + 3];
-        color.iter().fold(0, |all, c| all << 8 | u32::from(*c))
+        match self.pixels.get(start..start + 3) {
+            Some(color) if x < self.width => {
+                color.iter().fold(0, |all, c| all << 8 | u32::from(*c))
+            }
+            _ => u32::MAX,
+        }
     }
 
     /// The text on it from some place on, without spaces at the end of lines. Anything that isn't a
