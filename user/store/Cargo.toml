@@ -11,8 +11,11 @@ make = []
 
 [dependencies]
 ext2 = { path = "../ext2" }
+sha2 = { version = "0.10", default-features = false }
+
 # Programs don't use the CPU's own instructions for this, because they could need
 # registers that the kernel doesn't keep.
+[target.'cfg(target_os = "none")'.dependencies]
 sha2 = { version = "0.10", default-features = false, features = ["force-soft"] }
 
 [lints]

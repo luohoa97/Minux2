@@ -145,7 +145,7 @@ No program sees all of that. Init's service list says which directories each one
 
 The first files of `/etc` and `/var` come from `boot/files.tar` in the image, which the build makes from `image/`. Any other archive with those works too, for example from `tar --format=ustar -cf files.tar etc var`. Whatever doesn't fit in is left out, and the log says so. An empty disk gets a copy of the image's `/var`. After that only directories that are missing come from the image.
 
-What is in `image/usr/` goes to the disk that Minux starts from, `target/images/minux.img`. Each version of Minux has a list of the files in its `/usr` with their hashes, which the bootloader loads with the kernel. The file service checks each block of a file against that when it's read, and a block that doesn't match is an error, never data. The hashes are the ones of Linux's [fs-verity](https://www.kernel.org/doc/html/latest/filesystems/fsverity.html), and files with the same contents are stored once. The bootloader checks the kernel and the other files that it loads. All that protects from damage and from changes to `/usr`, but not from someone who can also change the boot menu.
+What is in `image/usr/` goes to the disk that Minux starts from, `target/images/minux.img`. The build adds the programs that a shell can start: each command is a file in `/usr/bin`, and what it needs is in `/usr/share/needs`, such as `ls.needs` for `ls`. Each version of Minux has a list of the files in its `/usr` with their hashes, which the bootloader loads with the kernel. The file service checks each block of a file against that when it's read, and a block that doesn't match is an error, never data. The hashes are the ones of Linux's [fs-verity](https://www.kernel.org/doc/html/latest/filesystems/fsverity.html), and files with the same contents are stored once. The bootloader checks the kernel and the other files that it loads. All that protects from damage and from changes to `/usr`, but not from someone who can also change the boot menu.
 
 ### Changing settings
 
@@ -161,7 +161,7 @@ A default directory can't be renamed or moved, only copied.
 
 ### Going back to an older version
 
-When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. Minux starts the newest right away. To start an older version, hold a key while the computer starts, until the menu opens. Then pick one with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var` and the changes to `/etc`.
+When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. With more than one version, the menu shows for 3 seconds. Enter starts the newest at once. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var` and the changes to `/etc`.
 
 `run weston`, `run console`, `run headless` and `run blood` each have their own disk with their own versions. `run headless` has no screen to show the menu on, so it always starts the newest. `cargo clean` deletes all of these disks, but not `disk.img`.
 
