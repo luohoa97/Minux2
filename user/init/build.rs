@@ -23,6 +23,7 @@ fn main() {
         "netcard",
         "net",
         "soundcard",
+        "gpu",
         "sound",
     ]);
 }
