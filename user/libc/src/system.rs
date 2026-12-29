@@ -10,6 +10,7 @@ use crate::{
     files::Failure,
     lock::hold,
     posix::{EINVAL, ENOSYS, Time, set_errno, strerror},
+    processes,
     status::status_of,
     threads,
 };
@@ -17,7 +18,7 @@ use core::{
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
 };
-use rt::random;
+use rt::{object::cpu_time, random};
 
 const EPERM: i32 = 1;
 const ENOTTY: i32 = 25;
@@ -413,15 +414,59 @@ extern "C" fn setrlimit(_what: i32, _limits: *const [u64; 2]) -> i32 {
     set_errno(EPERM)
 }
 
-/// Nobody counts what programs use.
-///
+/// `struct rusage`, which starts with two times in seconds and microseconds.
+pub type Usage = [u64; 34];
+
+/// Only says how long CPUs worked for a program. The kernel doesn't tell its own part of
+/// that apart, so all of it counts as the program's.
+pub fn usage(microseconds: u64) -> Usage {
+    let mut usage = [0; 34];
+    usage[0] = microseconds / 1_000_000;
+    usage[1] = microseconds % 1_000_000;
+    usage
+}
+
+/// How long CPUs have worked for this program, in microseconds.
+pub fn own_cpu_time() -> u64 {
+    cpu_time(abi::OWN_THREAD).unwrap_or(0)
+}
+
 /// # Safety
 /// `result` must be valid for a write.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn getrusage(_who: i32, result: *mut [u64; 34]) -> i32 {
+unsafe extern "C" fn getrusage(who: i32, result: *mut Usage) -> i32 {
+    let time = match who {
+        // RUSAGE_CHILDREN
+        -1 => processes::children_cpu_time(),
+        // RUSAGE_SELF. The kernel only knows the sum of all threads, so RUSAGE_THREAD
+        // gets that, too.
+        0 | 1 => own_cpu_time(),
+        _ => return set_errno(EINVAL),
+    };
     // SAFETY: the caller guarantees it.
-    unsafe { result.write([0; 34]) };
+    unsafe { result.write(usage(time)) };
     0
+}
+
+/// In microseconds, because `CLOCKS_PER_SEC` is a million.
+#[unsafe(no_mangle)]
+extern "C" fn clock() -> i64 {
+    own_cpu_time() as i64
+}
+
+/// All times are in hundredths of a second, as `sysconf` says.
+///
+/// # Safety
+/// `result` must be null or valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn times(result: *mut [i64; 4]) -> i64 {
+    let [own, children] =
+        [own_cpu_time(), processes::children_cpu_time()].map(|time| (time / 10_000) as i64);
+    if !result.is_null() {
+        // SAFETY: the caller guarantees it.
+        unsafe { result.write([own, 0, children, 0]) };
+    }
+    (rt::clock() / 10) as i64
 }
 
 /// # Safety

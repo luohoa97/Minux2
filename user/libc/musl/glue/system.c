@@ -18,7 +18,6 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
-#include <sys/times.h>
 #include <sys/uio.h>
 #include <syslog.h>
 #include <time.h>
@@ -42,25 +41,6 @@ int usleep(useconds_t microseconds) {
 }
 
 unsigned alarm(unsigned seconds) { return 0; }
-
-clock_t clock(void) {
-    static struct timespec first;
-    struct timespec now;
-
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    if (!first.tv_sec && !first.tv_nsec)
-        first = now;
-    return (now.tv_sec - first.tv_sec) * CLOCKS_PER_SEC + (now.tv_nsec - first.tv_nsec) / 1000;
-}
-
-clock_t times(struct tms *result) {
-    struct timespec now;
-
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    if (result)
-        *result = (struct tms){.tms_utime = clock() / 10000};
-    return now.tv_sec * 100 + now.tv_nsec / 10000000;
-}
 
 int timespec_get(struct timespec *now, int base) {
     return base == TIME_UTC && !clock_gettime(CLOCK_REALTIME, now) ? base : 0;

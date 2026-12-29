@@ -114,6 +114,8 @@ Programs run on all CPUs at once, but the kernel runs on one at a time. A CPU ta
 
 The first CPU handles the interrupts of all devices. A program with a single thread doesn't get faster with more CPUs.
 
+The kernel counts how long CPUs work for each program, over all its threads. A program can always ask that about itself. For another one it needs a capability to one of its threads, which only the program that started it has. In fish, `time` shows it. The kernel's own work isn't told apart, so all of it counts as "usr" and "sys" is always 0. If a program starts others itself, their time is only known to that program.
+
 ## What Kani proves
 
 Each proof starts from any valid state and shows that one operation is correct and leaves the state valid. So the property holds after any number of operations, for a table of the stated size.

@@ -22,13 +22,16 @@ use crate::{
     news, paths,
     pipes::{End, HANDLES, Pipe, Side},
     posix::{EBADF, EINVAL, ENOSYS, getenv, set_errno},
-    service, signals, terminal, threads,
+    service, signals,
+    system::{self, Usage},
+    terminal, threads,
 };
 use abi::{Error, FRAME_SIZE, kind, rights};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_char},
     ptr::null_mut,
+    sync::atomic::{AtomicU64, Ordering},
 };
 use rt::{
     Endpoint, Notification,
@@ -37,7 +40,7 @@ use rt::{
     loader::{self, LoadError},
     names::look_up,
     network::{self, MAX_RULES, host_in, www_form},
-    object::{Status, copy, delete, make, status, watch},
+    object::{Status, copy, cpu_time, delete, make, status, watch},
     picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
@@ -102,9 +105,14 @@ struct Child {
     names: Vec<ServedFile>,
     /// How it ended, as `waitpid` says it.
     result: Option<i32>,
+    /// How long CPUs worked for it, in microseconds. This is only known when it ended.
+    cpu_time: u64,
 }
 
 static CHILDREN: Local<Vec<Child>> = Local::new(Vec::new());
+/// How long CPUs worked for all children that someone waited for, in microseconds. What
+/// those started themselves isn't included, because nobody tells.
+static WAITED_FOR: AtomicU64 = AtomicU64::new(0);
 static NEXT: Local<i32> = Local::new(OWN_GROUP + 1);
 /// Programs that were started last, by the number of their file.
 static CACHE: Local<Vec<(u64, Rc<Vec<u8>>)>> = Local::new(Vec::new());
@@ -511,6 +519,7 @@ fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
                 directory: command.own_directory().copied(),
                 names,
                 result: None,
+                cpu_time: 0,
             });
             process
         })),
@@ -1081,6 +1090,11 @@ pub fn look() {
     }
 }
 
+/// For how many microseconds CPUs worked for children that ended, and that someone waited for.
+pub fn children_cpu_time() -> u64 {
+    WAITED_FOR.load(Ordering::Relaxed)
+}
+
 /// Takes back everything that a program had, which ends it if it still runs.
 fn finish(number: usize, result: i32) {
     let (thread, account, ends, has_terminal, names, directory) = CHILDREN.with(|children| {
@@ -1098,6 +1112,9 @@ fn finish(number: usize, result: i32) {
         )
     });
     drop(names);
+    // The kernel forgets it with the thread.
+    let used = cpu_time(thread).unwrap_or(0);
+    CHILDREN.with(|children| children[number].cpu_time = used);
     let _ = delete(thread);
     end_account(account);
     // Only now, because before that it could still have the directory open.
@@ -1171,7 +1188,7 @@ pub fn signal_group(group: i32, signal: i32) -> Result<(), i32> {
 const WNOHANG: i32 = 1;
 
 /// Waits for a program to end. Returns none if there is nothing yet.
-fn wait_for(which: i32, options: i32, keeps: bool) -> Result<Option<(i32, i32)>, i32> {
+fn wait_for(which: i32, options: i32, keeps: bool) -> Result<Option<(i32, i32, u64)>, i32> {
     let is_meant = |child: &Child| match which {
         -1 => true,
         0 => child.group == OWN_GROUP,
@@ -1187,8 +1204,9 @@ fn wait_for(which: i32, options: i32, keeps: bool) -> Result<Option<(i32, i32)>,
             match place {
                 Some(place) => {
                     let found = &children[place];
-                    let found = (found.process, found.result.unwrap_or(0));
+                    let found = (found.process, found.result.unwrap_or(0), found.cpu_time);
                     if !keeps {
+                        WAITED_FOR.fetch_add(found.2, Ordering::Relaxed);
                         children.remove(place);
                     }
                     Some(Ok(found))
@@ -1206,12 +1224,24 @@ fn wait_for(which: i32, options: i32, keeps: bool) -> Result<Option<(i32, i32)>,
 /// `result` must be null or valid for a write.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn waitpid(which: i32, result: *mut i32, options: i32) -> i32 {
+    // SAFETY: passed on to the caller.
+    unsafe { wait4(which, result, options, null_mut()) }
+}
+
+/// # Safety
+/// `result` and `usage` must each be null or valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn wait4(which: i32, result: *mut i32, options: i32, usage: *mut Usage) -> i32 {
     let _lock = hold();
     match wait_for(which, options, false) {
-        Ok(Some((process, how))) => {
+        Ok(Some((process, how, used))) => {
             if !result.is_null() {
                 // SAFETY: the caller guarantees it.
                 unsafe { result.write(how) };
+            }
+            if !usage.is_null() {
+                // SAFETY: as above.
+                unsafe { usage.write(system::usage(used)) };
             }
             process
         }
@@ -1223,9 +1253,9 @@ unsafe extern "C" fn waitpid(which: i32, result: *mut i32, options: i32) -> i32 
 /// # Safety
 /// As for [`waitpid`].
 #[unsafe(no_mangle)]
-unsafe extern "C" fn wait3(result: *mut i32, options: i32, _usage: *mut c_void) -> i32 {
+unsafe extern "C" fn wait3(result: *mut i32, options: i32, usage: *mut Usage) -> i32 {
     // SAFETY: passed on to the caller.
-    unsafe { waitpid(-1, result, options) }
+    unsafe { wait4(-1, result, options, usage) }
 }
 
 /// # Safety
@@ -1301,7 +1331,7 @@ unsafe extern "C" fn waitid(kind: i32, which: i32, about: *mut [i32; 32], option
     };
     let mut all = [0; 32];
     match wait_for(which, options, options & WNOWAIT != 0) {
-        Ok(Some((process, how))) => {
+        Ok(Some((process, how, _))) => {
             all[0] = signals::SIGCHLD;
             all[2] = if how & 0x7f == 0 {
                 CLD_EXITED
@@ -1506,7 +1536,7 @@ unsafe extern "C" fn execve(
     }
     terminal::hand_to(process);
     let how = match wait_for(process, 0, false) {
-        Ok(Some((_, how))) => how,
+        Ok(Some((_, how, _))) => how,
         _ => 0,
     };
     let code = if how & 0x7f == 0 { how >> 8 } else { 128 + how };
