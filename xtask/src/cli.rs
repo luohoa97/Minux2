@@ -95,6 +95,8 @@ pub enum Mode {
     Weston,
     /// LXQt instead of Weston
     Lxqt,
+    /// KDE instead of Weston
+    Kde,
     /// Only the compositor of LXQt
     Labwc,
     /// Our own small compositor instead of Weston

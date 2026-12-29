@@ -9,8 +9,5 @@
 #define dcngettext(domain, one, many, n, category) \
     ((void)(domain), (char *)((n) == 1 ? (one) : (many)))
 #define textdomain(domain) ((char *)(domain))
-static inline char *bindtextdomain(const char *domain, const char *directory) {
-    (void)domain;
-    return (char *)directory;
-}
+#define bindtextdomain(domain, directory) ((char *)(directory))
 #define bind_textdomain_codeset(domain, codes) ((char *)(codes))

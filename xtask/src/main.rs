@@ -8,6 +8,7 @@ mod distro;
 mod fish;
 mod keys;
 mod libraries;
+mod kde;
 mod lxqt;
 mod network;
 mod oci;
@@ -3818,6 +3819,7 @@ fn main() -> ExitCode {
             What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
             What::Mode(Mode::Qt) => run_qt((cores, gpu)),
             What::Mode(Mode::Lxqt) => run_lxqt((cores, gpu)),
+            What::Mode(Mode::Kde) => run_kde((cores, gpu)),
             What::Image(file) => run_distro(&file, (cores, gpu)),
         },
         Task::Base => base(),
@@ -4046,6 +4048,24 @@ fn run_lxqt(hardware: Hardware) -> Result<()> {
         .push((SERVICES.to_owned(), lxqt::SERVICES.into()));
     let offer = new_version(WESTON_OPTIONS, system, &title)?;
     let (system, versions) = install("minux-lxqt", offer, "")?;
+    let disk = root().join("disk.img");
+    start(&system, versions, WESTON_OPTIONS, &disk, hardware)
+}
+
+/// KDE in place of Weston.
+fn run_kde(hardware: Hardware) -> Result<()> {
+    build_guest(false, true, LXQT)?;
+    let mut usr = usr(true)?;
+    let kde = kde::parts()?;
+    kde.add_to_usr(&mut usr)?;
+    let title = format!("Minux with KDE from {}", now()?);
+    let mut system = system(LXQT, usr, None)?;
+    kde.add_to_system(&mut system)?;
+    system
+        .boot
+        .push((SERVICES.to_owned(), kde::SERVICES.into()));
+    let offer = new_version(WESTON_OPTIONS, system, &title)?;
+    let (system, versions) = install("minux-kde", offer, "")?;
     let disk = root().join("disk.img");
     start(&system, versions, WESTON_OPTIONS, &disk, hardware)
 }
@@ -4969,7 +4989,7 @@ const LABWC: &[&str] = &[
     "ask-permission",
     "fish",
 ];
-/// The same with LXQt, whose panel is built by [`lxqt`].
+/// The same for LXQt and KDE, whose own programs are built by [`lxqt`] and [`kde`].
 const LXQT: &[&str] = &[
     "labwc",
     "launcher",

@@ -90,14 +90,14 @@ pub const SERVICES: &str = include_str!("../services/lxqt");
 /// What programs read from `/usr/share`. The rest is for building other programs.
 const SHARED: &[&str] = &["applications", "desktop-directories", "icons", "lxqt"];
 
-/// Everything that LXQt adds to an image.
+/// Everything that a desktop adds to an image.
 pub struct Parts {
     pub usr: Vec<Entry>,
     pub etc: Vec<Entry>,
     /// The programs that init starts, with their files.
-    programs: Vec<(&'static str, PathBuf)>,
+    pub programs: Vec<(&'static str, PathBuf)>,
     /// Those that the launcher starts.
-    others: Vec<(&'static str, PathBuf)>,
+    pub others: Vec<(&'static str, PathBuf)>,
 }
 
 impl Parts {
@@ -216,14 +216,14 @@ pub fn parts() -> Result<Parts> {
     })
 }
 
-fn below(directory: &str, mut entries: Vec<Entry>) -> Vec<Entry> {
+pub fn below(directory: &str, mut entries: Vec<Entry>) -> Vec<Entry> {
     for entry in &mut entries {
         entry.path.insert_str(0, directory);
     }
     entries
 }
 
-fn replace(all: &mut Vec<Entry>, new: Vec<Entry>) {
+pub fn replace(all: &mut Vec<Entry>, new: Vec<Entry>) {
     all.retain(|old| new.iter().all(|new| new.path != old.path));
     all.extend(new);
     // Directories before what's in them.

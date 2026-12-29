@@ -285,12 +285,6 @@ extern "C" fn setpwent() {}
 #[unsafe(no_mangle)]
 extern "C" fn endpwent() {}
 
-/// Nobody gets to be somebody else.
-#[unsafe(no_mangle)]
-extern "C" fn setgroups(_count: usize, _groups: *const u32) -> i32 {
-    set_errno(EPERM)
-}
-
 /// The list of groups is empty too.
 #[unsafe(no_mangle)]
 extern "C" fn getgrent() -> *const c_void {

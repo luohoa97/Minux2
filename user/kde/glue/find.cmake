@@ -24,6 +24,17 @@ if(CMAKE_CXX_COMPILER_PREDEFINES_COMMAND)
     list(INSERT CMAKE_CXX_COMPILER_PREDEFINES_COMMAND 1 ${MINUX_FLAGS})
 endif()
 
+# Some plugins aren't told that they'll be linked into a program.
+if(NOT COMMAND _add_library)
+    macro(add_library name)
+        _add_library(${ARGV})
+        set(minux_words ${ARGV})
+        if("MODULE" IN_LIST minux_words)
+            target_compile_definitions(${name} PRIVATE QT_STATICPLUGIN)
+        endif()
+    endmacro()
+endif()
+
 # KDE's packages tell others which packages to look for, but not those that only matter if
 # everything is static. So look for what the libraries say they need, before CMake checks it.
 function(minux_package library result)
@@ -62,4 +73,82 @@ macro(minux_find_all)
 endmacro()
 if(PROJECT_IS_TOP_LEVEL)
     cmake_language(DEFER CALL minux_find_all)
+endif()
+
+# Programs here are one file, so whatever a program would load while it runs has to be in it.
+# This finds the plugins, writes the code that tells Qt and KDE about them, and links them.
+#
+# MINUX_PROGRAMS: targets that are programs.
+# MINUX_PLUGINS: patterns for the plugins of Qt and of the packages before this one, such as
+# `plugins/kf6/kio/*`.
+# MINUX_QML: whether a program shows windows written in QML.
+function(minux_symbols pattern result)
+    execute_process(
+        COMMAND ${CMAKE_NM} -g --defined-only ${ARGN}
+        OUTPUT_VARIABLE symbols ERROR_QUIET COMMAND_ERROR_IS_FATAL ANY)
+    string(REGEX MATCHALL "${pattern}" symbols "${symbols}")
+    list(REMOVE_DUPLICATES symbols)
+    set(${result} "${symbols}" PARENT_SCOPE)
+endfunction()
+
+function(minux_plugins)
+    set(qt "${QT6_INSTALL_PREFIX}")
+    # Qt also puts itself into this list.
+    foreach(prefix ${CMAKE_PREFIX_PATH})
+        if(EXISTS "${prefix}/share/ECM")
+            set(kde "${prefix}")
+        endif()
+    endforeach()
+    set(code "#include <QtPlugin>\n#include <QPluginLoader>\nvoid kRegisterStaticPluginFunction(const QString &, const QString &, QStaticPlugin);\n")
+    set(body "")
+    set(archives "")
+    foreach(prefix "${qt}" "${kde}")
+        foreach(pattern ${MINUX_PLUGINS})
+            file(GLOB_RECURSE found RELATIVE "${prefix}" "${prefix}/${pattern}.a" "${prefix}/lib/${pattern}.a")
+            foreach(archive ${found})
+                list(APPEND archives "${prefix}/${archive}")
+                minux_symbols("_Z[0-9]+qt_static_plugin_[A-Za-z0-9_]+v" names "${prefix}/${archive}")
+                foreach(name ${names})
+                    string(REGEX REPLACE "^_Z[0-9]+(.*)v$" "\\1" name "${name}")
+                    string(APPEND code "const QStaticPlugin ${name}();\n")
+                    string(APPEND body "    qRegisterStaticPluginFunction(${name}());\n")
+                    # KDE also looks for its own by directory and name.
+                    if(archive MATCHES "plugins/(.*)/(lib)?([^/]+)\\.a$" AND prefix STREQUAL kde)
+                        string(APPEND body "    kRegisterStaticPluginFunction(QStringLiteral(\"${CMAKE_MATCH_3}\"), QStringLiteral(\"${CMAKE_MATCH_1}\"), ${name}());\n")
+                    endif()
+                endforeach()
+            endforeach()
+        endforeach()
+    endforeach()
+
+    # A library that nobody loads doesn't get to add what it has inside, such as icons.
+    file(GLOB libraries "${kde}/lib/lib*.a" "${qt}/lib/lib*.a")
+    if(MINUX_QML)
+        minux_symbols("_Z[0-9]+qInitResources_[A-Za-z0-9_]+v" names ${libraries} ${archives})
+        # The same for those of Qt's build system, which are files of their own.
+        file(GLOB_RECURSE objects "${kde}/*/objects-Release/*.o" "${qt}/*/objects-Release/*.o")
+    else()
+        file(GLOB widgets "${kde}/lib/libKF6*.a")
+        minux_symbols("_Z[0-9]+qInitResources_[A-Za-z0-9_]+v" names ${widgets} ${archives})
+        list(FILTER names EXCLUDE REGEX "qmake_|_raw_")
+        set(objects "")
+    endif()
+    foreach(name ${names})
+        string(REGEX REPLACE "^_Z[0-9]+(.*)v$" "\\1" name "${name}")
+        string(APPEND code "int ${name}();\n")
+        string(APPEND body "    ${name}();\n")
+    endforeach()
+
+    set(source "${CMAKE_BINARY_DIR}/minux-plugins.cpp")
+    file(CONFIGURE OUTPUT "${source}" CONTENT "${code}static bool registered = [] {\n${body}    return true;\n}();\n" @ONLY)
+    foreach(program ${MINUX_PROGRAMS})
+        target_sources(${program} PRIVATE "${source}" "${MINUX_GLUE}/../../lxqt/glue/messages.c")
+        target_link_libraries(${program} PRIVATE KF6::CoreAddons ${objects}
+            # Two libraries of KDE carry their own copy of the same little helper.
+            -Wl,-z,muldefs
+            -Wl,--start-group ${archives} ${libraries} -Wl,--end-group)
+    endforeach()
+endfunction()
+if(PROJECT_IS_TOP_LEVEL AND MINUX_PROGRAMS)
+    cmake_language(DEFER CALL minux_plugins)
 endif()

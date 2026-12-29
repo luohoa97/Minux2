@@ -20,7 +20,7 @@ use files_protocol::{Failure, HOMES, MAX_NAME, downloads, entry, node};
 use store::{Store, list};
 
 /// More than fit in a [`crate::server::Grant`] make no sense.
-pub const MAX_NODES: usize = 4096;
+pub const MAX_NODES: usize = 16384;
 
 /// How many bits the number of a node has.
 pub const NUMBER_BITS: u32 = 44;

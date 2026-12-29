@@ -1,0 +1,340 @@
+# KDE on labwc.
+service names
+program names
+frames 64
+keep answering
+
+service ps2
+program keyboard
+argument 1
+frames 64
+use compositor compositor
+ports 0x60 0x60
+ports 0x64 0x64
+interrupt 1
+memory 4
+interrupt 12
+ports 0x5658 0x565b
+keep running
+
+service compositor
+program labwc
+argument caller ps2
+# In front of everything, and nobody else can answer.
+prompts permissions
+# allow plasmashell 3
+frames 2950
+use files files
+use memory memory
+env XDG_RUNTIME_DIR /var/run
+env WLR_RENDERER pixman
+space
+memory 128
+endpoint
+log
+directory /etc/xdg/labwc read
+opener terminal terminal-2
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+calls gpu
+keep answering
+
+service launcher
+program launcher
+frames 800
+use memory memory
+use compositor compositor
+use files files
+use network net
+use sound sound
+use picker picker
+shares
+user
+env PATH /usr/bin
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+log
+opener terminal terminal-2
+space
+memory 64
+pool
+endpoint
+directory /usr read
+directory /etc read
+directory /var/home write
+directory /var/tmp write
+network *
+sound
+picker
+gpu gpu
+keep running
+
+service dolphin
+program dolphin
+frames 24000
+use compositor compositor
+use files files
+use memory memory
+use launcher launcher
+user
+env PATH /usr/bin
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+window
+space
+memory 256
+pool
+directory /usr read
+directory /etc read
+directory /var/home write
+directory /var/tmp write
+keep running
+
+service terminal
+program weston-terminal
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+takes-users-along
+env XDG_RUNTIME_DIR /var/run
+space
+memory 64
+endpoint
+log
+directory /etc/xdg/weston read
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+keep when-asked
+
+service fish
+program fish
+frames 3100
+use memory memory
+use console terminal
+use compositor compositor
+use files files
+use network net
+use sound sound
+use picker picker
+shares
+user
+env PATH /usr/bin
+env LANG C.UTF-8
+env TERM xterm-256color
+env BROWSER netsurf
+space
+memory 64
+pool
+services
+restart
+power
+directory /usr read
+directory /etc read
+directory /var/home write
+directory /var/tmp write
+network *
+sound
+picker
+gpu gpu
+calls permissions
+keep when-asked
+
+service disk
+program disk
+frames 96
+virtio 2 0
+dma
+space
+memory 16
+keep answering-slowly
+
+service disk-2
+program disk
+frames 96
+virtio 2 1
+dma
+space
+memory 16
+keep answering-slowly
+
+service files
+program files
+frames 9000
+use disk disk
+use disk-2 disk-2
+log
+space
+memory 4900
+endpoint
+file files.tar
+file usr.list
+keep answering-slowly
+
+service net
+program net
+frames 2340
+log
+space
+memory 240
+endpoint
+keep answering
+
+service netcard
+program netcard
+frames 96
+use network net
+virtio 1 0
+virtio-interrupt
+dma
+space
+memory 32
+drives network
+keep answering
+
+service sound
+program sound
+frames 208
+log
+space
+memory 56
+endpoint
+keep answering
+
+service soundcard
+program soundcard
+frames 96
+use sound sound
+virtio 25 0
+virtio-interrupt
+dma
+space
+memory 32
+log
+drives sound
+keep answering
+
+service memory
+program memory
+frames 160
+takes-users-along
+log
+endpoint
+all-memory
+keep answering
+
+service terminal-2
+program weston-terminal
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+takes-users-along
+env XDG_RUNTIME_DIR /var/run
+space
+memory 64
+endpoint
+log
+directory /etc/xdg/weston read
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+keep when-asked
+
+service fish-2
+program fish
+frames 3100
+use memory memory
+use console terminal-2
+use compositor compositor
+use files files
+use network net
+use sound sound
+use picker picker
+shares
+user
+env PATH /usr/bin
+env LANG C.UTF-8
+env TERM xterm-256color
+env BROWSER netsurf
+space
+memory 64
+pool
+services
+restart
+power
+directory /usr read
+directory /etc read
+directory /var/home write
+directory /var/tmp write
+network *
+sound
+picker
+gpu gpu
+calls permissions
+keep when-asked
+
+service gpu
+program gpu
+frames 320
+use memory memory
+virtio 16 0
+dma
+screen
+ports 0x1ce 0x1d0
+space
+memory 128
+log
+endpoint
+pool
+keep answering
+
+service picker
+program picker
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+env XDG_RUNTIME_DIR /var/run
+user
+space
+memory 64
+endpoint
+log
+directory /var/home write
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+keep answering-slowly
+
+service permissions
+program ask-permission
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+env XDG_RUNTIME_DIR /var/run
+space
+memory 64
+endpoint
+log
+directory /var/lib/permissions write
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+keep answering-slowly
