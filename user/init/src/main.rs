@@ -168,7 +168,7 @@ fn main(argument: usize) -> u64 {
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
-        26 => services::WITH_BUSY_DISK,
+        41 => services::WITH_BUSY_DISK,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
