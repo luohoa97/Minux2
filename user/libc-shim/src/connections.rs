@@ -185,6 +185,8 @@ impl Drop for Area {
 /// Another program that is connected.
 pub struct Connection {
     badge: u64,
+    /// The badge that init gave the program. It's 0 while it's only [expected](expect).
+    caller: Cell<u64>,
     /// There is none while it's only [expected](expect).
     notification: Cell<Option<Notification>>,
     /// There are none until the program has the first frames.
@@ -511,6 +513,7 @@ impl Listening {
         let connection = Rc::new(Connection {
             // Nobody else can use it, because it changes with each connection.
             badge: CONNECTION | self.connections,
+            caller: Cell::new(0),
             notification: Cell::new(None),
             rings: RefCell::new(None),
             area: OnceCell::new(),
@@ -549,6 +552,7 @@ impl Listening {
             Some(connection) if is_expected => connection,
             _ => self.add_connection(),
         };
+        connection.caller.set(caller);
         connection
             .notification
             .set(Some(Notification(notification)));
@@ -766,6 +770,16 @@ pub fn expect() -> i32 {
         Some(this) if this.expected.is_some() => add_new(What::Program(this.add_connection()), 0),
         _ => fail(Failure::NotPermitted),
     })
+}
+
+/// The badge from init of the program at the other end of a socket. Whoever listens can tell
+/// from it what the program may do.
+pub fn caller(socket: i32) -> Option<u64> {
+    let _lock = hold();
+    match &get(socket).ok()?.what {
+        What::Program(connection) => Some(connection.caller.get()).filter(|badge| *badge != 0),
+        _ => None,
+    }
 }
 
 /// Whether someone waits for `accept`.
