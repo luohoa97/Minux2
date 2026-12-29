@@ -28,7 +28,8 @@
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
 //! `ask-for-files`, `restart`, `power`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading), `network RULES`,
-//! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`, `endpoint` and `opener NAME...`.
+//! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`,
+//! `drives ROLE`, `endpoint` and `opener NAME...`.
 
 #![no_std]
 
@@ -152,6 +153,10 @@ pub enum Extra<'a> {
     /// without waiting for that one, goes on when it crashes, and can call it again
     /// once it's back.
     Calls(&'a str),
+    /// Lets the program call the service with this role as the driver of its device. The
+    /// program must use that role. So the driver depends on the service, and the service goes
+    /// on when the driver crashes.
+    Drives(&'a str),
     /// The endpoint where others call it. With this it can make copies that tell
     /// callers apart, and hand them out.
     OwnEndpoint,

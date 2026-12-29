@@ -79,6 +79,9 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
             Extra::Calls(name) if find(services, name).is_none() => {
                 return Err("a service calls one that doesn't exist");
             }
+            Extra::Drives(role) if !has(role) => {
+                return Err("a service drives the device of one that it doesn't use");
+            }
             Extra::Opener(names) => {
                 // Init skips those that run already.
                 if names.is_empty() || names.iter().any(|name| find(services, name).is_none()) {

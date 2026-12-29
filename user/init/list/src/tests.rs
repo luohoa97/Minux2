@@ -151,6 +151,9 @@ fn incomplete_services_are_found_too() {
     // Calling one doesn't mean waiting for it.
     fails("log\n", "calls nobody\n", 24);
     assert!(read(&LIST.replace("use files files", "use files files\ncalls files")).is_ok());
+    // So must a driver use its service.
+    fails("log\n", "drives sound\n", 24);
+    assert!(read(&LIST.replace("use files files", "use files files\ndrives files")).is_ok());
     // Whoever has to do with the picker must use it.
     fails("log\n", "picker\n", 24);
     fails("log\n", "ask-for-files\n", 24);

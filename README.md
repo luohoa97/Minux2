@@ -381,6 +381,8 @@ Init starts every service, gives each only what its list says, and starts it aga
 
 The computer's power button, or `system_powerdown` in QEMU's monitor, does the same as `poweroff`. Programs get no warning, so save first.
 
+The drivers of the network card and the sound card can crash or restart alone. They are clients of the network and the sound service, which own the memory for packets and sound. A download goes on once the driver is back, and sound has a short gap. If the service itself crashes, the driver and all programs that use it end too. The disk drivers aren't like that yet.
+
 Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
 
 A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.

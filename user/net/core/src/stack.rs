@@ -47,7 +47,8 @@ const PING_ROOM: usize = PING_PACKETS * (MAX_PING + 8);
 /// after a minute.
 const NEIGHBORS_FOR: u64 = 45_000;
 
-/// How long to wait for an address before there is no network, in milliseconds.
+/// How long to wait for the card and an address before there is no network, in
+/// milliseconds.
 const OFFLINE_AFTER: u64 = 10_000;
 /// How long the other side can take to answer.
 const STREAM_TIMEOUT: u64 = 30_000;
@@ -228,6 +229,15 @@ pub struct Settings {
     pub names: Ipv4Addr,
 }
 
+/// What the driver said about the card.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Card {
+    /// Nothing yet.
+    Unknown,
+    Missing,
+    Here,
+}
+
 pub struct Stack<'a> {
     interface: Interface,
     sockets: SocketSet<'a>,
@@ -239,7 +249,7 @@ pub struct Stack<'a> {
     grants: &'a mut [Grant; MAX_GRANTS],
     pings: [Option<Ping>; MAX_PINGS],
     settings: Option<Settings>,
-    has_card: bool,
+    card: Card,
     /// The identifier and the next sequence number of pings.
     ping_id: u16,
     next_ping: u16,
@@ -256,19 +266,18 @@ pub struct Stack<'a> {
 }
 
 impl<'a> Stack<'a> {
-    /// `address` is the card's, if there is one. `seed` should be hard to guess, or
+    /// The card follows with [`Self::set_card`]. `seed` should be hard to guess, or
     /// others could answer in place of a server. Grants get numbers from `first_grant`
     /// on.
     pub fn new(
         storage: &'a mut Storage<'a>,
         buffers: &'a mut Buffers,
         device: &mut impl Device,
-        address: Option<[u8; 6]>,
         seed: u64,
         first_grant: u64,
         now: u64,
     ) -> Self {
-        let mut config = Config::new(EthernetAddress(address.unwrap_or_default()).into());
+        let mut config = Config::new(EthernetAddress::default().into());
         config.random_seed = seed;
         let interface = Interface::new(config, device, instant(now));
         let mut sockets = SocketSet::new(&mut storage.sockets[..]);
@@ -311,17 +320,36 @@ impl<'a> Stack<'a> {
             grants: &mut storage.grants,
             pings: [None; MAX_PINGS],
             settings: None,
-            has_card: address.is_some(),
+            card: Card::Unknown,
             ping_id,
             next_ping: 0,
             next_port: FIRST_PORT + (seed >> 48) as u16 % (u16::MAX - FIRST_PORT),
             next_grant: first_grant.max(1),
             now,
             started: now,
-            starting: address.is_some(),
+            starting: true,
             needs_neighbors: false,
             asked_neighbors: None,
         }
+    }
+
+    /// Says which address the card has, or that there is none. If it's the same as before,
+    /// everything goes on.
+    pub fn set_card(&mut self, address: Option<[u8; 6]>, now: u64) {
+        self.now = now;
+        let Some(address) = address.map(EthernetAddress) else {
+            self.card = Card::Missing;
+            self.use_settings(None);
+            return;
+        };
+        let before = core::mem::replace(&mut self.card, Card::Here);
+        if before == Card::Here && self.interface.hardware_addr() == address.into() {
+            return;
+        }
+        self.interface.set_hardware_addr(address.into());
+        self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).reset();
+        self.use_settings(None);
+        self.starting = true;
     }
 
     /// Call this before the calls of programs, which can come long after the last
@@ -439,7 +467,7 @@ impl<'a> Stack<'a> {
     fn check_online(&self) -> Result<(), Failure> {
         if self.settings.is_some() {
             Ok(())
-        } else if self.has_card && self.now < self.started + OFFLINE_AFTER {
+        } else if self.card != Card::Missing && self.now < self.started + OFFLINE_AFTER {
             Err(Failure::NotYet)
         } else {
             Err(Failure::Offline)
@@ -867,6 +895,10 @@ impl<'a> Stack<'a> {
                 Some(settings)
             }
         };
+        self.use_settings(settings);
+    }
+
+    fn use_settings(&mut self, settings: Option<Settings>) {
         self.interface.update_ip_addrs(|all| {
             all.clear();
             if let Some(settings) = &settings {
@@ -938,8 +970,8 @@ impl<'a> Stack<'a> {
     /// milliseconds it has to run again, even if nothing happens.
     pub fn poll(&mut self, device: &mut impl Device, now: u64) -> Option<u64> {
         self.now = now;
-        if !self.has_card {
-            return None;
+        if self.card != Card::Here {
+            return self.wait_for_network();
         }
         let time = instant(now);
         self.interface.poll_maintenance(time);
@@ -962,17 +994,22 @@ impl<'a> Stack<'a> {
         self.look_for_answers();
         self.look_for_pongs();
         self.look_at_streams();
-        let starting = self.check_online() == Err(Failure::NotYet);
-        if core::mem::replace(&mut self.starting, starting) && !starting {
-            self.tell_all();
-        }
+        let offline = self.wait_for_network();
         if packets == PACKETS_AT_ONCE {
             return Some(0);
         }
         let next = self.interface.poll_delay(time, &self.sockets);
         let next = next.map(|delay| delay.total_millis());
-        let offline = starting.then(|| (self.started + OFFLINE_AFTER).saturating_sub(now));
         next.into_iter().chain(offline).min()
+    }
+
+    /// Tells everyone once there is no point in waiting any longer. Returns when that is.
+    fn wait_for_network(&mut self) -> Option<u64> {
+        let starting = self.check_online() == Err(Failure::NotYet);
+        if core::mem::replace(&mut self.starting, starting) && !starting {
+            self.tell_all();
+        }
+        starting.then(|| (self.started + OFFLINE_AFTER).saturating_sub(self.now))
     }
 }
 

@@ -160,45 +160,47 @@ file files.tar
 file usr.list
 keep answering-slowly
 
+service net
+program net
+frames 2340
+log
+space
+memory 240
+endpoint
+keep answering
+
 service netcard
 program netcard
-frames 128
+frames 96
+use network net
 virtio 1 0
 virtio-interrupt
 dma
 space
-memory 64
+memory 32
+drives network
 keep answering
 
-service net
-program net
-frames 2300
-use card netcard
+service sound
+program sound
+frames 208
 log
 space
-memory 200
+memory 56
 endpoint
 keep answering
 
 service soundcard
 program soundcard
 frames 96
+use sound sound
 virtio 25 0
 virtio-interrupt
 dma
 space
 memory 32
 log
-keep answering
-
-service sound
-program sound
-frames 200
-use card soundcard
-log
-space
-memory 48
-endpoint
+drives sound
 keep answering
 
 service browser
