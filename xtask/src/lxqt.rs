@@ -244,7 +244,9 @@ pub fn parts() -> Result<Parts> {
     let mut usr = below("share/", entries(&prefix.join("share"))?);
     usr.retain(|entry| {
         let directory = entry.path.split('/').nth(1).unwrap_or_default();
-        SHARED.contains(&directory)
+        // It would need an argument, which the launcher can't give yet. A right click on the
+        // desktop opens the same page.
+        SHARED.contains(&directory) && !entry.path.ends_with("/pcmanfm-qt-desktop-pref.desktop")
     });
     let mut etc = below("etc/", entries(&tree.join("etc"))?);
     // Our own settings come before those of LXQt.
