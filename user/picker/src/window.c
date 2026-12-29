@@ -223,10 +223,12 @@ draw_list(cairo_t *cairo, struct rectangle list)
 
 			box(cairo, tab, 0.35, 0.55, 0.85);
 			box(cairo, body, 0.35, 0.55, 0.85);
-			cairo_set_source_rgb(cairo, 0.1, 0.1, 0.1);
-		} else {
-			cairo_set_source_rgb(cairo, 0.45, 0.45, 0.45);
 		}
+		/* Someone who saves has little to do with files that are there. */
+		if (is_directory || picker_opens())
+			cairo_set_source_rgb(cairo, 0.1, 0.1, 0.1);
+		else
+			cairo_set_source_rgb(cairo, 0.45, 0.45, 0.45);
 		write_text(cairo, line, 32, name);
 	}
 	if (count > visible) {

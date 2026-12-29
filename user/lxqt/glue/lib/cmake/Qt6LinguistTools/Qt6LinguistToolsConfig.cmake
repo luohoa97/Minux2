@@ -2,8 +2,11 @@
 # there are none, and these do nothing.
 set(Qt6LinguistTools_FOUND TRUE)
 
-function(qt_add_translations)
-endfunction()
-
-function(qt_add_translation)
-endfunction()
+foreach(prefix qt qt6)
+    cmake_language(EVAL CODE "
+        function(${prefix}_add_translation)
+        endfunction()
+        function(${prefix}_add_translations)
+        endfunction()
+    ")
+endforeach()

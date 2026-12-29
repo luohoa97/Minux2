@@ -1,9 +1,9 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 new file mode 100644
-index 0000000..b8971f8
+index 0000000..75833bd
 --- /dev/null
 +++ b/CMakeLists.txt
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,48 @@
 +# The same as qpdfview.pro, for Minux, where Qt's programs are built with CMake: only for
 +# PDF, in one file.
 +cmake_minimum_required(VERSION 3.22)
@@ -41,6 +41,9 @@ index 0000000..b8971f8
 +set(MIME_TYPES "application/pdf;application/x-pdf;text/pdf;text/x-pdf;image/pdf;image/x-pdf;")
 +file(READ miscellaneous/qpdfview.desktop.in desktop)
 +string(REPLACE "MIME_TYPES" "${MIME_TYPES}" desktop "${desktop}")
++# One window for all files needs D-Bus. Without it, there are no other ways to start it.
++string(REPLACE "qpdfview --unique %F" "qpdfview %F" desktop "${desktop}")
++string(REGEX REPLACE "\nActions=.*" "\n" desktop "${desktop}")
 +file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/qpdfview.desktop "${desktop}")
 +
 +install(TARGETS qpdfview)

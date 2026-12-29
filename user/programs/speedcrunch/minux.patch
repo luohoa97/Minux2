@@ -256,6 +256,21 @@ index 1899e40..88e7641 100644
  };
  
  #endif // CORE_MANUALSERVER_H
+diff --git a/src/core/singleinstance.cpp b/src/core/singleinstance.cpp
+index f620f9c..69334b7 100644
+--- a/src/core/singleinstance.cpp
++++ b/src/core/singleinstance.cpp
+@@ -153,6 +153,10 @@ bool SingleInstance::notifyRunningInstance(const QString& name, const LaunchRequ
+ 
+ SingleInstance::StartResult SingleInstance::start(const QString& name, const LaunchRequest& request)
+ {
++#ifdef __minux__
++    // Programs can't find each other by a name there, so each has its own window.
++    return PrimaryInstance;
++#endif
+     StartupDiagnostics::Scope timing("Contact running instance");
+     if (notifyRunningInstance(name, request))
+         return SecondaryInstance;
 diff --git a/src/gui/mainwindow.cpp b/src/gui/mainwindow.cpp
 index 4451949..1080786 100644
 --- a/src/gui/mainwindow.cpp
@@ -281,4 +296,52 @@ index 55aa5a2..4597984 100644
 -#include <QtHelp/QHelpEngineCore>
  #include <QDesktopServices>
  #include <QIcon>
+ 
+diff --git a/src/math/floatnum/floatio.c b/src/math/floatnum/floatio.c
+index 286bf5b..b9c0db4 100644
+--- a/src/math/floatnum/floatio.c
++++ b/src/math/floatnum/floatio.c
+@@ -737,7 +737,7 @@ _parsecmpl(
+ }
+ 
+ Error
+-parse(
++floatnum_parse(
+   p_itokens tokens,
+   const char** buffer)
+ {
+diff --git a/src/math/floatnum/floatio.h b/src/math/floatnum/floatio.h
+index 4d030d8..77b0c15 100644
+--- a/src/math/floatnum/floatio.h
++++ b/src/math/floatnum/floatio.h
+@@ -145,7 +145,7 @@ typedef struct{
+ typedef t_ioparams* p_ioparams;
+ 
+ const char* basePrefix(char base);
+-Error parse(p_itokens tokens, const char** buf);
++Error floatnum_parse(p_itokens tokens, const char** buf);
+ int cattokens(char* buf, int bufsz, p_otokens tokens,
+               signed char expbase, unsigned flags);
+ void float_stdconvert(void);
+diff --git a/src/math/hmath.cpp b/src/math/hmath.cpp
+index 3c22fe8..2ae6566 100644
+--- a/src/math/hmath.cpp
++++ b/src/math/hmath.cpp
+@@ -257,7 +257,7 @@ HNumber::HNumber(const char* str) : d(new HNumberPrivate)
+ {
+     t_itokens tokens;
+ 
+-    if ((d->error = parse(&tokens, &str)) == Success && *str == 0)
++    if ((d->error = floatnum_parse(&tokens, &str)) == Success && *str == 0)
+         d->error = float_in(&d->fnum, &tokens);
+     float_geterror();
+ }
+@@ -2248,7 +2248,7 @@ HNumber HMath::parse_str(const char* str_in, const char** str_out) {
+     t_itokens tokens;
+ 
+     HNumber x;
+-    if ((x.d->error = parse(&tokens, &str)) == Success)
++    if ((x.d->error = floatnum_parse(&tokens, &str)) == Success)
+     x.d->error = float_in(&x.d->fnum, &tokens);
+     float_geterror();
  

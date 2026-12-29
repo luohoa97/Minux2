@@ -13,7 +13,10 @@ use std::{
 };
 
 /// 256 MB. It only takes up what Minux writes.
-pub const BLOCKS: u32 = 65536;
+const BLOCKS: u32 = 65536;
+
+/// 1 GB, for the files of a few versions. Each program with Qt has about 25 MB.
+pub const STORE_BLOCKS: u32 = 1 << 18;
 
 /// A file system in a file.
 pub struct Image {
@@ -52,7 +55,7 @@ impl Disk for Image {
 pub fn create(path: &Path) -> Result<()> {
     // Only a finished one gets the name.
     let new = path.with_extension("img.new");
-    format(&mut make_file(&new)?, "minux")?;
+    format(&mut make_file(&new, BLOCKS)?, BLOCKS, "minux")?;
     fs::rename(new, path)?;
     Ok(())
 }
@@ -68,7 +71,7 @@ pub struct Entry {
 /// file service. Directories must come before what is in them.
 pub fn create_system(path: &Path, entries: &[Entry]) -> Result<String> {
     let new = path.with_extension("img.new");
-    fill_store(make_file(&new)?, [entries])?;
+    fill_store(make_file(&new, STORE_BLOCKS)?, [entries])?;
     fs::rename(&new, path)?;
     list(entries)
 }
@@ -97,10 +100,10 @@ pub fn list(entries: &[Entry]) -> Result<String> {
 
 /// Makes a store with the contents of all these.
 pub fn fill_store<'a>(mut image: Image, all: impl IntoIterator<Item = &'a [Entry]>) -> Result<()> {
-    format(&mut image, store::LABEL)?;
+    format(&mut image, STORE_BLOCKS, store::LABEL)?;
     let failed = |problem| format!("can't write the store: {problem:?}");
     let mut slots = vec![Slot::EMPTY; 256];
-    let mut disk = Ext2::open(image, BLOCKS, &mut slots).map_err(failed)?;
+    let mut disk = Ext2::open(image, STORE_BLOCKS, &mut slots).map_err(failed)?;
     let all = all.into_iter().flatten();
     let all: HashSet<_> = all.filter_map(|entry| entry.contents.as_ref()).collect();
     for contents in all {
@@ -116,7 +119,7 @@ pub type Store<'a> = store::Store<'a, Image>;
 pub fn with_store<T>(image: Image, run: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
     let mut slots = vec![Slot::EMPTY; 256];
     let mut checked = vec![store::Slot::EMPTY; 64];
-    let disk = Ext2::open(image, BLOCKS, &mut slots)
+    let disk = Ext2::open(image, STORE_BLOCKS, &mut slots)
         .map_err(|problem| format!("can't open the store: {problem:?}"))?;
     run(&mut Store::new(disk, &mut checked))
 }
@@ -142,18 +145,18 @@ pub fn copy_with_damage(from: &Path, to: &Path, start: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn make_file(path: &Path) -> Result<Image> {
+fn make_file(path: &Path, blocks: u32) -> Result<Image> {
     let file = File::options()
         .read(true)
         .write(true)
         .create(true)
         .truncate(true)
         .open(path)?;
-    file.set_len(u64::from(BLOCKS) * BLOCK as u64)?;
+    file.set_len(u64::from(blocks) * BLOCK as u64)?;
     Ok(Image::new(file, 0))
 }
 
-fn format(image: &mut Image, name: &str) -> Result<()> {
+fn format(image: &mut Image, blocks: u32, name: &str) -> Result<()> {
     let mut id = [0; 16];
     File::open("/dev/urandom")?.read_exact(&mut id)?;
     // Marks it as a random UUID.
@@ -165,7 +168,7 @@ fn format(image: &mut Image, name: &str) -> Result<()> {
         id,
         time: u32::try_from(time)?,
     };
-    ext2::format(image, BLOCKS, &label).map_err(|Broken| "can't write to the disk".into())
+    ext2::format(image, blocks, &label).map_err(|Broken| "can't write to the disk".into())
 }
 
 /// Has Linux's own tool look for mistakes, if this computer has it. If the disk was in

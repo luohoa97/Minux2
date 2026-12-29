@@ -286,7 +286,9 @@ fn own_names(object: &[u8]) -> Result<Vec<String>> {
         let is_c = name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             && ["_R", "_ZN", "__rust", "rust_", "minux_"]
                 .iter()
-                .all(|start| !name.starts_with(start));
+                .all(|start| !name.starts_with(start))
+            // Only these are for other programs.
+            || name.starts_with("minux_picker_");
         if symbol.is_definition() && symbol.is_global() && is_c {
             names.push(name.to_owned());
         }
