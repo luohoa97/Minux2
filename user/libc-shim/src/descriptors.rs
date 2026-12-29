@@ -591,11 +591,15 @@ extern "C" fn posix_fallocate(number: i32, offset: i64, length: i64) -> i32 {
     }
 }
 
-/// The service has everything as soon as a write is done.
+/// Waits until the disk has everything, from this file and all others.
 #[unsafe(no_mangle)]
 extern "C" fn fsync(number: i32) -> i32 {
     let _lock = hold();
-    get(number).map_or_else(fail, |_| 0)
+    let result = get(number).and_then(|open| match &open.what {
+        What::Served(file) => service::with(|files| files.save(file.0)),
+        _ => Ok(()),
+    });
+    result.map_or_else(fail, |()| 0)
 }
 
 /// Always gets the lock. No other program can see files that are only in this one's

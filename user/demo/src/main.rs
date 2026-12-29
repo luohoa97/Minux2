@@ -50,6 +50,7 @@ fn main(what: usize) -> u64 {
         18 => sound::play_after_rest(1, 50),
         19 => sound::find_no_card(),
         20 => sound::is_not_allowed(),
+        21 => files::write_until_the_end(),
         _ => None,
     };
     result.is_none().into()
