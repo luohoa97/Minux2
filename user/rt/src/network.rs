@@ -32,7 +32,7 @@ use crate::{
     Endpoint, Extra, Message, Notification, clock,
     files::copy,
     loader::{add_tables, write_shared},
-    object::{self, delete, make, map},
+    object::{self, Source, delete, make, map},
 };
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use core::{net::Ipv4Addr, num::NonZeroU32};
@@ -89,7 +89,7 @@ impl Network {
         grant: Endpoint,
         (news, bits): (Notification, u64),
         space: u64,
-        memory: u64,
+        memory: impl Source,
         address: u64,
     ) -> Result<Self, Failure> {
         let ask = |endpoint: Endpoint, label, send| {
@@ -247,9 +247,14 @@ fn check(reply: Message) -> Result<[u64; 4], Failure> {
     }
 }
 
-/// Makes a grant that allows less, to hand to another program. It works until `region`
-/// is reset, which pays for a frame. [`crate::loader::WINDOW`] must have page tables.
-pub fn share(grant: Endpoint, rules: &str, space: u64, region: u64) -> Result<u64, Failure> {
+/// Makes a grant that allows less, to hand to another program. It works until `region`,
+/// which pays for a frame, is reset. [`crate::loader::WINDOW`] must have page tables.
+pub fn share(
+    grant: Endpoint,
+    rules: &str,
+    space: u64,
+    region: impl Source,
+) -> Result<u64, Failure> {
     if rules.len() > MAX_RULES {
         return Err(Failure::BadArgument);
     }

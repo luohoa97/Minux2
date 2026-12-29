@@ -8,14 +8,17 @@ use smoltcp::{
         Config, Interface, PollIngressSingleResult, PollResult, SocketHandle, SocketSet,
         SocketStorage,
     },
-    phy::{ChecksumCapabilities, Device},
+    phy::{ChecksumCapabilities, Device, TxToken},
     socket::{
         dhcpv4,
         dns::{self, DnsQuery, GetQueryResultError, QueryHandle},
         icmp, tcp,
     },
     time::{Duration, Instant},
-    wire::{DnsQueryType, EthernetAddress, Icmpv4Packet, Icmpv4Repr, IpAddress, IpCidr, Ipv4Cidr},
+    wire::{
+        ArpOperation, ArpPacket, ArpRepr, DnsQueryType, EthernetAddress, EthernetFrame,
+        EthernetProtocol, HardwareAddress, Icmpv4Packet, Icmpv4Repr, IpAddress, IpCidr, Ipv4Cidr,
+    },
 };
 
 /// How many programs can be connected at the same time.
@@ -39,6 +42,10 @@ const SEND_ROOM: usize = 16 << 10;
 const PING_PACKETS: usize = 4;
 /// Every packet has 8 bytes before the data.
 const PING_ROOM: usize = PING_PACKETS * (MAX_PING + 8);
+
+/// How long to use a neighbour's hardware address before asking again. smoltcp forgets it
+/// after a minute.
+const NEIGHBORS_FOR: u64 = 45_000;
 
 /// How long to wait for an address before there is no network, in milliseconds.
 const OFFLINE_AFTER: u64 = 10_000;
@@ -242,6 +249,10 @@ pub struct Stack<'a> {
     started: u64,
     /// Whether programs may still wait for the first address.
     starting: bool,
+    /// Whether a program is about to need the router or the server for names.
+    needs_neighbors: bool,
+    /// When this last asked for their hardware addresses.
+    asked_neighbors: Option<u64>,
 }
 
 impl<'a> Stack<'a> {
@@ -308,6 +319,8 @@ impl<'a> Stack<'a> {
             now,
             started: now,
             starting: address.is_some(),
+            needs_neighbors: false,
+            asked_neighbors: None,
         }
     }
 
@@ -471,6 +484,7 @@ impl<'a> Stack<'a> {
                     }
                     return Err(failure);
                 }
+                self.needs_neighbors = true;
                 let dns = self.sockets.get_mut::<dns::Socket>(self.dns);
                 let query = dns.start_query(self.interface.context(), name, DnsQueryType::A);
                 let Ok(query) = query else {
@@ -575,6 +589,7 @@ impl<'a> Stack<'a> {
             return Err(Failure::NotAllowed);
         }
         self.check_online()?;
+        self.needs_neighbors = true;
         let own = self.streams.iter().filter(|s| s.owner == Some(client));
         if own.count() >= MAX_STREAMS_EACH {
             return Err(Failure::TooManyOpen);
@@ -751,6 +766,7 @@ impl<'a> Stack<'a> {
             return Err(Failure::NotAllowed);
         }
         self.check_online()?;
+        self.needs_neighbors = true;
         let socket = self.sockets.get_mut::<icmp::Socket>(self.icmp);
         let repr = Icmpv4Repr::EchoRequest {
             ident: self.ping_id,
@@ -870,7 +886,52 @@ impl<'a> Stack<'a> {
             self.started = self.now;
         }
         self.settings = settings;
+        // The interface forgot them too.
+        self.asked_neighbors = None;
         self.tell_all();
+    }
+
+    /// Asks for the hardware addresses of the router and the server for names, both at once.
+    /// smoltcp only asks when it has a packet for one of them, and then for nobody else for
+    /// a second. So the first connection after a break would wait that long: it needs the
+    /// server and then the router.
+    fn ask_neighbors(&mut self, device: &mut impl Device) {
+        let Some(settings) = self.settings else {
+            return;
+        };
+        let is_known = |asked| self.now < asked + NEIGHBORS_FOR;
+        if !core::mem::take(&mut self.needs_neighbors) || self.asked_neighbors.is_some_and(is_known)
+        {
+            return;
+        }
+        self.asked_neighbors = Some(self.now);
+        let HardwareAddress::Ethernet(own) = self.interface.hardware_addr();
+        for neighbor in [settings.router, settings.names] {
+            if neighbor.is_unspecified() {
+                continue;
+            }
+            // If there is no room, smoltcp still asks on its own.
+            let Some(token) = device.transmit(instant(self.now)) else {
+                return;
+            };
+            let question = ArpRepr::EthernetIpv4 {
+                operation: ArpOperation::Request,
+                source_hardware_addr: own,
+                source_protocol_addr: settings.address,
+                target_hardware_addr: EthernetAddress::BROADCAST,
+                target_protocol_addr: neighbor,
+            };
+            token.consume(
+                EthernetFrame::<&[u8]>::buffer_len(question.buffer_len()),
+                |data| {
+                    let mut frame = EthernetFrame::new_unchecked(data);
+                    frame.set_src_addr(own);
+                    frame.set_dst_addr(EthernetAddress::BROADCAST);
+                    frame.set_ethertype(EthernetProtocol::Arp);
+                    question.emit(&mut ArpPacket::new_unchecked(frame.payload_mut()));
+                },
+            );
+        }
     }
 
     /// Handles packets, and everything whose time has come. Returns after how many
@@ -891,6 +952,7 @@ impl<'a> Stack<'a> {
         {
             packets += 1;
         }
+        self.ask_neighbors(device);
         for _ in 0..PACKETS_AT_ONCE {
             if self.interface.poll_egress(time, device, &mut self.sockets) == PollResult::None {
                 break;

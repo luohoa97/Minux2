@@ -104,8 +104,9 @@ type Name = [u8; abi::FILE_NAME];
 impl Programs {
     /// Copies the list out of the bootloader's memory. The files stay in place.
     fn collect() -> Self {
-        let mut programs = Files::default();
+        let mut programs: Files = [const { None }; _];
         for (i, (name, file)) in limine::modules().enumerate() {
+            assert!(i < programs.len(), "too many files to load with the kernel");
             let mut copy = Name::default();
             copy[..name.len()].copy_from_slice(name.as_bytes());
             programs[i] = Some((copy, file));

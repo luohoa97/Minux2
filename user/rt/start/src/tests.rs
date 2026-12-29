@@ -165,7 +165,7 @@ fn follows_paths() {
 fn reads_needs() {
     let needs = Needs::parse("# Doom\nwindow\n\n memory 4900 \nfile a.wad\nfile b\n").unwrap();
     assert!(needs.window && !needs.console);
-    assert_eq!(needs.memory, 4900);
+    assert_eq!(needs.memory, Some(4900));
     assert_eq!(needs.files().collect::<Vec<_>>(), ["a.wad", "b"]);
     assert_eq!(needs.network, Network::Nothing);
     assert_eq!(needs.program, None);
@@ -200,7 +200,11 @@ fn reads_needs() {
 
 /// What toybox really asks for, for a command line without quotes.
 fn files(line: &str) -> String {
-    let needs = Needs::parse(include_str!("../../../toybox/toybox.needs")).unwrap();
+    files_of(include_str!("../../../toybox/toybox.needs"), line)
+}
+
+fn files_of(needs: &str, line: &str) -> String {
+    let needs = Needs::parse(needs).unwrap();
     let words: Vec<_> = line.split(' ').collect();
     let mut files = Vec::new();
     needs.files_in(&words, |file, mode| files.push(format!("{file} {mode:?}")));
@@ -279,4 +283,44 @@ fn finds_files_in_arguments() {
     ] {
         assert_eq!(Needs::parse(wrong), Err(1), "{wrong}");
     }
+}
+
+#[test]
+fn finds_archives_in_arguments() {
+    let tar = include_str!("../../../bsdtar/bsdtar.needs");
+    let unzip = include_str!("../../../bsdunzip/bsdunzip.needs");
+    for (line, expected) in [
+        ("tar xf a", "a Read, . Write"),
+        ("tar -xf a", "a Read, . Write"),
+        ("tar -xvzfa b", "a Read, . Write"),
+        ("tar xzfC a b c", "a Read, b Into"),
+        ("tar xf a -C b", "a Read, b Into"),
+        ("tar -x --file=a --directory b", "a Read, b Into"),
+        ("tar xOf a b", "a Read"),
+        ("tar x", ". Write"),
+        ("tar tf a b", "a Read"),
+        ("tar -tvf a", "a Read"),
+        // The letters of a value aren't options.
+        ("tar -tfx", "x Read"),
+        ("tar cf a b c", "a Write, b Read, c Read"),
+        ("tar -czvf a b", "a Write, b Read"),
+        ("tar cf a --exclude b c", "a Write, c Read"),
+        ("tar cf - b", "b Read"),
+        ("tar cf a -C b c", "a Write, b Read"),
+        ("tar rf a b", "a Write, b Read"),
+        ("tar", ""),
+        ("tar --help", ""),
+        ("unzip a", "a Read, . Write"),
+        ("/usr/bin/unzip -oq a b -x c d", "a Read, . Write"),
+        ("unzip a -d b", "a Read, b Into"),
+        ("unzip -db a", "b Into, a Read"),
+        ("unzip -l a", "a Read"),
+        ("unzip -Z1 a", "a Read"),
+        ("unzip -p a b", "a Read"),
+        ("unzip a -t", "a Read"),
+    ] {
+        let needs = if line.contains("unzip") { unzip } else { tar };
+        assert_eq!(files_of(needs, line), expected, "{line}");
+    }
+    assert_eq!(Needs::parse("arguments tar: current"), Err(1));
 }

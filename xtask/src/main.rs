@@ -17,7 +17,7 @@ use distro::Distro;
 use network::Wire;
 use sha2::{Digest, Sha256};
 use signed::Statement;
-use start_page::{DESKTOP_MEMORY, Needs};
+use start_page::Needs;
 use std::{
     collections::HashMap,
     env, fs,
@@ -49,14 +49,15 @@ const BLOOD_OPTIONS: &str = "argument=5";
 /// Starts the shell on the whole screen, without windows.
 const CONSOLE_OPTIONS: &str = "argument=9";
 
-/// Starts the desktop with Easton, our own compositor. Init does that by default.
-const EASTON_OPTIONS: &str = "";
+/// Starts the desktop with Easton, our own compositor.
+const EASTON_OPTIONS: &str = "argument=40";
 
-/// Starts the desktop with Weston, which is what people get.
-const WESTON_OPTIONS: &str = "argument=19";
+/// Starts the image's own service list, or the desktop with Weston if it has none. That's
+/// what people get.
+const WESTON_OPTIONS: &str = "";
 
 /// The same with labwc, which is going to be for LXQt.
-const LABWC_OPTIONS: &str = "argument=26";
+const LABWC_OPTIONS: &str = "argument=43";
 
 /// Starts the shell at the second serial port, without any screen.
 const HEADLESS_OPTIONS: &str = "argument=21";
@@ -125,14 +126,16 @@ enum Step {
     Wiggle(usize),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
-    /// Gives a program half a second, for when nothing on the screen says that it's done.
-    Settle,
-    /// Turns the computer off.
+    /// Waits for some milliseconds, for what can't be seen.
+    Pause(u64),
+    /// Presses the computer's power button.
+    PowerButton,
+    /// Stops the virtual machine, like pulling the plug.
     Quit,
 }
 use Step::{
-    Attach, Button, Keys, Log, Move, Pixel, Point, Quit, RightButton, Screen, Serial, Settle,
-    Shake, Terminal, Type, Wheel, Wiggle, Window,
+    Attach, Button, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, RightButton, Screen,
+    Serial, Shake, Terminal, Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -162,8 +165,12 @@ struct Test {
     absolute_mouse: bool,
     /// Whether it has as much memory as with `cargo xtask run`.
     as_run: bool,
+    /// Whether the computer starts again when it's told to. Otherwise QEMU ends.
+    reboots: bool,
     /// Whether the image has Doom.
     doom: bool,
+    /// Whether it may take as long as Doom. Starting Weston's desktop is slow without KVM.
+    slow: bool,
     /// Whether there is the disk with `/usr`. Nobody can write to it.
     system: bool,
     /// Whether a file on that is damaged.
@@ -179,6 +186,8 @@ struct Test {
     trusts_fake: bool,
     /// Whether it also has the program in `examples/c/`, built with nothing but the sysroot.
     c_example: bool,
+    /// The image's own service list. Only for a CD.
+    services: Option<&'static str>,
     /// Whether it also has the C++ test.
     cxx_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
@@ -205,14 +214,17 @@ impl Test {
         absolute_mouse: false,
         as_run: false,
         doom: false,
+        slow: false,
         system: false,
         damages_system: false,
         disk: false,
+        reboots: false,
         crashes_disk: false,
         network: Wire::None,
         sound: Sound::None,
         trusts_fake: false,
         c_example: false,
+        services: None,
         cxx_test: false,
         distro: false,
         versions: false,
@@ -242,6 +254,7 @@ impl Test {
             Some("c") => C_TESTS,
             Some("fish") => FISH,
             Some("weston") => WESTON,
+            _ if self.services.is_some() => &[],
             Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
             Some("labwc") => LABWC,
             _ => own_programs(self.options),
@@ -591,6 +604,45 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "c-memory",
+        options: "exit argument=42",
+        output: &["all as expected", "init: ctests finished: Exited(0)"],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "memory-pool",
+        options: "exit argument=41",
+        output: &[
+            "demo: limits hold, and all of it came back",
+            "demo: one program took everything, and there was still some for services",
+            "init: demo finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "fish-memory-restart",
+        options: "exit argument=38",
+        system: true,
+        output: &[
+            "init: restarting fish: it used memory",
+            "init: restarting memory: someone asked for it",
+            "init: fish finished: ",
+            "init: all done",
+        ],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("service restart memory\r"),
+            Log("init: restarting memory"),
+            // The new fish has memory again, and so do its programs.
+            Serial("me\x1b[m@"),
+            Type("seq 3 | sort -r\r"),
+            Serial("3\r\n2\r\n1\r\n"),
+            Type("exit\r"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "c-network",
         options: "exit argument=34",
         network: Wire::Fake,
@@ -781,6 +833,99 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // Without Weston there are no windows, so everything on the desktop starts again.
+        name: "service-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &[
+            "init: panel is ready",
+            "init: restarting compositor: someone asked for it",
+            "init: panel is ready",
+        ],
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "> _"),
+            Keys("s e r v i c e spc r e s t a r t spc f i l e s ret"),
+            Terminal(
+                139,
+                159,
+                "service: files could get lost without it, so it has to keep running",
+            ),
+            Keys("s e r v i c e spc r e s t a r t spc n o p e ret"),
+            Terminal(139, 159, "service: there is no such service"),
+            Keys("s e r v i c e spc r e s t a r t spc c o m p o s i t o r ret"),
+            // Not the old window, which has more in it.
+            Terminal(139, 159, "> _"),
+            Pixel(20, 20, 0x55_55_55),
+            Keys("s e r v i c e ret"),
+            Terminal(139, 159, "\ncompositor       running\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "poweroff-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &[
+            "init: turning off",
+            "init: all files are on the disk",
+            "init: disk finished: the computer turns off",
+        ],
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "> _"),
+            Keys("m k d i r spc k e p t ret p o w e r o f f ret"),
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "reboot-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &["init: all files are on the disk"],
+        reboots: true,
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "> _"),
+            Keys("m k d i r spc k e p t ret r e b o o t ret"),
+            Log("init: restarting the computer\r\nMinux "),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "> _"),
+            // Without the colors of `ls`.
+            Keys("e c h o spc k shift-8 ret"),
+            Terminal(139, 159, "\nkept\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "power-button-run",
+        slow: true,
+        options: CONSOLE_OPTIONS,
+        output: &[
+            "init: someone pressed the power button",
+            "init: all files are on the disk",
+        ],
+        steps: &[Screen("> _"), PowerButton],
+        ..Test::AS_RUN
+    },
+    Test {
         // A right click opens a menu for a terminal.
         name: "labwc-run",
         options: LABWC_OPTIONS,
@@ -883,7 +1028,7 @@ const TESTS: &[Test] = &[
             Serial("etc"),
             // Each command is a file, and says what it needs in another one.
             Type("cat /usr/share/needs/ls.needs\r"),
-            Serial("\r\nmemory 1024\r\n"),
+            Serial("\r\nmemory\r\n"),
             // Those two are the same program.
             Type("cmp /usr/bin/ls /usr/bin/wget; echo it was $status\r"),
             Serial("it was 0\r\n"),
@@ -1000,7 +1145,7 @@ const TESTS: &[Test] = &[
                 " x86_64\nsh> _"
             )),
             Keys("c l e a r ret p s t r e e ret"),
-            Screen("sh> pstree\ninit\n|-names\n|-ps2\n|-terminal\n`-shell\nsh> _"),
+            Screen("sh> pstree\ninit\n|-names\n|-ps2\n|-terminal\n|-shell\n`-memory\nsh> _"),
             Keys("e x p o r t spc shift-a equal apostrophe h i spc y o u apostrophe ret"),
             Keys("e c h o spc shift-4 shift-a shift-1 ret e n v ret"),
             Screen("\nhi you!\nsh> env\nPROMPT=sh>\nA=hi you\nsh> _"),
@@ -1044,12 +1189,18 @@ const TESTS: &[Test] = &[
             Serial("\x1b]133;D;130"),
             Type("sleep 60 &\r"),
             Serial("\x1b]133;D;0"),
+            Type("pstree\r"),
+            Serial("|-fish\r\n| |-sleep\r\n| `-pstree\r\n|-netcard"),
+            Serial("\x1b]133;D;0"),
             Type("jobs; cat </etc/hostname; fg\r"),
             Serial("running\tsleep 60 &"),
             Serial("minux\r\n"),
             Serial("Send job 1 (sleep 60 &) to foreground"),
+            // Fish says that before the program has the terminal, and nothing after it.
+            Pause(500),
             Type("\x03"),
-            Serial("133;D;130\x1b\\\x1b[?25h\x1b[2m⏎\x1b[m"),
+            Type("echo it ended\r"),
+            Serial("it ended\r\n"),
             Type("exit\r"),
         ],
         system: true,
@@ -1279,6 +1430,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston",
+        slow: true,
         options: "exit argument=18",
         system: true,
         disk: true,
@@ -1348,7 +1500,7 @@ const TESTS: &[Test] = &[
             // By its title. The terminal gets the click, and asks labwc to move it.
             Point(640, 151),
             Button(true),
-            Settle,
+            Pause(500),
             Point(600, 130),
             Point(540, 101),
             Terminal(140, 120, "> _"),
@@ -1356,7 +1508,7 @@ const TESTS: &[Test] = &[
             // By its corner. The frame around it is gray.
             Point(948, 608),
             Button(true),
-            Settle,
+            Pause(500),
             Point(1000, 650),
             Point(1050, 670),
             Pixel(1049, 400, 0xcccccc),
@@ -1398,6 +1550,7 @@ const TESTS: &[Test] = &[
     Test {
         // The button in the panel opens another terminal.
         name: "weston-button",
+        slow: true,
         options: "exit argument=18",
         system: true,
         disk: true,
@@ -1428,6 +1581,7 @@ const TESTS: &[Test] = &[
     Test {
         // What someone copied goes to another program, even once the first one is gone.
         name: "weston-paste",
+        slow: true,
         options: "exit argument=18",
         system: true,
         disk: true,
@@ -1488,6 +1642,7 @@ const TESTS: &[Test] = &[
     Test {
         // Each size takes new memory for the picture, and the text must stay.
         name: "weston-sizes",
+        slow: true,
         options: "exit argument=18",
         system: true,
         disk: true,
@@ -1547,8 +1702,54 @@ const TESTS: &[Test] = &[
         ],
         ..Test::DEFAULT
     },
+    // The services come from a file.
+    Test {
+        name: "own-services",
+        exit: 0,
+        services: Some(include_str!("../services/small")),
+        output: &[
+            "init: using the service list of this image",
+            "init: adder is ready",
+            "init: started demo",
+        ],
+        second_output: &["hello from the serial driver"],
+        steps: &[Log("init: demo finished"), Quit],
+        ..Test::DEFAULT
+    },
+    // One that can't work still leaves a shell.
+    Test {
+        name: "broken-services",
+        exit: 0,
+        services: Some(include_str!("../services/broken")),
+        output: &[
+            "init: the service list has a mistake in line 8: this word doesn't exist",
+            "init: starting only a shell",
+        ],
+        steps: &[
+            Screen("Welcome to Minux. Type help for a list of commands.\nsh> _"),
+            Quit,
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "missing-program",
+        exit: 0,
+        services: Some(
+            "service names\nprogram names\nframes 64\nkeep answering\n\nservice gone\nprogram gone\nframes 64\nkeep running\n",
+        ),
+        output: &[
+            "init: this image was built without gone",
+            "init: starting only a shell",
+        ],
+        steps: &[
+            Screen("Welcome to Minux. Type help for a list of commands.\nsh> _"),
+            Quit,
+        ],
+        ..Test::DEFAULT
+    },
     Test {
         name: "weston-doom",
+        slow: true,
         options: "exit argument=18",
         doom: true,
         system: true,
@@ -1602,6 +1803,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston-wheel",
+        slow: true,
         options: "exit argument=18",
         absolute_mouse: true,
         system: true,
@@ -1625,6 +1827,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston-netsurf",
+        slow: true,
         options: "exit argument=37",
         network: Wire::Fake,
         trusts_fake: true,
@@ -1703,6 +1906,7 @@ const TESTS: &[Test] = &[
     Test {
         // The browser's button in the panel, and fish's help, which opens it too.
         name: "weston-browser",
+        slow: true,
         options: "exit argument=37",
         network: Wire::Fake,
         trusts_fake: true,
@@ -1736,6 +1940,8 @@ const TESTS: &[Test] = &[
             Point(878, 121),
             Button(true),
             Button(false),
+            // The terminal gets the keys once that window is gone.
+            Pixel(600, 500, 0),
             // Its memory is free again, and fish said nothing about the end.
             Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
             Pixel(600, 500, 0x20_30_50),
@@ -1749,6 +1955,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston-netsurf-large",
+        slow: true,
         options: "exit argument=37",
         network: Wire::Fake,
         trusts_fake: true,
@@ -1774,16 +1981,21 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(139, 159, "> _"),
-            // Again, while another command runs.
-            Keys("s l e e p spc 1 0 0 0 spc shift-7 ret"),
-            Keys("n e t s u r f spc e x a m p l e dot c o m slash p a g e ret"),
-            Pixel(600, 500, 0xff_e0_a0),
-            Move(12, 20),
+            // Two at once. The one behind is still there when the other closes.
+            Keys("n e t s u r f spc h t t p s shift-semicolon slash slash"),
+            Keys("w w w dot e x a m p l e dot c o m slash m a n y spc shift-7 spc"),
+            Keys("n e t s u r f spc h t t p s shift-semicolon slash slash"),
+            Keys("w w w dot e x a m p l e dot c o m slash m a n y ret"),
+            Pixel(100, 270, 0x3c_a0_dc),
+            Pixel(340, 405, 0xe6_79_1e),
+            Move(-3, 35),
+            Button(true),
+            Button(false),
+            Pixel(356, 395, 0xe6_79_1e),
+            Move(20, -7),
             Button(true),
             Button(false),
             Terminal(139, 159, "> _"),
-            // It says that there still is one, and only the second time it ends.
-            Keys("e x i t ret"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1978,7 +2190,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "disk-cuts",
-        options: "exit argument=40",
+        options: "exit argument=44",
         exit: 0,
         output: &["files: /var is on the disk", "demo: found", "demo: saved"],
         steps: &[Log("demo: saved"), Quit],
@@ -2243,10 +2455,59 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "archives",
+        options: HEADLESS_OPTIONS,
+        trusts_fake: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("curl -sO https://example.com/example.zip; unzip example.zip\r"),
+            Serial("album/songs/one.txt"),
+            Serial("\x1b]133;D;0"),
+            Type("echo is (cat album/songs/one.txt) (wc -l album/numbers.txt)\r"),
+            Serial("is la la la 2000 album/numbers.txt\r\n"),
+            Type("unzip -l example.zip\r"),
+            Serial("8893"),
+            Serial("album/numbers.txt"),
+            // Only one file, to another directory.
+            Type(
+                "mkdir d; unzip -q example.zip album/numbers.txt -d d; echo in (find d -type f)\r",
+            ),
+            Serial("in d/album/numbers.txt\r\n"),
+            Type("cmp d/album/numbers.txt album/numbers.txt; echo same $status\r"),
+            Serial("same 0\r\n"),
+            // Tar, with what it makes itself, and with a directory elsewhere.
+            Type("tar czf a.tar.gz album; rm -r album; tar tf a.tar.gz\r"),
+            Serial("album/songs/one.txt\r\n"),
+            Type(
+                "tar xf a.tar.gz; tar -xzf a.tar.gz -C d album/songs; echo is (cat d/album/songs/one.txt) (wc -l album/numbers.txt)\r",
+            ),
+            Serial("is la la la 2000 album/numbers.txt\r\n"),
+            // It reads zip files, too.
+            Type("rm -r album; tar xf example.zip; echo is (cat album/songs/one.txt)\r"),
+            Serial("is la la la\r\n"),
+            // Nothing lands outside.
+            Type("mkdir e; curl -sO https://example.com/evil.zip; unzip evil.zip -d e\r"),
+            Serial("\x1b]133;D;"),
+            Type("echo found (find . -name outside -o -name absolute -o -name good)\r"),
+            Serial("found ./e/good\r\n"),
+            // Not even if tar is told not to care.
+            Type("rm e/good; tar xPf evil.zip -C e\r"),
+            Serial("\x1b]133;D;1"),
+            Type("echo found (find . -name outside -o -name absolute -o -name good)\r"),
+            Serial("found ./e/good\r\n"),
+            // To look into an archive takes no more than that. It can't be changed.
+            Type("unzip nothing.zip\r"),
+            Serial("nothing.zip"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
-        output: &["init: not starting anything: services wait for each other in a circle"],
+        output: &["init: not starting anything: chicken: services wait for each other in a circle"],
         ..Test::DEFAULT
     },
 ];
@@ -2556,6 +2817,8 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "net-core",
         "--package",
+        "memory-core",
+        "--package",
         "sound-core",
         "--package",
         "build-c",
@@ -2579,7 +2842,7 @@ fn test(name: &str) -> Result<()> {
                 true => test_disk(&name, test),
                 false => {
                     let trusted = test.trusts_fake.then(internet::authority);
-                    image(&name, test.options, test.doom, test.own_programs(), trusted)
+                    image(&name, test, trusted)
                 }
             }
         })
@@ -2826,13 +3089,14 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
             second_log.display(),
         ))
         .args(["-monitor", "stdio"])
+        .args((!test.reboots).then_some("-no-reboot"))
         .args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
     let end = Instant::now()
-        + if test.doom {
+        + if test.doom || test.slow {
             DOOM_TIMEOUT
         } else {
             TEST_TIMEOUT
@@ -3002,7 +3266,7 @@ fn qemu(iso: Option<&Path>, memory: &str, absolute_mouse: bool, disks: &[Drive])
             "-m",
             memory,
         ])
-        .args(["-no-reboot", "-net", "none"]);
+        .args(["-net", "none"]);
     if let Some(iso) = iso {
         command.arg("-cdrom").arg(iso);
     }
@@ -3043,6 +3307,7 @@ const EMBEDDED: &[&str] = &[
     "files",
     "ipc",
     "keyboard",
+    "memory",
     "names",
     "net",
     "netcard",
@@ -3084,21 +3349,30 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &[
-    "snake", "hang", "printenv", "toybox", "ping", "sudo", "curl",
+    "snake", "hang", "printenv", "toybox", "ping", "sudo", "service", "curl",
 ];
+
+/// The same, but only in `/usr/bin`, where fish finds them. The bootloader doesn't load them
+/// for our old shell, because each file it loads takes some of init's memory.
+const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip"];
 
 /// The same, but the shell only has these where Weston runs.
 const DESKTOP: &[&str] = &["netsurf"];
 
 /// Commands that another program does, but with needs of their own.
-const COMMANDS: &[(&str, &str)] = &[("toybox", "wget")];
+const COMMANDS: &[(&str, &str)] = &[
+    ("toybox", "wget"),
+    ("service", "poweroff"),
+    ("service", "pstree"),
+    ("service", "reboot"),
+];
 
 const TARGET: &str = "x86_64-unknown-none";
 
 /// Builds the kernel, the user programs, and `more` of them. Each call of Cargo takes a
 /// moment, so there are only two.
 fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
-    let mut programs = [PROGRAMS, DESKTOP, EMBEDDED, more].concat();
+    let mut programs = [PROGRAMS, ONLY_IN_USR, DESKTOP, EMBEDDED, more].concat();
     if blood {
         blood_library()?;
         programs.push("greeter");
@@ -3279,8 +3553,12 @@ impl Step {
                     thread::sleep(Duration::from_millis(40));
                     true
                 }
-                Settle => {
-                    thread::sleep(Duration::from_millis(500));
+                Pause(milliseconds) => {
+                    thread::sleep(Duration::from_millis(milliseconds));
+                    true
+                }
+                PowerButton => {
+                    writeln!(monitor, "system_powerdown")?;
                     true
                 }
                 Quit => {
@@ -3305,7 +3583,9 @@ impl Step {
             Attach => "ended before the terminal was there".into(),
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
-            Settle | Quit => "ended by itself".into(),
+            Pause(_) => "ended during a pause".into(),
+            PowerButton => "ended before someone pressed the power button".into(),
+            Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | RightButton(_) | Shake(_) | Wheel(_) | Wiggle(_) => {
                 "ended before using the mouse".into()
             }
@@ -3547,6 +3827,9 @@ fn system_disk() -> PathBuf {
 /// The list of what is in `/usr`, under the name that init looks for.
 const USR_LIST: &str = "usr.list";
 
+/// The image's own service list, under the name that init looks for.
+const SERVICES: &str = "services";
+
 fn make_system_disk(doom: bool) -> Result<()> {
     let disk = system_disk();
     fs::create_dir_all(disk.parent().expect("it's in a directory"))?;
@@ -3662,18 +3945,6 @@ fn shell_files(doom: bool, own: &[&str]) -> Vec<(String, PathBuf)> {
 /// and other keys stop the countdown.
 const MENU_SECONDS: u32 = 3;
 
-/// How much of [`DESKTOP_MEMORY`] the largest program has to leave, in frames. Some are for
-/// its stack and its tables, and the others for programs that run next to it.
-const SPARE_FRAMES: u64 = 2048;
-
-/// How many frames the contents of a program take.
-fn program_frames(file: &[u8]) -> Result<u64> {
-    use object::{Object, ObjectSegment};
-    let file = object::File::parse(file)?;
-    let pages = |start: u64, size: u64| (start + size).div_ceil(4096) - start / 4096;
-    Ok(file.segments().map(|s| pages(s.address(), s.size())).sum())
-}
-
 /// The files of `/usr`: those of `image/usr`, the programs in `bin`, what each of them
 /// needs in `share/needs`, and the data for Doom.
 fn usr(doom: bool) -> Result<Vec<Entry>> {
@@ -3689,16 +3960,12 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
     }
     let user = root().join("user");
     let doom_program = doom.then_some("doom");
-    for name in [PROGRAMS, DESKTOP].concat().into_iter().chain(doom_program) {
+    let programs = [PROGRAMS, ONLY_IN_USR, DESKTOP].concat();
+    for name in programs.into_iter().chain(doom_program) {
         let program = fs::read(built(name))?;
         let needs = fs::read_to_string(user.join(name).join(format!("{name}.needs")))?;
         let parsed = Needs::parse(&needs);
         let parsed = parsed.map_err(|line| format!("{name}.needs: line {line} makes no sense"))?;
-        let frames = program_frames(&program)? + parsed.memory;
-        if frames + SPARE_FRAMES > DESKTOP_MEMORY {
-            let why = "is too large for the memory that a shell has. Raise DESKTOP_MEMORY";
-            return Err(format!("{name} with its {frames} frames {why}").into());
-        }
         // The disk keeps the same contents only once.
         let mut names: Vec<_> = parsed
             .commands()
@@ -3755,16 +4022,17 @@ fn boot_files(
 }
 
 /// Packs the built kernel into a bootable ISO. It can trust one more certificate.
-fn image(
-    name: &str,
-    options: &str,
-    doom: bool,
-    own: &[&str],
-    trusted: Option<&str>,
-) -> Result<PathBuf> {
+fn image(name: &str, test: &Test, trusted: Option<&str>) -> Result<PathBuf> {
     let list = fs::read_to_string(system_disk().with_file_name(USR_LIST))?;
-    let modules = boot_files(name, doom, own, trusted, &list)?;
+    let mut modules = boot_files(name, test.doom, test.own_programs(), trusted, &list)?;
     let target = root().join("target");
+    if let Some(services) = test.services {
+        fs::write(
+            target.join("images").join(name).join("boot").join(SERVICES),
+            services,
+        )?;
+        modules.push(SERVICES.to_owned());
+    }
     let limine = limine(&target)?;
     let files = target.join("images").join(name);
     for file in ["limine-bios.sys", "limine-bios-cd.bin"] {
@@ -3774,7 +4042,7 @@ fn image(
         .chain(modules.iter().map(String::as_str))
         .map(|name| (name, String::new()))
         .collect();
-    let entry = versions::entry("Minux", "boot", options, &names);
+    let entry = versions::entry("Minux", "boot", test.options, &names);
     fs::write(
         files.join("boot/limine.conf"),
         format!("timeout: 0\n\n{entry}"),

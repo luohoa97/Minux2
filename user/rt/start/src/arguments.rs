@@ -2,7 +2,8 @@
 //! it hands it those files, and no others.
 //!
 //! That's a line such as `arguments head tail: -nc read` in the file of needs: the names
-//! of commands, and then rules.
+//! of commands, and then rules. `tar+x` is only for `tar` with the option `-x`. The first line
+//! that fits counts, and it has to know which options have values, like all the others.
 //!
 //! Each argument that isn't an option takes the next of these, and the last one is for
 //! all that are left:
@@ -29,6 +30,10 @@
 //! - `expression`: files are only before the first option, and options are whole words
 //!   with one dash, as for `find`.
 //! - `command`: the first argument is another command, with its own rules.
+//! - `bundle`: the first argument has options even without a dash, as in `tar xf a`. Their
+//!   values are the arguments after it.
+//! - `current=write`: the command gets the current directory too, unless one of its options
+//!   has a file with the mode `into`, because that's where everything goes then.
 //!
 //! An option that has no rule makes no difference, and `-` is never a file.
 
@@ -84,6 +89,9 @@ enum Rule<'a> {
     Words,
     Expression,
     Command,
+    Bundle,
+    /// Not with an option that says where else.
+    Current(Mode),
 }
 
 impl<'a> Rule<'a> {
@@ -115,6 +123,9 @@ impl<'a> Rule<'a> {
             let (options, mode) = rest.split_once('=')?;
             return Some(Self::Last(without(options)?, Mode::parse(mode)?));
         }
+        if let Some(mode) = text.strip_prefix("current=") {
+            return Mode::parse(mode).map(Self::Current);
+        }
         if let Some(rest) = text.strip_prefix("text") {
             return without(rest).map(Self::Text);
         }
@@ -122,6 +133,7 @@ impl<'a> Rule<'a> {
             "words" => Self::Words,
             "expression" => Self::Expression,
             "command" => Self::Command,
+            "bundle" => Self::Bundle,
             _ => match text.split_once(':') {
                 Some((_, "")) => return None,
                 Some((mode, other)) => Self::File(Mode::parse(mode)?, Some(other)),
@@ -167,6 +179,20 @@ impl<'a> Arguments<'a> {
         self.rules().any(|rule| matches!(rule, Rule::Command))
     }
 
+    /// Whether one of the names before the rules is for this command with these arguments.
+    pub(crate) fn fits(self, names: &str, command: &str, arguments: &[&str]) -> bool {
+        names.split_whitespace().any(|name| {
+            let (name, options) = name.split_once('+').unwrap_or((name, ""));
+            name == command && options.chars().all(|option| self.has(option, arguments))
+        })
+    }
+
+    fn has(self, option: char, arguments: &[&str]) -> bool {
+        let mut has = false;
+        self.walk(arguments, |_| {}, |letter| has |= letter == option);
+        has
+    }
+
     fn effect(self, is_it: impl Fn(&str) -> bool) -> Option<Effect> {
         self.rules().find_map(|rule| match rule {
             Rule::Option(name, effect) if is_it(name) => Some(effect),
@@ -190,6 +216,18 @@ impl<'a> Arguments<'a> {
         let has_options = !self.rules().any(|rule| matches!(rule, Rule::Words));
         let is_expression = self.rules().any(|rule| matches!(rule, Rule::Expression));
         let mut all = arguments.iter().copied();
+        let is_bundle = self.rules().any(|rule| matches!(rule, Rule::Bundle));
+        let first = arguments.first().filter(|word| !word.starts_with('-'));
+        if let Some(word) = first.filter(|_| is_bundle) {
+            all.next();
+            for letter in word.chars() {
+                letters(letter);
+                if let Some(effect) = self.effect_of_letter(letter) {
+                    let takes = matches!(effect, Effect::Value | Effect::File(_));
+                    part(Part::Option(effect, takes.then(|| all.next()).flatten()));
+                }
+            }
+        }
         while let Some(word) = all.next() {
             if !has_options || word == "-" || !word.starts_with('-') {
                 if is_expression && matches!(word, "(" | "!") {
@@ -298,7 +336,10 @@ impl<'a> Arguments<'a> {
         }
         let mut number = 0;
         let mut any = false;
-        let mut current = None;
+        let mut current = self.rules().find_map(|rule| match rule {
+            Rule::Current(mode) => Some(mode),
+            _ => None,
+        });
         let mut current_without_files = None;
         let each = |part: Part<'w>| match part {
             Part::Word(word) => {
@@ -311,7 +352,12 @@ impl<'a> Arguments<'a> {
                     }
                 }
             }
-            Part::Option(Effect::File(mode), Some(word)) if word != "-" => f(word, mode),
+            Part::Option(Effect::File(mode), Some(word)) if word != "-" => {
+                if mode == Mode::Into {
+                    current = None;
+                }
+                f(word, mode);
+            }
             Part::Option(Effect::Current(mode), _) => current = Some(mode),
             Part::Option(Effect::CurrentWithoutFiles(mode), _) => {
                 current_without_files = Some(mode);
