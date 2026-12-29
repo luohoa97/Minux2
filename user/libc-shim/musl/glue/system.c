@@ -230,6 +230,17 @@ int setpriority(int kind, id_t who, int priority) { return 0; }
 int getloadavg(double *to, int count) { return -1; }
 pid_t getsid(pid_t process) { return 1; }
 
+/* These two take times of every clock already. */
+int pthread_mutex_clocklock(pthread_mutex_t *mutex, clockid_t clock, const struct timespec *end) {
+    return pthread_mutex_timedlock(mutex, end);
+}
+int pthread_cond_clockwait(pthread_cond_t *condition, pthread_mutex_t *mutex, clockid_t clock,
+                           const struct timespec *end) {
+    return pthread_cond_timedwait(condition, mutex, end);
+}
+
+int pthread_cancel(pthread_t thread) { return ENOSYS; }
+
 int pthread_setcancelstate(int state, int *old) {
     if (old)
         *old = PTHREAD_CANCEL_ENABLE;

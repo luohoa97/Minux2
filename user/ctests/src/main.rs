@@ -31,6 +31,8 @@ const MEMORY: u64 = 4096;
 
 unsafe extern "C" {
     safe fn test_library() -> i32;
+    safe fn test_general() -> i32;
+    safe fn test_trees() -> i32;
     safe fn test_pictures() -> i32;
     safe fn test_files() -> i32;
     safe fn test_keyboard() -> i32;
@@ -70,7 +72,7 @@ fn main(argument: usize) -> u64 {
             Ok(()) => test_keyboard(),
             Err(_) => return 4,
         },
-        5 => test_files() + test_file_service(),
+        5 => test_files() + test_file_service() + test_trees(),
         6 => test_waiting(),
         7 => test_wayland(),
         8 => test_unicode_and_dates(),
@@ -86,6 +88,7 @@ fn main(argument: usize) -> u64 {
             return 6;
         }
         10 => test_drawing(),
+        14 => test_general(),
         9 => {
             let Ok(grant) = capability(shell::NETWORK) else {
                 return 5;

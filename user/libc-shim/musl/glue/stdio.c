@@ -262,3 +262,13 @@ int wscanf(const wchar_t *__restrict format, ...) {
 int fwscanf(FILE *__restrict file, const wchar_t *__restrict format, ...) {
     WITH_ARGUMENTS(vfwscanf(file, format, arguments));
 }
+
+char *gets(char *to) {
+    size_t length = 0;
+    int next;
+
+    while ((next = getchar()) != EOF && next != '\n')
+        to[length++] = next;
+    to[length] = 0;
+    return next == EOF && !length ? 0 : to;
+}

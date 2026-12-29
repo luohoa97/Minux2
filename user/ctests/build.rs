@@ -11,6 +11,8 @@ fn main() {
         .flag("-Werror")
         // Otherwise the compiler works out the results itself.
         .flag("-fno-builtin")
+        // Some tests change how it rounds.
+        .flag("-frounding-math")
         .uses("cairo")
         .uses("mbedtls")
         .uses("pixman")
@@ -19,6 +21,7 @@ fn main() {
         .uses("zlib")
         .file("c/drawing.c")
         .file("c/files.c")
+        .file("c/general.c")
         .file("c/internet.c")
         .file("c/keyboard.c")
         .file("c/library.c")

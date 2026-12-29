@@ -47,6 +47,8 @@ pthread_t pthread_self(void);
 /* Nothing can cancel a thread. */
 #define PTHREAD_CANCEL_ENABLE 0
 #define PTHREAD_CANCEL_DISABLE 1
+/* Threads can't be cancelled here, so this fails. */
+int pthread_cancel(pthread_t thread);
 int pthread_setcancelstate(int state, int *old);
 int pthread_equal(pthread_t a, pthread_t b);
 int pthread_setname_np(pthread_t thread, const char *name);
@@ -74,6 +76,9 @@ int pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *how);
 int pthread_mutex_destroy(pthread_mutex_t *mutex);
 int pthread_mutex_lock(pthread_mutex_t *mutex);
 int pthread_mutex_trylock(pthread_mutex_t *mutex);
+int pthread_mutex_clocklock(pthread_mutex_t *mutex, clockid_t clock, const struct timespec *end);
+int pthread_cond_clockwait(pthread_cond_t *condition, pthread_mutex_t *mutex, clockid_t clock,
+                           const struct timespec *end);
 int pthread_mutex_timedlock(pthread_mutex_t *mutex, const struct timespec *end);
 int pthread_mutex_unlock(pthread_mutex_t *mutex);
 

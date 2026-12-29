@@ -506,6 +506,7 @@ const TESTS: &[Test] = &[
         "printf says 42 0.50 ok",
         "fprintf says 42 0.50 ok"
     ),
+    c_test!("c-general", 14, "general: 0 failures"),
     // The checksums are what Pixman 0.46.4 gets on Linux.
     c_test!(
         "c-pixman",

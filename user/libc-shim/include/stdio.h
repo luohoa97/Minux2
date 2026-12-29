@@ -117,6 +117,10 @@ int pclose(FILE *file);
 
 /* Every function takes the lock for as long as it runs. These two take it for longer, for
    all files. */
+/* Old C++ still has it. */
+#if defined(__cplusplus) && __cplusplus <= 201103L
+char *gets(char *to);
+#endif
 void flockfile(FILE *file);
 int ftrylockfile(FILE *file);
 void funlockfile(FILE *file);
