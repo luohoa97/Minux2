@@ -597,6 +597,7 @@ const TESTS: &[Test] = &[
     program_test!("screen", 24),
     program_test!("files", 25),
     program_test!("registers", 26),
+    program_test!("page-faults", 27),
     stress_test!("stress-1", 1),
     stress_test!("stress-2", 2),
     stress_test!("stress-4", 4),
