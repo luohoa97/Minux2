@@ -36,7 +36,8 @@ pub fn inside(name: &str) -> Option<&'static [u8]> {
 }
 
 /// What starts if an image's own list doesn't work: fish on the whole screen, to look
-/// around, and to restart into another version.
+/// around, and to turn the computer off. A broken list has nothing to do with the files, so
+/// those are there.
 pub const RESCUE: &[Service] = CONSOLE;
 
 /// The first must be the name server, since every other program uses it.

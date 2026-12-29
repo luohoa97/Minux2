@@ -60,6 +60,7 @@ const SIDE_TURN: i32 = 1500;
 
 unsafe extern "C" {
     fn minux_start(count: c_int, arguments: *const *const c_char, quit: extern "C" fn());
+    fn minux_wants_input() -> c_int;
     fn minux_mouse(down: c_int, right: c_int);
     fn doomgeneric_Tick();
     fn chdir(path: *const c_char) -> c_int;
@@ -85,7 +86,6 @@ struct Game {
 /// Turns places of the mouse into turns of the player.
 #[derive(Default)]
 struct Mouse {
-    last: Option<i32>,
     /// Whether it moved since it came. Someone who only uses the keyboard may have left
     /// it at the side.
     moved: bool,
@@ -93,9 +93,9 @@ struct Mouse {
 }
 
 impl Mouse {
-    /// `place` is how far it is from the left, and the width of the picture. Returns how
-    /// far to turn right since the last call.
-    fn turn(&mut self, place: Option<(i32, i32)>, now: u64) -> i32 {
+    /// `place` is how far it is from the left, and the width of the picture. `distance` is
+    /// how far it moved to the right since the last call. Returns how far to turn right.
+    fn turn(&mut self, place: Option<(i32, i32)>, distance: i32, now: u64) -> i32 {
         let passed = (now - core::mem::replace(&mut self.time, now)).min(100) as i32;
         let Some((x, width)) = place else {
             *self = Self {
@@ -104,7 +104,6 @@ impl Mouse {
             };
             return 0;
         };
-        let distance = self.last.replace(x).map_or(0, |last| x - last);
         self.moved |= distance != 0;
         let side = width / SIDE;
         // Negative on the left.
@@ -274,15 +273,19 @@ extern "C" fn DG_SetWindowTitle(_title: *const c_char) {}
 /// Both must be valid for writes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
+    // SAFETY: there is one thread.
+    if unsafe { minux_wants_input() } == 0 {
+        // It all waits, and so does how far the mouse moved.
+        return 0;
+    }
     let Some((code, down)) = next_key() else {
-        let (button, turn) = game(|game| {
-            let place = game.window.pointer();
-            Ok((game.button, game.mouse.turn(place, clock())))
-        });
-        // SAFETY: Doom is ready for events when it asks for keys.
-        unsafe { minux_mouse(button.into(), turn) };
+        tell_mouse();
         return 0;
     };
+    if !down {
+        // Doom doesn't ask again in this step.
+        tell_mouse();
+    }
     // SAFETY: the caller guarantees it.
     unsafe {
         pressed.write(down.into());
@@ -291,8 +294,20 @@ unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
     1
 }
 
-/// Doom asks until there are no more, and then moves the game on by one step. Returns
-/// Doom's own number for a key, and whether it's down.
+/// Tells Doom about the mouse. This must run once in each step, at its end, because Doom only
+/// looks at the last movement.
+fn tell_mouse() {
+    let (button, turn) = game(|game| {
+        let place = game.window.pointer();
+        let distance = game.window.take_moved();
+        Ok((game.button, game.mouse.turn(place, distance, clock())))
+    });
+    // SAFETY: Doom is ready for events when it asks for keys.
+    unsafe { minux_mouse(button.into(), turn) };
+}
+
+/// Doom asks until there are no more or a key went up, and then moves the game on by one
+/// step. Returns Doom's own number for a key, and whether it's down.
 fn next_key() -> Option<(u8, bool)> {
     game(|game| {
         // If this also went up by then, it would do nothing.
