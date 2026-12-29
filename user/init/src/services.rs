@@ -699,6 +699,18 @@ const MORE_TERMINAL: Service = Service {
     ..WESTON_TERMINAL
 };
 
+/// What a terminal uses where there is a panel. It starts after that, because otherwise its
+/// window could be under the panel. When the panel crashes, the terminal stays.
+const AFTER_PANEL: &[Use] = &[
+    USES_WESTON[0],
+    FROM_FILES,
+    FROM_POOL,
+    Use {
+        role: "panel",
+        provider: "panel",
+    },
+];
+
 /// What people get, with Weston instead of Easton. It starts without any window.
 pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
@@ -710,6 +722,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         keep: Keep::WhenAsked,
+        uses: AFTER_PANEL,
         ..WESTON_TERMINAL
     },
     Service {
@@ -725,6 +738,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     SOUND_SERVICE,
     Service {
         name: "terminal-2",
+        uses: AFTER_PANEL,
         ..MORE_TERMINAL
     },
     Service {
@@ -735,6 +749,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "terminal-3",
+        uses: AFTER_PANEL,
         ..MORE_TERMINAL
     },
     Service {
@@ -745,6 +760,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "terminal-4",
+        uses: AFTER_PANEL,
         ..MORE_TERMINAL
     },
     Service {
@@ -756,20 +772,6 @@ pub const WESTON_DESKTOP: &[Service] = &[
     BROWSER,
     MEMORY_SERVICE,
 ];
-
-/// Opens by itself, but not before the panel is there. Otherwise its place would depend on
-/// which of them is faster.
-const FIRST_TERMINAL: Service = Service {
-    uses: &[
-        USES_WESTON[0],
-        FROM_FILES,
-        Use {
-            role: "panel",
-            provider: "panel",
-        },
-    ],
-    ..WESTON_TERMINAL
-};
 
 /// The same with labwc. A right click opens a menu for terminals.
 pub const LABWC_DESKTOP: &[Service] = &[
@@ -834,7 +836,10 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
         extras: &online_panel_extras(&[WESTON_TERMINAL.name]),
         ..WESTON_PANEL
     },
-    FIRST_TERMINAL,
+    Service {
+        uses: AFTER_PANEL,
+        ..WESTON_TERMINAL
+    },
     Service {
         keep: Keep::Once,
         ..WESTON_FISH
@@ -856,7 +861,10 @@ pub const WESTON_ONCE: &[Service] = &[
     WESTON_INPUT_DRIVER,
     WESTON,
     WESTON_PANEL,
-    FIRST_TERMINAL,
+    Service {
+        uses: AFTER_PANEL,
+        ..WESTON_TERMINAL
+    },
     Service {
         keep: Keep::Once,
         ..OFFLINE_WESTON_FISH
