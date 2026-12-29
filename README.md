@@ -101,7 +101,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/dbus/` | libdbus 1.16.4, with which C programs and Qt use it |
 | `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
-| `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel and the libraries for that, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
+| `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel, settings and notifications, and the libraries for them, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
 | `user/gtk/` | What changes in [GTK](https://www.gtk.org) 4.24.1 and the libraries from GNOME around it, in `patches/`, what stands in for programs that a computer may not have, in `host/`, and what each program needs. `xtask/src/gtk.rs` lists all packages |
 | `user/swaybg/` | [swaybg](https://github.com/swaywm/swaybg) 1.2.2, unchanged, which draws LXQt's wallpaper |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
@@ -241,12 +241,13 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
 - Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The wallpaper may only do the second.
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
-- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, and *File Associations* has the default programs. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
+- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
 - The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
 - Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
-- There is only English so far, no file manager and no notifications. LXQt's parts talk to each other over [the bus](#the-bus), so a page of the settings only opens once.
+- Notifications show up in a corner of the screen. A program can send some if its `.needs` file has `bus talk org.freedesktop.Notifications`, with the calls that desktops on Linux use. Where they appear and how long they stay is in *Desktop Notifications* in the settings, with a button for an example. A click on one doesn't raise the window it came from.
+- There is only English so far, and no file manager. LXQt's parts talk to each other over [the bus](#the-bus), so a page of the settings only opens once.
 
 ## GTK
 

@@ -115,7 +115,7 @@ index d2de1b9..ab5cf5b 100644
 +    return QProcess::splitCommand(command).value(0);
  }
 diff --git a/liblxqt/lxqtsingleapplication.cpp b/liblxqt/lxqtsingleapplication.cpp
-index 104c6e6..742d310 100644
+index 104c6e6..8b20b6f 100644
 --- a/liblxqt/lxqtsingleapplication.cpp
 +++ b/liblxqt/lxqtsingleapplication.cpp
 @@ -55,7 +55,9 @@ SingleApplication::SingleApplication(int &argc, char **argv, StartOptions option
@@ -517,6 +517,71 @@ index f13b3f3..ed6cd85 100644
 -add_subdirectory(autostart)
 -add_subdirectory(xdg)
  
+diff --git a/lxqt-notificationd/src/CMakeLists.txt b/lxqt-notificationd/src/CMakeLists.txt
+index 10d48c5..ac392d3 100644
+--- a/lxqt-notificationd/src/CMakeLists.txt
++++ b/lxqt-notificationd/src/CMakeLists.txt
+@@ -42,7 +42,7 @@ target_link_libraries(lxqt-notificationd
+     Qt6::DBus
+     lxqt
+     KF6::WindowSystem
+-    LayerShellQtInterface
++    LayerShellQt::Interface
+ )
+ 
+ install(TARGETS
+diff --git a/lxqt-notificationd/src/notification.cpp b/lxqt-notificationd/src/notification.cpp
+index 82318ff..99c1894 100644
+--- a/lxqt-notificationd/src/notification.cpp
++++ b/lxqt-notificationd/src/notification.cpp
+@@ -32,9 +32,6 @@
+ #include <QtDBus/QDBusArgument>
+ #include <QDebug>
+ #include <XdgIcon>
+-#include <KWindowSystem>
+-#include <KF6/KWindowSystem/KX11Extras>
+-#include <KF6/KWindowSystem/KWindowInfo>
+ #include <QEnterEvent>
+ #include <QMouseEvent>
+ #include <QPushButton>
+@@ -335,35 +332,14 @@ void Notification::linkHovered(const QString& link)
+ void Notification::mouseReleaseEvent(QMouseEvent * event)
+ {
+ //    qDebug() << "CLICKED" << event;
+-    QString appName;
+-    QString windowTitle;
+-
+     if (m_actionWidget && m_actionWidget->hasDefaultAction())
+     {
+         emit actionTriggered(m_actionWidget->defaultAction());
+         return;
+     }
+ 
+-    const auto ids = KX11Extras::stackingOrder();
+-    for (const WId &i : ids)
+-    {
+-        KWindowInfo info = KWindowInfo(i, NET::WMName | NET::WMVisibleName);
+-        appName = info.name();
+-        windowTitle = info.visibleName();
+-        // qDebug() << "    " << i << "APPNAME" << appName << "TITLE" << windowTitle;
+-        if (appName.isEmpty())
+-        {
+-            QWidget::mouseReleaseEvent(event);
+-            return;
+-        }
+-        if (appName == appLabel->text() || windowTitle == appLabel->text())
+-        {
+-            if (auto w = QWidget::find(i))
+-                 w->raise();
+-            closeButton_clicked();
+-            return;
+-        }
+-    }
++    // It can't see the windows of others, so it can't raise the right one.
++    QWidget::mouseReleaseEvent(event);
+ }
+ 
+ NotificationTimer::NotificationTimer(QObject *parent)
 diff --git a/lxqt-panel/cmake/BuildPlugin.cmake b/lxqt-panel/cmake/BuildPlugin.cmake
 index de73f23..bc2bc89 100644
 --- a/lxqt-panel/cmake/BuildPlugin.cmake
