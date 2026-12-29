@@ -353,8 +353,8 @@ impl Init {
             }
         }
         // Reading a program takes a page table for every 2 MB, and there are some above those.
-        // The rest is for init's own objects.
-        let mut total = 32;
+        // The rest is for init's own objects, of which a long list needs more.
+        let mut total = 96;
         for (i, service) in services.iter().enumerate() {
             total += service.frames + 2;
             let is_new = !services[..i].iter().any(|s| s.loaded == service.loaded);
