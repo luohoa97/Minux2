@@ -1,0 +1,7 @@
+window
+# A shell comes with it.
+terminal
+memory
+directory /etc/xdg/weston
+directory /usr/share/fonts
+directory /etc/fonts

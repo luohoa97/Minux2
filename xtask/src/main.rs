@@ -1374,6 +1374,21 @@ const TESTS: &[Test] = &[
             Terminal(280, 157, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
             Terminal(280, 157, "\nhi"),
+            // The launcher knows the browser from the settings.
+            Keys(
+                "ret c l e a r semicolon e c h o spc shift-4 shift-b shift-r shift-o shift-w shift-s shift-e shift-r ret",
+            ),
+            Terminal(280, 157, "netsurf\n"),
+            // A shell can open a terminal too, which ends with the shell in it.
+            Keys(
+                "w e s t o n minus t e r m i n a l semicolon e c h o spc e n d minus shift-4 s t a t u s ret",
+            ),
+            Terminal(312, 189, "> _"),
+            // Its shell can still reach what asks about permissions.
+            Keys("p e r m i s s i o n s ret"),
+            Terminal(312, 189, "no downloaded program asked"),
+            Keys("e x i t spc 3 ret"),
+            Terminal(280, 157, "\nend-3"),
             // The browser, from its category in the menu.
             Point(14, 784),
             Button(true),
