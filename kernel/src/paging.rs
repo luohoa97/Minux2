@@ -34,6 +34,8 @@ pub enum Access {
     Execute,
     /// Uncached read and write, for device registers.
     Device,
+    /// The same, for programs.
+    Registers,
     /// Pixels, for programs.
     Screen,
     /// Files loaded with the kernel, for programs.
@@ -48,6 +50,7 @@ impl Access {
                 Self::ReadWrite => WRITABLE | NO_EXECUTE,
                 Self::Execute => 0,
                 Self::Device => WRITABLE | UNCACHED | NO_EXECUTE,
+                Self::Registers => WRITABLE | UNCACHED | NO_OBJECT | NO_EXECUTE,
                 Self::Screen => WRITABLE | WRITE_COMBINING | NO_OBJECT | NO_EXECUTE,
                 Self::File => NO_OBJECT | NO_EXECUTE,
             }
@@ -129,7 +132,7 @@ impl AddressSpace {
     }
 
     /// Empties the user half. Calls `f` with every frame that was mapped there,
-    /// except for the screen's, and every table it needed.
+    /// except for those that no object is made of, and every table it needed.
     ///
     /// # Safety
     /// The address space must not be active.

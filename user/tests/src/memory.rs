@@ -6,8 +6,9 @@ use rt::{
     Notification,
     loader::{Child, WINDOW, read_shared, write_shared},
     object::{
-        Status, acknowledge, bind, copy, copy_to, delete, make, make_region, map, map_table,
-        narrow, port_read, port_write, port_write_16, reset, status, unmap, watch,
+        Status, acknowledge, bind, copy, copy_to, delete, frame_address, make, make_region, map,
+        map_registers, map_table, narrow, port_read, port_read_32, port_write, port_write_16,
+        port_write_32, reset, status, unmap, watch,
     },
     syscall,
 };
@@ -361,4 +362,87 @@ pub fn files(t: &mut Tests, first: u64, count: u64) {
         ),
         true,
     );
+}
+
+/// Reads a register of a device on the first PCI bus.
+fn read_pci(device: u32, register: u32) -> u32 {
+    ok(port_write_32(
+        init::PORTS,
+        0xcf8,
+        1 << 31 | device << 11 | register,
+    ));
+    ok(port_read_32(init::PORTS, 0xcfc))
+}
+
+/// The registers of a device can be mapped, and nothing else can that way.
+pub fn registers(t: &mut Tests) {
+    // Four bytes at once need all four ports.
+    let ports = ok(narrow(init::PORTS, 0xcf8, 0xcfe));
+    check(port_read_32(ports, 0xcfc), Err(Error::BadArgument));
+    check(port_write_32(ports, 0xcfc, 0), Err(Error::BadArgument));
+    let write_only = ok(copy(init::PORTS, rights::WRITE, 0));
+    check(port_read_32(write_only, 0xcf8), Err(Error::MissingRight));
+    let read_only = ok(copy(init::PORTS, rights::READ, 0));
+    check(port_write_32(read_only, 0xcf8, 0), Err(Error::MissingRight));
+
+    // QEMU's screen has some, which say what it is.
+    let screen = (0..32).find(|device| read_pci(*device, 0) == 0x1111_1234);
+    let screen = screen.expect("QEMU has one");
+    let frame = u64::from(read_pci(screen, 0x18)) / abi::FRAME_SIZE;
+    log!("registers at frame {frame:#x}");
+    let mine = ok(narrow(init::REGISTERS, frame, frame));
+    check(narrow(mine, frame, frame + 1), Err(Error::BadArgument));
+    // SAFETY: nothing else uses the window here, and it's only read.
+    let map = |space, registers, frame| unsafe { map_registers(space, registers, WINDOW, frame) };
+    check(map(init::SPACE, mine, frame + 1), Err(Error::BadArgument));
+    check(map(init::SPACE, mine, u64::MAX), Err(Error::BadArgument));
+    check(map(init::SPACE, init::SCREEN, frame), Err(Error::BadHandle));
+    for keep in [rights::READ, rights::WRITE] {
+        let less = ok(copy(mine, keep, 0));
+        check(map(init::SPACE, less, frame), Err(Error::MissingRight));
+    }
+    ok(map(init::SPACE, mine, frame));
+    check(map(init::SPACE, mine, frame), Err(Error::AlreadyMapped));
+    // SAFETY: it's mapped, and reading this one changes nothing.
+    let id = unsafe { ((WINDOW + 0x500) as *const u16).read_volatile() };
+    check((0xb0c0..=0xb0cf).contains(&id), true);
+    // SAFETY: nothing uses the page anymore.
+    ok(unsafe { unmap(init::SPACE, WINDOW) });
+
+    // Not the first megabyte, the interrupt controllers, or the screen's pixels.
+    let pixels = u64::from(read_pci(screen, 0x10) & !0xf) / abi::FRAME_SIZE;
+    for frame in [0, 0xb8, 0xff, 0xf_ec00, 0xf_ee00, pixels, u32::MAX.into()] {
+        let error = map(init::SPACE, init::REGISTERS, frame);
+        check(error, Err(Error::BadArgument));
+    }
+
+    // Nor any memory.
+    let frame = ok(make(t.memory, kind::FRAME));
+    let address = ok(frame_address(init::DMA, frame));
+    check(address % abi::FRAME_SIZE, 0);
+    // QEMU has 128 MB here.
+    for frame in (0..128 << 20 >> 12).chain([address / abi::FRAME_SIZE]) {
+        let error = map(init::SPACE, init::REGISTERS, frame);
+        check(error, Err(Error::BadArgument));
+    }
+    let other = ok(make(t.memory, kind::FRAME));
+    check(ok(frame_address(init::DMA, other)) == address, false);
+    check(frame_address(init::REGISTERS, frame), Err(Error::BadHandle));
+    check(frame_address(init::DMA, t.memory), Err(Error::BadHandle));
+    let useless = ok(copy(init::DMA, rights::GRANT, 0));
+    check(frame_address(useless, frame), Err(Error::MissingRight));
+    let read_only = ok(copy(frame, rights::READ, 0));
+    check(
+        frame_address(init::DMA, read_only),
+        Err(Error::MissingRight),
+    );
+
+    // A program can end with registers still mapped.
+    let region = ok(make_region(t.memory, 16));
+    let space = ok(make(region, kind::SPACE));
+    ok(rt::loader::add_tables(region, space, WINDOW));
+    let frame = u64::from(read_pci(screen, 0x18)) / abi::FRAME_SIZE;
+    ok(map(space, mine, frame));
+    ok(reset(region));
+    ok(make(region, kind::SPACE));
 }

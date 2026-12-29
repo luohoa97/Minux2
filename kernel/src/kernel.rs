@@ -3,7 +3,7 @@
 
 use crate::{
     ipc,
-    memory::Memory,
+    memory::{Memory, Occupied},
     paging::{self, Access, AddressSpace, DirectMap, MapError},
     thread::{self, Program},
 };
@@ -51,6 +51,7 @@ pub struct Kernel {
     memory: DirectMap,
     screen: Option<Screen>,
     files: Files,
+    occupied: Occupied,
 }
 
 static mut KERNEL: Option<Kernel> = None;
@@ -73,6 +74,7 @@ pub fn take_over(
 ) {
     /// Smaller pieces aren't worth a handle. They stay unused.
     const WORTH_IT: usize = 64;
+    let occupied = memory.occupied;
     let mut objects = Objects::new(memory.records);
     memory.frames.finish(|frames| {
         let size = frames.len();
@@ -88,6 +90,7 @@ pub fn take_over(
         memory: memory.direct_map,
         screen,
         files,
+        occupied,
     };
     // SAFETY: as in `with`.
     unsafe { (&raw mut KERNEL).write(Some(kernel)) };
@@ -295,6 +298,38 @@ impl Kernel {
         unsafe { self.space(space).map_with_tables(page, frame, Access::File) }.map_err(map_error)
     }
 
+    /// Maps a page of device registers for a program. `number` is their physical
+    /// address in frames.
+    pub fn map_registers(
+        &mut self,
+        space: ObjectId,
+        registers: u64,
+        page: u64,
+        number: u64,
+    ) -> Result<(), Error> {
+        let number = u32::try_from(number).map_err(|_| Error::BadArgument)?;
+        let mut covered = false;
+        let both = Rights::READ.union(Rights::WRITE);
+        self.check_device(registers, both, |object| match object {
+            Object::Registers(span) => {
+                covered = span.contains(number);
+                true
+            }
+            _ => false,
+        })?;
+        if !covered || !paging::is_user_page(page) || self.occupied.contains(number) {
+            return Err(Error::BadArgument);
+        }
+        let frame = Frame::number(number as usize);
+        // SAFETY: there is no memory at this address, and nothing that the kernel
+        // uses. What the device does is up to whoever handed out the capability.
+        unsafe {
+            self.space(space)
+                .map_with_tables(page, frame, Access::Registers)
+        }
+        .map_err(map_error)
+    }
+
     pub fn map_table(
         &mut self,
         space: ObjectId,
@@ -403,7 +438,7 @@ impl Kernel {
     }
 
     pub fn narrow(&self, handle: u64, first: u64, last: u64) -> Result<u64, Error> {
-        let number = |n| u16::try_from(n).map_err(|_| Error::BadArgument);
+        let number = |n| u32::try_from(n).map_err(|_| Error::BadArgument);
         let span = Span::new(number(first)?, number(last)?).ok_or(Error::BadArgument)?;
         let capability = self.look_up(|_, table| table.lookup(handle))?;
         let narrow = capability.narrow(span).map_err(copy_error)?;

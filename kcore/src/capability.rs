@@ -12,6 +12,10 @@ pub enum Object {
     Ports(Span),
     /// Lines of the interrupt controller.
     Interrupts(Span),
+    /// Physical addresses of device registers, in frames.
+    Registers(Span),
+    /// Learning where frames are in physical memory, which devices need to know.
+    Dma,
     /// The screen's pixels.
     Screen,
     /// A file that was loaded with the kernel, by its number.
@@ -24,12 +28,12 @@ pub enum Object {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Span {
-    first: u16,
-    last: u16,
+    first: u32,
+    last: u32,
 }
 
 impl Span {
-    pub const fn new(first: u16, last: u16) -> Option<Self> {
+    pub const fn new(first: u32, last: u32) -> Option<Self> {
         if first <= last {
             Some(Self { first, last })
         } else {
@@ -37,12 +41,12 @@ impl Span {
         }
     }
 
-    pub const fn contains(self, number: u16) -> bool {
+    pub const fn contains(self, number: u32) -> bool {
         self.first <= number && number <= self.last
     }
 
     /// The only number in it, if there is just one.
-    pub const fn single(self) -> Option<u16> {
+    pub const fn single(self) -> Option<u32> {
         if self.first == self.last {
             Some(self.first)
         } else {
@@ -101,7 +105,7 @@ pub struct Capability {
 pub enum CopyError {
     /// The capability has a badge, which can't change any more.
     HasBadge,
-    /// The capability is not for ports or interrupts, or doesn't cover these.
+    /// The capability is not for ports, interrupts or registers, or doesn't cover these.
     BadSpan,
 }
 
@@ -127,7 +131,7 @@ impl Capability {
         })
     }
 
-    /// The same capability for only some of its ports or interrupts.
+    /// The same capability for only some of its ports, interrupts or registers.
     pub fn narrow(self, to: Span) -> Result<Self, CopyError> {
         let object = match self.object {
             Object::Ports(all) if all.contains(to.first) && all.contains(to.last) => {
@@ -135,6 +139,9 @@ impl Capability {
             }
             Object::Interrupts(all) if all.contains(to.first) && all.contains(to.last) => {
                 Object::Interrupts(to)
+            }
+            Object::Registers(all) if all.contains(to.first) && all.contains(to.last) => {
+                Object::Registers(to)
             }
             _ => return Err(CopyError::BadSpan),
         };
@@ -337,7 +344,7 @@ mod proofs {
         }
     }
 
-    /// Narrowing never reaches a port or interrupt the original didn't cover.
+    /// Narrowing never reaches a port, interrupt or register the original didn't cover.
     #[kani::proof]
     fn narrow_never_reaches_further() {
         let original: Capability = kani::any();
@@ -345,12 +352,13 @@ mod proofs {
         kani::assume(to.is_some());
         let result = original.narrow(to.unwrap());
         kani::cover!(result.is_ok());
-        let number: u16 = kani::any();
+        let number: u32 = kani::any();
         if let Ok(narrow) = result {
             assert!(narrow.rights == original.rights && narrow.badge == original.badge);
             match (original.object, narrow.object) {
                 (Object::Ports(all), Object::Ports(some))
-                | (Object::Interrupts(all), Object::Interrupts(some)) => {
+                | (Object::Interrupts(all), Object::Interrupts(some))
+                | (Object::Registers(all), Object::Registers(some)) => {
                     assert!(!some.contains(number) || all.contains(number));
                 }
                 _ => panic!("the kind changed"),

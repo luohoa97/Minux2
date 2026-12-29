@@ -64,8 +64,8 @@ pub const RESET: u64 = 10;
 /// write right, and the grant right on what is copied. Returns the new handle
 /// in `rdi`.
 pub const COPY: u64 = 11;
-/// Copies the capability in `rdi` for only the ports or interrupts from `rsi`
-/// up to and including `rdx`. Returns the new handle in `rdi`.
+/// Copies the capability in `rdi` for only the ports, interrupts or frames of
+/// registers from `rsi` up to and including `rdx`. Returns the new handle in `rdi`.
 pub const NARROW: u64 = 12;
 /// Removes the capability in `rdi` from the program's own table.
 pub const DELETE: u64 = 13;
@@ -138,6 +138,26 @@ pub const FILE: u64 = 31;
 /// only to read. Needs the write right on the space, and the read right on the
 /// file.
 pub const MAP_FILE: u64 = 32;
+
+/// Reads the 32 bits at I/O port `rsi` into `rdi`. The capability in `rdi` must
+/// cover the next three ports too. Needs the read right.
+pub const PORT_READ_32: u64 = 33;
+/// Writes the 32 bits in `rdx` to I/O port `rsi`, as with [`PORT_READ_32`]. Needs
+/// the write right.
+pub const PORT_WRITE_32: u64 = 34;
+/// Maps the registers of a device at address `rdx` of the space in `rdi`, to read
+/// and write. `r10` is their physical address divided by [`FRAME_SIZE`], and the
+/// capability in `rsi` must cover it. Never works for memory, the screen, or what
+/// the kernel uses itself. Needs the write right on both, and the read right on
+/// the registers.
+pub const MAP_REGISTERS: u64 = 35;
+/// Returns the physical address of the frame in `rsi` in `rdi`, for a device that
+/// reads or writes memory by itself. The capability in `rdi` allows that. Needs
+/// the read right on it, and both the read and the write right on the frame.
+///
+/// A device can reach all memory, so whoever controls one is trusted with
+/// everything. It must also stop before the frame is used for something else.
+pub const FRAME_ADDRESS: u64 = 36;
 
 pub const FILE_NAME: usize = 16;
 
@@ -275,7 +295,11 @@ pub mod init {
     pub const PORTS: u64 = 3;
     pub const INTERRUPTS: u64 = 4;
     pub const SCREEN: u64 = 5;
+    /// The registers of all devices.
+    pub const REGISTERS: u64 = 6;
+    /// Allows [`super::FRAME_ADDRESS`].
+    pub const DMA: u64 = 7;
     /// Its argument has the number of regions in bits 32 to 47. After them come
     /// the files loaded with the kernel, and bits 48 to 63 say how many.
-    pub const FIRST_REGION: u64 = 6;
+    pub const FIRST_REGION: u64 = 8;
 }

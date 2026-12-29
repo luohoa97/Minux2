@@ -55,6 +55,7 @@ fn main(argument: usize) -> u64 {
         23 => memory::devices(&mut t),
         24 => memory::screen(&mut t),
         25 => memory::files(&mut t, init::FIRST_REGION + regions, files),
+        26 => memory::registers(&mut t),
         _ => return 1,
     }
     log!("all as expected");
