@@ -2427,6 +2427,37 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "weston-netsurf-local",
+        slow: true,
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            // A file that NetSurf can read, and would show in red.
+            Keys("m k d i r spc minus p spc dot n e t s u r f semicolon"),
+            Keys("e c h o spc apostrophe shift-comma b o d y spc b g c o l o r equal r e d"),
+            Keys("shift-dot apostrophe spc shift-dot spc dot n e t s u r f slash a ret"),
+            // A web page puts it into its first frame, and a directory into the second.
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash l o c a l ret"),
+            Pixel(600, 500, 0x20_30_50),
+            Pause(3000),
+            Pixel(200, 240, 0xff_ff_ff),
+            Pixel(390, 160, 0xff_ff_ff),
+            Point(864, 97),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "weston-netsurf-download",
         slow: true,
         options: "exit argument=37",
