@@ -38,6 +38,7 @@ mod sockets;
 mod status;
 mod stdio;
 mod stdlib;
+mod streams;
 mod string;
 mod system;
 pub mod terminal;

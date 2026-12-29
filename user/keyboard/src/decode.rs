@@ -34,6 +34,9 @@ impl Decoder {
                 0x4f => 107,
                 0x50 => 108,
                 0x53 => 111,
+                // The Super keys.
+                0x5b => 125,
+                0x5c => 126,
                 _ => return None,
             }
         } else {
