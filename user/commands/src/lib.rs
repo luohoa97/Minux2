@@ -1,0 +1,140 @@
+//! What someone can type after our own commands. The help, the errors and the completions for
+//! fish all come from the types here.
+//!
+//! To add an option, add a field with a comment for the help, and use it in the program. A
+//! new command also needs a line in [`commands!`].
+
+#![no_std]
+
+#[cfg(feature = "completions")]
+extern crate std;
+
+#[cfg(feature = "completions")]
+pub mod completions;
+#[cfg(test)]
+mod tests;
+
+use core::fmt::Write;
+use getargs_derive::{Error, GetArgs, Subcommand};
+
+/// The exit code after a mistake in the arguments.
+const MISTAKE: u64 = 2;
+
+/// Shows all services and how they are, or restarts one.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "service")]
+pub struct Service<'a> {
+    #[command(subcommand)]
+    pub action: Option<ServiceAction<'a>>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum ServiceAction<'a> {
+    /// End a service and start it again.
+    Restart {
+        /// Which one.
+        name: &'a str,
+    },
+}
+
+/// Shows the services that run, and the programs that you started from this shell.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "pstree")]
+pub struct Pstree {}
+
+/// Ends all programs, saves everything and turns the computer off.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "poweroff")]
+pub struct Poweroff {}
+
+/// Ends all programs, saves everything and restarts the computer.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "reboot")]
+pub struct Reboot {}
+
+/// Asks another computer to answer, and says how long that takes.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "ping")]
+pub struct Ping<'a> {
+    /// How often to ask.
+    #[arg(short, default_value_t = 4, value_parser = 1..=65535)]
+    pub count: u16,
+    /// The name or address of the other computer.
+    pub host: &'a str,
+}
+
+/// Prints environment variables, each as NAME=VALUE.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "printenv")]
+pub struct Printenv<'a> {
+    /// Only the values of these.
+    #[arg(value_name = "NAME")]
+    pub names: getargs_derive::Values<&'a [u8], 64>,
+}
+
+/// Snake, in a window or in the terminal.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "snake")]
+pub struct Snake {
+    /// A number that decides where the food is. Without one, every game is different.
+    pub seed: Option<u64>,
+}
+
+/// The arguments of a command.
+pub trait Arguments<'a>: Sized {
+    const NAME: &'static str;
+    const USAGE: getargs_derive::Usage;
+
+    fn from_words(words: impl Iterator<Item = &'a [u8]>) -> Result<Self, Error<'a>>;
+}
+
+macro_rules! commands {
+    ($($name:ident $(<$life:lifetime>)?, $more:expr;)*) => {
+        $(impl<'a> Arguments<'a> for $name $(<$life>)? {
+            const NAME: &'static str = <Self as getargs_derive::Command>::COMMAND.name;
+            const USAGE: getargs_derive::Usage = Self::USAGE;
+
+            fn from_words(words: impl Iterator<Item = &'a [u8]>) -> Result<Self, Error<'a>> {
+                Self::from_bytes(words)
+            }
+        })*
+
+        /// All commands, and what else fish should offer: when, and what.
+        #[cfg(feature = "completions")]
+        const ALL: &[(getargs_derive::CommandInfo, &[(&str, &str)])] =
+            &[$((<$name as getargs_derive::Command>::COMMAND, $more)),*];
+    };
+}
+
+commands! {
+    Service<'a>, &[(
+        "__fish_seen_subcommand_from restart; and __fish_is_nth_token 2",
+        r"(command service | string replace -r '\s+' \t)",
+    )];
+    Pstree, &[];
+    Poweroff, &[];
+    Reboot, &[];
+    Ping<'a>, &[("true", "(__fish_print_hostnames)")];
+    Printenv<'a>, &[("true", "(set -nx)")];
+    Snake, &[];
+}
+
+/// Makes sense of the words after a command's name. If that fails, or if they ask for help,
+/// it prints what there is to say and returns the exit code.
+pub fn read<'a, A: Arguments<'a>>(
+    words: impl Iterator<Item = &'a [u8]>,
+    results: &mut impl Write,
+    problems: &mut impl Write,
+) -> Result<A, u64> {
+    // It has nothing to do if nobody reads that.
+    A::from_words(words).map_err(|error| match error {
+        Error::Help(text) => {
+            let _ = writeln!(results, "{text}");
+            0
+        }
+        error => {
+            let _ = writeln!(problems, "{}: {}", A::NAME, error.with_usage(A::USAGE));
+            MISTAKE
+        }
+    })
+}
