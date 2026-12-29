@@ -2808,6 +2808,34 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "tree",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("mkdir -p a/b/c d; touch a/one a/b/two d/three a/.hidden; tree a\r"),
+            Serial("a\r\n"),
+            Serial("├── b\r\n"),
+            Serial("│\u{a0}\u{a0} ├── c\r\n"),
+            Serial("│\u{a0}\u{a0} └── two\r\n"),
+            Serial("└── one\r\n"),
+            Serial("3 directories, 2 files\r\n"),
+            // The current directory, with everything in it.
+            Type("cd a; tree -a\r"),
+            Serial("├── .hidden\r\n"),
+            Serial("3 directories, 3 files\r\n"),
+            Type("tree -L 1 --noreport | tail -n 1\r"),
+            Serial("└── one\r\n"),
+            // A file for the output is the only one that it changes.
+            Type("tree -o ../list ../d; cat ../list\r"),
+            Serial("└── three\r\n"),
+            Type("tree nothing\r"),
+            Serial("nothing  [error opening dir]\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -3732,7 +3760,7 @@ const PROGRAMS: &[&str] = &[
 
 /// The same, but only in `/usr/bin`, where fish finds them. The bootloader doesn't load them
 /// for our old shell, because each file it loads takes some of init's memory.
-const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip"];
+const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip", "tree"];
 
 /// The same, but the shell only has these where Weston runs.
 const DESKTOP: &[&str] = &["netsurf"];
