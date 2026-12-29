@@ -86,7 +86,7 @@ fn diffuse(stripe: &mut [u8; KEY]) {
 /// What the last stripe is combined with.
 fn mix(stripes: &[u8]) -> Key {
     let mut mixed = Key::new([0; KEY]);
-    for stripe in stripes.chunks_exact(KEY) {
+    for stripe in stripes.as_chunks::<KEY>().0 {
         for (byte, other) in mixed.iter_mut().zip(stripe) {
             *byte ^= other;
         }

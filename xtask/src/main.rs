@@ -973,7 +973,8 @@ const TESTS: &[Test] = &[
             // Not the old window, which has more in it.
             Terminal(489, 159, "> _"),
             Pixel(20, 20, 0x55_55_55),
-            Keys("s e r v i c e ret"),
+            // All of them don't fit in the window.
+            Keys("s e r v i c e spc shift-backslash spc h e a d ret"),
             Terminal(489, 159, "\ncompositor       running\n"),
             Quit,
         ],
@@ -1088,7 +1089,11 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Terminal(489, 159, "The same again:\n  @minux  > _"),
             Keys("u s e r ret"),
-            Terminal(489, 159, "\n  bob              has a password\n"),
+            Terminal(
+                489,
+                159,
+                "\n  bob              has a password, encrypted home\n",
+            ),
             Keys("l o g o u t ret"),
             Log("init: login is ready"),
             Pause(1500),

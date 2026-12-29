@@ -19,8 +19,8 @@ use zeroize::Zeroize;
 rt::entry!(main);
 
 const ENCRYPTS: &str =
-    "The password encrypts the user's files. Without it, nobody can ever read them again.
-Minux can't reset it, so write it down somewhere safe.
+    "The password encrypts the user's files. Without it, nobody can ever read them
+again. Minux can't reset it, so write it down somewhere safe.
 ";
 
 const HELP: &str = "user: shows all users
