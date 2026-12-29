@@ -39,7 +39,7 @@ const LIBRARIES: &[Library] = &[
         name: "libjpeg",
         archive: "jpeg",
         packages: &["libjpeg"],
-        version: "3.1.3",
+        version: "3.2.2",
         needs: "",
         directory: "",
         headers: &[

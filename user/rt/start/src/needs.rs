@@ -117,9 +117,11 @@ pub struct Needs<'a> {
     /// `gpu`: the 3D commands of the graphics card. It can't see the screen with them, or
     /// what others draw.
     pub gpu: bool,
-    /// `picker`: a way to ask the user where to save something. The program gets only the
-    /// file that they pick.
+    /// `picker`: a way to ask the user where to save something, or what to open. The program
+    /// gets only the file that they pick.
     pub picker: bool,
+    /// `picker read`: the same, but it can't change what it opens.
+    pub picker_only_reads: bool,
     /// `launcher`: a way to start programs that have a window, by their names. Each gets what
     /// its own needs say, and nothing from the one who asked.
     pub launcher: bool,
@@ -139,11 +141,19 @@ pub struct Needs<'a> {
     text: &'a str,
     /// `directory` and a path: only that directory, with the rights of whoever starts
     /// it. `~/` at the start stands for the user's own directory, and what is in there
-    /// is made if it's missing.
-    only: [Option<&'a str>; MAX_DIRECTORIES],
+    /// is made if it's missing. With `read` after it, the program can't change what is in
+    /// there.
+    only: [Option<Directory<'a>>; MAX_DIRECTORIES],
     /// `commands` and names: other names for the program. It finds the one that was
     /// used in its first argument.
     commands: &'a str,
+}
+
+/// What a line with `directory` and a path asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Directory<'a> {
+    pub path: &'a str,
+    pub only_read: bool,
 }
 
 impl<'a> Needs<'a> {
@@ -166,6 +176,7 @@ impl<'a> Needs<'a> {
             sound: false,
             gpu: false,
             picker: false,
+            picker_only_reads: false,
             launcher: false,
             terminal: false,
             shell: false,
@@ -192,6 +203,10 @@ impl<'a> Needs<'a> {
             ("sound", "") => self.sound = true,
             ("gpu", "") => self.gpu = true,
             ("picker", "") => self.picker = true,
+            ("picker", "read") => {
+                self.picker = true;
+                self.picker_only_reads = true;
+            }
             ("launcher", "") => self.launcher = true,
             ("terminal", "") => self.terminal = true,
             ("shell", "") => self.shell = true,
@@ -213,10 +228,16 @@ impl<'a> Needs<'a> {
             ("arguments", rules) => {
                 Arguments::parse(rules)?;
             }
-            ("directory", path)
-                if path.starts_with('/') || path.starts_with("~/") || path == "~" =>
-            {
-                *self.only.iter_mut().find(|only| only.is_none())? = Some(path);
+            ("directory", line) => {
+                let (path, only_read) = match line.strip_suffix(" read") {
+                    Some(path) => (path.trim_end(), true),
+                    None => (line, false),
+                };
+                if !path.starts_with('/') && !path.starts_with("~/") && path != "~" {
+                    return None;
+                }
+                let free = self.only.iter_mut().find(|only| only.is_none())?;
+                *free = Some(Directory { path, only_read });
             }
             ("bus", rule) => {
                 let (what, name) = rule.split_once(' ')?;
@@ -276,12 +297,13 @@ impl<'a> Needs<'a> {
     pub fn for_download(self) -> Self {
         let mut only = [None; MAX_DIRECTORIES];
         let mut places = only.iter_mut();
-        for path in self.only() {
+        for only in self.only() {
+            let path = only.path;
             let wanted = path == "~" || path.strip_prefix("~/").is_some_and(can_want);
             if (wanted || is_for_all(path))
                 && let Some(place) = places.next()
             {
-                *place = Some(path);
+                *place = Some(only);
             }
         }
         Self {
@@ -303,6 +325,7 @@ impl<'a> Needs<'a> {
             },
             sound: self.sound,
             picker: self.picker,
+            picker_only_reads: self.picker_only_reads,
             launcher: false,
             gpu: false,
             // A shell gets much more than its needs say.
@@ -319,8 +342,8 @@ impl<'a> Needs<'a> {
     /// What the user has to agree to, after [`Self::for_download`].
     pub fn wants(&self) -> impl Iterator<Item = Want<'a>> {
         let network = (self.network != Network::Nothing).then_some(Want::Network(self.network));
-        let paths = self.only.into_iter().flatten();
-        let paths = paths.filter_map(|path| match path {
+        // The question is the same if it only wants to read.
+        let paths = self.only().filter_map(|only| match only.path {
             "~" => Some(""),
             path => path.strip_prefix("~/"),
         });
@@ -333,7 +356,7 @@ impl<'a> Needs<'a> {
             network: Network::Nothing,
             only: self
                 .only
-                .map(|path| path.filter(|path| !path.starts_with('~'))),
+                .map(|only| only.filter(|only| !only.path.starts_with('~'))),
             ..self
         }
     }
@@ -345,7 +368,7 @@ impl<'a> Needs<'a> {
     }
 
     /// The paths of the lines that ask for one directory.
-    pub fn only(&self) -> impl Iterator<Item = &'a str> {
+    pub fn only(&self) -> impl Iterator<Item = Directory<'a>> {
         self.only.into_iter().flatten()
     }
 }

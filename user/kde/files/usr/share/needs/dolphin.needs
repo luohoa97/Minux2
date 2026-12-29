@@ -1,5 +1,6 @@
 window
 memory
+picker
 # Files opened from here start as programs of their own, with what they need themselves.
 launcher
 directory /usr/share

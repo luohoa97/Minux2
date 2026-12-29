@@ -83,14 +83,16 @@ const MINUX_SETTINGS: &[&str] = &[
     "-DFEATURE_wayland_server=OFF",
     "-DFEATURE_xkbcommon=ON",
     "-DFEATURE_fontconfig=ON",
-    "-DFEATURE_system_freetype=ON",
-    "-DFEATURE_system_harfbuzz=ON",
-    "-DFEATURE_system_png=ON",
-    "-DFEATURE_system_zlib=ON",
-    // KDE's libraries want both. There is no printer, so that's only for files.
+    // Only for programs that don't build without. No program that uses it may reach the
+    // internet so far, and there are no printers.
     "-DFEATURE_network=ON",
     "-DFEATURE_printsupport=ON",
     "-DFEATURE_cups=OFF",
+    "-DFEATURE_system_freetype=ON",
+    "-DFEATURE_system_harfbuzz=ON",
+    "-DFEATURE_system_jpeg=ON",
+    "-DFEATURE_system_png=ON",
+    "-DFEATURE_system_zlib=ON",
     // Some packages of KDE don't build without them, and Plasma keeps lists in SQLite.
     "-DFEATURE_testlib=ON",
     "-DFEATURE_sql=ON",
@@ -100,6 +102,7 @@ const MINUX_SETTINGS: &[&str] = &[
     "-DINPUT_opengl=es2",
     "-DFEATURE_egl=ON",
     "-DFEATURE_wayland_egl=OFF",
+    // Only the classes, for KDE's libraries. Nothing is behind them.
     "-DFEATURE_ssl=ON",
     "-DFEATURE_openssl=OFF",
     "-DFEATURE_libproxy=OFF",

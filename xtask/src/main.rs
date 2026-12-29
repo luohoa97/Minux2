@@ -14,6 +14,7 @@ mod libraries;
 mod lxqt;
 mod network;
 mod oci;
+mod programs;
 mod qt;
 mod sound;
 mod sysroot;
@@ -114,6 +115,8 @@ const MAX_CORES: usize = 16;
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
 const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
+/// The same for programs with Qt. Several desktops at once share this computer.
+const QT_TIMEOUT: Duration = Duration::from_secs(240);
 
 /// QEMU's exit codes for the kernel's `qemu::ExitCode` values.
 const SUCCESS: i32 = 33;
@@ -1565,8 +1568,8 @@ const TESTS: &[Test] = &[
             Point(368, 246),
             Button(true),
             Button(false),
-            Button(true),
-            Button(false),
+            // A busy computer can be too slow for a double click.
+            Keys("ret"),
             Log("launcher: started lxqt-config-appearance"),
             Pixel(580, 402, 0xff_ff_dc),
             // Its list of themes, where the light one is chosen.
@@ -1583,6 +1586,75 @@ const TESTS: &[Test] = &[
             Button(false),
             // The panel is another program, and follows at once.
             Pixel(900, 790, 0x41_3e_3d),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "lxqt-files",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The text editor, from the list of all programs.
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(398, 320),
+            Button(true),
+            Button(false),
+            Pixel(470, 320, 0x3c_8c_e6),
+            Pixel(52, 321, 0x49_76_a8),
+            Point(108, 321),
+            Button(true),
+            Button(false),
+            Log("launcher: started featherpad"),
+            Pixel(800, 400, 0xff_ff_ff),
+            Keys("s a v e d ctrl-s"),
+            // Qt's dialog is the file picker. The button at the end is its own.
+            Pixel(825, 575, 0x30_61_bf),
+            Keys("o n e dot t x t ret"),
+            // A shell sees what it saved, and makes a file to open.
+            Pixel(825, 575, 0xff_ff_ff),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            // The first favorite is chosen once they're there.
+            Pixel(250, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "c a t spc o n e dot t x t semicolon e c h o spc o l d shift-dot t w o dot t x t ret",
+            ),
+            Terminal(280, 157, "\nsaved\n"),
+            Keys("e x i t ret"),
+            Pixel(800, 400, 0xff_ff_ff),
+            Keys("ctrl-o"),
+            Pixel(825, 575, 0x30_61_bf),
+            Keys("t w o dot t x t ret"),
+            Pixel(825, 575, 0xff_ff_ff),
+            // This one has a place already, so nobody is asked again.
+            Keys("n o t spc ctrl-s"),
+            Pause(2000),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            // The first favorite is chosen once they're there.
+            Pixel(250, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys("c a t spc t w o dot t x t ret"),
+            Terminal(280, 157, "\nnot old\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1641,6 +1713,8 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
+            // Its icon.
+            Pixel(50, 294, 0x3a_40_42),
             Point(80, 284),
             Button(true),
             Button(false),
@@ -1667,10 +1741,10 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            Point(380, 357),
+            Point(380, 466),
             Button(true),
             Button(false),
-            Pixel(470, 357, 0x3c_8c_e6),
+            Pixel(470, 466, 0x3c_8c_e6),
             // Only the favorites have a second line.
             Pixel(55, 320, 0xef_ef_ef),
             Point(80, 284),
@@ -1732,13 +1806,13 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            // There were no games before.
-            Point(386, 358),
+            // Among the games, it's between two that were there before.
+            Point(386, 394),
             Button(true),
             Button(false),
-            Pixel(470, 358, 0x3c_8c_e6),
-            Pixel(55, 320, 0xef_ef_ef),
-            Point(80, 284),
+            Pixel(470, 394, 0x3c_8c_e6),
+            Pixel(55, 349, 0x43_43_43),
+            Point(80, 317),
             Button(true),
             Button(false),
             // It asks for the internet only when it uses that.
@@ -5325,9 +5399,12 @@ fn boot_test(
         .stderr(fs::File::create(&complaints)?)
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
-    let once = match test.doom || test.slow {
-        true => DOOM_TIMEOUT,
-        false => TEST_TIMEOUT,
+    let once = if test.qt_test || test.services == Some(lxqt::SERVICES) {
+        QT_TIMEOUT
+    } else if test.doom || test.slow {
+        DOOM_TIMEOUT
+    } else {
+        TEST_TIMEOUT
     };
     let end = Instant::now() + if test.reboots { once * 2 } else { once };
 

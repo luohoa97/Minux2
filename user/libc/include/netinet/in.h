@@ -86,6 +86,7 @@ struct in6_pktinfo {
     struct in6_addr ipi6_addr;
     unsigned ipi6_ifindex;
 };
+
 /* What kind an address is. */
 #define IN_MULTICAST(address) (((in_addr_t)(address) & 0xf0000000) == 0xe0000000)
 #define __in6_byte(address, n) (((const struct in6_addr *)(address))->s6_addr[n])

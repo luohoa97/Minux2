@@ -25,9 +25,8 @@ extern "C" {
 #define TIOCSWINSZ 0x5414
 /* How many bytes can be read right away, for a pipe. */
 #define FIONREAD 0x541b
-
-/* For programs that list the network's interfaces. Only the network service knows them here,
-   so asking for one fails. */
+/* For programs that list the network's interfaces. Only the network service knows them
+   here, so asking for one fails. */
 #define SIOCGIFCONF 0x8912
 #define SIOCGIFFLAGS 0x8913
 #define SIOCGIFADDR 0x8915
@@ -38,8 +37,8 @@ struct winsize {
     unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel;
 };
 
-/* Only knows the requests above that aren't for the network. All but the last are for a
-   terminal, and the one to change the size is for files from forkpty. */
+/* Only knows the requests above. All but the last are for a terminal, and the one to change
+   the size is for files from forkpty. */
 int ioctl(int file, unsigned long request, ...);
 
 #ifdef __cplusplus

@@ -1,0 +1,15 @@
+window
+memory
+directory /usr/share/fonts
+directory /etc/fonts
+# The look from the settings.
+directory /etc/xdg
+directory ~/.config/lxqt read
+directory /usr/share/icons
+# Its help.
+directory /usr/share/qpdfview
+directory ~/.config/qpdfview
+# Shows what you pick, without changing it.
+picker read
+# Or the files that you name in a shell.
+arguments qpdfview: --instance --search read
