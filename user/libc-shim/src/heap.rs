@@ -1,6 +1,9 @@
 //! Memory: whole pages for `mmap`, and `malloc` on top.
 //!
-//! Pages stay mapped once they are, and freed ones get reused.
+//! It comes from the pool that all programs share, see [`rt::pool`], a piece at a time.
+//! Large blocks have pieces of their own, which go back when the program frees them. Smaller
+//! ones stay mapped, and get reused. A program that has no account in the pool only has
+//! the memory that it was started with.
 
 use crate::{
     Local,
@@ -14,14 +17,65 @@ use core::ptr::{self, null_mut};
 use rt::{
     line,
     loader::add_tables,
-    object::{delete, make, map},
+    object::{Source, delete, make, map, unmap},
+    pool::{Account, FOREVER, USABLE},
+    shell::POOL,
+    start,
 };
 
 /// Nothing else in a program uses addresses from here to [`END`].
 const START: u64 = 0x10_0000_0000;
+/// Blocks with pieces of their own go here, and the others before.
+const LARGE: u64 = 0x18_0000_0000;
 pub const END: u64 = 0x20_0000_0000;
 
 const PAGE: usize = FRAME_SIZE as usize;
+/// From here on, a block gets pieces of its own. For smaller ones, that would waste too
+/// much.
+const LARGE_FROM: usize = 1 << 20;
+/// How many of those there can be. More are like smaller ones.
+const MOST_LARGE: usize = 256;
+
+/// Where this library gets its memory.
+struct Supply {
+    /// What the program was started with, or the last piece from the pool.
+    region: u64,
+    pool: Option<Account>,
+}
+
+static SUPPLY: Local<Supply> = Local::new(Supply {
+    region: abi::NO_CAPABILITY,
+    pool: None,
+});
+
+/// Memory for everything that stays until the program ends.
+#[derive(Clone, Copy)]
+pub struct Memory;
+
+impl Source for Memory {
+    fn retype(self, kind: u64, frames: u64) -> Result<u64, Error> {
+        SUPPLY.with(|supply| {
+            if supply.region != abi::NO_CAPABILITY {
+                match supply.region.retype(kind, frames) {
+                    Err(Error::OutOfMemory) => {}
+                    result => return result,
+                }
+            }
+            let pool = supply.pool.filter(|_| frames <= USABLE);
+            let new = pool.ok_or(Error::OutOfMemory)?.take(FOREVER)?;
+            let old = core::mem::replace(&mut supply.region, new);
+            if old != abi::NO_CAPABILITY {
+                delete(old)?;
+            }
+            new.retype(kind, frames)
+        })
+    }
+}
+
+/// This program's account in the pool, if it has one.
+pub fn pool() -> Option<Account> {
+    SUPPLY.with(|supply| supply.pool)
+}
 
 #[derive(Clone, Copy)]
 struct Range {
@@ -31,31 +85,58 @@ struct Range {
 
 struct Pages {
     space: u64,
-    memory: u64,
     /// Everything between [`START`] and here is mapped.
     end: u64,
     /// Page ranges that are free again. Unused entries have no length.
     free: [Range; 64],
+    /// Blocks with pieces of their own. Unused entries have no length.
+    large: [Large; MOST_LARGE],
 }
+
+#[derive(Clone, Copy)]
+struct Large {
+    range: Range,
+    /// Whether the program gave some of it back. Then the rest can't go to the pool.
+    is_split: bool,
+}
+
+const NOTHING: Range = Range {
+    start: 0,
+    length: 0,
+};
 
 static PAGES: Local<Pages> = Local::new(Pages {
     space: 0,
-    memory: 0,
     end: START,
-    free: [Range {
-        start: 0,
-        length: 0,
-    }; 64],
+    free: [NOTHING; 64],
+    large: [Large {
+        range: NOTHING,
+        is_split: false,
+    }; MOST_LARGE],
 });
 
+/// With an account in the pool, everything comes from there, and nothing here touches
+/// `memory`.
 pub fn init(space: u64, memory: u64) {
-    PAGES.with(|pages| (pages.space, pages.memory) = (space, memory));
+    PAGES.with(|pages| pages.space = space);
+    let pool = start::capability(POOL).ok().map(Account);
+    let region = match pool {
+        Some(_) => abi::NO_CAPABILITY,
+        None => memory,
+    };
+    SUPPLY.with(|supply| *supply = Supply { region, pool });
 }
 
 /// The program's own address space, and the memory for everything here.
-pub fn source() -> (u64, u64) {
-    PAGES.with(|pages| (pages.space, pages.memory))
+pub fn source() -> (u64, Memory) {
+    (PAGES.with(|pages| pages.space), Memory)
 }
+
+/// A large block's mark in the pool is the number of its first page.
+const fn mark(start: usize) -> u64 {
+    start as u64 / FRAME_SIZE
+}
+const _: () = assert!(END / FRAME_SIZE <= u32::MAX as u64);
 
 impl Pages {
     /// Returns zeroed pages. `length` must be a multiple of the page size.
@@ -70,6 +151,12 @@ impl Pages {
             unsafe { (start as *mut u8).write_bytes(0, length) };
             return Ok(start);
         }
+        if length >= LARGE_FROM
+            && let Some(pool) = pool()
+            && let Some(number) = self.large.iter().position(|l| l.range.length == 0)
+        {
+            return self.allocate_large(pool, number, length);
+        }
         // If the last pages are free, only add to those. A window that grows needs that.
         let mut start = self.end;
         let mut last = self.free.iter_mut();
@@ -80,7 +167,7 @@ impl Pages {
             last.length = 0;
         }
         let end = start.checked_add(length as u64);
-        let end = end.filter(|end| *end <= END).ok_or(Error::OutOfMemory)?;
+        let end = end.filter(|end| *end <= LARGE).ok_or(Error::OutOfMemory)?;
         while self.end < end {
             if let Err(error) = self.add_page() {
                 // Keep what it did get for a smaller request.
@@ -91,6 +178,65 @@ impl Pages {
         Ok(start as usize)
     }
 
+    /// The same, with pieces of its own, which `number` keeps.
+    fn allocate_large(
+        &mut self,
+        pool: Account,
+        number: usize,
+        length: usize,
+    ) -> Result<usize, Error> {
+        // First, so that this never takes the last memory from others and then fails.
+        if pool.usage()?.available < length as u64 / FRAME_SIZE {
+            return Err(Error::OutOfMemory);
+        }
+        // The first gap that is large enough.
+        let mut start = LARGE as usize;
+        let overlaps = |start: usize| {
+            let mut ranges = self.large.iter().map(|large| large.range);
+            ranges.find(|r| r.length > 0 && r.start < start + length && start < r.start + r.length)
+        };
+        let fits = |start: usize| (END as usize - start) >= length;
+        while fits(start)
+            && let Some(range) = overlaps(start)
+        {
+            start = range.start + range.length;
+        }
+        if !fits(start) {
+            return Err(Error::OutOfMemory);
+        }
+        let mut done = 0;
+        while done < length {
+            let part = (length - done).min(USABLE as usize * PAGE);
+            let result = pool.take(mark(start)).and_then(|region| {
+                let mut pages = (start + done..start + done + part).step_by(PAGE);
+                let result = pages.try_for_each(|page| self.map_from(region, page as u64));
+                delete(region).and(result)
+            });
+            if let Err(error) = result {
+                self.give_back(pool, start, length);
+                return Err(error);
+            }
+            done += part;
+        }
+        self.large[number] = Large {
+            range: Range { start, length },
+            is_split: false,
+        };
+        Ok(start)
+    }
+
+    /// Unmaps a large block, as far as it's mapped, and lets the pool have its memory.
+    fn give_back(&self, pool: Account, start: usize, length: usize) {
+        for page in (start..start + length).step_by(PAGE) {
+            // SAFETY: nothing uses it any more.
+            if unsafe { unmap(self.space, page as u64) }.is_err() {
+                break;
+            }
+        }
+        // If the pool is gone, so is this program soon.
+        let _ = pool.give_back(mark(start));
+    }
+
     fn add_page(&mut self) -> Result<(), Error> {
         self.map_new(self.end)?;
         self.end += FRAME_SIZE;
@@ -99,13 +245,16 @@ impl Pages {
 
     /// Nothing may use this address yet.
     fn map_new(&self, address: u64) -> Result<(), Error> {
-        let frame = make(self.memory, kind::FRAME)?;
+        self.map_from(Memory, address)
+    }
+
+    /// The same with a frame from somewhere else. Page tables always stay.
+    fn map_from(&self, source: impl Source, address: u64) -> Result<(), Error> {
+        let frame = make(source, kind::FRAME)?;
         // SAFETY: the callers know that nothing uses this address.
         let map = || unsafe { map(self.space, frame, address, access::READ_WRITE) };
         let result = match map() {
-            Err(Error::NoPageTable) => {
-                add_tables(self.memory, self.space, address).and_then(|()| map())
-            }
+            Err(Error::NoPageTable) => add_tables(Memory, self.space, address).and_then(|()| map()),
             result => result,
         };
         delete(frame)?;
@@ -113,6 +262,22 @@ impl Pages {
     }
 
     fn release(&mut self, mut start: usize, mut length: usize) {
+        let end = start + length;
+        for number in 0..MOST_LARGE {
+            let Large { range, is_split } = self.large[number];
+            if range.length == 0 || end <= range.start || range.start + range.length <= start {
+                continue;
+            }
+            if (range.start, range.length) == (start, length)
+                && !is_split
+                && let Some(pool) = pool()
+            {
+                self.give_back(pool, start, length);
+                self.large[number].range = NOTHING;
+                return;
+            }
+            self.large[number].is_split = true;
+        }
         // Join it with free neighbours.
         for range in &mut self.free {
             if range.length > 0 && range.start + range.length == start {

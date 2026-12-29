@@ -29,7 +29,7 @@ use rt::{
     files::{
         ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, LIST, MAKE,
         MAKE_DIRECTORY, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT, SAVE, SHARE,
-        STATUS, WRITE,
+        STATUS, SYNC, WRITE,
     },
     loader::map_whole_file,
     object::{copy, delete},
@@ -97,6 +97,8 @@ struct Service {
     programs: Programs,
     /// Copies of paths, because programs can change what they share at any time.
     paths: &'static mut [u8; 2 * MAX_PATH],
+    /// Whether the computer is about to turn off.
+    closed: bool,
 }
 
 fn run() -> Result<(), Error> {
@@ -165,6 +167,7 @@ fn run() -> Result<(), Error> {
         server,
         programs,
         paths,
+        closed: false,
     };
     service::ready()?;
 
@@ -202,7 +205,15 @@ impl Service {
             message,
             capability: mut unused,
         } = *request;
-        let result = if badge == ROOT {
+        let result = if self.closed {
+            Err(Failure::NotAllowed)
+        } else if badge == ROOT && message.label == SYNC {
+            self.closed = true;
+            match self.server.settle(clock()) {
+                Ok(()) => Ok(Answer::default()),
+                Err(_) => Err(Failure::Broken),
+            }
+        } else if badge == ROOT {
             self.grant(message)
         } else if is_connection(badge) {
             self.on_connection(badge, message)
@@ -298,6 +309,7 @@ impl Service {
             server,
             programs,
             paths,
+            ..
         } = self;
         let mut buffer = programs.buffer(client).ok_or(Failure::BadArgument)?;
         // Copies a path. A second one follows the first in the buffer.

@@ -6,8 +6,11 @@ use rt::{
     Endpoint, line,
     loader::{Child, LoadError, map_whole_file},
     network::{self, Failure, MAX_RULES, host_in, www_form},
-    object::{Status, copy, delete, make_region, reset, status, watch},
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, PROGRAM_MEMORY, SOUND, SPACE},
+    object::{Source, Status, copy, delete, status, watch},
+    pool::{Account, FOREVER, NO_LIMIT, Supply},
+    shell::{
+        COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
+    },
     start::{self, Builder, Environment, Full, Needs, Network, Page, Words, capability},
     terminal::{FIRST_FREE_BIT, Terminal},
 };
@@ -38,8 +41,8 @@ pub struct Programs {
     sound: Option<Endpoint>,
     space: u64,
     memory: u64,
-    /// Each program gets everything from this, and gives it back at the end.
-    region: u64,
+    /// Each program gets everything from an account of its own in here, which ends with it.
+    pool: Account,
     /// Gets [`ENDED`].
     events: u64,
     /// The files that are mapped, by handle.
@@ -61,7 +64,7 @@ impl Programs {
             sound: capability(SOUND).ok().map(Endpoint),
             space: capability(SPACE)?,
             memory: capability(MEMORY)?,
-            region: capability(PROGRAM_MEMORY)?,
+            pool: Account(capability(POOL)?),
             events,
             files: [None; MAX_HANDLES],
         })
@@ -156,10 +159,23 @@ impl Programs {
         };
         let file = self.open(file)?;
         terminal.catch_interrupts(true)?;
-        let thread = match self.start(terminal, file, &needs, words, environment, directories) {
+        let opened = self.pool.open(NO_LIMIT)?;
+        let supply = Supply::new(opened.account);
+        let started = self.start(
+            &supply,
+            terminal,
+            file,
+            &needs,
+            words,
+            environment,
+            directories,
+        );
+        drop(supply);
+        delete(opened.account.0)?;
+        let thread = match started {
             Ok(thread) => thread,
             Err(error) => {
-                reset(self.region)?;
+                self.pool.end(opened.number)?;
                 terminal.catch_interrupts(false)?;
                 return match error {
                     // The file service is about to come back, and so is this shell.
@@ -173,7 +189,7 @@ impl Programs {
         let how = status(thread)?;
         delete(thread)?;
         // This ends the program too, if it still runs.
-        reset(self.region)?;
+        self.pool.end(opened.number)?;
         terminal.catch_interrupts(false)?;
         // It could come at the last moment.
         terminal.take_interrupt();
@@ -196,8 +212,13 @@ impl Programs {
     }
 
     /// Returns the new program's thread.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "all of them come from the command"
+    )]
     fn start(
         &self,
+        supply: &Supply,
         terminal: &Terminal,
         file: &[u8],
         needs: &Needs,
@@ -205,7 +226,7 @@ impl Programs {
         environment: &Environment,
         directories: Option<&mut Directories>,
     ) -> Result<u64, LoadError> {
-        let child = Child::load(self.space, self.region, file)?;
+        let child = Child::load(self.space, supply, file)?;
         let mut page = Builder::new();
         let mut fits = Ok(());
         // The first one is the command.
@@ -232,13 +253,24 @@ impl Programs {
             _ => {}
         }
         give(&mut page, SPACE, child.space, rights::WRITE)?;
-        if needs.memory > 0 {
-            let memory = make_region(self.region, needs.memory)?;
+        for (name, needed, rights) in [
+            (SERVICES, needs.services, rights::READ),
+            (RESTART, needs.restart, rights::SEND),
+            (POWER, needs.power, rights::SEND),
+        ] {
+            // Without it, the program can say best what it misses.
+            if needed && let Ok(handle) = capability(name) {
+                give(&mut page, name, handle, rights)?;
+            }
+        }
+        if needs.memory.is_some() {
+            let memory = supply.account.take(FOREVER)?;
             give(&mut page, MEMORY, memory, rights::WRITE)?;
             delete(memory)?;
+            give(&mut page, POOL, supply.account.0, rights::SEND)?;
         }
         if let Some(network) = self.network
-            && let Some(grant) = self.grant_network(network, needs.network, words)?
+            && let Some(grant) = self.grant_network(supply, network, needs.network, words)?
         {
             give(&mut page, NETWORK, grant, rights::SEND)?;
             delete(grant)?;
@@ -293,6 +325,7 @@ impl Programs {
     /// its arguments, that can be nothing.
     fn grant_network(
         &self,
+        source: impl Source,
         all: Endpoint,
         needs: Network,
         words: Words,
@@ -330,7 +363,7 @@ impl Programs {
         if rules.is_empty() {
             return Ok(None);
         }
-        match network::share(all, rules, self.space, self.region) {
+        match network::share(all, rules, self.space, source) {
             Ok(grant) => Ok(Some(grant)),
             // The service is about to come back, and so is this shell.
             Err(Failure::Unreachable) => Ok(None),

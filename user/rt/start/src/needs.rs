@@ -22,12 +22,6 @@ pub enum Network {
     All,
 }
 
-/// How many frames a shell on the desktop has for the programs that it starts, and the
-/// button of the browser for that one. The browser is the largest program and has to fit
-/// with some to spare: other compilers make it larger, and other programs may run at the
-/// same time. `cargo xtask build` checks that.
-pub const DESKTOP_MEMORY: u64 = 38_000;
-
 /// One line for each thing. Empty lines and those that start with `#` say
 /// nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,8 +34,18 @@ pub struct Needs<'a> {
     /// `console`: the terminal of whoever starts it. Together with `window`, it's
     /// only for when there are no windows.
     pub console: bool,
-    /// `memory` and a number: untyped memory, in frames.
-    pub memory: u64,
+    /// `services`: the list of services, only to read.
+    pub services: bool,
+    /// `programs`: the names of the programs that whoever starts it has started and that
+    /// still run. It can't do anything to them.
+    pub programs: bool,
+    /// `restart`: restarting services.
+    pub restart: bool,
+    /// `power`: turning the computer off.
+    pub power: bool,
+    /// `memory`: it may ask for memory while it runs, as much as there is. With a number, it
+    /// can have at most so many frames.
+    pub memory: Option<u64>,
     pub network: Network,
     /// `sound`: a way to play sound. Nothing can listen.
     pub sound: bool,
@@ -67,7 +71,11 @@ impl<'a> Needs<'a> {
             program: None,
             window: false,
             console: false,
-            memory: 0,
+            services: false,
+            programs: false,
+            restart: false,
+            power: false,
+            memory: None,
             network: Network::Nothing,
             sound: false,
             directory: false,
@@ -91,11 +99,16 @@ impl<'a> Needs<'a> {
             ("window", "") => self.window = true,
             ("console", "") => self.console = true,
             ("sound", "") => self.sound = true,
+            ("services", "") => self.services = true,
+            ("programs", "") => self.programs = true,
+            ("restart", "") => self.restart = true,
+            ("power", "") => self.power = true,
             ("network", "") => self.network = Network::Named,
             ("network", "www") => self.network = Network::NamedWithWww,
             ("network", "internet") => self.network = Network::Internet,
             ("network", "all") => self.network = Network::All,
-            ("memory", frames) => self.memory = frames.parse().ok()?,
+            ("memory", "") => self.memory = Some(u64::MAX),
+            ("memory", frames) => self.memory = Some(frames.parse().ok()?),
             ("directory", "") => self.directory = true,
             ("arguments", rules) => {
                 Arguments::parse(rules)?;

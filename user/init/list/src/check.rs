@@ -1,0 +1,120 @@
+use crate::{
+    COMPOSITOR, Extra, FILES, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY, NETWORK, SOUND,
+    Service,
+};
+
+/// Looks for mistakes in a service list. Returns which service has one, and what it is.
+pub fn check(services: &[Service]) -> Result<(), (usize, &'static str)> {
+    if services.is_empty() {
+        return Err((0, "there are no services"));
+    }
+    if services.len() > MAX_SERVICES {
+        return Err((MAX_SERVICES, "too many services"));
+    }
+    let mut openers = 0;
+    for (i, service) in services.iter().enumerate() {
+        let is_opener = |extra: &&Extra| matches!(extra, Extra::Opener(_));
+        openers += service.extras.iter().filter(is_opener).count();
+        if openers > MAX_OPENERS {
+            return Err((i, "too many openers"));
+        }
+        check_one(services, i, service).map_err(|problem| (i, problem))?;
+    }
+    // Start them in theory, until nothing changes.
+    let mut started = [false; MAX_SERVICES];
+    for _ in services {
+        for (i, service) in services.iter().enumerate() {
+            let ready = |provider| find(services, provider).is_some_and(|p| started[p]);
+            started[i] = service.uses.iter().all(|u| ready(u.provider));
+        }
+    }
+    match started[..services.len()].iter().position(|s| !s) {
+        Some(i) => Err((i, "services wait for each other in a circle")),
+        None => Ok(()),
+    }
+}
+
+fn find(services: &[Service], name: &str) -> Option<usize> {
+    services.iter().position(|s| s.name == name)
+}
+
+fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'static str> {
+    if find(services, service.name) != Some(i) {
+        return Err("two services have the same name");
+    }
+    if service.extras.len() > MAX_EXTRAS {
+        return Err("too many extras");
+    }
+    if i == 0 && !service.uses.is_empty() {
+        return Err("the first service is the name server, and can't use another one");
+    }
+    for (j, used) in service.uses.iter().enumerate() {
+        if find(services, used.provider).is_none() {
+            return Err("a service uses one that doesn't exist");
+        }
+        if service.uses[..j].iter().any(|u| u.role == used.role) {
+            return Err("a role has two providers");
+        }
+    }
+    let has = |role| service.uses.iter().any(|used| used.role == role);
+    let mut memory = 0u64;
+    let mut devices = 0;
+    for (j, extra) in service.extras.iter().enumerate() {
+        match extra {
+            Extra::Directory(..) if !has(FILES) => {
+                return Err("a service has a directory, but doesn't use files");
+            }
+            Extra::Network(_) if !has(NETWORK) => {
+                return Err("a service has internet, but doesn't use the network");
+            }
+            Extra::Sound if !has(SOUND) => {
+                return Err("a service may play sound, but doesn't use the sound service");
+            }
+            Extra::Window if !has(COMPOSITOR) => {
+                return Err("a service has windows, but doesn't use a compositor");
+            }
+            Extra::Opener(names) => {
+                // Init skips those that run already.
+                if names.is_empty() || names.iter().any(|name| find(services, name).is_none()) {
+                    return Err("a service opens one that doesn't exist");
+                }
+            }
+            Extra::Pool => {
+                let mut uses = service.uses.iter();
+                let used = uses.find(|used| used.role == MEMORY);
+                let provider = used.and_then(|used| find(services, used.provider));
+                if !provider.is_some_and(|i| services[i].extras.contains(&Extra::AllMemory)) {
+                    return Err("a service gets memory from the pool, but uses none");
+                }
+                if service.extras[..j].contains(&Extra::Pool) {
+                    return Err("a service has two accounts in the pool");
+                }
+            }
+            Extra::AllMemory => {
+                let mut others = services[..i].iter().flat_map(|s| s.extras);
+                if others.any(|other| *other == Extra::AllMemory)
+                    || service.extras[..j].contains(&Extra::AllMemory)
+                {
+                    return Err("two services have all memory");
+                }
+            }
+            Extra::Memory(frames) => memory = memory.saturating_add(*frames),
+            Extra::Virtio(kind, skip) => {
+                devices += 1;
+                let others = services[..i].iter().flat_map(|s| s.extras);
+                let mut others = others.chain(&service.extras[..j]);
+                if others.any(|other| *other == Extra::Virtio(*kind, *skip)) {
+                    return Err("two services have the same device");
+                }
+            }
+            _ => {}
+        }
+    }
+    if devices > 1 {
+        return Err("a service has two devices");
+    }
+    if memory >= service.frames {
+        return Err("a service has more memory in its extras than in total");
+    }
+    Ok(())
+}

@@ -36,6 +36,7 @@ fn main() {
         .file("c/keyboard.c")
         .file("c/layout.c")
         .file("c/library.c")
+        .file("c/memory.c")
         .file("c/rights.c")
         .file("c/pictures.c")
         .file("c/programs.c")
