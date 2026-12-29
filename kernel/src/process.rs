@@ -31,6 +31,8 @@ const MAX_REGIONS: usize = 32;
 const INTERRUPTS_ON: u64 = 1 << 9;
 /// This flag always reads as one.
 const FLAGS_RESERVED: u64 = 1 << 1;
+/// What a program starts with.
+pub const FLAGS: u64 = INTERRUPTS_ON | FLAGS_RESERVED;
 
 /// Hands all free memory and every device to the first program, and starts it.
 /// Returns its thread.
@@ -136,8 +138,10 @@ fn map_new(
     access: Access,
 ) -> Result<ObjectId, Error> {
     let frame = kernel.retype(region, Kind::Frame, 0)?;
+    // What starts as read-only stays that way.
+    let may_write = matches!(access, Access::ReadWrite);
     loop {
-        match kernel.map(space, frame, page, access) {
+        match kernel.map(space, frame, page, access, may_write) {
             Ok(()) => return Ok(frame),
             Err(MapError::NoTable) => {
                 let table = kernel.retype(region, Kind::PageTable, 0)?;
@@ -156,7 +160,7 @@ pub extern "C" fn enter(_: usize) {
         rdi: program.argument,
         rip: program.entry,
         cs: u64::from(gdt::USER_CODE),
-        rflags: INTERRUPTS_ON | FLAGS_RESERVED,
+        rflags: FLAGS,
         rsp: program.stack,
         ss: u64::from(gdt::USER_DATA),
         ..TrapFrame::default()

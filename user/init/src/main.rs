@@ -205,6 +205,7 @@ fn main(argument: usize) -> u64 {
         39 => services::C_FONTS,
         50 => services::WESTON_CRAMPED,
         38 => services::FISH_ONCE,
+        53 => services::FISH_WITH_GPU,
         51 => services::MEMORY_CRASHES,
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
@@ -353,8 +354,8 @@ impl Init {
             }
         }
         // Reading a program takes a page table for every 2 MB, and there are some above those.
-        // The rest is for init's own objects.
-        let mut total = 32;
+        // The rest is for init's own objects, of which a long list needs more.
+        let mut total = 96;
         for (i, service) in services.iter().enumerate() {
             total += service.frames + 2;
             let is_new = !services[..i].iter().any(|s| s.loaded == service.loaded);
@@ -1002,6 +1003,13 @@ impl Init {
                     rights::SEND,
                 )
             }
+            Extra::Gpu(name) => {
+                let driver = self.services.iter().position(|s| s.name == name);
+                let driver = self.running[driver.expect("checked before")];
+                let endpoint = driver.expect("every service has one").endpoint;
+                let keep = rights::SEND | rights::GRANT;
+                (copy(endpoint, keep, rt::gpu3d::MAY_DRAW)?, keep)
+            }
             Extra::Opener(names) => {
                 // One with the same names does the same, so it doesn't matter which it is.
                 let opener = self.openers().position(|other| other == names);
@@ -1024,6 +1032,7 @@ impl Init {
             }
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
             Extra::Sound => shell::SOUND,
+            Extra::Gpu(_) => shell::GPU,
             Extra::Picker => shell::PICKER,
             Extra::AskForFiles if introduced => shell::PICKER,
             Extra::Window => shell::COMPOSITOR,

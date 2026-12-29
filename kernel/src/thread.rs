@@ -99,6 +99,10 @@ struct Thread {
     cycles: u64,
     /// The highest answer of [`cpu_time`] so far.
     cpu_time: u64,
+    /// Where it goes on after a page fault, and with which stack pointer.
+    on_fault: Option<(u64, u64)>,
+    /// The fault that it handles now, and its registers from before.
+    fault: Option<(Fault, TrapFrame)>,
 }
 
 impl Thread {
@@ -119,6 +123,8 @@ impl Thread {
         deadline: NEVER,
         cycles: 0,
         cpu_time: 0,
+        on_fault: None,
+        fault: None,
     };
 }
 
@@ -454,6 +460,49 @@ pub fn set_thread_pointer(address: u64) -> Result<(), Error> {
     threads()[current()].thread_pointer = address;
     cpu::set_thread_pointer(address);
     Ok(())
+}
+
+/// Lets the current thread handle its own page faults. See [`abi::ON_FAULT`].
+pub fn on_fault(entry: u64, stack: u64) -> Result<(), Error> {
+    if !paging::is_user_address(entry) || !paging::is_user_address(stack) {
+        return Err(Error::BadArgument);
+    }
+    threads()[current()].on_fault = (entry != 0).then_some((entry, stack));
+    Ok(())
+}
+
+/// Sends the current thread to where it handles page faults, if it does that for this one.
+pub fn handle_fault(frame: &mut TrapFrame, fault: Fault) -> bool {
+    let thread = &mut threads()[current()];
+    let (Some(address), Some((entry, stack)), None) =
+        (fault.address, thread.on_fault, &thread.fault)
+    else {
+        return false;
+    };
+    thread.fault = Some((fault, *frame));
+    // Whoever writes the handler expects normal flags, whatever they were.
+    frame.rflags = process::FLAGS;
+    (frame.rip, frame.rsp) = (entry, stack);
+    let (rip, rsp) = thread
+        .fault
+        .as_ref()
+        .map_or((0, 0), |(_, f)| (f.rip, f.rsp));
+    (frame.rdi, frame.rsi, frame.rdx, frame.r10) = (address, fault.error, rip, rsp);
+    true
+}
+
+/// Ends the handling of a page fault, and returns the registers to go on with. See
+/// [`abi::FAULT_DONE`].
+pub fn fault_done(how: u64) -> Result<TrapFrame, Error> {
+    let fault = &mut threads()[current()].fault;
+    if how > 1 || fault.is_none() {
+        return Err(Error::BadArgument);
+    }
+    let (fault, frame) = fault.take().expect("just checked");
+    match how {
+        0 => Ok(frame),
+        _ => exit(ExitStatus::Killed(fault)),
+    }
 }
 
 /// Makes a new thread ready to run a program.
