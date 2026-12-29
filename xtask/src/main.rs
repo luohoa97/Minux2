@@ -4043,6 +4043,7 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "sound-core",
         "--package",
         "picker-core",
+        "--package",
         "permissions-core",
         "--package",
         "build-c",
