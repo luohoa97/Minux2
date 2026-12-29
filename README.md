@@ -66,7 +66,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/hang/`, `user/printenv/`, `user/ping/`, `user/sudo/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, asks other computers to answer, and asks who you think you are |
 | `user/fish/` | What changes in fish, and what it needs. The build downloads the rest |
 | `user/shell/`, `user/snake/` | Our own shell, which only tests use now, and Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
-| `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
+| `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `kill`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
 | `user/memory/` | Has all memory that no service has for itself, and gives it to programs while they run. Who has what is in `core/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
@@ -380,6 +380,8 @@ Commands such as `cat` get only the files in their arguments, so `cat file.txt` 
 - Fish replaces `*.txt` with the names before that, so those are files like any others. 96 are the most for one command.
 - What a script for `sed` names with `r` or `w` isn't in the arguments, so that doesn't work. `find -delete` empties a directory, but can't remove that directory itself.
 
+To end programs that run in the background, use `kill %1` with the number that `jobs` shows, `kill` with a process number, or `kill (jobs -p)` for all of them. `kill` can end only the programs in its arguments, and only if the same shell started them. Fish hands it a capability for each of those, and each can do nothing but end that one. So a program in another terminal, or a service, is out of its reach. That's what the line `end` in `kill.needs` asks for.
+
 Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal and at most a quarter of the memory: no files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. A `.needs` file beside it means nothing either. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
 
 `unzip album.zip` and `tar xf album.tar.gz` can only read the archive, and change the current directory or the one after `-d` or `-C`. So whatever names are in an archive, nothing lands anywhere else. To only list one, with `unzip -l` or `tar tf`, takes no directory. `tar czf album.tar.gz album` makes one, and `tar xf` reads zip files too.
@@ -390,7 +392,7 @@ The limits of all that:
 - `tar` and `unzip` know gzip, xz and what most zip files use, but not bzip2 or zstd. Links in archives can't be unpacked, and files get the present as their date. If the directory after `-d` isn't there yet, `unzip` can change the one that it will be in. `tar` needs its action as a letter: `x`, not `--extract`.
 - `wget` and `curl` get the whole current directory, to save files there.
 - Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.
-- There is no `kill` command, because a program can't reach others that it didn't start. Use `fg` and then Ctrl-C.
+- `kill` always ends a program at once, whichever signal you name, so that program can't save anything first or refuse. Those that would stop a program or wake it up don't work. There is no `killall`, because no program can see all others.
 - Its manuals and translations aren't built in, and `help` has no browser to open.
 - `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it. For the same reason, it waits until the server hangs up, which can take seconds after the last byte. `curl` does neither.
 - `pstree` was part of our old shell, so it's not there for now.

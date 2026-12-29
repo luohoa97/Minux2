@@ -36,7 +36,7 @@ use rt::{
     network::{self, MAX_RULES, host_in, www_form},
     object::{Status, copy, delete, make, status, watch},
     picker,
-    pool::{FOREVER, Supply, USABLE},
+    pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
         self, COMPOSITOR, CONSOLE, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART, SERVICES, SOUND,
         SPACE,
@@ -77,6 +77,8 @@ pub(crate) fn is_installed(name: &Name) -> bool {
 
 /// Comes before what a file is, on the start page.
 const FILE: &str = "fd:";
+/// Comes before the numbers of a program and its group, for what can end that program.
+const END: &str = "end:";
 /// Names what else belongs to the file before.
 const MORE: &str = "fd+";
 
@@ -602,6 +604,19 @@ fn start_in(
         let _ = delete(page);
         result?;
     }
+    if needs.end {
+        for (process, group, account) in programs_in(&command.arguments)? {
+            let ender = heap::pool().ok_or(ENOSYS)?.ender_of(account);
+            // It can have ended by itself.
+            let Ok(Ender(ender)) = ender else {
+                continue;
+            };
+            let name = alloc::format!("{END}{process}:{group}");
+            let result = give(&name, ender, rights::SEND);
+            let _ = delete(ender);
+            result?;
+        }
+    }
     if needs.memory.is_some() {
         let memory = supply.account.take(FOREVER).map_err(number_of)?;
         let result = give(MEMORY, memory, rights::WRITE);
@@ -705,6 +720,31 @@ fn start_in(
     };
     start().map_err(number_of)?;
     Ok((child.thread, has_terminal))
+}
+
+/// The programs that still run and whose numbers are in the arguments of a command, with
+/// their groups and accounts. A number with a minus is a group, except in the first
+/// argument, where it's a signal.
+fn programs_in(arguments: &[String]) -> Result<Vec<(i32, i32, u64)>, i32> {
+    let words = arguments.iter().skip(1).enumerate();
+    let numbers = words.filter_map(|(place, word)| {
+        let number: i32 = word.parse().ok()?;
+        (number > 0 || place > 0).then_some(number)
+    });
+    let numbers: Vec<i32> = numbers.collect();
+    let is_meant = |child: &&Child| {
+        let mut all = numbers.iter();
+        child.result.is_none()
+            && all.any(|n| *n == child.process || n.checked_neg() == Some(child.group))
+    };
+    let all: Vec<_> = CHILDREN.with(|children| {
+        let meant = children.iter().filter(is_meant);
+        meant.map(|c| (c.process, c.group, c.account)).collect()
+    });
+    if all.len() > MAX_GIVEN {
+        return Err(E2BIG);
+    }
+    Ok(all)
 }
 
 /// The name of its file, whatever its first argument says.
@@ -889,6 +929,9 @@ pub fn look() {
         let thread = CHILDREN.with(|children| children[number].thread);
         let result = match status(thread) {
             Ok(Status::Exited(code)) => (code as i32 & 0xff) << 8,
+            // Another program ended it, see `end_lent`. Which signal that wanted to send is
+            // lost, but it couldn't have been ignored.
+            Err(_) => signals::SIGKILL,
             _ => SEGMENTATION_FAULT,
         };
         finish(number, result);
@@ -938,12 +981,40 @@ fn signal_all(signal: i32, is_meant: impl Fn(&Child) -> bool) -> Result<(), i32>
     found
 }
 
+/// The same for programs that whoever started this one lets it end. This program ends
+/// right after that, or else the other one only notices when it looks for another reason.
+fn end_lent(signal: i32, is_meant: impl Fn(i32, i32) -> bool) -> Result<(), i32> {
+    let mut found = Err(ESRCH);
+    for (name, handle) in start::page().capabilities() {
+        let numbers = name.strip_prefix(END).and_then(|name| name.split_once(':'));
+        let Some((process, group)) = numbers else {
+            continue;
+        };
+        let (Ok(process), Ok(group)) = (process.parse(), group.parse()) else {
+            continue;
+        };
+        if !is_meant(process, group) {
+            continue;
+        }
+        if signal != 0 && !signals::is_deadly(signal) {
+            // Nothing can stop a program or wake it up.
+            return Err(EINVAL);
+        }
+        if signal == 0 || Ender(handle).end().is_ok() {
+            found = Ok(());
+        }
+    }
+    found
+}
+
 pub fn signal(process: i32, signal: i32) -> Result<(), i32> {
     signal_all(signal, |child| child.process == process)
+        .or_else(|_| end_lent(signal, |other, _| other == process))
 }
 
 pub fn signal_group(group: i32, signal: i32) -> Result<(), i32> {
     signal_all(signal, |child| child.group == group)
+        .or_else(|_| end_lent(signal, |_, other| other == group))
 }
 
 const WNOHANG: i32 = 1;

@@ -1274,6 +1274,58 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // Ends programs in the background, but only those that this shell started.
+    Test {
+        name: "fish-kill",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("for i in 1 2 3 4; yes > /dev/null &; end; set last $last_pid\r"),
+            Serial("\x1b]133;D;0"),
+            Type("echo (count (jobs -p)) jobs\r"),
+            Serial("4 jobs\r\n"),
+            Type("kill %1; echo it was $status; echo (count (jobs -p)) jobs\r"),
+            Serial("it was 0\r\n"),
+            Serial("3 jobs\r\n"),
+            // Only the command itself gets to end others, and only what it's told to.
+            Type("toybox kill $last; echo then $status\r"),
+            Serial("No such process\r\n"),
+            Serial("then 1\r\n"),
+            Type("kill 1234; echo next $status; echo (count (jobs -p)) jobs\r"),
+            Serial("kill: bad pid '1234': No such process\r\n"),
+            Serial("next 1\r\n"),
+            Serial("3 jobs\r\n"),
+            // It can't do this, and says so.
+            Type("kill -STOP $last; echo stop $status\r"),
+            Serial("Invalid argument\r\n"),
+            Serial("stop 1\r\n"),
+            Type("kill -9 $last; echo nine $status; echo (count (jobs -p)) jobs\r"),
+            Serial("nine 0\r\n"),
+            Serial("2 jobs\r\n"),
+            Type("kill $last; echo again $status\r"),
+            Serial("again 1\r\n"),
+            // One that never looks at its terminal.
+            Type("fg\r"),
+            Serial("to foreground"),
+            Pause(500),
+            Type("\x03"),
+            Serial("\x1b]133;D;130"),
+            // It isn't a job any more, but this shell still started it.
+            Type("yes > /dev/null &; disown $last_pid; kill $last_pid; echo disowned $status\r"),
+            Serial("disowned 0\r\n"),
+            Type("kill (jobs -p); echo all $status; echo (count (jobs -p)) jobs\r"),
+            Serial("all 0\r\n"),
+            Serial("0 jobs\r\n"),
+            Type("pstree\r"),
+            Serial("|-fish\r\n| `-pstree\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
     // Programs that didn't come with the system.
     Test {
         name: "fish-downloads",
@@ -3687,6 +3739,7 @@ const DESKTOP: &[&str] = &["netsurf"];
 
 /// Commands that another program does, but with needs of their own.
 const COMMANDS: &[(&str, &str)] = &[
+    ("toybox", "kill"),
     ("toybox", "wget"),
     ("service", "poweroff"),
     ("service", "pstree"),

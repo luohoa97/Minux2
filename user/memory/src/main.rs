@@ -12,8 +12,8 @@ use rt::{
     Extra, Log, Message, Received,
     object::{copy, delete, make_region, region_at, reset},
     pool::{
-        ACCOUNT, END, GIVE_BACK, NO_LIMIT, NOTHING_LEFT, OK, OPEN, PIECE, REFUSED, ROOT, SETTLE,
-        STILL_USED, TAKE, USABLE, USAGE,
+        ACCOUNT, END, ENDER, ENDER_OF, GIVE_BACK, NO_LIMIT, NOTHING_LEFT, OK, OPEN, PIECE, REFUSED,
+        ROOT, SETTLE, STILL_USED, TAKE, USABLE, USAGE,
     },
     reply_with,
     service::{self, CALLS, EXTRAS},
@@ -137,6 +137,20 @@ fn answer(
     let clear = |number| memory.clear(number);
     let caller = match badge {
         ROOT => Opener::Root,
+        // It stands in for the opener, but only to end this one account.
+        badge if badge & ENDER != 0 => {
+            let name = Name::from_number(badge & !ENDER);
+            let ended = match (label, pool.opener(name)) {
+                (END, Some(opener)) => pool.end(opener, name, clear),
+                _ => Err(Refusal::NotAllowed),
+            };
+            let label = match ended {
+                Ok(0) => OK,
+                Ok(_) => STILL_USED,
+                Err(_) => REFUSED,
+            };
+            return (labelled(label), None);
+        }
         // Those that init gives out for other things are no accounts, so it finds none.
         badge => Opener::Account(Name::from_number(badge & !ACCOUNT)),
     };
@@ -161,6 +175,15 @@ fn answer(
             Ok(0) => Ok(([0; 4], None)),
             Ok(_) => return (labelled(STILL_USED), None),
             Err(refusal) => Err(refusal),
+        },
+        (ENDER_OF, _) => match pool.opener(Name::from_number(a)) {
+            Some(opener) if opener == caller => {
+                match copy(OWN_ENDPOINT, rights::SEND | rights::GRANT, ENDER | a) {
+                    Ok(ender) => Ok(([0; 4], Some(ender))),
+                    Err(_) => Err(Refusal::NothingLeft),
+                }
+            }
+            _ => Err(Refusal::NotAllowed),
         },
         (SETTLE, Opener::Root) => match pool.settle(clear) {
             0 => Ok(([0; 4], None)),
