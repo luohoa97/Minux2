@@ -20,6 +20,7 @@ use rt::{
     Extra, Message, Received, clock,
     compositor::{
         BUTTON, CONNECT, FRAME, INPUT, KEY, MOTION, OK, POSITION, POSITION_END, REFUSED, WAKE,
+        WHEEL,
     },
     object::{delete, screen},
     reply_with,
@@ -158,6 +159,8 @@ fn input(server: &mut Server, programs: &mut Programs, [what, a, b, _]: [u64; 4]
             };
             server.move_to(programs, time, pixel(a, width), pixel(b, height));
         }
+        // Its windows have nothing to scroll.
+        WHEEL => {}
         BUTTON => server.button(programs, time, u32::try_from(a).ok()?, b != 0),
         _ => return None,
     }

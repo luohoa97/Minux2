@@ -53,6 +53,13 @@ const NEXT: &str = r#"<!DOCTYPE html>
 <body style="background: #205030; color: white"><h1>This one is encrypted</h1>
 <p>And you can go back.</p></body></html>
 "#;
+/// Too long for a window.
+const LONG: &str = r#"<!DOCTYPE html>
+<html><head><title>A long page</title></head>
+<body style="background: #203050; color: white"><h1>Look below</h1>
+<div style="height: 1500px"></div>
+<div style="height: 1500px; background: #a04080">Here is the end.</div></body></html>
+"#;
 const STYLE: &str = "body { background: #ffe0a0 } .big { display: block; background: #3060c0; \
     color: white; padding: 20px; width: 300px }\n";
 /// One red pixel.
@@ -393,6 +400,7 @@ impl Visitor {
             "/curt" => ("200 OK", b"This is all there is\n".to_vec()),
             "/page" => ("200 OK", PAGE.into()),
             "/next" | "/next?A_b" => ("200 OK", NEXT.into()),
+            "/long" => ("200 OK", LONG.into()),
             "/style.css" => ("200 OK", STYLE.into()),
             "/picture.gif" => ("200 OK", PICTURE.into()),
             "/away" => ("302 Found\r\nLocation: http://two.example.com/", Vec::new()),
@@ -401,7 +409,7 @@ impl Visitor {
         self.rude = path == "/rude";
         self.curt = matches!(path, "/www" | "/curt");
         let kind = match path {
-            "/page" | "/next" | "/next?A_b" => "text/html",
+            "/page" | "/long" | "/next" | "/next?A_b" => "text/html",
             "/style.css" => "text/css",
             "/picture.gif" => "image/gif",
             _ => "text/plain",

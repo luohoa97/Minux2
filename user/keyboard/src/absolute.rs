@@ -36,6 +36,7 @@ pub struct Event {
     pub position: Option<(u32, u32)>,
     /// As in [`crate::decode::Movement`].
     pub buttons: u8,
+    pub wheel: i32,
 }
 
 impl Mouse {
@@ -66,7 +67,7 @@ impl Mouse {
         if self.waiting()? < PACKET {
             return Ok(None);
         }
-        let [flags, x, y, _wheel] = self.ask(DATA, PACKET)?;
+        let [flags, x, y, wheel] = self.ask(DATA, PACKET)?;
         let bit = |theirs, ours| if flags & theirs != 0 { ours } else { 0 };
         let moved = flags & RELATIVE == 0 && (x, y) != self.position;
         if moved {
@@ -75,6 +76,7 @@ impl Mouse {
         Ok(Some(Event {
             position: moved.then_some((x, y)),
             buttons: bit(0x20, 1 << 0) | bit(0x10, 1 << 1) | bit(0x08, 1 << 2),
+            wheel: wheel.cast_signed(),
         }))
     }
 
