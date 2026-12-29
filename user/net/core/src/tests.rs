@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use core::net::Ipv4Addr;
-use internet::{EXAMPLE, GUEST, HELLO, Internet, LARGE, OTHER, ROUTER, SILENT, Trouble};
+use internet::{EXAMPLE, GUEST, HELLO, Internet, LARGE, NAMES, OTHER, ROUTER, SILENT, Trouble};
 use net_protocol::{Failure, flags, host_in, is_name, www_form};
 use smoltcp::{
     phy::{self, Device, DeviceCapabilities},
@@ -348,7 +348,7 @@ fn gets_an_address() {
         address: GUEST,
         prefix: 24,
         router: ROUTER,
-        names: ROUTER,
+        names: NAMES,
     };
     assert_eq!(world.stack.settings(), Some(expected));
 }
@@ -470,6 +470,25 @@ fn is_fast_from_far_away() {
     assert!(is_large(&page));
     let time = world.now - start;
     assert!(time < 1500, "took {time} ms");
+}
+
+#[test]
+fn is_fast_after_a_break() {
+    let mut world = World::new(Trouble::default());
+    world.connect(0, "*");
+    world.resolve("example.com").unwrap();
+    for quiet in [0, 20_000, 40_000, 70_000, 200_000] {
+        let end = world.now + quiet;
+        while world.now < end {
+            world.step();
+        }
+        let start = world.now;
+        let found = world.resolve("example.com").unwrap();
+        let stream = world.open(found[0], 80).unwrap();
+        world.stack.close(0, stream).unwrap();
+        let time = world.now - start;
+        assert!(time < 200, "took {time} ms after {quiet} ms");
+    }
 }
 
 #[test]
