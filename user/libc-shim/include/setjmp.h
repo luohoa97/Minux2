@@ -13,10 +13,13 @@ void longjmp(jmp_buf buffer, int value) __attribute__((noreturn));
 
 #define setjmp(buffer) _setjmp(buffer)
 
-/* There are no signals whose mask this could keep. */
-typedef jmp_buf sigjmp_buf;
-#define sigsetjmp(buffer, save) _setjmp(buffer)
-#define siglongjmp(buffer, value) _longjmp(buffer, value)
+/* Also what the thread blocks, if `save` isn't 0. */
+typedef unsigned long sigjmp_buf[10];
+
+void __sigsetjmp_mask(sigjmp_buf buffer, int save);
+void siglongjmp(sigjmp_buf buffer, int value) __attribute__((noreturn));
+
+#define sigsetjmp(buffer, save) (__sigsetjmp_mask(buffer, save), _setjmp(buffer))
 
 #ifdef __cplusplus
 }

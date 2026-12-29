@@ -43,6 +43,8 @@ fn flags(file: &str) -> &'static [&'static str] {
         | "wcstod" | "strtol" | "strtod" | "print" | "vfprintf" | "vfwprintf" | "vsnprintf"
         | "vswprintf" | "fwrite" | "fputwc" | "__towrite" | "__overflow" => &["-DMINUX_INNER_FILE"],
         "exp10" | "exp10f" | "exp10l" | "remainder" | "remainderf" => &["-DMINUX_MATH_ALIAS"],
+        // One of its variables has the name of a function in `strings.h`.
+        "__tz" => &["-DMINUX_ZONES"],
         _ => &[],
     }
 }
