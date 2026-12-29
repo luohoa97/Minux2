@@ -74,6 +74,7 @@ const FILES: &[&str] = &[
     "cairo-pdf-operators",
     "cairo-pdf-shading",
     "cairo-pen",
+    "cairo-png",
     "cairo-polygon-intersect",
     "cairo-polygon-reduce",
     "cairo-polygon",
@@ -129,7 +130,8 @@ fn main() {
         .flag("-DCAIRO_COMPILATION")
         .include("config")
         .include("source")
-        .uses("pixman");
+        .uses("pixman")
+        .uses("png");
     for file in FILES {
         library = library.file(format!("source/{file}.c"));
     }

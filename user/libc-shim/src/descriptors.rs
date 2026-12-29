@@ -3,6 +3,7 @@
 
 use crate::{
     Local,
+    compositor::Client,
     connections::Connection,
     events::{Counter, Poller, Timer},
     files::{self, Failure, Kind, Name},
@@ -58,6 +59,8 @@ pub enum What {
     Listener,
     /// Another computer.
     Stream(Stream),
+    /// The compositor that this program uses.
+    Compositor(Client),
     Memory(Rc<Memory>),
 }
 
@@ -319,6 +322,10 @@ unsafe fn read_at(
         What::Socket(socket) => return socket.read(&open, bytes()),
         What::Program(program) => return Ok(program.receive(&mut [bytes()])?.0),
         What::Stream(stream) => return stream.read(&open, bytes(), true),
+        What::Compositor(client) => {
+            let is_impatient = open.is_impatient.get();
+            return Ok(client.receive(&open, &mut [bytes()], is_impatient)?.0);
+        }
         What::Signals => return Err(Failure::TryAgain),
         What::Poller(_) | What::Listener => return Err(Failure::BadArgument),
     };
@@ -399,8 +406,9 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
         }
         What::Counter(counter) => counter.write(&open, bytes),
         What::Socket(socket) => socket.write(&open, bytes),
-        What::Program(program) => program.send(&[bytes]),
+        What::Program(program) => program.send(&[bytes], &[]),
         What::Stream(stream) => stream.write(&open, bytes, true),
+        What::Compositor(client) => client.send(&open, &[bytes], &[], open.is_impatient.get()),
         _ => Err(Failure::BadArgument),
     }
 }
