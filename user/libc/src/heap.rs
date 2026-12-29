@@ -8,6 +8,7 @@
 use crate::{
     Local,
     descriptors::copy_to_pages,
+    gpu,
     lock::hold,
     posix::{EINVAL, ENOMEM, output, set_errno},
     shared,
@@ -75,6 +76,12 @@ impl Source for Memory {
 /// This program's account in the pool, if it has one.
 pub fn pool() -> Option<Account> {
     SUPPLY.with(|supply| supply.pool)
+}
+
+/// How many pages this program could have at most, with those that it has.
+pub fn most_pages() -> u64 {
+    let usage = pool().and_then(|pool| pool.usage().ok());
+    usage.map_or(0, |usage| usage.own + usage.available)
 }
 
 #[derive(Clone, Copy)]
@@ -386,7 +393,7 @@ unsafe extern "C" fn munmap(start: *mut u8, length: usize) -> i32 {
     if !start.is_multiple_of(PAGE) || length == 0 {
         return set_errno(EINVAL);
     }
-    if !shared::unmap(start) {
+    if !shared::unmap(start) && !gpu::unmap(start) {
         PAGES.with(|pages| pages.release(start, length));
     }
     0

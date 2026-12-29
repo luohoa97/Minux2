@@ -19,6 +19,7 @@ mod downloads;
 mod events;
 mod ffi;
 pub mod files;
+mod gpu;
 mod heap;
 pub mod internet;
 mod jump;
