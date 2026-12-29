@@ -430,7 +430,7 @@ Nothing asks when it starts. Once it opens a file in such a directory or connect
 - Three parts work together, and none has more than it needs. The [C library](user/libc/src/processes.rs) in your shell starts the program and leaves exactly what is on its list with the service `permissions`. That one keeps your answers, and after a yes hands over that one thing. It has nothing else to give, and only until the program ends. `ask-permission` draws the question and says what you chose. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
 - A program finds your directories through `USER_HOME`, because `HOME` is its own.
 - Without a desktop, in Easton and at the serial port, nothing can ask, so what is on the list fails too.
-- A list of services needs the services `permissions` and `ask-permission`, a line `prompts ask-permission` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
+- A list of services needs the services `permissions` and `ask-permission`, a line `prompts ask-permission` for the compositor and `calls permissions` for each shell. With accounts, `ask-permission` also needs `use accounts accounts` and `confirm`, or nobody can remove a user. A distro with a list of its own has to add them.
 
 ### Hatpaks
 
@@ -555,8 +555,8 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 | Command | What it does |
 | --- | --- |
 | `user` | Shows all users |
-| `user add NAME` | Asks for a password and adds a user with an empty home. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already |
-| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too |
+| `user add NAME` | Asks for a password and adds a user with an empty home. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
+| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too. Minux asks you first |
 | `user password` | Changes your own password. An empty one means none |
 | `logout` | Ends all your programs and shows the login screen. So does the last button in the panel, which asks first |
 
@@ -564,6 +564,8 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 - Only one user is logged in at a time. To switch, log out first.
 - The accounts service, `user/accounts/`, has the list of users, in `/var/lib/accounts`, where no program of a user can reach it. Of a password, it only keeps an Argon2id hash. It decides who may do what, and init only starts the desktop when it says so.
 - Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home, by removing its user and adding the name again `--with-home`. Only encryption will stop that.
+- Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds.
+- After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`, and it starts over when the computer does.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
 - **Homes aren't encrypted yet.** Whoever has `disk.img` can read all of them. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
