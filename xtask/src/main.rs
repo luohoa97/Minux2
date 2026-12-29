@@ -65,6 +65,17 @@ const LABWC_OPTIONS: &str = "argument=43";
 /// Starts the shell at the second serial port, without any screen.
 const HEADLESS_OPTIONS: &str = "argument=21";
 
+/// These are only for tests, and end with fish. The first has the whole screen.
+const ONE_CONSOLE: &str = "exit argument=8";
+/// Easton.
+const ONE_DESKTOP: &str = "exit argument=12";
+/// The same, but F12 crashes it.
+const FRAGILE_DESKTOP: &str = "exit argument=11";
+/// Easton with two terminals. The one on the left comes back.
+const TWO_FISHES: &str = "exit argument=14";
+/// At the serial port, with internet.
+const ONE_SERIAL: &str = "exit argument=38";
+
 /// What a distro can start, by the names that `cargo xtask run` has for them.
 const MODES: [(&str, &str); 5] = [
     ("weston", WESTON_OPTIONS),
@@ -275,7 +286,7 @@ impl Test {
             Some("c") => C_TESTS,
             Some("fish") => FISH,
             Some("weston") => WESTON,
-            _ if self.services.is_some() => &[],
+            _ if self.services.is_some() => FISH,
             Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
             Some("labwc") => LABWC,
             _ => own_programs(self.options),
@@ -365,7 +376,7 @@ const SNAKE: (usize, usize) = (98, 104);
 const MANY_WINDOWS: [Step; 41] = {
     let mut steps = [Log("init: ps2 is ready"); 41];
     steps[1] = Move(1000, 1000);
-    steps[2] = Window(SHELL.0, SHELL.1, "sh> _");
+    steps[2] = Window(SHELL.0, SHELL.1, "~> _");
     steps[3] = Keys("s n a k e");
     let mut i = 1;
     while i < 10 {
@@ -373,7 +384,7 @@ const MANY_WINDOWS: [Step; 41] = {
         // Always in the same place, because it's free again.
         steps[4 * i + 1] = Window(SNAKE.0, SNAKE.1, "Arrows or WASD steer");
         steps[4 * i + 2] = Keys("q");
-        steps[4 * i + 3] = Window(SHELL.0, SHELL.1, "sh> snake\nsh> _");
+        steps[4 * i + 3] = Window(SHELL.0, SHELL.1, "~> snake\nme@minux ~> _");
         i += 1;
     }
     steps[40] = Keys("e x i t ret");
@@ -1200,6 +1211,31 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "fish-completions",
+        options: ONE_SERIAL,
+        slow: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            // Fish loads them while someone types, so nothing in there may print an error.
+            Type(concat!(
+                "echo start; for c in (command ls /usr/bin) (functions -na) (builtin -n); ",
+                "for end in '' -; complete -C \"$c $end\" >/dev/null; end; end; ",
+                "echo all (math 1 + 1)\r"
+            )),
+            Serial("start\r\nall 2\r\n"),
+            // Its own errors still show.
+            Type("nosuch 1\r"),
+            Serial("Unknown command: nosuch"),
+            Serial("me\x1b[m@"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    Test {
         name: "sysroot",
         options: HEADLESS_OPTIONS,
         c_example: true,
@@ -1245,49 +1281,35 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
-        name: "shell",
-        options: "exit argument=8",
-        output: &["init: shell finished: ", "init: all done"],
+        name: "console",
+        options: ONE_CONSOLE,
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
-            Screen("Type help for a list of commands.\nsh> _"),
-            Keys("h e l p ret"),
-            Screen("Ctrl-C ends a program.\nPrograms: snake hang printenv toybox basename cat "),
-            Keys("c l e a r ret"),
+            Screen("Welcome to fish, the friendly interactive shell\n"),
+            Screen("\nme@minux ~> _"),
             // Wrong letters, fixed in the middle and at both ends.
             Keys("x c h o spc h i x home delete e end backspace shift-1"),
             Keys("left left left shift-o shift-h spc ret"),
-            Screen("sh> echo OH hi!\nOH hi!\nsh> _"),
-            // The draft comes back after a look at the history.
-            Keys("e c h o spc 2 up down 3 ret"),
-            Screen("sh> echo 23\n23\nsh> _"),
-            Keys("up up ret"),
-            Screen("23\nsh> echo OH hi!\nOH hi!\nsh> _"),
-            Keys("n o ctrl-c n o p e ret"),
-            Screen("sh> no^C\nsh> nope\nnope: no such command. Try help\nsh> _"),
-            Keys("s t a t u s ret"),
-            Screen("Minux has been running for 0 min"),
-            Keys("u n a m e ret u n a m e spc minus a ret"),
-            Screen(concat!(
-                "sh> uname\nMinux\nsh> uname -a\nMinux ",
-                env!("CARGO_PKG_VERSION"),
-                " x86_64\nsh> _"
-            )),
-            Keys("c l e a r ret p s t r e e ret"),
-            Screen("sh> pstree\ninit\n|-names\n|-ps2\n|-terminal\n|-shell\n`-memory\nsh> _"),
-            Keys("e x p o r t spc shift-a equal apostrophe h i spc y o u apostrophe ret"),
-            Keys("e c h o spc shift-4 shift-a shift-1 ret e n v ret"),
-            Screen("\nhi you!\nsh> env\nPROMPT=sh>\nA=hi you\nsh> _"),
-            // Programs get them, too.
+            Screen("~> echo OH hi!\nOH hi!\nme@minux ~> _"),
+            Keys("up ret"),
+            Screen("OH hi!\nme@minux ~> echo OH hi!\nOH hi!\nme@minux ~> _"),
+            Keys("n o p e ret"),
+            Screen("\nfish: Unknown command: nope\n"),
+            Keys("c l e a r ret"),
+            Screen("me@minux ~> _"),
+            // Programs get variables.
+            Keys("s e t spc minus x spc shift-a spc apostrophe h i spc y o u apostrophe ret"),
             Keys("p r i n t e n v spc shift-a ret"),
-            Screen("sh> printenv A\nhi you\nsh> _"),
-            Keys("u n s e t spc shift-a ret e n v ret"),
-            Screen("sh> env\nPROMPT=sh>\nsh> _"),
+            Screen("~> printenv A\nhi you\nme@minux ~> _"),
             Keys("h a n g ret"),
-            Screen("sh> hang\nThis program hangs on purpose._"),
+            Screen("~> hang\nThis program hangs on purpose._"),
             Keys("ctrl-c"),
-            Screen("This program hangs on purpose.^C\nsh> _"),
+            Keys("e c h o spc o k ret"),
+            Screen("> echo ok\nok\nme@minux ~> _"),
             Keys("e x i t ret"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
@@ -1529,50 +1551,41 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "headless",
-        options: "exit argument=22",
-        output: &["init: shell finished: ", "init: all done"],
+        options: ONE_SERIAL,
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
-            Serial("Type help for a list of commands.\r\nsh> "),
-            // Backspace is 127 here, and enter is 13.
-            Type("echp\x7fo hi\r"),
-            Serial("o hi\r\nhi\r\nsh> "),
+            Attach,
+            Serial("me\x1b[m@"),
             Type("sudo ls\r"),
-            Serial("sudo ls\r\nwho?\r\n"),
+            Serial("who?\r\n"),
             Type("su\r"),
-            Serial("su\r\nit's just us here\r\n"),
-            Serial("sh> "),
-            // The arrow keys, home and end are several characters.
-            Type("ho 7\x1b[Hc\x1b[De\x1b[C\x1b[F\x1b[D\x1b[3~8\r"),
-            Serial("\r\n8\r\nsh> "),
-            Type("hang\r"),
-            Serial("This program hangs on purpose."),
-            Type("\x03"),
-            Serial("^C\r\nsh> "),
+            Serial("it's just us here\r\n"),
             Type("snake 124\r"),
             Serial("Score: 0     Best: 0     Arrows or WASD steer"),
             Type("\x1b[A"),
             Serial("Score: 1     Best: 1     Game over"),
             Type("q"),
-            Serial("\x1b[?1049l\x1b[0m\x1b[?25hsh> "),
+            Serial("\x1b[?1049l"),
+            Serial("\x1b]133;D;0"),
             // This one is C code. Control and U starts the line over, and D ends the
             // input.
-            Type("toybox sort -r\r"),
-            // The shell would take what comes before this.
-            Serial("toybox sort -r\r\n"),
+            Type("sort -r\r"),
+            Serial("\x1b]0;sort -r"),
+            Pause(500),
             Type("pear\rappx\x7fle\rjunk\x15fig\r\x04"),
-            Serial("fig\r\npear\r\nfig\r\napple\r\n\x1b[0m\x1b[?25hsh> "),
-            Type("toybox seq 9\r"),
-            Serial("8\r\n9\r\n\x1b[0m\x1b[?25hsh> "),
+            Serial("fig\r\npear\r\nfig\r\napple\r\n"),
             Type("exit\r"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
         name: "snake",
-        options: "exit argument=8",
-        output: &["init: shell finished: ", "init: all done"],
+        options: ONE_CONSOLE,
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
-            Screen("sh> _"),
+            Screen("~> _"),
             // With this number, the first food is right above the snake.
             Keys("s n a k e spc 1 2 4 ret"),
             Screen("Score: 0     Best: 0     Arrows or WASD steer"),
@@ -1590,24 +1603,26 @@ const TESTS: &[Test] = &[
             Keys("a"),
             Screen("Game over"),
             Keys("esc"),
-            Screen("sh> _"),
+            Screen("~> _"),
             // The memory of the first one must be free again.
             Keys("s n a k e ret"),
             Screen("Arrows or WASD steer"),
             Keys("q"),
-            Screen("sh> _"),
+            Screen("~> _"),
             Keys("e x i t ret"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
         name: "absolute-mouse",
-        options: "exit argument=11",
-        output: &["init: restarting easton", "init: shell finished: "],
+        options: FRAGILE_DESKTOP,
+        output: &["init: restarting easton", "init: fish finished: "],
         absolute_mouse: true,
         steps: &[
             Log("init: ps2 is ready"),
-            Window(SHELL.0, SHELL.1, "Type help for a list of commands.\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~> _"),
             // The tip of the pointer is exactly there, and moves nowhere by itself.
             Point(640, 700),
             Pixel(640, 700, 0),
@@ -1622,35 +1637,31 @@ const TESTS: &[Test] = &[
             Point(SHELL.0 as u32 + 200, SHELL.1 as u32 + 38),
             Button(false),
             Point(5, 790),
-            Window(
-                SHELL.0 + 100,
-                SHELL.1 + 50,
-                "Type help for a list of commands.\nsh> _",
-            ),
+            Window(SHELL.0 + 100, SHELL.1 + 50, "~> _"),
             // This restarts the driver too, which must find the mouse again.
             Keys("f12"),
             Log("init: restarting easton"),
-            Window(SHELL.0, SHELL.1, "Type help"),
+            Window(SHELL.0, SHELL.1, "Welcome to fish"),
             Keys("e c h o spc o k ret"),
-            Window(SHELL.0, SHELL.1, "sh> echo ok\nok\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~> echo ok\nok\nme@minux ~> _"),
             Point(640, 700),
             Pixel(640, 700, 0),
             Pixel(639, 700, 0x2b_3a_4a),
             Keys("e x i t ret"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
         name: "doom",
-        options: "exit argument=12",
+        options: ONE_DESKTOP,
         doom: true,
-        system: true,
-        disk: true,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Window(SHELL.0, SHELL.1, "sh> _"),
+            Window(SHELL.0, SHELL.1, "~> _"),
             // The title picture.
             Keys("d o o m ret"),
             Pixel(418, 300, 0x28_54_1c),
@@ -1677,7 +1688,7 @@ const TESTS: &[Test] = &[
             Keys("y"),
             // The window is gone, and there was no error.
             Pixel(700, 300, 0x2b_3a_4a),
-            Window(SHELL.0, SHELL.1, "sh> doom\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~> doom\nme@minux ~> _"),
             // The memory is free again, and the saved game goes on with 49. The shell can
             // end it, too.
             Keys("d o o m spc minus l o a d g a m e spc 0 ret"),
@@ -1685,24 +1696,26 @@ const TESTS: &[Test] = &[
             Pixel(144, 446, 0x30_30_30),
             Keys("alt-tab"),
             Keys("ctrl-c"),
-            Window(SHELL.0, SHELL.1, "sh> doom -loadgame 0\n^C\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~ [130]> _"),
             Pixel(700, 560, 0x2b_3a_4a),
             Keys("e x i t ret"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
         name: "desktop",
-        options: "exit argument=10",
-        output: &["init: shell finished: ", "init: all done"],
+        options: ONE_DESKTOP,
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             // Out of the way, in the bottom right corner.
             Move(1000, 1000),
-            Window(SHELL.0, SHELL.1, "Type help for a list of commands.\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~> _"),
             Pixel(20, 20, 0x2b_3a_4a),
             Keys("e c h o spc shift-h i ret"),
-            Window(SHELL.0, SHELL.1, "sh> echo Hi\nHi\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~> echo Hi\nHi\nme@minux ~> _"),
             Keys("s n a k e spc 1 2 4 ret"),
             Window(
                 SNAKE.0,
@@ -1718,7 +1731,7 @@ const TESTS: &[Test] = &[
             Button(false),
             // It waits, and only runs this afterwards.
             Keys("x ret"),
-            Window(SHELL.0, SHELL.1, "sh> snake 124\n_"),
+            Window(SHELL.0, SHELL.1, "~> snake 124\n_"),
             Keys("alt-tab ret"),
             Window(
                 SNAKE.0,
@@ -1742,10 +1755,12 @@ const TESTS: &[Test] = &[
             Window(
                 SHELL.0,
                 SHELL.1,
-                "sh> snake 124\nsh> x\nx: no such command. Try help\nsh> _",
+                "~> snake 124\nme@minux ~> x\nfish: Unknown command: x\nme@minux ~ [127]> _",
             ),
             Keys("e x i t ret"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
@@ -2075,15 +2090,14 @@ const TESTS: &[Test] = &[
         services: Some(include_str!("../services/broken")),
         output: &[
             "init: the service list has a mistake in line 8: this word doesn't exist",
-            "init: starting only a shell",
+            "init: starting only fish",
         ],
-        steps: &[
-            Screen("Welcome to Minux. Type help for a list of commands.\nsh> _"),
-            Quit,
-        ],
+        steps: &[Screen("~> _"), Quit],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
-    // The launcher starts an app as often as someone clicks, and each ends by itself.
+    // The launcher starts a program as often as someone clicks, and each ends by itself.
     Test {
         name: "weston-launcher",
         options: WESTON_OPTIONS,
@@ -2127,12 +2141,11 @@ const TESTS: &[Test] = &[
         ),
         output: &[
             "init: this image was built without gone",
-            "init: starting only a shell",
+            "init: starting only fish",
         ],
-        steps: &[
-            Screen("Welcome to Minux. Type help for a list of commands.\nsh> _"),
-            Quit,
-        ],
+        steps: &[Screen("~> _"), Quit],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
@@ -2351,8 +2364,9 @@ const TESTS: &[Test] = &[
             Point(878, 121),
             Button(true),
             Button(false),
-            // The terminal gets the keys once that window is gone.
+            // The terminal gets the keys a moment after that window is gone.
             Pixel(600, 500, 0),
+            Pause(500),
             // Its memory is free again, and fish said nothing about the end.
             Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
             Pixel(600, 500, 0x20_30_50),
@@ -2549,60 +2563,65 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "shaking-window",
-        options: "exit argument=10",
-        output: &["init: shell finished: ", "init: all done"],
+        options: ONE_DESKTOP,
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Window(SHELL.0, SHELL.1, "sh> _"),
+            Window(SHELL.0, SHELL.1, "~> _"),
             Move(-979, -747),
             Button(true),
             Shake(200),
             Button(false),
             Keys("e x i t ret"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
         name: "hanging-window",
-        options: "exit argument=10",
-        output: &["init: shell finished: ", "init: all done"],
+        options: ONE_DESKTOP,
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Window(SHELL.0, SHELL.1, "sh> _"),
+            Window(SHELL.0, SHELL.1, "~> _"),
             Keys("h a n g ret"),
             Window(SNAKE.0, SNAKE.1, "This program hangs on purpose."),
             Keys("a b c"),
             Move(-1229, -499),
             Button(true),
             Button(false),
-            Window(SHELL.0, SHELL.1, "sh> hang\n_"),
+            Window(SHELL.0, SHELL.1, "~> hang\n_"),
             Keys("ctrl-c"),
-            Window(SHELL.0, SHELL.1, "sh> hang\n^C\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~ [130]> _"),
             // Its memory and its place are free again.
             Keys("s n a k e ret"),
             Window(SNAKE.0, SNAKE.1, "Arrows or WASD steer"),
             Keys("q"),
-            Window(SHELL.0, SHELL.1, "sh> snake\nsh> _"),
+            Window(SHELL.0, SHELL.1, "[130]> snake\nme@minux ~> _"),
             Keys("e x i t ret"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
         name: "closed-shell",
-        options: "exit argument=14",
+        options: TWO_FISHES,
         output: &[
             "init: other is ready",
-            "init: restarting shell: it used terminal",
+            "init: restarting fish: it used terminal",
             "init: restarting terminal: Exited(0)",
-            "init: other finished: it used second",
+            // Either because its terminal is gone, or it notices that first.
+            "init: other finished: ",
             "init: all done",
         ],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Window(SHELL.0 + 56, SHELL.1 + 40, "sh> _"),
+            Window(SHELL.0 + 56, SHELL.1 + 40, "~> _"),
             // Bring the first one to the front, and start something there.
             Move(-1179, -747),
             Button(true),
@@ -2613,52 +2632,58 @@ const TESTS: &[Test] = &[
             Move(572, 0),
             Button(true),
             Button(false),
-            Log("init: restarting shell"),
+            Log("init: restarting fish"),
             // The new one opens where the old one was.
-            Window(SHELL.0, SHELL.1, "Type help for a list of commands.\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~> _"),
             Pixel(692, 130, 0),
             Move(28, 40),
             Button(true),
             Button(false),
             Keys("e x i t ret"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
         name: "many-windows",
-        options: "exit argument=10",
-        output: &["init: shell finished: ", "init: all done"],
+        options: ONE_DESKTOP,
+        output: &["init: fish finished: ", "init: all done"],
         steps: &MANY_WINDOWS,
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
         name: "crashing-compositor",
-        options: "exit argument=11",
+        options: FRAGILE_DESKTOP,
         output: &[
-            "init: restarting shell: it used terminal",
+            "init: restarting fish: it used terminal",
             "init: restarting terminal: it used easton",
             "init: restarting easton: Exited(101)",
             "init: started easton",
-            "init: shell is ready",
-            "init: shell finished: ",
+            "init: fish is ready",
+            "init: fish finished: ",
             "init: all done",
         ],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Window(SHELL.0, SHELL.1, "sh> _"),
+            Window(SHELL.0, SHELL.1, "~> _"),
             Keys("s n a k e ret"),
             Window(SNAKE.0, SNAKE.1, "Arrows or WASD steer"),
             Keys("f12"),
             Log("init: restarting easton"),
             // The new one comes after that.
-            Window(SHELL.0, SHELL.1, "Type help"),
+            Window(SHELL.0, SHELL.1, "Welcome to fish"),
             Move(1000, 1000),
-            Window(SHELL.0, SHELL.1, "Type help for a list of commands.\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~> _"),
             Keys("e c h o spc o k ret"),
-            Window(SHELL.0, SHELL.1, "sh> echo ok\nok\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~> echo ok\nok\nme@minux ~> _"),
             Keys("e x i t ret"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
@@ -2867,11 +2892,12 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "ping",
-        options: "exit argument=33",
+        options: ONE_SERIAL,
         network: Wire::Fake,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
-            Serial("sh> "),
+            Attach,
+            Serial("me\x1b[m@"),
             Type("ping -c 2 example.com\r"),
             Serial(
                 "Pinging example.com (93.184.216.34) with 56 bytes\r\n64 bytes from 93.184.216.34: seq=1 time",
@@ -2889,15 +2915,18 @@ const TESTS: &[Test] = &[
             Serial("1 sent, 1 answered\r\n"),
             Type("exit\r"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
         name: "wget",
-        options: "exit argument=33",
+        options: ONE_SERIAL,
         network: Wire::Fake,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
-            Serial("sh> "),
+            Attach,
+            Serial("me\x1b[m@"),
             Type("wget -O - http://example.com/\r"),
             Serial("Hello from a tiny internet!\r\n"),
             // To another page there, and to a host that nobody typed.
@@ -2911,13 +2940,13 @@ const TESTS: &[Test] = &[
             Type("toybox wget -O - http://example.com/\r"),
             Serial("wget: example.com:80: This program may not reach that\r\n"),
             Type("wget http://example.com/host\r"),
-            Serial("\x1b[?25hsh> "),
+            Serial("\x1b]133;D;0"),
             Type("cat ~/host\r"),
             Serial("example.com"),
             Type("wget -O /var/tmp/host http://example.com/host\r"),
             Serial("wget: /var/tmp/host: Permission denied\r\n"),
             Type("wget -O /var/users/me/two http://example.com/\r"),
-            Serial("\x1b[?25hsh> "),
+            Serial("\x1b]133;D;0"),
             Type("cat two\r"),
             Serial("Hello from a tiny internet!\r\n"),
             Type("cd /usr\r"),
@@ -2925,17 +2954,19 @@ const TESTS: &[Test] = &[
             Serial("wget: x: Permission denied\r\n"),
             Type("exit\r"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
         name: "wget-https",
-        options: "exit argument=33",
+        options: ONE_SERIAL,
         network: Wire::Fake,
         trusts_fake: true,
-        system: true,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
-            Serial("sh> "),
+            Attach,
+            Serial("me\x1b[m@"),
             // Its certificate isn't valid in 1970, so this needs the date.
             Type("wget -O - https://example.com/\r"),
             Serial("Hello from a tiny internet!\r\n"),
@@ -2945,7 +2976,7 @@ const TESTS: &[Test] = &[
             Type("wget -O - https://old.example.com/host\r"),
             Serial("old.example.com\x1b"),
             Type("wget https://example.com/large\r"),
-            Serial("\x1b[?25hsh> "),
+            Serial("\x1b]133;D;0"),
             Type("wc -c large\r"),
             Serial("300000 large"),
             Type("wget -O - https://liar.example.com/\r"),
@@ -2972,6 +3003,8 @@ const TESTS: &[Test] = &[
             Serial("This program may not reach that\r\n"),
             Type("exit\r"),
         ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     // If this fails, change `user/init/weston.services` in the same way as init's list.
@@ -3189,7 +3222,7 @@ fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let doom = [WESTON_OPTIONS, LABWC_OPTIONS, EASTON_OPTIONS].contains(&options);
     build_guest(options == BLOOD_OPTIONS, doom, own)?;
     let title = format!("Minux from {}", now()?);
-    let system = system(doom, own, usr(doom)?, None)?;
+    let system = system(own, usr(doom)?, None)?;
     install(name, new_version(options, system, &title)?, "")
 }
 
@@ -3221,7 +3254,7 @@ fn base() -> Result<()> {
 
 /// The files of the base image, and what Doom adds to them.
 fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
-    let tree = |doom| -> Result<_> { Ok(system(doom, DISTRO, usr(doom)?, None)?.into_tree()) };
+    let tree = |doom| -> Result<_> { Ok(system(DISTRO, usr(doom)?, None)?.into_tree()) };
     let base = tree(false)?;
     let mut doom = tree(true)?;
     doom.retain(|path, node| *node == oci::Node::Directory || base.get(path) != Some(node));
@@ -3336,7 +3369,7 @@ fn run_qt(cores: Option<usize>) -> Result<()> {
     let needs = "user/qt/test/qt-test.needs";
     add_program(&mut usr, "qt-test", qt::test_program()?, needs)?;
     let title = format!("Minux with Qt from {}", now()?);
-    let system = system(true, own, usr, None)?;
+    let system = system(own, usr, None)?;
     let (system, versions) = install("minux-qt", new_version(options, system, &title)?, "")?;
     println!("Click the terminal in the panel and type qt-test to open a window from Qt.");
     start(&system, versions, options, &root().join("disk.img"), cores)
@@ -3594,7 +3627,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         // So that the test sees the menu.
         let settings = "serial: yes\n";
         let trusted = test.trusts_fake.then(internet::authority);
-        let mut system = system(test.doom, test.own_programs(), usr, trusted)?;
+        let mut system = system(test.own_programs(), usr, trusted)?;
         if let Some(services) = test.services {
             system.boot.push((SERVICES.to_owned(), services.into()));
         }
@@ -3737,6 +3770,7 @@ fn boot_test(
     let socket = control_socket(iso);
     let memory = match test.own_programs() {
         _ if test.as_run => MEMORY,
+        _ if [ONE_DESKTOP, FRAGILE_DESKTOP, TWO_FISHES].contains(&test.options) => WESTON_MEMORY,
         programs if [WESTON, LABWC, LABWC_AND_C_TESTS].contains(&programs) => WESTON_MEMORY,
         _ => TEST_MEMORY,
     };
@@ -3995,7 +4029,6 @@ const EMBEDDED: &[&str] = &[
     "netcard",
     "probe",
     "serial",
-    "shell",
     "sound",
     "soundcard",
     "terminal",
@@ -4039,6 +4072,7 @@ fn own_programs(options: &str) -> &'static [&'static str] {
         WESTON_OPTIONS => WESTON,
         LABWC_OPTIONS => LABWC,
         CONSOLE_OPTIONS | EASTON_OPTIONS | HEADLESS_OPTIONS => FISH,
+        ONE_CONSOLE | ONE_DESKTOP | FRAGILE_DESKTOP | TWO_FISHES | ONE_SERIAL => FISH,
         _ => &[],
     }
 }
@@ -4046,15 +4080,9 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &[
-    "snake", "hang", "printenv", "toybox", "ping", "sudo", "service", "curl",
+    "snake", "hang", "printenv", "toybox", "ping", "sudo", "service", "curl", "bsdtar", "bsdunzip",
+    "netsurf", "nano", "tree",
 ];
-
-/// The same, but only in `/usr/bin`, where fish finds them. The bootloader doesn't load them
-/// for our old shell, because each file it loads takes some of init's memory.
-const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip", "nano", "tree"];
-
-/// The same, but the shell only has these where Weston runs.
-const DESKTOP: &[&str] = &["netsurf"];
 
 /// Commands that another program does, but with needs of their own.
 const COMMANDS: &[(&str, &str)] = &[
@@ -4070,7 +4098,7 @@ const TARGET: &str = "x86_64-unknown-none";
 /// Builds the kernel, the user programs, and `more` of them. Each call of Cargo takes a
 /// moment, so there are only two.
 fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
-    let mut programs = [PROGRAMS, ONLY_IN_USR, DESKTOP, EMBEDDED, more].concat();
+    let mut programs = [PROGRAMS, EMBEDDED, more].concat();
     if blood {
         blood_library()?;
         programs.push("greeter");
@@ -4593,11 +4621,11 @@ fn new_version(options: &str, distro: Distro, title: &str) -> Result<versions::O
 }
 
 /// Everything that is part of Minux itself.
-fn system(doom: bool, own: &[&str], usr: Vec<Entry>, trusted: Option<&str>) -> Result<Distro> {
+fn system(own: &[&str], usr: Vec<Entry>, trusted: Option<&str>) -> Result<Distro> {
     let mut boot = Vec::new();
     let first = iter::once(&"kernel").chain(FIRST_PROGRAMS);
     let first = first.map(|name| (name.to_string(), built(name)));
-    for (name, path) in first.chain(shell_files(doom, own)) {
+    for (name, path) in first.chain(loaded(own)) {
         boot.push((name, fs::read(path)?));
     }
     Ok(Distro {
@@ -4615,28 +4643,12 @@ fn built(name: &str) -> PathBuf {
     target.join("release").join(name)
 }
 
-/// The names and paths of the files that the bootloader loads for the shell, and of the
-/// large programs in only some images.
-fn shell_files(doom: bool, own: &[&str]) -> Vec<(String, PathBuf)> {
-    let user = root().join("user");
-    let mut all = Vec::new();
-    let doom = doom.then_some("doom");
-    let desktop = if own.contains(&"weston-terminal") {
-        DESKTOP
-    } else {
-        &[]
-    };
-    for name in [PROGRAMS, desktop].concat().into_iter().chain(doom) {
-        let needs = format!("{name}.needs");
-        all.push((name.to_owned(), built(name)));
-        all.push((needs.clone(), user.join(name).join(needs)));
-    }
-    for (program, command) in COMMANDS {
-        let needs = format!("{command}.needs");
-        all.push((needs.clone(), user.join(program).join(needs)));
-    }
-    all.extend(own.iter().map(|name| (name.to_string(), built(name))));
-    all
+/// The names and paths of the large programs that the bootloader loads for init.
+fn loaded(own: &[&str]) -> Vec<(String, PathBuf)> {
+    // The panel's button opens the browser.
+    let browser = own.contains(&"weston-panel").then_some("netsurf");
+    let all = own.iter().copied().chain(browser);
+    all.map(|name| (name.to_owned(), built(name))).collect()
 }
 
 /// How long the boot menu shows before the newest version starts. Enter starts it at once,
@@ -4658,8 +4670,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
     }
     let user = root().join("user");
     let doom_program = doom.then_some("doom");
-    let programs = [PROGRAMS, ONLY_IN_USR, DESKTOP].concat();
-    for name in programs.into_iter().chain(doom_program) {
+    for name in PROGRAMS.iter().copied().chain(doom_program) {
         let program = fs::read(built(name))?;
         let needs = fs::read_to_string(user.join(name).join(format!("{name}.needs")))?;
         let parsed = Needs::parse(&needs);
@@ -4694,13 +4705,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
 
 /// Puts what the bootloader loads for Minux into the `boot` directory of an image. Returns
 /// the names of the files after the kernel, in the order that init expects.
-fn boot_files(
-    name: &str,
-    doom: bool,
-    own: &[&str],
-    trusted: Option<&str>,
-    list: &str,
-) -> Result<Vec<String>> {
+fn boot_files(name: &str, own: &[&str], trusted: Option<&str>, list: &str) -> Result<Vec<String>> {
     let boot = root().join("target/images").join(name).join("boot");
     fs::create_dir_all(&boot)?;
     let mut modules = Vec::new();
@@ -4712,7 +4717,7 @@ fn boot_files(
     modules.push(FILES.to_owned());
     fs::write(boot.join(USR_LIST), list)?;
     modules.push(USR_LIST.to_owned());
-    for (name, path) in shell_files(doom, own) {
+    for (name, path) in loaded(own) {
         fs::copy(path, boot.join(&name))?;
         modules.push(name);
     }
@@ -4722,7 +4727,7 @@ fn boot_files(
 /// Packs the built kernel into a bootable ISO. It can trust one more certificate.
 fn image(name: &str, test: &Test, trusted: Option<&str>) -> Result<PathBuf> {
     let list = fs::read_to_string(system_disk().with_file_name(USR_LIST))?;
-    let mut modules = boot_files(name, test.doom, test.own_programs(), trusted, &list)?;
+    let mut modules = boot_files(name, test.own_programs(), trusted, &list)?;
     let target = root().join("target");
     if let Some(services) = test.services {
         fs::write(

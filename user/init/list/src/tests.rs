@@ -33,7 +33,7 @@ program weston-panel
 frames 200
 use compositor weston
 use files files
-env PROMPT sh> \n\
+env PROMPT a> \n\
 env EMPTY \n\
 shares
 takes-users-along
@@ -93,7 +93,7 @@ fn a_list_has_what_the_file_says() {
                 },
             ],
             shares: true,
-            environment: &[("PROMPT", "sh> "), ("EMPTY", "")],
+            environment: &[("PROMPT", "a> "), ("EMPTY", "")],
             extras: &[
                 Extra::Directory("/usr", rights::READ),
                 Extra::Directory("/var/users", rights::READ | rights::WRITE),
