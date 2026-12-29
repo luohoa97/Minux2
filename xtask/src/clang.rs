@@ -26,10 +26,12 @@ pub fn get() -> Result<()> {
             ),
             SHA256,
         )?;
-        // Half of it is only for Windows programs.
+        // Much of it is only for Windows programs.
         for entry in fs::read_dir(dir.join(name))? {
             let entry = entry?;
-            if entry.file_name().to_string_lossy().ends_with("-mingw32") {
+            let file = entry.file_name().into_string().unwrap_or_default();
+            // This one has the C++ headers, which are for every system.
+            if file.ends_with("-mingw32") && !file.starts_with("generic-") {
                 if entry.file_type()?.is_dir() {
                     fs::remove_dir_all(entry.path())?;
                 } else {

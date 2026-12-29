@@ -67,10 +67,21 @@ typedef struct {
     int si_signo;
     int si_errno;
     int si_code;
-    pid_t si_pid;
-    void *si_addr;
-    int unused[24];
+    /* As on Linux, which is what programs in other languages expect. */
+    union {
+        struct {
+            pid_t si_pid;
+            uid_t si_uid;
+            int si_status;
+        };
+        void *si_addr;
+        long unused[14];
+    };
 } siginfo_t;
+
+#define CLD_EXITED 1
+#define CLD_KILLED 2
+#define CLD_DUMPED 3
 
 struct sigaction {
     union {

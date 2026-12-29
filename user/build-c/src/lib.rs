@@ -9,7 +9,7 @@ use std::{
     collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
     sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -24,12 +24,8 @@ const FLAGS: &[&str] = &[
     "--target=x86_64-unknown-linux-gnu",
     "-c",
     "-O2",
-    "-std=gnu11",
     "-march=x86-64",
     "-nostdinc",
-    "-ffreestanding",
-    // Freestanding turns these off, but the C library has the real ones.
-    "-fbuiltin",
     "-fno-pic",
     "-fno-pie",
     "-fno-stack-protector",
@@ -41,6 +37,13 @@ const FLAGS: &[&str] = &[
     "-U_FORTIFY_SOURCE",
     // See `math.h`.
     "-DMINUX_IN_RUST",
+];
+
+const C_FLAGS: &[&str] = &[
+    "-std=gnu11",
+    "-ffreestanding",
+    // Freestanding turns these off, but the C library has the real ones.
+    "-fbuiltin",
     // Clang refuses most of these anyway, but a `-Wno-` could turn them off.
     "-Werror=implicit-function-declaration",
     "-Werror=implicit-int",
@@ -50,7 +53,9 @@ const FLAGS: &[&str] = &[
     "-Wno-error=incompatible-pointer-types-discards-qualifiers",
 ];
 
-/// C files that become one static library.
+const CPP_FLAGS: &[&str] = &["-std=gnu++17", "-nostdinc++"];
+
+/// C and C++ files that become one static library. Those that end in `.cc` or `.cpp` are C++.
 pub struct Library {
     dir: PathBuf,
     flags: Vec<String>,
@@ -113,55 +118,49 @@ impl Library {
     /// come out the same as last time aren't compiled again, see [`record`].
     pub fn compile(self, name: &str) {
         println!("cargo:rerun-if-env-changed={}", clang::VARIABLE);
-        let compiler = clang::tool("clang");
-        println!("cargo:rerun-if-changed={}", compiler.display());
         let out = PathBuf::from(variable("OUT_DIR"));
-        // Next to this crate, wherever that is checked out.
-        let headers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../libc-shim/include");
-        let own = Command::new(&compiler)
-            .arg("-print-file-name=include")
-            .output()
-            .unwrap_or_else(|e| {
-                let compiler = compiler.display();
-                panic!("can't run {compiler}: {e}. `cargo xtask build` downloads it")
-            });
-        let own = String::from_utf8(own.stdout).unwrap();
-        let mut includes = self.includes;
-        includes.push(headers);
-        for dir in &includes {
+        let includes = self.includes;
+        for dir in includes.iter().chain([&headers()]) {
             println!("cargo:rerun-if-changed={}", dir.display());
         }
-        let version = Command::new(&compiler).arg("--version").output().unwrap();
-        let setup = record::setup(&version.stdout, &includes);
-        includes.push(own.trim().into());
+        let is_cpp = |file: &Path| file.extension().is_some_and(|e| e == "cc" || e == "cpp");
+        let c = self.files.iter().any(|(file, _)| !is_cpp(file));
+        let c = c.then(|| Compiler::c(name, &includes));
+        // Only libraries that need it, so that the others build without it.
+        let cpp = self.files.iter().any(|(file, _)| is_cpp(file));
+        let cpp = cpp.then(|| Compiler::cpp(name, &includes));
 
         let mut objects = Vec::new();
         for (file, flags) in &self.files {
             println!("cargo:rerun-if-changed={}", file.display());
-            let mut arguments: Vec<_> = FLAGS.iter().map(|flag| (*flag).into()).collect();
+            let compiler = if is_cpp(file) { &cpp } else { &c };
+            let compiler = compiler.as_ref().unwrap();
+            let own = FLAGS.iter().chain(compiler.flags);
+            let mut arguments: Vec<_> = own.map(|flag| (*flag).into()).collect();
             arguments.extend(self.flags.iter().chain(flags).cloned());
-            for include in &includes {
+            for include in &compiler.includes {
                 arguments.extend(["-isystem".into(), path_text(include)]);
             }
             arguments.push(path_text(file));
-            let record = Record::new(&setup, &arguments);
+            let record = Record::new(&compiler.setup, &arguments);
             let stem = path_text(file.file_stem().unwrap().as_ref());
             let object = out.join(format!("{stem}-{}.o", record.id()));
-            objects.push((object, record, arguments));
+            objects.push((object, &compiler.command, record, arguments));
         }
         let headers = Mutex::new(BTreeSet::new());
-        let compile = |(object, record, arguments): &(PathBuf, Record, Vec<String>)| {
-            let used = record.up_to_date(object).unwrap_or_else(|| {
-                record.compile(object, |list| {
-                    let mut command = Command::new(&compiler);
-                    command.args(arguments).arg("-o").arg(object);
-                    let status = command.arg("-MD").arg("-MF").arg(list).status();
-                    let file = arguments.last().unwrap();
-                    assert!(status.unwrap().success(), "can't compile {file}");
-                })
-            });
-            headers.lock().unwrap().extend(used);
-        };
+        let compile =
+            |(object, compiler, record, arguments): &(PathBuf, &PathBuf, Record, Vec<_>)| {
+                let used = record.up_to_date(object).unwrap_or_else(|| {
+                    record.compile(object, |list| {
+                        let mut command = Command::new(compiler);
+                        command.args(arguments).arg("-o").arg(object);
+                        let status = command.arg("-MD").arg("-MF").arg(list).status();
+                        let file = arguments.last().unwrap();
+                        assert!(status.unwrap().success(), "can't compile {file}");
+                    })
+                });
+                headers.lock().unwrap().extend(used);
+            };
         let jobs = env::var("NUM_JOBS").ok().and_then(|n| n.parse().ok());
         let jobs = jobs.unwrap_or(1_usize).max(1);
         let next = AtomicUsize::new(0);
@@ -195,6 +194,71 @@ impl Library {
     }
 }
 
+struct Compiler {
+    command: PathBuf,
+    flags: &'static [&'static str],
+    /// Where it finds headers, its own last.
+    includes: Vec<PathBuf>,
+    /// See [`record::setup`].
+    setup: u64,
+}
+
+impl Compiler {
+    fn c(name: &str, includes: &[PathBuf]) -> Self {
+        let mut includes = includes.to_vec();
+        includes.push(headers());
+        Self::new(name, clang::tool("clang"), C_FLAGS, includes)
+    }
+
+    fn cpp(name: &str, includes: &[PathBuf]) -> Self {
+        // They come before the C library's, because some wrap those with the same name.
+        let mut includes = includes.to_vec();
+        includes.extend(cpp_headers());
+        includes.push(headers());
+        Self::new(name, clang::tool("clang++"), CPP_FLAGS, includes)
+    }
+
+    fn new(
+        name: &str,
+        command: PathBuf,
+        flags: &'static [&'static str],
+        mut includes: Vec<PathBuf>,
+    ) -> Self {
+        println!("cargo:rerun-if-changed={}", command.display());
+        let own = output(name, &command, &["-print-file-name=include"]).stdout;
+        let own = String::from_utf8(own).unwrap();
+        let version = output(name, &command, &["--version"]).stdout;
+        let setup = record::setup(&version, &includes);
+        includes.push(own.trim().into());
+        Self {
+            command,
+            flags,
+            includes,
+            setup,
+        }
+    }
+}
+
+/// The C library's. It's next to this crate, wherever that is checked out.
+fn headers() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../libc-shim/include")
+}
+
+/// Those of the C++ library, and before them its settings for Minux. Nothing here links that
+/// library, so it's only good for code that needs no more than headers.
+fn cpp_headers() -> [PathBuf; 2] {
+    let settings = Path::new(env!("CARGO_MANIFEST_DIR")).join("libc++");
+    [settings, clang::cpp_headers()]
+}
+
+fn output(name: &str, compiler: &Path, arguments: &[&str]) -> Output {
+    let output = Command::new(compiler).args(arguments).output();
+    output.unwrap_or_else(|e| {
+        let compiler = compiler.display();
+        panic!("{name} can't run {compiler}: {e}. `cargo xtask build` downloads it")
+    })
+}
+
 /// Tells crates that depend on this one where its headers are. `links` in
 /// `Cargo.toml` must be the name of the library.
 pub fn export_headers(dirs: &[&str]) {
@@ -203,8 +267,7 @@ pub fn export_headers(dirs: &[&str]) {
     println!("cargo:include={}", dirs.to_str().unwrap());
 }
 
-/// Before GCC 14, `-w` also turns off the errors in `FLAGS`. So code could compile here
-/// and nowhere else.
+/// It hides everything, also what turns out to be a bug.
 fn refuse_silence(flag: &str) {
     assert!(
         flag != "-w",
