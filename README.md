@@ -196,7 +196,7 @@ The driver in `user/disk/` only moves blocks, and runs once per disk. A disk rea
 ## Limits of the Blood service
 
 - Blood code is compiled for Linux with musl, and `libc-shim` stands in for musl. It has the functions that Blood 0.0.26 links to, and another version may need more.
-- One thread only. It has no files or environment variables, and every clock starts at boot.
+- One thread only. It has no files or environment variables.
 - Unmodified Linux programs don't run.
 
 ## License
