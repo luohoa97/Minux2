@@ -18,6 +18,8 @@ extern "C" {
 #define O_NONBLOCK 04000
 #define O_DIRECTORY 0200000
 #define O_CLOEXEC 02000000
+/* Every file can be large. */
+#define O_LARGEFILE 0
 
 #define O_NOFOLLOW 0400000
 #define O_NOCTTY 0400
