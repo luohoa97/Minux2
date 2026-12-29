@@ -1,0 +1,12 @@
+window
+memory
+# Pictures, fonts, keyboard layouts, and what settings start out as.
+directory /usr/share
+directory /etc/fonts
+# Its settings, and what it has to say.
+directory ~/.config/glib-2.0
+directory ~/.cache
+# What it remembers, and drafts that nobody saved yet.
+directory ~/.local/share/org.gnome.TextEditor
+# Which arguments are files, see user/rt/start/src/arguments.rs.
+arguments gnome-text-editor: write

@@ -12,6 +12,7 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
 cargo xtask run --gpu # programs can draw on your GPU, see below
 cargo xtask run lxqt # with LXQt instead of Weston, see below
+cargo xtask run gtk  # LXQt with programs from GNOME, see below
 cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston
 cargo xtask run console # without windows: the shell has the whole screen
@@ -101,6 +102,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
 | `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel and the libraries for that, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
+| `user/gtk/` | What changes in [GTK](https://www.gtk.org) 4.24.1 and the libraries from GNOME around it, in `patches/`, what stands in for programs that a computer may not have, in `host/`, and what each program needs. `xtask/src/gtk.rs` lists all packages |
 | `user/swaybg/` | [swaybg](https://github.com/swaywm/swaybg) 1.2.2, unchanged, which draws LXQt's wallpaper |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
@@ -245,6 +247,17 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
 - Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
 - There is only English so far, no file manager and no notifications. LXQt's parts talk to each other over [the bus](#the-bus), so a page of the settings only opens once.
+
+## GTK
+
+`cargo xtask run gtk` starts LXQt with three programs that use GTK 4, also in the panel's menu: GNOME's Text Editor (`gnome-text-editor notes.txt`), and `gtk4-widget-factory` and `adwaita-1-demo`, which show what GTK and libadwaita can do. The first time, it downloads about 40 MB of source and builds that, which takes about 10 minutes, after Qt and LXQt.
+
+- It's the real GTK, with the real GLib, Pango and Cairo under it. It draws with Cairo, on the CPU, and talks to labwc over Wayland. The icons are GNOME's, from Adwaita.
+- The changes are few: no introspection, static libraries instead of shared ones, no list of mounted disks, and pictures in SVG that GTK draws itself instead of loading librsvg.
+- A program gets the files in its arguments, as always. So the Text Editor can change `notes.txt`, but its windows for opening and saving other files find nothing, because they don't ask the [file picker](#the-file-picker) yet. What you write without a file is kept as a draft.
+- Settings are in `~/.config/glib-2.0/settings/keyfile`, one file for all of these programs. What a program had to say is in `~/.cache/`, in a file with its name.
+- There is no D-Bus, no printing, no video, no spell checking and no language but English.
+- Each program has all of GTK in it, because Minux has no shared libraries. That's about 25 MB for each.
 
 ## NetSurf
 
@@ -645,6 +658,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
 - LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). [swaybg](user/swaybg/source/LICENSE) has the MIT license.
 - [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
+- GTK, GLib, Pango, GdkPixbuf, FriBidi, libadwaita, GtkSourceView and libspelling, which `cargo xtask run gtk` downloads, are under the LGPL, version 2.1 or later, or some of them version 2 or later, and so are our changes in `user/gtk/patches/`. Cairo has the LGPL 2.1 or the MPL 1.1, Graphene, libepoxy, HarfBuzz, libxml2, LibSass and wayland-protocols have MIT licenses or much like them, PCRE2 the 3-clause BSD license, and libtiff its own. GNOME's Text Editor is under the GPL, version 3 or later. The Adwaita icons are by the GNOME Project, under the LGPL 3 or CC BY-SA 3.0, whichever you choose, and come with both texts in `/usr/share/licenses`. The headers in `user/gtk/headers/` from Khronos have the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) and the MIT license.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
 - [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.
 - LLVM's C++ library, in `user/cxx/source/`, has the [Apache License 2.0 with exceptions](user/cxx/source/libcxx/LICENSE.TXT) that also allow programs under the GPL 2.
