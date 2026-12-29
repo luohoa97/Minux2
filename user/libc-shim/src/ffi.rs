@@ -1,14 +1,12 @@
-//! The part of libffi that libwayland needs: calling a function whose parameters are
-//! only known when the program runs, if they are all integers or pointers.
+//! The part of libffi that libwayland and GLib need: calling a function whose parameters
+//! are only known when the program runs, if they are all numbers or pointers.
 //!
-//! In C's calling convention for x86-64, each of those takes one register or eight
-//! bytes on the stack, and the caller cleans up. So a call can pass more than the
-//! function takes.
+//! In C's calling convention for x86-64, the first six integers and the first eight
+//! fractions go into registers, and the rest onto the stack, each in eight bytes. The
+//! caller cleans up.
 
-use core::{array, ffi::c_void, slice};
-
-/// More than any Wayland message has, with the two that libwayland adds.
-const MAX_ARGUMENTS: usize = 22;
+use alloc::vec::Vec;
+use core::{arch::naked_asm, ffi::c_void};
 
 /// `ffi_type`.
 #[repr(C)]
@@ -22,117 +20,208 @@ pub struct Type {
 // SAFETY: nothing changes it.
 unsafe impl Sync for Type {}
 
-const fn integer(size: usize) -> Type {
+const UNSIGNED: u16 = 0;
+const SIGNED: u16 = 1;
+const FRACTION: u16 = 2;
+const NOTHING: u16 = 3;
+
+const fn simple(size: usize, kind: u16) -> Type {
     Type {
         size,
         alignment: size as u16,
-        kind: 0,
+        kind,
         elements: core::ptr::null(),
     }
 }
 
-#[unsafe(no_mangle)]
-static ffi_type_void: Type = integer(1);
-#[unsafe(no_mangle)]
-static ffi_type_uint32: Type = integer(4);
-#[unsafe(no_mangle)]
-static ffi_type_sint32: Type = integer(4);
-#[unsafe(no_mangle)]
-static ffi_type_pointer: Type = integer(8);
+macro_rules! types {
+    ($($name:ident: $size:literal, $kind:ident;)*) => {$(
+        #[unsafe(no_mangle)]
+        static $name: Type = simple($size, $kind);
+    )*};
+}
+
+types! {
+    ffi_type_void: 1, NOTHING;
+    ffi_type_uint8: 1, UNSIGNED;
+    ffi_type_sint8: 1, SIGNED;
+    ffi_type_uint16: 2, UNSIGNED;
+    ffi_type_sint16: 2, SIGNED;
+    ffi_type_uint32: 4, UNSIGNED;
+    ffi_type_sint32: 4, SIGNED;
+    ffi_type_uint64: 8, UNSIGNED;
+    ffi_type_sint64: 8, SIGNED;
+    ffi_type_pointer: 8, UNSIGNED;
+    ffi_type_float: 4, FRACTION;
+    ffi_type_double: 8, FRACTION;
+}
+
+impl Type {
+    /// Reads a value as a register has it.
+    ///
+    /// # Safety
+    /// There must be such a value.
+    unsafe fn read(&self, value: *const c_void) -> u64 {
+        // SAFETY: the caller guarantees it.
+        unsafe {
+            match (self.size, self.kind) {
+                (1, SIGNED) => value.cast::<i8>().read() as u64,
+                (1, _) => value.cast::<u8>().read().into(),
+                (2, SIGNED) => value.cast::<i16>().read() as u64,
+                (2, _) => value.cast::<u16>().read().into(),
+                (4, SIGNED) => value.cast::<i32>().read() as u64,
+                (4, _) => value.cast::<u32>().read().into(),
+                _ => value.cast::<u64>().read(),
+            }
+        }
+    }
+}
 
 /// `ffi_cif`.
 #[repr(C)]
 struct Signature {
     count: u32,
     types: *const *const Type,
+    returns: *const Type,
 }
 
 /// # Safety
-/// `result` must be valid for a write.
+/// `result` must be valid for a write, and the types for as long as it's used.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn ffi_prep_cif(
     result: *mut Signature,
     _convention: i32,
     count: u32,
-    _returns: *const Type,
+    returns: *const Type,
     types: *const *const Type,
 ) -> i32 {
-    const FFI_BAD_ABI: i32 = 2;
-    if count as usize > MAX_ARGUMENTS {
-        return FFI_BAD_ABI;
-    }
+    let signature = Signature {
+        count,
+        types,
+        returns,
+    };
     // SAFETY: the caller guarantees it.
-    unsafe { result.write(Signature { count, types }) };
+    unsafe { result.write(signature) };
     0
 }
 
-type Function = unsafe extern "C" fn(
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-);
+const INTEGERS: usize = 6;
+const FRACTIONS: usize = 8;
 
-/// Whatever the function returns is lost.
+/// What goes into registers, and what comes back in them.
+#[repr(C)]
+struct Registers {
+    integers: [u64; INTEGERS],
+    fractions: [u64; FRACTIONS],
+    integer: u64,
+    fraction: u64,
+}
+
+/// Calls the function with these registers, and an even number of words on the stack.
+#[unsafe(naked)]
+unsafe extern "C" fn call(
+    registers: *mut Registers,
+    function: *const c_void,
+    stack: *const u64,
+    words: usize,
+) {
+    naked_asm!(
+        "push rbp",
+        "mov rbp, rsp",
+        "push rbx",
+        "push rbx", // to keep the stack aligned
+        "mov rbx, rdi",
+        "mov r11, rsi",
+        "2:",
+        "test rcx, rcx",
+        "jz 3f",
+        "push qword ptr [rdx + 8 * rcx - 8]",
+        "dec rcx",
+        "jmp 2b",
+        "3:",
+        "movq xmm0, qword ptr [rbx + 48]",
+        "movq xmm1, qword ptr [rbx + 56]",
+        "movq xmm2, qword ptr [rbx + 64]",
+        "movq xmm3, qword ptr [rbx + 72]",
+        "movq xmm4, qword ptr [rbx + 80]",
+        "movq xmm5, qword ptr [rbx + 88]",
+        "movq xmm6, qword ptr [rbx + 96]",
+        "movq xmm7, qword ptr [rbx + 104]",
+        "mov rdi, qword ptr [rbx]",
+        "mov rsi, qword ptr [rbx + 8]",
+        "mov rdx, qword ptr [rbx + 16]",
+        "mov rcx, qword ptr [rbx + 24]",
+        "mov r8, qword ptr [rbx + 32]",
+        "mov r9, qword ptr [rbx + 40]",
+        "mov eax, 8", // for functions like printf: how many registers have fractions
+        "call r11",
+        "mov qword ptr [rbx + 112], rax",
+        "movq qword ptr [rbx + 120], xmm0",
+        "mov rbx, qword ptr [rbp - 8]",
+        "leave",
+        "ret",
+    )
+}
+
+/// Small results take up a whole word, as in libffi.
 ///
 /// # Safety
 /// The function must have exactly these parameters, and there must be a value for each.
+/// `result` must have room for what it returns, and for at least a word if that's an
+/// integer.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn ffi_call(
     signature: *const Signature,
     function: *const c_void,
-    _result: *mut c_void,
+    result: *mut c_void,
     values: *const *const c_void,
 ) {
-    // SAFETY: the caller guarantees it for all of these.
-    let (types, values) = unsafe {
-        let Signature { count, types } = signature.read();
-        let count = count as usize;
-        if count == 0 {
-            (&[][..], &[][..])
-        } else {
-            (
-                slice::from_raw_parts(types, count),
-                slice::from_raw_parts(values, count),
-            )
-        }
+    let mut registers = Registers {
+        integers: [0; INTEGERS],
+        fractions: [0; FRACTIONS],
+        integer: 0,
+        fraction: 0,
     };
-    let a: [u64; MAX_ARGUMENTS] = array::from_fn(|i| {
-        let (Some(kind), Some(value)) = (types.get(i), values.get(i)) else {
-            return 0;
-        };
-        // SAFETY: as above.
-        unsafe {
-            match (**kind).size {
-                4 => value.cast::<u32>().read().into(),
-                _ => value.cast::<u64>().read(),
+    let (mut integers, mut fractions) = (0, 0);
+    let mut stack = Vec::new();
+    // SAFETY: the caller guarantees it for all of these.
+    let returns = unsafe {
+        let signature = &*signature;
+        for i in 0..signature.count as usize {
+            let kind = &**signature.types.add(i);
+            let value = kind.read(*values.add(i));
+            let (place, used) = if kind.kind == FRACTION {
+                (&mut registers.fractions[..], &mut fractions)
+            } else {
+                (&mut registers.integers[..], &mut integers)
+            };
+            match place.get_mut(*used) {
+                Some(place) => {
+                    *place = value;
+                    *used += 1;
+                }
+                None => stack.push(value),
             }
         }
-    });
-    // SAFETY: see the top of this file.
+        &*signature.returns
+    };
+    if stack.len() % 2 == 1 {
+        stack.push(0);
+    }
+    // SAFETY: the caller guarantees the function, and the rest is there.
+    unsafe { call(&mut registers, function, stack.as_ptr(), stack.len()) };
+    if result.is_null() || returns.kind == NOTHING {
+        return;
+    }
+    // SAFETY: the caller guarantees the room.
     unsafe {
-        let function: Function = core::mem::transmute(function);
-        function(
-            a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13],
-            a[14], a[15], a[16], a[17], a[18], a[19], a[20], a[21],
-        );
+        match (returns.kind, returns.size) {
+            (FRACTION, 4) => result.cast::<u32>().write(registers.fraction as u32),
+            (FRACTION, _) => result.cast::<u64>().write(registers.fraction),
+            // What is above a small integer in the register can be anything.
+            _ => result
+                .cast::<u64>()
+                .write(returns.read((&raw const registers.integer).cast())),
+        }
     }
 }

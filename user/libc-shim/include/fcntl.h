@@ -34,6 +34,9 @@
 
 int posix_fallocate(int file, off_t offset, off_t length);
 int open(const char *path, int flags, ...);
+static inline int creat(const char *path, mode_t mode) {
+    return open(path, O_CREAT | O_WRONLY | O_TRUNC, mode);
+}
 int openat(int directory, const char *path, int flags, ...);
 int fcntl(int file, int command, ...);
 

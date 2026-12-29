@@ -88,6 +88,7 @@ pid_t vfork(void) __attribute__((returns_twice));
 /* Like the functions in <spawn.h>, only for a program that has memory for others. This one
  * stays until the other ends, and ends with it. */
 int execve(const char *path, char *const arguments[], char *const environment[]);
+int execv(const char *path, char *const arguments[]);
 int execvp(const char *name, char *const arguments[]);
 
 /* These always fail. */

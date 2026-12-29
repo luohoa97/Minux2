@@ -32,7 +32,7 @@ use rt::{
     loader::{self, LoadError},
     network::{self, MAX_RULES, host_in, www_form},
     object::{Status, copy, delete, make_region, reset, status, watch},
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SOUND, SPACE},
+    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SPACE},
     start::{self, Builder, Full, Needs, Network},
 };
 
@@ -544,11 +544,6 @@ fn start_in(
         let result = give(NETWORK, grant, rights::SEND);
         let _ = delete(grant);
         result?;
-    }
-    if needs.sound
-        && let Ok(sound) = start::capability(SOUND)
-    {
-        give(SOUND, sound, rights::SEND)?;
     }
     if needs.directories {
         let all = start::page().capabilities();
@@ -1074,6 +1069,15 @@ unsafe extern "C" fn execvp(name: *const c_char, arguments: *const *const c_char
     let found = find_in_path(unsafe { CStr::from_ptr(name) });
     let path = found.as_ref().map_or(name, |path| path.as_ptr().cast());
     // SAFETY: as above.
+    unsafe { execve(path, arguments, crate::posix::environment()) }
+}
+
+/// # Safety
+/// As in C.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn execv(path: *const c_char, arguments: *const *const c_char) -> i32 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
     unsafe { execve(path, arguments, crate::posix::environment()) }
 }
 

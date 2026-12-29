@@ -324,9 +324,14 @@ extern "C" fn chmod(_name: *const c_char, _mode: u32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn fchmod(_number: i32, _mode: u32) -> i32 {
+extern "C" fn fchmod(number: i32, _mode: u32) -> i32 {
     let _lock = hold();
-    fail(Failure::NotPermitted)
+    match get(number) {
+        // Nobody can open it a second time once its name is gone.
+        Ok(open) if matches!(open.what, What::Memory(_)) => 0,
+        Ok(_) => fail(Failure::NotPermitted),
+        Err(why) => fail(why),
+    }
 }
 
 #[unsafe(no_mangle)]
