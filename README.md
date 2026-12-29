@@ -72,6 +72,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
 | `user/zlib/`, `user/libpng/` | [zlib](https://zlib.net) 1.3.1 and [libpng](http://www.libpng.org/pub/png/libpng.html) 1.6.57, for PNG pictures. Cairo and NetSurf need them |
 | `user/freetype/`, `user/fontconfig/`, `user/expat/` | [FreeType](https://freetype.org) 2.15.0, which draws the characters of font files, and [fontconfig](https://www.freedesktop.org/wiki/Software/fontconfig/) 2.17.1, which finds the file for a name such as `monospace`. It reads its settings with [Expat](https://libexpat.github.io) 2.11.0. Cairo needs them |
+| `user/harfbuzz/` | [HarfBuzz](https://harfbuzz.github.io) 12.3.2, which picks and places the letters of a text. Pango and Qt need it. It's written in C++, but needs no C++ library |
 | `user/weston-settings/` | Finds Weston's settings, or the first ones if those are bad |
 | `user/weston-toolkit/`, `user/weston-panel/`, `user/weston-terminal/` | What Weston's own programs share, the one that draws the panel and the background, and the terminal. Their code is in `user/weston/source/` |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
@@ -290,7 +291,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
-- [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it.
+- [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.
 - JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses, and so do the [keyboard layouts](user/xkbcommon/data/README.md). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
 - The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), and its regular expressions the 2-clause BSD license.

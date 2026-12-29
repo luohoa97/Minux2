@@ -19,10 +19,12 @@ use core::{
 use fontconfig::use_fonts;
 use fribidi as _;
 use glib as _;
+use harfbuzz as _;
 use libc_shim::{compositor::use_compositor, internet::use_network, threads};
 use libwayland as _;
 use libxml2 as _;
 use mbedtls as _;
+use pango as _;
 use pixman as _;
 use rt::{
     Endpoint, Log, names::look_up, object::make_region, service::EXTRAS, shell, start::capability,
@@ -42,6 +44,7 @@ unsafe extern "C" {
     safe fn test_pictures() -> i32;
     safe fn test_files() -> i32;
     safe fn test_fonts() -> i32;
+    safe fn test_layout() -> i32;
     safe fn test_keyboard() -> i32;
     safe fn test_file_service() -> i32;
     safe fn test_waiting() -> i32;
@@ -52,8 +55,7 @@ unsafe extern "C" {
     safe fn test_threads() -> i32;
     safe fn test_programs() -> i32;
     safe fn test_desktop() -> i32;
-    safe fn test_ordinary_program() -> i32;
-    safe fn test_trusted_program() -> i32;
+    safe fn test_rights(rights: u32) -> i32;
 }
 
 fn main(argument: usize) -> u64 {
@@ -88,15 +90,13 @@ fn main(argument: usize) -> u64 {
         8 => test_unicode_and_dates(),
         12 => test_programs(),
         15 => test_desktop(),
-        16 | 17 => {
+        // What it should be able to do in labwc is on top.
+        rights @ 20..=27 => {
             let Ok(compositor) = look_up("compositor") else {
                 return 7;
             };
             use_compositor(compositor);
-            match argument as u32 {
-                16 => test_ordinary_program(),
-                _ => test_trusted_program(),
-            }
+            test_rights(rights - 20)
         }
         // The same with threads.
         11 | 13 => {
@@ -112,7 +112,7 @@ fn main(argument: usize) -> u64 {
         18 => {
             // After the log, the program's space and its memory.
             use_fonts(Endpoint(EXTRAS + 3), Endpoint(EXTRAS + 4));
-            test_fonts()
+            test_fonts() + test_layout()
         }
         14 => test_general(),
         9 => {

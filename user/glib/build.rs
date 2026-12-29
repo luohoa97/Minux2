@@ -121,7 +121,7 @@ const GOBJECT: &[&str] = &[
     "gvaluetypes",
 ];
 /// Only what Pango needs so far.
-const GIO: &[&str] = &["glistmodel"];
+const GIO: &[&str] = &["gioerror", "glistmodel", "gmarshal-internal"];
 
 fn main() {
     let headers = [

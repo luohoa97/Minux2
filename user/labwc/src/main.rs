@@ -5,8 +5,9 @@
 //! [`libc_shim::connections`]. `glue.c` decides what each of them may ask for.
 //!
 //! The lower half of the argument is the badge of the input driver. Nobody else can say
-//! that a key was pressed. The upper half is the badge of the only program that may place
-//! panels, see and control the windows of others, or take screenshots. If it's 0, nobody can.
+//! that a key was pressed. Each byte of the upper half can name a program that may do more
+//! than others: its badge is in the lower five bits, and its rights, as in `glue.c`, are in
+//! the three above.
 //!
 //! labwc is under the GPL, version 2 only, so nothing under the GPL 3 or only under the
 //! Apache License may be built into it.
@@ -23,13 +24,14 @@ use core::{
     cell::RefCell,
     ffi::{c_char, c_int},
     ptr::null_mut,
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
+    sync::atomic::{AtomicU32, Ordering::Relaxed},
 };
 use glib as _;
 use libc_shim::{connections, files, vfork::use_starter};
 use libpng as _;
 use libwayland as _;
 use libxml2 as _;
+use pango as _;
 use pixman as _;
 use rt::{Endpoint, Log, Notification, service::EXTRAS};
 
@@ -66,16 +68,15 @@ fn main(argument: usize) -> u64 {
 }
 
 fn run(argument: u64) -> Result<i32, Error> {
-    let (driver, trusted) = (argument & 0xffff_ffff, argument >> 32);
+    let (driver, rights) = (argument & 0xffff_ffff, (argument >> 32) as u32);
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
     wlroots::open_screen(SCREEN, SPACE, MEMORY, FLIP_PORTS)?;
     connections::allow(ENDPOINT, driver, None)?;
-    TRUSTED.store(trusted, Relaxed);
+    RIGHTS.store(rights, Relaxed);
     // Without it, there are labwc's own settings.
     let _ = files::mount("/etc/xdg/labwc", SETTINGS);
-    let _ = files::mount("/usr/share/fonts", FONTS);
-    let _ = files::mount("/etc/fonts", FONT_SETTINGS);
+    fontconfig::use_fonts(FONTS, FONT_SETTINGS);
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
     use_starter(start);
     let mut name = *b"labwc\0";
@@ -90,13 +91,20 @@ fn start(path: &str) -> bool {
     path.ends_with("/weston-terminal") && TERMINAL.notify().is_ok()
 }
 
-/// The badge of the program that may do more than others, or 0.
-static TRUSTED: AtomicU64 = AtomicU64::new(0);
+/// Who may do more than others, as in the argument.
+static RIGHTS: AtomicU32 = AtomicU32::new(0);
 
 /// See `glue.c`.
 #[unsafe(no_mangle)]
-extern "C" fn minux_is_trusted(socket: c_int) -> bool {
-    connections::caller(socket).is_some_and(|badge| badge == TRUSTED.load(Relaxed))
+extern "C" fn minux_rights(socket: c_int) -> u32 {
+    let Some(badge) = connections::caller(socket).filter(|badge| *badge != 0) else {
+        return 0;
+    };
+    let programs = RIGHTS.load(Relaxed).to_le_bytes();
+    programs
+        .iter()
+        .filter(|program| u64::from(**program & 0x1f) == badge)
+        .fold(0, |rights, program| rights | u32::from(program >> 5))
 }
 
 struct Line(RefCell<Vec<u8>>);

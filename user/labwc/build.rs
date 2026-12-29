@@ -20,8 +20,13 @@ fn main() {
     for name in [
         "cairo",
         "glib",
+        "harfbuzz",
+        "pango",
         "png",
         "pixman",
+        "fribidi",
+        "fontconfig",
+        "freetype",
         "wayland",
         "wlroots",
         "xkbcommon",

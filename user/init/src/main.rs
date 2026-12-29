@@ -147,7 +147,7 @@ fn main(argument: usize) -> u64 {
         19 => services::WESTON_DESKTOP,
         26 => services::LABWC_DESKTOP,
         27 => services::LABWC_ONCE,
-        28 => services::LABWC_PERMISSIONS,
+        28 => services::LABWC_RIGHTS,
         20 => services::WITH_DAMAGE,
         30 => services::WITH_NETWORK,
         31 => services::WITH_FRAGILE_NETWORK,

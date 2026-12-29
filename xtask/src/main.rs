@@ -227,7 +227,7 @@ impl Test {
         match self.name.split('-').next() {
             Some("c") => C_TESTS,
             Some("weston") => WESTON,
-            Some("labwc") if self.name == "labwc-permissions" => LABWC_AND_C_TESTS,
+            Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
             Some("labwc") => LABWC,
             _ if self.options == WESTON_OPTIONS => WESTON,
             _ if self.options == LABWC_OPTIONS => LABWC,
@@ -548,6 +548,7 @@ const TESTS: &[Test] = &[
         name: "c-fonts",
         options: "exit argument=38",
         output: &[
+            "shaping 2e10dc69",
             "fonts f594fc70",
             "all as expected",
             "init: ctests finished: Exited(0)",
@@ -1242,15 +1243,15 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
-        name: "labwc-permissions",
+        name: "labwc-rights",
         options: "exit argument=28",
         system: true,
         output: &[
-            // It starts first, and has a lot less to try.
-            "the trusted program sees ",
-            "init: trusted finished: Exited(0)",
-            "an ordinary program sees ",
-            "init: ordinary finished: Exited(0)",
+            // In whatever order they end.
+            "Exited(0)",
+            "Exited(0)",
+            "Exited(0)",
+            "init: all done",
         ],
         ..Test::DEFAULT
     },

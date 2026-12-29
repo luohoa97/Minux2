@@ -632,6 +632,29 @@ const ONLINE_WESTON_SHELL: Service = Service {
     ..SHELL_WITH_DOOM
 };
 
+/// Which programs may do more in labwc than show their own windows, by their places in the
+/// list. `input` is the driver for the keyboard and the mouse.
+const fn labwc_argument(input: usize, programs: &[(usize, u8)]) -> u64 {
+    assert!(programs.len() <= 4);
+    let mut argument = crate::client_badge(input);
+    let mut i = 0;
+    while i < programs.len() {
+        let (place, rights) = programs[i];
+        let badge = crate::client_badge(place);
+        assert!(badge < 32 && rights < 8);
+        argument |= (badge | (rights as u64) << 5) << (32 + 8 * i);
+        i += 1;
+    }
+    argument
+}
+
+/// Place panels, backgrounds and notifications.
+const PLACE_LAYERS: u8 = 1;
+/// See all windows by name, and control them.
+const CONTROL_WINDOWS: u8 = 2;
+/// See what's on the screen.
+const TAKE_SCREENSHOTS: u8 = 4;
+
 const fn labwc_extras(opens: &'static [&'static str]) -> [Extra; 10] {
     [
         Extra::Screen,
@@ -650,8 +673,7 @@ const fn labwc_extras(opens: &'static [&'static str]) -> [Extra; 10] {
 /// labwc, which can take Weston's place. Its program is only in the images that use it.
 const LABWC: Service = Service {
     loaded: Some("labwc"),
-    // In the upper half would be the badge of a panel, but there is none yet.
-    argument: crate::client_badge(1),
+    argument: labwc_argument(1, &[]),
     frames: 17900,
     uses: &[FROM_FILES],
     environment: &[
@@ -854,32 +876,42 @@ pub const WESTON_ONCE: &[Service] = &[
     },
 ];
 
-/// labwc with a program that it trusts, and one like any other. Both look at what they may do.
-pub const LABWC_PERMISSIONS: &[Service] = &[
+/// labwc with a program like any other, one with the rights of a panel, and one that may only
+/// take screenshots. All of them check that this is what they can do.
+pub const LABWC_RIGHTS: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     Service {
-        argument: LABWC.argument | crate::client_badge(3) << 32,
+        argument: labwc_argument(
+            1,
+            &[(4, PLACE_LAYERS | CONTROL_WINDOWS), (5, TAKE_SCREENSHOTS)],
+        ),
         extras: &labwc_extras(&["ordinary"]),
         ..LABWC
     },
+    RIGHTS_TEST,
     Service {
-        name: "trusted",
-        argument: 17,
-        ..WAYLAND_TEST
+        name: "panel",
+        argument: 20 + (PLACE_LAYERS | CONTROL_WINDOWS) as u64,
+        ..RIGHTS_TEST
     },
-    WAYLAND_TEST,
+    Service {
+        name: "camera",
+        argument: 20 + TAKE_SCREENSHOTS as u64,
+        ..RIGHTS_TEST
+    },
     DISK_DRIVER,
     FILE_SERVICE_ON_DISK,
 ];
 
-const WAYLAND_TEST: Service = Service {
+/// The argument is 20 and the rights that it should have.
+const RIGHTS_TEST: Service = Service {
     name: "ordinary",
     loaded: Some("ctests"),
-    argument: 16,
-    frames: 3600,
-    environment: WESTON_PANEL.environment,
+    argument: 20,
+    frames: 4600,
     uses: USES_WESTON,
+    environment: WESTON_PANEL.environment,
     extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(2048)],
     ..DEMO_CLIENT
 };
@@ -1471,7 +1503,7 @@ pub const C_FILES: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 5,
-        frames: 2600,
+        frames: 3600,
         uses: USES_FILES,
         extras: &[
             Extra::Log,
@@ -1493,7 +1525,7 @@ pub const C_FONTS: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 18,
-        frames: 3600,
+        frames: 4600,
         uses: USES_FILES,
         extras: &[
             Extra::Log,
@@ -1510,7 +1542,7 @@ const C_PROGRAMS_SERVICE: Service = Service {
     name: "ctests",
     loaded: Some("ctests"),
     argument: 12,
-    frames: 8300,
+    frames: 9300,
     uses: USES_FILES,
     extras: &[
         Extra::Log,
@@ -1554,7 +1586,7 @@ pub const C_NETWORK: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 9,
-        frames: 3600,
+        frames: 4600,
         uses: USES_NETWORK_AND_FILES,
         extras: &[
             Extra::Log,

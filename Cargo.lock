@@ -203,10 +203,12 @@ dependencies = [
  "freetype",
  "fribidi",
  "glib",
+ "harfbuzz",
  "libc-shim",
  "libwayland",
  "libxml2",
  "mbedtls",
+ "pango",
  "pixman",
  "rt",
  "xkbcommon",
@@ -539,6 +541,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "harfbuzz"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "freetype",
+ "libc-shim",
+]
+
+[[package]]
 name = "hash32"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -648,11 +659,16 @@ dependencies = [
  "abi",
  "build-c",
  "cairo",
+ "fontconfig",
+ "freetype",
+ "fribidi",
  "glib",
+ "harfbuzz",
  "libc-shim",
  "libpng",
  "libwayland",
  "libxml2",
+ "pango",
  "pixman",
  "rt",
  "wlroots",
@@ -883,6 +899,20 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "pango"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "cairo",
+ "fontconfig",
+ "freetype",
+ "fribidi",
+ "glib",
+ "harfbuzz",
+ "libc-shim",
+]
 
 [[package]]
 name = "pem"
