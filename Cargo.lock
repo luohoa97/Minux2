@@ -201,9 +201,14 @@ dependencies = [
  "expat",
  "fontconfig",
  "freetype",
+ "fribidi",
+ "glib",
+ "harfbuzz",
  "libc-shim",
  "libwayland",
+ "libxml2",
  "mbedtls",
+ "pango",
  "pixman",
  "rt",
  "xkbcommon",
@@ -469,6 +474,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fribidi"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -503,6 +516,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "glib"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+]
+
+[[package]]
 name = "greeter"
 version = "0.1.0"
 dependencies = [
@@ -517,6 +538,15 @@ version = "0.1.0"
 dependencies = [
  "rt",
  "window",
+]
+
+[[package]]
+name = "harfbuzz"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "freetype",
+ "libc-shim",
 ]
 
 [[package]]
@@ -623,6 +653,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "labwc"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "cairo",
+ "fontconfig",
+ "freetype",
+ "fribidi",
+ "glib",
+ "harfbuzz",
+ "libc-shim",
+ "libpng",
+ "libwayland",
+ "libxml2",
+ "pango",
+ "pixman",
+ "rt",
+ "wlroots",
+ "xkbcommon",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -672,6 +725,14 @@ dependencies = [
 
 [[package]]
 name = "libwayland"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+]
+
+[[package]]
+name = "libxml2"
 version = "0.1.0"
 dependencies = [
  "build-c",
@@ -851,6 +912,20 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "pango"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "cairo",
+ "fontconfig",
+ "freetype",
+ "fribidi",
+ "glib",
+ "harfbuzz",
+ "libc-shim",
+]
 
 [[package]]
 name = "pem"
@@ -1597,6 +1672,19 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+
+[[package]]
+name = "wlroots"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "libc-shim",
+ "libwayland",
+ "pixman",
+ "rt",
+ "xkbcommon",
+]
 
 [[package]]
 name = "x509-parser"
