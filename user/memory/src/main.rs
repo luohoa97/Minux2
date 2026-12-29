@@ -80,7 +80,8 @@ impl Memory {
 /// Without this in one place, the stack would overflow.
 static mut POOL: Pool<PIECES> = Pool::new();
 
-fn main(_: usize) -> u64 {
+/// The argument is for tests: it ends when it has made so many accounts. Zero is never.
+fn main(crash_after: usize) -> u64 {
     let pool = &raw mut POOL;
     // SAFETY: there is only one thread, and it comes here once.
     let pool = unsafe { &mut *pool };
@@ -112,7 +113,9 @@ fn main(_: usize) -> u64 {
     if service::ready().is_err() {
         return 1;
     }
+    let mut accounts = 0;
     while let Ok(request) = CALLS.recv() {
+        accounts += usize::from(request.message.label == OPEN);
         let (message, send) = answer(pool, &memory, request);
         let extra = Extra {
             send: send.map(|handle| (handle, rights::ALL)),
@@ -122,6 +125,9 @@ fn main(_: usize) -> u64 {
         let _ = reply_with(message, extra);
         if let Some(handle) = send {
             let _ = delete(handle);
+        }
+        if accounts == crash_after && crash_after != 0 {
+            break;
         }
     }
     1

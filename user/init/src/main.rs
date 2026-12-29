@@ -203,6 +203,7 @@ fn main(argument: usize) -> u64 {
         39 => services::C_FONTS,
         50 => services::WESTON_CRAMPED,
         38 => services::FISH_ONCE,
+        45 => services::MEMORY_CRASHES,
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
@@ -552,6 +553,9 @@ impl Init {
                 if self.keeps_files(i) {
                     return (Answer::Needed, None);
                 }
+                if self.has_all_memory(i) {
+                    return (Answer::InUse, None);
+                }
                 match self.running(i).state {
                     State::Starting | State::Ready => (Answer::Done, Some(Asked::Restart(i))),
                     State::Waiting | State::Stopped => (Answer::NotRunning, None),
@@ -572,19 +576,21 @@ impl Init {
         self.services[i].keep == Keep::AnsweringSlowly
     }
 
+    /// Whether this service gives all others their memory, so that they end with it.
+    fn has_all_memory(&self, i: usize) -> bool {
+        self.services[i].extras.contains(&Extra::AllMemory)
+    }
+
     /// Ends all programs, waits until the disk has everything, and turns the computer off or
     /// restarts it. Only returns after an error.
     fn turn_off(&mut self, restart: bool) -> Result<(), Error> {
         log!("init: turning off");
         let runs =
             |init: &mut Self, i| matches!(init.running(i).state, State::Starting | State::Ready);
-        // All that use it would end with this one.
-        let has_memory =
-            |init: &Self, i: usize| init.services[i].extras.contains(&Extra::AllMemory);
         // Those that use others mostly come after them.
         let all = || (1..self.services.len()).rev();
         for i in all() {
-            if runs(self, i) && !self.keeps_files(i) && !has_memory(self, i) {
+            if runs(self, i) && !self.keeps_files(i) && !self.has_all_memory(i) {
                 self.end(i, Next::Stop, format_args!("the computer turns off"))?;
             }
         }

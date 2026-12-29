@@ -679,19 +679,23 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "fish-memory-restart",
-        options: "exit argument=38",
+        options: "exit argument=45",
         system: true,
         output: &[
             "init: restarting fish: it used memory",
-            "init: restarting memory: someone asked for it",
             "init: fish finished: ",
             "init: all done",
         ],
         steps: &[
             Attach,
             Serial("me\x1b[m@"),
+            // Nobody can ask for that, because everything ends with it.
             Type("service restart memory\r"),
-            Log("init: restarting memory"),
+            Serial("all of them would end"),
+            // But it could crash. Here it does when it makes its sixth account, and `service`
+            // had the fourth.
+            Type("seq 7; seq 8\r"),
+            Log("init: restarting fish"),
             // The new fish has memory again, and so do its programs.
             Serial("me\x1b[m@"),
             Type("seq 3 | sort -r\r"),
