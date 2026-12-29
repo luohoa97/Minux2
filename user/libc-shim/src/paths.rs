@@ -177,7 +177,35 @@ pub fn make_directory(name: &Name) -> Result<(), Failure> {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn getcwd(to: *mut c_char, size: usize) -> *mut c_char {
     let _lock = hold();
-    let name = Name::current();
+    // SAFETY: passed on to the caller.
+    unsafe { give_path(&Name::current(), to, size) }
+}
+
+/// The path without `.`, `..` and links, of which there are none. Allocates memory for
+/// it if `to` is null.
+///
+/// # Safety
+/// `name` must be a C string, and `to` null or with room for `PATH_MAX` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn realpath(name: *const c_char, to: *mut c_char) -> *mut c_char {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { name_at(AT_FDCWD, name) };
+    match name.and_then(|name| status_of(&name).map(|_| name)) {
+        // SAFETY: as above.
+        Ok(name) => unsafe { give_path(&name, to, if to.is_null() { 0 } else { PATH_MAX }) },
+        Err(why) => {
+            fail(why);
+            null_mut()
+        }
+    }
+}
+
+const PATH_MAX: usize = 4096;
+
+/// # Safety
+/// As for [`getcwd`].
+unsafe fn give_path(name: &Name, to: *mut c_char, size: usize) -> *mut c_char {
     let path = name.get();
     // With a slash and a zero.
     let needed = path.len() + 2;

@@ -73,6 +73,7 @@ int seteuid(uid_t user);
 int setgid(gid_t group);
 int setegid(gid_t group);
 char *ttyname(int file);
+int pause(void);
 int ttyname_r(int file, char *to, size_t size);
 char *ctermid(char *to);
 int gethostname(char *to, size_t size);

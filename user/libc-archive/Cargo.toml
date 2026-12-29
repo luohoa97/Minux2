@@ -1,0 +1,21 @@
+[package]
+name = "libc-archive"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND BSD-2-Clause"
+publish.workspace = true
+
+[lib]
+name = "minux_c"
+crate-type = ["staticlib"]
+test = false
+doctest = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+libc-shim = { path = "../libc-shim" }
+rt = { path = "../rt" }
+
+[lints]
+workspace = true

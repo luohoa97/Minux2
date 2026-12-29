@@ -328,6 +328,17 @@ unsafe extern "C" fn ttyname_r(number: i32, to: *mut c_char, size: usize) -> i32
     }
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn ttyname(number: i32) -> *const c_char {
+    match crate::descriptors::is_terminal_number(number) {
+        true => TERMINAL.as_ptr(),
+        false => {
+            set_errno(ENOTTY);
+            core::ptr::null()
+        }
+    }
+}
+
 /// # Safety
 /// `to` must be null or have room for 20 bytes.
 #[unsafe(no_mangle)]
@@ -532,4 +543,12 @@ unsafe extern "C" fn select_until(
     };
     // SAFETY: as above.
     unsafe { select(count, [reads, writes, errors], limit) }
+}
+
+/// Signals don't end it, because no function here stops for them.
+#[unsafe(no_mangle)]
+extern "C" fn pause() -> i32 {
+    let _lock = hold();
+    // SAFETY: there are no sets.
+    unsafe { select(0, [core::ptr::null_mut(); 3], None) }
 }

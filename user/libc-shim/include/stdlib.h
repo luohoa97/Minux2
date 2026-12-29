@@ -37,6 +37,7 @@ long double strtold(const char *text, char **end);
 float strtof(const char *text, char **end);
 
 char *getenv(const char *name);
+char *realpath(const char *restrict path, char *restrict to);
 int setenv(const char *name, const char *value, int replaces);
 int unsetenv(const char *name);
 char *secure_getenv(const char *name);
