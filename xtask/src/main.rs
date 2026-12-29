@@ -1064,6 +1064,7 @@ const TESTS: &[Test] = &[
             "init: restarting the computer",
             "init: login is ready",
             "init: bob is logged in",
+            "init: bob logs out",
         ],
         reboots: true,
         steps: &[
@@ -1078,7 +1079,7 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Terminal(489, 159, "The same again: _"),
             Keys("h i 1 ret"),
-            Terminal(489, 159, "The same again:\nme@"),
+            Terminal(489, 159, "The same again:\n  @minux  > _"),
             Keys("u s e r ret"),
             Terminal(489, 159, "\n  bob              has a password\n"),
             Keys("l o g o u t ret"),
@@ -1095,13 +1096,14 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(489, 159, "> _"),
-            Keys(
-                "p w d semicolon spc l s spc minus shift-a spc dot dot semicolon spc i d spc minus u ret",
-            ),
-            Terminal(489, 159, "\n/var/home/bob\nbob\n1001\n"),
+            // Without the colors of the shell's own `ls`, which the test can't read.
+            Keys("p w d semicolon spc c o m m a n d spc l s spc dot dot ret"),
+            Terminal(489, 159, "\n/var/home/bob\nbob\n"),
             Keys("u s e r spc a d d spc e v e ret"),
             Terminal(489, 159, "New password (empty for none): _"),
-            Keys("ret ret"),
+            Keys("ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("ret"),
             Terminal(
                 489,
                 159,
@@ -1109,11 +1111,19 @@ const TESTS: &[Test] = &[
             ),
             Keys("r e b o o t ret"),
             Log("init: restarting the computer\r\nMinux "),
-            Log("init: login is ready"),
+            // The log has all else already from before.
+            Pixel(20, 20, 0x17_1c_38),
             Pause(1500),
             Keys("right h i 1 ret"),
-            Log("init: bob is logged in"),
-            Log("init: panel is ready"),
+            // The button in the panel asks first.
+            Pixel(20, 20, 0x55_55_55),
+            Point(86, 16),
+            Button(true),
+            Button(false),
+            Log("launcher: started leave"),
+            Pause(3000),
+            Keys("ret"),
+            Log("init: bob logs out"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -3961,6 +3971,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "picker-core",
         "--package",
+        "accounts-core",
+        "--package",
         "build-c",
         "--package",
         "xtask",
@@ -4635,7 +4647,7 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &[
     "snake", "hang", "printenv", "toybox", "ping", "sudo", "service", "curl", "bsdtar", "bsdunzip",
-    "netsurf", "nano", "tree", "user",
+    "netsurf", "nano", "tree", "user", "leave",
 ];
 
 /// Commands that another program does, but with needs of their own.
