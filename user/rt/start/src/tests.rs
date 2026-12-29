@@ -370,6 +370,7 @@ fn limits_downloads() {
         !needs.power
             && !needs.accounts
             && !needs.permissions
+            && !needs.confirm
             && !needs.launcher
             && !needs.gpu
             && !needs.directory

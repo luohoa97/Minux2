@@ -19,11 +19,13 @@ keep running
 
 service compositor
 program labwc
-# The panel may place itself at the edge of the screen (1), and see and control windows (2).
+# The panel and the notifications may place themselves at the edge of the screen (1), and
+# the panel may see and control windows (2).
 argument caller ps2
 # In front of everything, and nobody else can answer.
 prompts ask-permission
 allow lxqt-panel 3
+allow lxqt-notificationd 1
 allow background 1
 frames 2950
 use files files
@@ -141,6 +143,35 @@ directory ~/.local/hatpak read
 directory ~/.config/lxqt write
 directory ~/.cache write
 bus own org.lxqt.lxqt-panel, own org.kde.StatusNotifierWatcher, talk org.lxqt.*, talk org.freedesktop.Notifications, talk org.kde.*
+keep running
+
+service lxqt-notificationd
+# The kernel has room for 16 letters.
+program notificationd
+frames 9000
+use compositor compositor
+use bus bus
+use files files
+use memory memory
+user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP LXQt:labwc
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME lxqt
+window
+space
+memory 64
+pool
+directory /usr/share read
+directory /etc/xdg read
+directory /etc/fonts read
+directory ~/.config/lxqt write
+directory ~/.cache write
+bus own org.lxqt.lxqt-notificationd, own org.freedesktop.Notifications
 keep running
 
 service terminal
@@ -388,6 +419,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+use accounts accounts
 user
 env XDG_RUNTIME_DIR /var/run
 space
@@ -396,6 +428,7 @@ log
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
+confirm
 keep answering-slowly
 
 service bus

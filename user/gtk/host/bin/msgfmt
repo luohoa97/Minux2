@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+# Stands in for gettext's msgfmt, so that nobody has to install it. Minux has no translations
+# yet: templates come out as they are, and lists of translations come out empty.
+
+import struct
+import sys
+
+arguments = sys.argv[1:]
+if "--version" in arguments:
+    print("msgfmt (GNU gettext-tools) 0.22")
+    sys.exit()
+
+options = {}
+rest = iter(arguments)
+for argument in rest:
+    if argument in ("-o", "-d", "--template"):
+        options[argument] = next(rest)
+    elif "=" in argument:
+        name, value = argument.split("=", 1)
+        options[name] = value
+
+output = options.get("-o") or options["--output-file"]
+template = options.get("--template")
+if template:
+    with open(template, "rb") as file:
+        contents = file.read()
+else:
+    contents = struct.pack("<7I", 0x950412DE, 0, 0, 28, 28, 0, 28)
+with open(output, "wb") as file:
+    file.write(contents)

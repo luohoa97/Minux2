@@ -23,7 +23,9 @@ names="application-exit application-x-executable applications-accessories applic
     media-playback-start media-seek-backward media-skip-forward object-flip-horizontal
     object-flip-vertical object-rotate-left object-rotate-right preferences-desktop
     preferences-desktop-color preferences-desktop-filetype-association
-    preferences-desktop-font preferences-desktop-icons preferences-desktop-theme
+    preferences-desktop-font preferences-desktop-icons
+    preferences-desktop-notification preferences-desktop-notification-bell
+    preferences-desktop-theme
     preferences-other preferences-plugin preferences-system process-stop
     system-file-manager system-lock-screen system-log-out system-reboot system-search
     system-shutdown system-suspend system-suspend-hibernate tab-new text-html

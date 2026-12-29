@@ -23,6 +23,8 @@ extern "C" {
 
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
+/* Sockets for this fail. */
+#define SOCK_SEQPACKET 5
 #define SOCK_NONBLOCK O_NONBLOCK
 #define SOCK_CLOEXEC O_CLOEXEC
 
@@ -39,7 +41,7 @@ extern "C" {
 #define SO_ACCEPTCONN 30
 #define SCM_RIGHTS 1
 
-/* Receiving fails with this one. */
+/* Receiving with this fails. */
 #define MSG_PEEK 2
 #define MSG_TRUNC 0x20
 #define MSG_CTRUNC 8
@@ -48,6 +50,7 @@ extern "C" {
 #define MSG_NOSIGNAL 0x4000
 #define MSG_CMSG_CLOEXEC 0x40000000
 
+/* The most connections that wait to be accepted. */
 #define SOMAXCONN 128
 
 #define SHUT_RD 0

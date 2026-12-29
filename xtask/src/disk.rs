@@ -15,8 +15,8 @@ use std::{
 /// 256 MB. It only takes up what Minux writes.
 const BLOCKS: u32 = 65536;
 
-/// 1 GB, for the files of a few versions. Each program with Qt has about 25 MB.
-pub const STORE_BLOCKS: u32 = 1 << 18;
+/// 1 GB for `/usr`, where several versions of a desktop have to fit. Older ones had 256 MB.
+pub const STORE_BLOCKS: u32 = 262_144;
 
 /// A file system in a file.
 pub struct Image {

@@ -101,15 +101,15 @@ const MINUX_SETTINGS: &[&str] = &[
 
 /// Everything that programs with Qt are built with.
 pub struct Tools {
-    cmake: PathBuf,
-    ninja: PathBuf,
+    pub cmake: PathBuf,
+    pub ninja: PathBuf,
     /// Some systems only have it as `pkgconf`.
-    pkg_config: PathBuf,
+    pub pkg_config: PathBuf,
     /// Has `wayland-scanner`.
-    programs: PathBuf,
+    pub programs: PathBuf,
     /// A sysroot in which only what changed gets a new time, so that Ninja builds only
     /// what needs it.
-    sysroot: PathBuf,
+    pub sysroot: PathBuf,
     /// Qt for Minux.
     pub qt: PathBuf,
     host: PathBuf,
@@ -156,24 +156,39 @@ fn find_program(name: &str) -> Option<PathBuf> {
     places.find(|path| path.is_file())
 }
 
-/// Gets or builds what is missing.
-pub fn tools() -> Result<Tools> {
+/// Gets what large programs are built with, without Qt itself.
+pub fn prepare() -> Result<Tools> {
     let compilers = ["c++", "g++", "clang++"];
     if !compilers.iter().any(|name| find_program(name).is_some()) {
-        return Err("Qt needs a C++ compiler on this computer, such as g++".into());
+        return Err("this needs a C++ compiler on this computer, such as g++".into());
     }
     let pkg_config = find_program("pkg-config").or_else(|| find_program("pkgconf"));
-    let pkg_config = pkg_config.ok_or("Qt needs pkgconf or pkg-config on this computer")?;
+    let pkg_config = pkg_config.ok_or("this needs pkgconf or pkg-config on this computer")?;
     let target = root().join("target");
     let cmake = download(&target.join("cmake-4.5.2"), CMAKE, CMAKE_SHA256)?;
     let ninja = download(&target.join("ninja-1.13.2"), NINJA, NINJA_SHA256)?;
-    let source = source(&target)?;
 
     let sysroot = directory().join("sysroot");
     let new = sysroot::make()?;
     libraries::add(&new)?;
     update(&new, &sysroot)?;
+    let tools = Tools {
+        cmake: cmake.join("cmake/data/bin/cmake"),
+        ninja: ninja.join("ninja-1.13.2.data/scripts/ninja"),
+        pkg_config,
+        programs: directory().join("programs"),
+        sysroot,
+        qt: PathBuf::new(),
+        host: PathBuf::new(),
+    };
+    build_scanner(&tools.programs)?;
+    Ok(tools)
+}
 
+/// Gets or builds what is missing.
+pub fn tools() -> Result<Tools> {
+    let mut tools = prepare()?;
+    let source = source(&root().join("target"))?;
     // Settings of an older build could stay in CMake's cache, so another build gets
     // another directory.
     let mut hash = Sha256::new();
@@ -185,16 +200,8 @@ pub fn tools() -> Result<Tools> {
     hash.update(tool("clang").to_string_lossy().as_bytes());
     let hash = format!("{:x}", hash.finalize());
     let place = directory().join(&hash[..8]);
-    let tools = Tools {
-        cmake: cmake.join("cmake/data/bin/cmake"),
-        ninja: ninja.join("ninja-1.13.2.data/scripts/ninja"),
-        pkg_config,
-        programs: directory().join("programs"),
-        sysroot,
-        qt: place.join("minux"),
-        host: place.join("host"),
-    };
-    build_scanner(&tools.programs)?;
+    tools.qt = place.join("minux");
+    tools.host = place.join("host");
 
     if !tools.host.join("built").exists() {
         println!("Building Qt's own tools, which takes a few minutes the first time");
@@ -315,7 +322,7 @@ impl Tools {
 }
 
 /// Runs something that says a lot. That goes to a file, unless something is wrong.
-fn quietly(command: &mut Command, log: &Path) -> Result<()> {
+pub fn quietly(command: &mut Command, log: &Path) -> Result<()> {
     if let Some(directory) = log.parent() {
         fs::create_dir_all(directory)?;
     }
