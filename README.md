@@ -1,6 +1,6 @@
 # Minux
 
-A small x86-64 microkernel in Rust. All 8 planned milestones are done. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash, a name server connects them, and a driver runs the second serial port. There is also a service written in [Blood](https://github.com/anomalyco/blood).
+A small x86-64 microkernel in Rust. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, and a driver runs the second serial port. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
 
@@ -55,6 +55,7 @@ Each proof starts from any valid state and shows that one operation is correct a
 | A call only reaches a thread receiving on that endpoint, with the badge from the caller's capability | 3 threads |
 | A reply only reaches the thread that called this server, and only once | 3 threads |
 | Notification bits only reach a thread waiting for that notification, and none are lost | 3 threads |
+| When a call or wait times out, no message, reply or notification can reach that thread any more, and no other thread is affected | 3 threads |
 | When a server ends, its caller is released, and when an endpoint or notification is destroyed, no thread stays blocked on it | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
@@ -63,7 +64,7 @@ The proofs don't cover asm, page tables, hardware or how `kernel` uses `kcore`. 
 ## Limits of the Blood service
 
 - Blood code is compiled for Linux with musl, and `libc-shim` stands in for musl. It has the functions that Blood 0.0.26 links to, and another version may need more.
-- One thread only. There are no files or environment variables, and sleeping returns at once, because programs have no clock yet.
+- One thread only. There are no files or environment variables, and every clock starts at boot.
 - Unmodified Linux programs don't run.
 
 ## License

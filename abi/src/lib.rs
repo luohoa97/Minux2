@@ -15,6 +15,11 @@
 //! capability needs the grant right. A program only gets one if it sets
 //! [`ACCEPT_CAPABILITY`] in `r13` and has a free handle, which then arrives in
 //! `r12`. In every other case it gets [`NO_CAPABILITY`].
+//!
+//! The upper half of `r13` limits how long [`CALL`], [`RECV`], [`REPLY_RECV`]
+//! and [`WAIT`] block, in milliseconds. After that they fail with
+//! [`Error::TimedOut`]. Zero means no limit. A server may still be working on a
+//! call that timed out, but its reply goes nowhere.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -100,6 +105,16 @@ pub const PORT_WRITE: u64 = 23;
 /// thread-local variables. It must be below the kernel's half.
 pub const SET_THREAD_POINTER: u64 = 24;
 
+/// Returns the time since boot in `rdi`, in milliseconds. It advances in steps
+/// of [`CLOCK_STEP`].
+pub const CLOCK: u64 = 25;
+/// Blocks the calling thread for at least `rdi` milliseconds.
+pub const SLEEP: u64 = 26;
+
+/// How exact times are, in milliseconds. Blocking syscalls never stop early,
+/// and up to two steps late, or more if other programs are busy.
+pub const CLOCK_STEP: u64 = 10;
+
 pub const NO_CAPABILITY: u64 = u64::MAX;
 pub const ACCEPT_CAPABILITY: u64 = 1 << 8;
 pub const OWN_TABLE: u64 = u64::MAX;
@@ -144,6 +159,8 @@ pub enum Error {
     /// An argument that makes no sense, or that the kernel keeps to itself.
     BadArgument = 15,
     TooManyThreads = 16,
+    /// Nothing happened within the time limit.
+    TimedOut = 17,
 }
 
 impl Error {
@@ -165,6 +182,7 @@ impl Error {
             14 => Self::AlreadyMapped,
             15 => Self::BadArgument,
             16 => Self::TooManyThreads,
+            17 => Self::TimedOut,
             _ => return None,
         })
     }

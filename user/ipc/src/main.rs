@@ -6,7 +6,7 @@
 
 use abi::Error;
 use core::arch::asm;
-use rt::{Endpoint, Extra, Message, Notification, Received};
+use rt::{Endpoint, Extra, Message, Notification, Received, sleep};
 
 rt::entry!(main);
 
@@ -35,6 +35,11 @@ fn main(role: usize) -> u64 {
             .map_or(1, |reply| reply.label),
         11 => reply_late(),
         12 => borrow(),
+        13 => reply_too_late(),
+        14 => {
+            sleep(300);
+            u64::from(NOTIFICATION.notify().is_err())
+        }
         _ => 1,
     }
 }
@@ -181,6 +186,25 @@ fn reply_late() -> u64 {
     }
     // One call, one reply.
     u64::from(rt::reply(reply) != Err(Error::NoCaller))
+}
+
+/// Answers its first caller long after that gave up, and the next one in time.
+fn reply_too_late() -> u64 {
+    if FIRST.recv().is_err() {
+        return 1;
+    }
+    sleep(300);
+    let reply = message(1);
+    if rt::reply(reply) != Err(Error::NoCaller) {
+        return 2;
+    }
+    let Ok(Received {
+        message: request, ..
+    }) = FIRST.recv()
+    else {
+        return 3;
+    };
+    u64::from(rt::reply(answer(0, request)).is_err())
 }
 
 /// Takes capabilities to a notification out of messages. The reply's label says

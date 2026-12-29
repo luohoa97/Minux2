@@ -8,7 +8,7 @@ use crate::{
     ipc,
     memory::Memory,
     paging::{self, Access, AddressSpace, MapError},
-    process,
+    process, timer,
     trap::{self, Fault, TrapFrame},
 };
 use abi::Error;
@@ -31,6 +31,9 @@ pub type Entry = extern "C" fn(usize);
 
 /// What a blocked thread's syscall returns when it wakes up.
 pub type Wake = Result<(), Error>;
+
+/// The deadline of a thread that blocks for as long as it takes.
+pub const NEVER: u64 = u64::MAX;
 
 /// How a program ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,7 +59,7 @@ enum State {
     /// Made from untyped memory, but not started.
     New,
     Ready,
-    /// Waiting in IPC until [`wake`].
+    /// Waiting in IPC or sleeping until [`wake`].
     Blocked,
     /// A program that ended. It keeps the slot until its memory is reset.
     Ended(ExitStatus),
@@ -77,6 +80,8 @@ struct Thread {
     /// Gets told when the program ends.
     watcher: Option<Notifier>,
     wake: Wake,
+    /// The tick at which it stops being blocked.
+    deadline: u64,
 }
 
 impl Thread {
@@ -89,6 +94,7 @@ impl Thread {
         program: None,
         watcher: None,
         wake: Ok(()),
+        deadline: NEVER,
     };
 }
 
@@ -382,24 +388,42 @@ pub fn current() -> usize {
     unsafe { SCHEDULER.current }
 }
 
-/// Stops the current thread until [`wake`].
-pub fn block() -> Wake {
-    set_blocked();
+/// Stops the current thread until [`wake`], or until the clock reaches the tick
+/// `deadline`, which is an error.
+pub fn block(deadline: u64) -> Wake {
+    set_blocked(deadline);
     yield_now();
     wake_result()
 }
 
 /// Like [`block`], but runs `next` right away, whoever's turn it is.
-pub fn block_and_run(next: usize) -> Wake {
-    set_blocked();
+pub fn block_and_run(next: usize, deadline: u64) -> Wake {
+    set_blocked(deadline);
     switch_to(next);
     wake_result()
 }
 
-fn set_blocked() {
-    let current = current();
-    // SAFETY: `current` checked that interrupts are off.
-    unsafe { SCHEDULER.threads[current].state = State::Blocked };
+/// Stops the current thread for a while.
+pub fn sleep(milliseconds: u64) {
+    // Nothing else wakes it, because it isn't waiting for IPC.
+    assert_eq!(block(timer::after(milliseconds)), Err(Error::TimedOut));
+}
+
+/// Wakes every thread whose deadline has come.
+pub fn wake_late(now: u64) {
+    for slot in 0..MAX_THREADS {
+        let thread = &threads()[slot];
+        if thread.state == State::Blocked && thread.deadline <= now {
+            ipc::cancel(slot);
+            wake(slot, Err(Error::TimedOut));
+        }
+    }
+}
+
+fn set_blocked(deadline: u64) {
+    let thread = &mut threads()[current()];
+    thread.state = State::Blocked;
+    thread.deadline = deadline;
 }
 
 fn wake_result() -> Wake {

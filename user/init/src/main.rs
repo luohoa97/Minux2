@@ -7,11 +7,13 @@
 mod services;
 
 use abi::{Error, init, kind, rights};
+use core::{fmt, num::NonZeroU32};
 use rt::{
-    Endpoint, Log, Notification,
+    Endpoint, Log, Message, Notification, clock,
     loader::{Child, LoadError, WINDOW, add_tables},
     names,
-    object::{copy, delete, make, make_region, narrow, reset, status, watch},
+    object::{Status, copy, delete, make, make_region, narrow, reset, status, watch},
+    service::PING,
 };
 use services::{Extra, Service};
 
@@ -22,6 +24,14 @@ const LOG: Log = Log(init::LOG);
 const MAX_SERVICES: usize = 16;
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
+
+/// How often init checks that every service still answers, in milliseconds.
+const CHECK_EVERY: u32 = 1000;
+/// How long a service may take to answer. One that works on a single request
+/// for longer than this looks like it hangs.
+const ANSWER_WITHIN: NonZeroU32 = NonZeroU32::new(3000).unwrap();
+/// How long a service may take from its start until it's ready.
+const READY_WITHIN: u64 = 10_000;
 
 /// Bits of init's notification. Service `i` ended if bit `i` is set, and is
 /// ready if bit `READY + i` is.
@@ -53,6 +63,8 @@ struct Running {
     endpoint_region: u64,
     endpoint: u64,
     thread: u64,
+    /// When the thread started.
+    started: u64,
     restarts: u32,
 }
 
@@ -71,6 +83,7 @@ fn main(argument: usize) -> u64 {
         0 | 1 => services::NORMAL,
         2 => services::CRASHES,
         4 | 5 => services::BLOOD,
+        6 => services::HANGS,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
@@ -138,6 +151,7 @@ impl Init {
                 endpoint_region,
                 endpoint: make(endpoint_region, kind::ENDPOINT)?,
                 thread: 0,
+                started: 0,
                 restarts: 0,
             });
         }
@@ -160,6 +174,7 @@ impl Init {
     }
 
     fn run(&mut self, end: bool) -> Result<(), LoadError> {
+        let mut next_check = clock() + u64::from(CHECK_EVERY);
         loop {
             self.start_what_can()?;
             let busy = |r: &Running| r.state != State::Stopped;
@@ -172,7 +187,17 @@ impl Init {
                 log!("init: all done");
                 return Ok(());
             }
-            let events = Notification(self.events).wait()?;
+            let now = clock();
+            if now >= next_check {
+                self.check_services()?;
+                next_check = clock() + u64::from(CHECK_EVERY);
+                continue;
+            }
+            let left = NonZeroU32::new((next_check - now) as u32).expect("it's later than now");
+            let events = match Notification(self.events).wait_for(left) {
+                Err(Error::TimedOut) => continue,
+                events => events?,
+            };
             for i in 0..self.services.len() {
                 if events & 1 << (READY + i) != 0 {
                     self.is_ready(i)?;
@@ -221,11 +246,65 @@ impl Init {
         delete(child.capabilities)?;
         let running = self.running(i);
         running.thread = child.thread;
+        running.started = clock();
         running.state = State::Starting;
         Ok(())
     }
 
+    /// Restarts one service that stopped answering, if there is any.
+    fn check_services(&mut self) -> Result<(), Error> {
+        for i in 0..self.services.len() {
+            // The calls take time, so first look at what else happened.
+            if self.replace_if_stuck(i)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns whether it had to restart a service, which can be one that this
+    /// one waits for.
+    fn replace_if_stuck(&mut self, i: usize) -> Result<bool, Error> {
+        let service = &self.services[i];
+        let running = *self.running(i);
+        let runs = matches!(running.state, State::Starting | State::Ready);
+        // If it ended, there is an event for that.
+        if !service.restart || !runs || status(running.thread)? != Status::Running {
+            return Ok(false);
+        }
+        if running.state == State::Starting {
+            if clock() - running.started < READY_WITHIN {
+                return Ok(false);
+            }
+        } else {
+            let ping = Message {
+                label: PING,
+                ..Message::default()
+            };
+            let answer = Endpoint(running.endpoint).call_for(ping, ANSWER_WITHIN);
+            if answer != Err(Error::TimedOut) {
+                return Ok(false);
+            }
+            // It may only be waiting for another one.
+            if i != 0 && self.replace_if_stuck(0)? {
+                return Ok(true);
+            }
+            for used in service.uses {
+                let provider = self.services.iter().position(|s| s.name == used.provider);
+                if self.replace_if_stuck(provider.expect("checked before"))? {
+                    return Ok(true);
+                }
+            }
+        }
+        self.clean_up(i, format_args!("it stopped answering"))?;
+        Ok(true)
+    }
+
     fn is_ready(&mut self, i: usize) -> Result<(), Error> {
+        if self.running(i).state != State::Starting {
+            // From a copy that init has already replaced.
+            return Ok(());
+        }
         self.running(i).state = State::Ready;
         log!("init: {} is ready", self.services[i].name);
         // A new name server knows nothing yet.
@@ -254,25 +333,36 @@ impl Init {
         delete(admin)
     }
 
-    /// Frees what a program used, and starts it again if it should always run.
     fn has_ended(&mut self, i: usize) -> Result<(), Error> {
+        let running = *self.running(i);
+        if !matches!(running.state, State::Starting | State::Ready) {
+            return Ok(());
+        }
+        match status(running.thread)? {
+            // Another copy ended, and init has already replaced that.
+            Status::Running => Ok(()),
+            how => self.clean_up(i, format_args!("{how:?}")),
+        }
+    }
+
+    /// Frees what a program used, and starts it again if it should always run.
+    fn clean_up(&mut self, i: usize, why: fmt::Arguments) -> Result<(), Error> {
         let service = &self.services[i];
         let running = self.running(i);
-        let how = status(running.thread)?;
         delete(running.thread)?;
         reset(running.region)?;
         if !service.restart {
             running.state = State::Stopped;
-            log!("init: {} finished: {how:?}", service.name);
+            log!("init: {} finished: {why}", service.name);
         } else if running.restarts < MAX_RESTARTS {
             running.restarts += 1;
             running.state = State::Waiting;
-            log!("init: restarting {}: {how:?}", service.name);
+            log!("init: restarting {}: {why}", service.name);
         } else {
             running.state = State::Stopped;
             // Nobody will answer any more, so let callers know.
             reset(running.endpoint_region)?;
-            log!("init: giving up on {}: {how:?}", service.name);
+            log!("init: giving up on {}: {why}", service.name);
         }
         Ok(())
     }

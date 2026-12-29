@@ -259,13 +259,20 @@ impl<const THREADS: usize> Router<THREADS> {
         WaitOutcome::Block
     }
 
-    /// Forgets a thread that ended. If it owed a reply, returns the caller,
-    /// which must wake up with an error.
-    pub fn remove(&mut self, thread: usize) -> Option<usize> {
+    /// Stops a thread from waiting. If a server already took its call, the
+    /// server has no caller any more. A caller that the thread itself owes a
+    /// reply keeps waiting.
+    pub fn cancel(&mut self, thread: usize) {
         if let State::AwaitingReply { server } = self.states[thread] {
             self.callers[server] = None;
         }
         self.states[thread] = State::Free;
+    }
+
+    /// Forgets a thread that ended. If it owed a reply, returns the caller,
+    /// which must wake up with an error.
+    pub fn remove(&mut self, thread: usize) -> Option<usize> {
+        self.cancel(thread);
         self.reply(thread)
     }
 
@@ -379,6 +386,26 @@ mod tests {
         router.receive(1, FROM).unwrap();
         assert_eq!(router.remove(0), None);
         assert_eq!(router.reply(1), None);
+    }
+
+    #[test]
+    fn a_late_reply_misses_the_next_call() {
+        let mut router = Router::<3>::new();
+        // Before a server takes the call, there is nothing left of it.
+        router.call(0, TO);
+        router.cancel(0);
+        assert_eq!(router.receive(1, FROM), Ok(ReceiveOutcome::Block));
+
+        assert_eq!(router.call(0, TO), CallOutcome::Deliver { server: 1 });
+        router.cancel(0);
+        assert_eq!(router.call(0, TO), CallOutcome::Block);
+        assert_eq!(router.reply(1), None);
+        let next = ReceiveOutcome::Deliver {
+            caller: 0,
+            badge: 7,
+        };
+        assert_eq!(router.receive(1, FROM), Ok(next));
+        assert_eq!(router.reply(1), Some(0));
     }
 
     #[test]
@@ -606,6 +633,25 @@ mod proofs {
             WaitOutcome::Block => assert!(old == 0),
         }
         assert!(pending == 0 && router.valid());
+    }
+
+    /// After a timeout, no message or reply can reach the thread, and nothing
+    /// changes for any other blocked thread.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn a_cancelled_thread_waits_for_nothing() {
+        let mut router = any_router();
+        let (before, callers) = (router.states, router.callers);
+        let thread = any_thread();
+        router.cancel(thread);
+        kani::cover!(matches!(before[thread], State::AwaitingReply { .. }));
+
+        let other = any_thread();
+        assert!(router.states[thread] == State::Free);
+        assert!(router.callers[other] != Some(thread));
+        assert!(other == thread || router.states[other] == before[other]);
+        assert!(callers[other] == Some(thread) || router.callers[other] == callers[other]);
+        assert!(router.valid());
     }
 
     /// When a thread ends, nobody waits for it any more.
