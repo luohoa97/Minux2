@@ -78,7 +78,6 @@ dependencies = [
  "fontconfig",
  "libwayland",
  "minux-libc",
- "permissions-core",
  "pixman",
  "rt",
  "weston-toolkit",
@@ -701,6 +700,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "give-permission"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "minux-libc",
+ "permissions-core",
+ "rt",
+]
+
+[[package]]
 name = "glib"
 version = "0.1.0"
 dependencies = [
@@ -1227,6 +1236,7 @@ name = "permissions"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "commands",
  "minux-libc",
  "rt",
 ]

@@ -12,7 +12,9 @@ pub const MAX_DIRECTORIES: usize = 8;
 pub enum Want<'a> {
     /// Never [`Network::Nothing`] or [`Network::All`].
     Network(Network),
-    /// One of the user's own directories, by its path in there.
+    /// One of the user's own directories, by its path in there. An empty one is all of the
+    /// user's files, but nothing private, like settings and what programs keep for
+    /// themselves.
     Directory(&'a str),
 }
 
@@ -22,6 +24,7 @@ impl fmt::Display for Want<'_> {
             Self::Network(Network::Internet) => f.write_str("network internet"),
             Self::Network(Network::NamedWithWww) => f.write_str("network www"),
             Self::Network(_) => f.write_str("network"),
+            Self::Directory("") => f.write_str("directory ~"),
             Self::Directory(path) => write!(f, "directory ~/{path}"),
         }
     }
@@ -198,11 +201,14 @@ impl<'a> Needs<'a> {
             ("arguments", rules) => {
                 Arguments::parse(rules)?;
             }
-            ("directory", path) if path.starts_with('/') || path.starts_with("~/") => {
-                let (path, only_read) = match path.strip_suffix(" read") {
+            ("directory", line) => {
+                let (path, only_read) = match line.strip_suffix(" read") {
                     Some(path) => (path.trim_end(), true),
-                    None => (path, false),
+                    None => (line, false),
                 };
+                if !path.starts_with('/') && !path.starts_with("~/") && path != "~" {
+                    return None;
+                }
                 let free = self.only.iter_mut().find(|only| only.is_none())?;
                 *free = Some(Directory { path, only_read });
             }
@@ -254,7 +260,8 @@ impl<'a> Needs<'a> {
         let mut only = [None; MAX_DIRECTORIES];
         let mut places = only.iter_mut();
         for only in self.only() {
-            let wanted = only.path.strip_prefix("~/").is_some_and(can_want);
+            let path = only.path;
+            let wanted = path == "~" || path.strip_prefix("~/").is_some_and(can_want);
             if wanted && let Some(place) = places.next() {
                 *place = Some(only);
             }
@@ -293,7 +300,10 @@ impl<'a> Needs<'a> {
     pub fn wants(&self) -> impl Iterator<Item = Want<'a>> {
         let network = (self.network != Network::Nothing).then_some(Want::Network(self.network));
         // The question is the same if it only wants to read.
-        let paths = self.only().filter_map(|only| only.path.strip_prefix("~/"));
+        let paths = self.only().filter_map(|only| match only.path {
+            "~" => Some(""),
+            path => path.strip_prefix("~/"),
+        });
         network.into_iter().chain(paths.map(Want::Directory))
     }
 
