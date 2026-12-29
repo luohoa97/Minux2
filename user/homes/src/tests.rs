@@ -137,7 +137,9 @@ impl Shared {
         let mut server = Server::new(nodes, clients, Heap(Vec::new()), &[], 1);
         let slots = vec![Slot::EMPTY; 256].leak();
         let disk = Ext2::open(system.clone(), SYSTEM, slots).unwrap();
-        server.mount(disk, |name, why| panic!("{name:?}: {why:?}")).unwrap();
+        server
+            .mount(disk, |name, why| panic!("{name:?}: {why:?}"))
+            .unwrap();
         server.make_path(PLACE.as_bytes(), 0).unwrap();
         let grant = server.grant(PLACE.as_bytes(), 3).unwrap();
         let place = server.adopt(0, grant).unwrap();
@@ -279,7 +281,10 @@ fn it_takes_only_the_room_it_needs() {
     let (system, key) = new_home();
     let used = |system: &System| {
         let disk = system.0.borrow();
-        disk.data.chunks(BLOCK).filter(|b| b.iter().any(|b| *b != 0)).count()
+        disk.data
+            .chunks(BLOCK)
+            .filter(|b| b.iter().any(|b| *b != 0))
+            .count()
     };
     let empty = used(&system);
     // Its tables, its journal and the one of the system take 4 MB each.

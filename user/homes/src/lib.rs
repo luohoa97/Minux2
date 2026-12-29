@@ -26,10 +26,10 @@ mod tests;
 use alloc::{vec, vec::Vec};
 use core::ops::Range;
 use ext2::{Block, Broken, Disk, Ext2, Label, Room, Slot};
+use luks::{BLOCK, Contents};
 pub use luks::{
     CONTENTS, Cost, Failure, KEY, Key, Problem, Random, Storage, change_password, destroy, unlock,
 };
-use luks::{BLOCK, Contents};
 
 /// Where containers are, each called like its user with [`ENDING`] behind it.
 pub const PLACE: &str = "/var/lib/homes";
@@ -99,7 +99,8 @@ impl<S: Storage> Container<S> {
         runs.extend(empty);
         for run in runs {
             let (start, end) = (run.start * BLOCK, run.end * BLOCK);
-            self.storage.write(place + start as u64, &data[start..end])?;
+            self.storage
+                .write(place + start as u64, &data[start..end])?;
         }
         Ok(())
     }

@@ -44,8 +44,9 @@ const DIGEST_ROUNDS: u32 = 1000;
 const MAX_ROUNDS: u64 = 10_000_000;
 
 pub(crate) struct Header {
-    /// The binary part of the first copy.
-    binary: [u8; BINARY],
+    /// The binary part of the first copy. It isn't on the stack, because programs have little
+    /// of that.
+    binary: Vec<u8>,
     size: usize,
     json: Value,
 }
@@ -57,7 +58,7 @@ fn get64(bytes: &[u8], at: usize) -> u64 {
 impl Header {
     /// One for a new container, without any key slots.
     pub fn new(key: &Key, random: Random) -> Result<Self, Problem> {
-        let mut binary = [0; BINARY];
+        let mut binary = vec![0; BINARY];
         binary[6..8].copy_from_slice(&VERSION.to_be_bytes());
         binary[SIZE_AT..][..8].copy_from_slice(&(HEADER as u64).to_be_bytes());
         binary[ALGORITHM_AT..][..6].copy_from_slice(b"sha256");
@@ -146,7 +147,7 @@ impl Header {
         at: usize,
         magic: &[u8; 6],
     ) -> Result<Option<Self>, Problem> {
-        let mut binary = [0; BINARY];
+        let mut binary = vec![0; BINARY];
         storage.read(at as u64, &mut binary)?;
         let size = get64(&binary, SIZE_AT) as usize;
         if binary[..6] != *magic
@@ -186,7 +187,7 @@ impl Header {
             let sum = checksum(binary, &text);
             binary[SUM].fill(0);
             binary[SUM][..HASH].copy_from_slice(&sum);
-            let mut whole = binary.to_vec();
+            let mut whole = binary.clone();
             whole.extend(&text);
             storage.write(at as u64, &whole)?;
             storage.flush()?;
@@ -206,13 +207,17 @@ impl Header {
     /// The key slots with their names.
     pub fn slots(&self) -> Result<Vec<(String, Value)>, Problem> {
         let slots = self.objects("keyslots")?.iter();
-        Ok(slots.map(|(name, slot)| (name.clone(), slot.clone())).collect())
+        Ok(slots
+            .map(|(name, slot)| (name.clone(), slot.clone()))
+            .collect())
     }
 
     /// Adds or replaces a key slot.
     pub fn set_slot(&mut self, name: &str, slot: Value) -> Result<(), Problem> {
         let slots = self.json["keyslots"].as_object_mut();
-        slots.ok_or(Problem::Damaged)?.insert(name.to_string(), slot);
+        slots
+            .ok_or(Problem::Damaged)?
+            .insert(name.to_string(), slot);
         let (id, _) = self.find_digest()?;
         let list = self.json["digests"][id.as_str()]["keyslots"].as_array_mut();
         let list = list.ok_or(Problem::Damaged)?;
@@ -309,11 +314,12 @@ fn digest(key: &[u8; KEY], salt: &[u8], rounds: u32) -> [u8; HASH] {
 }
 
 /// Covers everything but itself.
-fn checksum(binary: &[u8; BINARY], text: &[u8]) -> [u8; HASH] {
-    let mut binary = *binary;
-    binary[SUM].fill(0);
+fn checksum(binary: &[u8], text: &[u8]) -> [u8; HASH] {
     let mut hash = Sha256::new();
-    hash.update(binary);
+    // As if there were zeros in the place of the result.
+    hash.update(&binary[..SUM.start]);
+    hash.update([0; SUM.end - SUM.start]);
+    hash.update(&binary[SUM.end..]);
     hash.update(text);
     hash.finalize().into()
 }

@@ -159,7 +159,10 @@ fn damage_is_noticed() {
     assert_eq!(unlock(&mut Fake::new(SIZE), b"a"), Err(Problem::Damaged));
     // Headers that make no sense, but have the right checksum.
     let paths = [
-        ("/keyslots/0/kdf/memory", serde_json::json!(4_000_000_000u32)),
+        (
+            "/keyslots/0/kdf/memory",
+            serde_json::json!(4_000_000_000u32),
+        ),
         ("/keyslots/0/kdf/time", serde_json::json!(0)),
         ("/keyslots/0/kdf/salt", serde_json::json!("?")),
         ("/keyslots/0/area/offset", serde_json::json!("99999999999")),

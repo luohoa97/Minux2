@@ -5,7 +5,11 @@
 //! gives the key to this one after it checked the password, and then forgets it. When the user
 //! logs out, init ends this process and wipes all its memory.
 
-use crate::{LOG, MEMORY, NUMBERS_PER_MILLISECOND, SPACE, disk::{self, AnyDisk}, memory::Heap};
+use crate::{
+    LOG, MEMORY, NUMBERS_PER_MILLISECOND, SPACE,
+    disk::{self, AnyDisk},
+    memory::Heap,
+};
 use abi::Error;
 use ext2::Ext2;
 use files_core::{
@@ -106,7 +110,10 @@ pub fn open(
     let rights = flags::READ | flags::WRITE;
     let opened = files.open(directory, path, rights);
     let file = opened.map_err(|error| failed(&error))?;
-    let size = files.status(file, b"").map_err(|error| failed(&error))?.size;
+    let size = files
+        .status(file, b"")
+        .map_err(|error| failed(&error))?
+        .size;
     let container = Container::open(Outer { files, file }, size, &key);
     let container = container.map_err(|error| failed(&error))?;
     drop(key);

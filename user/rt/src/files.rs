@@ -393,12 +393,7 @@ impl Services {
         files.read(file, offset, to)
     }
 
-    pub fn write(
-        &mut self,
-        file: Open,
-        offset: u64,
-        from: &[u8],
-    ) -> Result<(usize, u64), Failure> {
+    pub fn write(&mut self, file: Open, offset: u64, from: &[u8]) -> Result<(usize, u64), Failure> {
         let (files, file) = self.of(file)?;
         files.write(file, offset, from)
     }

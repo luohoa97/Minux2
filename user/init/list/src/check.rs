@@ -1,6 +1,6 @@
 use crate::{
-    COMPOSITOR, Extra, FILES, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MAX_USES, MEMORY, NETWORK,
-    PICKER, SOUND, Service,
+    COMPOSITOR, Extra, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MAX_USES, MEMORY, NETWORK, PICKER,
+    SOUND, Service, files_role,
 };
 
 /// Looks for mistakes in a service list. Returns which service has one, and what it is.
@@ -66,7 +66,7 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
     let mut devices = 0;
     for (j, extra) in service.extras.iter().enumerate() {
         match extra {
-            Extra::Directory(..) if !has(FILES) => {
+            Extra::Directory(path, _) if !has(files_role(service, path)) => {
                 return Err("a service has a directory, but doesn't use files");
             }
             Extra::Network(_) if !has(NETWORK) => {

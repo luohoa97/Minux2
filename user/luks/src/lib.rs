@@ -33,7 +33,7 @@ pub use sectors::{BLOCK, Contents, KEY};
 pub use slot::Cost;
 use zeroize::Zeroizing;
 
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 use header::{HEADER, Header};
 
 /// Where the contents start in containers that this makes.
@@ -155,11 +155,7 @@ pub fn change_password(
 }
 
 /// Overwrites what older key slots left behind.
-fn wipe_unused(
-    storage: &mut impl Storage,
-    header: &Header,
-    random: Random,
-) -> Result<(), Problem> {
+fn wipe_unused(storage: &mut impl Storage, header: &Header, random: Random) -> Result<(), Problem> {
     for area in header.unused_areas()? {
         wipe(storage, area, random)?;
     }
@@ -171,7 +167,7 @@ fn wipe(
     range: core::ops::Range<u64>,
     random: Random,
 ) -> Result<(), Problem> {
-    let mut noise = [0; BLOCK];
+    let mut noise = vec![0; BLOCK];
     for at in range.step_by(BLOCK) {
         random(&mut noise)?;
         storage.write(at, &noise)?;

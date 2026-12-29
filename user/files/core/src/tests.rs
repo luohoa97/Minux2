@@ -1785,7 +1785,8 @@ fn a_home_of_its_own() {
     let home = s.grant(b"/var/home/alice", BOTH).unwrap();
     let home = s.adopt(0, home).unwrap();
     let file = s.open(0, home, b"a/.etc", NEW, 0).unwrap();
-    s.write(0, file, None, 3, 0, |_, to| to.copy_from_slice(b"abc")).unwrap();
+    s.write(0, file, None, 3, 0, |_, to| to.copy_from_slice(b"abc"))
+        .unwrap();
     s.open(0, home, b".etc", NEW, 0).unwrap();
     // What only `e2fsck` needs can't be seen.
     assert_eq!(s.status(0, home, b"lost+found"), Err(NotFound));
@@ -1794,8 +1795,14 @@ fn a_home_of_its_own() {
     assert_eq!(s.make_path(b"/var/home/bob", 0), Err(NotAllowed));
     let top = s.grant(b"/", BOTH).unwrap();
     let top = s.adopt(1, top).unwrap();
-    assert_eq!(s.make_directory(1, top, b"var/home/bob", 0), Err(NotAllowed));
-    assert_eq!(s.remove(1, top, b"var/home/alice", node::DIRECTORY, 0), Err(NotAllowed));
+    assert_eq!(
+        s.make_directory(1, top, b"var/home/bob", 0),
+        Err(NotAllowed)
+    );
+    assert_eq!(
+        s.remove(1, top, b"var/home/alice", node::DIRECTORY, 0),
+        Err(NotAllowed)
+    );
     s.settle(0).unwrap();
     drop(s);
 

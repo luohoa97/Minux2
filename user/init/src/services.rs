@@ -1660,6 +1660,86 @@ pub const WITH_BUSY_DISK: &[Service] = &[
     },
 ];
 
+/// The file service of a user whose home is encrypted. It has only that, and the key for it
+/// comes from the service with the accounts.
+const HOME_SERVICE: Service = Service {
+    name: "home",
+    argument: 1,
+    uses: &[
+        Use {
+            role: "files",
+            provider: "files",
+        },
+        Use {
+            role: "accounts",
+            provider: "accounts",
+        },
+    ],
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(4900),
+        Extra::OwnEndpoint,
+        Extra::Directory(CONTAINERS, READ_WRITE),
+    ],
+    keep: Keep::AnsweringSlowly,
+    ..FILE_SERVICE
+};
+
+/// Where encrypted homes are, which are containers for the service above.
+const CONTAINERS: &str = "/var/lib/homes";
+
+const HOME_DEMO: &[u8] = include_bytes!(env!("PROGRAM_HOME-DEMO"));
+
+/// A program that uses an encrypted home, and one that has the key for it.
+pub const WITH_ENCRYPTED_HOME: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    Service {
+        name: "accounts",
+        file: HOME_DEMO,
+        frames: 600,
+        uses: USES_FILES,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(64),
+            Extra::Directory(CONTAINERS, READ_WRITE),
+        ],
+        ..NAME_SERVER
+    },
+    HOME_SERVICE,
+    Service {
+        name: "worker",
+        file: HOME_DEMO,
+        argument: 1,
+        frames: 600,
+        uses: &[
+            Use {
+                role: "files",
+                provider: "files",
+            },
+            Use {
+                role: "home",
+                provider: "home",
+            },
+            Use {
+                role: "accounts",
+                provider: "accounts",
+            },
+        ],
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(64),
+            Extra::Directory("~", READ_WRITE),
+            Extra::Directory("/var/tmp", READ_WRITE),
+        ],
+        ..DEMO_CLIENT
+    },
+];
+
 /// The same as [`WITH_DISK`], but the driver crashes in the middle of a write.
 pub const WITH_FRAGILE_DISK: &[Service] = &[
     NAME_SERVER,

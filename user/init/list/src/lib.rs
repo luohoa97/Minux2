@@ -77,6 +77,9 @@ pub const MAX_OPENERS: usize = 8;
 pub const MAX_EXTRAS: usize = 16;
 /// The role of the service that has the directories.
 pub const FILES: &str = "files";
+/// The role of the one that has only the user's home, if that is encrypted. The paths there
+/// that start with `~` come from it, and all others from the one before.
+pub const HOME_FILES: &str = "home";
 /// The role of the one that has the internet.
 pub const NETWORK: &str = "network";
 /// The role of the one that shows windows.
@@ -115,6 +118,22 @@ pub fn full_path(path: &str) -> (&str, &str) {
         Some(rest) => (HOME, rest),
         None => ("", path),
     }
+}
+
+/// The role of the service that has a [`Extra::Directory`] for this one.
+pub fn files_role(service: &Service, path: &str) -> &'static str {
+    let has_home = service.uses.iter().any(|used| used.role == HOME_FILES);
+    match path.starts_with('~') && has_home {
+        true => HOME_FILES,
+        false => FILES,
+    }
+}
+
+/// Whether a service has the encrypted home for others. Nothing in its memory may stay when
+/// it ends.
+pub fn has_home(services: &[Service], name: &str) -> bool {
+    let mut uses = services.iter().flat_map(|service| service.uses);
+    uses.any(|used| used.role == HOME_FILES && used.provider == name)
 }
 
 /// Tells services and the name server which program calls. Never zero, which

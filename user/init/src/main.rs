@@ -29,7 +29,7 @@ use rt::{
 };
 use service_list::{
     COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY, NETWORK, PICKER,
-    SOUND, Service, Storage, check, client_badge,
+    SOUND, Service, Storage, check, client_badge, files_role, has_home,
 };
 use virtio::LOCATION;
 
@@ -210,6 +210,7 @@ fn main(argument: usize) -> u64 {
         25 => services::WITHOUT_SOUND,
         52 => services::WITH_FRAGILE_SOUND,
         44 => services::WITH_BUSY_DISK,
+        60 => services::WITH_ENCRYPTED_HOME,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
         _ => services::CIRCLE,
@@ -606,24 +607,19 @@ impl Init {
                 self.end(i, Next::Stop, format_args!("the computer turns off"))?;
             }
         }
+        // They keep their files in the main file service.
+        for i in all() {
+            if runs(self, i) && has_home(self.services, self.services[i].name) {
+                self.end(i, Next::Stop, format_args!("the computer turns off"))?;
+            }
+        }
         let mut uses = self.services.iter().flat_map(|service| service.uses);
         let files = uses.find(|used| used.role == FILES);
         let files = files.and_then(|f| self.services.iter().position(|s| s.name == f.provider));
         if let Some(i) = files
             && self.running(i).state == State::Ready
         {
-            let root = Endpoint(copy(self.running(i).endpoint, rights::SEND, files::ROOT)?);
-            match files::sync(root, SAVED_WITHIN) {
-                Ok(true) => {
-                    log!("init: all files are on the disk");
-                }
-                Ok(false) => {
-                    log!("init: the disk failed, so the last changes could be lost");
-                }
-                Err(error) => {
-                    log!("init: the last changes could be lost: {error:?}");
-                }
-            }
+            self.save_files(i, "all files")?;
         }
         for i in all() {
             if runs(self, i) {
@@ -641,6 +637,23 @@ impl Init {
         loop {
             rt::sleep(u64::from(CHECK_EVERY));
         }
+    }
+
+    /// Has a file service put everything on the disk. It does nothing else after that.
+    fn save_files(&mut self, i: usize, what: &str) -> Result<(), Error> {
+        let root = Endpoint(copy(self.running(i).endpoint, rights::SEND, files::ROOT)?);
+        match files::sync(root, SAVED_WITHIN) {
+            Ok(true) => {
+                log!("init: {what} are on the disk");
+            }
+            Ok(false) => {
+                log!("init: the disk failed, so the last changes could be lost");
+            }
+            Err(error) => {
+                log!("init: the last changes could be lost: {error:?}");
+            }
+        }
+        delete(root.0)
     }
 
     /// What every [`Extra::Opener`] opens. The place of one here is its number.
@@ -779,7 +792,7 @@ impl Init {
         let mut result = Ok(());
         for (extra, place) in service.extras.iter().zip(&mut grants) {
             let (role, root) = match extra {
-                Extra::Directory(..) => (FILES, files::ROOT),
+                Extra::Directory(path, _) => (files_role(service, path), files::ROOT),
                 Extra::Network(_) => (NETWORK, network::ROOT),
                 Extra::Pool => (MEMORY, pool::ROOT),
                 _ => continue,
@@ -1173,6 +1186,10 @@ impl Init {
     fn end(&mut self, i: usize, next: Next, why: fmt::Arguments) -> Result<(), Error> {
         let name = self.services[i].name;
         let running = *self.running(i);
+        let has_home = has_home(self.services, name);
+        if has_home && running.state == State::Ready && status(running.thread)? == Status::Running {
+            self.save_files(i, "the files in the encrypted home")?;
+        }
         let on_purpose = status(running.thread)? == Status::Exited(0);
         delete(running.thread)?;
         if let Some(device) = &self.devices[i]
@@ -1213,6 +1230,9 @@ impl Init {
             }
         } else {
             result?;
+        }
+        if has_home {
+            wipe(running.region)?;
         }
         if is_pool {
             // The next one starts with everything. All programs that used any are gone.
@@ -1259,6 +1279,19 @@ impl Init {
             }
         }
         Ok(())
+    }
+}
+
+/// Overwrites all of a region with zeros. Nothing may be in there. The kernel does that with
+/// every frame that a program gets, but until then, what was there stays in the computer's
+/// memory. For the key of a home, that's too long.
+fn wipe(region: u64) -> Result<(), Error> {
+    loop {
+        match make(region, kind::FRAME) {
+            Ok(frame) => delete(frame)?,
+            Err(Error::OutOfMemory) => return reset(region),
+            Err(error) => return Err(error),
+        }
     }
 }
 

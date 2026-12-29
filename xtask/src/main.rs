@@ -3109,6 +3109,27 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "home-encrypted",
+        options: "exit argument=60",
+        output: &[
+            "home-demo: made a home",
+            "home-demo: the password is right",
+            "home: opened the one of me",
+            "home-demo: wrote a secret",
+            "home-demo: encrypted: ",
+            "home-demo: plain: ",
+            "init: worker finished: Exited(0)",
+        ],
+        second_run: &[
+            "home-demo: the password is right",
+            "home: opened the one of me",
+            "home-demo: the secret is still here",
+            "init: worker finished: Exited(0)",
+        ],
+        disk: true,
+        ..Test::DEFAULT
+    },
+    Test {
         name: "disk-driver-crash",
         options: "exit argument=17",
         output: &[
@@ -4437,7 +4458,7 @@ fn qemu(
                 "q35,vmport=off"
             },
             "-cpu",
-            "qemu64,+smep,+smap,+rdrand",
+            "qemu64,+smep,+smap,+rdrand,+aes",
             "-smp",
             &cores.to_string(),
             "-m",
@@ -4478,6 +4499,7 @@ fn root() -> &'static Path {
 const EMBEDDED: &[&str] = &[
     "adder",
     "demo",
+    "home-demo",
     "disk",
     "display",
     "easton",
@@ -4981,7 +5003,7 @@ impl Picture {
 const FILES: &str = "files.tar";
 
 /// Directories that start out empty, which Git doesn't keep.
-const EMPTY: [&str; 3] = ["var/log", "var/tmp", "var/home"];
+const EMPTY: [&str; 5] = ["var/log", "var/tmp", "var/home", "var/lib", "var/lib/homes"];
 
 /// Packs files for the file service. Nothing about this computer gets in, such as who built
 /// it.
