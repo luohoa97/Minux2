@@ -3856,7 +3856,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "home-cuts",
-        options: "exit argument=61",
+        options: "exit argument=71",
         exit: 0,
         output: &[
             "home: opened the one of eve",
@@ -3873,7 +3873,7 @@ const TESTS: &[Test] = &[
     Test {
         // Nothing of it can be read on the disk, and no key stays after logging out.
         name: "home-encrypted",
-        options: "exit argument=60",
+        options: "exit argument=70",
         exit: 0,
         output: &[
             "init: me is logged in",

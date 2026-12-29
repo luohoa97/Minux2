@@ -179,6 +179,7 @@ fn one_service_can_have_the_encrypted_home() {
         loaded: None,
         argument: 1,
         frames: 100,
+        urgency: abi::urgency::NORMAL,
         uses: &[
             crate::Use {
                 role: "accounts",
