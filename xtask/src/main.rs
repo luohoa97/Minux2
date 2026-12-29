@@ -190,8 +190,8 @@ struct Test {
     /// Whether QEMU says where the mouse is, as it does for people. Otherwise it
     /// says how far it moved, as a real PS/2 mouse does.
     absolute_mouse: bool,
-    /// Whether it has a graphics card for virtual machines, as it does for people. Otherwise
-    /// there is only the picture that the bootloader sets up.
+    /// Whether a desktop has the graphics card for virtual machines, as it does for people.
+    /// Otherwise there is only the picture that the bootloader sets up.
     graphics_card: bool,
     /// How many CPUs it has.
     cores: usize,
@@ -3569,7 +3569,11 @@ fn start(
         MEMORY,
         cores.unwrap_or_else(usual_cores),
         true,
-        true,
+        // Easton and the shell without windows draw to the bootloader's picture, which is
+        // smaller with that card.
+        own_programs(options)
+            .iter()
+            .any(|name| DESKTOPS.contains(name)),
         &[Drive::writable(disk), Drive::bootable(system)],
     );
     if let Some(zone) = zone::of_this_computer() {
@@ -3943,7 +3947,11 @@ fn boot_test(
         memory,
         cores,
         test.absolute_mouse,
-        test.graphics_card,
+        test.graphics_card
+            && test
+                .own_programs()
+                .iter()
+                .any(|name| DESKTOPS.contains(name)),
         disks,
     );
     zone::add(&mut qemu, TEST_ZONE);
@@ -4282,6 +4290,9 @@ const WESTON: &[&str] = &[
     "picker",
     "launcher",
 ];
+
+/// The compositors that use the driver for the graphics card.
+const DESKTOPS: &[&str] = &["weston", "labwc"];
 
 /// The other compositor, with the same terminal and shell.
 const LABWC: &[&str] = &["labwc", "weston-terminal", "picker", "fish"];
