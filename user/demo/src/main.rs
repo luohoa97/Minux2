@@ -3,6 +3,8 @@
 #![no_std]
 #![no_main]
 
+mod files;
+
 use abi::{Error, kind};
 use core::num::NonZeroU32;
 use rt::{
@@ -31,6 +33,8 @@ fn main(what: usize) -> u64 {
         4 => find_no_greeter(),
         5 => outlast_a_hang(),
         6 => type_and_draw(),
+        7 => files::use_everything(),
+        8 => files::only_read_settings(),
         _ => None,
     };
     result.is_none().into()

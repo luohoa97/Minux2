@@ -160,6 +160,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
+name = "files"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "files-core",
+ "rt",
+]
+
+[[package]]
+name = "files-core"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "files-protocol",
+]
+
+[[package]]
+name = "files-protocol"
+version = "0.1.0"
+dependencies = [
+ "abi",
+]
+
+[[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
 name = "flate2"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -378,6 +412,7 @@ name = "rt"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "files-protocol",
  "kcore",
  "wayland",
 ]
@@ -450,6 +485,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
 ]
 
 [[package]]
@@ -570,6 +615,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "sha2",
+ "tar",
  "zip",
 ]
 

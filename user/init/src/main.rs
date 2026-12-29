@@ -9,7 +9,7 @@ mod services;
 use abi::{Error, init, kind, rights};
 use core::{fmt, num::NonZeroU32, ops::Range};
 use rt::{
-    Endpoint, Log, Message, Notification, clock,
+    Endpoint, Log, Message, Notification, clock, files,
     loader::{Child, LoadError, WINDOW, add_tables},
     names,
     object::{self, Status, copy, delete, make, make_region, narrow, reset, status, watch},
@@ -22,6 +22,10 @@ rt::entry!(main);
 const LOG: Log = Log(init::LOG);
 
 const MAX_SERVICES: usize = 16;
+/// How many extras a service can have.
+const MAX_EXTRAS: usize = 16;
+/// The role of the service that has the directories.
+const FILES: &str = "files";
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
 
@@ -101,6 +105,7 @@ fn main(argument: usize) -> u64 {
         6 => services::HANGS,
         7 => services::TYPING,
         8 => services::ONE_SHELL,
+        13 => services::WITH_FILES,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
@@ -124,6 +129,9 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
     if services.len() > MAX_SERVICES {
         return Err("too many services");
     }
+    if services.iter().any(|s| s.extras.len() > MAX_EXTRAS) {
+        return Err("too many extras");
+    }
     let find = |name| services.iter().position(|s| s.name == name);
     for (i, service) in services.iter().enumerate() {
         if find(service.name) != Some(i) {
@@ -136,6 +144,13 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
             if service.uses[..j].iter().any(|u| u.role == used.role) {
                 return Err("a role has two providers");
             }
+        }
+    }
+    for service in services {
+        let has_files = service.uses.iter().any(|used| used.role == FILES);
+        let wants_files = |extra: &Extra| matches!(extra, Extra::Directory(..));
+        if !has_files && service.extras.iter().any(wants_files) {
+            return Err("a service has a directory, but doesn't use files");
         }
     }
     // Start them in theory, until nothing changes.
@@ -245,14 +260,18 @@ impl Init {
         let Running {
             region, endpoint, ..
         } = *self.running(i);
+        let Some(directories) = self.open_directories(service)? else {
+            // The file service has just ended. This one waits for the next.
+            return Ok(());
+        };
         let child = Child::load(init::SPACE, region, service.file)?;
         // What `rt::service` expects, in this order.
         let names = self.running(0).endpoint;
         child.grant(names, rights::SEND, client_badge(i))?;
         child.grant(self.events, rights::SEND, 1 << (READY + i))?;
         child.grant(endpoint, rights::RECV, 0)?;
-        for extra in service.extras {
-            grant_extra(child, region, endpoint, &self.files, *extra)?;
+        for (extra, directory) in service.extras.iter().zip(directories) {
+            grant_extra(child, region, endpoint, &self.files, directory, *extra)?;
         }
         let ended = copy(self.events, rights::SEND, 1 << i)?;
         watch(child.thread, ended)?;
@@ -267,6 +286,45 @@ impl Init {
         running.started = clock();
         running.state = State::Starting;
         Ok(())
+    }
+
+    /// Asks the file service for the directories that a program gets, in the places
+    /// of its extras. Returns nothing if the service doesn't answer.
+    fn open_directories(
+        &mut self,
+        service: &Service,
+    ) -> Result<Option<[Option<u64>; MAX_EXTRAS]>, Error> {
+        let mut directories = [None; MAX_EXTRAS];
+        let Some(used) = service.uses.iter().find(|used| used.role == FILES) else {
+            return Ok(Some(directories));
+        };
+        let provider = self.services.iter().position(|s| s.name == used.provider);
+        let provider = self.running(provider.expect("checked before")).endpoint;
+        let root = copy(provider, rights::SEND, files::ROOT)?;
+        let mut answers = true;
+        for (extra, directory) in service.extras.iter().zip(&mut directories) {
+            let Extra::Directory(path, rights) = *extra else {
+                continue;
+            };
+            match files::grant(Endpoint(root), path, rights, ANSWER_WITHIN) {
+                Ok(None) => {
+                    log!("init: there is no {path} for {}", service.name);
+                }
+                Ok(granted) => *directory = granted,
+                Err(Error::Disconnected | Error::TimedOut) => {
+                    answers = false;
+                    break;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        delete(root)?;
+        if !answers {
+            for directory in directories.into_iter().flatten() {
+                delete(directory)?;
+            }
+        }
+        Ok(answers.then_some(directories))
     }
 
     /// Restarts one service that stopped answering, if there is any.
@@ -442,6 +500,7 @@ fn grant_extra(
     region: u64,
     endpoint: u64,
     files: &Range<u64>,
+    directory: Option<u64>,
     extra: Extra,
 ) -> Result<(), Error> {
     let read_write = rights::READ | rights::WRITE;
@@ -459,9 +518,13 @@ fn grant_extra(
             };
             match files.clone().find(is_it) {
                 Some(file) => (copy(file, rights::ALL, 0)?, rights::READ | rights::GRANT),
-                None => (copy(init::LOG, 0, 0)?, 0),
+                None => (copy(init::LOG, rights::GRANT, 0)?, 0),
             }
         }
+        Extra::Directory(..) => match directory {
+            Some(directory) => (directory, rights::SEND | rights::GRANT),
+            None => (copy(init::LOG, rights::GRANT, 0)?, 0),
+        },
         Extra::OwnEndpoint => (
             copy(endpoint, rights::ALL, 0)?,
             rights::SEND | rights::GRANT,

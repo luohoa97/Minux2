@@ -1,0 +1,19 @@
+[package]
+name = "files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "files"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+files-core = { path = "core" }
+rt = { path = "../rt" }
+
+[lints]
+workspace = true

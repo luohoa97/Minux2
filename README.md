@@ -37,6 +37,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/names/`, `user/serial/` | The name server and the serial driver |
 | `user/easton/` | The compositor. Its rules for windows, input and drawing are in `core/`, with unit tests that run on your computer |
 | `user/window/` | A library for programs that run in a window, or on the whole screen |
+| `user/files/` | The file service. Its rules are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
+| `image/` | The files that Minux starts with |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
 | `user/hang/` | Opens a window and hangs, to try the shell's `stop` on |
@@ -101,16 +103,34 @@ The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7
 - The program and its data are files that the bootloader loads with the kernel. The kernel makes one read-only capability for each, init gives both to the shell, and Doom only gets the one for its data.
 - Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is in the image too.
 
+## Files
+
+The file service keeps files in memory, so changes are gone after a restart. At the top there are only three directories:
+
+| Path | Contents |
+| --- | --- |
+| `/usr` | The system. Nobody can change it while Minux runs |
+| `/etc` | Settings |
+| `/var` | Everything that changes, such as `/var/users`, `/var/log` and `/var/tmp` |
+
+No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
+
+The first files come from `boot/files.tar` in the image, which the build makes from `image/`. Any other archive with `usr`, `etc` and `var` works too, for example from `tar --format=ustar -cf files.tar usr etc var`. Whatever doesn't fit in is left out, and the log says so.
+
+- About 16 MB for changes, 4096 files and directories, and 32 programs at a time. One program can use all of that up.
+- No links, owners or permission bits. Times are since boot.
+- Only the tests use it so far.
+
 ## Limits of the shell
 
-- There are no files on a disk yet. The shell contains the programs it can start, except Doom, and it forgets its history when you leave it.
+- It doesn't use the file service yet. It contains the programs it can start, except Doom, and it forgets its history when you leave it.
 - In a window, it runs up to three programs at a time, and `stop` ends one that hangs. Without windows, it waits for a program to end, and nothing can stop one that hangs, short of restarting Minux.
 - US keyboard layout only.
 
 ## Limits of the Blood service
 
 - Blood code is compiled for Linux with musl, and `libc-shim` stands in for musl. It has the functions that Blood 0.0.26 links to, and another version may need more.
-- One thread only. There are no files or environment variables, and every clock starts at boot.
+- One thread only. It has no files or environment variables, and every clock starts at boot.
 - Unmodified Linux programs don't run.
 
 ## License

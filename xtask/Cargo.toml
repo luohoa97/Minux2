@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [lints]
