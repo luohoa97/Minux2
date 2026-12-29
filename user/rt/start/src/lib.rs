@@ -15,7 +15,7 @@ mod words;
 
 pub use arguments::{Arguments, Mode};
 pub use environment::Environment;
-pub use needs::{Needs, Network};
+pub use needs::{Directory, Needs, Network};
 pub use path::Path;
 pub use words::{Unclear, Words};
 

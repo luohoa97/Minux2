@@ -119,13 +119,17 @@ pub fn parts(tools: &qt::Tools, system: &Path, glue: &Path) -> Result<Vec<Entry>
     let place = tools.qt.with_file_name("programs");
     let mut found = vec![system.join("usr"), glue.to_owned()];
     for library in LIBRARIES {
-        let tree = install(tools, library, &place, &found, glue)?;
+        let tree = install(tools, library, &place, &found, glue, None)?;
         found.push(tree.join("usr"));
     }
+    // The look from LXQt's settings, and what that uses.
+    let theme = ["libqtlxqt.a", "libQt6XdgIconLoader.a", "libQt6Svg.a"]
+        .map(|name| system.join("usr/lib").join(name).display().to_string())
+        .join(" ");
     let mut usr = Vec::new();
     for program in PROGRAMS {
         let name = program.name;
-        let installed = install(tools, program, &place, &found, glue)?.join("usr");
+        let installed = install(tools, program, &place, &found, glue, Some(&theme))?.join("usr");
 
         // The rest of `share` is for other systems.
         let mut shared = entries(&installed.join("share"))?;
@@ -167,6 +171,7 @@ fn install(
     place: &Path,
     found: &[PathBuf],
     glue: &Path,
+    theme: Option<&str>,
 ) -> Result<PathBuf> {
     let source = source(package)?;
     let found: Vec<_> = found
@@ -187,6 +192,7 @@ fn install(
             glue.join("find.cmake").display()
         ),
     ];
+    settings.extend(theme.map(|theme| format!("-DMINUX_THEME={theme}")));
     settings.extend(package.settings.iter().map(|&setting| setting.to_owned()));
 
     // Settings of an older build could stay in CMake's cache.

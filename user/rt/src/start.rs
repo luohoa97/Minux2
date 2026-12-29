@@ -3,7 +3,7 @@
 use abi::Error;
 
 pub use start_page::{
-    Builder, Environment, Full, Mode, Needs, Network, Page, Path, Unclear, Words,
+    Builder, Directory, Environment, Full, Mode, Needs, Network, Page, Path, Unclear, Words,
 };
 
 /// The start page. It's empty for the first program.

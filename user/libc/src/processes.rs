@@ -44,10 +44,10 @@ use rt::{
     picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, COMPOSITOR, CONSOLE, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART, SERVICES, SOUND,
-        SPACE,
+        self, COMPOSITOR, CONSOLE, LAUNCHER, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART,
+        SERVICES, SOUND, SPACE,
     },
-    start::{self, Builder, Full, Mode, Needs, Network},
+    start::{self, Builder, Directory, Full, Mode, Needs, Network},
 };
 
 const ESRCH: i32 = 3;
@@ -616,6 +616,14 @@ fn compositor() -> Option<u64> {
     shared.or_else(|| start::capability(COMPOSITOR).ok())
 }
 
+/// The one that programs whose needs say `launcher` get.
+static LAUNCHER_TO_SHARE: Local<Option<Endpoint>> = Local::new(None);
+
+/// Hands this launcher to the programs that this one starts. Without a call, none gets one.
+pub fn share_launcher(launcher: Endpoint) {
+    LAUNCHER_TO_SHARE.with(|shared| *shared = Some(launcher));
+}
+
 /// What `pstree` calls a program.
 fn name_of<'a>(command: &'a Command) -> &'a str {
     let name = command.arguments.first().map_or("", String::as_str);
@@ -756,6 +764,11 @@ fn start_in(
     {
         give(SOUND, sound, rights::SEND)?;
     }
+    if needs.launcher
+        && let Some(Endpoint(launcher)) = LAUNCHER_TO_SHARE.with(|shared| *shared)
+    {
+        give(LAUNCHER, launcher, rights::SEND)?;
+    }
     if needs.picker
         && let Ok(picker) = start::capability(PICKER)
         // Without one, the program can say best what it misses.
@@ -798,9 +811,9 @@ fn start_in(
         let _ = delete(grant.0);
         result?;
     }
-    for path in needs.only() {
+    for only in needs.only() {
         // Without one, the program can say best what it misses.
-        if let Some((path, grant)) = share_only(path) {
+        if let Some((path, grant)) = share_only(only) {
             let result = give(&path, grant.0, rights::SEND);
             let _ = delete(grant.0);
             result?;
@@ -1011,17 +1024,18 @@ fn share_name(name: &Name, rights: u8, names: &mut Vec<ServedFile>) -> Option<En
 
 /// The same for a path that a file of needs names. If it's one of the user's own, this
 /// makes it.
-fn share_only(path: &str) -> Option<(String, Endpoint)> {
-    let path = match path.strip_prefix("~/") {
+fn share_only(only: Directory) -> Option<(String, Endpoint)> {
+    let path = match only.path.strip_prefix("~/") {
         Some(rest) => {
             let path = alloc::format!("{}/{rest}", downloads::home()?.to_str().ok()?);
             // It may be there already.
             let _ = paths::make_directory(&Name::new(path.as_bytes()).ok()?);
             path
         }
-        None => String::from(path),
+        None => String::from(only.path),
     };
-    let grant = share_directory(&Name::new(path.as_bytes()).ok()?)?;
+    let rights = if only.only_read { rights::READ } else { CHANGE };
+    let grant = share_file(&Name::new(path.as_bytes()).ok()?, rights)?;
     Some((path, grant))
 }
 
@@ -1295,7 +1309,9 @@ extern "C" fn pidfd_open(process: i32, flags: u32) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn launch(name: *const c_char) -> i32 {
     let _lock = hold();
-    let Ok(launcher) = look_up("launcher") else {
+    // A program that another one started has it, and a service finds it by name.
+    let own = start::capability(LAUNCHER).map(Endpoint);
+    let Ok(launcher) = own.or_else(|_| look_up(LAUNCHER)) else {
         return set_errno(ENOSYS);
     };
     // SAFETY: the caller guarantees it.

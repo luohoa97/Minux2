@@ -3,10 +3,11 @@
 //! The first time, it gets a copy of what the image has there. After that, what is on
 //! the disk counts, and only directories that are missing come from the image. So an
 //! update of the system can add some, and nothing that someone removed comes back
-//! except for those.
+//! except for those. Before that, homes from an older version move, see [`crate::homes`].
 
 use crate::{
     content::{MAX_SIZE, Memory},
+    homes::move_homes,
     settings::HOME,
     tree::{TOP, Tree},
 };
@@ -40,7 +41,8 @@ pub fn mount<'a, M: Memory, D: Disk>(
 ) -> Result<(), Problem> {
     let var = tree.child(TOP, b"var").expect("every tree has it");
     tree.node_mut(var).inode = ROOT;
-    let copied = copy_image(tree, &mut disk, &mut report);
+    let moved = move_homes(&mut disk, &mut report);
+    let copied = moved.and_then(|()| copy_image(tree, &mut disk, &mut report));
     if let Err(problem) = copied {
         for i in 0..tree.count() {
             tree.node_mut(i).inode = 0;

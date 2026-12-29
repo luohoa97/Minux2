@@ -790,7 +790,10 @@ impl Init {
             let provider = self.running(provider.expect("checked before")).endpoint;
             let root = Endpoint(copy(provider, rights::SEND, root)?);
             let granted = match *extra {
-                Extra::Directory(path, rights) => files::grant(root, path, rights, ANSWER_WITHIN),
+                Extra::Directory(path, rights) => {
+                    let path = full_path(path);
+                    files::grant(root, path.as_str(), rights, ANSWER_WITHIN)
+                }
                 Extra::Network(rules) => network::grant(root, rules, ANSWER_WITHIN),
                 Extra::Pool => {
                     let opened = Account(root.0).open_within(pool::NO_LIMIT, Some(ANSWER_WITHIN));
@@ -1009,10 +1012,13 @@ impl Init {
             Extra::OwnSpace => shell::SPACE,
             Extra::Memory(_) => shell::MEMORY,
             Extra::Pool if granted.is_some() => shell::POOL,
+            Extra::OwnEndpoint => shell::ENDPOINT,
             Extra::Services => shell::SERVICES,
             Extra::Restart => shell::RESTART,
             Extra::Power => shell::POWER,
-            Extra::Directory(path, _) if granted.is_some() => path,
+            Extra::Directory(path, _) if granted.is_some() => {
+                return Ok(page.capability(full_path(path).as_str(), new));
+            }
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
             Extra::Sound => shell::SOUND,
             Extra::Picker => shell::PICKER,
@@ -1282,6 +1288,15 @@ impl Write for Text {
         self.length = end;
         Ok(())
     }
+}
+
+/// Where a directory from the service list is.
+fn full_path(path: &str) -> Text {
+    let mut text = Text::EMPTY;
+    let (start, rest) = service_list::full_path(path);
+    // If it doesn't fit, the part that does is too long for the file service, too.
+    let _ = text.write_str(start).and_then(|()| text.write_str(rest));
+    text
 }
 
 /// The files that were loaded with the kernel.

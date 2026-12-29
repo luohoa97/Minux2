@@ -31,6 +31,7 @@ const PACKAGES: &[(&str, &[&str])] = &[
     ),
     ("layer-shell-qt", &["-DBUILD_TESTING=OFF"]),
     ("libqtxdg", &[]),
+    ("lxqt-qtplugin", &[]),
     (
         "liblxqt",
         &[
@@ -61,6 +62,26 @@ const PACKAGES: &[(&str, &[&str])] = &[
             "-DVOLUME_PLUGIN=No",
         ],
     ),
+    (
+        "lxqt-config",
+        &[
+            "-DMINUX_FIND=GuiPrivate;Svg",
+            "-DWITH_BRIGHTNESS=OFF",
+            "-DWITH_INPUT=OFF",
+            "-DWITH_LOCALE=OFF",
+            "-DWITH_MONITOR=OFF",
+        ],
+    ),
+];
+
+/// Those with programs, which get LXQt's plugin for Qt.
+const PROGRAMS: &[&str] = &["lxqt-panel", "lxqt-config"];
+
+/// The programs of the settings. The launcher starts them.
+const SETTINGS: &[&str] = &[
+    "lxqt-config",
+    "lxqt-config-appearance",
+    "lxqt-config-file-associations",
 ];
 
 /// What init starts, in place of its own list.
@@ -75,13 +96,15 @@ pub struct Parts {
     pub etc: Vec<Entry>,
     /// The programs that init starts, with their files.
     programs: Vec<(&'static str, PathBuf)>,
+    /// Those that the launcher starts.
+    others: Vec<(&'static str, PathBuf)>,
 }
 
 impl Parts {
     pub fn add_to_usr(&self, usr: &mut Vec<Entry>) -> Result<()> {
         add_missing(usr, &self.usr);
         // The panel looks for its own path there, to find the theme for its name.
-        for (name, program) in &self.programs {
+        for (name, program) in self.programs.iter().chain(&self.others) {
             usr.push(Entry {
                 path: format!("bin/{name}"),
                 contents: Some(fs::read(program)?),
@@ -131,12 +154,22 @@ pub fn parts() -> Result<Parts> {
                     source.join("wayland-protocols").display()
                 ),
             ];
+            if PROGRAMS.contains(package) {
+                let plugin = prefix.join("lib/libqtlxqt.a");
+                all.push(format!("-DMINUX_THEME={}", plugin.display()));
+            }
             all.extend(settings.iter().map(|&setting| setting.to_owned()));
             tools.configure_program(&source.join(package), &build, &all)?;
             fs::write(build.join("configured"), "")?;
         }
         if *package == "lxqt-panel" {
             tools.forget_old(&build.join("panel/lxqt-panel"))?;
+        }
+        if *package == "lxqt-config" {
+            for name in SETTINGS {
+                let directory = if *name == *package { "src" } else { name };
+                tools.forget_old(&build.join(directory).join(name))?;
+            }
         }
         tools.install(&build, &tree)?;
     }
@@ -160,6 +193,12 @@ pub fn parts() -> Result<Parts> {
         qt::strip(&program, &stripped)?;
         programs.push((name, stripped));
     }
+    let mut others = Vec::new();
+    for &name in SETTINGS {
+        let stripped = place.join(name).with_extension("stripped");
+        qt::strip(&prefix.join("bin").join(name), &stripped)?;
+        others.push((name, stripped));
+    }
     let mut usr = below("share/", entries(&prefix.join("share"))?);
     usr.retain(|entry| {
         let directory = entry.path.split('/').nth(1).unwrap_or_default();
@@ -172,7 +211,12 @@ pub fn parts() -> Result<Parts> {
     // Something to do on it.
     let everyday = programs::parts(&tools, &tree, &ours.join("glue"))?;
     add_missing(&mut usr, &everyday);
-    Ok(Parts { usr, etc, programs })
+    Ok(Parts {
+        usr,
+        etc,
+        programs,
+        others,
+    })
 }
 
 fn below(directory: &str, mut entries: Vec<Entry>) -> Vec<Entry> {

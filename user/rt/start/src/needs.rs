@@ -56,17 +56,28 @@ pub struct Needs<'a> {
     pub picker: bool,
     /// `picker read`: the same, but it can't change what it opens.
     pub picker_only_reads: bool,
+    /// `launcher`: a way to start programs that have a window, by their names. Each gets what
+    /// its own needs say, and nothing from the one who asked.
+    pub launcher: bool,
     /// `directory`: the current directory of whoever starts it, and what is in it.
     pub directory: bool,
     /// The whole text, for the lines with `arguments`.
     text: &'a str,
     /// `directory` and a path: only that directory, with the rights of whoever starts
     /// it. `~/` at the start stands for the user's own directory, and what is in there
-    /// is made if it's missing.
-    only: [Option<&'a str>; MAX_DIRECTORIES],
+    /// is made if it's missing. With `read` after it, the program can't change what is in
+    /// there.
+    only: [Option<Directory<'a>>; MAX_DIRECTORIES],
     /// `commands` and names: other names for the program. It finds the one that was
     /// used in its first argument.
     commands: &'a str,
+}
+
+/// What a line with `directory` and a path asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Directory<'a> {
+    pub path: &'a str,
+    pub only_read: bool,
 }
 
 impl<'a> Needs<'a> {
@@ -86,6 +97,7 @@ impl<'a> Needs<'a> {
             sound: false,
             picker: false,
             picker_only_reads: false,
+            launcher: false,
             directory: false,
             text,
             only: [None; MAX_DIRECTORIES],
@@ -111,6 +123,7 @@ impl<'a> Needs<'a> {
                 self.picker = true;
                 self.picker_only_reads = true;
             }
+            ("launcher", "") => self.launcher = true,
             ("services", "") => self.services = true,
             ("programs", "") => self.programs = true,
             ("end", "") => self.end = true,
@@ -127,7 +140,12 @@ impl<'a> Needs<'a> {
                 Arguments::parse(rules)?;
             }
             ("directory", path) if path.starts_with('/') || path.starts_with("~/") => {
-                *self.only.iter_mut().find(|only| only.is_none())? = Some(path);
+                let (path, only_read) = match path.strip_suffix(" read") {
+                    Some(path) => (path.trim_end(), true),
+                    None => (path, false),
+                };
+                let free = self.only.iter_mut().find(|only| only.is_none())?;
+                *free = Some(Directory { path, only_read });
             }
             ("commands", names) if !names.is_empty() => self.commands = names,
             _ => return None,
@@ -167,7 +185,7 @@ impl<'a> Needs<'a> {
     }
 
     /// The paths of the lines that ask for one directory.
-    pub fn only(&self) -> impl Iterator<Item = &'a str> {
+    pub fn only(&self) -> impl Iterator<Item = Directory<'a>> {
         self.only.into_iter().flatten()
     }
 }

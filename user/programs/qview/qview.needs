@@ -2,6 +2,9 @@ window
 memory
 directory /usr/share/fonts
 directory /etc/fonts
+# The look from the settings.
+directory /etc/xdg
+directory ~/.config/lxqt read
 directory /usr/share/icons
 directory ~/.config/qView
 # Shows what you pick, without changing it.
