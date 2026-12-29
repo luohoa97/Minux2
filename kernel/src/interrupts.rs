@@ -3,6 +3,7 @@
 use crate::{
     ipc,
     port::{inb, outb},
+    smp,
 };
 use kcore::ipc::Notifier;
 
@@ -27,8 +28,8 @@ pub const fn is_available(line: u16) -> bool {
 /// on.
 pub fn bind(line: u16, to: Notifier) {
     assert!(is_available(line));
-    crate::thread::assert_interrupts_off();
-    // SAFETY: with interrupts off on one CPU, nothing else is using this.
+    smp::assert_locked();
+    // SAFETY: with the lock, nothing else is using this.
     unsafe { BINDINGS[usize::from(line)] = Some(to) };
     unmask(line);
 }
@@ -38,7 +39,7 @@ pub fn bind(line: u16, to: Notifier) {
 pub fn on_interrupt(line: u16) {
     mask(line);
     end(line);
-    // SAFETY: interrupts are off while the kernel handles one.
+    // SAFETY: the kernel has the lock while it handles an interrupt.
     if let Some(to) = unsafe { BINDINGS[usize::from(line)] } {
         ipc::signal(to);
     }

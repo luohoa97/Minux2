@@ -86,7 +86,10 @@ fn main() {
     for file in files(&["source/netsurf", "generated/netsurf"]) {
         netsurf = netsurf.file(file);
     }
-    netsurf.compile("netsurf");
+    netsurf.file("glue/download.c").compile("netsurf");
+    // For `glue/download.c`, which adds itself there. NetSurf has no other way to do that
+    // without a change in its source.
+    println!("cargo:rustc-link-arg-bins=--wrap=netsurf_register");
 
     Library::new()
         .include("source/netsurf")
