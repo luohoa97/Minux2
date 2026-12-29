@@ -1832,7 +1832,7 @@ const TESTS: &[Test] = &[
         output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             // The title is "typed" and Enter.
             Keys("p r i n t f spc apostrophe backslash e bracket_right 2 semicolon"),
             Keys("t y p e d backslash r backslash a backslash e bracket_left 2 1 t apostrophe"),
@@ -1840,7 +1840,7 @@ const TESTS: &[Test] = &[
             // Only the answer around it.
             Pause(1000),
             Keys("o k ret"),
-            Terminal(139, 159, "]l\\ok\n"),
+            Terminal(489, 159, "]l\\ok\n"),
             Keys("ctrl-d"),
             Keys("e x i t ret"),
         ],
