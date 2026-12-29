@@ -1,5 +1,7 @@
 //! Host-side build, image, run and test commands. See the README.
 
+mod clang;
+mod cxx;
 mod disk;
 mod distro;
 mod fish;
@@ -15,7 +17,7 @@ use distro::Distro;
 use network::Wire;
 use sha2::{Digest, Sha256};
 use signed::Statement;
-use start_page::Needs;
+use start_page::{DESKTOP_MEMORY, Needs};
 use std::{
     collections::HashMap,
     env, fs,
@@ -177,6 +179,8 @@ struct Test {
     trusts_fake: bool,
     /// Whether it also has the program in `examples/c/`, built with nothing but the sysroot.
     c_example: bool,
+    /// Whether it also has the C++ test.
+    cxx_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -209,6 +213,7 @@ impl Test {
         sound: Sound::None,
         trusts_fake: false,
         c_example: false,
+        cxx_test: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -927,6 +932,19 @@ const TESTS: &[Test] = &[
             Serial("cat: nothing: No such file or directory\r\n"),
             Type("rm -f /etc/hostname\r"),
             Serial("rm: "),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "cxx",
+        options: HEADLESS_OPTIONS,
+        cxx_test: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("cxx-test\r"),
+            Serial("the end\r\n-global\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1756,6 +1774,16 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(139, 159, "> _"),
+            // Again, while another command runs.
+            Keys("s l e e p spc 1 0 0 0 spc shift-7 ret"),
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash p a g e ret"),
+            Pixel(600, 500, 0xff_e0_a0),
+            Move(12, 20),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "> _"),
+            // It says that there still is one, and only the second time it ends.
+            Keys("e x i t ret"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1950,7 +1978,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "disk-cuts",
-        options: "exit argument=26",
+        options: "exit argument=40",
         exit: 0,
         output: &["files: /var is on the disk", "demo: found", "demo: saved"],
         steps: &[Log("demo: saved"), Quit],
@@ -2612,17 +2640,25 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
-        if test.c_example {
-            let needs = root().join("examples/c/hello.needs");
+        let mut add_program = |name: &str, program: PathBuf, needs: &str| -> Result<()> {
             for (path, file) in [
-                ("bin/hello", sysroot::example()?),
-                ("share/needs/hello.needs", needs),
+                (format!("bin/{name}"), program),
+                (format!("share/needs/{name}.needs"), root().join(needs)),
             ] {
-                usr.push(Entry {
-                    path: path.to_owned(),
-                    contents: Some(fs::read(file)?),
-                });
+                let contents = Some(fs::read(file)?);
+                usr.push(Entry { path, contents });
             }
+            Ok(())
+        };
+        if test.c_example {
+            add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
+        }
+        if test.cxx_test {
+            add_program(
+                "cxx-test",
+                sysroot::cxx_test()?,
+                "user/cxx/test/cxx-test.needs",
+            )?;
         }
         for entry in &mut usr {
             if entry.path == "lib/os-release"
@@ -3085,6 +3121,7 @@ fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
 }
 
 fn build(packages: &[&str]) -> Result<()> {
+    clang::get()?;
     let target = root().join("target");
     check(
         Command::new(env!("CARGO"))
@@ -3625,6 +3662,18 @@ fn shell_files(doom: bool, own: &[&str]) -> Vec<(String, PathBuf)> {
 /// and other keys stop the countdown.
 const MENU_SECONDS: u32 = 3;
 
+/// How much of [`DESKTOP_MEMORY`] the largest program has to leave, in frames. Some are for
+/// its stack and its tables, and the others for programs that run next to it.
+const SPARE_FRAMES: u64 = 2048;
+
+/// How many frames the contents of a program take.
+fn program_frames(file: &[u8]) -> Result<u64> {
+    use object::{Object, ObjectSegment};
+    let file = object::File::parse(file)?;
+    let pages = |start: u64, size: u64| (start + size).div_ceil(4096) - start / 4096;
+    Ok(file.segments().map(|s| pages(s.address(), s.size())).sum())
+}
+
 /// The files of `/usr`: those of `image/usr`, the programs in `bin`, what each of them
 /// needs in `share/needs`, and the data for Doom.
 fn usr(doom: bool) -> Result<Vec<Entry>> {
@@ -3645,6 +3694,11 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
         let needs = fs::read_to_string(user.join(name).join(format!("{name}.needs")))?;
         let parsed = Needs::parse(&needs);
         let parsed = parsed.map_err(|line| format!("{name}.needs: line {line} makes no sense"))?;
+        let frames = program_frames(&program)? + parsed.memory;
+        if frames + SPARE_FRAMES > DESKTOP_MEMORY {
+            let why = "is too large for the memory that a shell has. Raise DESKTOP_MEMORY";
+            return Err(format!("{name} with its {frames} frames {why}").into());
+        }
         // The disk keeps the same contents only once.
         let mut names: Vec<_> = parsed
             .commands()
