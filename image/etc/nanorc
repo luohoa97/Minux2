@@ -1,0 +1,5 @@
+# Settings of nano for everyone. Your own go to ~/.config/nano/nanorc.
+# See `nano --help` for what there is, by the long names there.
+
+# Colors for many languages.
+include /usr/share/nano/*.nanorc

@@ -6,17 +6,18 @@ use crate::{
     descriptors::{Open, fail, get, is_terminal},
     events::{IN, wait, wait_until_ready},
     files::Failure,
-    lock::hold,
+    lock::{self, hold},
     news,
     posix::{EINVAL, set_errno, set_output},
     processes, signals,
 };
-use abi::Error;
+use abi::{Error, rights};
 use alloc::{collections::VecDeque, vec::Vec};
 use core::ffi::c_void;
 use rt::{
-    Endpoint, clock,
+    Endpoint, Notification, clock,
     keyboard::{Decoder, Key},
+    object::{copy, delete},
     terminal::Terminal,
 };
 
@@ -32,6 +33,10 @@ struct Lines {
     ends: bool,
     /// Whether new input wakes this program, and not one that it started.
     listens: bool,
+    /// The same for a new size.
+    watches_size: bool,
+    /// The size that the program knows about.
+    size: Option<(usize, usize)>,
     /// Whether control and C is a signal, and not input.
     interrupts: bool,
     /// The group of programs that has the terminal now.
@@ -121,6 +126,8 @@ pub fn use_terminal(console: Endpoint) -> Result<(), Error> {
         ready: VecDeque::new(),
         ends: false,
         listens: false,
+        watches_size: false,
+        size: None,
         interrupts: false,
         foreground: processes::OWN_GROUP,
         is_broken: false,
@@ -150,7 +157,7 @@ pub fn has_input() -> bool {
         if lines.foreground != processes::OWN_GROUP {
             return false;
         }
-        if lines.pull().is_err() {
+        if lines.watch_size().and_then(|()| lines.pull()).is_err() {
             lines.is_broken = true;
         }
         !lines.ready.is_empty() || lines.ends || lines.is_broken
@@ -158,15 +165,31 @@ pub fn has_input() -> bool {
     .unwrap_or(true)
 }
 
-/// Returns 0 at the end of the input.
+/// Returns 0 at the end of the input. In a program with one thread, a signal interrupts it.
 pub fn read(open: &Open, to: &mut [u8]) -> Result<usize, Failure> {
+    let handled = signals::interrupting();
+    let is_interrupted = || !lock::is_on() && signals::interrupting() != handled;
     let modes = with(|lines| lines.modes);
     match modes {
         Some(modes) if !modes.has_lines() && modes.keys[VMIN] == 0 => {
             let end = clock() + u64::from(modes.keys[VTIME]) * 100;
-            wait(Some(end), || has_input().then_some(()), || None);
+            wait(
+                Some(end),
+                || (has_input() || is_interrupted()).then_some(()),
+                || None,
+            );
         }
-        _ => wait_until_ready(open, IN)?,
+        _ if open.is_impatient.get() => wait_until_ready(open, IN)?,
+        _ => {
+            wait(
+                None,
+                || (has_input() || is_interrupted()).then_some(()),
+                || None,
+            );
+        }
+    }
+    if is_interrupted() && !has_input() {
+        return Err(Failure::Interrupted);
     }
     with(|lines| {
         if lines.is_broken {
@@ -218,6 +241,23 @@ impl Lines {
                 }
             }
         }
+    }
+
+    /// Asks to hear about a new size, if the program does something about that.
+    fn watch_size(&mut self) -> Result<(), Error> {
+        if self.watches_size || signals::is_ignored(signals::SIGWINCH) {
+            return Ok(());
+        }
+        self.terminal.watch_size(news::RESIZED)?;
+        self.watches_size = true;
+        // It may have changed while another program had the terminal.
+        if self.size.is_some() && self.size != self.terminal.size().ok() {
+            let news = copy(news::notification()?.0, rights::SEND, news::RESIZED)?;
+            let result = Notification(news).notify();
+            delete(news)?;
+            result?;
+        }
+        Ok(())
     }
 
     fn echo(&self, text: &[u8]) -> Result<(), Error> {
@@ -297,6 +337,12 @@ pub fn interrupted() {
     }
 }
 
+/// The terminal has another size.
+pub fn resized() {
+    with(|lines| lines.size = lines.terminal.size().ok());
+    signals::deliver(signals::SIGWINCH);
+}
+
 /// Has a group of programs take over the terminal.
 pub fn hand_to(group: i32) {
     with(|lines| lines.foreground = group);
@@ -314,7 +360,7 @@ pub fn take_back(crashed: bool) {
     /// No colors, and a cursor.
     const TIDY: &[u8] = b"\x1b[0m\x1b[?25h";
     with(|lines| {
-        lines.listens = false;
+        (lines.listens, lines.watches_size) = (false, false);
         if crashed {
             let _ = lines.terminal.write(FIRST_SCREEN);
             let _ = lines.terminal.write(TIDY);
@@ -345,6 +391,7 @@ pub unsafe fn control(request: u64, argument: *mut c_void) -> i32 {
             match request {
                 TIOCGWINSZ => {
                     let (columns, rows) = lines.terminal.size().map_err(|_| Failure::Broken)?;
+                    lines.size = Some((columns, rows));
                     let limit = |count: usize| count.try_into().unwrap_or(u16::MAX);
                     argument.cast::<Size>().write(Size {
                         rows: limit(rows),
@@ -356,7 +403,7 @@ pub unsafe fn control(request: u64, argument: *mut c_void) -> i32 {
                 TIOCSPGRP => {
                     lines.foreground = argument.cast::<i32>().read();
                     // The others may have listened.
-                    lines.listens = false;
+                    (lines.listens, lines.watches_size) = (false, false);
                 }
                 _ => return Err(Failure::BadArgument),
             }

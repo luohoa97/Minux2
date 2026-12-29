@@ -6,8 +6,10 @@ mod disk;
 mod distro;
 mod fish;
 mod keys;
+mod libraries;
 mod network;
 mod oci;
+mod qt;
 mod sound;
 mod sysroot;
 mod toolchain;
@@ -202,6 +204,8 @@ struct Test {
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
     cxx_test: bool,
+    /// Whether it also has the test of Qt.
+    qt_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -241,6 +245,7 @@ impl Test {
         rust_example: false,
         services: None,
         cxx_test: false,
+        qt_test: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -911,6 +916,37 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // Someone may restart the panel as often as they like, also right after the start.
+        // Weston itself would end, or stop waiting for the panel.
+        name: "panel-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &["init: restarting panel: someone asked for it"; 8],
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("f o r spc i spc i n spc 1 spc 2 spc 3 spc 4 spc 5 spc 6 spc 7 spc 8 semicolon"),
+            Keys("s e r v i c e spc r e s t a r t spc p a n e l semicolon"),
+            Keys("s l e e p spc 3 semicolon e n d semicolon e c h o spc o v e r ret"),
+            Terminal(489, 159, "\nover\n"),
+            // Where nothing draws, the screen is black. So these are from the last one.
+            Point(600, 750),
+            Pixel(20, 20, 0x55_55_55),
+            Pixel(600, 700, 0x8a_84_81),
+            // And it works.
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Log("init: started terminal-2"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "poweroff-run",
         slow: true,
         options: WESTON_OPTIONS,
@@ -1125,6 +1161,31 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // A window from Qt, with its mouse and keyboard.
+        name: "qt",
+        options: WESTON_OPTIONS,
+        qt_test: true,
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Point(1200, 780),
+            Terminal(489, 159, "> _"),
+            Keys("q t minus t e s t ret"),
+            Pixel(841, 250, 0xe0_c0_40),
+            Point(841, 100),
+            Button(true),
+            Button(false),
+            Pixel(841, 250, 0x40_80_e0),
+            Keys("shift-h i spc shift-m i n u x ret"),
+            Pixel(841, 250, 0x40_c0_60),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "cxx",
         options: HEADLESS_OPTIONS,
         cxx_test: true,
@@ -1327,6 +1388,50 @@ const TESTS: &[Test] = &[
         // Each of the programs takes some megabytes.
         as_run: true,
         slow: true,
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    // The editor gets the files that it's told about, and no others.
+    Test {
+        name: "fish-nano",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("printf '#!/bin/sh\\nif true\\n' > old.sh; echo secret > private\r"),
+            Type("nano old.sh; echo closed $status\r"),
+            Serial("GNU nano"),
+            // It has colors for this language.
+            Serial("\x1b[32mif"),
+            Type("\x17true\r"),
+            Type("un\x0f"),
+            Serial("Write to File: old.sh"),
+            Type("\r"),
+            Serial("Wrote 2 lines"),
+            Type("\x18"),
+            // What someone types before that is still for the editor.
+            Serial("closed 0\r\n"),
+            Type("cat old.sh; echo it was $status\r"),
+            Serial("if untrue\r\n"),
+            Serial("it was 0\r\n"),
+            // One that isn't there yet.
+            Type("nano new; echo left $status\r"),
+            Serial("New File"),
+            Type("fresh\x0f\r"),
+            Serial("Wrote 1 line"),
+            Type("\ragain\ragain\x0f\r"),
+            Serial("Wrote 3 lines"),
+            // The others in the same directory aren't there for it.
+            Type("\x12private\r"),
+            Serial("not found"),
+            Type("\x18"),
+            Serial("left 0\r\n"),
+            Type("cat new; ls\r"),
+            Serial("fresh\r\nagain\r\nagain\r\nnew  old.sh  private\r\n"),
+            Type("exit\r"),
+        ],
         system: true,
         disk: true,
         ..Test::DEFAULT
@@ -1861,6 +1966,37 @@ const TESTS: &[Test] = &[
             Keys("f11"),
             Keys("e c h o spc o k ret"),
             Terminal(10, 66, "\nok\n"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    // An editor draws everything again when its window has another size.
+    Test {
+        name: "weston-nano",
+        options: "exit argument=18",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Keys("n a n o spc n o t e s ret"),
+            Terminal(489, 159, " Write Out"),
+            Keys("h e y"),
+            Terminal(489, 159, "\nhey"),
+            // There's more to say in a wide one.
+            Keys("f11"),
+            Terminal(5, 0, " Undo"),
+            Terminal(5, 0, "\nhey"),
+            Keys("f11"),
+            Terminal(489, 159, "\nhey"),
+            Keys("spc y o u ctrl-o ret"),
+            Terminal(489, 159, "\nhey you"),
+            Keys("ctrl-x"),
+            Terminal(489, 159, "> _"),
+            Keys("c l e a r semicolon c a t spc n o t e s ret"),
+            Terminal(489, 159, "hey you\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -2875,6 +3011,7 @@ fn main() -> ExitCode {
             Some("console") => run("minux-console", CONSOLE_OPTIONS, cores),
             Some("headless") => run("minux-headless", HEADLESS_OPTIONS, cores),
             Some("blood") => run("minux-blood", BLOOD_OPTIONS, cores),
+            Some("qt") => run_qt(cores),
             Some(file) if file.ends_with(".tar") => run_distro(Path::new(file), cores),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
         },
@@ -2902,7 +3039,7 @@ fn main() -> ExitCode {
         Some("test") => test(argument(1).unwrap_or(""), cores),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
+            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|qt|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
                 .into(),
         ),
     };
@@ -3077,6 +3214,33 @@ fn run(name: &str, options: &str, cores: Option<usize>) -> Result<()> {
     start(&system, versions, options, &root().join("disk.img"), cores)
 }
 
+/// The desktop with one more program: the one that tests Qt.
+fn run_qt(cores: Option<usize>) -> Result<()> {
+    let options = WESTON_OPTIONS;
+    let own = own_programs(options);
+    build_guest(false, true, own)?;
+    let mut usr = usr(true)?;
+    let needs = "user/qt/test/qt-test.needs";
+    add_program(&mut usr, "qt-test", qt::test_program()?, needs)?;
+    let title = format!("Minux with Qt from {}", now()?);
+    let system = system(true, own, usr, None)?;
+    let (system, versions) = install("minux-qt", new_version(options, system, &title)?, "")?;
+    println!("Click the terminal in the panel and type qt-test to open a window from Qt.");
+    start(&system, versions, options, &root().join("disk.img"), cores)
+}
+
+/// Puts a program in `/usr`, with what it needs.
+fn add_program(usr: &mut Vec<Entry>, name: &str, program: PathBuf, needs: &str) -> Result<()> {
+    for (path, file) in [
+        (format!("bin/{name}"), program),
+        (format!("share/needs/{name}.needs"), root().join(needs)),
+    ] {
+        let contents = Some(fs::read(file)?);
+        usr.push(Entry { path, contents });
+    }
+    Ok(())
+}
+
 /// Each distro has its own disk, because the settings on it are for that one.
 fn run_distro(file: &Path, cores: Option<usize>) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
@@ -3164,7 +3328,11 @@ fn verify() -> Result<()> {
 
 /// Runs the tests whose name contains `name`. `cores` overrides how many CPUs each has.
 fn test(name: &str, cores: Option<usize>) -> Result<()> {
-    let tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    let mut tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    if name.is_empty() && !qt::is_built() {
+        println!("Leaving out the test of Qt. `cargo xtask test qt` builds Qt first.");
+        tests.retain(|test| !test.qt_test);
+    }
     check(Command::new(env!("CARGO")).current_dir(root()).args([
         "test",
         "--quiet",
@@ -3285,18 +3453,13 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
-        let mut add_program = |name: &str, program: PathBuf, needs: &str| -> Result<()> {
-            for (path, file) in [
-                (format!("bin/{name}"), program),
-                (format!("share/needs/{name}.needs"), root().join(needs)),
-            ] {
-                let contents = Some(fs::read(file)?);
-                usr.push(Entry { path, contents });
-            }
-            Ok(())
-        };
+        let mut add_program =
+            |name: &str, program: PathBuf, needs: &str| add_program(&mut usr, name, program, needs);
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
+        }
+        if test.qt_test {
+            add_program("qt-test", qt::test_program()?, "user/qt/test/qt-test.needs")?;
         }
         if test.rust_example {
             add_program("words", toolchain::example()?, "examples/rust/words.needs")?;
@@ -3770,7 +3933,7 @@ const PROGRAMS: &[&str] = &[
 
 /// The same, but only in `/usr/bin`, where fish finds them. The bootloader doesn't load them
 /// for our old shell, because each file it loads takes some of init's memory.
-const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip", "tree"];
+const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip", "nano", "tree"];
 
 /// The same, but the shell only has these where Weston runs.
 const DESKTOP: &[&str] = &["netsurf"];
@@ -4556,7 +4719,8 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     if hash != sha256 {
         return Err(format!("{url} has SHA-256 {hash}, expected {sha256}").into());
     }
-    if url.ends_with(".zip") {
+    // Python packages are those too.
+    if url.ends_with(".zip") || url.ends_with(".whl") {
         ZipArchive::new(fs::File::open(&archive)?)?.extract(dir)?;
     } else {
         check(

@@ -3,7 +3,10 @@
 //!
 //! What happens outside goes to the first thread, which runs no code of the program
 //! otherwise, see [`crate::threads`]. It calls the handlers. So they run beside the
-//! program instead of interrupting it, and nothing fails with `EINTR`.
+//! program instead of interrupting it, and nothing fails with `EINTR`. Only a program with
+//! one thread that waits for the terminal's input does, because editors count on it.
+//!
+//! Nobody could have a program that stopped go on, so none ever stops.
 
 use crate::{
     Local,
@@ -20,14 +23,16 @@ pub const SIGPIPE: i32 = 13;
 pub const SIGCHLD: i32 = 17;
 const SIGCONT: i32 = 18;
 const SIGSTOP: i32 = 19;
+const SIGTTOU: i32 = 22;
 const SIGURG: i32 = 23;
-const SIGWINCH: i32 = 28;
+pub const SIGWINCH: i32 = 28;
 const COUNT: usize = 65;
 
 const DEFAULT: usize = 0;
 const IGNORE: usize = 1;
 
 const SA_SIGINFO: i32 = 4;
+const SA_RESTART: i32 = 0x1000_0000;
 const SA_RESETHAND: i32 = 0x8000_0000_u32 as i32;
 
 /// `struct sigaction`.
@@ -52,11 +57,19 @@ static ACTIONS: Local<[Action; COUNT]> = Local::new(
     }; COUNT],
 );
 
+/// How many handlers ran that interrupt what the program waits for.
+static INTERRUPTING: Local<u64> = Local::new(0);
+
 /// Signals that came while the program held them back.
 static PENDING: Local<u64> = Local::new(0);
 
 const fn bit(signal: i32) -> u64 {
     1 << (signal - 1)
+}
+
+/// How often a signal interrupted this program so far.
+pub fn interrupting() -> u64 {
+    INTERRUPTING.with(|count| *count)
 }
 
 fn is_signal(signal: i32) -> bool {
@@ -66,14 +79,22 @@ fn is_signal(signal: i32) -> bool {
 /// Whether nobody would notice this signal.
 pub fn is_ignored(signal: i32) -> bool {
     match ACTIONS.with(|all| all[signal as usize].handler) {
-        DEFAULT => matches!(signal, SIGCHLD | SIGCONT | SIGURG | SIGWINCH),
+        DEFAULT => !is_deadly(signal),
         handler => handler == IGNORE,
     }
+}
+
+fn is_ignored_by_choice(signal: i32) -> bool {
+    ACTIONS.with(|all| all[signal as usize].handler) == IGNORE
 }
 
 /// Does what the program wants for a signal, or ends it. Handlers run without the lock.
 pub fn deliver(signal: i32) {
     if is_ignored(signal) {
+        // It stops and goes on at once.
+        if matches!(signal, SIGSTOP..=SIGTTOU) && !is_ignored_by_choice(signal) {
+            deliver(SIGCONT);
+        }
         return;
     }
     if threads::main_mask() & bit(signal) != 0 {
@@ -89,6 +110,9 @@ pub fn deliver(signal: i32) {
     });
     if action.handler == DEFAULT {
         threads::end_program(128 + signal as u64);
+    }
+    if action.flags & SA_RESTART == 0 {
+        INTERRUPTING.with(|count| *count += 1);
     }
     // `siginfo_t` has 128 bytes, and starts with the number.
     let mut info = [0_i32; 32];
@@ -313,10 +337,8 @@ extern "C" fn killpg(group: i32, signal: i32) -> i32 {
 
 /// Whether this ends a program that does nothing about it.
 pub fn is_deadly(signal: i32) -> bool {
-    const SIGTSTP: i32 = 20;
-    const SIGTTOU: i32 = 22;
     !matches!(
         signal,
-        0 | SIGCHLD | SIGCONT | SIGSTOP | SIGTSTP..=SIGTTOU | SIGURG | SIGWINCH
+        0 | SIGCHLD | SIGCONT | SIGSTOP..=SIGTTOU | SIGURG | SIGWINCH
     )
 }
