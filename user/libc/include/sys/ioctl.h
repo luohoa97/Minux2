@@ -7,6 +7,13 @@ extern "C" {
 
 /* A request's number says how large its argument is, and who writes to it. */
 #define _IOC(who, type, number, size) ((who) << 30 | (size) << 16 | (type) << 8 | (number))
+#define _IOC_NONE 0u
+#define _IOC_WRITE 1u
+#define _IOC_READ 2u
+#define _IOC_DIR(request) ((request) >> 30 & 3)
+#define _IOC_SIZE(request) ((request) >> 16 & 0x3fff)
+#define _IOC_TYPE(request) ((request) >> 8 & 0xff)
+#define _IOC_NR(request) ((request) & 0xff)
 #define _IO(type, number) _IOC(0u, type, number, 0)
 #define _IOW(type, number, argument) _IOC(1u, type, number, sizeof(argument))
 #define _IOR(type, number, argument) _IOC(2u, type, number, sizeof(argument))

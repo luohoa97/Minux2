@@ -13,8 +13,9 @@ use rt::{
     object::{copy, delete, make, make_region, map, reset, unmap},
 };
 
-/// How many can be connected at the same time.
-pub const MAX_PROGRAMS: usize = 32;
+/// How many can be connected at the same time. Each takes two capabilities, and a buffer from
+/// what the service list gives this program.
+pub const MAX_PROGRAMS: usize = 96;
 
 /// Where the buffers are. Nothing else in this program uses addresses from here
 /// on, up to where [`Heap`] starts.

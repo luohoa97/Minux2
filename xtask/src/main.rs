@@ -253,6 +253,8 @@ struct Test {
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
     cxx_test: bool,
+    /// Adds the programs that test the bus.
+    bus_test: bool,
     /// Whether it also has the test of Qt.
     qt_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
@@ -298,6 +300,7 @@ impl Test {
         rust_example: false,
         services: None,
         cxx_test: false,
+        bus_test: false,
         qt_test: false,
         distro: false,
         versions: false,
@@ -717,6 +720,29 @@ const TESTS: &[Test] = &[
         name: "c-memory",
         options: "exit argument=42",
         output: &["all as expected", "init: ctests finished: Exited(0)"],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "c-lazy",
+        options: "exit argument=60",
+        output: &["all as expected", "init: ctests finished: Exited(0)"],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "c-lazy-smp",
+        options: "exit argument=60",
+        output: &["all as expected", "init: ctests finished: Exited(0)"],
+        cores: 4,
+        fixed_cores: true,
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "c-guard",
+        options: "exit argument=61",
+        output: &[
+            "the guard page is next",
+            "init: ctests finished: Exited(139)",
+        ],
         ..Test::DEFAULT
     },
     Test {
@@ -1420,8 +1446,17 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started lxqt-config"),
-            // The one page that is about looks.
             Pixel(354, 236, 0x3d_ae_e9),
+            // Another one finds the first over the bus, and leaves it to that.
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(396, 731),
+            Button(true),
+            Button(false),
+            Log("launcher: lxqt-config ended"),
+            // The one page that is about looks.
             Point(368, 246),
             Button(true),
             Button(false),
@@ -1498,6 +1533,35 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started netsurf"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "lxqt-bus",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        bus_test: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            // What their needs files say decides who hears whom.
+            Keys("b u s minus s p y spc shift-7 ret"),
+            Terminal(280, 157, "listening"),
+            Keys("b u s minus s e r v e r spc shift-7 ret"),
+            Keys("b u s minus c l i e n t ret"),
+            Terminal(280, 157, "heard it"),
+            Terminal(280, 157, "heard nothing"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2303,7 +2367,7 @@ const TESTS: &[Test] = &[
             Resize(2560, 1600),
             Size(2560, 1600),
             // The panel, the background, and the window where it was.
-            Pixel(1200, 16, 0x2e_2b_2a),
+            Pixel(1200, 16, 0x29_27_26),
             Pixel(1450, 850, 0x8a_84_81),
             Terminal(489, 159, "> _"),
             Resize(1024, 768),
@@ -3920,6 +3984,15 @@ const TESTS: &[Test] = &[
             Serial("is 2 1\r\n"),
             Type("permissions forget cat\r"),
             Serial("permissions: nothing here asks for permissions\r\n"),
+            Type("user remove bob --manages\r"),
+            Serial("user: unexpected argument '--manages' found\r\n"),
+            Serial("\x1b]133;D;2"),
+            Type("logout now\r"),
+            Serial("logout: unexpected argument 'now' found\r\n"),
+            Serial("\x1b]133;D;2"),
+            Type("complete -C 'user '; complete -C 'user add --m'\r"),
+            Serial("password\tChange your own password\r\n"),
+            Serial("--manages\tThey may add and remove users, too\r\n"),
             Type("complete -C 'service '; complete -C 'service restart netc'\r"),
             Serial("restart\tEnd a service and start it again\r\n"),
             Serial("netcard\trunning\r\n"),
@@ -3997,6 +4070,31 @@ const TESTS: &[Test] = &[
             Keys(
                 "k i l l spc shift-4 l a s t shift-minus p i d semicolon spc e x i t spc shift-4 k ret",
             ),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // OpenGL through Mesa, in a window. The program counts its pictures.
+        name: "weston-egl",
+        options: "exit argument=18",
+        gpu: Gpu::Shared,
+        slow: true,
+        system: true,
+        disk: true,
+        output: &[
+            "gpu: using the graphics card, also for 3D",
+            "init: fish finished: Exited(0)",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Pause(6000),
+            // The window takes the keyboard, and closes with Escape. Each line that it writes
+            // is about five seconds.
+            Keys("w e s t o n minus s i m p l e minus e g l spc shift-dot spc l o g semicolon spc"),
+            Keys("g r e p spc f p s spc l o g semicolon spc e x i t spc shift-4 s t a t u s ret"),
+            Pause(25_000),
+            Keys("esc"),
         ],
         ..Test::DEFAULT
     },
@@ -4485,9 +4583,14 @@ fn verify() -> Result<()> {
     ]))
 }
 
-/// Runs the tests whose name contains `name`. `cores` overrides how many CPUs each has.
+/// Runs the tests whose name contains `name`, or the only one that is called `=name`. `cores`
+/// overrides how many CPUs each has.
 fn test(name: &str, cores: Option<usize>) -> Result<()> {
-    let mut tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    let is_wanted = |test: &&Test| match name.strip_prefix('=') {
+        Some(name) => test.name == name,
+        None => test.name.contains(name),
+    };
+    let mut tests: Vec<_> = TESTS.iter().filter(is_wanted).collect();
     if name.is_empty() && !qt::is_built() {
         println!("Leaving out the test of Qt. `cargo xtask test qt` builds Qt first.");
         tests.retain(|test| !test.qt_test);
@@ -4535,6 +4638,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "signed",
         "--package",
         "net-core",
+        "--package",
+        "bus-core",
         "--package",
         "memory-core",
         "--package",
@@ -4655,6 +4760,13 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         if test.rust_example {
             add_program("words", toolchain::example()?, "examples/rust/words.needs")?;
+        }
+        if test.bus_test {
+            let program = sysroot::bus_test()?;
+            for name in ["bus-server", "bus-client", "bus-spy"] {
+                let needs = format!("user/dbus/test/{name}.needs");
+                add_program(name, program.clone(), &needs)?;
+            }
         }
         if test.cxx_test {
             add_program(
@@ -5233,6 +5345,7 @@ const LABWC: &[&str] = &[
 const LXQT: &[&str] = &[
     "labwc",
     "launcher",
+    "bus",
     "picker",
     "ask-permission",
     "give-permission",
@@ -5289,6 +5402,7 @@ const PROGRAMS: &[&str] = &[
     "nano",
     "tree",
     "gpu-test",
+    "weston-simple-egl",
     "user",
     "leave",
 ];

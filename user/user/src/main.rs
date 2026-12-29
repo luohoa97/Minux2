@@ -5,7 +5,8 @@
 #![no_std]
 #![no_main]
 
-use core::ffi::{c_int, c_void};
+use commands::{Logout, User, UserAction, run};
+use core::ffi::{CStr, c_int, c_void};
 use minux_libc::text::{self, Text};
 use rt::{
     Endpoint,
@@ -23,16 +24,6 @@ const ENCRYPTS: &str =
 again. Minux can't reset it, so write it down somewhere safe.
 ";
 
-const HELP: &str = "user: shows all users
-user add NAME: adds one, with an empty home. With a password, that is encrypted
-  --manages    who may add and remove users, too
-  --with-home  who gets the home with that name that is there already
-user remove NAME: removes one, but not their files
-  --with-home  removes their files, too
-user password: changes your own password
-logout: ends all your programs
-";
-
 unsafe extern "C" {
     fn read(file: c_int, to: *mut c_void, length: usize) -> isize;
     fn tcgetattr(file: c_int, modes: *mut Modes) -> c_int;
@@ -44,47 +35,49 @@ fn main(_: usize) -> u64 {
     let Ok((results, problems)) = (unsafe { text::start() }) else {
         return 2;
     };
-    // It has nothing to do if nobody reads that.
-    let complain = |text: &str| {
-        let _ = problems.print(text.as_bytes());
-    };
-    let mut words = start::page().arguments().map(|word| word.to_str().ok());
-    let command = words.next().flatten().unwrap_or_default();
-    let command = command.rsplit('/').next().unwrap_or_default();
-    // Nothing takes more than this. A word that isn't text is no option and no name.
-    let words: [_; 5] = core::array::from_fn(|_| words.next().map(Option::unwrap_or_default));
-    let Ok(accounts) = capability(ACCOUNTS) else {
-        complain(line!("{command}: this system has no accounts\n").as_str());
-        return 1;
-    };
-    let accounts = Accounts(Endpoint(accounts));
-    let result = match (command, words) {
-        ("logout", [None, ..]) => explain(accounts.log_out()),
-        ("logout", _) => Err("it takes no arguments"),
-        (_, [None, ..]) => show(accounts, results),
-        (_, [Some("password"), None, ..]) => change_password(accounts, problems),
-        (_, [Some(what @ ("add" | "remove")), rest @ ..]) => match Change::new(what, rest) {
-            Some(change) => change.make(accounts, problems),
-            None => {
-                complain(HELP);
-                return 1;
-            }
-        },
-        _ => {
-            complain(HELP);
-            return 1;
-        }
-    };
-    match result {
-        Ok(()) => 0,
-        Err(problem) => {
-            complain(line!("{command}: {problem}\n").as_str());
-            1
-        }
+    let mut words = start::page().arguments().map(CStr::to_bytes);
+    let command = words.next().unwrap_or_default();
+    let command = command.rsplit(|c| *c == b'/').next().unwrap_or_default();
+    // Copies, since these stay with whoever prints the help and the errors.
+    let (mut out, mut errors) = (results, problems);
+    match command {
+        b"logout" => run(words, &mut out, &mut errors, |_: Logout| {
+            explain(service()?.log_out())
+        }),
+        _ => run(words, &mut out, &mut errors, |user: User| {
+            do_it(user, results, problems)
+        }),
     }
 }
 
 type Outcome = Result<(), &'static str>;
+
+fn service() -> Result<Accounts, &'static str> {
+    let accounts = capability(ACCOUNTS).map_err(|_| "this system has no accounts")?;
+    Ok(Accounts(Endpoint(accounts)))
+}
+
+fn do_it(user: User, results: Text, problems: Text) -> Outcome {
+    let accounts = service()?;
+    let given = |flag, is_given| if is_given { flag } else { 0 };
+    match user.action {
+        None => show(accounts, results),
+        Some(UserAction::Password) => change_password(accounts, problems),
+        Some(UserAction::Add {
+            name,
+            manages,
+            with_home,
+        }) => {
+            let manages = given(flags::MANAGES, manages);
+            let flags = manages | given(flags::WITH_HOME, with_home);
+            add(accounts, checked(name)?, flags, problems)
+        }
+        Some(UserAction::Remove { name, with_home }) => {
+            let flags = given(flags::WITH_HOME, with_home);
+            explain(accounts.remove(checked(name)?, flags))
+        }
+    }
+}
 
 fn show(accounts: Accounts, results: Text) -> Outcome {
     let mut any = false;
@@ -120,47 +113,21 @@ fn show(accounts: Accounts, results: Text) -> Outcome {
     }
 }
 
-/// What to add or remove.
-struct Change<'a> {
-    adds: bool,
-    name: &'a str,
-    flags: u64,
+/// A longer name would only be cut off on its way.
+fn checked(name: &str) -> Result<Name, &'static str> {
+    if !Name::is_fine(name) {
+        explain(Ok(Answer::BadName))?;
+    }
+    Ok(Name::new(name))
 }
 
-impl<'a> Change<'a> {
-    /// The words can be in any order.
-    fn new(what: &str, words: [Option<&'a str>; 4]) -> Option<Self> {
-        let adds = what == "add";
-        let mut name = None;
-        let mut flags = 0;
-        for word in words.into_iter().flatten() {
-            match word {
-                "--manages" if adds => flags |= flags::MANAGES,
-                "--with-home" => flags |= flags::WITH_HOME,
-                _ if word.starts_with('-') || name.is_some() => return None,
-                _ => name = Some(word),
-            }
-        }
-        let name = name?;
-        Some(Self { adds, name, flags })
+fn add(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
+    if accounts.list().any(|listed| listed.user.name == name) {
+        return explain(Ok(Answer::Exists));
     }
-
-    fn make(self, accounts: Accounts, problems: Text) -> Outcome {
-        // A longer name would only be cut off on its way.
-        if !Name::is_fine(self.name) {
-            return explain(Ok(Answer::BadName));
-        }
-        let name = Name::new(self.name);
-        if !self.adds {
-            return explain(accounts.remove(name, self.flags));
-        }
-        if accounts.list().any(|listed| listed.user.name == name) {
-            return explain(Ok(Answer::Exists));
-        }
-        let _ = problems.print(ENCRYPTS.as_bytes());
-        let password = new_password(problems)?;
-        explain(accounts.add(name, password.bytes(), self.flags))
-    }
+    let _ = problems.print(ENCRYPTS.as_bytes());
+    let password = new_password(problems)?;
+    explain(accounts.add(name, password.bytes(), flags))
 }
 
 fn change_password(accounts: Accounts, problems: Text) -> Outcome {

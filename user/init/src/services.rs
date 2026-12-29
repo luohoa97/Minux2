@@ -68,7 +68,7 @@ const MEMORY_SERVICE: Service = Service {
     name: "memory",
     file: MEMORY,
     // Mostly for the list of who has what.
-    frames: 160,
+    frames: 170,
     extras: &[Extra::Log, Extra::OwnEndpoint, Extra::AllMemory],
     takes_users_along: true,
     ..NAME_SERVER
@@ -1557,11 +1557,11 @@ const FILE_SERVICE: Service = Service {
     name: "files",
     file: FILES,
     // Most of it is for the contents of files, about 16 MB.
-    frames: 6100,
+    frames: 7300,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(4900),
+        Extra::Memory(6000),
         Extra::OwnEndpoint,
         Extra::File("files.tar"),
         Extra::File("usr.list"),
@@ -1902,7 +1902,7 @@ const HOME_SERVICE: Service = Service {
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(4900),
+        Extra::Memory(6000),
         Extra::OwnEndpoint,
         Extra::Directory(CONTAINERS, READ_WRITE),
         Extra::HomeKey,
@@ -2107,6 +2107,36 @@ pub const C_MEMORY: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 19,
+        frames: 2800,
+        uses: &[FROM_POOL],
+        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],
+        ..DEMO_CLIENT
+    },
+    MEMORY_SERVICE,
+];
+
+/// C code that reserves much more memory than there is, and uses some of it.
+pub const C_LAZY: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 30,
+        frames: 2800,
+        uses: &[FROM_POOL],
+        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],
+        ..DEMO_CLIENT
+    },
+    MEMORY_SERVICE,
+];
+
+/// C code that touches a page that it closed.
+pub const C_GUARD: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 31,
         frames: 2800,
         uses: &[FROM_POOL],
         extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],

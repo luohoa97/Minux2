@@ -1,6 +1,6 @@
 use crate::{
-    ACCOUNTS, COMPOSITOR, Extra, FILES, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MAX_USES, MEMORY,
-    NETWORK, PICKER, SOUND, Service, When, in_home,
+    ACCOUNTS, BUS, COMPOSITOR, Extra, FILES, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MAX_USES,
+    MEMORY, NETWORK, PICKER, SOUND, Service, When, in_home,
 };
 
 /// Looks for mistakes in a service list. Returns which service has one, and what it is.
@@ -103,6 +103,9 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
             }
             Extra::Picker | Extra::AskForFiles if !has(PICKER) => {
                 return Err("a service has to do with the picker, but doesn't use it");
+            }
+            Extra::Bus(_) if !has(BUS) => {
+                return Err("a service has names on the bus, but doesn't use it");
             }
             Extra::Window if !has(COMPOSITOR) => {
                 return Err("a service has windows, but doesn't use a compositor");

@@ -1,7 +1,8 @@
 //! Everything that isn't memory. Most of these answer that something doesn't
 //! exist.
 
-use crate::{Local, Output, lock::hold, threads};
+use crate::{Local, Output, descriptors::get, lock::hold, threads};
+use alloc::rc::Rc;
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
@@ -13,6 +14,8 @@ const ENOENT: i32 = 2;
 const EIO: i32 = 5;
 pub const EBADF: i32 = 9;
 pub const ENOMEM: i32 = 12;
+pub const EACCES: i32 = 13;
+pub const EEXIST: i32 = 17;
 pub const EINVAL: i32 = 22;
 pub const ENOSYS: i32 = 38;
 
@@ -106,6 +109,15 @@ extern "C" fn __popcountdi2(number: u64) -> i32 {
 #[unsafe(no_mangle)]
 extern "C" fn getpid() -> i32 {
     1
+}
+
+/// The number of the first thread is that of the program, as on Linux.
+#[unsafe(no_mangle)]
+extern "C" fn gettid() -> i32 {
+    match threads::number() {
+        threads::MAIN => getpid(),
+        other => getpid() + 1 + other as i32,
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -515,7 +527,7 @@ unsafe extern "C" fn nanosleep(time: *const Time, _left: *mut Time) -> i32 {
 }
 
 /// Rust and Blood make one Linux syscall directly, `futex`, to wait for other threads
-/// and to wake them.
+/// and to wake them. Mesa has another one, `kcmp`, to compare open files.
 ///
 /// # Safety
 /// For `futex`, the address must be valid, and `limit` null or valid when it waits.
@@ -526,8 +538,11 @@ unsafe extern "C" fn syscall(
     operation: i32,
     value: u32,
     limit: *const Time,
+    last: usize,
 ) -> i64 {
     const FUTEX: i64 = 202;
+    const GETTID: i64 = 186;
+    const COMPARE: i64 = 312;
     const WAIT: i32 = 0;
     const WAKE: i32 = 1;
     const WAIT_BITS: i32 = 9;
@@ -535,6 +550,16 @@ unsafe extern "C" fn syscall(
     /// The private and clock flags make no difference here.
     const OPERATION: i32 = 0x7f;
 
+    if number == COMPARE && value == 0 {
+        // Whether two numbers stand for the same open file. Both are in this program.
+        return match (get(limit as usize as i32), get(last as i32)) {
+            (Ok(first), Ok(second)) => (!Rc::ptr_eq(&first, &second)).into(),
+            _ => set_errno(EBADF).into(),
+        };
+    }
+    if number == GETTID {
+        return gettid().into();
+    }
     if number != FUTEX {
         return set_errno(ENOSYS).into();
     }
