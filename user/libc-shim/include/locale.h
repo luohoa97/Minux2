@@ -3,6 +3,10 @@
 
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define LC_CTYPE 0
 #define LC_NUMERIC 1
 #define LC_TIME 2
@@ -12,7 +16,7 @@
 #define LC_ALL 6
 #define LC_ALL_MASK 0x1fbf
 
-typedef void *locale_t;
+typedef const struct __locale_struct *locale_t;
 
 struct lconv {
     char *decimal_point, *thousands_sep, *grouping;
@@ -31,3 +35,16 @@ char *setlocale(int category, const char *name);
 struct lconv *localeconv(void);
 locale_t newlocale(int categories, const char *name, locale_t base);
 void freelocale(locale_t locale);
+locale_t duplocale(locale_t locale);
+locale_t uselocale(locale_t locale);
+#define LC_GLOBAL_LOCALE ((locale_t)-1)
+#define LC_CTYPE_MASK (1 << LC_CTYPE)
+#define LC_NUMERIC_MASK (1 << LC_NUMERIC)
+#define LC_TIME_MASK (1 << LC_TIME)
+#define LC_COLLATE_MASK (1 << LC_COLLATE)
+#define LC_MONETARY_MASK (1 << LC_MONETARY)
+#define LC_MESSAGES_MASK (1 << LC_MESSAGES)
+
+#ifdef __cplusplus
+}
+#endif

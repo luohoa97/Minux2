@@ -37,8 +37,6 @@ const TERMINAL: Notification = Notification(EXTRAS + 5);
 /// The directories with the fonts and with their settings, only to read.
 const FONTS: Endpoint = Endpoint(EXTRAS + 6);
 const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 7);
-/// Asks init for the browser. It isn't there without internet.
-const BROWSER: Notification = Notification(EXTRAS + 8);
 
 unsafe extern "C" {
     fn desktop_shell_main(count: c_int, arguments: *mut *mut c_char) -> c_int;
@@ -53,10 +51,6 @@ const FILES: &[(&str, &[u8])] = &[
     (
         "/usr/share/weston/icon_terminal.png",
         include_bytes!("../../weston/source/data/icon_terminal.png"),
-    ),
-    (
-        "/usr/share/weston/icon_netsurf.png",
-        include_bytes!("../icon_netsurf.png"),
     ),
 ];
 
@@ -94,12 +88,7 @@ fn run() -> Result<i32, Error> {
 
 /// Runs when someone clicks a button. The settings say which program it's for.
 fn start(path: &str) -> bool {
-    let opener = match path {
-        "/usr/bin/weston-terminal" => TERMINAL,
-        "/usr/bin/netsurf" => BROWSER,
-        _ => return false,
-    };
-    opener.notify().is_ok()
+    path == "/usr/bin/weston-terminal" && TERMINAL.notify().is_ok()
 }
 
 /// Logs text without the end of its line.

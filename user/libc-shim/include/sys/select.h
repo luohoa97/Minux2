@@ -5,6 +5,10 @@
 #include <bits/times.h>
 #include <string.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define FD_SETSIZE 1024
 
 typedef struct {
@@ -19,3 +23,7 @@ typedef struct {
 int select(int count, fd_set *reads, fd_set *writes, fd_set *errors, struct timeval *limit);
 int pselect(int count, fd_set *reads, fd_set *writes, fd_set *errors,
             const struct timespec *limit, const sigset_t *mask);
+
+#ifdef __cplusplus
+}
+#endif

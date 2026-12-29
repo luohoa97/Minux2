@@ -5,6 +5,10 @@
 
 #include <sys/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Starts installed programs, if this one was given memory for that. A new program gets what
  * its file of needs says, and files 0 to 2 besides the ones from the actions. */
 
@@ -48,3 +52,7 @@ int posix_spawnattr_setflags(posix_spawnattr_t *attributes, short flags);
 int posix_spawnattr_setpgroup(posix_spawnattr_t *attributes, pid_t group);
 int posix_spawnattr_setsigdefault(posix_spawnattr_t *attributes, const sigset_t *set);
 int posix_spawnattr_setsigmask(posix_spawnattr_t *attributes, const sigset_t *set);
+
+#ifdef __cplusplus
+}
+#endif

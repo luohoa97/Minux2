@@ -2,7 +2,7 @@
 name = "libc-shim"
 version.workspace = true
 edition.workspace = true
-license = "MIT AND BSD-2-Clause"
+license = "MIT AND BSD-2-Clause AND SunPro"
 publish.workspace = true
 
 [lib]
@@ -11,8 +11,6 @@ doctest = false
 
 [dependencies]
 abi = { path = "../../abi" }
-libc-core = { path = "core" }
-libm = { version = "0.2", default-features = false }
 rt = { path = "../rt" }
 wayland = { path = "../../wayland" }
 
