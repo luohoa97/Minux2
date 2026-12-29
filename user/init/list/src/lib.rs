@@ -12,7 +12,7 @@
 //! | `service NAME` | Every name exists once |
 //! | `program NAME` | One of [`INSIDE`], or a program that was loaded with the kernel |
 //! | `argument N` | A number for the program. The default is 0 |
-//! | `argument caller NAME [NAME]` | What tells this program that those services call it |
+//! | `argument caller NAME [NAME [NAME]]` | What tells this program that those services call it |
 //! | `allow NAME N` | That service may do more here, by the bits of `N`, up to 7. labwc reads this from the upper half of its argument, with a byte for each of up to four services |
 //! | `frames N` | All its memory, in pages of 4 KB |
 //! | `keep HOW` | See [`Keep`]: `once`, `running`, `answering`, `answering-slowly` or `when-asked` |
@@ -20,7 +20,9 @@
 //! | `shares` | It may pass those on to programs that it starts |
 //! | `takes-users-along` | The programs that use it end when it does |
 //! | `env NAME VALUE` | An environment variable. The value is the rest of the line |
-//! | `user` | It works for the [`USER`]. That sets `HOME`, `USER` and `PWD`, and gives it no files |
+//! | `user` | It works for the one who is logged in, and only runs while someone is. That sets `HOME`, `USER`, `USER_ID` and `PWD`, and gives it no files |
+//! | `login-screen` | It only runs while nobody is logged in |
+//! | `forgets` | It starts again when a user logs out, with all that use it, so that the next one finds nothing of theirs |
 //!
 //! `program`, `frames` and `keep` are necessary. All other lines give the service one
 //! [`Extra`] each, and it gets nothing that isn't listed. Their order matters to some
@@ -28,11 +30,16 @@
 //!
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
-//! `ask-for-files`, `restart`, `power`, `file NAME`,
-//! `directory PATH read` or `write` (which includes reading; a path can start with `~/`, for
-//! the user's home), `network RULES`,
+//! `ask-for-files`, `restart`, `power`, `accounts`, `log-in`, `sessions`, `file NAME`,
+//! `directory PATH read` or `write` (which includes reading; in a service with `user`, a path
+//! can be `~` or start with `~/`, for the user's home), `network RULES`,
 //! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`,
 //! `drives ROLE`, `endpoint` and `opener NAME...`.
+//!
+//! # Users
+//!
+//! In a list where no service has `sessions`, one user is always there, see
+//! `rt::accounts::FIRST`. Otherwise nobody is logged in until that service says so.
 
 #![no_std]
 
@@ -40,8 +47,6 @@ mod check;
 mod parse;
 #[cfg(test)]
 mod tests;
-
-use files_protocol::HOMES;
 
 pub use check::check;
 pub use parse::{MAX_NAME, Problem, Storage, parse};
@@ -85,36 +90,15 @@ pub const COMPOSITOR: &str = "compositor";
 pub const SOUND: &str = "sound";
 /// The role of the one that asks people for files.
 pub const PICKER: &str = "picker";
+/// The role of the one that knows the users.
+pub const ACCOUNTS: &str = "accounts";
 /// The role of the one that has the memory for programs.
 pub const MEMORY: &str = "memory";
 
-/// Who uses the computer. There is only one so far, and this is the only place that says
-/// who. Everything else knows it from the environment.
-pub const USER: &str = "me";
-/// Where that user's files are.
-pub const HOME: &str = {
-    const LENGTH: usize = HOMES.len() + 1 + USER.len();
-    const BYTES: [u8; LENGTH] = {
-        let mut bytes = [b'/'; LENGTH];
-        let (homes, rest) = bytes.split_at_mut(HOMES.len());
-        homes.copy_from_slice(HOMES.as_bytes());
-        rest.split_at_mut(1).1.copy_from_slice(USER.as_bytes());
-        bytes
-    };
-    match str::from_utf8(&BYTES) {
-        Ok(home) => home,
-        Err(_) => panic!("two texts make a text"),
-    }
-};
-/// What a program that works for the user has in its environment. It starts in the home.
-pub const USER_ENVIRONMENT: [(&str, &str); 3] = [("HOME", HOME), ("USER", USER), ("PWD", HOME)];
-
-/// The two halves of a [`Extra::Directory`]'s path, which can start with `~`.
-pub fn full_path(path: &str) -> (&str, &str) {
-    match path.strip_prefix('~') {
-        Some(rest) => (HOME, rest),
-        None => ("", path),
-    }
+/// The part of a path after the user's home, if it's in there. It's empty or starts with `/`.
+pub fn in_home(path: &str) -> Option<&str> {
+    path.strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// Tells services and the name server which program calls. Never zero, which
@@ -154,6 +138,13 @@ pub enum Extra<'a> {
     /// this is like a missing [`Self::File`], but if the program may write there, the
     /// directory gets made.
     Directory(&'a str, u8),
+    /// Lets the program ask the service for accounts to change something for the user who is
+    /// logged in. It must use the role "accounts", and so must the next one.
+    Accounts,
+    /// Lets the program log someone in who knows the password.
+    LogIn,
+    /// Lets the program tell init who is logged in. Only one may have it.
+    Sessions,
     /// The list of services and how they are, only to read.
     Services,
     /// Restarting services, but none that keeps files.
@@ -232,6 +223,18 @@ pub struct Service<'a> {
     /// Whether the programs that use it end when it does, because the next one knows
     /// nothing about them. If it ends on purpose, those that run once have finished.
     pub takes_users_along: bool,
+    pub when: When,
+    /// Whether it starts again when a user logs out, together with all that use it.
+    pub forgets: bool,
+}
+
+/// Whether a service depends on who is logged in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    Always,
+    /// It works for the user, and ends when they log out. Its environment says who that is.
+    LoggedIn,
+    LoggedOut,
 }
 
 /// What init does when a program ends.

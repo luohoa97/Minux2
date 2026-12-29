@@ -1051,6 +1051,74 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // One user without a password needs no login. The second one makes the login screen
+        // show, after logging out and after a restart, and sees nothing of the first.
+        name: "accounts-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &[
+            "init: me is logged in",
+            "init: me logs out",
+            "accounts: wrong password for bob",
+            "init: bob is logged in",
+            "init: restarting the computer",
+            "init: login is ready",
+            "init: bob is logged in",
+        ],
+        reboots: true,
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("t o u c h spc m i n e ret u s e r spc a d d spc b o b ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again:\nme@"),
+            Keys("u s e r ret"),
+            Terminal(489, 159, "\n  bob              has a password\n"),
+            Keys("l o g o u t ret"),
+            Log("init: login is ready"),
+            Pause(1500),
+            // The other user is the second one.
+            Keys("right n o ret"),
+            Log("accounts: wrong password for bob"),
+            Keys("h i 1 ret"),
+            Log("init: bob is logged in"),
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys(
+                "p w d semicolon spc l s spc minus shift-a spc dot dot semicolon spc i d spc minus u ret",
+            ),
+            Terminal(489, 159, "\n/var/home/bob\nbob\n1001\n"),
+            Keys("u s e r spc a d d spc e v e ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("ret ret"),
+            Terminal(
+                489,
+                159,
+                "user: only someone who manages users may do that\n",
+            ),
+            Keys("r e b o o t ret"),
+            Log("init: restarting the computer\r\nMinux "),
+            Log("init: login is ready"),
+            Pause(1500),
+            Keys("right h i 1 ret"),
+            Log("init: bob is logged in"),
+            Log("init: panel is ready"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "power-button-run",
         slow: true,
         options: CONSOLE_OPTIONS,
@@ -4512,15 +4580,32 @@ const WESTON: &[&str] = &[
     "fish",
     "picker",
     "launcher",
+    "accounts",
+    "login",
 ];
 
 /// The compositors that use the driver for the graphics card.
 const DESKTOPS: &[&str] = &["weston", "labwc"];
 
 /// The other compositor, with the same terminal and shell.
-const LABWC: &[&str] = &["labwc", "weston-terminal", "picker", "fish"];
+const LABWC: &[&str] = &[
+    "labwc",
+    "weston-terminal",
+    "picker",
+    "fish",
+    "accounts",
+    "login",
+];
 /// The same with LXQt, whose panel is built by [`lxqt`].
-const LXQT: &[&str] = &["labwc", "launcher", "picker", "weston-terminal", "fish"];
+const LXQT: &[&str] = &[
+    "labwc",
+    "launcher",
+    "picker",
+    "weston-terminal",
+    "fish",
+    "accounts",
+    "login",
+];
 const LABWC_AND_C_TESTS: &[&str] = &["labwc", "ctests"];
 /// What distros can choose from.
 const DISTRO: &[&str] = &[
@@ -4531,6 +4616,8 @@ const DISTRO: &[&str] = &[
     "labwc",
     "launcher",
     "fish",
+    "accounts",
+    "login",
 ];
 
 /// The large programs for what people can start.
@@ -4548,7 +4635,7 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &[
     "snake", "hang", "printenv", "toybox", "ping", "sudo", "service", "curl", "bsdtar", "bsdunzip",
-    "netsurf", "nano", "tree",
+    "netsurf", "nano", "tree", "user",
 ];
 
 /// Commands that another program does, but with needs of their own.
@@ -4558,6 +4645,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("service", "poweroff"),
     ("service", "pstree"),
     ("service", "reboot"),
+    ("user", "logout"),
 ];
 
 const TARGET: &str = "x86_64-unknown-none";

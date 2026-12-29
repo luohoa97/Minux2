@@ -27,9 +27,9 @@ use programs::{MAX_PROGRAMS, Programs, is_connection};
 use rt::{
     Extra, Log, Message, Received, clock, date_at_boot,
     files::{
-        ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, LIST, MAKE,
-        MAKE_DIRECTORY, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT, SAVE, SET_MODE,
-        SHARE, STATUS, SYNC, WRITE, node,
+        ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, HOMES, LIST, MAKE,
+        MAKE_DIRECTORY, MAX_GRANT_PATH, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT,
+        SAVE, SET_MODE, SHARE, STATUS, SYNC, WRITE, node,
     },
     loader::map_whole_file,
     object::{copy, delete},
@@ -252,15 +252,26 @@ impl Service {
             return Err(Failure::BadArgument);
         }
         let makes = message.label & MAKE != 0;
-        let mut path = [0; 32];
-        for (bytes, word) in path.chunks_mut(8).zip(message.words) {
+        let mut short = [0; MAX_GRANT_PATH];
+        for (bytes, word) in short.chunks_mut(8).zip(message.words) {
             bytes.copy_from_slice(&word.to_le_bytes());
         }
-        let length = path.iter().position(|b| *b == 0).unwrap_or(path.len());
+        let length = short.iter().position(|b| *b == 0).unwrap_or(short.len());
+        let mut long = [0; HOMES.len() + MAX_GRANT_PATH];
+        let path = match short[..length].strip_prefix(b"~") {
+            Some(rest) => {
+                let end = HOMES.len() + 1 + rest.len();
+                long[..HOMES.len()].copy_from_slice(HOMES.as_bytes());
+                long[HOMES.len()] = b'/';
+                long[HOMES.len() + 1..end].copy_from_slice(rest);
+                &long[..end]
+            }
+            None => &short[..length],
+        };
         if makes {
-            self.server.make_path(&path[..length], clock())?;
+            self.server.make_path(path, clock())?;
         }
-        send_grant(self.server.grant(&path[..length], rights)?)
+        send_grant(self.server.grant(path, rights)?)
     }
 
     fn on_grant(

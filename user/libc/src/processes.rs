@@ -44,8 +44,8 @@ use rt::{
     picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, COMPOSITOR, CONSOLE, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART, SERVICES, SOUND,
-        SPACE,
+        self, ACCOUNTS, COMPOSITOR, CONSOLE, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART,
+        SERVICES, SOUND, SPACE,
     },
     start::{self, Builder, Full, Mode, Needs, Network},
 };
@@ -713,6 +713,7 @@ fn start_in(
         (SERVICES, needs.services, rights::READ),
         (RESTART, needs.restart, rights::SEND),
         (POWER, needs.power, rights::SEND),
+        (ACCOUNTS, needs.accounts, rights::SEND),
     ] {
         // Without it, the program can say best what it misses.
         if needed && let Ok(handle) = start::capability(name) {

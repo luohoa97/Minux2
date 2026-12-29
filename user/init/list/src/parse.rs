@@ -1,6 +1,6 @@
 use crate::{
-    Extra, INSIDE, Keep, MAX_OPENERS, MAX_SERVICES, MAX_USES, Service, USER_ENVIRONMENT, Use,
-    check, client_badge,
+    Extra, INSIDE, Keep, MAX_OPENERS, MAX_SERVICES, MAX_USES, Service, Use, When, check,
+    client_badge, in_home,
 };
 use abi::rights;
 use core::{fmt, ops::Range};
@@ -55,6 +55,8 @@ const EMPTY: Service = Service {
     extras: &[],
     keep: Keep::Once,
     takes_users_along: false,
+    when: When::Always,
+    forgets: false,
 };
 
 /// Where a list goes, since init has no heap.
@@ -102,6 +104,8 @@ struct Draft<'a> {
     keep: Option<Keep>,
     shares: bool,
     takes_users_along: bool,
+    when: Option<When>,
+    forgets: bool,
     uses: Range<usize>,
     environment: Range<usize>,
     extras: Range<usize>,
@@ -113,8 +117,8 @@ const MAX_ALLOWED: usize = 4;
 #[derive(Clone, Copy)]
 enum Argument<'a> {
     Number(u64),
-    /// Two of them go in the two halves.
-    Callers(&'a str, Option<&'a str>),
+    /// The first goes in the lower half, and the others share the upper one.
+    Callers(&'a str, [Option<&'a str>; 2]),
 }
 
 /// Reads a whole list. It's complete and [`check`]ed, or there is none at all.
@@ -145,6 +149,8 @@ pub fn parse<'a>(
                 keep: None,
                 shares: false,
                 takes_users_along: false,
+                when: None,
+                forgets: false,
                 uses: here(storage.uses.length),
                 environment: here(storage.environment.length),
                 extras: here(storage.extras.length),
@@ -198,9 +204,12 @@ pub fn parse<'a>(
                 | match draft.argument {
                     None => 0,
                     Some(Argument::Number(number)) => number,
-                    Some(Argument::Callers(first, None)) => badge(first)?,
-                    Some(Argument::Callers(first, Some(second))) => {
-                        badge(first)? | badge(second)? << 32
+                    Some(Argument::Callers(first, others)) => {
+                        let mut argument = badge(first)?;
+                        for (i, other) in others.into_iter().flatten().enumerate() {
+                            argument |= badge(other)? << (32 + 16 * i);
+                        }
+                        argument
                     }
                 },
             frames: draft.frames.ok_or(at("this service has no frames"))?,
@@ -210,6 +219,8 @@ pub fn parse<'a>(
             extras: &extras[draft.extras.clone()],
             keep: draft.keep.ok_or(at("this service has no keep"))?,
             takes_users_along: draft.takes_users_along,
+            when: draft.when.unwrap_or(When::Always),
+            forgets: draft.forgets,
         };
     }
     let services = &services[..count];
@@ -266,7 +277,7 @@ fn read_line<'a>(
         "frames" => return set(&mut draft.frames, number(one(rest)?)?),
         "argument" => {
             let argument = match next()? {
-                "caller" => Argument::Callers(next()?, next().ok()),
+                "caller" => Argument::Callers(next()?, [next().ok(), next().ok()]),
                 text => Argument::Number(number(text)?),
             };
             if next().is_ok() {
@@ -304,10 +315,15 @@ fn read_line<'a>(
             return Ok(());
         }
         "user" => {
-            for variable in USER_ENVIRONMENT {
-                storage.environment.push(variable)?;
-            }
-            draft.environment.end = storage.environment.length;
+            none(rest)?;
+            return set(&mut draft.when, When::LoggedIn);
+        }
+        "login-screen" => {
+            none(rest)?;
+            return set(&mut draft.when, When::LoggedOut);
+        }
+        "forgets" => {
+            draft.forgets = true;
             return none(rest);
         }
         "shares" => {
@@ -341,8 +357,8 @@ fn read_line<'a>(
         "drives" => Extra::Drives(one(rest)?),
         "directory" => {
             let path = next()?;
-            if !path.starts_with('/') && !path.starts_with("~/") {
-                return Err("a path starts with / or ~/");
+            if !path.starts_with('/') && in_home(path).is_none() {
+                return Err("a path starts with / or ~");
             }
             Extra::Directory(
                 path,
@@ -375,6 +391,9 @@ fn read_line<'a>(
                 "ask-for-files" => Extra::AskForFiles,
                 "restart" => Extra::Restart,
                 "power" => Extra::Power,
+                "accounts" => Extra::Accounts,
+                "log-in" => Extra::LogIn,
+                "sessions" => Extra::Sessions,
                 "virtio-interrupt" => Extra::VirtioInterrupt,
                 "dma" => Extra::Dma,
                 "pool" => Extra::Pool,

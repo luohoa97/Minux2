@@ -45,6 +45,9 @@ pub struct Needs<'a> {
     pub restart: bool,
     /// `power`: turning the computer off.
     pub power: bool,
+    /// `accounts`: adding users, changing the user's password and logging out. The service for
+    /// that decides what this user may do.
+    pub accounts: bool,
     /// `memory`: it may ask for memory while it runs, as much as there is. With a number, it
     /// can have at most so many frames.
     pub memory: Option<u64>,
@@ -79,6 +82,7 @@ impl<'a> Needs<'a> {
             end: false,
             restart: false,
             power: false,
+            accounts: false,
             memory: None,
             network: Network::Nothing,
             sound: false,
@@ -109,6 +113,7 @@ impl<'a> Needs<'a> {
             ("end", "") => self.end = true,
             ("restart", "") => self.restart = true,
             ("power", "") => self.power = true,
+            ("accounts", "") => self.accounts = true,
             ("network", "") => self.network = Network::Named,
             ("network", "www") => self.network = Network::NamedWithWww,
             ("network", "internet") => self.network = Network::Internet,

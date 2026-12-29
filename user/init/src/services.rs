@@ -6,8 +6,7 @@ use abi::rights;
 use rt::screen::Flipper;
 
 use rt::files::HOMES;
-use service_list::USER_ENVIRONMENT;
-pub use service_list::{Extra, Keep, Service, Use, client_badge};
+pub use service_list::{Extra, Keep, Service, Use, When, client_badge};
 
 const NAMES: &[u8] = include_bytes!(env!("PROGRAM_NAMES"));
 const SERIAL: &[u8] = include_bytes!(env!("PROGRAM_SERIAL"));
@@ -56,6 +55,8 @@ const NAME_SERVER: Service = Service {
     extras: &[],
     keep: Keep::Answering,
     takes_users_along: false,
+    when: When::Always,
+    forgets: false,
 };
 
 const MEMORY: &[u8] = include_bytes!(env!("PROGRAM_MEMORY"));
@@ -105,6 +106,8 @@ const DEMO_CLIENT: Service = Service {
     extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(8)],
     keep: Keep::Once,
     takes_users_along: false,
+    when: When::Always,
+    forgets: false,
 };
 
 const GREETER: &[u8] = include_bytes!(env!("PROGRAM_GREETER"));
@@ -412,6 +415,7 @@ const WESTON_PANEL: Service = Service {
         FONT_SETTINGS,
         Extra::Pool,
     ],
+    when: When::LoggedIn,
     keep: Keep::Running,
     ..NAME_SERVER
 };
@@ -470,7 +474,8 @@ const LAUNCHER: Service = Service {
     ],
     // Some of these have memory from the launcher's account.
     shares: true,
-    environment: &for_user::<_, 5>([("PATH", "/usr/bin"), ("LANG", "C.UTF-8")]),
+    when: When::LoggedIn,
+    environment: &[("PATH", "/usr/bin"), ("LANG", "C.UTF-8")],
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
@@ -479,7 +484,7 @@ const LAUNCHER: Service = Service {
         Extra::OwnEndpoint,
         Extra::Directory("/usr", rights::READ),
         Extra::Directory("/etc", rights::READ),
-        Extra::Directory(HOMES, READ_WRITE),
+        Extra::Directory("~", READ_WRITE),
         Extra::Directory("/var/tmp", READ_WRITE),
         Extra::Network("*"),
         Extra::Sound,
@@ -511,6 +516,7 @@ const WESTON_TERMINAL: Service = Service {
     // Nobody checks whether it answers, because it can take many seconds until it has
     // loaded its fonts.
     keep: Keep::Running,
+    when: When::LoggedIn,
     ..TERMINAL_WINDOW
 };
 
@@ -524,13 +530,14 @@ const PICKER: Service = Service {
     // Newer compilers make its program larger.
     frames: 1600,
     uses: &[USES_WESTON[0], FROM_FILES, FROM_POOL],
-    environment: &for_user::<_, 4>([("XDG_RUNTIME_DIR", "/var/run")]),
+    when: When::LoggedIn,
+    environment: &[("XDG_RUNTIME_DIR", "/var/run")],
     extras: &[
         Extra::OwnSpace,
         Extra::Memory(64),
         Extra::OwnEndpoint,
         Extra::Log,
-        Extra::Directory(HOMES, READ_WRITE),
+        Extra::Directory("~", READ_WRITE),
         FONTS,
         FONT_SETTINGS,
         Extra::Pool,
@@ -641,11 +648,91 @@ const AFTER_PANEL: &[Use] = &[
     },
 ];
 
+/// Knows the users, and tells init who is logged in. Nobody else can read its files.
+const ACCOUNTS_SERVICE: Service = Service {
+    name: "accounts",
+    file: &[],
+    loaded: Some("accounts"),
+    frames: 400,
+    uses: &[FROM_FILES, FROM_POOL],
+    extras: &[
+        Extra::Log,
+        Extra::Directory("/var/lib/accounts", READ_WRITE),
+        // To make homes, and to remove them.
+        Extra::Directory(HOMES, READ_WRITE),
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        // Checking a password takes 19 MB for a moment.
+        Extra::Pool,
+        Extra::OwnEndpoint,
+        Extra::Sessions,
+    ],
+    keep: Keep::AnsweringSlowly,
+    ..NAME_SERVER
+};
+
+const FROM_ACCOUNTS: Use = Use {
+    role: "accounts",
+    provider: "accounts",
+};
+
+/// Runs while nobody is logged in.
+const LOGIN_SCREEN: Service = Service {
+    name: "login",
+    file: &[],
+    loaded: Some("login"),
+    frames: 1600,
+    uses: &[USES_WESTON[0], FROM_FILES, FROM_POOL, FROM_ACCOUNTS],
+    when: When::LoggedOut,
+    environment: WESTON_PANEL.environment,
+    extras: &[
+        Extra::Log,
+        FONTS,
+        FONT_SETTINGS,
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::Pool,
+        Extra::LogIn,
+        Extra::Power,
+    ],
+    // Checking a password takes it a while, and it answers nobody.
+    keep: Keep::Running,
+    ..NAME_SERVER
+};
+
+/// With accounts, for `user` and `logout`.
+const ACCOUNTS_FISH: Service = Service {
+    uses: uses_terminal!("terminal", "network": "net", "sound": "sound", "picker": "picker", "accounts": "accounts"),
+    extras: &{
+        let [a, b, c, d, e, f, g, h, i, j, k, l, m] = weston_fish_extras();
+        [a, b, c, d, e, f, g, h, i, j, k, l, m, Extra::Accounts]
+    },
+    ..WESTON_FISH
+};
+
+/// The same for the button that logs out.
+const ACCOUNTS_LAUNCHER: Service = Service {
+    uses: &{
+        let [a, b, c, d, e, f] = *LAUNCHER.uses.first_chunk().unwrap();
+        [a, b, c, d, e, f, FROM_ACCOUNTS]
+    },
+    extras: &{
+        let [a, b, c, d, e, f, g, h, i, j, k, l] = *LAUNCHER.extras.first_chunk().unwrap();
+        [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Accounts]
+    },
+    ..LAUNCHER
+};
+
 /// What people get, with Weston instead of Easton. It starts without any window.
 pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
-    WESTON,
+    Service {
+        // The login screen takes the panel's place while nobody is logged in.
+        argument: WESTON.argument | client_badge(24) << 48,
+        forgets: true,
+        ..WESTON
+    },
     Service {
         uses: PANEL_WITH_LAUNCHER,
         extras: &panel_extras(TERMINALS),
@@ -658,7 +745,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         keep: Keep::WhenAsked,
-        ..WESTON_FISH
+        ..ACCOUNTS_FISH
     },
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
@@ -674,9 +761,9 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-2",
-        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound", "picker": "picker"),
+        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound", "picker": "picker", "accounts": "accounts"),
         keep: Keep::WhenAsked,
-        ..WESTON_FISH
+        ..ACCOUNTS_FISH
     },
     Service {
         name: "terminal-3",
@@ -685,9 +772,9 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-3",
-        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound", "picker": "picker"),
+        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound", "picker": "picker", "accounts": "accounts"),
         keep: Keep::WhenAsked,
-        ..WESTON_FISH
+        ..ACCOUNTS_FISH
     },
     Service {
         name: "terminal-4",
@@ -696,28 +783,33 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-4",
-        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound", "picker": "picker"),
+        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound", "picker": "picker", "accounts": "accounts"),
         keep: Keep::WhenAsked,
-        ..WESTON_FISH
+        ..ACCOUNTS_FISH
     },
     PICKER,
-    LAUNCHER,
+    ACCOUNTS_LAUNCHER,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
+    ACCOUNTS_SERVICE,
+    LOGIN_SCREEN,
 ];
 
 /// The same with labwc. A right click opens a menu for terminals.
 pub const LABWC_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
-    LABWC,
+    Service {
+        forgets: true,
+        ..LABWC
+    },
     Service {
         keep: Keep::WhenAsked,
         ..WESTON_TERMINAL
     },
     Service {
         keep: Keep::WhenAsked,
-        ..WESTON_FISH
+        ..ACCOUNTS_FISH
     },
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
@@ -732,9 +824,9 @@ pub const LABWC_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-2",
-        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound", "picker": "picker"),
+        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound", "picker": "picker", "accounts": "accounts"),
         keep: Keep::WhenAsked,
-        ..WESTON_FISH
+        ..ACCOUNTS_FISH
     },
     Service {
         name: "terminal-3",
@@ -742,9 +834,9 @@ pub const LABWC_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-3",
-        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound", "picker": "picker"),
+        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound", "picker": "picker", "accounts": "accounts"),
         keep: Keep::WhenAsked,
-        ..WESTON_FISH
+        ..ACCOUNTS_FISH
     },
     Service {
         name: "terminal-4",
@@ -752,13 +844,15 @@ pub const LABWC_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-4",
-        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound", "picker": "picker"),
+        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound", "picker": "picker", "accounts": "accounts"),
         keep: Keep::WhenAsked,
-        ..WESTON_FISH
+        ..ACCOUNTS_FISH
     },
     PICKER,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
+    ACCOUNTS_SERVICE,
+    LOGIN_SCREEN,
 ];
 
 /// The same, but it ends with fish, and has only one.
@@ -1049,27 +1143,16 @@ const fn fish_extras_offline() -> [Extra<'static>; 10] {
         Extra::Power,
         Extra::Directory("/usr", rights::READ),
         Extra::Directory("/etc", rights::READ),
-        Extra::Directory(HOMES, READ_WRITE),
+        Extra::Directory("~", READ_WRITE),
         Extra::Directory("/var/tmp", READ_WRITE),
     ]
 }
 
-/// What a program that works for the user has in its environment, and more.
-const fn for_user<const MORE: usize, const ALL: usize>(
-    more: [(&'static str, &'static str); MORE],
-) -> [(&'static str, &'static str); ALL] {
-    let mut all = [("", ""); ALL];
-    let (first, rest) = all.split_at_mut(USER_ENVIRONMENT.len());
-    first.copy_from_slice(&USER_ENVIRONMENT);
-    rest.copy_from_slice(&more);
-    all
-}
-
-const FISH_ENVIRONMENT: &[(&str, &str)] = &for_user::<_, 6>([
+const FISH_ENVIRONMENT: &[(&str, &str)] = &[
     ("PATH", "/usr/bin"),
     ("LANG", "C.UTF-8"),
     ("TERM", "xterm-256color"),
-]);
+];
 
 /// That and one more.
 const fn fish_environment_with(
@@ -1107,6 +1190,8 @@ const SERIAL_FISH: Service = Service {
     extras: &fish_extras(),
     keep: Keep::Running,
     takes_users_along: false,
+    when: When::LoggedIn,
+    forgets: false,
 };
 
 /// Its programs can open windows. Fish itself has no use for that.
