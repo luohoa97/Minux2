@@ -25,8 +25,8 @@ const FOR_COMPILERS: [&str; 6] = ["bcmp", "memcmp", "memcpy", "memmove", "memset
 /// of it is in `libc.a`.
 const PARTS: &[&str] = &["m", "pthread", "rt", "dl", "util"];
 
-/// Makes `target/sysroot`, and returns its path.
-pub fn make() -> Result<PathBuf> {
+/// Builds the archive that [`library`] starts from.
+pub fn archive() -> Result<()> {
     clang::get()?;
     let target = root().join("target");
     check(
@@ -40,8 +40,13 @@ pub fn make() -> Result<PathBuf> {
                 "CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS",
                 "-Crelocation-model=static",
             ),
-    )?;
-    let sysroot = target.join("sysroot");
+    )
+}
+
+/// Makes `target/sysroot`, and returns its path.
+pub fn make() -> Result<PathBuf> {
+    archive()?;
+    let sysroot = root().join("target/sysroot");
     if sysroot.exists() {
         fs::remove_dir_all(&sysroot)?;
     }

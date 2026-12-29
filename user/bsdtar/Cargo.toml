@@ -1,0 +1,24 @@
+[package]
+name = "bsdtar"
+version.workspace = true
+edition.workspace = true
+license = "BSD-2-Clause AND MIT"
+publish.workspace = true
+
+[[bin]]
+name = "bsdtar"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+rt = { path = "../rt" }
+libc-shim = { path = "../libc-shim" }
+libarchive = { path = "../libarchive" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

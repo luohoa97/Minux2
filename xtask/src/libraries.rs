@@ -124,6 +124,12 @@ pub fn add(sysroot: &Path) -> Result<()> {
     fs::create_dir_all(&packages)?;
     for this in LIBRARIES {
         let archive = format!("lib{}.a", this.archive);
+        // CMake doesn't know what a static library needs. The linker does if the library
+        // is a text that names all of it.
+        let alone = format!("{}-alone", this.archive);
+        let needs = this.needs.split_whitespace().map(archive_of);
+        let all: String = needs.map(|needed| format!(" -l{needed}")).collect();
+        fs::write(library.join(&archive), format!("INPUT(-l{alone}{all})\n"))?;
         let from = built
             .iter()
             .map(|out| out.join(&archive))
@@ -134,7 +140,7 @@ pub fn add(sysroot: &Path) -> Result<()> {
             Command::new(sysroot::rust_tool("rust-objcopy")?)
                 .arg(format!("--redefine-syms={}", renames.display()))
                 .arg(from)
-                .arg(library.join(&archive)),
+                .arg(library.join(format!("lib{alone}.a"))),
         )?;
         let headers = sysroot.join("include").join(this.directory);
         for (directory, patterns) in this.headers {
@@ -173,6 +179,14 @@ pub fn add(sysroot: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The archive of what pkg-config calls `package`.
+fn archive_of(package: &str) -> &'static str {
+    let library = LIBRARIES.iter().find(|l| l.packages.contains(&package));
+    library
+        .expect("a library needs one that isn't here")
+        .archive
 }
 
 /// Builds the crates, and returns the directories with what they made.
