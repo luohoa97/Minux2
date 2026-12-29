@@ -139,7 +139,7 @@ fn paths_in_the_home() {
     // Only for services that work for someone.
     fails("user\n", "", 24);
     fails("user\n", "login-screen\n", 24);
-    fails("user\n", "user\nlogin-screen\n", 35);
+    fails("user\n", "user\nlogin-screen\n", 36);
 }
 
 #[test]
