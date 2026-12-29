@@ -51,6 +51,7 @@ fn ready(open: &Open) -> u32 {
         What::Socket(socket) => socket.ready(),
         What::Program(program) => program.ready(),
         What::Stream(stream) => stream.ready(),
+        What::Compositor(client) => client.ready(),
         What::Listener => {
             if connections::is_anyone_new() {
                 IN

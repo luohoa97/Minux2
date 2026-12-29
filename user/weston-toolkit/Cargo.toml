@@ -1,0 +1,24 @@
+[package]
+name = "weston-toolkit"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish.workspace = true
+links = "weston-toolkit"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+cairo = { path = "../cairo" }
+libpng = { path = "../libpng" }
+libwayland = { path = "../libwayland" }
+pixman = { path = "../pixman" }
+xkbcommon = { path = "../xkbcommon" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

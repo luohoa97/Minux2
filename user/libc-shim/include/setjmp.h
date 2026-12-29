@@ -5,9 +5,9 @@ typedef unsigned long jmp_buf[8];
 
 int _setjmp(jmp_buf buffer) __attribute__((returns_twice));
 void _longjmp(jmp_buf buffer, int value) __attribute__((noreturn));
+void longjmp(jmp_buf buffer, int value) __attribute__((noreturn));
 
 #define setjmp(buffer) _setjmp(buffer)
-#define longjmp(buffer, value) _longjmp(buffer, value)
 
 /* There are no signals whose mask this could keep. */
 typedef jmp_buf sigjmp_buf;

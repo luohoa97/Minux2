@@ -58,10 +58,12 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Programs can read what someone types in a terminal, a line at a time. Regular expressions, UTF-8 and dates come from musl. A compositor in C can listen for other programs, if init gave it an endpoint. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
+| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Programs can read what someone types in a terminal, a line at a time. Regular expressions, UTF-8 and dates come from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
+| `user/zlib/`, `user/libpng/` | [zlib](https://zlib.net) 1.3.1 and [libpng](http://www.libpng.org/pub/png/libpng.html) 1.6.57, for PNG pictures. Cairo needs them |
+| `user/weston-toolkit/`, `user/weston-panel/` | What Weston's own programs share, and the one that draws the panel and the background. Their code is in `user/weston/source/` |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
 | `user/libwayland/` | [libwayland](https://wayland.freedesktop.org) 1.26.0, for compositors and windows written in C. For Weston too. Easton and the Rust programs use `wayland/` |
 | `user/weston/` | [Weston](https://gitlab.freedesktop.org/wayland/weston) 16.0.2, the reference compositor for Wayland that shows the desktop. The code in `source/` is unchanged, and `src/` has its backend for the screen, the keyboard and the mouse |
@@ -116,9 +118,10 @@ Which program is the compositor is up to init's service list, so another one can
 
 ## Weston
 
-This is what `cargo xtask run` starts. Programs don't notice whether Weston or Easton shows their windows, and init's service list decides which one runs. It's the desktop shell, so windows can be dragged by their titles. Its settings are in `user/weston/weston.ini`, which is part of the program. It has these limits:
+This is what `cargo xtask run` starts. Programs don't notice whether Weston or Easton shows their windows, and init's service list decides which one runs. It's the desktop shell, so windows can be dragged by their titles. The panel and the background come from Weston's own program for that, which init starts like any other. Its settings are in `user/weston/weston.ini`, which is part of the program. It has these limits:
 
-- There is no panel, and the background is one color. Weston has a program for both, but it doesn't run on Minux yet.
+- The button in the panel does nothing yet. It should start a terminal, but Weston's program for the panel would need `fork` for that.
+- Only one program can draw the panel and the background, the one that init gave this role. It gets 12 MB for its pictures, which is enough for a screen of 1280 by 800 pixels.
 - There is no Xwayland, and nothing to start programs from except the shell.
 - It draws with Pixman, on the CPU.
 
@@ -210,6 +213,7 @@ Minux has two licenses:
 Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
+- [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses, and so do the [keyboard layouts](user/xkbcommon/data/README.md). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
 - The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), and its regular expressions the 2-clause BSD license.
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).

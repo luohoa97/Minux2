@@ -479,16 +479,17 @@ const WESTON: Service = Service {
     name: "weston",
     file: &[],
     loaded: Some("weston"),
-    // As for Easton.
-    argument: crate::client_badge(1),
-    frames: 11600,
+    // As for Easton, and in the upper half the badge of the fourth service, which draws
+    // the panel and the background.
+    argument: crate::client_badge(1) | crate::client_badge(3) << 32,
+    frames: 14700,
     // It makes a path from this, but there is no such directory.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
     extras: &[
         Extra::Screen,
         Extra::OwnSpace,
-        // Of this, 8232 frames are for eight programs.
-        Extra::Memory(10800),
+        // Of this, 8232 frames are for eight programs, and 3121 for the panel.
+        Extra::Memory(13900),
         Extra::OwnEndpoint,
         Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
         Extra::Log,
@@ -504,6 +505,21 @@ const USES_WESTON: &[Use] = &[Use {
 const WESTON_INPUT_DRIVER: Service = Service {
     uses: USES_WESTON,
     ..INPUT_DRIVER
+};
+
+/// Weston's own program for the panel and the background.
+const WESTON_PANEL: Service = Service {
+    name: "panel",
+    file: &[],
+    loaded: Some("weston-panel"),
+    argument: 0,
+    frames: 2800,
+    uses: USES_WESTON,
+    // Any directory would do, since a program can't choose its compositor.
+    environment: &[("XDG_RUNTIME_DIR", "/var/run")],
+    extras: &[Extra::OwnSpace, Extra::Memory(2000), Extra::Log],
+    keep: Keep::Running,
+    ..NAME_SERVER
 };
 
 const WESTON_TERMINAL: Service = Service {
@@ -561,6 +577,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     WESTON,
+    WESTON_PANEL,
     WESTON_TERMINAL,
     ONLINE_WESTON_SHELL,
     DISK_DRIVER,
@@ -575,6 +592,7 @@ pub const WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     WESTON,
+    WESTON_PANEL,
     WESTON_TERMINAL,
     Service {
         keep: Keep::Once,

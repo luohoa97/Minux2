@@ -9,24 +9,20 @@ use crate::{
     descriptors::{Open, What, add_new, fail, get},
     events::{ERROR, HANG_UP, IN, OUT, wait_until_ready},
     files::Failure,
-    heap,
+    heap, news,
     posix::{EINVAL, set_errno},
     service,
 };
-use abi::{Error, kind};
 use alloc::boxed::Box;
 use core::{
     cell::Cell,
     ffi::{CStr, c_char},
     net::Ipv4Addr,
-    num::NonZeroU32,
     ptr::{self, null_mut},
 };
 use rt::{
     Endpoint, Notification,
     network::{self, Failure as Why, Network, flags},
-    object::make,
-    sleep,
 };
 
 /// Where the buffer goes that the program shares with the service. Nothing else in a
@@ -61,10 +57,11 @@ fn with<R>(f: impl FnOnce(&mut Internet) -> Result<R, Why>) -> Result<R, Why> {
     INTERNET.with(|internet| {
         if internet.is_none() {
             let (space, memory) = heap::source();
-            let news = Notification(make(memory, kind::NOTIFICATION)?);
+            let news = news::notification()?;
             // SAFETY: nothing else uses these addresses. If it fails, the service or
             // the memory is gone, and it can only fail again.
-            let network = unsafe { Network::connect(grant, (news, 1), space, memory, BUFFER) }?;
+            let network =
+                unsafe { Network::connect(grant, (news, news::NETWORK), space, memory, BUFFER) }?;
             *internet = Some(Internet { network, news });
         }
         f(internet.as_mut().expect("it was just made"))
@@ -86,23 +83,7 @@ fn reason(why: Why) -> Failure {
     }
 }
 
-/// Waits for news from the service, for at most this many milliseconds. Returns false
-/// if there will never be any.
-pub fn wait_for_news(limit: u64) -> bool {
-    let news = INTERNET.with(|internet| internet.as_ref().map(|internet| internet.news));
-    let Some(news) = news else { return false };
-    let limit = u32::try_from(limit).unwrap_or(u32::MAX);
-    if let Some(limit) = NonZeroU32::new(limit) {
-        match news.wait_for(limit) {
-            Ok(_) | Err(Error::TimedOut) => {}
-            // It can't be, but then this must not spin.
-            Err(_) => sleep(limit.get().into()),
-        }
-    }
-    true
-}
-
-/// Whether [`wait_for_news`] makes sense.
+/// Whether the service can have news.
 pub fn is_used() -> bool {
     INTERNET.with(|internet| internet.is_some())
 }
@@ -253,12 +234,18 @@ fn with_stream(number: i32, f: impl FnOnce(&Open, &Stream) -> Result<(), Failure
     result.map_or_else(fail, |()| 0)
 }
 
-/// Programs on this computer can't be reached this way, only others.
+/// With an address on this computer, this leads to the compositor, if the program may
+/// use it.
 ///
 /// # Safety
 /// `address` must have as many bytes as `length` says.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn connect(number: i32, address: *const Address, length: u32) -> i32 {
+    if let Ok(open) = get(number)
+        && let What::Compositor(client) = &open.what
+    {
+        return client.connect().map_or_else(fail, |()| 0);
+    }
     with_stream(number, |open, stream| {
         if (length as usize) < size_of::<Address>() {
             return Err(Failure::BadArgument);
