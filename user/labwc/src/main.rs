@@ -33,7 +33,7 @@ use libxml2 as _;
 use minux_libc::{connections, files, vfork::use_starter};
 use pango as _;
 use pixman as _;
-use rt::{Endpoint, Log, Notification, service::EXTRAS};
+use rt::{Endpoint, Log, Notification, service::EXTRAS, start::variable};
 
 rt::entry!(main);
 
@@ -88,7 +88,8 @@ fn run(argument: u64) -> Result<i32, Error> {
 
 /// Runs when the settings say that a key or a menu starts a program.
 fn start(path: &str) -> bool {
-    path.ends_with("/weston-terminal") && TERMINAL.notify().is_ok()
+    let name = path.rsplit('/').next();
+    name == variable("TERMINAL") && TERMINAL.notify().is_ok()
 }
 
 /// Who may do more than others, as in the argument.

@@ -44,12 +44,13 @@ use rt::{
     picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, COMPOSITOR, CONSOLE, LAUNCHER, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART,
-        SERVICES, SOUND, SPACE,
+        self, CALLS, COMPOSITOR, CONSOLE, ENDPOINT, LAUNCHER, MEMORY, NETWORK, PICKER, POOL, POWER,
+        RESTART, SERVICES, SOUND, SPACE,
     },
     start::{self, Builder, Full, Mode, Needs, Network},
 };
 
+const ENOENT: i32 = 2;
 const ESRCH: i32 = 3;
 const E2BIG: i32 = 7;
 const ENOEXEC: i32 = 8;
@@ -103,6 +104,8 @@ struct Child {
     /// What it has of files that weren't there. Those names are only good while someone has
     /// them open.
     names: Vec<ServedFile>,
+    /// For a shell that this program started for a terminal: the process of that one.
+    terminal: Option<i32>,
     /// How it ended, as `waitpid` says it.
     result: Option<i32>,
     /// How long CPUs worked for it, in microseconds. This is only known when it ended.
@@ -403,6 +406,9 @@ struct Command<'a> {
     group: Option<i32>,
     /// Only if this program or a script that led to it isn't installed.
     unknown: Option<Unknown>,
+    /// For a shell: the terminal it's in, and that one's process. Any other program gets the
+    /// terminal of this one.
+    terminal: Option<(u64, i32)>,
 }
 
 /// What a program gets that Minux knows nothing about, besides [`UNKNOWN`].
@@ -463,14 +469,42 @@ fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
 
 fn spawn(mut command: Command) -> Result<i32, i32> {
     let file = find_program(&mut command)?;
-    let result = spawn_file(&command, &file);
+    let mut own = None;
+    let result = spawn_file(&command, &file, &mut own);
+    if let (Ok(process), Some(endpoint)) = (result, own) {
+        let shell = start_shell(&command, endpoint, process);
+        let _ = delete(endpoint);
+        if let Err(error) = shell {
+            let _ = signal(process, signals::SIGKILL);
+            return Err(error);
+        }
+    }
     if let (Err(_), Some(directory)) = (&result, command.own_directory()) {
         downloads::tidy(directory);
     }
     result
 }
 
-fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
+/// Starts the shell for a terminal that just started. Its environment is the terminal's.
+fn start_shell(terminal: &Command, endpoint: u64, process: i32) -> Result<(), i32> {
+    let mut environment = terminal.environment.iter();
+    let path = environment.find_map(|text| text.strip_prefix("SHELL="));
+    let path = path.ok_or(ENOENT)?;
+    spawn(Command {
+        name: Name::new(path.as_bytes()).map_err(|why| why as i32)?,
+        arguments: Vec::from([String::from(path)]),
+        environment: terminal.environment.clone(),
+        files: Vec::new(),
+        directory: terminal.directory,
+        group: Some(0),
+        unknown: None,
+        terminal: Some((endpoint, process)),
+    })
+    .map(|_| ())
+}
+
+/// If the program is a terminal, `for_shell` gets the endpoint for its shell.
+fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Result<i32, i32> {
     let text = match command.unknown {
         None => needs_of(&command.name)?,
         Some(_) => Rc::new(UNKNOWN.into()),
@@ -503,7 +537,8 @@ fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
         Some(0) => process,
         Some(group) => group,
     };
-    let started = start_in(&supply, file, &needs, command, group, &mut ends, &mut names);
+    let mut lists = (&mut ends, &mut names, for_shell);
+    let started = start_in(&supply, file, &needs, command, group, &mut lists);
     drop(supply);
     let _ = delete(opened.account.0);
     match started {
@@ -518,6 +553,7 @@ fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
                 has_terminal,
                 directory: command.own_directory().copied(),
                 names,
+                terminal: command.terminal.map(|(_, process)| process),
                 result: None,
                 cpu_time: 0,
             });
@@ -540,8 +576,8 @@ pub enum NotStarted {
 }
 
 /// Starts an installed program that opens windows, for someone who only knows its name. It
-/// has no terminal and no arguments.
-pub fn start_program(name: &str) -> Result<(), NotStarted> {
+/// has no terminal and no arguments. `more` is for its environment, as `NAME=value`.
+pub fn start_program(name: &str, more: &[String]) -> Result<(), NotStarted> {
     let _lock = hold();
     let path = [b"/", PROGRAMS, name.as_bytes()].concat();
     let path = Name::new(&path).map_err(|_| NotStarted::Unknown)?;
@@ -555,11 +591,15 @@ pub fn start_program(name: &str) -> Result<(), NotStarted> {
     let command = Command {
         name: path,
         arguments: Vec::from([String::from(name)]),
-        environment: environment.filter_map(|v| v.to_str().ok()).collect(),
+        environment: environment
+            .filter_map(|text| text.to_str().ok())
+            .chain(more.iter().map(String::as_str))
+            .collect(),
         files: (0..3).map(|number| (number, nothing.clone())).collect(),
         directory: Name::current(),
         group: Some(0),
         unknown: None,
+        terminal: None,
     };
     spawn(command).map(|_| ()).map_err(NotStarted::Failed)
 }
@@ -657,6 +697,18 @@ fn names_of_programs(command: &Command, supply: &Supply) -> Result<u64, Error> {
     Ok(page)
 }
 
+/// The ends of pipes and the files that a new program has, and the endpoint for the shell if
+/// it's a terminal.
+type Lists<'a> = (
+    &'a mut Vec<(Rc<Pipe>, Side, u8)>,
+    &'a mut Vec<ServedFile>,
+    &'a mut Option<u64>,
+);
+
+/// What a shell gets from the one that starts it, besides all directories. It may hand these
+/// on, as its commands need them.
+const FOR_SHELLS: [&str; 6] = [SERVICES, RESTART, POWER, NETWORK, SOUND, PICKER];
+
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
 fn start_in(
     supply: &Supply,
@@ -664,8 +716,7 @@ fn start_in(
     needs: &Needs,
     command: &Command,
     group: i32,
-    ends: &mut Vec<(Rc<Pipe>, Side, u8)>,
-    names: &mut Vec<ServedFile>,
+    (ends, names, own): &mut Lists,
 ) -> Result<(u64, bool), i32> {
     let (space, _) = heap::source();
     let child = loader::Child::load(space, supply, file).map_err(|error| match error {
@@ -705,8 +756,15 @@ fn start_in(
     };
     let mut has_terminal = false;
     match compositor() {
+        Some(compositor) if needs.shell => {
+            give(COMPOSITOR, compositor, rights::SEND | rights::GRANT)?;
+        }
         Some(compositor) if needs.window => give(COMPOSITOR, compositor, rights::SEND)?,
-        _ if needs.console => {
+        _ => {}
+    }
+    match command.terminal {
+        Some((terminal, _)) => give(CONSOLE, terminal, rights::SEND)?,
+        None if needs.console && !(needs.window && compositor().is_some()) => {
             if let Some(shared) = terminal::share(group) {
                 let result = give(CONSOLE, shared, rights::SEND);
                 let _ = delete(shared);
@@ -715,6 +773,19 @@ fn start_in(
             }
         }
         _ => {}
+    }
+    if needs.terminal {
+        let endpoint = make(supply, kind::ENDPOINT).map_err(number_of)?;
+        **own = Some(endpoint);
+        give(CALLS, endpoint, rights::RECV)?;
+        give(ENDPOINT, endpoint, rights::SEND | rights::GRANT)?;
+    }
+    if needs.shell {
+        for (name, handle) in start::page().capabilities() {
+            if name.starts_with('/') || FOR_SHELLS.contains(&name) {
+                give(name, handle, rights::ALL)?;
+            }
+        }
     }
     give(SPACE, child.space, rights::WRITE)?;
     for (name, needed, rights) in [
@@ -1098,9 +1169,34 @@ pub fn look() {
         any = true;
     }
     if any {
+        end_together();
         signals::deliver(signals::SIGCHLD);
         threads::changed();
     }
+}
+
+/// Ends terminals without their shells, and shells without their terminals. Nobody waits for
+/// such a shell, so it's forgotten, but its terminal ends with the same result.
+fn end_together() {
+    let left = |children: &mut Vec<Child>| {
+        let runs = |process| {
+            let mut all = children.iter();
+            all.any(|child: &Child| child.process == process && child.result.is_none())
+        };
+        children.iter().find_map(|child| {
+            let terminal = child.terminal?;
+            match (child.result.is_none(), runs(terminal)) {
+                (true, false) => Some((child.process, signals::SIGKILL)),
+                (false, true) => Some((terminal, child.result?)),
+                _ => None,
+            }
+        })
+    };
+    while let Some((process, result)) = CHILDREN.with(left) {
+        let place = CHILDREN.with(|all| all.iter().position(|child| child.process == process));
+        finish(place.expect("it was just there"), result);
+    }
+    CHILDREN.with(|all| all.retain(|child| child.terminal.is_none() || child.result.is_none()));
 }
 
 /// For how many microseconds CPUs worked for children that ended, and that someone waited for.
@@ -1156,6 +1252,7 @@ fn signal_all(signal: i32, is_meant: impl Fn(&Child) -> bool) -> Result<(), i32>
         }
     }
     if any {
+        end_together();
         signals::deliver(signals::SIGCHLD);
         threads::changed();
     }
@@ -1454,6 +1551,7 @@ pub(crate) unsafe extern "C" fn posix_spawn(
                 directory,
                 group: attributes.map(|attributes| attributes.group),
                 unknown: None,
+                terminal: None,
             })
         })()
     };
