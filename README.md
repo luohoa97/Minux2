@@ -78,6 +78,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/liblzma/` | [liblzma](https://tukaani.org/xz/) 5.8.5 from XZ Utils, for `.xz` files. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/libarchive/` | [libarchive](https://libarchive.org) 3.8.9, which reads and writes archives. `user/bsdtar/` and `user/bsdunzip/` are its commands `tar` and `unzip`. What is in `source/` is unchanged, and `import.sh` brings a newer version |
+| `user/tree/` | [tree](https://github.com/Old-Man-Programmer/tree) 2.3.2, which prints directories as a tree. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/netsurf/` | [NetSurf](https://www.netsurf-browser.org), the browser, with the libraries it comes with. What is in `source/` is unchanged, `generated/` has what their build makes, and `import.sh` brings a newer version. `glue/` gives it a window |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
@@ -376,7 +377,7 @@ Commands such as `cat` get only the files in their arguments, so `cat file.txt` 
 
 - A file is only to read, unless the line says that the command changes it. For a directory, that includes what is in it.
 - To make, remove or rename a file is to change its directory. So `rm a`, `mv a b`, `sed -i` and `cp a b`, if there's no `b` yet, get the directory that the file is in.
-- `ls`, `find`, `du` and `grep -r` without files get the current directory, only to read. `md5sum -c` gets it too, because the files to check are only named in another file.
+- `ls`, `tree`, `find`, `du` and `grep -r` without files get the current directory, only to read. `md5sum -c` gets it too, because the files to check are only named in another file.
 - Fish replaces `*.txt` with the names before that, so those are files like any others. 96 are the most for one command.
 - What a script for `sed` names with `r` or `w` isn't in the arguments, so that doesn't work. `find -delete` empties a directory, but can't remove that directory itself.
 
@@ -388,6 +389,7 @@ The limits of all that:
 
 - There is no way yet to give a downloaded program more than that.
 - `tar` and `unzip` know gzip, xz and what most zip files use, but not bzip2 or zstd. Links in archives can't be unpacked, and files get the present as their date. If the directory after `-d` isn't there yet, `unzip` can change the one that it will be in. `tar` needs its action as a letter: `x`, not `--extract`.
+- `tree` needs a value right after its letter or as the next argument, so `tree -aL 2` works and `tree -La 2` doesn't. `--gitignore` only sees the `.gitignore` files in the directories that `tree` shows, not those above.
 - `wget` and `curl` get the whole current directory, to save files there.
 - Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.
 - There is no `kill` command, because a program can't reach others that it didn't start. Use `fg` and then Ctrl-C.
@@ -426,6 +428,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Toybox](user/toybox/source/LICENSE) has the 0BSD license.
 - [liblzma](user/liblzma/source/COPYING) has the 0BSD license.
 - [libarchive](user/libarchive/source/COPYING) has the BSD 2-Clause license, and a few of its files have similar ones or are in the public domain.
+- [tree](user/tree/source/LICENSE) has the GPL, version 2 or later.
 - [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.
 - [NetSurf](user/netsurf/source/netsurf/COPYING) has the GPL, version 2 only. The libraries it comes with, beside it in `user/netsurf/source/`, are under the MIT license, and so is what we added. Its picture in the panel is cut out of `netsurf.png` and has the MIT license too, like all of NetSurf's artwork.
 - [libjpeg-turbo](user/libjpeg/source/LICENSE.md) has the license of the Independent JPEG Group and the 3-clause BSD license. This software is based in part on the work of the Independent JPEG Group.
