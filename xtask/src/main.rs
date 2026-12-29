@@ -1587,7 +1587,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 320, 0x3c_8c_e6),
-            Pixel(55, 645, 0x3e_46_47),
+            Pixel(52, 321, 0x49_76_a8),
             Point(108, 321),
             Button(true),
             Button(false),
@@ -1785,13 +1785,13 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            // There were no games before.
-            Point(386, 358),
+            // Among the games, it's between two that were there before.
+            Point(386, 394),
             Button(true),
             Button(false),
-            Pixel(470, 358, 0x3c_8c_e6),
-            Pixel(55, 320, 0xef_ef_ef),
-            Point(80, 284),
+            Pixel(470, 394, 0x3c_8c_e6),
+            Pixel(55, 349, 0x43_43_43),
+            Point(80, 317),
             Button(true),
             Button(false),
             // It asks for the internet only when it uses that.
