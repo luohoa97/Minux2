@@ -3,7 +3,9 @@
 
 mod cpu;
 mod gdt;
+mod interrupts;
 mod ipc;
+mod kernel;
 mod limine;
 mod memory;
 mod paging;
@@ -18,7 +20,7 @@ mod thread;
 mod timer;
 mod trap;
 
-use kcore::capability::{Capability, Object, Rights};
+use thread::{ExitStatus, Progress};
 
 /// Entry point. Limine enters here in 64-bit mode with interrupts off, on a
 /// 64 KiB stack.
@@ -130,38 +132,30 @@ extern "C" fn main_thread(_: usize) {
     unsafe { memory.reclaim_bootloader() };
     println!("{} MiB free", memory.frames.count_free() / 256);
 
-    if let Some(name) = cmdline
-        .as_ref()
-        .and_then(|c| c.as_str().strip_prefix("test="))
-    {
-        selftest::run(name, &mut memory, &programs);
+    let options = || cmdline.iter().flat_map(|c| c.as_str().split(' '));
+    let option = |key| options().find_map(|o| o.strip_prefix(key));
+    if let Some(name) = option("test=") {
+        selftest::run(name, &mut memory);
     }
+    ipc::use_fast_path(options().all(|o| o != "slow-ipc"));
 
-    let log = Capability {
-        object: Object::Log,
-        rights: Rights::WRITE,
-        badge: 0,
+    let file = programs.get(option("init=").unwrap_or("init"));
+    let argument = option("argument=").map_or(0, |a| a.parse().expect("a number"));
+    let init = process::start_init(memory, file, argument);
+    let status = loop {
+        if let Some(Progress::Ended(status)) = thread::progress(init) {
+            break status;
+        }
+        thread::idle();
     };
-    let hello = process::start(&mut memory, programs.get("hello"), 0, &[log]);
-    let status = thread::wait(&mut memory, hello.expect("starting hello"));
-    println!("hello ended: {status:?}");
-
-    // A server that adds numbers, and a client that asks it to.
-    let endpoint = ipc::create_endpoint().expect("creating an endpoint");
-    let endpoint = |rights, badge| Capability {
-        object: Object::Endpoint(endpoint),
-        rights,
-        badge,
-    };
-    let file = programs.get("adder");
-    let server = process::start(&mut memory, file, 0, &[log, endpoint(Rights::RECV, 0)]);
-    let client = process::start(&mut memory, file, 1, &[log, endpoint(Rights::SEND, 7)]);
-    for program in [client, server] {
-        let status = thread::wait(&mut memory, program.expect("starting adder"));
-        println!("adder ended: {status:?}");
+    println!("the first program ended: {status:?}");
+    println!("{} fast switches", ipc::fast_switches());
+    if options().any(|o| o == "exit") {
+        qemu::exit(match status {
+            ExitStatus::Exited(0) => qemu::ExitCode::Success,
+            _ => qemu::ExitCode::Failure,
+        });
     }
-
-    println!("nothing left to do, idling");
     loop {
         thread::idle();
     }

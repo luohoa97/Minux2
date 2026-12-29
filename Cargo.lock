@@ -10,6 +10,7 @@ version = "0.1.0"
 name = "adder"
 version = "0.1.0"
 dependencies = [
+ "abi",
  "rt",
 ]
 
@@ -48,6 +49,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "demo"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -68,9 +77,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "hello"
+name = "init"
 version = "0.1.0"
 dependencies = [
+ "abi",
  "rt",
 ]
 
@@ -85,6 +95,9 @@ dependencies = [
 [[package]]
 name = "kcore"
 version = "0.1.0"
+dependencies = [
+ "abi",
+]
 
 [[package]]
 name = "kernel"
@@ -101,6 +114,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
+name = "names"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
+
+[[package]]
 name = "probe"
 version = "0.1.0"
 dependencies = [
@@ -113,6 +134,15 @@ name = "rt"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "kcore",
+]
+
+[[package]]
+name = "serial"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
 ]
 
 [[package]]
@@ -124,6 +154,14 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "tests"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
 ]
 
 [[package]]

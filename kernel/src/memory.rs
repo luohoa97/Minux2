@@ -5,7 +5,10 @@ use crate::{
     paging::{Access, AddressSpace, DirectMap, MapError, whole_frames},
 };
 use core::{mem::size_of, ops::Range, slice};
-use kcore::frame::{FRAME_SIZE, Frame, FrameAllocator, State};
+use kcore::{
+    frame::{FRAME_SIZE, Frame, FrameAllocator, State},
+    object::Record,
+};
 
 /// Device registers are mapped from here up, in a part of the address space
 /// that neither the direct map nor the kernel image reaches.
@@ -15,6 +18,8 @@ pub struct Memory {
     pub frames: FrameAllocator<'static>,
     pub space: AddressSpace,
     pub direct_map: DirectMap,
+    /// For the objects that programs make after boot. One for every frame.
+    pub records: &'static mut [Record],
     next_device: u64,
 }
 
@@ -35,23 +40,31 @@ pub unsafe fn init() -> Memory {
     let direct_map =
         unsafe { DirectMap::new(limine::direct_map_offset().expect("no direct map offset")) };
 
-    // The frame table needs one entry per frame, up to the last usable one. It
-    // goes at the start of the largest usable region.
+    // Two tables have one entry per frame, up to the last usable one. They go
+    // at the start of the largest usable region.
     let count = usable().map(|r| whole_frames(r.range()).end).max();
     let count = count.expect("no usable memory");
     let largest = usable().max_by_key(|r| r.length).expect("no usable memory");
-    let table_size = (count * size_of::<State>()) as u64;
-    assert!(table_size <= largest.length, "no room for the frame table");
+    let records_size = (count * size_of::<Record>()) as u64;
+    let table_size = records_size + (count * size_of::<State>()) as u64;
+    assert!(table_size <= largest.length, "no room for the frame tables");
     let table = largest.base..(largest.base + table_size).next_multiple_of(FRAME_SIZE);
 
-    // SAFETY: the table is in usable memory that is never released below, so
-    // nothing else ever points there. Filling it first makes every entry valid.
-    let states = unsafe {
-        let start = direct_map.address(table.start) as *mut State;
+    // SAFETY: the tables are in usable memory that is never released below, so
+    // nothing else ever points there. They don't overlap, and records come
+    // first because they need the larger alignment. Filling them first makes
+    // every entry valid.
+    let (records, states) = unsafe {
+        let records = direct_map.address(table.start) as *mut Record;
+        let states = records.add(count).cast::<State>();
         for i in 0..count {
-            start.add(i).write(State::Reserved);
+            records.add(i).write(Record::RESERVED);
+            states.add(i).write(State::Reserved);
         }
-        slice::from_raw_parts_mut(start, count)
+        (
+            slice::from_raw_parts_mut(records, count),
+            slice::from_raw_parts_mut(states, count),
+        )
     };
     let mut frames = FrameAllocator::new(states);
     for region in usable() {
@@ -75,6 +88,7 @@ pub unsafe fn init() -> Memory {
         frames,
         space,
         direct_map,
+        records,
         next_device: DEVICES,
     }
 }

@@ -1,33 +1,111 @@
 //! What programs can ask of the kernel. See the `abi` crate for the interface.
 
 use crate::{
-    ipc,
-    process::Process,
+    interrupts, ipc,
+    kernel::{self, Kernel},
+    paging::Access,
+    port::{inb, outb},
     serial,
-    thread::{self, ExitStatus},
+    thread::{self, ExitStatus, Program, Progress},
     trap::TrapFrame,
 };
 use abi::Error;
-use kcore::capability::{LookupError, Object, Rights};
+use kcore::{
+    capability::{Capability, Object, Rights},
+    object::Kind,
+};
 
 pub fn handle(frame: *mut TrapFrame) {
-    // SAFETY: this is the current thread's frame, and it isn't blocked yet.
-    let (number, arguments) = unsafe { ((*frame).rax, [(*frame).rdi, (*frame).rsi, (*frame).rdx]) };
-    let [handle, address, length] = arguments;
+    // SAFETY: this is the current thread's frame, and it isn't blocked yet, so
+    // nothing else writes to it.
+    let (number, [a, b, c, d, e, f]) = unsafe {
+        let f = &*frame;
+        (f.rax, [f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9])
+    };
+    // Syscalls that return nothing, or that write to the frame themselves.
     let result = match number {
-        abi::EXIT => thread::exit(ExitStatus::Exited(arguments[0])),
+        abi::EXIT => thread::exit(ExitStatus::Exited(a)),
         abi::YIELD => {
             thread::yield_now();
             Ok(())
         }
-        abi::LOG => log(handle, address, length),
-        abi::CALL => ipc::call(handle),
-        abi::RECV => ipc::receive(handle),
+        abi::LOG => log(a, b, c),
+        abi::CALL => ipc::call(a),
+        abi::RECV => ipc::receive(a),
         abi::REPLY => ipc::reply(),
-        abi::REPLY_RECV => ipc::reply_receive(handle),
-        abi::NOTIFY => ipc::notify(handle),
-        abi::WAIT => ipc::wait(handle),
-        _ => Err(Error::UnknownSyscall),
+        abi::REPLY_RECV => ipc::reply_receive(a),
+        abi::NOTIFY => ipc::notify(a),
+        abi::WAIT => ipc::wait(a),
+        abi::STATUS => status(a).map(|[state, code, error, address]| {
+            // SAFETY: as above.
+            unsafe {
+                (*frame).rdi = state;
+                (*frame).rsi = code;
+                (*frame).rdx = error;
+                (*frame).r10 = address;
+            }
+        }),
+        abi::WATCH => watch(a, b),
+        abi::BIND => bind(a, b),
+        _ => kernel::with(|kernel| match number {
+            abi::RETYPE => retype(kernel, a, b, c).map(Some),
+            abi::RESET => {
+                let region = kernel.find(a, Kind::Untyped, Rights::WRITE)?;
+                kernel.reset(region).map(|()| None)
+            }
+            abi::COPY => kernel.copy(a, Rights::from_bits(b as u8), c, d).map(Some),
+            abi::NARROW => kernel.narrow(a, b, c).map(Some),
+            abi::DELETE => kernel
+                .with_table(thread::program().capabilities, |table| table.remove(a))
+                .map(|()| None)
+                .map_err(kernel::lookup_error),
+            abi::MAP => map(kernel, a, b, c, d).map(|()| None),
+            abi::UNMAP => {
+                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                kernel.unmap(space, b).map(|()| None)
+            }
+            abi::MAP_TABLE => {
+                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let table = kernel.find(b, Kind::PageTable, Rights::WRITE)?;
+                let result = kernel.map_table(space, table, c);
+                result.map(|()| None).map_err(kernel::map_error)
+            }
+            abi::START => {
+                let thread = kernel.find(a, Kind::Thread, Rights::WRITE)?;
+                let program = Program {
+                    space: kernel.find(b, Kind::Space, Rights::WRITE)?,
+                    capabilities: kernel.find(c, Kind::Capabilities, Rights::WRITE)?,
+                    entry: d,
+                    stack: e,
+                    argument: f,
+                };
+                kernel.start(thread, program).map(|()| None)
+            }
+            abi::ACKNOWLEDGE => {
+                interrupts::unmask(line(kernel, a)?);
+                Ok(None)
+            }
+            abi::PORT_READ => {
+                let port = port(kernel, a, b, Rights::READ)?;
+                // SAFETY: init decides which programs get a device's ports, and
+                // it must not give out any that can start DMA.
+                Ok(Some(u64::from(unsafe { inb(port) })))
+            }
+            abi::PORT_WRITE => {
+                let port = port(kernel, a, b, Rights::WRITE)?;
+                let value = u8::try_from(c).map_err(|_| Error::BadArgument)?;
+                // SAFETY: as above.
+                unsafe { outb(port, value) };
+                Ok(None)
+            }
+            _ => Err(Error::UnknownSyscall),
+        })
+        .map(|value| {
+            if let Some(value) = value {
+                // SAFETY: as above.
+                unsafe { (*frame).rdi = value };
+            }
+        }),
     };
     let code = result.map_or_else(|error| error as u64, |()| 0);
     // SAFETY: the thread is running again, so nothing else writes to its frame.
@@ -40,23 +118,116 @@ fn log(handle: u64, address: u64, length: u64) -> Result<(), Error> {
         .ok()
         .and_then(|length| buffer.get_mut(..length))
         .ok_or(Error::TooLong)?;
-    thread::with_process(|process: &Process| {
-        let capability = process
-            .capabilities
-            .lookup(handle, Rights::WRITE)
-            .map_err(lookup_error)?;
-        if capability.object != Object::Log {
-            return Err(Error::BadHandle);
-        }
-        process.read(address, text).map_err(|_| Error::BadAddress)
+    kernel::with(|kernel| {
+        kernel.check_device(handle, Rights::WRITE, |object| object == Object::Log)?;
+        kernel.read(thread::program().space, address, text)
     })?;
     serial::write_untrusted(text);
     Ok(())
 }
 
-pub fn lookup_error(error: LookupError) -> Error {
-    match error {
-        LookupError::NoCapability => Error::BadHandle,
-        LookupError::MissingRight => Error::MissingRight,
+fn retype(kernel: &mut Kernel, region: u64, kind: u64, size: u64) -> Result<u64, Error> {
+    let region = kernel.find(region, Kind::Untyped, Rights::WRITE)?;
+    let kind = match kind {
+        abi::kind::UNTYPED => Kind::Untyped,
+        abi::kind::FRAME => Kind::Frame,
+        abi::kind::PAGE_TABLE => Kind::PageTable,
+        abi::kind::SPACE => Kind::Space,
+        abi::kind::CAPABILITIES => Kind::Capabilities,
+        abi::kind::THREAD => Kind::Thread,
+        abi::kind::ENDPOINT => Kind::Endpoint,
+        abi::kind::NOTIFICATION => Kind::Notification,
+        _ => return Err(Error::BadArgument),
+    };
+    let size = u32::try_from(size).map_err(|_| Error::OutOfMemory)?;
+    let table = thread::program().capabilities;
+    // First, because an object without a handle would be lost.
+    if kernel.with_table(table, |table| table.is_full()) {
+        return Err(Error::TableFull);
     }
+    let id = kernel.retype(region, kind, size)?;
+    kernel.insert(table, Capability::new(Object::Memory(id)))
+}
+
+fn map(kernel: &mut Kernel, space: u64, frame: u64, page: u64, access: u64) -> Result<(), Error> {
+    let (access, needed) = match access {
+        abi::access::READ => (Access::Read, Rights::READ),
+        abi::access::READ_WRITE => (Access::ReadWrite, Rights::READ.union(Rights::WRITE)),
+        abi::access::EXECUTE => (Access::Execute, Rights::READ),
+        _ => return Err(Error::BadArgument),
+    };
+    let space = kernel.find(space, Kind::Space, Rights::WRITE)?;
+    let frame = kernel.find(frame, Kind::Frame, needed)?;
+    let result = kernel.map(space, frame, page, access);
+    result.map_err(kernel::map_error)
+}
+
+fn watch(thread: u64, notification: u64) -> Result<(), Error> {
+    let (thread, watcher) = kernel::with(|kernel| {
+        let thread = kernel.find(thread, Kind::Thread, Rights::READ)?;
+        let watcher = kernel.look_up(|objects, table| objects.notifier(table, notification))?;
+        Ok((thread, watcher))
+    })?;
+    thread::watch(thread, watcher)
+}
+
+fn status(thread: u64) -> Result<[u64; 4], Error> {
+    let thread = kernel::with(|kernel| kernel.find(thread, Kind::Thread, Rights::READ))?;
+    Ok(match thread::progress(thread).ok_or(Error::BadHandle)? {
+        Progress::NotStarted => [abi::state::NOT_STARTED, 0, 0, 0],
+        Progress::Running => [abi::state::RUNNING, 0, 0, 0],
+        Progress::Ended(ExitStatus::Exited(code)) => [abi::state::EXITED, code, 0, 0],
+        Progress::Ended(ExitStatus::Killed(fault)) => [
+            abi::state::KILLED,
+            fault.vector,
+            fault.error,
+            fault.address.unwrap_or(0),
+        ],
+    })
+}
+
+fn bind(interrupt: u64, notification: u64) -> Result<(), Error> {
+    let (line, to) = kernel::with(|kernel| {
+        let line = line(kernel, interrupt)?;
+        let to = kernel.look_up(|objects, table| objects.notifier(table, notification))?;
+        Ok((line, to))
+    })?;
+    interrupts::bind(line, to);
+    Ok(())
+}
+
+/// The interrupt line that a handle names.
+fn line(kernel: &Kernel, handle: u64) -> Result<u16, Error> {
+    let mut line = None;
+    kernel.check_device(handle, Rights::WRITE, |object| match object {
+        Object::Interrupts(span) => {
+            line = span.single();
+            true
+        }
+        _ => false,
+    })?;
+    line.filter(|&line| interrupts::is_available(line))
+        .ok_or(Error::BadArgument)
+}
+
+fn port(kernel: &Kernel, handle: u64, port: u64, needed: Rights) -> Result<u16, Error> {
+    let port = u16::try_from(port).map_err(|_| Error::BadArgument)?;
+    let mut covered = false;
+    kernel.check_device(handle, needed, |object| match object {
+        Object::Ports(span) => {
+            covered = span.contains(port);
+            true
+        }
+        _ => false,
+    })?;
+    if covered && !is_kernel_port(port) {
+        Ok(port)
+    } else {
+        Err(Error::BadArgument)
+    }
+}
+
+/// The interrupt controllers, the timer and COM1 stay with the kernel.
+const fn is_kernel_port(port: u16) -> bool {
+    matches!(port, 0x20..=0x21 | 0xa0..=0xa1 | 0x40..=0x43 | 0x3f8..=0x3ff)
 }

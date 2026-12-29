@@ -54,11 +54,23 @@ pub struct Segment<'a> {
     pub access: Access,
 }
 
-impl Segment<'_> {
+impl<'a> Segment<'a> {
     /// The pages the segment touches, as a page-aligned address range.
     pub fn pages(&self) -> Range<u64> {
         let start = self.address - self.address % FRAME_SIZE;
         start..(self.address + self.size).next_multiple_of(FRAME_SIZE)
+    }
+
+    /// The part of the data that belongs in a page, and where it starts there.
+    pub fn data_in(&self, page: u64) -> (usize, &'a [u8]) {
+        let end = self.address + self.data.len() as u64;
+        let start = self.address.max(page);
+        let end = end.min(page.saturating_add(FRAME_SIZE));
+        if start >= end {
+            return (0, &[]);
+        }
+        let data = &self.data[(start - self.address) as usize..(end - self.address) as usize];
+        ((start - page) as usize, data)
     }
 }
 

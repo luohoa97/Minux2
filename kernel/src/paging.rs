@@ -15,6 +15,11 @@ const ENTRIES: usize = 512;
 /// Pages below this belong to programs, and pages above to the kernel.
 const USER_END: u64 = 1 << 47;
 
+/// Where programs can map memory. The first page stays free to catch null
+/// pointers. The last one does because a `syscall` at its end would return to
+/// an address the CPU can't use.
+const USER_PAGES: Range<u64> = FRAME_SIZE..USER_END - FRAME_SIZE;
+
 /// What code may do with a page. No variant is both writable and executable.
 #[derive(Clone, Copy, Debug)]
 pub enum Access {
@@ -42,6 +47,8 @@ pub enum MapError {
     /// The address isn't page-aligned, or the CPU can't use it.
     BadAddress,
     AlreadyMapped,
+    /// A page table is missing.
+    NoTable,
     OutOfFrames,
 }
 
@@ -76,79 +83,80 @@ impl DirectMap {
 pub struct AddressSpace {
     root: Frame,
     memory: DirectMap,
-    /// Whether other address spaces share this one's kernel half. New top-level
-    /// entries there would be missing from the others.
-    shared: bool,
 }
 
 impl AddressSpace {
     /// An address space with nothing mapped.
     pub fn new(frames: &mut FrameAllocator, memory: DirectMap) -> Result<Self, MapError> {
         let root = new_table(frames, memory)?;
-        Ok(Self {
-            root,
-            memory,
-            shared: false,
-        })
+        Ok(Self { root, memory })
     }
 
-    /// An address space for a program. It has the same kernel half as this one
-    /// and an empty user half.
-    pub fn new_user(&mut self, frames: &mut FrameAllocator) -> Result<Self, MapError> {
-        let space = Self::new(frames, self.memory)?;
-        self.shared = true;
+    /// The address space of a program, which lives in the frame `root`.
+    ///
+    /// # Safety
+    /// The frame must hold what [`Self::prepare_user`] put there, and every
+    /// change since then must have come from this type.
+    pub unsafe fn user(root: Frame, memory: DirectMap) -> Self {
+        Self { root, memory }
+    }
+
+    /// Makes a frame of zeros into an address space for a program, with the
+    /// same kernel half as this one. The kernel half must not get new top-level
+    /// entries afterwards, because they would be missing here.
+    ///
+    /// # Safety
+    /// Nothing else may use the frame.
+    pub unsafe fn prepare_user(&self, root: Frame) {
         for index in ENTRIES / 2..ENTRIES {
             let entry = |root| self.memory.pointer::<u64>(root).wrapping_add(index);
-            // SAFETY: both roots are live tables, and the new one isn't in use.
-            unsafe { entry(space.root).write_volatile(entry(self.root).read_volatile()) };
+            // SAFETY: this space's root is a live table, and the caller vouches
+            // for the new one.
+            unsafe { entry(root).write_volatile(entry(self.root).read_volatile()) };
         }
-        Ok(space)
     }
 
-    /// Frees the user half: every table and every frame mapped there.
+    /// Empties the user half. Calls `f` with every frame that was mapped there,
+    /// and every table it needed.
     ///
     /// # Safety
-    /// The address space must not be active, and its user frames must not be
-    /// used anywhere else.
-    pub unsafe fn destroy_user(self, frames: &mut FrameAllocator) {
-        let end = ENTRIES / 2;
+    /// The address space must not be active.
+    pub unsafe fn clear_user(&mut self, mut f: impl FnMut(Frame)) {
         // SAFETY: the caller guarantees that nothing uses the user half.
-        unsafe { self.free_entries(frames, self.root, 0..end, 3) };
-        frames.free(self.root).expect("the root was allocated");
+        unsafe { self.clear_entries(self.root, 0..ENTRIES / 2, 3, &mut f) };
     }
 
-    /// Frees what a range of entries points to, and everything below that.
+    /// Clears a range of entries, after everything below them.
     ///
     /// # Safety
-    /// As for [`Self::destroy_user`].
-    unsafe fn free_entries(
+    /// As for [`Self::clear_user`].
+    unsafe fn clear_entries(
         &self,
-        frames: &mut FrameAllocator,
         table: Frame,
         range: Range<usize>,
         level: u32,
+        f: &mut impl FnMut(Frame),
     ) {
         for index in range {
+            let entry = self.memory.pointer::<u64>(table).wrapping_add(index);
             // SAFETY: `table` is a live table of this address space.
-            let value = unsafe {
-                self.memory
-                    .pointer::<u64>(table)
-                    .wrapping_add(index)
-                    .read_volatile()
-            };
+            let value = unsafe { entry.read_volatile() };
             if value & PRESENT == 0 {
                 continue;
             }
             let frame = Frame::containing(value & ADDRESS);
-            if level > 0 {
-                // SAFETY: as for this function.
-                unsafe { self.free_entries(frames, frame, 0..ENTRIES, level - 1) };
+            // SAFETY: as for this function.
+            unsafe {
+                if level > 0 {
+                    self.clear_entries(frame, 0..ENTRIES, level - 1, f);
+                }
+                entry.write_volatile(0);
             }
-            frames.free(frame).expect("the frame was allocated");
+            f(frame);
         }
     }
 
-    /// Maps one page to a frame. Programs can use it if it's in the user half.
+    /// Maps one kernel page to a frame, with new page tables where needed.
     ///
     /// # Safety
     /// The new mapping must not break memory safety, for example by making
@@ -160,38 +168,60 @@ impl AddressSpace {
         frame: Frame,
         access: Access,
     ) -> Result<(), MapError> {
+        loop {
+            // SAFETY: the caller vouches for the mapping.
+            match unsafe { self.map_with_tables(page, frame, access) } {
+                Err(MapError::NoTable) => {
+                    let table = new_table(frames, self.memory)?;
+                    // SAFETY: the table is new and empty.
+                    unsafe { self.add_table(page, table) }?;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    /// Maps one page to a frame. Programs can use it if it's in the user half.
+    ///
+    /// # Safety
+    /// As for [`Self::map`].
+    pub unsafe fn map_with_tables(
+        &mut self,
+        page: u64,
+        frame: Frame,
+        access: Access,
+    ) -> Result<(), MapError> {
         if !page.is_multiple_of(FRAME_SIZE) || !is_canonical(page) {
             return Err(MapError::BadAddress);
         }
-        let user = if page < USER_END { USER } else { 0 };
-        let mut table = self.root;
-        for level in [3, 2, 1] {
-            let entry = self.entry(table, page, level);
-            // SAFETY: `entry` returns a pointer into a table this owns.
-            let value = unsafe { entry.read_volatile() };
-            table = if value & PRESENT != 0 {
-                Frame::containing(value & ADDRESS)
-            } else {
-                assert!(
-                    level != 3 || user != 0 || !self.shared,
-                    "other address spaces would miss this kernel mapping"
-                );
-                let new = new_table(frames, self.memory)?;
-                // The last level sets the real permissions.
-                // SAFETY: as above.
-                unsafe { entry.write_volatile(new.address() | PRESENT | WRITABLE | user) };
-                new
-            };
-        }
-        let entry = self.entry(table, page, 0);
-        // SAFETY: as above. The caller vouches for the mapping itself. The CPU
-        // doesn't cache missing entries, so there is nothing to flush.
+        let entry = self.find_entry(page).map_err(|_| MapError::NoTable)?;
+        // SAFETY: the entry is in a table this owns, and the caller vouches for
+        // the mapping itself. The CPU doesn't cache missing entries, so there
+        // is nothing to flush.
         unsafe {
             if entry.read_volatile() & PRESENT != 0 {
                 return Err(MapError::AlreadyMapped);
             }
-            entry.write_volatile(frame.address() | access.bits() | user);
+            entry.write_volatile(frame.address() | access.bits() | user_bit(page));
         }
+        Ok(())
+    }
+
+    /// Adds the next page table that a page needs.
+    ///
+    /// # Safety
+    /// The frame must be all zeros, and nothing else may use it.
+    pub unsafe fn add_table(&mut self, page: u64, table: Frame) -> Result<(), MapError> {
+        if !is_canonical(page) {
+            return Err(MapError::BadAddress);
+        }
+        let Err(missing) = self.find_entry(page) else {
+            return Err(MapError::AlreadyMapped);
+        };
+        // The last level sets the real permissions.
+        let value = table.address() | PRESENT | WRITABLE | user_bit(page);
+        // SAFETY: the entry is in a table this owns, and is empty.
+        unsafe { missing.write_volatile(value) };
         Ok(())
     }
 
@@ -225,19 +255,26 @@ impl AddressSpace {
 
     /// The last-level entry of a mapped address.
     fn last_entry(&self, address: u64) -> Option<*mut u64> {
+        let entry = self.find_entry(address).ok()?;
+        // SAFETY: the entry is in a table this owns.
+        let present = unsafe { entry.read_volatile() } & PRESENT != 0;
+        present.then_some(entry)
+    }
+
+    /// The last-level entry for an address, or else the empty entry above it
+    /// where a table is missing.
+    fn find_entry(&self, address: u64) -> Result<*mut u64, *mut u64> {
         let mut table = self.root;
         for level in [3, 2, 1] {
+            let entry = self.entry(table, address, level);
             // SAFETY: `entry` returns a pointer into a table this owns.
-            let value = unsafe { self.entry(table, address, level).read_volatile() };
+            let value = unsafe { entry.read_volatile() };
             if value & PRESENT == 0 {
-                return None;
+                return Err(entry);
             }
             table = Frame::containing(value & ADDRESS);
         }
-        let entry = self.entry(table, address, 0);
-        // SAFETY: as above.
-        let present = unsafe { entry.read_volatile() } & PRESENT != 0;
-        present.then_some(entry)
+        Ok(self.entry(table, address, 0))
     }
 
     /// The physical address of the top-level table.
@@ -279,6 +316,20 @@ fn new_table(frames: &mut FrameAllocator, memory: DirectMap) -> Result<Frame, Ma
     // covers it.
     unsafe { memory.pointer::<Table>(frame).write([0; ENTRIES]) };
     Ok(frame)
+}
+
+/// Whether programs can map memory there.
+pub fn is_user_page(page: u64) -> bool {
+    USER_PAGES.contains(&page) && page.is_multiple_of(FRAME_SIZE)
+}
+
+/// Whether an address is in the lower half, which belongs to programs.
+pub fn is_user_address(address: u64) -> bool {
+    address < USER_END
+}
+
+const fn user_bit(page: u64) -> u64 {
+    if page < USER_END { USER } else { 0 }
 }
 
 /// Bits 47 to 63 of a usable address are all equal.

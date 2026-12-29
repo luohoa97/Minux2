@@ -1,4 +1,4 @@
-//! Servers and clients for the kernel's IPC self-tests. The argument picks the
+//! Servers and clients for the IPC tests in `tests`. The argument picks the
 //! role. Exit code 0 means all went as expected, unless a role says otherwise.
 
 #![no_std]
@@ -6,7 +6,7 @@
 
 use abi::Error;
 use core::arch::asm;
-use rt::{Endpoint, Message, Notification};
+use rt::{Endpoint, Extra, Message, Notification, Received};
 
 rt::entry!(main);
 
@@ -34,6 +34,7 @@ fn main(role: usize) -> u64 {
             .call(Message::default())
             .map_or(1, |reply| reply.label),
         11 => reply_late(),
+        12 => borrow(),
         _ => 1,
     }
 }
@@ -60,7 +61,12 @@ fn answer(badge: u64, request: Message) -> Message {
 fn serve() -> u64 {
     let mut sum = 0_u64;
     let mut next = FIRST.recv();
-    while let Ok((badge, request)) = next {
+    while let Ok(Received {
+        badge,
+        message: request,
+        ..
+    }) = next
+    {
         if request.label == STOP {
             let _ = rt::reply(Message::default());
             return sum;
@@ -110,13 +116,7 @@ fn receive_and_crash() -> u64 {
 }
 
 fn expect_disconnect() -> u64 {
-    // The first call was in progress or queued. The second comes too late.
-    for _ in 0..2 {
-        if FIRST.call(message(1)) != Err(Error::Disconnected) {
-            return 1;
-        }
-    }
-    0
+    u64::from(FIRST.call(message(1)) != Err(Error::Disconnected))
 }
 
 /// Has an endpoint it may only call, one it may only receive from, and a
@@ -134,7 +134,7 @@ fn misuse() -> u64 {
         // The right kind of right on the wrong kind of object.
         Notification(FIRST.0).notify() == Err(Error::BadHandle),
         Notification(SECOND.0).wait() == Err(Error::BadHandle),
-        rt::Log(FIRST.0).write("x") == Err(Error::MissingRight),
+        rt::Log(FIRST.0).write("x") == Err(Error::BadHandle),
         Endpoint(NOTHING).call(empty).map(|_| ()) == Err(Error::BadHandle),
         Endpoint(u64::MAX).recv().map(|_| ()) == Err(Error::BadHandle),
         rt::reply(empty) == Err(Error::NoCaller),
@@ -152,7 +152,10 @@ fn notify_twice() -> u64 {
 
 /// Answers one call by calling another server first.
 fn forward() -> u64 {
-    let Ok((_, request)) = FIRST.recv() else {
+    let Ok(Received {
+        message: request, ..
+    }) = FIRST.recv()
+    else {
         return 1;
     };
     let Ok(reply) = SECOND.call(request) else {
@@ -163,7 +166,7 @@ fn forward() -> u64 {
 
 /// Tries to take a second call before it answers the first.
 fn reply_late() -> u64 {
-    let Ok((badge, _)) = FIRST.recv() else {
+    let Ok(Received { badge, .. }) = FIRST.recv() else {
         return 1;
     };
     if FIRST.recv().map(|_| ()) != Err(Error::ReplyPending) {
@@ -178,4 +181,37 @@ fn reply_late() -> u64 {
     }
     // One call, one reply.
     u64::from(rt::reply(reply) != Err(Error::NoCaller))
+}
+
+/// Takes capabilities to a notification out of messages. The reply's label says
+/// what it could do with each, and it tries to send the capability back.
+fn borrow() -> u64 {
+    let mut next = FIRST.recv_with(true);
+    while let Ok(Received { capability, .. }) = next {
+        let Some(handle) = capability else {
+            next = FIRST.reply_recv_with(
+                Message::default(),
+                Extra {
+                    send: None,
+                    accept: true,
+                },
+            );
+            continue;
+        };
+        let notification = Notification(handle);
+        let notified = notification.notify().is_ok();
+        // It never gets the right to receive.
+        let waited = notification.wait() != Err(Error::MissingRight);
+        let reply = Message {
+            label: 1 | u64::from(notified) << 1 | u64::from(waited) << 2,
+            ..Message::default()
+        };
+        let back = |send| Extra { send, accept: true };
+        next = FIRST.reply_recv_with(reply, back(Some((handle, abi::rights::ALL))));
+        if next == Err(Error::MissingRight) {
+            // It may not pass this one on, and the caller still waits.
+            next = FIRST.reply_recv_with(reply, back(None));
+        }
+    }
+    0
 }

@@ -5,25 +5,19 @@
 //! straight into the receiver's.
 
 use crate::{
-    process::{HANDLES, Process},
-    syscall::lookup_error,
+    kernel,
     thread::{self, MAX_THREADS, Wake},
     trap::TrapFrame,
 };
 use abi::Error;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use kcore::{
-    capability::{LookupError, Table},
-    ipc::{
-        CallOutcome, EndpointId, NotificationId, ReceiveError, ReceiveOutcome, Receiver, Router,
-        WaitOutcome,
-    },
+    capability::Rights,
+    ipc::{CallOutcome, Notifier, ReceiveOutcome, Receiver, ReplyPending, Router, WaitOutcome},
+    object::ObjectId,
 };
 
-/// How many endpoints there can be, and how many notifications.
-const MAX_OBJECTS: usize = 16;
-
-static mut ROUTER: Router<MAX_THREADS, MAX_OBJECTS> = Router::new();
+static mut ROUTER: Router<MAX_THREADS> = Router::new();
 
 /// Whether a thread that hands over a message and blocks switches straight to
 /// the receiver. Otherwise the receiver waits for its turn in the scheduler.
@@ -42,43 +36,36 @@ pub fn use_fast_path(on: bool) {
 }
 
 /// Runs `f` on the router. `f` must not switch threads.
-fn with_router<T>(f: impl FnOnce(&mut Router<MAX_THREADS, MAX_OBJECTS>) -> T) -> T {
+fn with_router<T>(f: impl FnOnce(&mut Router<MAX_THREADS>) -> T) -> T {
     thread::assert_interrupts_off();
     let router = &raw mut ROUTER;
     // SAFETY: with interrupts off on one CPU, nothing else is using this.
     f(unsafe { &mut *router })
 }
 
-pub fn create_endpoint() -> Option<EndpointId> {
-    with_router(Router::create_endpoint)
-}
-
-pub fn create_notification() -> Option<NotificationId> {
-    with_router(Router::create_notification)
-}
-
 /// Sends the current thread's message and waits for the reply.
 pub fn call(handle: u64) -> Result<(), Error> {
     let caller = thread::current();
-    let to = find(|table| table.sender(handle))?;
+    let to = kernel::with(|k| k.look_up(|objects, table| objects.sender(table, handle)))?;
+    check_capability(caller)?;
     match with_router(|router| router.call(caller, to)) {
-        Ok(CallOutcome::Deliver { server }) => {
+        CallOutcome::Deliver { server } => {
             copy_message(caller, server);
             set_value(server, to.badge());
             hand_over(server)
         }
-        Ok(CallOutcome::Block) => thread::block(),
-        Err(kcore::ipc::Disconnected) => Err(Error::Disconnected),
+        CallOutcome::Block => thread::block(),
     }
 }
 
 pub fn receive(handle: u64) -> Result<(), Error> {
-    let from = find(|table| table.receiver(handle))?;
+    let from = find_receiver(handle)?;
     take_call(from).unwrap_or_else(|Blocked| thread::block())
 }
 
 pub fn reply() -> Result<(), Error> {
     let server = thread::current();
+    check_capability(server)?;
     let caller = with_router(|router| router.reply(server)).ok_or(Error::NoCaller)?;
     copy_message(server, caller);
     thread::wake(caller, Ok(()));
@@ -88,7 +75,8 @@ pub fn reply() -> Result<(), Error> {
 pub fn reply_receive(handle: u64) -> Result<(), Error> {
     let server = thread::current();
     // Before replying, so that a bad handle changes nothing.
-    let from = find(|table| table.receiver(handle))?;
+    let from = find_receiver(handle)?;
+    check_capability(server)?;
     let caller = with_router(|router| router.reply(server));
     if let Some(caller) = caller {
         copy_message(server, caller);
@@ -106,18 +94,32 @@ pub fn reply_receive(handle: u64) -> Result<(), Error> {
 }
 
 pub fn notify(handle: u64) -> Result<(), Error> {
-    let to = find(|table| table.notifier(handle))?;
-    if let Some((thread, bits)) = with_router(|router| router.notify(to)) {
+    let to = kernel::with(|k| k.look_up(|objects, table| objects.notifier(table, handle)))?;
+    signal(to);
+    Ok(())
+}
+
+/// Notifies a notification, unless it's gone.
+pub fn signal(to: Notifier) {
+    let woken = kernel::with(|kernel| {
+        let pending = kernel.objects.bits(to.notification())?;
+        with_router(|router| router.notify(to, pending))
+    });
+    if let Some((thread, bits)) = woken {
         set_value(thread, bits);
         thread::wake(thread, Ok(()));
     }
-    Ok(())
 }
 
 pub fn wait(handle: u64) -> Result<(), Error> {
     let thread = thread::current();
-    let on = find(|table| table.waiter(handle))?;
-    match with_router(|router| router.wait(thread, on)) {
+    let outcome = kernel::with(|kernel| {
+        let on = kernel.look_up(|objects, table| objects.waiter(table, handle))?;
+        let pending = kernel.objects.bits(on.notification());
+        let pending = pending.expect("it was just looked up");
+        Ok(with_router(|router| router.wait(thread, on, pending)))
+    })?;
+    match outcome {
         WaitOutcome::Ready { bits } => {
             set_value(thread, bits);
             Ok(())
@@ -126,21 +128,18 @@ pub fn wait(handle: u64) -> Result<(), Error> {
     }
 }
 
-/// Wakes everyone who would otherwise wait forever for a program that ended.
-pub fn program_ended(thread: usize, process: &Process) {
+/// Wakes the caller that would otherwise wait forever for a thread that ended.
+pub fn thread_ended(thread: usize) {
     if let Some(caller) = with_router(|router| router.remove(thread)) {
         thread::wake(caller, Err(Error::Disconnected));
     }
-    for endpoint in process.capabilities.receivable() {
-        let still_served = thread::any_other_program(thread, |other| {
-            other.capabilities.receivable().any(|e| e == endpoint)
-        });
-        if !still_served {
-            let released = with_router(|router| router.close(endpoint));
-            for (thread, _) in released.iter().enumerate().filter(|(_, r)| **r) {
-                thread::wake(thread, Err(Error::Disconnected));
-            }
-        }
+}
+
+/// Wakes everyone who waits on an endpoint or notification that is going away.
+pub fn object_destroyed(id: ObjectId) {
+    let released = with_router(|router| router.release(id));
+    for (thread, _) in released.iter().enumerate().filter(|(_, r)| **r) {
+        thread::wake(thread, Err(Error::Disconnected));
     }
 }
 
@@ -157,8 +156,7 @@ fn take_call(from: Receiver) -> Result<Wake, Blocked> {
             Ok(Ok(()))
         }
         Ok(ReceiveOutcome::Block) => Err(Blocked),
-        Err(ReceiveError::ReplyPending) => Ok(Err(Error::ReplyPending)),
-        Err(ReceiveError::Disconnected) => Ok(Err(Error::Disconnected)),
+        Err(ReplyPending) => Ok(Err(Error::ReplyPending)),
     }
 }
 
@@ -173,23 +171,52 @@ fn hand_over(next: usize) -> Wake {
     }
 }
 
-/// Looks something up in the current program's capabilities.
-fn find<T>(f: impl FnOnce(&Table<HANDLES>) -> Result<T, LookupError>) -> Result<T, Error> {
-    thread::with_process(|process| f(&process.capabilities)).map_err(lookup_error)
+fn find_receiver(handle: u64) -> Result<Receiver, Error> {
+    kernel::with(|k| k.look_up(|objects, table| objects.receiver(table, handle)))
 }
 
-/// Copies the message registers of one thread in a syscall to another.
+/// Refuses a message whose capability can't be sent, before anything happens.
+fn check_capability(sender: usize) -> Result<(), Error> {
+    // SAFETY: the thread is in an IPC syscall, so its frame is in place.
+    let handle = unsafe { (*thread::user_frame(sender)).r12 };
+    if handle == abi::NO_CAPABILITY {
+        return Ok(());
+    }
+    kernel::with(|k| k.look_up(|_, table| table.grantable(handle))).map(|_| ())
+}
+
+/// Copies the message of one thread in an IPC syscall to another.
 fn copy_message(from: usize, to: usize) {
-    let (from, to): (*const TrapFrame, _) = (thread::user_frame(from), thread::user_frame(to));
+    let (source, target): (*const TrapFrame, _) =
+        (thread::user_frame(from), thread::user_frame(to));
     // SAFETY: both threads are in an IPC syscall, so their frames are in place,
     // and nothing holds a reference to them.
     unsafe {
-        (*to).rsi = (*from).rsi;
-        (*to).rdx = (*from).rdx;
-        (*to).r10 = (*from).r10;
-        (*to).r8 = (*from).r8;
-        (*to).r9 = (*from).r9;
+        (*target).rsi = (*source).rsi;
+        (*target).rdx = (*source).rdx;
+        (*target).r10 = (*source).r10;
+        (*target).r8 = (*source).r8;
+        (*target).r9 = (*source).r9;
+        let accepts = (*target).r13 & abi::ACCEPT_CAPABILITY != 0;
+        let keep = Rights::from_bits((*source).r13 as u8);
+        let handle = (*source).r12;
+        (*target).r12 = if accepts && handle != abi::NO_CAPABILITY {
+            copy_capability(from, handle, keep, to).unwrap_or(abi::NO_CAPABILITY)
+        } else {
+            abi::NO_CAPABILITY
+        };
     }
+}
+
+/// Fails if the receiver's table is full, or if the capability is gone since
+/// the sender blocked.
+fn copy_capability(from: usize, handle: u64, keep: Rights, to: usize) -> Option<u64> {
+    let (from, to) = (thread::program_of(from), thread::program_of(to));
+    kernel::with(|kernel| {
+        let capability = kernel.with_table(from.capabilities, |table| table.grantable(handle));
+        let copy = capability.ok()?.copy(keep, 0).ok()?;
+        kernel.insert(to.capabilities, copy).ok()
+    })
 }
 
 /// Sets the register that returns a badge or notification bits.

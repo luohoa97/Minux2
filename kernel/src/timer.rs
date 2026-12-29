@@ -2,7 +2,7 @@
 //! They are simpler than the APIC, and enough for one CPU.
 
 use crate::{
-    cpu,
+    cpu, interrupts,
     memory::Memory,
     port::{inb, outb},
     trap::IRQ_BASE,
@@ -15,11 +15,7 @@ const PIT_FREQUENCY: u64 = 1_193_182;
 const PIT_CHANNEL_0: u16 = 0x40;
 const PIT_COMMAND: u16 = 0x43;
 
-const PRIMARY_COMMAND: u16 = 0x20;
-const PRIMARY_DATA: u16 = 0x21;
-const SECONDARY_COMMAND: u16 = 0xa0;
-const SECONDARY_DATA: u16 = 0xa1;
-const END_OF_INTERRUPT: u8 = 0x20;
+const TIMER_LINE: u16 = 0;
 
 const APIC_BASE_MSR: u32 = 0x1b;
 /// The local APIC's LINT0 input, which the legacy controller is wired to.
@@ -37,17 +33,8 @@ pub unsafe fn init(memory: &mut Memory) {
     // SAFETY: the caller loaded the IDT, which has gates for all 16 lines. The
     // remaining writes only program the timer and interrupt controllers.
     unsafe {
-        // Move the lines off the CPU exception vectors, then unmask line 0.
-        outb(PRIMARY_COMMAND, 0x11); // initialise, expect three more bytes
-        outb(SECONDARY_COMMAND, 0x11);
-        outb(PRIMARY_DATA, IRQ_BASE);
-        outb(SECONDARY_DATA, IRQ_BASE + 8);
-        outb(PRIMARY_DATA, 1 << 2); // the secondary is on line 2
-        outb(SECONDARY_DATA, 2);
-        outb(PRIMARY_DATA, 0x01); // 8086 mode
-        outb(SECONDARY_DATA, 0x01);
-        outb(PRIMARY_DATA, !1);
-        outb(SECONDARY_DATA, !0);
+        interrupts::init(IRQ_BASE);
+        interrupts::unmask(TIMER_LINE);
 
         // Limine leaves this input masked.
         let apic = memory.map_device(apic_base());
@@ -69,13 +56,7 @@ fn apic_base() -> u64 {
 
 pub fn on_interrupt() {
     TICKS.fetch_add(1, Ordering::Relaxed);
-    acknowledge();
-}
-
-/// Lets the primary controller deliver the next interrupt.
-pub fn acknowledge() {
-    // SAFETY: this only tells the controller that the interrupt was handled.
-    unsafe { outb(PRIMARY_COMMAND, END_OF_INTERRUPT) };
+    interrupts::end(TIMER_LINE);
 }
 
 pub fn ticks() -> u64 {

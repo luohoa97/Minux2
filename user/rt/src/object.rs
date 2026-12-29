@@ -1,0 +1,121 @@
+//! Syscalls that make, share and destroy kernel objects.
+
+use crate::syscall;
+use abi::Error;
+
+/// A syscall that can't break this program's memory safety, and returns
+/// nothing.
+pub(crate) fn simple(number: u64, [a, b, c]: [u64; 3]) -> Result<(), Error> {
+    value(number, [a, b, c, 0]).map(|_| ())
+}
+
+/// The same for one that returns a value.
+pub(crate) fn value(number: u64, [a, b, c, d]: [u64; 4]) -> Result<u64, Error> {
+    // SAFETY: the callers only use syscalls that leave this program's memory
+    // alone.
+    unsafe { syscall(number, [a, b, c, d, 0, 0]) }.map(|[value, ..]| value)
+}
+
+/// Makes an object of an [`abi::kind`] and returns its handle.
+pub fn make(region: u64, kind: u64) -> Result<u64, Error> {
+    value(abi::RETYPE, [region, kind, 0, 0])
+}
+
+/// Splits off a smaller region of untyped memory.
+pub fn make_region(region: u64, frames: u64) -> Result<u64, Error> {
+    value(abi::RETYPE, [region, abi::kind::UNTYPED, frames, 0])
+}
+
+/// Destroys everything made from a region. The kernel refuses while any of it is
+/// mapped somewhere outside the region.
+pub fn reset(region: u64) -> Result<(), Error> {
+    simple(abi::RESET, [region, 0, 0])
+}
+
+/// Copies a capability within this program's own table.
+pub fn copy(handle: u64, rights: u8, badge: u64) -> Result<u64, Error> {
+    value(abi::COPY, [handle, rights.into(), badge, abi::OWN_TABLE])
+}
+
+/// Copies a capability to another table, and returns the handle there.
+pub fn copy_to(table: u64, handle: u64, rights: u8, badge: u64) -> Result<u64, Error> {
+    value(abi::COPY, [handle, rights.into(), badge, table])
+}
+
+/// Copies a capability for only some of its ports or interrupts.
+pub fn narrow(handle: u64, first: u16, last: u16) -> Result<u64, Error> {
+    value(abi::NARROW, [handle, first.into(), last.into(), 0])
+}
+
+pub fn delete(handle: u64) -> Result<(), Error> {
+    simple(abi::DELETE, [handle, 0, 0])
+}
+
+/// Maps a frame, in this program or another.
+///
+/// # Safety
+/// In this program, nothing may already use the address, and Rust code must
+/// treat the memory as shared if anyone else can write to it.
+pub unsafe fn map(space: u64, frame: u64, address: u64, access: u64) -> Result<(), Error> {
+    value(abi::MAP, [space, frame, address, access]).map(|_| ())
+}
+
+/// # Safety
+/// In this program, nothing may use the memory any more.
+pub unsafe fn unmap(space: u64, address: u64) -> Result<(), Error> {
+    simple(abi::UNMAP, [space, address, 0])
+}
+
+pub fn map_table(space: u64, table: u64, address: u64) -> Result<(), Error> {
+    simple(abi::MAP_TABLE, [space, table, address])
+}
+
+/// Notifies `notification` when a thread ends.
+pub fn watch(thread: u64, notification: u64) -> Result<(), Error> {
+    simple(abi::WATCH, [thread, notification, 0])
+}
+
+/// Turns interrupts into notifications.
+pub fn bind(interrupt: u64, notification: u64) -> Result<(), Error> {
+    simple(abi::BIND, [interrupt, notification, 0])
+}
+
+pub fn acknowledge(interrupt: u64) -> Result<(), Error> {
+    simple(abi::ACKNOWLEDGE, [interrupt, 0, 0])
+}
+
+pub fn port_read(ports: u64, port: u16) -> Result<u8, Error> {
+    value(abi::PORT_READ, [ports, port.into(), 0, 0]).map(|value| value as u8)
+}
+
+pub fn port_write(ports: u64, port: u16, value: u8) -> Result<(), Error> {
+    simple(abi::PORT_WRITE, [ports, port.into(), value.into()])
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    NotStarted,
+    Running,
+    Exited(u64),
+    /// By a CPU exception. The address is only for page faults.
+    Killed {
+        vector: u64,
+        error: u64,
+        address: u64,
+    },
+}
+
+pub fn status(thread: u64) -> Result<Status, Error> {
+    // SAFETY: only returns values.
+    let [state, code, error, address] = unsafe { syscall(abi::STATUS, [thread, 0, 0, 0, 0, 0]) }?;
+    Ok(match state {
+        abi::state::NOT_STARTED => Status::NotStarted,
+        abi::state::RUNNING => Status::Running,
+        abi::state::EXITED => Status::Exited(code),
+        _ => Status::Killed {
+            vector: code,
+            error,
+            address,
+        },
+    })
+}
