@@ -346,7 +346,7 @@ fn finds_directories_for_tree() {
 
 #[test]
 fn limits_downloads() {
-    let all = "window\nservices\nprograms\nend\nrestart\npower\npermissions\nlauncher\ngpu\nsound\n\
+    let all = "window\nservices\nprograms\nend\nrestart\npower\naccounts\npermissions\nlauncher\ngpu\nsound\n\
         terminal\nshell\npicker\nnetwork internet\ndirectory\narguments cat: read\ndirectory ~/Documents\n\
         directory /etc\ndirectory ~/Pictures/Two words\ndirectory /usr/share/fonts\n\
         directory /usr/share/../../var\ndirectory /usr/shared";
@@ -354,7 +354,12 @@ fn limits_downloads() {
     assert!(needs.window && needs.console && needs.sound && needs.picker);
     assert!(!needs.services && !needs.programs && !needs.end && !needs.restart);
     assert!(
-        !needs.power && !needs.permissions && !needs.launcher && !needs.gpu && !needs.directory
+        !needs.power
+            && !needs.accounts
+            && !needs.permissions
+            && !needs.launcher
+            && !needs.gpu
+            && !needs.directory
     );
     assert!(!needs.terminal && !needs.shell);
     let wants: Vec<_> = needs.wants().map(|want| want.to_string()).collect();

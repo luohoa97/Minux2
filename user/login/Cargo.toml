@@ -1,0 +1,28 @@
+[package]
+name = "login"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "login"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+cairo = { path = "../cairo" }
+fontconfig = { path = "../fontconfig" }
+minux-libc = { path = "../libc" }
+libwayland = { path = "../libwayland" }
+pixman = { path = "../pixman" }
+rt = { path = "../rt" }
+weston-toolkit = { path = "../weston-toolkit" }
+xkbcommon = { path = "../xkbcommon" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

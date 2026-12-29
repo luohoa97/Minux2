@@ -13,6 +13,8 @@ const ENOENT: i32 = 2;
 const EIO: i32 = 5;
 pub const EBADF: i32 = 9;
 pub const ENOMEM: i32 = 12;
+pub const EACCES: i32 = 13;
+pub const EEXIST: i32 = 17;
 pub const EINVAL: i32 = 22;
 pub const ENOSYS: i32 = 38;
 
@@ -106,6 +108,15 @@ extern "C" fn __popcountdi2(number: u64) -> i32 {
 #[unsafe(no_mangle)]
 extern "C" fn getpid() -> i32 {
     1
+}
+
+/// The number of the first thread is that of the program, as on Linux.
+#[unsafe(no_mangle)]
+extern "C" fn gettid() -> i32 {
+    match threads::number() {
+        threads::MAIN => getpid(),
+        other => getpid() + 1 + other as i32,
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -528,6 +539,7 @@ unsafe extern "C" fn syscall(
     limit: *const Time,
 ) -> i64 {
     const FUTEX: i64 = 202;
+    const GETTID: i64 = 186;
     const WAIT: i32 = 0;
     const WAKE: i32 = 1;
     const WAIT_BITS: i32 = 9;
@@ -535,6 +547,9 @@ unsafe extern "C" fn syscall(
     /// The private and clock flags make no difference here.
     const OPERATION: i32 = 0x7f;
 
+    if number == GETTID {
+        return gettid().into();
+    }
     if number != FUTEX {
         return set_errno(ENOSYS).into();
     }

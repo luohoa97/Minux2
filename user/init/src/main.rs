@@ -16,7 +16,9 @@ use core::{
 };
 use pci::Found;
 use rt::{
-    Endpoint, Event, Log, Message, Notification, clock, files,
+    Endpoint, Event, Log, Message, Notification,
+    accounts::{self, User},
+    clock, files,
     loader::{Child, LoadError, WINDOW, add_tables, map_whole_file},
     names, network,
     object::{self, Status, copy, delete, make, make_region, narrow, reset, status, watch},
@@ -28,8 +30,8 @@ use rt::{
     start::{Builder, Full},
 };
 use service_list::{
-    COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY, NETWORK,
-    PERMISSIONS, PICKER, SOUND, Service, Storage, check, client_badge,
+    ACCOUNTS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
+    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Storage, When, check, client_badge, in_home,
 };
 use virtio::LOCATION;
 
@@ -64,6 +66,7 @@ const _: () = assert!(ASKS + MAX_OPENERS <= 64);
 /// kind of thing.
 const MAY_RESTART: u64 = 1;
 const MAY_TURN_OFF: u64 = 2;
+const MAY_LOG_IN: u64 = 3;
 
 /// How long the files may take to get to the disk before the computer turns off.
 const SAVED_WITHIN: NonZeroU32 = NonZeroU32::new(30_000).unwrap();
@@ -73,6 +76,8 @@ enum Asked {
     Restart(usize),
     PowerOff,
     Reboot,
+    LogIn(User),
+    LogOut,
 }
 
 macro_rules! log {
@@ -87,6 +92,8 @@ enum Next {
     Restart,
     Stop,
     GiveUp,
+    /// It starts again once someone logs in or out.
+    Wait,
 }
 
 /// What init keeps about each service. All but the thread outlives a restart.
@@ -128,6 +135,8 @@ struct Init {
     list_frame: u64,
     /// All memory for the pool. It stays the same when the service for that restarts.
     pool: [Option<u64>; MAX_POOL_REGIONS],
+    /// Who is logged in. Without a service for accounts, that never changes.
+    user: Option<User>,
     /// Where [`zone::find`] puts what it finds.
     zone: zone::Buffer,
     zone_length: usize,
@@ -214,6 +223,8 @@ fn main(argument: usize) -> u64 {
         44 => services::WITH_BUSY_DISK,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
+        60 => services::C_LAZY,
+        61 => services::C_GUARD,
         _ => services::CIRCLE,
     };
     if list == 45 {
@@ -353,8 +364,9 @@ impl Init {
                 return Err(Error::BadArgument);
             }
         }
-        // Reading a program takes a page table for every 2 MB, and there are some above those.
-        // The rest is for init's own objects, of which a long list needs more.
+        // Reading a program takes a page table for every 2 MB, each time with a spare one that
+        // nothing gets back, and there are some above those. The rest is for init's own objects,
+        // of which a long list needs more.
         let mut total = 96;
         for (i, service) in services.iter().enumerate() {
             total += service.frames + abi::TABLE_FRAMES + 2;
@@ -362,7 +374,7 @@ impl Init {
             if let Some(file) = service.loaded.and_then(|name| files.find(name))
                 && is_new
             {
-                total += object::file(file)?.0.div_ceil(2 << 20) + 1;
+                total += 2 * object::file(file)?.0.div_ceil(2 << 20) + 1;
             }
         }
         let Ok(memory) = make_first_region(regions, total) else {
@@ -467,6 +479,10 @@ impl Init {
             devices,
             list,
             list_frame,
+            user: match services.iter().any(|s| s.extras.contains(&Extra::Sessions)) {
+                true => None,
+                false => Some(User::first()),
+            },
             zone,
             zone_length,
         })
@@ -488,7 +504,11 @@ impl Init {
         loop {
             self.start_what_can()?;
             for (i, running) in self.running.iter().flatten().enumerate() {
-                self.list.update(i, running.state, running.restarts);
+                let state = match running.state {
+                    State::Waiting if !self.may_run(i) => State::Stopped,
+                    state => state,
+                };
+                self.list.update(i, state, running.restarts);
             }
             let busy = |r: &Running| r.state != State::Stopped;
             let mut once = self.services.iter().zip(&self.running);
@@ -521,16 +541,15 @@ impl Init {
                     let (answer, asked) = self.decide(request.badge, request.message);
                     // First, because the caller could end with what it asked for. It may be
                     // gone already.
-                    let _ = reply(Message {
-                        label: answer as u64,
-                        ..Message::default()
-                    });
+                    let _ = reply(answer);
                     match asked {
                         Some(Asked::Restart(i)) => {
                             self.end(i, Next::Restart, format_args!("someone asked for it"))?;
                         }
                         Some(Asked::PowerOff) => self.turn_off(false)?,
                         Some(Asked::Reboot) => self.turn_off(true)?,
+                        Some(Asked::LogIn(user)) => self.log_in(user)?,
+                        Some(Asked::LogOut) => self.log_out()?,
                         None => {}
                     }
                     continue;
@@ -554,7 +573,28 @@ impl Init {
     }
 
     /// What to do about a call. The badge says what the caller may ask for.
-    fn decide(&mut self, badge: u64, message: Message) -> (Answer, Option<Asked>) {
+    fn decide(&mut self, badge: u64, message: Message) -> (Message, Option<Asked>) {
+        let (answer, asked) = match (badge, message.label) {
+            (MAY_LOG_IN, accounts::WHO) => return (accounts::who_is_there(self.user), None),
+            (MAY_LOG_IN, accounts::BEGIN) => match (accounts::user_in(message), self.user) {
+                (Some(user), None) => (Answer::Done, Some(Asked::LogIn(user))),
+                // It asks again if it didn't get an answer in time.
+                (Some(user), Some(here)) if user == here => (Answer::Done, None),
+                (Some(_), Some(_)) => (Answer::InUse, None),
+                (None, _) => (Answer::Unknown, None),
+            },
+            (MAY_LOG_IN, accounts::END) => (Answer::Done, Some(Asked::LogOut)),
+            _ => self.decide_more(badge, message),
+        };
+        let answer = Message {
+            label: answer as u64,
+            ..Message::default()
+        };
+        (answer, asked)
+    }
+
+    /// The same for what has nothing to do with users.
+    fn decide_more(&mut self, badge: u64, message: Message) -> (Answer, Option<Asked>) {
         match (badge, message.label) {
             (MAY_RESTART, RESTART) => {
                 let [a, b, ..] = message.words.map(u64::to_le_bytes);
@@ -582,6 +622,62 @@ impl Init {
             (MAY_TURN_OFF, REBOOT) => (Answer::Done, Some(Asked::Reboot)),
             _ => (Answer::NotAllowed, None),
         }
+    }
+
+    /// Whether a service may run with whoever is logged in now.
+    fn may_run(&self, i: usize) -> bool {
+        match self.services[i].when {
+            When::Always => true,
+            When::LoggedIn => self.user.is_some(),
+            When::LoggedOut => self.user.is_none(),
+        }
+    }
+
+    /// Ends the login screen, and lets the user's services start.
+    fn log_in(&mut self, user: User) -> Result<(), Error> {
+        self.user = Some(user);
+        log!("init: {} is logged in", user.name.as_str());
+        self.end_those_that_may_not_run()
+    }
+
+    /// Ends all that works for the user, and all that could remember something of theirs.
+    fn log_out(&mut self) -> Result<(), Error> {
+        let Some(user) = self.user.take() else {
+            return Ok(());
+        };
+        log!("init: {} logs out", user.name.as_str());
+        // What someone opened doesn't open again by itself for the next one.
+        for (i, service) in self.services.iter().enumerate().rev() {
+            if service.keep != Keep::WhenAsked {
+                continue;
+            }
+            if matches!(self.running(i).state, State::Starting | State::Ready) {
+                self.end(i, Next::Stop, format_args!("nobody is logged in"))?;
+            }
+            self.running(i).state = State::Stopped;
+        }
+        self.end_those_that_may_not_run()?;
+        for (i, service) in self.services.iter().enumerate() {
+            if service.forgets && matches!(self.running(i).state, State::Starting | State::Ready) {
+                self.end(i, Next::Restart, format_args!("a user logged out"))?;
+                self.end_users(i, true, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn end_those_that_may_not_run(&mut self) -> Result<(), Error> {
+        // Those that use others mostly come after them.
+        for i in (0..self.services.len()).rev() {
+            if !self.may_run(i) && matches!(self.running(i).state, State::Starting | State::Ready) {
+                let why = match self.user {
+                    Some(_) => "someone is logged in",
+                    None => "nobody is logged in",
+                };
+                self.end(i, Next::Wait, format_args!("{why}"))?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether files could get lost if this service ended: the file service, and the
@@ -662,7 +758,7 @@ impl Init {
         let mut names = openable.iter();
         let stopped = names.find_map(|name| {
             let i = services.iter().position(|s| s.name == *name)?;
-            let can_open = services[i].keep == Keep::WhenAsked;
+            let can_open = services[i].keep == Keep::WhenAsked && self.may_run(i);
             (can_open && self.running(i).state == State::Stopped).then_some(i)
         });
         match stopped {
@@ -698,7 +794,8 @@ impl Init {
             let names_ready = i == 0 || self.state(self.services[0].name) == State::Ready;
             let mut uses = service.uses.iter();
             let uses_ready = uses.all(|u| self.state(u.provider) == State::Ready);
-            let ready = self.running(i).state == State::Waiting && names_ready && uses_ready;
+            let waits = self.running(i).state == State::Waiting && self.may_run(i);
+            let ready = waits && names_ready && uses_ready;
             if ready && let Err(error) = self.start(i) {
                 // The others may still be of use.
                 log!("init: {} can't start: {error:?}", service.name);
@@ -739,14 +836,29 @@ impl Init {
         let mut fits = page.argument(service.name);
         fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
-            let full = value.starts_with("~/").then(|| full_path(value));
+            let full = value.starts_with("~/").then(|| full_path(self.user, value));
             let value = full.as_ref().map_or(*value, Text::as_str);
             fits = fits.and(page.variable(name, value));
+        }
+        let user = self.user.filter(|_| service.when == When::LoggedIn);
+        if let Some(user) = &user {
+            let home = full_path(self.user, "~");
+            let mut number = Text::EMPTY;
+            fits = fits.and(write!(number, "{}", user.number).map_err(|_| Full));
+            for (name, value) in [
+                ("HOME", home.as_str()),
+                ("USER", user.name.as_str()),
+                ("USER_ID", number.as_str()),
+                ("PWD", home.as_str()),
+            ] {
+                fits = fits.and(page.variable(name, value));
+            }
         }
         // Drivers have no use for it.
         let zone = str::from_utf8(&self.zone[..self.zone_length]).unwrap_or_default();
         let sets_zone = service.environment.iter().any(|(name, _)| *name == "TZ");
-        if !zone.is_empty() && !service.environment.is_empty() && !sets_zone {
+        let has_use = user.is_some() || !service.environment.is_empty();
+        if !zone.is_empty() && has_use && !sets_zone {
             fits = fits.and(page.variable("TZ", zone));
         }
         for (extra, granted) in service.extras.iter().zip(grants) {
@@ -795,7 +907,7 @@ impl Init {
             let root = Endpoint(copy(provider, rights::SEND, root)?);
             let granted = match *extra {
                 Extra::Directory(path, rights) => {
-                    let path = full_path(path);
+                    let path = full_path(self.user, path);
                     files::grant(root, path.as_str(), rights, ANSWER_WITHIN)
                 }
                 Extra::Network(rules) => network::grant(root, rules, ANSWER_WITHIN),
@@ -974,6 +1086,15 @@ impl Init {
                 let keep = rights::SEND | rights::GRANT;
                 (copy(self.provider(i, role), keep, badge)?, keep)
             }
+            Extra::Accounts | Extra::LogIn => {
+                let badge = match extra {
+                    Extra::Accounts => accounts::FOR_USER,
+                    _ => accounts::LOGIN_SCREEN,
+                };
+                let keep = rights::SEND | rights::GRANT;
+                (copy(self.provider(i, ACCOUNTS), keep, badge)?, keep)
+            }
+            Extra::Sessions => (copy(self.calls, rights::ALL, MAY_LOG_IN)?, rights::SEND),
             Extra::Drives(role) => (
                 copy(self.provider(i, role), rights::SEND | rights::GRANT, DRIVER)?,
                 rights::SEND,
@@ -1031,9 +1152,11 @@ impl Init {
             Extra::Restart => shell::RESTART,
             Extra::Power => shell::POWER,
             Extra::Directory(path, _) if granted.is_some() => {
-                return Ok(page.capability(full_path(path).as_str(), new));
+                return Ok(page.capability(full_path(self.user, path).as_str(), new));
             }
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
+            Extra::Accounts | Extra::LogIn => shell::ACCOUNTS,
+            Extra::Sessions => shell::SESSIONS,
             Extra::Sound => shell::SOUND,
             Extra::Gpu(_) => shell::GPU,
             Extra::Picker => shell::PICKER,
@@ -1238,14 +1361,14 @@ impl Init {
             }
         }
         self.running(i).state = match next {
-            Next::Restart => State::Waiting,
+            Next::Restart | Next::Wait => State::Waiting,
             Next::Stop | Next::GiveUp => State::Stopped,
         };
         match next {
             Next::Restart => {
                 log!("init: restarting {name}: {why}");
             }
-            Next::Stop => {
+            Next::Stop | Next::Wait => {
                 log!("init: {name} finished: {why}");
             }
             Next::GiveUp => {
@@ -1306,12 +1429,16 @@ impl Write for Text {
     }
 }
 
-/// Where a directory from the service list is.
-fn full_path(path: &str) -> Text {
+/// Where a directory from the service list is, with this user logged in.
+fn full_path(user: Option<User>, path: &str) -> Text {
     let mut text = Text::EMPTY;
-    let (start, rest) = service_list::full_path(path);
     // If it doesn't fit, the part that does is too long for the file service, too.
-    let _ = text.write_str(start).and_then(|()| text.write_str(rest));
+    let _ = match (in_home(path), user) {
+        (Some(rest), Some(user)) => {
+            write!(text, "{}/{}{rest}", files::HOMES, user.name.as_str())
+        }
+        _ => text.write_str(path),
+    };
     text
 }
 

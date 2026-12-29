@@ -100,6 +100,9 @@ pub struct Needs<'a> {
     pub restart: bool,
     /// `power`: turning the computer off.
     pub power: bool,
+    /// `accounts`: adding users, changing the user's password and logging out. The service for
+    /// that decides what this user may do.
+    pub accounts: bool,
     /// `permissions`: seeing what the user let downloaded programs do, and forgetting it.
     pub permissions: bool,
     /// `memory`: it may ask for memory while it runs, as much as there is. With a number, it
@@ -148,6 +151,7 @@ impl<'a> Needs<'a> {
             end: false,
             restart: false,
             power: false,
+            accounts: false,
             permissions: false,
             memory: None,
             network: Network::Nothing,
@@ -187,6 +191,7 @@ impl<'a> Needs<'a> {
             ("end", "") => self.end = true,
             ("restart", "") => self.restart = true,
             ("power", "") => self.power = true,
+            ("accounts", "") => self.accounts = true,
             ("permissions", "") => self.permissions = true,
             ("network", "") => self.network = Network::Named,
             ("network", "www") => self.network = Network::NamedWithWww,
@@ -242,8 +247,8 @@ impl<'a> Needs<'a> {
 
     /// What is left of these needs for a program that didn't come with the system. Whoever
     /// made it wrote them, so they are only a question. What nobody gets to say yes to is
-    /// gone: the services, the graphics card, starting other programs, private networks, files
-    /// in its arguments, and directories that are neither the user's own nor
+    /// gone: the services, the users, the graphics card, starting other programs, private
+    /// networks, files in its arguments, and directories that are neither the user's own nor
     /// [the same for everyone](FOR_ALL).
     ///
     /// It can have a terminal, windows, sound, some memory and the file picker without
@@ -268,6 +273,7 @@ impl<'a> Needs<'a> {
             end: false,
             restart: false,
             power: false,
+            accounts: false,
             permissions: false,
             memory: Some(u64::MAX),
             network: match self.network {

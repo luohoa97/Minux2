@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Log out
+Comment=End all your programs and show the login screen
+Exec=/usr/bin/leave
+Icon=system-log-out
+Categories=System;

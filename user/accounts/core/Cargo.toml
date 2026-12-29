@@ -1,0 +1,13 @@
+[package]
+name = "accounts-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+accounts-protocol = { path = "../protocol" }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
+
+[lints]
+workspace = true
