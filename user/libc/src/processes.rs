@@ -42,7 +42,7 @@ use rt::{
     picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, COMPOSITOR, CONSOLE, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART, SERVICES, SOUND,
+        self, COMPOSITOR, CONSOLE, GPU, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART, SERVICES, SOUND,
         SPACE,
     },
     start::{self, Builder, Full, Mode, Needs, Network},
@@ -752,6 +752,11 @@ fn start_in(
         && let Ok(sound) = start::capability(SOUND)
     {
         give(SOUND, sound, rights::SEND)?;
+    }
+    if needs.gpu
+        && let Ok(gpu) = start::capability(GPU)
+    {
+        give(GPU, gpu, rights::SEND)?;
     }
     if needs.picker
         && let Ok(picker) = start::capability(PICKER)

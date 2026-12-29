@@ -104,6 +104,7 @@ directory /var/tmp write
 network *
 sound
 picker
+gpu gpu
 keep when-asked
 
 service disk
@@ -230,6 +231,7 @@ directory /var/tmp write
 network *
 sound
 picker
+gpu gpu
 keep when-asked
 
 service terminal-3
@@ -282,6 +284,7 @@ directory /var/tmp write
 network *
 sound
 picker
+gpu gpu
 keep when-asked
 
 service terminal-4
@@ -334,6 +337,7 @@ directory /var/tmp write
 network *
 sound
 picker
+gpu gpu
 keep when-asked
 
 service picker
@@ -381,6 +385,7 @@ directory /var/tmp write
 network *
 sound
 picker
+gpu gpu
 keep running
 
 service memory
@@ -394,13 +399,15 @@ keep answering
 
 service gpu
 program gpu
-frames 256
+frames 320
 use memory memory
 virtio 16 0
 dma
 screen
 ports 0x1ce 0x1d0
 space
-memory 96
+memory 128
 log
+endpoint
+pool
 keep answering

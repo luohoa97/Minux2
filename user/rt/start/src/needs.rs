@@ -51,6 +51,9 @@ pub struct Needs<'a> {
     pub network: Network,
     /// `sound`: a way to play sound. Nothing can listen.
     pub sound: bool,
+    /// `gpu`: the 3D commands of the graphics card. It can't see the screen with them, or
+    /// what others draw.
+    pub gpu: bool,
     /// `picker`: a way to ask the user where to save something. The program gets only the
     /// file that they pick.
     pub picker: bool,
@@ -82,6 +85,7 @@ impl<'a> Needs<'a> {
             memory: None,
             network: Network::Nothing,
             sound: false,
+            gpu: false,
             picker: false,
             directory: false,
             text,
@@ -103,6 +107,7 @@ impl<'a> Needs<'a> {
             ("window", "") => self.window = true,
             ("console", "") => self.console = true,
             ("sound", "") => self.sound = true,
+            ("gpu", "") => self.gpu = true,
             ("picker", "") => self.picker = true,
             ("services", "") => self.services = true,
             ("programs", "") => self.programs = true,
