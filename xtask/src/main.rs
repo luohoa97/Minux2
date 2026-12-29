@@ -1394,6 +1394,54 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // A program that the user installs is in the menu right away, and asks once it starts.
+    Test {
+        name: "lxqt-hatpak",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
+            ),
+            Terminal(280, 157, "Installed jump 1. Type jump to start it"),
+            // The panel looks for new programs about once a second.
+            Pause(5000),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            // There were no games before.
+            Point(386, 358),
+            Button(true),
+            Button(false),
+            Pixel(470, 358, 0x3c_8c_e6),
+            Pixel(55, 320, 0xef_ef_ef),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            // The question, once its buttons work.
+            Pixel(678, 458, 0x1a_1a_1a),
+            Keys("tab ret"),
+            Log("launcher: started jump"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     Test {
         name: "cxx",
         options: HEADLESS_OPTIONS,

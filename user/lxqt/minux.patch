@@ -175,6 +175,22 @@ index 1fe3b25..7f0791e 100644
      if (d->mWatcher.files().contains(path))
          return;
  
+diff --git a/libqtxdg/src/qtxdg/xdgmenureader.cpp b/libqtxdg/src/qtxdg/xdgmenureader.cpp
+index ceef6aa..0b38301 100644
+--- a/libqtxdg/src/qtxdg/xdgmenureader.cpp
++++ b/libqtxdg/src/qtxdg/xdgmenureader.cpp
+@@ -376,6 +376,11 @@ void XdgMenuReader::addDirTag(QDomElement& previousElement, const QString& tagNa
+         element.appendChild(mXml.createTextNode(dirInfo.canonicalFilePath()));
+         previousElement.parentNode().insertBefore(element, previousElement);
+     }
++    else if (tagName == "AppDir"_L1)
++    {
++        // Someone may install the first program for it later.
++        mMenu->addWatchPath(dirInfo.absoluteFilePath());
++    }
+ }
+ 
+ /*
 diff --git a/libqtxdg/src/xdgiconloader/CMakeLists.txt b/libqtxdg/src/xdgiconloader/CMakeLists.txt
 index 1bcae06..b6ba931 100644
 --- a/libqtxdg/src/xdgiconloader/CMakeLists.txt
