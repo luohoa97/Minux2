@@ -33,3 +33,8 @@ for file in $(grep -o 'toys/[a-z]*/[a-z0-9_]*\.c' generated/build.sh); do
     mkdir -p "$here/source/$(dirname "$file")"
     cp "$file" "$here/source/$file"
 done
+# With `user/mbedtls`, which this computer doesn't have as a library.
+sed -i 's/^#define CFG_WGET_LIBTLS 0$/#define CFG_WGET_LIBTLS 1/
+    s/^#define USE_WGET_LIBTLS(...)$/#define USE_WGET_LIBTLS(...) __VA_ARGS__/
+    s/^#define SKIP_WGET_LIBTLS(...) __VA_ARGS__$/#define SKIP_WGET_LIBTLS(...)/' \
+    "$here/source/generated/config.h"

@@ -5,4 +5,7 @@ console
 network
 # To save files where the shell is.
 directory
-memory 1024
+# Whom to trust with https. The second one is for what a system adds.
+directory /usr/share/certificates
+directory /etc/certificates
+memory 2048

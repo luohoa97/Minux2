@@ -65,3 +65,6 @@ int execvp(const char *name, char *const arguments[]);
 int execl(const char *path, const char *argument, ...);
 pid_t setsid(void);
 _Noreturn void _exit(int code);
+
+/* Up to 256 random bytes that nobody can guess. Fails if the CPU can't make any. */
+int getentropy(void *to, size_t size);

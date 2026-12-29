@@ -2,7 +2,7 @@
 //! They are simpler than the APIC, and enough for one CPU.
 
 use crate::{
-    cpu, interrupts,
+    cpu, interrupts, limine,
     memory::Memory,
     port::{inb, outb},
     trap::IRQ_BASE,
@@ -24,12 +24,14 @@ const APIC_LINT0: usize = 0x350;
 const APIC_EXTERNAL: u32 = 0x700;
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
+static DATE_AT_BOOT: AtomicU64 = AtomicU64::new(0);
 
 /// Starts the tick. Interrupts arrive once the kernel turns them on.
 ///
 /// # Safety
 /// Call once, with interrupts off, after [`crate::trap::init`].
 pub unsafe fn init(memory: &mut Memory) {
+    DATE_AT_BOOT.store(limine::date_at_boot().unwrap_or(0), Ordering::Relaxed);
     // SAFETY: the caller loaded the IDT, which has gates for all 16 lines. The
     // remaining writes only program the timer and interrupt controllers.
     unsafe {
@@ -65,6 +67,11 @@ const _: () = assert!(MS_PER_TICK == abi::CLOCK_STEP);
 /// Milliseconds since boot.
 pub fn clock() -> u64 {
     ticks() * MS_PER_TICK
+}
+
+/// When that was, in seconds since 1970, or 0 if nobody knows.
+pub fn date_at_boot() -> u64 {
+    DATE_AT_BOOT.load(Ordering::Relaxed)
 }
 
 /// The tick by which at least this many milliseconds have passed.

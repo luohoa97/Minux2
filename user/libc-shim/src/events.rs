@@ -9,7 +9,7 @@ use crate::{
     connections,
     descriptors::{Open, What, add_new, fail, get},
     files::Failure,
-    posix::{EINVAL, Time, set_errno},
+    posix::{EINVAL, Time, has_date, set_errno},
 };
 use alloc::{
     rc::{Rc, Weak},
@@ -19,7 +19,7 @@ use core::{
     cell::{Cell, RefCell},
     slice,
 };
-use rt::clock;
+use rt::{clock, date_at_boot};
 
 /// Something can be read. These are the same for `poll` and `epoll`.
 pub const IN: u32 = 1;
@@ -165,6 +165,8 @@ pub struct Timer {
     next: Cell<Option<u64>>,
     /// Zero if it's due only once.
     interval: Cell<u64>,
+    /// Whether exact times are dates, instead of since boot.
+    has_date: bool,
 }
 
 impl Timer {
@@ -194,10 +196,11 @@ struct TimerTimes {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn timerfd_create(_clock: i32, flags: i32) -> i32 {
+extern "C" fn timerfd_create(clock: i32, flags: i32) -> i32 {
     let timer = Timer {
         next: Cell::new(None),
         interval: Cell::new(0),
+        has_date: has_date(clock),
     };
     add_new(What::Timer(timer), flags)
 }
@@ -237,12 +240,14 @@ unsafe extern "C" fn timerfd_settime(
     else {
         return set_errno(EINVAL);
     };
-    let start = if flags & TFD_TIMER_ABSTIME != 0 {
-        0
+    let due = if flags & TFD_TIMER_ABSTIME == 0 {
+        clock().saturating_add(next)
+    } else if timer.has_date {
+        next.saturating_sub(date_at_boot() * 1000)
     } else {
-        clock()
+        next
     };
-    timer.next.set((next > 0).then_some(start + next));
+    timer.next.set((next > 0).then_some(due));
     timer.interval.set(interval);
     0
 }

@@ -1,0 +1,20 @@
+[package]
+name = "mbedtls"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND (Apache-2.0 OR GPL-2.0-or-later)"
+publish.workspace = true
+links = "mbedtls"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+libc-shim = { path = "../libc-shim" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

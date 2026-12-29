@@ -1,0 +1,6 @@
+mozilla.pem has the certificates that websites are checked against: those that Mozilla
+trusts for Firefox, from its list certdata.txt. It comes from certifi 2026.11.20,
+https://pypi.org/project/certifi/, as cacert.pem there. The license is the Mozilla Public
+License 2.0, https://mozilla.org/MPL/2.0/.
+
+A system can trust more: put files with certificates in /etc/certificates.
