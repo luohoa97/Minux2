@@ -57,6 +57,9 @@ pub struct Needs<'a> {
     /// `picker`: a way to ask the user where to save something. The program gets only the
     /// file that they pick.
     pub picker: bool,
+    /// `launcher`: a way to start programs that have a window, by their names. Each gets what
+    /// its own needs say, and nothing from the one who asked.
+    pub launcher: bool,
     /// `directory`: the current directory of whoever starts it, and what is in it.
     pub directory: bool,
     /// The whole text, for the lines with `arguments`.
@@ -87,6 +90,7 @@ impl<'a> Needs<'a> {
             sound: false,
             gpu: false,
             picker: false,
+            launcher: false,
             directory: false,
             text,
             only: [None; MAX_DIRECTORIES],
@@ -109,6 +113,7 @@ impl<'a> Needs<'a> {
             ("sound", "") => self.sound = true,
             ("gpu", "") => self.gpu = true,
             ("picker", "") => self.picker = true,
+            ("launcher", "") => self.launcher = true,
             ("services", "") => self.services = true,
             ("programs", "") => self.programs = true,
             ("end", "") => self.end = true,

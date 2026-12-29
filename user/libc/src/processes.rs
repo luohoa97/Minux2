@@ -44,8 +44,8 @@ use rt::{
     picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, COMPOSITOR, CONSOLE, GPU, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART, SERVICES,
-        SOUND, SPACE,
+        self, COMPOSITOR, CONSOLE, GPU, LAUNCHER, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART,
+        SERVICES, SOUND, SPACE,
     },
     start::{self, Builder, Full, Mode, Needs, Network},
 };
@@ -616,6 +616,14 @@ fn compositor() -> Option<u64> {
     shared.or_else(|| start::capability(COMPOSITOR).ok())
 }
 
+/// The one that programs whose needs say `launcher` get.
+static LAUNCHER_TO_SHARE: Local<Option<Endpoint>> = Local::new(None);
+
+/// Hands this launcher to the programs that this one starts. Without a call, none gets one.
+pub fn share_launcher(launcher: Endpoint) {
+    LAUNCHER_TO_SHARE.with(|shared| *shared = Some(launcher));
+}
+
 /// What `pstree` calls a program.
 fn name_of<'a>(command: &'a Command) -> &'a str {
     let name = command.arguments.first().map_or("", String::as_str);
@@ -760,6 +768,11 @@ fn start_in(
         && let Ok(gpu) = start::capability(GPU)
     {
         give(GPU, gpu, rights::SEND)?;
+    }
+    if needs.launcher
+        && let Some(Endpoint(launcher)) = LAUNCHER_TO_SHARE.with(|shared| *shared)
+    {
+        give(LAUNCHER, launcher, rights::SEND)?;
     }
     if needs.picker
         && let Ok(picker) = start::capability(PICKER)
@@ -1295,7 +1308,9 @@ extern "C" fn pidfd_open(process: i32, flags: u32) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn launch(name: *const c_char) -> i32 {
     let _lock = hold();
-    let Ok(launcher) = look_up("launcher") else {
+    // A program that another one started has it, and a service finds it by name.
+    let own = start::capability(LAUNCHER).map(Endpoint);
+    let Ok(launcher) = own.or_else(|_| look_up(LAUNCHER)) else {
         return set_errno(ENOSYS);
     };
     // SAFETY: the caller guarantees it.
