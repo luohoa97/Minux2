@@ -161,6 +161,7 @@ Each proof starts from any valid state and shows that one operation is correct a
 | The next thread to run is one that waits, and no other that waits is before it | 3 threads |
 | A thread that works for long enough goes behind one that waits, however urgent they are, so nobody starves | 3 threads |
 | Work costs whoever does it and whoever waits for its result, and nobody else | 3 threads |
+| Whoever yields lets one that waits go first, together with those who wait for its answer | 3 threads |
 | Sleeping, waking up and starting threads never gets a thread further ahead than a fixed limit, and a new thread is as urgent as its maker | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 

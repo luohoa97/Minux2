@@ -739,7 +739,7 @@ pub fn yield_now() -> bool {
     let current = current();
     if threads()[current].state == State::Running {
         settle();
-        scheduler().schedule.yield_turn(current);
+        scheduler().schedule.yield_turn(current, ipc::callers());
     }
     run_next()
 }

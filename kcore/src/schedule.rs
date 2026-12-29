@@ -194,16 +194,22 @@ impl<const THREADS: usize> Schedule<THREADS> {
         self.floor = self.floor.max(last.unwrap_or(0));
     }
 
-    /// The thread lets those that wait go first, but only by about one turn.
-    pub fn yield_turn(&mut self, thread: usize) {
+    /// The thread lets those that wait go first, but only by about one turn. So does everyone
+    /// who waits for its answer, because it would still have their place otherwise.
+    pub fn yield_turn(&mut self, thread: usize, callers: &impl Callers) {
         let ready = self.ready_threads();
         let Some(last) = ready.map(|other| self.entries[other].time).max() else {
             return;
         };
-        let entry = &mut self.entries[thread];
-        let most = entry.time.saturating_add(TURN);
-        let most = most.min(self.floor.saturating_add(LEAD));
-        entry.time = entry.time.max(last.saturating_add(1).min(most));
+        let furthest = self.floor.saturating_add(LEAD);
+        let mut next = Some(thread);
+        for _ in 0..THREADS {
+            let Some(thread) = next else { break };
+            let time = &mut self.entries[thread].time;
+            let most = time.saturating_add(TURN).min(furthest);
+            *time = (*time).max(last.saturating_add(1).min(most));
+            next = callers.caller(thread);
+        }
     }
 
     fn ready_threads(&self) -> impl Iterator<Item = usize> {
@@ -384,7 +390,7 @@ mod tests {
             let thread = schedule.next(&NOBODY).unwrap();
             schedule.run(thread);
             schedule.charge(thread, 1000, &NOBODY);
-            schedule.yield_turn(thread);
+            schedule.yield_turn(thread, &NOBODY);
             schedule.stop(thread);
             *turn = thread;
         }
@@ -394,6 +400,21 @@ mod tests {
         let mut sorted = first;
         sorted.sort_unstable();
         assert_eq!(sorted, [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_server_with_an_urgent_caller_can_yield() {
+        // 1 works for 2, and needs something from 0 first.
+        let mut schedule = busy(&[1, 1, 3]);
+        schedule.leave(2);
+        let mut callers = NOBODY;
+        callers[1] = Some(2);
+        schedule.charge(0, 1000, &callers);
+        assert_eq!(schedule.next(&callers), Some(1));
+        schedule.run(1);
+        schedule.yield_turn(1, &callers);
+        schedule.stop(1);
+        assert_eq!(schedule.next(&callers), Some(0));
     }
 }
 
@@ -511,7 +532,6 @@ mod proofs {
             1 if place == Place::Away => schedule.start(thread),
             2 if place == Place::Ready => schedule.run(thread),
             3 if place == Place::Running => schedule.stop(thread),
-            4 => schedule.yield_turn(thread),
             _ => {
                 schedule.leave(thread);
                 assert!(schedule.entries[thread].place == Place::Away);
@@ -524,6 +544,30 @@ mod proofs {
         if other != thread {
             assert!(schedule.entries[other].time == before[other].time);
             assert!(schedule.entries[other].place == before[other].place);
+        }
+        assert!(schedule.valid());
+    }
+
+    /// Whoever yields goes behind one that waits, unless that one is far ahead. Nobody else
+    /// is affected but those who wait for the thread.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn yielding_lets_others_go_first() {
+        let mut schedule = any_schedule();
+        let callers = any_callers();
+        let (before, thread, other) = (schedule.entries, any_thread(), any_thread());
+        kani::assume(schedule.entries[thread].place == Place::Running);
+        // It runs, so it doesn't wait for an answer itself.
+        kani::assume(!callers.0.contains(&Some(thread)));
+        schedule.yield_turn(thread, &callers);
+        let time = schedule.entries[thread].time;
+        assert!(time >= before[thread].time && time - before[thread].time <= TURN);
+        if schedule.entries[other].place == Place::Ready && !callers.0.contains(&Some(other)) {
+            let far = before[other].time >= before[thread].time.saturating_add(TURN);
+            assert!(time > schedule.entries[other].time || far || time == schedule.floor + LEAD);
+        }
+        if other != thread && !callers.0.contains(&Some(other)) {
+            assert!(schedule.entries[other].time == before[other].time);
         }
         assert!(schedule.valid());
     }
