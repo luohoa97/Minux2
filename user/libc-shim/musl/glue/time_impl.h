@@ -14,3 +14,8 @@ hidden const char *__strftime_fmt_1(char (*to)[100], size_t *length, int format,
                                     const struct tm *date, locale_t locale, int padding);
 size_t __strftime_l(char *restrict to, size_t size, const char *restrict format,
                     const struct tm *restrict date, locale_t locale);
+hidden void __secs_to_zone(long long seconds, int is_local, int *is_dst, long *offset,
+                           long *other_offset, const char **zone);
+struct tm *__gmtime_r(const time_t *restrict time, struct tm *restrict result);
+struct tm *__localtime_r(const time_t *restrict time, struct tm *restrict result);
+const unsigned char *__map_file(const char *name, size_t *size);

@@ -107,6 +107,7 @@ long double nanl(const char *text);
 /* From older standards. */
 extern int signgam;
 double lgamma_r(double x, int *sign);
+long double lgammal_r(long double x, int *sign);
 float lgammaf_r(float x, int *sign);
 MINUX_MATH(double, j0, double x);
 MINUX_MATH(float, j0f, float x);

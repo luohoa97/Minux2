@@ -19,9 +19,9 @@
 #define CFG_CHOWN 0
 #define USE_CHOWN(...)
 #define SKIP_CHOWN(...) __VA_ARGS__
-#define CFG_CHMOD 0
-#define USE_CHMOD(...)
-#define SKIP_CHMOD(...) __VA_ARGS__
+#define CFG_CHMOD 1
+#define USE_CHMOD(...) __VA_ARGS__
+#define SKIP_CHMOD(...)
 #define CFG_CKSUM 1
 #define USE_CKSUM(...) __VA_ARGS__
 #define SKIP_CKSUM(...)

@@ -1,6 +1,6 @@
 /* What Minux has of what libarchive looks for. Its own `configure` found these on Linux, and
    what Minux doesn't have is left out: links, owners, extended attributes and `fork`.
-   Of the compressions, only zlib is there. */
+   Of the compressions, only zlib and liblzma are there. */
 #ifndef MINUX_LIBARCHIVE_CONFIG_H
 #define MINUX_LIBARCHIVE_CONFIG_H
 
@@ -50,6 +50,8 @@
 #define HAVE_INTMAX_T 1
 #define HAVE_INTTYPES_H 1
 #define HAVE_LANGINFO_H 1
+#define HAVE_LIBLZMA 1
+#define HAVE_LZMA_H 1
 #define HAVE_LIBZ 1
 #define HAVE_LIMITS_H 1
 #define HAVE_LOCALE_H 1
