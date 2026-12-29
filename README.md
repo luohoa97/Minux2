@@ -209,7 +209,7 @@ Weston and labwc don't touch the screen themselves. They draw a whole frame in t
 - With QEMU's virtio-gpu, the desktop is as large as QEMU's window, and follows it when you change its size. `cargo xtask run` uses it if your QEMU has `virtio-vga`, which some systems keep in a package of its own.
 - Without it, the driver uses the picture that the bootloader set up through VESA or UEFI. That works on every computer, but the size stays the same.
 - Only the compositor can call the driver, and the driver never tells anyone what is on the screen. If it crashes, or after `service restart gpu`, the compositor hands it a new picture and all programs go on.
-- The desktop itself is drawn on the CPU. Programs can draw in 3D, see below.
+- The desktop is drawn on the CPU, unless you start Minux with `--gpu`, see below.
 
 Easton and the modes without windows still use the bootloader's picture directly.
 
