@@ -4,6 +4,10 @@
 
 #include <sys/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 struct group {
     char *gr_name;
     char *gr_passwd;
@@ -17,3 +21,7 @@ int getgrnam_r(const char *name, struct group *to, char *space, size_t size,
                struct group **result);
 int getgrgid_r(gid_t group, struct group *to, char *space, size_t size,
                struct group **result);
+
+#ifdef __cplusplus
+}
+#endif

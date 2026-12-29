@@ -5,4 +5,12 @@
 #include <sys/types.h>
 #include <time.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 int gettimeofday(struct timeval *now, void *zone);
+
+#ifdef __cplusplus
+}
+#endif

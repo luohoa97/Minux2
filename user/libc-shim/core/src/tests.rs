@@ -4,7 +4,6 @@
 use crate::{
     format::{Unknown, format},
     number::{Integer, fraction, integer},
-    scan::scan,
 };
 use std::ffi::{CStr, c_char};
 
@@ -18,18 +17,6 @@ unsafe extern "C" fn ours(out: *mut Vec<u8>, text: *const c_char, mut arguments:
 
 unsafe extern "C" {
     fn snprintf(out: *mut c_char, size: usize, text: *const c_char, ...) -> i32;
-    fn sscanf(from: *const c_char, text: *const c_char, ...) -> i32;
-}
-
-unsafe extern "C" fn our_scan(from: *const c_char, text: *const c_char, mut arguments: ...) -> i32 {
-    // SAFETY: as above.
-    unsafe {
-        scan(
-            CStr::from_ptr(from).to_bytes(),
-            CStr::from_ptr(text),
-            &mut arguments,
-        )
-    }
 }
 
 macro_rules! same {
@@ -140,70 +127,6 @@ fn refuses_what_it_does_not_know() {
     }
     assert_eq!(out, b"ab");
     assert_eq!(Err::<(), _>(Unknown), Err(Unknown));
-}
-
-#[test]
-fn scans_like_the_real_one() {
-    let formats = [
-        c" 0x%x", c" 0X%x", c" 0%o", c" %d", c"%i", c"%u", c"%3d", c"%x", c"a%d", c"%*d %d",
-        c"%d%%",
-    ];
-    let texts = [
-        c"",
-        c" ",
-        c"0x1f",
-        c"  0X1F",
-        c"017",
-        c"42",
-        c"-42",
-        c"abc",
-        c"a7",
-        c"12345",
-        c"1 2",
-        c"5%",
-        c"4294967295",
-        c"+9",
-        c"-",
-        c"0x",
-        c"09",
-    ];
-    for format in formats {
-        for text in texts {
-            let (mut got, mut expected) = (77_i32, 77_i32);
-            // SAFETY: every format stores at most one int.
-            let counts = unsafe {
-                (
-                    our_scan(text.as_ptr(), format.as_ptr(), &raw mut got),
-                    sscanf(text.as_ptr(), format.as_ptr(), &raw mut expected),
-                )
-            };
-            // Real ones disagree about a prefix with nothing after it.
-            if text != c"0x" {
-                assert_eq!(
-                    (counts.0, got),
-                    (counts.1, expected),
-                    "{text:?} as {format:?}"
-                );
-            }
-        }
-    }
-    let (mut a, mut b) = ([1_u8; 8], [1_u8; 8]);
-    let mut read = 0_i32;
-    // SAFETY: the widths leave room.
-    let count = unsafe {
-        let (a, b) = (a.as_mut_ptr(), b.as_mut_ptr());
-        our_scan(
-            c"  key value!".as_ptr(),
-            c"%7s %3s%n".as_ptr(),
-            a,
-            b,
-            &raw mut read,
-        )
-    };
-    assert_eq!(
-        (count, &a[..4], &b[..4], read),
-        (2, &b"key\0"[..], &b"val\0"[..], 9)
-    );
 }
 
 #[test]

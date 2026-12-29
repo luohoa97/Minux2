@@ -4,6 +4,10 @@
 #include <bits/sigset.h>
 #include <sys/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Signals only come from control and C, from programs that this one started, and from the
  * program itself. */
 
@@ -29,6 +33,17 @@
 #define SIGTTIN 21
 #define SIGTTOU 22
 #define SIGWINCH 28
+#define SIGSTKFLT 16
+#define SIGURG 23
+#define SIGXCPU 24
+#define SIGXFSZ 25
+#define SIGVTALRM 26
+#define SIGPROF 27
+#define SIGIO 29
+#define SIGPOLL 29
+#define SIGPWR 30
+#define SIGSYS 31
+#define SIGIOT 6
 #define NSIG 65
 
 #define SIG_DFL ((void (*)(int))0)
@@ -80,3 +95,15 @@ int pthread_sigmask(int how, const sigset_t *set, sigset_t *old);
 int raise(int number);
 int kill(pid_t process, int number);
 int killpg(pid_t group, int number);
+int sigandset(sigset_t *result, const sigset_t *a, const sigset_t *b);
+int sigorset(sigset_t *result, const sigset_t *a, const sigset_t *b);
+int sigisemptyset(const sigset_t *set);
+int sigsuspend(const sigset_t *mask);
+void psignal(int number, const char *text);
+#define _NSIG 65
+typedef void (*sighandler_t)(int);
+typedef void (*sig_t)(int);
+
+#ifdef __cplusplus
+}
+#endif

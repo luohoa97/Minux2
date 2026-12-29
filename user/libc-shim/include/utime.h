@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <sys/stat.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 struct utimbuf {
     time_t actime, modtime;
 };
@@ -18,3 +22,7 @@ static inline int utime(const char *path, const struct utimbuf *times) {
     }
     return utimensat(AT_FDCWD, path, times ? both : NULL, 0);
 }
+
+#ifdef __cplusplus
+}
+#endif

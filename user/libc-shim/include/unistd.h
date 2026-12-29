@@ -1,8 +1,13 @@
 /* Part of Minux's C library. */
 #pragma once
 
+#include <features.h>
 #include <stddef.h>
 #include <sys/types.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1
@@ -12,6 +17,9 @@
 #define _SC_CLK_TCK 2
 #define _SC_OPEN_MAX 4
 #define _SC_PAGESIZE 30
+#define _SC_PAGE_SIZE 30
+#define _SC_GETPW_R_SIZE_MAX 70
+#define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84
 
 #define F_OK 0
@@ -103,3 +111,49 @@ int getentropy(void *to, size_t size);
 extern char *optarg;
 extern int optind, opterr, optopt;
 int getopt(int count, char *const *arguments, const char *options);
+
+unsigned sleep(unsigned seconds);
+int usleep(useconds_t microseconds);
+/* The next signal never comes. */
+unsigned alarm(unsigned seconds);
+int dup3(int file, int number, int flags);
+int truncate(const char *path, off_t size);
+int fdatasync(int file);
+void sync(void);
+int chown(const char *path, uid_t user, gid_t group);
+int lchown(const char *path, uid_t user, gid_t group);
+int execlp(const char *name, const char *argument, ...);
+int execle(const char *path, const char *argument, ...);
+int nice(int step);
+pid_t getsid(pid_t process);
+int setreuid(uid_t real, uid_t effective);
+int setregid(gid_t real, gid_t effective);
+int getgroups(int count, gid_t *groups);
+char *getlogin(void);
+int getlogin_r(char *to, size_t size);
+int getdtablesize(void);
+long pathconf(const char *path, int name);
+long fpathconf(int file, int name);
+size_t confstr(int name, char *to, size_t size);
+char *get_current_dir_name(void);
+void swab(const void *__restrict from, void *__restrict to, ssize_t size);
+extern char **environ;
+
+#define _PC_LINK_MAX 0
+#define _PC_MAX_CANON 1
+#define _PC_MAX_INPUT 2
+#define _PC_NAME_MAX 3
+#define _PC_PATH_MAX 4
+#define _PC_PIPE_BUF 5
+#define _PC_CHOWN_RESTRICTED 6
+#define _PC_NO_TRUNC 7
+#define _PC_VDISABLE 8
+
+#define _POSIX_VERSION 200809L
+#define _POSIX_THREADS _POSIX_VERSION
+#define _POSIX_MAPPED_FILES _POSIX_VERSION
+#define _POSIX_MONOTONIC_CLOCK _POSIX_VERSION
+
+#ifdef __cplusplus
+}
+#endif

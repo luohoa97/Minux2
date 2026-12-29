@@ -3,6 +3,10 @@
 
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* What libwayland and GLib need from libffi: calling functions that take and return
    numbers and pointers, but no structs. */
 
@@ -43,3 +47,7 @@ extern ffi_type ffi_type_float, ffi_type_double, ffi_type_pointer;
 
 ffi_status ffi_prep_cif(ffi_cif *cif, ffi_abi abi, unsigned count, ffi_type *result, ffi_type **arguments);
 void ffi_call(ffi_cif *cif, void (*function)(void), void *result, void **arguments);
+
+#ifdef __cplusplus
+}
+#endif

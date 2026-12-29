@@ -4,6 +4,10 @@
 #include <sys/ioctl.h>
 #include <sys/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef unsigned int tcflag_t;
 typedef unsigned int speed_t;
 typedef unsigned char cc_t;
@@ -86,3 +90,7 @@ speed_t cfgetospeed(const struct termios *modes);
 int cfsetispeed(struct termios *modes, speed_t speed);
 int cfsetospeed(struct termios *modes, speed_t speed);
 int cfsetspeed(struct termios *modes, speed_t speed);
+
+#ifdef __cplusplus
+}
+#endif

@@ -4,6 +4,10 @@
 #include <stdint.h>
 #include <fcntl.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define EPOLL_CLOEXEC O_CLOEXEC
 
 #define EPOLLIN 1u
@@ -32,3 +36,7 @@ int epoll_create(int size);
 int epoll_create1(int flags);
 int epoll_ctl(int poller, int operation, int file, struct epoll_event *event);
 int epoll_wait(int poller, struct epoll_event *events, int room, int timeout);
+
+#ifdef __cplusplus
+}
+#endif

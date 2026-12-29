@@ -3,6 +3,10 @@
 
 #include <sys/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define PROT_NONE 0
 #define PROT_READ 1
 #define PROT_WRITE 2
@@ -31,3 +35,7 @@ int shm_open(const char *name, int flags, mode_t mode);
 int shm_unlink(const char *name);
 int msync(void *start, size_t size, int flags);
 int mprotect(void *start, size_t size, int protection);
+
+#ifdef __cplusplus
+}
+#endif
