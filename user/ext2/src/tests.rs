@@ -156,6 +156,40 @@ fn files_stay_after_a_restart() {
 }
 
 #[test]
+fn modes_stay_and_change_nothing_else() {
+    let mut disk = new(2048);
+    let (file, directory);
+    {
+        let mut slots = slots();
+        let mut fs = Ext2::open(&mut disk, 2048, &mut slots).unwrap();
+        file = fs.create(ROOT, b"file", false, 1).unwrap();
+        directory = fs.create(ROOT, b"directory", true, 1).unwrap();
+        write_all(&mut fs, file, 0, b"contents").unwrap();
+        assert_eq!(fs.inode(file).unwrap().permissions(), 0o644);
+        assert_eq!(fs.inode(directory).unwrap().permissions(), 0o755);
+        fs.set_mode(file, 0o000, 2).unwrap();
+        write_all(&mut fs, file, 8, b" and more").unwrap();
+        assert_eq!(fs.inode(file).unwrap().permissions(), 0);
+        // Nothing gets another type, or runs as its owner on Linux.
+        fs.set_mode(file, 0o177_777, 2).unwrap();
+        fs.set_mode(directory, 0o6700, 2).unwrap();
+        fs.settle(3).unwrap();
+    }
+    let mut slots = slots();
+    let mut fs = Ext2::open(&mut disk, 2048, &mut slots).unwrap();
+    let found = fs.inode(file).unwrap();
+    assert_eq!((found.kind(), found.permissions()), (Type::File, 0o1777));
+    assert_eq!(read_all(&mut fs, file), b"contents and more");
+    let found = fs.inode(directory).unwrap();
+    assert_eq!(
+        (found.kind(), found.permissions()),
+        (Type::Directory, 0o700)
+    );
+    drop(fs);
+    assert_clean(&disk, "modes");
+}
+
+#[test]
 fn old_contents_never_come_back() {
     let mut disk = new(4096);
     let mut slots = slots();

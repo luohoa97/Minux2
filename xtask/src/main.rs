@@ -974,6 +974,36 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // Programs that didn't come with the system.
+    Test {
+        name: "fish-downloads",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("echo private > list; cat /usr/bin/cat > cat; cat /usr/bin/ls > ls\r"),
+            // It has the name of a program that may read files, and brings its own needs.
+            Type("cat /usr/share/needs/cat.needs > cat.needs; ./cat list; echo it was $status\r"),
+            Serial("cat: list: No such file or directory\r\n"),
+            Serial("it was 1\r\n"),
+            // What someone types into it is no secret.
+            Type("echo typed | ./cat | tr a-z A-Z\r"),
+            Serial("TYPED\r\n"),
+            // The mode stays, and stops nothing.
+            Type("chmod 000 ls; ls -l ls | cut -c 1-10; ./ls /; echo then $status\r"),
+            Serial("----------\r\n"),
+            Serial("then 0\r\n"),
+            Type("chmod -R u=rwx,g+x,o-r ls; stat -c %a-%A ls\r"),
+            Serial("710--rwx--x---\r\n"),
+            Type("printf '#!/usr/bin/rm\\n' > script; ./script list; cat list\r"),
+            Serial("private\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
     Test {
         name: "headless",
         options: "exit argument=22",

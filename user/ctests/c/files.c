@@ -307,6 +307,15 @@ int test_file_service(void) {
     CHECK(about.st_mtim.tv_sec > 0 || about.st_mtim.tv_nsec > 0);
     CHECK((about.st_mode & 0777) == 0644);
 
+    /* The mode is only a number that stays. */
+    CHECK(fchmod(file, 0) == 0 && stat(PLACE "/large", &same) == 0);
+    CHECK(S_ISREG(same.st_mode) && (same.st_mode & 07777) == 0);
+    CHECK(access(PLACE "/large", R_OK | W_OK | X_OK) == 0);
+    CHECK(chmod(PLACE "/large", 0751) == 0 && stat(PLACE "/large", &same) == 0);
+    CHECK((same.st_mode & 07777) == 0751 && same.st_mtim.tv_sec == about.st_mtim.tv_sec);
+    CHECK(chmod(PLACE "/none", 0755) == -1 && errno == ENOENT);
+    CHECK(chmod("/usr/lib/os-release", 0777) == -1 && errno == EACCES);
+
     /* Files can't leave the service by getting another name. */
     CHECK(rename(PLACE "/large", "/elsewhere") == -1 && errno == EXDEV);
     /* It stays for those who have it open. */

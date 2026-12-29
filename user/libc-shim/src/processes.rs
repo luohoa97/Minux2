@@ -3,6 +3,8 @@
 //! Only a program with memory for others can do that. A program that it starts gets what
 //! its file of needs asks for, as far as this one has it, and the files 0 to 2 besides.
 //! Of the files in its arguments, it gets those that the needs say it uses, and no others.
+//! One that has no such file, because someone downloaded it for example, gets only the
+//! terminal and some memory.
 //! Nothing else reaches it, so what C code calls "inherited" is only that.
 //!
 //! The other program finds its open files on the start page, among the capabilities. The
@@ -21,7 +23,7 @@ use crate::{
     posix::{EBADF, EINVAL, ENOSYS, getenv, set_errno},
     service, signals, terminal, threads,
 };
-use abi::{Error, rights};
+use abi::{Error, FRAME_SIZE, rights};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{
     ffi::{CStr, c_char, c_void},
@@ -48,9 +50,21 @@ const EILSEQ: i32 = 84;
 /// This program, and the group that it's in. Every program is number 1 for itself.
 pub const OWN_GROUP: i32 = 1;
 
-/// Where programs are, and the files that say what they need.
-pub const PROGRAMS: &[u8] = b"usr/bin/";
+/// Where the programs are that come with the system, and the files that say what they
+/// need. Nobody can add to either while Minux runs.
+const PROGRAMS: &[u8] = b"usr/bin/";
 const NEEDS: &[u8] = b"/usr/share/needs/";
+
+/// What any other program gets.
+const UNKNOWN: &str = "console\nmemory 1024";
+/// How many frames such a program can take in all.
+const MAX_UNKNOWN: u64 = 4096;
+
+/// Whether a program came with the system. This is about where it is, not what it's
+/// called, so a download that has the name of another program gets nothing from that.
+pub(crate) fn is_installed(name: &Name) -> bool {
+    name.get().starts_with(PROGRAMS)
+}
 
 /// Comes before what a file is, on the start page.
 const FILE: &str = "fd:";
@@ -308,6 +322,9 @@ fn read_all(name: &Name) -> Result<(u64, Rc<Vec<u8>>), i32> {
     {
         return Ok(found);
     }
+    if !is_installed(name) && status.size > MAX_UNKNOWN * FRAME_SIZE {
+        return Err(ENOMEM);
+    }
     let size = status.size as usize;
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(size).map_err(|_| ENOMEM)?;
@@ -326,7 +343,7 @@ fn read_all(name: &Name) -> Result<(u64, Rc<Vec<u8>>), i32> {
     result?;
     bytes.truncate(done);
     let new = (status.number, Rc::new(bytes));
-    if status.rights & rights::WRITE == 0 && name.get().starts_with(PROGRAMS) {
+    if status.rights & rights::WRITE == 0 && is_installed(name) {
         CACHE.with(|cache| {
             if cache.len() == CACHED {
                 cache.remove(0);
@@ -337,8 +354,8 @@ fn read_all(name: &Name) -> Result<(u64, Rc<Vec<u8>>), i32> {
     Ok(new)
 }
 
-/// What a program needs. Only installed ones have a file about that, so nothing else can
-/// run.
+/// What an installed program needs. A file with that name anywhere else means nothing,
+/// because whoever made the program could have written it.
 fn needs_of(name: &Name) -> Result<Rc<Vec<u8>>, i32> {
     let program = name.get().strip_prefix(PROGRAMS).ok_or(EACCES)?;
     let path = [NEEDS, program, rt::shell::NEEDS.as_bytes()].concat();
@@ -405,11 +422,17 @@ struct Command<'a> {
     directory: Name,
     /// None for that of this program, and 0 for a new one.
     group: Option<i32>,
+    /// The scripts that led to this program, if one of them or the program itself isn't
+    /// installed. It gets those to read, and else nothing but what is in [`UNKNOWN`].
+    unknown: Option<Vec<Name>>,
 }
 
-/// Follows `#!` to the program that a script is for.
+/// Follows `#!` to the program that a script is for. A script can choose any program and
+/// an argument for it, so it must not get more this way than it has itself.
 fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
     const MARK: &[u8] = b"#!";
+    let mut scripts = Vec::new();
+    let mut is_known = is_installed(&command.name);
     let mut file = read_all(&command.name)?.1;
     // The program can be a script too, but that must end somewhere.
     for _ in 0..4 {
@@ -420,26 +443,35 @@ fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
         let line = str::from_utf8(line).map_err(|_| EILSEQ)?.trim();
         let (program, argument) = line.split_once(' ').unwrap_or((line, ""));
         let script = [b"/", command.name.get()].concat();
+        scripts.push(command.name);
         let script = String::from_utf8(script).map_err(|_| EILSEQ)?;
         command.name = Name::new(program.as_bytes()).map_err(|why| why as i32)?;
         let words = [program, argument.trim(), &script];
         let words = words.into_iter().filter(|word| !word.is_empty());
         let old = command.arguments.len().min(1);
         command.arguments.splice(..old, words.map(String::from));
+        is_known &= is_installed(&command.name);
         file = read_all(&command.name)?.1;
     }
+    command.unknown = (!is_known).then_some(scripts);
     Ok(file)
 }
 
 fn spawn(mut command: Command) -> Result<i32, i32> {
     let file = find_program(&mut command)?;
-    let text = needs_of(&command.name)?;
+    let text = match command.unknown {
+        None => needs_of(&command.name)?,
+        Some(_) => Rc::new(UNKNOWN.into()),
+    };
     let needs = str::from_utf8(&text)
         .ok()
         .and_then(|text| Needs::parse(text).ok());
     let needs = needs.ok_or(ENOEXEC)?;
     // Some more is for the grant of the network, and for the region itself.
     let frames = loader::frames_for(&file).map_err(|_| ENOEXEC)? + needs.memory + 8;
+    if command.unknown.is_some() && frames > MAX_UNKNOWN {
+        return Err(ENOMEM);
+    }
     let slot = take_slot(frames)?;
     let region = SLOTS.with(|slots| slots[slot].region);
     let mut ends = Vec::new();
@@ -660,6 +692,9 @@ const MAX_GIVEN: usize = 96;
 /// That's the least that lets it do what it says about itself, and never more than this
 /// program may do.
 fn files_for(needs: &Needs, command: &Command) -> Result<Vec<(Name, u8)>, i32> {
+    if let Some(scripts) = &command.unknown {
+        return Ok(scripts.iter().map(|name| (*name, rights::READ)).collect());
+    }
     let mut files: Vec<(Name, u8)> = Vec::new();
     let mut add = |name: Name, rights| {
         let same = files
@@ -1059,6 +1094,7 @@ pub(crate) unsafe extern "C" fn posix_spawn(
                 files,
                 directory,
                 group: attributes.map(|attributes| attributes.group),
+                unknown: None,
             })
         })()
     };

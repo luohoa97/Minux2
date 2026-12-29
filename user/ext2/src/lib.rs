@@ -61,6 +61,9 @@ const LARGE_FILES: u32 = 2;
 const FILE_MODE: u16 = 0o100_644;
 const DIRECTORY_MODE: u16 = 0o040_755;
 const TYPE_MASK: u16 = 0o170_000;
+/// What [`Ext2::set_mode`] keeps. The two others would let a program run as the owner of
+/// its file on Linux, which is root for all files that this makes.
+const PERMISSIONS: u16 = 0o1777;
 
 /// The disk says that a directory has an index, which this doesn't keep up to date.
 const HAS_INDEX: u32 = 0x1000;
@@ -133,6 +136,11 @@ impl Inode {
 
     pub fn size(&self) -> u64 {
         self.size
+    }
+
+    /// The permission bits. Nothing here looks at them.
+    pub fn permissions(&self) -> u16 {
+        self.mode & !TYPE_MASK
     }
 
     /// How many names it has.
@@ -552,6 +560,23 @@ impl<'a, D: Disk> Ext2<'a, D> {
         if block != 0 {
             self.cache.change(block, Kind::Data)?[used..].fill(0);
         }
+        Ok(())
+    }
+
+    /// Changes the permission bits, except for those that say to run as someone else.
+    pub fn set_mode(&mut self, number: u32, mode: u16, seconds: u32) -> Result<()> {
+        let result = self.change_mode(number, mode, seconds);
+        self.finish(Order::Grow, result)
+    }
+
+    fn change_mode(&mut self, number: u32, mode: u16, seconds: u32) -> Result<()> {
+        let (block, at) = self.find_inode(number)?;
+        let time = self.time(seconds);
+        // The contents stay as they are, and so does the time when they changed.
+        let raw = &mut self.cache.change(block, Kind::Inode)?[at..];
+        let kind = get16(raw, 0) & TYPE_MASK;
+        put16(raw, 0, kind | mode & PERMISSIONS);
+        put32(raw, 12, time);
         Ok(())
     }
 

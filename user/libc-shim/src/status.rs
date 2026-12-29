@@ -92,17 +92,20 @@ fn stat_of_own(file: usize) -> Stat {
     new_stat(FILE | 0o444 | writable, OWN + 1 + file as u64, size, 0)
 }
 
-/// The mode has what this program may do, not what others may.
+/// The mode is what `chmod` left there. It says nothing about what a program may do.
 fn stat_of_status(status: Status, name: &Name) -> Stat {
-    let mode = match status.is_directory {
-        true => DIRECTORY | 0o111,
-        // Those are the only ones that can run.
-        false if name.get().starts_with(processes::PROGRAMS) => FILE | 0o111,
+    let kind = match status.is_directory {
+        true => DIRECTORY,
+        // `/usr` keeps no modes, and that's what programs there have elsewhere.
+        false if processes::is_installed(name) => FILE | 0o111,
         false => FILE,
     };
-    let allows = |right, bits| if status.rights & right != 0 { bits } else { 0 };
-    let mode = mode | allows(rights::READ, 0o444) | allows(rights::WRITE, 0o200);
-    new_stat(mode, status.number, status.size, status.modified)
+    new_stat(
+        kind | u32::from(status.mode),
+        status.number,
+        status.size,
+        status.modified,
+    )
 }
 
 fn new_stat(mode: u32, number: u64, size: u64, modified: u64) -> Stat {
@@ -163,6 +166,33 @@ pub fn status_of(name: &Name) -> Result<Stat, Failure> {
     }
 }
 
+/// What this program may do with a file, as `R_OK`, `W_OK` and `X_OK`. That depends on
+/// its capabilities, and never on the mode. Any file that it can read can be started,
+/// because that gives the new program nothing.
+fn allowed(name: &Name) -> Result<i32, Failure> {
+    const R_OK: i32 = 4;
+    const W_OK: i32 = 2;
+    const X_OK: i32 = 1;
+    if special(name).is_some() {
+        return Ok(R_OK | W_OK);
+    }
+    let write = |may| if may { W_OK } else { 0 };
+    match files::find(name)? {
+        // Only the file service has files that can be started.
+        Some(Kind::File(file)) => Ok(R_OK | write(files::can_change(file))),
+        Some(Kind::Directory) => Ok(R_OK | X_OK | write(files::keeps_new())),
+        Some(Kind::Served(at, rest)) => {
+            let status = service::with(|files| files.status(at, rest.get()))?;
+            let read = match status.rights & rights::READ {
+                0 => 0,
+                _ => R_OK | X_OK,
+            };
+            Ok(read | write(status.rights & rights::WRITE != 0))
+        }
+        None => Err(Failure::NotFound),
+    }
+}
+
 /// With an empty path and the flag for it, that's what is open itself. There are no
 /// links, so nothing changes if they shouldn't be followed.
 ///
@@ -217,9 +247,8 @@ unsafe extern "C" fn faccessat(directory: i32, name: *const c_char, mode: i32, _
     let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { name_at(directory, name) };
-    match name.and_then(|name| status_of(&name)) {
-        // Both have the same three bits.
-        Ok(about) if mode as u32 & !(about.mode >> 6) & 7 != 0 => fail(Failure::NotAllowed),
+    match name.and_then(|name| allowed(&name)) {
+        Ok(allowed) if mode & !allowed != 0 => fail(Failure::NotAllowed),
         Ok(_) => 0,
         Err(why) => fail(why),
     }
@@ -324,7 +353,7 @@ unsafe extern "C" fn utimes(name: *const c_char, times: *const c_void) -> i32 {
 }
 
 // Owners and permissions. What a program may do depends on its capabilities, so files
-// have neither.
+// have no owners. They keep a mode, only for programs that expect one.
 
 #[unsafe(no_mangle)]
 extern "C" fn umask(_mode: u32) -> u32 {
@@ -332,22 +361,43 @@ extern "C" fn umask(_mode: u32) -> u32 {
     0
 }
 
+/// # Safety
+/// `name` must be a C string.
 #[unsafe(no_mangle)]
-extern "C" fn chmod(_name: *const c_char, _mode: u32) -> i32 {
+unsafe extern "C" fn chmod(name: *const c_char, mode: u32) -> i32 {
     let _lock = hold();
-    fail(Failure::NotPermitted)
+    // SAFETY: the caller guarantees it.
+    unsafe { fchmodat(AT_FDCWD, name, mode, 0) }
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn fchmod(_number: i32, _mode: u32) -> i32 {
+extern "C" fn fchmod(number: i32, mode: u32) -> i32 {
     let _lock = hold();
-    fail(Failure::NotPermitted)
+    let result = get(number).and_then(|open| match &open.what {
+        What::Served(file) => service::with(|files| files.set_mode(file.0, b"", mode as u16)),
+        _ => Err(Failure::NotPermitted),
+    });
+    result.map_or_else(fail, |()| 0)
 }
 
+/// There are no links, so the flag about them changes nothing.
+///
+/// # Safety
+/// `name` must be a C string.
 #[unsafe(no_mangle)]
-extern "C" fn fchmodat(_directory: i32, _name: *const c_char, _mode: u32, _flags: i32) -> i32 {
+unsafe extern "C" fn fchmodat(directory: i32, name: *const c_char, mode: u32, _flags: i32) -> i32 {
     let _lock = hold();
-    fail(Failure::NotPermitted)
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { name_at(directory, name) };
+    let result = name.and_then(|name| match files::find(&name)? {
+        Some(Kind::Served(at, rest)) => {
+            service::with(|files| files.set_mode(at, rest.get(), mode as u16))
+        }
+        // Those are only in this program's memory.
+        Some(_) => Err(Failure::NotPermitted),
+        None => Err(Failure::NotFound),
+    });
+    result.map_or_else(fail, |()| 0)
 }
 
 #[unsafe(no_mangle)]
