@@ -200,6 +200,7 @@ fn main(argument: usize) -> u64 {
         36 => services::C_PROGRAMS_WITH_THREADS,
         37 => services::ONLINE_WESTON_ONCE,
         39 => services::C_FONTS,
+        50 => services::WESTON_CRAMPED,
         38 => services::FISH_ONCE,
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
@@ -679,6 +680,7 @@ impl Init {
                 reset(self.running(i).region)?;
                 self.end_account(i)?;
                 self.running(i).state = State::Stopped;
+                self.end_partners(i)?;
             }
         }
         Ok(())
@@ -1086,6 +1088,11 @@ impl Init {
             }
         };
         self.end(i, next, why)?;
+        self.end_partners(i)
+    }
+
+    /// Ends those that only run together with service `i`.
+    fn end_partners(&mut self, i: usize) -> Result<(), Error> {
         for other in self.opened_with(i) {
             if matches!(self.running(other).state, State::Starting | State::Ready) {
                 let name = self.services[i].name;
