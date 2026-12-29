@@ -80,11 +80,25 @@ impl Directories {
     /// program can write there if this shell can. Returns nothing if the directory is
     /// only on the way to others.
     pub fn share_current(&mut self) -> Result<Option<Endpoint>, Error> {
-        let Some((at, rest)) = self.find(&self.current) else {
+        self.share(self.current, &[flags::READ | flags::WRITE, flags::READ])
+    }
+
+    /// Makes a grant to read a directory and what is in it. Returns nothing if there is
+    /// none, or this shell doesn't have it.
+    pub fn share_to_read(&mut self, path: &str) -> Result<Option<Endpoint>, Error> {
+        match Path::TOP.join(path) {
+            Ok(path) => self.share(path, &[flags::READ]),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// Makes a grant with the first of these rights that work.
+    fn share(&mut self, path: Path, rights: &[u64]) -> Result<Option<Endpoint>, Error> {
+        let Some((at, rest)) = self.find(&path) else {
             return Ok(None);
         };
         let rest = rest.as_bytes();
-        for rights in [flags::READ | flags::WRITE, flags::READ] {
+        for &rights in rights {
             let open = match self.files.open(at, rest, rights | flags::DIRECTORY) {
                 Ok(open) => open,
                 Err(Failure::Unreachable) => return Err(Error::Disconnected),

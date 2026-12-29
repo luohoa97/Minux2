@@ -106,7 +106,8 @@ pub const PORT_WRITE: u64 = 23;
 pub const SET_THREAD_POINTER: u64 = 24;
 
 /// Returns the time since boot in `rdi`, in milliseconds. It advances in steps
-/// of [`CLOCK_STEP`].
+/// of [`CLOCK_STEP`]. `rsi` is when that was, in seconds since 1970, or 0 if the
+/// computer doesn't know the date.
 pub const CLOCK: u64 = 25;
 /// Blocks the calling thread for at least `rdi` milliseconds.
 pub const SLEEP: u64 = 26;

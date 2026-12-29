@@ -2,7 +2,7 @@
 
 use crate::{LOG, MEMORY, SPACE};
 use ext2::{BLOCK, Block, Broken, Disk, Ext2, Problem, Slot, read_name};
-use rt::{disk, names::look_up};
+use rt::{date_at_boot, disk, names::look_up};
 use store::{LABEL, Store, find_partition};
 
 /// Where to find the drivers. Init's service list doesn't always have them, and which one
@@ -146,5 +146,7 @@ fn open_ext2(
             "files: can't use the disk, so {otherwise}: {problem:?}"
         ));
     };
-    opened.inspect_err(failed).ok()
+    let mut opened = opened.inspect_err(failed).ok()?;
+    opened.set_start_time(date_at_boot().try_into().unwrap_or(u32::MAX));
+    Some(opened)
 }

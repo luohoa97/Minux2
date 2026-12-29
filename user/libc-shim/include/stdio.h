@@ -32,6 +32,7 @@ FILE *fopencookie(void *cookie, const char *mode, cookie_io_functions_t function
 #define _IOLBF 1
 #define _IONBF 2
 /* The stream keeps its own buffer. */
+void setbuf(FILE *file, char *buffer);
 int setvbuf(FILE *file, char *buffer, int mode, size_t size);
 FILE *fmemopen(void *memory, size_t size, const char *mode);
 int fileno(FILE *file);

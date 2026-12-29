@@ -2,6 +2,7 @@
 //! starts it decides whether it gets that.
 
 pub const MAX_FILES: usize = 4;
+pub const MAX_READS: usize = 4;
 
 /// How much of the internet a program needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +33,8 @@ pub struct Needs<'a> {
     pub directory: bool,
     /// `directories`: every directory that whoever starts it has, under its own path.
     pub directories: bool,
+    /// `read` and a path: a directory, only to read, under its own path.
+    reads: [Option<&'a str>; MAX_READS],
     /// `commands` and names: other names for the program. It finds the one that was
     /// used in its first argument.
     commands: &'a str,
@@ -50,6 +53,7 @@ impl<'a> Needs<'a> {
             network: Network::Nothing,
             directory: false,
             directories: false,
+            reads: [None; MAX_READS],
             commands: "",
             files: [None; MAX_FILES],
         };
@@ -72,6 +76,9 @@ impl<'a> Needs<'a> {
             ("memory", frames) => self.memory = frames.parse().ok()?,
             ("directory", "") => self.directory = true,
             ("directories", "") => self.directories = true,
+            ("read", path) if path.starts_with('/') => {
+                *self.reads.iter_mut().find(|read| read.is_none())? = Some(path);
+            }
             ("commands", names) if !names.is_empty() => self.commands = names,
             ("file", name) if !name.is_empty() => {
                 *self.files.iter_mut().find(|file| file.is_none())? = Some(name);
@@ -88,6 +95,10 @@ impl<'a> Needs<'a> {
     /// Whether this is for commands, which say themselves what goes wrong.
     pub fn is_for_commands(&self) -> bool {
         self.program.is_some() || !self.commands.is_empty()
+    }
+
+    pub fn reads(&self) -> impl Iterator<Item = &'a str> {
+        self.reads.into_iter().flatten()
     }
 
     pub fn files(&self) -> impl Iterator<Item = &'a str> {

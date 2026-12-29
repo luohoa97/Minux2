@@ -626,7 +626,9 @@ const ONLINE_SERIAL_SHELL: Service = Service {
         },
     ],
     environment: SHELL_ENVIRONMENT,
-    extras: &online_shell_extras(1400),
+    // Checking certificates takes some memory.
+    frames: 2750,
+    extras: &online_shell_extras(2500),
     ..SHELL_PROGRAM
 };
 

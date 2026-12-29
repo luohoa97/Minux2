@@ -25,7 +25,7 @@ use files_core::{
 use memory::Heap;
 use programs::{MAX_PROGRAMS, Programs, is_connection};
 use rt::{
-    Extra, Log, Message, Received, clock,
+    Extra, Log, Message, Received, clock, date_at_boot,
     files::{
         ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, LIST,
         MAKE_DIRECTORY, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT, SHARE, STATUS,
@@ -322,8 +322,13 @@ impl Service {
                 let length = path(0, a)?;
                 let status = server.status(client, open, &paths[..length])?;
                 let kind = status.kind | u64::from(status.rights) << 8;
+                // Nobody knows when the others changed.
+                let modified = match status.modified {
+                    0 => 0,
+                    time => date_at_boot() * 1000 + time,
+                };
                 return Ok(Answer {
-                    words: [status.size, kind, status.number, status.modified],
+                    words: [status.size, kind, status.number, modified],
                     send: None,
                 });
             }

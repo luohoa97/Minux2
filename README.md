@@ -22,7 +22,7 @@ cargo xtask test snake # only the tests with this in their name
 
 `run` gives Minux 2 GB of memory, and boots into a shell in a window. Type `help` for its commands, or `snake` or `doom` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
-`run` also connects Minux to the internet, through QEMU. Try `ping example.com` or `wget -O - http://example.com/` in the shell. There is no HTTPS yet. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. Each program's file of needs says whether it gets that. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it.
+`run` also connects Minux to the internet, through QEMU. Try `ping example.com` or `wget -O - https://example.com/` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -59,6 +59,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
 | `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Programs can read what someone types in a terminal, a line at a time. Regular expressions, UTF-8 and dates come from musl. A compositor in C can listen for other programs, if init gave it an endpoint. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
+| `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
 | `user/libwayland/` | [libwayland](https://wayland.freedesktop.org) 1.26.0, for compositors and windows written in C. For Weston too. Easton and the Rust programs use `wayland/` |
@@ -175,11 +176,11 @@ The driver in `user/disk/` only moves blocks, and runs once per disk. A disk rea
 
 - About 16 MB for changes in memory, 4096 files and directories, and 32 programs at a time. One program can use all of that up.
 - Nothing can move between `/var` and `/etc`, only be copied.
-- No links, owners or permission bits. Times are since boot, and Linux sees wrong dates on the disk.
+- No links, owners or permission bits. Files that came with the image have no dates.
 
 ## Limits of the shell
 
-- It finds programs by name among the files that the bootloader loads with the kernel. A small file beside each program, such as `user/doom/doom.needs`, says what it needs, and it gets nothing else. With `directories`, that's every directory that the shell has: `/var/users` and `/var/tmp`, and `/usr` and `/etc` only to read. Few should ask for that. With `directory`, it's only the one where the shell is, and what is in it. With a `program` line, a command such as `wget` runs another program, but with needs of its own.
+- It finds programs by name among the files that the bootloader loads with the kernel. A small file beside each program, such as `user/doom/doom.needs`, says what it needs, and it gets nothing else. With `directories`, that's every directory that the shell has: `/var/users` and `/var/tmp`, and `/usr` and `/etc` only to read. Few should ask for that. With `directory`, it's only the one where the shell is, and what is in it. With `read` and a path, it's that directory, only to read, if the shell has it. With a `program` line, a command such as `wget` runs another program, but with needs of its own.
 - Environment variables are only settings. They never let a program do anything.
 - It forgets its history when you leave it.
 - No pipes, redirections or wildcards such as `*.txt`.
@@ -208,4 +209,6 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), and its regular expressions the 2-clause BSD license.
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).
 - [Toybox](user/toybox/source/LICENSE) has the 0BSD license.
+- [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.
+- The [list of trusted certificates](image/usr/share/certificates/README) is Mozilla's, under the Mozilla Public License 2.0.
 - For Doom and its data, see [Doom](#doom).

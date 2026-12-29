@@ -341,6 +341,15 @@ unsafe extern "C" fn setvbuf(stream: *mut Stream, _: *mut u8, mode: i32, _: usiz
     0
 }
 
+/// # Safety
+/// `stream` must be open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn setbuf(stream: *mut Stream, buffer: *mut u8) {
+    let mode = if buffer.is_null() { 2 } else { 0 };
+    // SAFETY: the caller guarantees it.
+    unsafe { setvbuf(stream, buffer, mode, 0) };
+}
+
 fn make(number: i32) -> *mut Stream {
     let new = malloc(size_of::<Stream>()).cast::<Stream>();
     if !new.is_null() {

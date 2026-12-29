@@ -15,7 +15,7 @@ struct itimerspec {
     struct timespec it_value;
 };
 
-/* All of them start at boot, because Minux doesn't know the date. */
+/* Those with "MONOTONIC" in their names start at boot. */
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
 #define CLOCK_MONOTONIC_RAW 4

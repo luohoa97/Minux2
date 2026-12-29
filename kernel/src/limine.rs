@@ -69,6 +69,12 @@ struct CmdlineResponse {
 }
 
 #[repr(C)]
+struct DateResponse {
+    revision: u64,
+    seconds: i64,
+}
+
+#[repr(C)]
 struct DirectMapResponse {
     revision: u64,
     offset: u64,
@@ -155,6 +161,10 @@ static CMDLINE: Request<CmdlineResponse> =
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]
+static DATE: Request<DateResponse> = Request::new([0x5027_46e1_84c0_88aa, 0xfbc5_ec83_e632_7893]);
+
+#[used]
+#[unsafe(link_section = ".limine_requests")]
 static DIRECT_MAP: Request<DirectMapResponse> =
     Request::new([0x48dc_f1cb_8ad2_b852, 0x6398_4e95_9a98_244b]);
 
@@ -181,6 +191,11 @@ static SCREENS: Request<ScreenResponse> =
 /// Limine sets the tag's last word to 0 when it supports the revision.
 pub fn base_revision_supported() -> bool {
     REVISION_TAG[2].load(Ordering::Relaxed) == 0
+}
+
+/// When the computer started, in seconds since 1970, by its battery-backed clock.
+pub fn date_at_boot() -> Option<u64> {
+    u64::try_from(DATE.response()?.seconds).ok()
 }
 
 /// Where Limine maps physical address 0.

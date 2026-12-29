@@ -17,6 +17,7 @@ fn main() {
         .flag(&format!("{dir}/glue/linux.h"))
         .flag("-ffunction-sections")
         .flag("-fdata-sections")
+        .uses("mbedtls")
         .include("glue")
         .include("source")
         .file("glue/glue.c");

@@ -174,6 +174,12 @@ fn reads_needs() {
     let one = Needs::parse("directory").unwrap();
     assert!(one.directory && !one.directories && !one.is_for_commands());
     assert!(Needs::parse("program box").unwrap().is_for_commands());
+    let reads = "read /etc/a\nread /usr/share";
+    assert_eq!(
+        Needs::parse(reads).unwrap().reads().collect::<Vec<_>>(),
+        ["/etc/a", "/usr/share"]
+    );
+    assert_eq!(Needs::parse("read a"), Err(1));
     let network = |text| Needs::parse(text).map(|needs| needs.network);
     assert_eq!(network("network"), Ok(Network::Named));
     assert_eq!(network("network all"), Ok(Network::All));
