@@ -19,6 +19,9 @@ pub const SOUND: &str = "sound";
 /// Lets the program ask the user for a file. See [`crate::picker`]. Shells get the one
 /// that introduces programs.
 pub const PICKER: &str = "picker";
+/// Lets a shell ask the user what a downloaded program may do. See [`crate::permissions`].
+/// Programs that show and forget the answers get one that can only do that.
+pub const PERMISSIONS: &str = "permissions";
 /// Comes after the name of a program, and makes that the file of its needs.
 pub const NEEDS: &str = ".needs";
 

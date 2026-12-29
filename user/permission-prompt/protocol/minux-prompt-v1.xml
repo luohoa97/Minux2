@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="minux_prompt_v1">
+  <interface name="minux_prompt_v1" version="1">
+    <description summary="asks the user something that no other program can answer">
+      Only the program that init names for this sees it. What it shows is in front of
+      everything else on the screen, and gets all keys and clicks, also those that would
+      otherwise do something in the compositor.
+    </description>
+
+    <enum name="error">
+      <entry name="role" value="0" summary="the surface has another role"/>
+      <entry name="busy" value="1" summary="there is a surface already"/>
+      <entry name="buffer" value="2" summary="the buffer isn't as large as the screen"/>
+    </enum>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="still">
+      <description summary="a blurred picture of the screen">
+        Draws what is on the screen into the buffer, but so blurred and dark that nobody can
+        read it. The buffer must be from wl_shm, have 32 bits per pixel and the size of the
+        last event. The event "done" follows.
+      </description>
+      <arg name="buffer" type="object" interface="wl_buffer"/>
+    </request>
+
+    <request name="show">
+      <description summary="shows a surface in front of everything">
+        This is the surface's role. It appears at the upper left corner of the screen once it
+        has a buffer, and input goes back to other programs once it's gone.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
+    <event name="size">
+      <description summary="the size of the screen in pixels, at first and when it changes"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+
+    <event name="done">
+      <description summary="the picture is in the buffer"/>
+    </event>
+  </interface>
+</protocol>

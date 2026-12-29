@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["abi", "elf", "kcore", "kernel", "user/*", "user/easton/core", "user/files/core", "user/files/protocol", "user/init/acpi", "user/init/list", "user/memory/core", "user/net/core", "user/net/protocol", "user/picker/core", "user/snake/game", "user/sound/core", "user/rt/start", "user/rt/vt", "wayland", "xtask", "xtask/internet"]
+members = ["abi", "elf", "kcore", "kernel", "user/*", "user/easton/core", "user/files/core", "user/files/protocol", "user/init/acpi", "user/init/list", "user/memory/core", "user/net/core", "user/net/protocol", "user/permission-prompt/core", "user/picker/core", "user/snake/game", "user/sound/core", "user/rt/start", "user/rt/vt", "wayland", "xtask", "xtask/internet"]
 # Not crates: the C++ library, and only what fish and Qt need to run here.
 exclude = ["user/cxx", "user/fish", "user/qt"]
 # The kernel and programs only build for x86_64-unknown-none, so plain `cargo build` skips them.

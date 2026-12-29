@@ -19,6 +19,7 @@ pub mod names;
 pub mod netcard;
 pub mod network;
 pub mod object;
+pub mod permissions;
 pub mod picker;
 pub mod pool;
 pub mod random;

@@ -1038,6 +1038,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "permission-prompt"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "cairo",
+ "fontconfig",
+ "libwayland",
+ "minux-libc",
+ "permissions-core",
+ "pixman",
+ "rt",
+ "weston-toolkit",
+ "xkbcommon",
+]
+
+[[package]]
+name = "permissions"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "minux-libc",
+ "rt",
+]
+
+[[package]]
+name = "permissions-core"
+version = "0.1.0"
+dependencies = [
+ "start-page",
+]
+
+[[package]]
 name = "picker"
 version = "0.1.0"
 dependencies = [
