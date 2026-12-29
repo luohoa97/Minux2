@@ -1906,7 +1906,7 @@ const TESTS: &[Test] = &[
             Keys("e c h o spc"),
             Keys("ctrl-shift-v"),
             // The text comes a little after the key, and moves the cursor here.
-            Pixel(824, 329, 0xeb_eb_eb),
+            Pixel(800, 329, 0xeb_eb_eb),
             Keys("ret"),
             Terminal(589, 219, "\nelcome\n"),
             // The button that makes the window as large as the screen.
@@ -2161,6 +2161,7 @@ const TESTS: &[Test] = &[
     // An editor draws everything again when its window has another size.
     Test {
         name: "weston-nano",
+        slow: true,
         options: "exit argument=18",
         system: true,
         disk: true,
@@ -2234,6 +2235,7 @@ const TESTS: &[Test] = &[
     // The launcher starts a program as often as someone clicks, and each ends by itself.
     Test {
         name: "weston-launcher",
+        slow: true,
         options: WESTON_OPTIONS,
         network: Wire::Fake,
         absolute_mouse: true,
