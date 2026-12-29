@@ -57,6 +57,21 @@ fn write_byte(byte: u8) {
     }
 }
 
+/// Prints text from a program. Control characters could rewrite earlier output
+/// on a terminal, so only line breaks get through.
+pub fn write_untrusted(text: &[u8]) {
+    for &byte in text {
+        match byte {
+            b'\n' => {
+                write_byte(b'\r');
+                write_byte(b'\n');
+            }
+            b' '..=b'~' => write_byte(byte),
+            _ => write_byte(b'?'),
+        }
+    }
+}
+
 pub struct Serial;
 
 impl Write for Serial {

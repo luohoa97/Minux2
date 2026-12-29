@@ -2,20 +2,28 @@
 //! kernel command line. `xtask` checks the serial output and exit code.
 
 use crate::{
+    Programs,
     memory::Memory,
     paging::{Access, MapError},
-    println, qemu,
-    thread::{self, MAX_THREADS, SpawnError},
-    timer, trap,
+    println,
+    process::{self, LoadError},
+    qemu,
+    thread::{self, ExitStatus, MAX_THREADS, SpawnError},
+    timer,
+    trap::{self, Fault},
 };
 use core::{
     arch::asm,
     hint::black_box,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
-use kcore::frame::{FRAME_SIZE, Frame};
+use kcore::{
+    capability::{Capability, Object, Rights},
+    elf::ElfError,
+    frame::{FRAME_SIZE, Frame},
+};
 
-pub fn run(name: &str, memory: &mut Memory) -> ! {
+pub fn run(name: &str, memory: &mut Memory, programs: &Programs) -> ! {
     match name {
         "boot" => {}
         "format" => println!("dec={} hex={:#x} str={}", -42, 0xdead_beef_u32, "ok"),
@@ -79,6 +87,12 @@ pub fn run(name: &str, memory: &mut Memory) -> ! {
             thread::spawn(memory, overflow, 0).expect("spawning");
             thread::yield_now();
         }
+        "user" => programs_run_and_end(memory, programs),
+        "user-faults" => bad_programs_only_hurt_themselves(memory, programs.get("probe")),
+        "user-preempt" => busy_program_is_preempted(memory, programs.get("probe")),
+        "user-sse" => programs_keep_their_sse_state(memory, programs.get("probe")),
+        "user-reuse" => ended_programs_leak_nothing(memory, programs.get("probe")),
+        "bad-elf" => bad_files_are_refused(memory, programs),
         _ => panic!("unknown test {name:?}"),
     }
     println!("test {name}: ok");
@@ -364,6 +378,144 @@ extern "C" fn overflow(depth: usize) {
         overflow(depth + 1);
     }
     black_box(frame);
+}
+
+const LOG: Capability = Capability {
+    object: Object::Log,
+    rights: Rights::WRITE,
+};
+
+/// Runs a program to its end.
+fn run_program(memory: &mut Memory, file: &[u8], argument: u64, caps: &[Capability]) -> ExitStatus {
+    let thread = process::start(memory, file, argument, caps).expect("starting a program");
+    thread::wait(memory, thread)
+}
+
+fn programs_run_and_end(memory: &mut Memory, programs: &Programs) {
+    let hello = programs.get("hello");
+    let probe = programs.get("probe");
+    assert_eq!(run_program(memory, hello, 0, &[LOG]), ExitStatus::Exited(0));
+    // Without the capability, the same program can't print.
+    assert_eq!(run_program(memory, hello, 0, &[]), ExitStatus::Exited(1));
+    assert_eq!(run_program(memory, probe, 14, &[]), ExitStatus::Exited(0));
+
+    assert_eq!(run_program(memory, probe, 0, &[]), ExitStatus::Exited(7));
+    assert_eq!(run_program(memory, probe, 9, &[LOG]), ExitStatus::Exited(0));
+    assert_eq!(run_program(memory, probe, 13, &[]), ExitStatus::Exited(0));
+}
+
+/// Each argument makes the probe break a rule. It must be killed for exactly
+/// that, and the kernel must carry on.
+fn bad_programs_only_hurt_themselves(memory: &mut Memory, probe: &[u8]) {
+    const INVALID_OPCODE: u64 = 6;
+    const PROTECTION: u64 = 13;
+    const PAGE_FAULT: u64 = 14;
+    // Bits of a page fault's error code.
+    const PRESENT: u64 = 1;
+    const WRITE: u64 = 2;
+    const USER: u64 = 4;
+    const EXECUTE: u64 = 16;
+    // An IDT entry's number, in a protection fault's error code.
+    const IDT: u64 = 2;
+
+    for (argument, vector, error) in [
+        (1, PAGE_FAULT, PRESENT | USER),
+        (2, PAGE_FAULT, PRESENT | WRITE | USER),
+        (3, PAGE_FAULT, PRESENT | USER | EXECUTE),
+        (4, PROTECTION, 0),
+        (5, INVALID_OPCODE, 0),
+        (6, PROTECTION, 32 << 3 | IDT),
+        (7, PROTECTION, 0),
+        (8, 0, 0),
+        (11, PAGE_FAULT, WRITE | USER),
+        (15, PROTECTION, 0),
+    ] {
+        let status = run_program(memory, probe, argument, &[LOG]);
+        let ExitStatus::Killed(fault) = status else {
+            panic!("probe {argument} got away with it: {status:?}");
+        };
+        println!("probe {argument}: {fault}");
+        assert_eq!((fault.vector, fault.error), (vector, error));
+    }
+    // Pushing to an impossible stack pointer is a stack fault on real CPUs and a
+    // page fault in QEMU's emulator, so only check that it ends the program.
+    let status = run_program(memory, probe, 12, &[LOG]);
+    assert!(matches!(status, ExitStatus::Killed(_)), "{status:?}");
+    // Reading kernel memory reports the address, so check one of those.
+    let status = run_program(memory, probe, 1, &[]);
+    let address = Some(0xffff_ffff_8000_0000);
+    assert!(matches!(status, ExitStatus::Killed(Fault { address: a, .. }) if a == address));
+}
+
+/// A program that never makes a syscall must not stop anything else.
+fn busy_program_is_preempted(memory: &mut Memory, probe: &[u8]) {
+    process::start(memory, probe, 10, &[]).expect("starting a program");
+    let end = timer::ticks() + 20;
+    while timer::ticks() < end {
+        trap::wait_for_interrupt();
+    }
+    // Another program still gets to run.
+    assert_eq!(run_program(memory, probe, 0, &[]), ExitStatus::Exited(7));
+}
+
+fn programs_keep_their_sse_state(memory: &mut Memory, probe: &[u8]) {
+    let threads = [101, 102, 103]
+        .map(|argument| process::start(memory, probe, argument, &[]).expect("starting a program"));
+    for thread in threads {
+        assert_eq!(thread::wait(memory, thread), ExitStatus::Exited(0));
+    }
+}
+
+/// Programs that exit, and programs that are killed, must give back all memory.
+fn ended_programs_leak_nothing(memory: &mut Memory, probe: &[u8]) {
+    // The first one also maps a kernel stack, which stays.
+    run_program(memory, probe, 0, &[]);
+    let free = memory.frames.count_free();
+    for _ in 0..100 {
+        assert_eq!(run_program(memory, probe, 0, &[]), ExitStatus::Exited(7));
+        assert!(matches!(
+            run_program(memory, probe, 5, &[]),
+            ExitStatus::Killed(_)
+        ));
+    }
+    assert_eq!(memory.frames.count_free(), free);
+
+    // Running out of memory halfway must not leak either.
+    let mut taken = None;
+    let page = |frame: Frame| memory.direct_map.pointer::<Option<Frame>>(frame);
+    while memory.frames.count_free() > 10 {
+        let frame = memory.frames.allocate().expect("some are free");
+        // SAFETY: the frame was free. It holds the previous one, as a list.
+        unsafe { page(frame).write(taken) };
+        taken = Some(frame);
+    }
+    assert_eq!(
+        process::start(memory, probe, 0, &[]),
+        Err(LoadError::OutOfMemory)
+    );
+    assert_eq!(memory.frames.count_free(), 10);
+    while let Some(frame) = taken {
+        // SAFETY: written above.
+        taken = unsafe { memory.direct_map.pointer::<Option<Frame>>(frame).read() };
+        memory.frames.free(frame).expect("it was allocated");
+    }
+    assert_eq!(memory.frames.count_free(), free);
+}
+
+fn bad_files_are_refused(memory: &mut Memory, programs: &Programs) {
+    let free = memory.frames.count_free();
+    let hello = programs.get("hello");
+    for (file, error) in [
+        (&b""[..], ElfError::Truncated),
+        (&[0; 100][..], ElfError::Unsupported),
+        (&hello[..hello.len() / 2], ElfError::Truncated),
+    ] {
+        assert_eq!(
+            process::start(memory, file, 0, &[]),
+            Err(LoadError::BadProgram(error))
+        );
+    }
+    assert_eq!(memory.frames.count_free(), free);
 }
 
 /// A trap must return to the next instruction with every register intact.

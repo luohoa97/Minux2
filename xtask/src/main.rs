@@ -80,7 +80,7 @@ const TESTS: &[Test] = &[
         name: "double-fault",
         exit: FAILURE,
         output: &[
-            "running on the double-fault stack",
+            "running on the emergency stack",
             "double fault (vector 8, error 0x0)",
         ],
     },
@@ -145,17 +145,51 @@ const TESTS: &[Test] = &[
         name: "stack-overflow",
         exit: FAILURE,
         output: &[
-            "running on the double-fault stack",
+            "running on the emergency stack",
             "thread 1 overflowed its stack",
             "double fault (vector 8, error 0x0)",
         ],
+    },
+    Test {
+        name: "user",
+        exit: SUCCESS,
+        output: &[
+            "hello from userspace",
+            "bad syscalls were refused",
+            "test user: ok",
+        ],
+    },
+    Test {
+        name: "user-faults",
+        exit: SUCCESS,
+        output: &["page fault", "test user-faults: ok"],
+    },
+    Test {
+        name: "user-preempt",
+        exit: SUCCESS,
+        output: &["test user-preempt: ok"],
+    },
+    Test {
+        name: "user-sse",
+        exit: SUCCESS,
+        output: &["test user-sse: ok"],
+    },
+    Test {
+        name: "user-reuse",
+        exit: SUCCESS,
+        output: &["test user-reuse: ok"],
+    },
+    Test {
+        name: "bad-elf",
+        exit: SUCCESS,
+        output: &["test bad-elf: ok"],
     },
 ];
 
 fn main() -> ExitCode {
     let command = env::args().nth(1);
     let result = match command.as_deref() {
-        Some("build") => build_kernel()
+        Some("build") => build_guest()
             .and_then(|()| image(None))
             .map(|iso| println!("{}", iso.display())),
         Some("run") => run(),
@@ -173,7 +207,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<()> {
-    build_kernel()?;
+    build_guest()?;
     let iso = image(None)?;
     println!("Booting Minux. Press Ctrl-A then X to quit.");
     check(qemu(&iso).args(["-serial", "mon:stdio"]))
@@ -198,7 +232,7 @@ fn test() -> Result<()> {
         "--package",
         "kcore",
     ]))?;
-    build_kernel()?;
+    build_guest()?;
     let isos = TESTS
         .iter()
         .map(|test| image(Some(test.name)))
@@ -277,7 +311,14 @@ fn qemu(iso: &Path) -> Command {
     let mut command = Command::new("qemu-system-x86_64");
     command
         .args([
-            "-machine", "q35", "-cpu", "qemu64", "-smp", "1", "-m", "128M",
+            "-machine",
+            "q35",
+            "-cpu",
+            "qemu64,+smep,+smap",
+            "-smp",
+            "1",
+            "-m",
+            "128M",
         ])
         .args(["-display", "none", "-no-reboot", "-net", "none", "-cdrom"])
         .arg(iso);
@@ -288,11 +329,16 @@ fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
 }
 
-fn build_kernel() -> Result<()> {
+/// Programs loaded with the kernel, from `user/`.
+const PROGRAMS: &[&str] = &["hello", "probe"];
+
+/// Builds the kernel and the user programs.
+fn build_guest() -> Result<()> {
     check(
         Command::new(env!("CARGO"))
             .current_dir(root())
-            .args(["build", "--quiet", "--package", "kernel", "--release"])
+            .args(["build", "--quiet", "--release", "--package", "kernel"])
+            .args(PROGRAMS.iter().flat_map(|name| ["--package", name]))
             .args(["--target", "x86_64-unknown-none", "--target-dir", "target"])
             .env(
                 "CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS",
@@ -308,18 +354,24 @@ fn image(test: Option<&str>) -> Result<PathBuf> {
     let name = test.map_or("minux".into(), |test| format!("test-{test}"));
     let files = target.join("images").join(&name);
     fs::create_dir_all(files.join("boot"))?;
-    fs::copy(
-        target.join("x86_64-unknown-none/release/kernel"),
-        files.join("boot/kernel"),
-    )?;
+    for name in ["kernel"].iter().chain(PROGRAMS) {
+        fs::copy(
+            target.join("x86_64-unknown-none/release").join(name),
+            files.join("boot").join(name),
+        )?;
+    }
     for file in ["limine-bios.sys", "limine-bios-cd.bin"] {
         fs::copy(limine.join(file), files.join("boot").join(file))?;
     }
+    let modules: String = PROGRAMS
+        .iter()
+        .map(|name| format!("    module_path: boot():/boot/{name}\n    module_string: {name}\n"))
+        .collect();
     let cmdline = test.map_or(String::new(), |test| format!("    cmdline: test={test}\n"));
     fs::write(
         files.join("boot/limine.conf"),
         format!(
-            "timeout: 0\n\n/Minux\n    protocol: limine\n    path: boot():/boot/kernel\n{cmdline}"
+            "timeout: 0\n\n/Minux\n    protocol: limine\n    path: boot():/boot/kernel\n{cmdline}{modules}"
         ),
     )?;
 

@@ -85,6 +85,23 @@ struct KernelAddressResponse {
     virtual_: u64,
 }
 
+#[repr(C)]
+struct ModuleResponse {
+    revision: u64,
+    count: u64,
+    files: *const &'static File,
+}
+
+/// A file Limine loaded with the kernel. There are more fields after these.
+#[repr(C)]
+struct File {
+    revision: u64,
+    address: *const u8,
+    size: u64,
+    path: *const c_char,
+    name: *const c_char,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct RegionKind(u64);
@@ -128,6 +145,11 @@ static MEMORY_MAP: Request<MemoryMapResponse> =
 static KERNEL_ADDRESS: Request<KernelAddressResponse> =
     Request::new([0x71ba_7686_3cc5_5f63, 0xb264_4a48_c516_a487]);
 
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static MODULES: Request<ModuleResponse> =
+    Request::new([0x3e7e_2797_02be_32af, 0xca1c_4f3b_d128_0cee]);
+
 /// Limine sets the tag's last word to 0 when it supports the revision.
 pub fn base_revision_supported() -> bool {
     REVISION_TAG[2].load(Ordering::Relaxed) == 0
@@ -150,6 +172,29 @@ pub fn memory_map() -> Option<impl Iterator<Item = &'static Region>> {
 /// The physical and virtual address of the start of the kernel image.
 pub fn kernel_address() -> Option<(u64, u64)> {
     KERNEL_ADDRESS.response().map(|r| (r.physical, r.virtual_))
+}
+
+/// The files loaded with the kernel, as names and contents. The contents are not
+/// in bootloader memory, so they stay valid.
+///
+/// The kernel's own page tables only map them once `memory::init` has done so.
+pub fn modules() -> impl Iterator<Item = (&'static str, &'static [u8])> {
+    let files: &[&File] = match MODULES.response() {
+        // SAFETY: Limine points `files` at `count` valid file pointers.
+        Some(r) if r.count > 0 => unsafe { slice::from_raw_parts(r.files, r.count as usize) },
+        _ => &[],
+    };
+    files.iter().map(|file| {
+        // SAFETY: the protocol guarantees a 0-terminated name, and that the
+        // file is `size` bytes at `address`.
+        let (name, contents) = unsafe {
+            (
+                CStr::from_ptr(file.name),
+                slice::from_raw_parts(file.address, file.size as usize),
+            )
+        };
+        (name.to_str().unwrap_or("?"), contents)
+    })
 }
 
 /// The kernel command line, if Limine passed one that is valid UTF-8.

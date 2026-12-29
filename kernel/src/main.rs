@@ -1,18 +1,23 @@
 #![no_std]
 #![no_main]
 
+mod cpu;
 mod gdt;
 mod limine;
 mod memory;
 mod paging;
 mod panic;
 mod port;
+mod process;
 mod qemu;
 mod selftest;
 mod serial;
+mod syscall;
 mod thread;
 mod timer;
 mod trap;
+
+use kcore::capability::{Capability, Object, Rights};
 
 /// Entry point. Limine enters here in 64-bit mode with interrupts off, on a
 /// 64 KiB stack.
@@ -35,24 +40,28 @@ extern "C" fn kmain() -> ! {
     let mut memory = unsafe {
         gdt::init();
         trap::init();
+        cpu::init();
         let mut memory = memory::init();
         timer::init(&mut memory);
         memory
     };
     thread::spawn(&mut memory, main_thread, 0).expect("starting the main thread");
+    let root = memory.space.root();
     let boot = Boot {
         memory,
+        programs: Programs::collect(),
         cmdline: limine::cmdline().map(Cmdline::copy),
     };
     // SAFETY: nothing else runs yet, so this is the only access.
     unsafe { (&raw mut BOOT).write(Some(boot)) };
     // SAFETY: the main thread is the only one so far.
-    unsafe { thread::run_first() }
+    unsafe { thread::run_first(root) }
 }
 
 /// What the boot code hands to the main thread.
 struct Boot {
     memory: memory::Memory,
+    programs: Programs,
     cmdline: Option<Cmdline>,
 }
 
@@ -80,6 +89,31 @@ impl Cmdline {
     }
 }
 
+/// The program files loaded with the kernel.
+pub struct Programs([Option<(Name, &'static [u8])>; 8]);
+
+type Name = [u8; 16];
+
+impl Programs {
+    /// Copies the list out of the bootloader's memory. The files stay in place.
+    fn collect() -> Self {
+        let mut programs = [None; 8];
+        for (i, (name, file)) in limine::modules().enumerate() {
+            let mut copy = Name::default();
+            copy[..name.len()].copy_from_slice(name.as_bytes());
+            programs[i] = Some((copy, file));
+        }
+        Self(programs)
+    }
+
+    pub fn get(&self, name: &str) -> &'static [u8] {
+        let mut wanted = Name::default();
+        wanted[..name.len()].copy_from_slice(name.as_bytes());
+        let found = self.0.iter().flatten().find(|(name, _)| *name == wanted);
+        found.unwrap_or_else(|| panic!("no program {name:?}")).1
+    }
+}
+
 /// The first thread. It has its own stack, so the bootloader's memory is free.
 extern "C" fn main_thread(_: usize) {
     let boot = &raw mut BOOT;
@@ -87,6 +121,7 @@ extern "C" fn main_thread(_: usize) {
     let boot = unsafe { (*boot).take() };
     let Boot {
         mut memory,
+        programs,
         cmdline,
     } = boot.expect("the boot code filled this in");
     // SAFETY: the boot stack is gone and the command line was copied. The
@@ -98,13 +133,18 @@ extern "C" fn main_thread(_: usize) {
         .as_ref()
         .and_then(|c| c.as_str().strip_prefix("test="))
     {
-        selftest::run(name, &mut memory);
+        selftest::run(name, &mut memory, &programs);
     }
 
-    while timer::ticks() < timer::TICKS_PER_SECOND {
-        trap::wait_for_interrupt();
-    }
-    println!("the timer has ticked {} times, idling", timer::ticks());
+    let log = Capability {
+        object: Object::Log,
+        rights: Rights::WRITE,
+    };
+    let hello = process::start(&mut memory, programs.get("hello"), 0, &[log]);
+    let status = thread::wait(&mut memory, hello.expect("starting hello"));
+    println!("hello ended: {status:?}");
+
+    println!("nothing left to do, idling");
     loop {
         trap::wait_for_interrupt();
     }

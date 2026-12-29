@@ -2,14 +2,12 @@
 //! They are simpler than the APIC, and enough for one CPU.
 
 use crate::{
+    cpu,
     memory::Memory,
     port::{inb, outb},
     trap::IRQ_BASE,
 };
-use core::{
-    arch::asm,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 pub const TICKS_PER_SECOND: u64 = 100;
 
@@ -65,14 +63,8 @@ pub unsafe fn init(memory: &mut Memory) {
 
 /// The physical address of the local APIC's registers.
 fn apic_base() -> u64 {
-    let (low, high): (u32, u32);
-    // SAFETY: every x86-64 CPU has this register, and reading it is harmless.
-    unsafe {
-        asm!("rdmsr", in("ecx") APIC_BASE_MSR, out("eax") low, out("edx") high,
-             options(nomem, nostack, preserves_flags));
-    }
-    // The low 12 bits are flags.
-    (u64::from(high) << 32 | u64::from(low)) & !0xfff
+    // SAFETY: every x86-64 CPU has this register. The low 12 bits are flags.
+    unsafe { cpu::read_msr(APIC_BASE_MSR) & !0xfff }
 }
 
 pub fn on_interrupt() {
