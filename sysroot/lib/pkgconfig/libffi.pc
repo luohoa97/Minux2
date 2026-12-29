@@ -1,0 +1,5 @@
+Name: libffi
+Description: What the C library has of libffi
+Version: 3.4.0
+Libs:
+Cflags:

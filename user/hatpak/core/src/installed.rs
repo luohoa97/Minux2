@@ -1,0 +1,107 @@
+use crate::{
+    about::{is_name, is_text, is_version, repository_url},
+    from_hex, to_hex, value,
+};
+use alloc::{format, string::String};
+
+/// Where a program's file of needs is in its contents, in between `/` and `NAME.needs`.
+pub const NEEDS: &str = "share/needs";
+
+/// An installed program: a small file with its name, so that an update can replace all of it at
+/// once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Installed<'a> {
+    pub name: &'a str,
+    /// Only later versions replace it.
+    pub number: u64,
+    pub version: &'a str,
+    /// Who made it. Together with the name, this says which program it is.
+    pub key: [u8; 32],
+    /// Where updates come from.
+    pub repository: Option<&'a str>,
+}
+
+const START: &str = "hatpak 1";
+
+impl<'a> Installed<'a> {
+    /// Reads the file with this name.
+    pub fn parse(name: &str, text: &'a str) -> Option<Self> {
+        // Without its end, it wasn't written completely.
+        let text = text.strip_suffix("\nend\n")?;
+        let mut lines = text.lines();
+        if lines.next()? != START {
+            return None;
+        }
+        let installed = Self {
+            name: value(&mut lines, "name")?,
+            number: value(&mut lines, "number")?.parse().ok()?,
+            version: value(&mut lines, "version")?,
+            key: from_hex(value(&mut lines, "key")?)?,
+            repository: match lines.next() {
+                None => None,
+                Some(line) => Some(line.strip_prefix("repository ").and_then(repository_url)?),
+            },
+        };
+        let fits = installed.name == name
+            && is_name(name)
+            && is_version(installed.version)
+            && lines.next().is_none();
+        fits.then_some(installed)
+    }
+
+    pub fn text(&self) -> String {
+        let Self {
+            name,
+            number,
+            version,
+            ..
+        } = self;
+        let key = to_hex(&self.key);
+        let repository = self.repository.map(|url| format!("repository {url}\n"));
+        let repository = repository.unwrap_or_default();
+        format!(
+            "{START}\nname {name}\nnumber {number}\nversion {version}\nkey {key}\n{repository}end\n"
+        )
+    }
+
+    /// The name of the directory with its contents.
+    pub fn files(&self) -> String {
+        format!("{}-{}", self.name, self.number)
+    }
+}
+
+/// A repository that the user added, or that a program came with. Its file is called like the
+/// hash of its address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Remote<'a> {
+    pub url: &'a str,
+    /// Remembered from the first time.
+    pub key: [u8; 32],
+    /// The number of the newest list so far. Nobody can go back to an older one.
+    pub number: u64,
+    pub title: &'a str,
+}
+
+impl<'a> Remote<'a> {
+    pub fn parse(text: &'a str) -> Option<Self> {
+        let mut lines = text.strip_suffix("\nend\n")?.lines();
+        let remote = Self {
+            url: value(&mut lines, "url")?,
+            key: from_hex(value(&mut lines, "key")?)?,
+            number: value(&mut lines, "number")?.parse().ok()?,
+            title: value(&mut lines, "title")?,
+        };
+        let fits = repository_url(remote.url) == Some(remote.url)
+            && is_text(remote.title)
+            && lines.next().is_none();
+        fits.then_some(remote)
+    }
+
+    pub fn text(&self) -> String {
+        let Self {
+            url, number, title, ..
+        } = self;
+        let key = to_hex(&self.key);
+        format!("url {url}\nkey {key}\nnumber {number}\ntitle {title}\nend\n")
+    }
+}

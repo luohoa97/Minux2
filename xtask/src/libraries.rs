@@ -27,6 +27,27 @@ struct Library {
 
 const LIBRARIES: &[Library] = &[
     Library {
+        name: "pixman",
+        archive: "pixman",
+        packages: &["pixman-1"],
+        version: "0.46.4",
+        needs: "",
+        directory: "pixman-1",
+        headers: &[("source", &["pixman.h"]), ("config", &["pixman-version.h"])],
+    },
+    Library {
+        name: "libjpeg",
+        archive: "jpeg",
+        packages: &["libjpeg"],
+        version: "3.1.3",
+        needs: "",
+        directory: "",
+        headers: &[
+            ("source/src", &["jpeglib.h", "jmorecfg.h", "jerror.h"]),
+            ("config", &["jconfig.h"]),
+        ],
+    },
+    Library {
         name: "zlib",
         archive: "z",
         packages: &["zlib"],

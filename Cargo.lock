@@ -904,6 +904,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
+name = "hatpak"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "commands",
+ "curl",
+ "hatpak-core",
+ "libarchive",
+ "minux-libc",
+ "rt",
+ "sha2",
+ "signed",
+]
+
+[[package]]
+name = "hatpak-core"
+version = "0.1.0"
+
+[[package]]
 name = "heapless"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1219,6 +1239,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "build-c",
+ "hatpak-core",
  "rt",
  "sha2",
  "wayland",
@@ -1447,6 +1468,7 @@ dependencies = [
 name = "permissions-core"
 version = "0.1.0"
 dependencies = [
+ "accounts-protocol",
  "start-page",
 ]
 
@@ -2307,6 +2329,7 @@ dependencies = [
  "ext2",
  "fatfs",
  "flate2",
+ "hatpak-core",
  "internet",
  "object",
  "serde_json",

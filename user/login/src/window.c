@@ -208,6 +208,10 @@ tick(struct toytimer *timer)
 			screen.message = "Wrong password";
 			start(SHAKES);
 			break;
+		case LOGIN_TOO_OFTEN:
+			screen.message = "Too many wrong passwords. Wait a moment";
+			start(WAITS);
+			break;
 		case LOGIN_FAILED:
 			screen.message = "That didn't work. Try it again";
 			start(WAITS);

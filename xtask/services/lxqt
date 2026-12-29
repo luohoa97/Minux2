@@ -124,7 +124,7 @@ env XDG_CURRENT_DESKTOP LXQt:labwc
 env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX lxqt-
 env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS /usr/share
+env XDG_DATA_DIRS ~/.local/hatpak/share:/usr/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME lxqt
 window
@@ -135,6 +135,8 @@ directory /usr/share read
 directory /usr/bin read
 directory /etc/xdg read
 directory /etc/fonts read
+# What `hatpak` installed.
+directory ~/.local/hatpak read
 directory ~/.config/lxqt write
 directory ~/.cache write
 bus own org.lxqt.lxqt-panel, own org.kde.StatusNotifierWatcher, talk org.lxqt.*, talk org.freedesktop.Notifications, talk org.kde.*
@@ -385,6 +387,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+use accounts accounts
 user
 env XDG_RUNTIME_DIR /var/run
 space
@@ -393,6 +396,7 @@ log
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
+confirm
 keep answering-slowly
 
 service bus

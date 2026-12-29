@@ -45,7 +45,7 @@ pub enum Task {
         #[arg(value_name = "FILE.tar", value_hint = ValueHint::FilePath)]
         file: PathBuf,
     },
-    /// Make a private key to sign versions of a distro with
+    /// Make a private key to sign versions of a distro, or programs
     Key {
         /// Where it goes. The public one goes beside it
         #[arg(value_hint = ValueHint::FilePath)]
@@ -59,6 +59,28 @@ pub enum Task {
         /// The private key
         #[arg(value_hint = ValueHint::FilePath)]
         key: PathBuf,
+    },
+    /// Build GTK 4 and the programs that use it, and print where they are
+    Gtk,
+    /// Pack a directory with a program into a .hatpak file
+    Hatpak {
+        /// What goes into the file. The README says what has to be in there
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+        /// The private key
+        #[arg(value_hint = ValueHint::FilePath)]
+        key: PathBuf,
+    },
+    /// Sign a list of all .hatpak files in a directory, for any web server
+    Repository {
+        /// Where they are. The list goes there too
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+        /// The private key that signed them
+        #[arg(value_hint = ValueHint::FilePath)]
+        key: PathBuf,
+        /// What people see as its name
+        title: String,
     },
     /// Make what compilers need to build C programs for Minux
     Sysroot,
@@ -97,6 +119,8 @@ pub enum Mode {
     Lxqt,
     /// KDE instead of Weston
     Kde,
+    /// LXQt with programs from GNOME, which use GTK 4
+    Gtk,
     /// Only the compositor of LXQt
     Labwc,
     /// Our own small compositor instead of Weston
@@ -183,7 +207,8 @@ pub fn completions(output: &mut impl Write) -> Result<()> {
                 task.get_name()
             );
             // Otherwise fish offers files.
-            let takes_files = argument.get_value_hint() == ValueHint::FilePath;
+            let hint = argument.get_value_hint();
+            let takes_files = [ValueHint::FilePath, ValueHint::DirPath].contains(&hint);
             let values = argument.get_value_parser().possible_values();
             if !takes_files || values.is_some() {
                 writeln!(output, "complete -c cargo -n '{here}' -f")?;
@@ -238,6 +263,7 @@ mod tests {
             ("build", Task::Build, None),
             ("run", run(Mode::Weston), None),
             ("run lxqt", run(Mode::Lxqt), None),
+            ("run gtk", run(Mode::Gtk), None),
             ("run --cores 2", run(Mode::Weston), Some(2)),
             ("run headless --cores 2", run(Mode::Headless), Some(2)),
             ("--cores 16 run --", run(Mode::Weston), Some(16)),
@@ -263,6 +289,7 @@ mod tests {
             ("test --cores 17", ErrorKind::ValueValidation),
             ("image", ErrorKind::MissingRequiredArgument),
             ("sign a.tar", ErrorKind::MissingRequiredArgument),
+            ("repository a b", ErrorKind::MissingRequiredArgument),
             ("buidl", ErrorKind::InvalidSubcommand),
         ] {
             assert_eq!(read(line).err(), Some(kind), "{line}");
