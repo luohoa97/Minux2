@@ -104,6 +104,12 @@ pub struct Needs<'a> {
     /// `launcher`: a way to start programs that have a window, by their names. Each gets what
     /// its own needs say, and nothing from the one who asked.
     pub launcher: bool,
+    /// `terminal`: it's the terminal of a shell. Whoever starts it also starts the shell that
+    /// `SHELL` names, and they end together.
+    pub terminal: bool,
+    /// `shell`: what whoever starts it has of directories, windows, the internet, sound and so
+    /// on, to hand it on to the commands that people type.
+    pub shell: bool,
     /// `directory`: the current directory of whoever starts it, and what is in it.
     pub directory: bool,
     /// The whole text, for the lines with `arguments`.
@@ -145,6 +151,8 @@ impl<'a> Needs<'a> {
             picker: false,
             picker_only_reads: false,
             launcher: false,
+            terminal: false,
+            shell: false,
             directory: false,
             text,
             only: [None; MAX_DIRECTORIES],
@@ -172,6 +180,8 @@ impl<'a> Needs<'a> {
                 self.picker_only_reads = true;
             }
             ("launcher", "") => self.launcher = true,
+            ("terminal", "") => self.terminal = true,
+            ("shell", "") => self.shell = true,
             ("services", "") => self.services = true,
             ("programs", "") => self.programs = true,
             ("end", "") => self.end = true,
@@ -269,6 +279,9 @@ impl<'a> Needs<'a> {
             picker_only_reads: self.picker_only_reads,
             launcher: false,
             gpu: false,
+            // A shell gets much more than its needs say.
+            terminal: false,
+            shell: false,
             directory: false,
             text: "",
             only,

@@ -3,7 +3,7 @@
 //! Each package gets installed into a directory that looks like the root of a system, where
 //! the next one finds it. An image gets what its programs read from there.
 
-use crate::{Distro, Entry, Result, add_missing, entries, programs, qt, root};
+use crate::{Distro, Entry, Result, add_missing, built, entries, programs, qt, root};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -109,6 +109,17 @@ impl Parts {
                 path: format!("bin/{name}"),
                 contents: Some(fs::read(program)?),
             });
+        }
+        // The launcher starts a terminal like any other program, and a shell in it.
+        for name in ["weston-terminal", "fish"] {
+            let needs = root().join(format!("user/{name}/{name}.needs"));
+            for (path, file) in [
+                (format!("bin/{name}"), built(name)),
+                (format!("share/needs/{name}.needs"), needs),
+            ] {
+                let contents = Some(fs::read(file)?);
+                usr.push(Entry { path, contents });
+            }
         }
         Ok(())
     }
