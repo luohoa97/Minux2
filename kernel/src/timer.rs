@@ -2,10 +2,14 @@
 //! They are simpler than the APIC, and enough for one CPU.
 
 use crate::{
+    memory::Memory,
     port::{inb, outb},
     trap::IRQ_BASE,
 };
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::{
+    arch::asm,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 pub const TICKS_PER_SECOND: u64 = 100;
 
@@ -19,13 +23,19 @@ const SECONDARY_COMMAND: u16 = 0xa0;
 const SECONDARY_DATA: u16 = 0xa1;
 const END_OF_INTERRUPT: u8 = 0x20;
 
+const APIC_BASE_MSR: u32 = 0x1b;
+/// The local APIC's LINT0 input, which the legacy controller is wired to.
+const APIC_LINT0: usize = 0x350;
+/// Pass the interrupt through and take its vector from the legacy controller.
+const APIC_EXTERNAL: u32 = 0x700;
+
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
 /// Starts the tick. Interrupts arrive once the kernel turns them on.
 ///
 /// # Safety
 /// Call once, with interrupts off, after [`crate::trap::init`].
-pub unsafe fn init() {
+pub unsafe fn init(memory: &mut Memory) {
     // SAFETY: the caller loaded the IDT, which has gates for all 16 lines. The
     // remaining writes only program the timer and interrupt controllers.
     unsafe {
@@ -41,12 +51,28 @@ pub unsafe fn init() {
         outb(PRIMARY_DATA, !1);
         outb(SECONDARY_DATA, !0);
 
+        // Limine leaves this input masked.
+        let apic = memory.map_device(apic_base());
+        apic.byte_add(APIC_LINT0).write_volatile(APIC_EXTERNAL);
+
         let divisor = (PIT_FREQUENCY + TICKS_PER_SECOND / 2) / TICKS_PER_SECOND;
         let [low, high, ..] = divisor.to_le_bytes();
         outb(PIT_COMMAND, 0x34); // channel 0, both bytes, rate generator
         outb(PIT_CHANNEL_0, low);
         outb(PIT_CHANNEL_0, high);
     }
+}
+
+/// The physical address of the local APIC's registers.
+fn apic_base() -> u64 {
+    let (low, high): (u32, u32);
+    // SAFETY: every x86-64 CPU has this register, and reading it is harmless.
+    unsafe {
+        asm!("rdmsr", in("ecx") APIC_BASE_MSR, out("eax") low, out("edx") high,
+             options(nomem, nostack, preserves_flags));
+    }
+    // The low 12 bits are flags.
+    (u64::from(high) << 32 | u64::from(low)) & !0xfff
 }
 
 pub fn on_interrupt() {

@@ -1,0 +1,165 @@
+//! Takes over physical and virtual memory from the bootloader.
+
+use crate::{
+    limine::{self, Region, RegionKind},
+    paging::{Access, AddressSpace, DirectMap, whole_frames},
+    println,
+};
+use core::{mem::size_of, ops::Range, slice};
+use kcore::frame::{FRAME_SIZE, Frame, FrameAllocator, State};
+
+/// Device registers are mapped from here up, in a part of the address space
+/// that neither the direct map nor the kernel image reaches.
+const DEVICES: u64 = 0xffff_ff00_0000_0000;
+
+pub struct Memory {
+    pub frames: FrameAllocator<'static>,
+    pub space: AddressSpace,
+    pub direct_map: DirectMap,
+    next_device: u64,
+}
+
+/// Builds the frame allocator and the kernel's page tables, and switches to
+/// them.
+///
+/// Memory the bootloader used stays reserved, because the boot stack is there.
+///
+/// # Safety
+/// Call once, before anything else uses free memory or changes page tables.
+pub unsafe fn init() -> Memory {
+    let regions = || limine::memory_map().expect("no memory map from the bootloader");
+    let usable = || regions().filter(|r| r.kind == RegionKind::Usable);
+
+    // SAFETY: Limine maps all usable memory at this offset, and the new tables
+    // below do the same.
+    let direct_map =
+        unsafe { DirectMap::new(limine::direct_map_offset().expect("no direct map offset")) };
+
+    // The frame table needs one entry per frame, up to the last usable one. It
+    // goes at the start of the largest usable region.
+    let count = usable().map(|r| whole_frames(r.range()).end).max();
+    let count = count.expect("no usable memory");
+    let largest = usable().max_by_key(|r| r.length).expect("no usable memory");
+    let table_size = (count * size_of::<State>()) as u64;
+    assert!(table_size <= largest.length, "no room for the frame table");
+    let table = largest.base..(largest.base + table_size).next_multiple_of(FRAME_SIZE);
+
+    // SAFETY: the table is in usable memory that is never released below, so
+    // nothing else ever points there. Filling it first makes every entry valid.
+    let states = unsafe {
+        let start = direct_map.address(table.start) as *mut State;
+        for i in 0..count {
+            start.add(i).write(State::Reserved);
+        }
+        slice::from_raw_parts_mut(start, count)
+    };
+    let mut frames = FrameAllocator::new(states);
+    for region in usable() {
+        let start = if region.base == table.start {
+            table.end
+        } else {
+            region.base
+        };
+        frames.release(whole_frames(start..region.range().end));
+    }
+
+    let mut space = AddressSpace::new(&mut frames, direct_map).expect("no memory for page tables");
+    map_ram(&mut space, &mut frames, direct_map, regions());
+    map_kernel(&mut space, &mut frames);
+    // SAFETY: the kernel image, all RAM and so the boot stack are now mapped
+    // where Limine had them.
+    unsafe { space.activate() };
+
+    println!("{} MiB free", frames.count_free() / 256);
+    Memory {
+        frames,
+        space,
+        direct_map,
+        next_device: DEVICES,
+    }
+}
+
+/// Maps all RAM the kernel may touch, except its own image, which would
+/// otherwise have a writable alias of its code.
+fn map_ram(
+    space: &mut AddressSpace,
+    frames: &mut FrameAllocator,
+    direct_map: DirectMap,
+    regions: impl Iterator<Item = &'static Region>,
+) {
+    for region in regions {
+        if !matches!(region.kind, RegionKind::Usable | RegionKind::Bootloader) {
+            continue;
+        }
+        for number in whole_frames(region.range()) {
+            let physical = number as u64 * FRAME_SIZE;
+            // SAFETY: Limine already mapped this RAM the same way.
+            unsafe {
+                space.map(
+                    frames,
+                    direct_map.address(physical),
+                    Frame::containing(physical),
+                    Access::ReadWrite,
+                )
+            }
+            .expect("mapping RAM");
+        }
+    }
+}
+
+/// Maps each part of the kernel image with only the access it needs.
+fn map_kernel(space: &mut AddressSpace, frames: &mut FrameAllocator) {
+    unsafe extern "C" {
+        static __text_start: u8;
+        static __text_end: u8;
+        static __rodata_start: u8;
+        static __rodata_end: u8;
+        static __data_start: u8;
+        static __data_end: u8;
+    }
+    let (physical_base, virtual_base) =
+        limine::kernel_address().expect("no kernel address from the bootloader");
+
+    let mut map = |range: Range<*const u8>, access| {
+        for page in (range.start as u64..range.end as u64).step_by(FRAME_SIZE as usize) {
+            let frame = Frame::containing(page - virtual_base + physical_base);
+            // SAFETY: this is where Limine loaded the image, and the access
+            // matches how the linker script groups the sections.
+            unsafe { space.map(frames, page, frame, access) }.expect("mapping the kernel");
+        }
+    };
+    map(
+        &raw const __text_start..&raw const __text_end,
+        Access::Execute,
+    );
+    map(
+        &raw const __rodata_start..&raw const __rodata_end,
+        Access::Read,
+    );
+    map(
+        &raw const __data_start..&raw const __data_end,
+        Access::ReadWrite,
+    );
+}
+
+impl Memory {
+    /// Maps one page of device registers.
+    ///
+    /// # Safety
+    /// `physical` must be the registers of a device, not RAM.
+    pub unsafe fn map_device(&mut self, physical: u64) -> *mut u32 {
+        let page = self.next_device;
+        self.next_device += FRAME_SIZE;
+        // SAFETY: the page is new and the caller vouches for the registers.
+        unsafe {
+            self.space.map(
+                &mut self.frames,
+                page,
+                Frame::containing(physical),
+                Access::Device,
+            )
+        }
+        .expect("mapping a device");
+        (page + physical % FRAME_SIZE) as *mut u32
+    }
+}

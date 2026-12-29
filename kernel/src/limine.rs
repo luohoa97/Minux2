@@ -6,15 +6,13 @@
 
 use core::{
     ffi::{CStr, c_char},
-    ptr,
+    ops::Range,
+    ptr, slice,
     sync::atomic::{AtomicPtr, AtomicU64, Ordering},
 };
 
 const COMMON_MAGIC: [u64; 2] = [0xc7b1_dd30_df4c_8b88, 0x0a82_e883_a194_f07b];
-/// From revision 5 on, Limine masks the local APIC input that the legacy
-/// interrupt controller uses, and the kernel can't unmask it until it can map
-/// the APIC's registers. Revision 4 leaves it as the firmware set it up.
-const BASE_REVISION: u64 = 4;
+const BASE_REVISION: u64 = 6;
 
 #[used]
 #[unsafe(link_section = ".limine_requests_start")]
@@ -45,38 +43,121 @@ struct Request<T> {
     response: AtomicPtr<T>,
 }
 
+impl<T> Request<T> {
+    const fn new(id: [u64; 2]) -> Self {
+        Self {
+            id: [COMMON_MAGIC[0], COMMON_MAGIC[1], id[0], id[1]],
+            revision: 0,
+            response: AtomicPtr::new(ptr::null_mut()),
+        }
+    }
+
+    fn response(&self) -> Option<&'static T> {
+        // SAFETY: Limine leaves this null or points it at a valid response,
+        // which nothing changes afterwards.
+        unsafe { self.response.load(Ordering::Relaxed).as_ref() }
+    }
+}
+
 #[repr(C)]
 struct CmdlineResponse {
     revision: u64,
     cmdline: *const c_char,
 }
 
+#[repr(C)]
+struct DirectMapResponse {
+    revision: u64,
+    offset: u64,
+}
+
+#[repr(C)]
+struct MemoryMapResponse {
+    revision: u64,
+    count: u64,
+    entries: *const &'static Region,
+}
+
+#[repr(C)]
+struct KernelAddressResponse {
+    revision: u64,
+    physical: u64,
+    virtual_: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct RegionKind(u64);
+
+#[allow(non_upper_case_globals)] // reads like the enum it would be, if unknown values were allowed
+impl RegionKind {
+    pub const Usable: Self = Self(0);
+    pub const Bootloader: Self = Self(5);
+}
+
+#[repr(C)]
+pub struct Region {
+    pub base: u64,
+    pub length: u64,
+    pub kind: RegionKind,
+}
+
+impl Region {
+    pub fn range(&self) -> Range<u64> {
+        self.base..self.base + self.length
+    }
+}
+
 #[used]
 #[unsafe(link_section = ".limine_requests")]
-static CMDLINE: Request<CmdlineResponse> = Request {
-    id: [
-        COMMON_MAGIC[0],
-        COMMON_MAGIC[1],
-        0x4b16_1536_e598_651e,
-        0xb390_ad4a_2f1f_303a,
-    ],
-    revision: 0,
-    response: AtomicPtr::new(ptr::null_mut()),
-};
+static CMDLINE: Request<CmdlineResponse> =
+    Request::new([0x4b16_1536_e598_651e, 0xb390_ad4a_2f1f_303a]);
+
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static DIRECT_MAP: Request<DirectMapResponse> =
+    Request::new([0x48dc_f1cb_8ad2_b852, 0x6398_4e95_9a98_244b]);
+
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static MEMORY_MAP: Request<MemoryMapResponse> =
+    Request::new([0x67cf_3d9d_378a_806f, 0xe304_acdf_c50c_3c62]);
+
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static KERNEL_ADDRESS: Request<KernelAddressResponse> =
+    Request::new([0x71ba_7686_3cc5_5f63, 0xb264_4a48_c516_a487]);
 
 /// Limine sets the tag's last word to 0 when it supports the revision.
 pub fn base_revision_supported() -> bool {
     REVISION_TAG[2].load(Ordering::Relaxed) == 0
 }
 
+/// Where Limine maps physical address 0.
+pub fn direct_map_offset() -> Option<u64> {
+    DIRECT_MAP.response().map(|r| r.offset)
+}
+
+/// Physical memory, sorted by address. Usable and bootloader regions are
+/// page-aligned and overlap nothing.
+pub fn memory_map() -> Option<impl Iterator<Item = &'static Region>> {
+    let response = MEMORY_MAP.response()?;
+    // SAFETY: Limine points `entries` at `count` valid region pointers.
+    let entries = unsafe { slice::from_raw_parts(response.entries, response.count as usize) };
+    Some(entries.iter().copied())
+}
+
+/// The physical and virtual address of the start of the kernel image.
+pub fn kernel_address() -> Option<(u64, u64)> {
+    KERNEL_ADDRESS.response().map(|r| (r.physical, r.virtual_))
+}
+
 /// The kernel command line, if Limine passed one that is valid UTF-8.
 ///
-/// It lives in bootloader-reclaimable memory, so nothing may keep it once the
-/// kernel starts reusing that memory.
+/// Like every response, it lives in bootloader memory, so nothing may keep it
+/// once the kernel starts reusing that memory.
 pub fn cmdline() -> Option<&'static str> {
-    let response = CMDLINE.response.load(Ordering::Relaxed);
-    // SAFETY: Limine leaves this null or points it at a valid response.
-    let text = unsafe { response.as_ref() }?.cmdline;
+    let text = CMDLINE.response()?.cmdline;
     if text.is_null() {
         return None;
     }

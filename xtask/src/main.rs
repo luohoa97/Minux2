@@ -84,6 +84,48 @@ const TESTS: &[Test] = &[
             "double fault (vector 8, error 0x0)",
         ],
     },
+    Test {
+        name: "frames",
+        exit: SUCCESS,
+        output: &["test frames: ok"],
+    },
+    Test {
+        name: "paging",
+        exit: SUCCESS,
+        output: &["test paging: ok"],
+    },
+    Test {
+        name: "read-unmapped",
+        exit: FAILURE,
+        output: &[
+            "faulting address 0xfffffe0000000000",
+            "page fault (vector 14, error 0x0)",
+        ],
+    },
+    Test {
+        name: "write-readonly",
+        exit: FAILURE,
+        output: &[
+            "faulting address 0xfffffe0000000000",
+            "page fault (vector 14, error 0x3)",
+        ],
+    },
+    Test {
+        name: "execute-data",
+        exit: FAILURE,
+        output: &[
+            "faulting address 0xfffffe0000000000",
+            "page fault (vector 14, error 0x11)",
+        ],
+    },
+    Test {
+        name: "write-code",
+        exit: FAILURE,
+        output: &[
+            "faulting address 0xffffffff8",
+            "page fault (vector 14, error 0x3)",
+        ],
+    },
 ];
 
 fn main() -> ExitCode {
@@ -94,7 +136,8 @@ fn main() -> ExitCode {
             .map(|iso| println!("{}", iso.display())),
         Some("run") => run(),
         Some("test") => test(),
-        _ => Err("usage: cargo xtask <build|run|test>".into()),
+        Some("verify") => verify(),
+        _ => Err("usage: cargo xtask <build|run|test|verify>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -112,7 +155,25 @@ fn run() -> Result<()> {
     check(qemu(&iso).args(["-serial", "mon:stdio"]))
 }
 
+/// Runs the Kani proofs, one per CPU at a time.
+fn verify() -> Result<()> {
+    check(Command::new("cargo").current_dir(root()).args([
+        "kani",
+        "--package",
+        "kcore",
+        "-j",
+        "--output-format",
+        "terse",
+    ]))
+}
+
 fn test() -> Result<()> {
+    check(Command::new(env!("CARGO")).current_dir(root()).args([
+        "test",
+        "--quiet",
+        "--package",
+        "kcore",
+    ]))?;
     build_kernel()?;
     let isos = TESTS
         .iter()

@@ -10,5 +10,8 @@ name = "kernel"
 test = false
 bench = false
 
+[dependencies]
+kcore = { path = "../kcore" }
+
 [lints]
 workspace = true
