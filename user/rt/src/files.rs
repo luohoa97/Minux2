@@ -314,6 +314,166 @@ impl Files {
     }
 }
 
+/// How many file services a program can use at once: the one of the whole system, and the
+/// one that has the user's encrypted home.
+pub const MAX_SERVICES: usize = 2;
+
+/// The connections of a program that uses several file services, as if there were only one.
+/// What is open says which it belongs to.
+pub struct Services {
+    all: [Option<Files>; MAX_SERVICES],
+}
+
+/// The bits of an [`Open`] that say to which service it belongs. The others are far fewer.
+const OPEN_SHIFT: u32 = 32;
+
+impl Services {
+    /// How much room it needs for buffers.
+    pub const ROOM: usize = MAX_SERVICES * BUFFER_SIZE;
+
+    pub const NONE: Self = Self {
+        all: [const { None }; MAX_SERVICES],
+    };
+
+    /// Opens a grant, and connects first if this is the first one from its service.
+    ///
+    /// # Safety
+    /// As for [`Files::connect`], but about [`Self::ROOM`] bytes. Every call needs the same
+    /// address.
+    pub unsafe fn open_grant(
+        &mut self,
+        grant: Endpoint,
+        space: u64,
+        memory: impl Source,
+        address: u64,
+    ) -> Result<Open, Failure> {
+        for (i, place) in self.all.iter_mut().enumerate() {
+            let open = match place {
+                Some(files) => match files.adopt(grant) {
+                    Err(Failure::Elsewhere) => continue,
+                    result => result?,
+                },
+                None => {
+                    let address = address + (i * BUFFER_SIZE) as u64;
+                    // SAFETY: the caller guarantees it, and each has its own part. If this
+                    // fails, nothing tries again with memory there, since mapping it twice
+                    // fails too.
+                    let (files, open) = unsafe { Files::connect(grant, space, memory, address) }?;
+                    *place = Some(files);
+                    open
+                }
+            };
+            return Ok(Open(open.0 | (i as u64) << OPEN_SHIFT));
+        }
+        Err(Failure::TooManyOpen)
+    }
+
+    /// The service that has this open, and what it calls it.
+    fn of(&mut self, open: Open) -> Result<(&mut Files, Open), Failure> {
+        let service = self.all.get_mut((open.0 >> OPEN_SHIFT) as usize);
+        let files = service.and_then(Option::as_mut);
+        let files = files.ok_or(Failure::Unreachable)?;
+        Ok((files, Open(open.0 & ((1 << OPEN_SHIFT) - 1))))
+    }
+
+    /// See [`Files::open`]. The others here are also like those of [`Files`].
+    pub fn open(&mut self, at: Open, path: &[u8], flags: u64) -> Result<Open, Failure> {
+        let (files, inner) = self.of(at)?;
+        let open = files.open(inner, path, flags)?;
+        Ok(Open(open.0 | at.0 >> OPEN_SHIFT << OPEN_SHIFT))
+    }
+
+    pub fn close(&mut self, open: Open) -> Result<(), Failure> {
+        let (files, open) = self.of(open)?;
+        files.close(open)
+    }
+
+    pub fn read(&mut self, file: Open, offset: u64, to: &mut [u8]) -> Result<usize, Failure> {
+        let (files, file) = self.of(file)?;
+        files.read(file, offset, to)
+    }
+
+    pub fn write(
+        &mut self,
+        file: Open,
+        offset: u64,
+        from: &[u8],
+    ) -> Result<(usize, u64), Failure> {
+        let (files, file) = self.of(file)?;
+        files.write(file, offset, from)
+    }
+
+    pub fn status(&mut self, at: Open, path: &[u8]) -> Result<Status, Failure> {
+        let (files, at) = self.of(at)?;
+        files.status(at, path)
+    }
+
+    pub fn list<'a>(
+        &mut self,
+        directory: Open,
+        place: u64,
+        space: &'a mut [u8],
+    ) -> Result<Entries<'a>, Failure> {
+        let (files, directory) = self.of(directory)?;
+        files.list(directory, place, space)
+    }
+
+    pub fn make_directory(&mut self, at: Open, path: &[u8]) -> Result<(), Failure> {
+        let (files, at) = self.of(at)?;
+        files.make_directory(at, path)
+    }
+
+    pub fn remove_file(&mut self, at: Open, path: &[u8]) -> Result<(), Failure> {
+        let (files, at) = self.of(at)?;
+        files.remove_file(at, path)
+    }
+
+    pub fn remove_directory(&mut self, at: Open, path: &[u8]) -> Result<(), Failure> {
+        let (files, at) = self.of(at)?;
+        files.remove_directory(at, path)
+    }
+
+    pub fn remove_unused_directory(&mut self, at: Open, path: &[u8]) -> Result<(), Failure> {
+        let (files, at) = self.of(at)?;
+        files.remove_unused_directory(at, path)
+    }
+
+    /// From one service to another, this fails with [`Failure::Elsewhere`]. Programs then
+    /// copy what they wanted to move.
+    pub fn rename(
+        &mut self,
+        (from, old): (Open, &[u8]),
+        (to, new): (Open, &[u8]),
+    ) -> Result<(), Failure> {
+        if from.0 >> OPEN_SHIFT != to.0 >> OPEN_SHIFT {
+            return Err(Failure::Elsewhere);
+        }
+        let (_, to) = self.of(to)?;
+        let (files, from) = self.of(from)?;
+        files.rename((from, old), (to, new))
+    }
+
+    pub fn resize(&mut self, file: Open, size: u64) -> Result<(), Failure> {
+        let (files, file) = self.of(file)?;
+        files.resize(file, size)
+    }
+
+    pub fn set_mode(&mut self, at: Open, path: &[u8], mode: u16) -> Result<(), Failure> {
+        let (files, at) = self.of(at)?;
+        files.set_mode(at, path, mode)
+    }
+
+    pub fn save(&mut self, open: Open) -> Result<(), Failure> {
+        let (files, open) = self.of(open)?;
+        files.save(open)
+    }
+
+    pub fn share(&mut self, open: Open, rights: u8) -> Result<Endpoint, Failure> {
+        let (files, open) = self.of(open)?;
+        files.share(open, rights)
+    }
+}
+
 fn check(reply: Message) -> Result<[u64; 4], Failure> {
     match reply.label {
         OK => Ok(reply.words),

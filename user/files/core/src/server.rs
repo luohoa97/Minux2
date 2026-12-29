@@ -133,6 +133,17 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         mount::mount(&mut self.tree, disk, report)
     }
 
+    /// Has only the home of one user, which is all that is on this disk. See
+    /// [`mount::mount_home`].
+    pub fn mount_home(
+        &mut self,
+        name: &[u8],
+        disk: Ext2<'a, D>,
+        report: impl FnMut(&[u8], LeftOut),
+    ) -> Result<(), ext2::Problem> {
+        mount::mount_home(&mut self.tree, name, disk, report)
+    }
+
     /// Keeps changes to `/etc` on the same disk from now on. See [`settings::mount`].
     pub fn mount_settings(
         &mut self,

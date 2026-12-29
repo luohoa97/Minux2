@@ -5,6 +5,9 @@
 //! them is decided in `files-core`. This half moves names and contents between
 //! that and the programs, as [`rt::files`] describes.
 //!
+//! The same program also has the encrypted home of a user, see [`home`]. That is another
+//! process, which knows nothing of all this.
+//!
 //! It trusts nobody but init, which says who gets which directory. A capability
 //! for this service that didn't come from here can do nothing.
 
@@ -12,12 +15,13 @@
 #![no_main]
 
 mod disk;
+mod home;
 mod memory;
 mod programs;
 
 use abi::{Error, rights};
 use core::{num::NonZeroU32, ops::RangeInclusive};
-use disk::DiskDriver;
+use disk::AnyDisk;
 use files_core::{
     server::{Client, Grant, Server},
     tree::{MAX_NODES, Node},
@@ -68,8 +72,11 @@ const _: () = assert!(Grant::BITS < 62);
 /// There are never this many new files in a millisecond.
 const NUMBERS_PER_MILLISECOND: u64 = 1 << 10;
 
-fn main(_: usize) -> u64 {
-    match run() {
+/// The argument for the service that has a user's encrypted home.
+const HOME: usize = 1;
+
+fn main(argument: usize) -> u64 {
+    match run(argument == HOME) {
         Ok(()) => 0,
         Err(error) => error as u64,
     }
@@ -93,7 +100,7 @@ impl From<[u64; 2]> for Answer {
 }
 
 struct Service {
-    server: Server<'static, Heap, DiskDriver>,
+    server: Server<'static, Heap, AnyDisk>,
     programs: Programs,
     /// Copies of paths, because programs can change what they share at any time.
     paths: &'static mut [u8; 2 * MAX_PATH],
@@ -101,7 +108,7 @@ struct Service {
     closed: bool,
 }
 
-fn run() -> Result<(), Error> {
+fn run(is_home: bool) -> Result<(), Error> {
     // Too large for the stack.
     static mut NODES: [Node; MAX_NODES] = [Node::FREE; MAX_NODES];
     static mut CLIENTS: [Client; MAX_PROGRAMS] = [Client::NEW; MAX_PROGRAMS];
@@ -110,17 +117,64 @@ fn run() -> Result<(), Error> {
     // SAFETY: this function runs once, and nothing else uses them.
     let (nodes, clients, paths) = unsafe { (&mut *nodes, &mut *clients, &mut *paths) };
 
+    // Those that `Heap` leaves are for files.
+    let programs = Programs::new(if is_home { home::number()? } else { 0 })?;
+    let memory = Heap::new();
+    let server = match is_home {
+        true => home::open(nodes, clients, memory)?,
+        false => open_system(nodes, clients, memory),
+    };
+    let mut disk_works = true;
+    let mut service = Service {
+        server,
+        programs,
+        paths,
+        closed: false,
+    };
+    service::ready()?;
+
+    let (mut next_check, mut next_save) = (0, 0);
+    loop {
+        if clock() >= next_check {
+            service.programs.free_dead(&mut service.server)?;
+            next_check = clock() + u64::from(CHECK_EVERY.get());
+        }
+        let start = clock();
+        if start >= next_save {
+            if let Err(problem) = service.server.keep_safe(clock())
+                && core::mem::take(&mut disk_works)
+            {
+                let _ = LOG.line(format_args!("files: the disk failed: {problem:?}"));
+            }
+            let now = clock();
+            let pause = PAUSE * (now - start);
+            next_save = now + pause.clamp(*SAVE_AFTER.start(), *SAVE_AFTER.end());
+        }
+        match CALLS.recv_for(true, CHECK_EVERY) {
+            Ok(request) => {
+                service.answer(&request)?;
+            }
+            Err(Error::TimedOut) => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Everything but encrypted homes.
+fn open_system(
+    nodes: &'static mut [Node],
+    clients: &'static mut [Client],
+    memory: Heap,
+) -> Server<'static, Heap, AnyDisk> {
     // SAFETY: nothing else uses these addresses.
     let image = unsafe { map_whole_file(IMAGE, SPACE, MEMORY, IMAGE_START) };
     let image = image.unwrap_or_else(|_| {
         let _ = LOG.line(format_args!("files: the image has none"));
         &[]
     });
-    // Those that `Heap` leaves are for files.
-    let programs = Programs::new()?;
     // Numbers from before a crash must not come back, because grants outlive it.
     let first_number = clock() * NUMBERS_PER_MILLISECOND;
-    let mut server = Server::new(nodes, clients, Heap::new(), image, first_number);
+    let mut server = Server::new(nodes, clients, memory, image, first_number);
     server.load(|name, problem| {
         let name = name.utf8_chunks().next().map_or("", |chunk| chunk.valid());
         let _ = LOG.line(format_args!("files: left out {name:?}: {problem:?}"));
@@ -162,40 +216,7 @@ fn run() -> Result<(), Error> {
             )),
         };
     }
-    let mut disk_works = true;
-    let mut service = Service {
-        server,
-        programs,
-        paths,
-        closed: false,
-    };
-    service::ready()?;
-
-    let (mut next_check, mut next_save) = (0, 0);
-    loop {
-        if clock() >= next_check {
-            service.programs.free_dead(&mut service.server)?;
-            next_check = clock() + u64::from(CHECK_EVERY.get());
-        }
-        let start = clock();
-        if start >= next_save {
-            if let Err(problem) = service.server.keep_safe(clock())
-                && core::mem::take(&mut disk_works)
-            {
-                let _ = LOG.line(format_args!("files: the disk failed: {problem:?}"));
-            }
-            let now = clock();
-            let pause = PAUSE * (now - start);
-            next_save = now + pause.clamp(*SAVE_AFTER.start(), *SAVE_AFTER.end());
-        }
-        match CALLS.recv_for(true, CHECK_EVERY) {
-            Ok(request) => {
-                service.answer(&request)?;
-            }
-            Err(Error::TimedOut) => {}
-            Err(error) => return Err(error),
-        }
-    }
+    server
 }
 
 impl Service {
@@ -286,6 +307,7 @@ impl Service {
                     send: Some((new.connection, rights::SEND)),
                 })
             }
+            ADOPT if !self.programs.is_own(message.words[0]) => Err(Failure::Elsewhere),
             ADOPT => {
                 let client = self.programs.take_invitation(message.words[0]);
                 let client = client.ok_or(Failure::NotAllowed)?;

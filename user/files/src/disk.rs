@@ -1,7 +1,8 @@
 //! The disks, through their drivers.
 
-use crate::{LOG, MEMORY, SPACE};
-use ext2::{BLOCK, Block, Broken, Disk, Ext2, Problem, Slot, read_name};
+use crate::{LOG, MEMORY, SPACE, home::Outer};
+use ext2::{BLOCK, Block, Broken, Disk, Ext2, Problem, Room, Slot, read_name};
+use homes::Container;
 use rt::{date_at_boot, disk, names::look_up};
 use store::{LABEL, Store, find_partition};
 
@@ -13,12 +14,13 @@ const ROLES: [&str; 2] = ["disk", "disk-2"];
 /// addresses like that.
 const BUFFERS: u64 = 0x50_0000_0000;
 
-/// How many blocks of the disk with `/var` to keep in memory. That's 1 MB.
+/// How many blocks of the disk with `/var` or a home to keep in memory. That's 1 MB.
 const SLOTS: usize = 256;
 /// The same for the store, before and after checking them.
 const STORE_SLOTS: usize = 96;
 const CHECKED_SLOTS: usize = 64;
 
+/// A disk of the computer.
 pub struct DiskDriver {
     disk: disk::Disk,
     /// Which part of the disk this is about, in blocks.
@@ -51,21 +53,68 @@ impl Disk for DiskDriver {
     }
 }
 
+/// Where files are.
+pub enum AnyDisk {
+    Driver(DiskDriver),
+    Home(Container<Outer>),
+}
+
+impl Disk for AnyDisk {
+    fn read(&mut self, block: u32, data: &mut Block) -> Result<(), Broken> {
+        match self {
+            Self::Driver(disk) => disk.read(block, data),
+            Self::Home(disk) => disk.read(block, data),
+        }
+    }
+
+    fn write(&mut self, block: u32, data: &Block) -> Result<(), Broken> {
+        match self {
+            Self::Driver(disk) => disk.write(block, data),
+            Self::Home(disk) => disk.write(block, data),
+        }
+    }
+
+    fn flush(&mut self) -> Result<(), Broken> {
+        match self {
+            Self::Driver(disk) => disk.flush(),
+            Self::Home(disk) => disk.flush(),
+        }
+    }
+
+    fn prepare(&mut self, block: u32) -> Result<Room, Broken> {
+        match self {
+            Self::Driver(disk) => disk.prepare(block),
+            Self::Home(disk) => disk.prepare(block),
+        }
+    }
+}
+
 /// What is on the disks.
 pub struct Disks {
-    pub var: Option<Ext2<'static, DiskDriver>>,
-    pub usr: Option<Store<'static, DiskDriver>>,
+    pub var: Option<Ext2<'static, AnyDisk>>,
+    pub usr: Option<Store<'static, AnyDisk>>,
+}
+
+/// The place for those blocks.
+///
+/// # Safety
+/// Call this only once.
+pub unsafe fn slots() -> &'static mut [Slot] {
+    static mut ALL: [Slot; SLOTS] = [Slot::EMPTY; SLOTS];
+    // SAFETY: the caller guarantees that this is the only reference.
+    unsafe { &mut *(&raw mut ALL) }
 }
 
 /// Finds the disks, and what is on them. One that this doesn't know stays as it is. Call
 /// this only once.
 pub fn open() -> Disks {
-    static mut VAR: [Slot; SLOTS] = [Slot::EMPTY; SLOTS];
     static mut USR: [Slot; STORE_SLOTS] = [Slot::EMPTY; STORE_SLOTS];
     static mut CHECKED: [store::Slot; CHECKED_SLOTS] = [store::Slot::EMPTY; CHECKED_SLOTS];
-    let slots = (&raw mut VAR, &raw mut USR, &raw mut CHECKED);
+    // SAFETY: a process opens either the disks or a home, and only once.
+    let var_slots = unsafe { slots() };
+    let slots = (&raw mut USR, &raw mut CHECKED);
     // SAFETY: this runs only once, and nothing else uses them.
-    let slots = unsafe { (&mut *slots.0, &mut *slots.1, &mut *slots.2) };
+    let slots = unsafe { (&mut *slots.0, &mut *slots.1) };
 
     let (mut var, mut usr) = (None, None);
     for (role, buffer) in ROLES.into_iter().zip((BUFFERS..).step_by(1 << 21)) {
@@ -91,7 +140,7 @@ pub fn open() -> Disks {
             ));
             None
         }
-        false => open_ext2(disk, slots.0, "/var won't last"),
+        false => open_ext2(disk, var_slots, "/var won't last"),
     });
     if var.as_ref().is_some_and(|var| !var.was_clean()) {
         let _ = LOG.line(format_args!(
@@ -113,10 +162,10 @@ pub fn open() -> Disks {
             };
         }
     }
-    let usr = usr.and_then(|disk| open_ext2(disk, slots.1, "/usr is empty"));
+    let usr = usr.and_then(|disk| open_ext2(disk, slots.0, "/usr is empty"));
     Disks {
         var,
-        usr: usr.map(|usr| Store::new(usr, slots.2)),
+        usr: usr.map(|usr| Store::new(usr, slots.1)),
     }
 }
 
@@ -153,9 +202,9 @@ fn open_ext2(
     disk: DiskDriver,
     slots: &'static mut [Slot],
     otherwise: &str,
-) -> Option<Ext2<'static, DiskDriver>> {
+) -> Option<Ext2<'static, AnyDisk>> {
     let blocks = disk.count;
-    let opened = Ext2::open(disk, blocks, slots);
+    let opened = Ext2::open(AnyDisk::Driver(disk), blocks, slots);
     let failed = |problem: &Problem| {
         let _ = LOG.line(format_args!(
             "files: can't use the disk, so {otherwise}: {problem:?}"

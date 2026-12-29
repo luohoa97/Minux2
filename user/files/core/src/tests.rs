@@ -1765,3 +1765,44 @@ fn a_power_cut_harms_no_homes() {
         }
     }
 }
+
+/// The home of one user on a disk of its own, which is all that the service has then.
+#[test]
+fn a_home_of_its_own() {
+    let disk = new_disk();
+    let start = || {
+        let nodes = vec![Node::FREE; 64].leak();
+        let clients = vec![Client::NEW; 2].leak();
+        let mut s = Server::new(nodes, clients, heap(0), &[], 1);
+        let slots = vec![Slot::EMPTY; 96].leak();
+        let opened = Ext2::open(disk.clone(), BLOCKS, slots).unwrap();
+        let report = |name: &[u8], why| panic!("{name:?} {why:?}");
+        s.mount_home(b"alice", opened, report).unwrap();
+        s
+    };
+    let mut s = start();
+    s.make_path(b"/var/home/alice/a/b", 0).unwrap();
+    let home = s.grant(b"/var/home/alice", BOTH).unwrap();
+    let home = s.adopt(0, home).unwrap();
+    let file = s.open(0, home, b"a/.etc", NEW, 0).unwrap();
+    s.write(0, file, None, 3, 0, |_, to| to.copy_from_slice(b"abc")).unwrap();
+    s.open(0, home, b".etc", NEW, 0).unwrap();
+    // What only `e2fsck` needs can't be seen.
+    assert_eq!(s.status(0, home, b"lost+found"), Err(NotFound));
+    // There is no other home, and nothing leads to one.
+    assert_eq!(s.grant(b"/var/home/bob", BOTH), Err(NotFound));
+    assert_eq!(s.make_path(b"/var/home/bob", 0), Err(NotAllowed));
+    let top = s.grant(b"/", BOTH).unwrap();
+    let top = s.adopt(1, top).unwrap();
+    assert_eq!(s.make_directory(1, top, b"var/home/bob", 0), Err(NotAllowed));
+    assert_eq!(s.remove(1, top, b"var/home/alice", node::DIRECTORY, 0), Err(NotAllowed));
+    s.settle(0).unwrap();
+    drop(s);
+
+    let mut s = start();
+    let home = s.grant(b"/var/home/alice", BOTH).unwrap();
+    let home = s.adopt(0, home).unwrap();
+    assert_eq!(s.status(0, home, b"a/.etc").unwrap().size, 3);
+    assert_eq!(s.status(0, home, b".etc").unwrap().size, 0);
+    assert!(s.status(0, home, b"a/b").is_ok());
+}
