@@ -83,7 +83,7 @@ directory /var/tmp write
 network *
 sound
 picker
-keep answering
+keep running
 
 service lxqt-panel
 program lxqt-panel

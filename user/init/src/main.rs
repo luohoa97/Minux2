@@ -38,6 +38,7 @@ rt::entry!(main);
 const LOG: Log = Log(init::LOG);
 
 const _: () = assert!(MAX_SERVICES == list::MAX && service_list::MAX_NAME == list::NAME);
+const _: () = assert!(service_list::MAX_USES == rt::names::MAX);
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
 

@@ -37,7 +37,7 @@ const TERMINAL: Notification = Notification(EXTRAS + 5);
 /// The directories with the fonts and with their settings, only to read.
 const FONTS: Endpoint = Endpoint(EXTRAS + 6);
 const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 7);
-/// Asks init for the browser. It isn't there without internet.
+/// Asks init for the second program, where there is no launcher.
 const BROWSER: Notification = Notification(EXTRAS + 8);
 
 unsafe extern "C" {

@@ -164,7 +164,7 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 
 - The terminal is Weston's own, too. For the programs in it, `forkpty` leads to the endpoint that init hands out as "console", so nothing forks. The first button in the panel opens up to four. Copy and paste work between all windows whose programs support it, with Ctrl+Shift+C and Ctrl+Shift+V or the right-click menu.
 - Only one program can draw the panel and the background, the one that init gave this role.
-- There is no Xwayland. The panel can only start the terminal and the browser, because init gave it nothing else. More `[launcher]` sections in `weston.ini` do nothing.
+- There is no Xwayland. The panel starts the terminal and every program with a `window` line in its `.needs` file, but only without arguments. Another button takes another `[launcher]` section in `weston.ini`, and with it an icon in the image.
 - It draws with Pixman, on the CPU.
 
 ## The screen

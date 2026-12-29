@@ -65,6 +65,8 @@ pub const INSIDE: [&str; 18] = [
 ];
 
 pub const MAX_SERVICES: usize = 28;
+/// How many [`Use`]s all of them can have together. The name server has room for that.
+pub const MAX_USES: usize = 192;
 /// How many openers a whole list can have.
 pub const MAX_OPENERS: usize = 8;
 /// How many extras a service can have.

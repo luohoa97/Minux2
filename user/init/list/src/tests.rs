@@ -187,6 +187,24 @@ keep once";
 }
 
 #[test]
+fn too_many_uses_are_an_error() {
+    let mut text = String::from("service names\nprogram names\nframes 64\nkeep answering\n");
+    let mut left = MAX_USES;
+    for i in 1.. {
+        text += &format!("service s{i}\nprogram demo\nframes 64\nkeep once\n");
+        for role in 0..left.min(8) {
+            text += &format!("use r{role} names\n");
+        }
+        left -= left.min(8);
+        if left == 0 {
+            break;
+        }
+    }
+    assert!(read(&text).is_ok());
+    assert!(read(&format!("{text}use more names\n")).is_err());
+}
+
+#[test]
 fn too_much_is_an_error() {
     let mut text = String::from("service names\nprogram names\nframes 64\nkeep answering\n");
     for i in 1..MAX_SERVICES {

@@ -33,7 +33,8 @@ unsafe extern "C" {
 /// What init's service list grants first. It finds the rest by name.
 const LOG: Log = Log(EXTRAS);
 /// Asks init for another terminal, and can't do anything else. A shell needs more than
-/// this program has, so init starts those.
+/// this program has, so init starts those. Weston's panel asks init itself, so there this
+/// fails.
 const TERMINAL: Notification = Notification(EXTRAS + 1);
 
 fn main(_: usize) -> u64 {
