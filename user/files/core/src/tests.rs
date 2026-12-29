@@ -9,7 +9,7 @@ use abi::rights;
 use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, Slot};
 use files_protocol::{
     Failure::{self, *},
-    entry, flags, node,
+    downloads, entry, flags, node,
 };
 use std::{
     boxed::Box,
@@ -711,7 +711,7 @@ fn removes() {
     assert_eq!(s.rm("d/f/"), Err(NotDirectory));
     assert_eq!(s.rmdir("d/f"), Err(NotDirectory));
     assert_eq!(s.rmdir("d"), Err(NotEmpty));
-    assert_eq!(s.remove(0, 0, b"d/f", 3, 0), Err(BadArgument));
+    assert_eq!(s.remove(0, 0, b"d/f", 4, 0), Err(BadArgument));
     s.rm("d/f").unwrap();
     s.rmdir("d/e/").unwrap();
     s.rmdir("d").unwrap();
@@ -1463,4 +1463,142 @@ fn a_power_cut_harms_no_settings() {
             return;
         }
     }
+}
+
+/// What one program can have on the disk of the tests.
+const OWN_LIMIT: usize = BLOCKS as usize / downloads::PART_OF_DISK as usize * BLOCK;
+
+/// Has the directories of two programs, with the first one open as the result.
+fn start_downloads(disk: &Fake, nodes: usize) -> (TestServer, u64) {
+    let (mut s, _) = start_with(image_with_var(), nodes, disk);
+    for path in [
+        "users/me",
+        "users/me/Programs",
+        "users/me/Programs/a",
+        "users/me/Programs/b",
+    ] {
+        assert!(matches!(s.dir(path), Ok(()) | Err(Exists)));
+    }
+    let a = s
+        .o(0, "users/me/Programs/a", RW | flags::DIRECTORY)
+        .unwrap();
+    (s, a)
+}
+
+/// How many bytes fit in a new file.
+fn fill(s: &mut TestServer, at: u64, path: &str) -> usize {
+    let file = s.o(at, path, NEW).unwrap();
+    let bytes = vec![1; 60_000];
+    let mut done = 0;
+    while let Ok((count, _)) = s.put(file, done as u64, &bytes) {
+        done += count;
+    }
+    s.close(0, file).unwrap();
+    done
+}
+
+#[test]
+fn programs_cannot_fill_the_disk() {
+    let disk = new_disk();
+    let (mut s, a) = start_downloads(&disk, 64);
+    assert_eq!(fill(&mut s, a, "big"), OWN_LIMIT);
+    let small = s.o(a, "small", NEW).unwrap();
+    assert_eq!(s.put(small, 0, b"x"), Err(NoSpace));
+    assert_eq!(s.resize(0, small, 1, 0), Err(NoSpace));
+    assert_eq!(s.make_directory(0, a, b"d", 0), Err(NoSpace));
+    // What is there can still change.
+    let big = s.o(a, "big", RW).unwrap();
+    assert_eq!(s.put(big, 5, b"new"), Ok((3, 8)));
+
+    // A removed file counts as long as it's open.
+    s.remove(0, a, b"big", node::FILE, 0).unwrap();
+    assert_eq!(s.put(small, 0, b"x"), Err(NoSpace));
+    s.close(0, big).unwrap();
+    assert_eq!(s.put(small, 0, b"x"), Ok((1, 1)));
+    // Holes count too, and shrinking gives everything back.
+    let size = OWN_LIMIT as u64;
+    assert_eq!(s.resize(0, small, size + 1, 0), Err(NoSpace));
+    s.resize(0, small, size, 0).unwrap();
+    s.make_directory(0, a, b"d", 0).unwrap_err();
+    s.resize(0, small, 1, 0).unwrap();
+    s.make_directory(0, a, b"d", 0).unwrap();
+
+    // Nobody else notices.
+    assert_eq!(fill(&mut s, 0, "users/me/Programs/b/big"), OWN_LIMIT);
+    s.rm("users/me/Programs/b/big").unwrap();
+    assert!(fill(&mut s, 0, "users/me/big") > OWN_LIMIT);
+    s.rm("users/me/big").unwrap();
+
+    // It's the same after a restart. The small file and the directory take one block each.
+    s.settle(9).unwrap();
+    let (mut s, a) = start_downloads(&disk, 64);
+    assert_eq!(fill(&mut s, a, "d/big"), OWN_LIMIT - 2 * BLOCK);
+}
+
+#[test]
+fn programs_cannot_have_all_files() {
+    let disk = new_disk();
+    let (mut s, a) = start_downloads(&disk, 1000);
+    let make = |s: &mut TestServer, i| {
+        let file = s.open(0, a, format!("{i}").as_bytes(), NEW, 0)?;
+        s.close(0, file)
+    };
+    for i in 0..downloads::MAX_FILES {
+        make(&mut s, i).unwrap();
+    }
+    assert_eq!(make(&mut s, 1000), Err(NoSpace));
+    assert_eq!(s.make_directory(0, a, b"d", 0), Err(NoSpace));
+    s.remove(0, a, b"7", node::FILE, 0).unwrap();
+    make(&mut s, 1000).unwrap();
+    s.make("users/me/Programs/b/one", "1");
+}
+
+#[test]
+fn moved_files_count_where_they_are() {
+    let disk = new_disk();
+    let (mut s, a) = start_downloads(&disk, 64);
+    s.dir("users/me/saves").unwrap();
+    let big = s.o(0, "users/me/saves/big", NEW).unwrap();
+    s.resize(0, big, OWN_LIMIT as u64 + 1, 0).unwrap();
+    // The user may do that, and the program can't add to it.
+    s.mv("users/me/saves", "users/me/Programs/a/saves").unwrap();
+    assert_eq!(s.make_directory(0, a, b"d", 0), Err(NoSpace));
+    assert_eq!(s.resize(0, big, 2 << 40, 0), Err(NoSpace));
+    s.resize(0, big, OWN_LIMIT as u64, 0).unwrap();
+    s.mv("users/me/Programs/a/saves", "users/me/Programs/b/saves")
+        .unwrap();
+    s.make_directory(0, a, b"d", 0).unwrap();
+    assert_eq!(s.dir("users/me/Programs/b/d"), Err(NoSpace));
+
+    // Other directories with that name are like any other.
+    s.mv("users/me/Programs", "users/Programs").unwrap();
+    s.dir("users/Programs/b/d").unwrap();
+    s.mv("users/Programs", "users/me/Programs").unwrap();
+    assert_eq!(s.dir("users/me/Programs/b/e"), Err(NoSpace));
+
+    // Removed while something in it is open, which then has nowhere to count.
+    let file = s.o(a, "f", NEW).unwrap();
+    s.rm("users/me/Programs/a/f").unwrap();
+    s.rmdir("users/me/Programs/a/d").unwrap();
+    s.rmdir("users/me/Programs/a").unwrap();
+    s.close(0, a).unwrap();
+    s.dir("users/me/Programs/c").unwrap();
+    s.put(file, 0, b"still here").unwrap();
+    s.close(0, file).unwrap();
+    assert_eq!(fill(&mut s, 0, "users/me/Programs/c/big"), OWN_LIMIT);
+}
+
+#[test]
+fn removes_unused_directories() {
+    let mut s = server();
+    let rm = |s: &mut TestServer, path: &[u8]| s.remove(0, 0, path, node::UNUSED_DIRECTORY, 0);
+    s.dir("d").unwrap();
+    s.make("d/f", "1");
+    assert_eq!(rm(&mut s, b"d/f"), Err(NotDirectory));
+    assert_eq!(rm(&mut s, b"d"), Err(NotEmpty));
+    s.rm("d/f").unwrap();
+    let open = s.o(0, "d", R | flags::DIRECTORY).unwrap();
+    assert_eq!(rm(&mut s, b"d"), Err(NotAllowed));
+    s.close(0, open).unwrap();
+    rm(&mut s, b"d").unwrap();
 }

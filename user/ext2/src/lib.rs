@@ -281,6 +281,11 @@ impl<'a, D: Disk> Ext2<'a, D> {
         Ok(fs)
     }
 
+    /// How many blocks there are, used or not.
+    pub fn blocks(&self) -> u32 {
+        self.blocks
+    }
+
     /// Whether everything was in order when it was opened.
     pub fn was_clean(&self) -> bool {
         self.was_clean
