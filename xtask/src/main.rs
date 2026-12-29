@@ -3511,6 +3511,7 @@ fn main() -> ExitCode {
             (Some(file), Some(key)) => sign_distro(Path::new(file), Path::new(key)).map(|path| println!("{}", path.display())),
             _ => Err("sign needs the image, and the path of the private key".into()),
         },
+        Some("qt") => qt::tools().map(drop),
         Some("sysroot") => sysroot::make().map(|path| println!("{}", path.display())),
         Some("toolchain") => sysroot::archive()
             .and_then(|()| toolchain::make())

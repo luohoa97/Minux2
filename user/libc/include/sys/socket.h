@@ -18,6 +18,7 @@ extern "C" {
 #define PF_INET AF_INET
 /* Only so that programs can say that they don't want it. */
 #define AF_INET6 10
+#define PF_UNSPEC AF_UNSPEC
 #define PF_INET6 AF_INET6
 
 #define SOCK_STREAM 1

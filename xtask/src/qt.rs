@@ -35,17 +35,32 @@ const SETTINGS: &[&str] = &[
     "-DINPUT_dbus=runtime",
     "-DFEATURE_glib=OFF",
     "-DFEATURE_icu=OFF",
-    "-DFEATURE_network=OFF",
-    "-DFEATURE_printsupport=OFF",
-    "-DFEATURE_sql=OFF",
-    "-DFEATURE_testlib=OFF",
-    // It draws in memory, without a graphics card.
-    "-DINPUT_opengl=no",
 ];
 
 /// Only for the programs that run on this computer.
 const HOST_SETTINGS: &[&str] = &[
-    "-DFEATURE_gui=OFF",
+    "-DFEATURE_sql=OFF",
+    "-DFEATURE_testlib=OFF",
+    "-DINPUT_opengl=no",
+    "-DFEATURE_network=OFF",
+    "-DFEATURE_printsupport=OFF",
+    // The program that compiles shaders for QML needs this. It opens no windows.
+    "-DFEATURE_gui=ON",
+    "-DFEATURE_widgets=OFF",
+    "-DFEATURE_xcb=OFF",
+    "-DFEATURE_vulkan=OFF",
+    "-DFEATURE_eglfs=OFF",
+    "-DFEATURE_linuxfb=OFF",
+    "-DFEATURE_vnc=OFF",
+    "-DFEATURE_evdev=OFF",
+    "-DFEATURE_libinput=OFF",
+    "-DFEATURE_fontconfig=OFF",
+    "-DFEATURE_xkbcommon=OFF",
+    "-DFEATURE_system_freetype=OFF",
+    "-DFEATURE_system_harfbuzz=OFF",
+    "-DFEATURE_system_png=OFF",
+    "-DFEATURE_jpeg=OFF",
+    "-DFEATURE_gif=OFF",
     "-DFEATURE_wayland=ON",
     "-DFEATURE_qtwaylandscanner=ON",
     // What this computer has shouldn't matter.
@@ -70,6 +85,21 @@ const MINUX_SETTINGS: &[&str] = &[
     "-DFEATURE_system_harfbuzz=ON",
     "-DFEATURE_system_png=ON",
     "-DFEATURE_system_zlib=ON",
+    // KDE's libraries want both. There is no printer, so that's only for files.
+    "-DFEATURE_network=ON",
+    "-DFEATURE_printsupport=ON",
+    "-DFEATURE_cups=OFF",
+    // Some packages of KDE don't build without them, and Plasma keeps lists in SQLite.
+    "-DFEATURE_testlib=ON",
+    "-DFEATURE_sql=ON",
+    "-DFEATURE_sql_sqlite=ON",
+    // KWin and QML want OpenGL to be there. `nogl` is, but finds no graphics card, so
+    // everything still gets drawn in memory.
+    "-DINPUT_opengl=es2",
+    "-DFEATURE_egl=ON",
+    "-DFEATURE_wayland_egl=OFF",
+    "-DFEATURE_ssl=OFF",
+    "-DFEATURE_libproxy=OFF",
     // Programs here share no memory or locks by name.
     "-DFEATURE_sharedmemory=OFF",
     "-DFEATURE_systemsemaphore=OFF",
@@ -192,7 +222,7 @@ pub fn tools() -> Result<Tools> {
         let mut command = tools.cmake(&source, &tools.host);
         command.args(SETTINGS).args(HOST_SETTINGS);
         quietly(&mut command, &tools.host.join("configure.log"))?;
-        tools.build(&tools.host, &["host_tools"])?;
+        tools.build(&tools.host, &["host_tools", "src/gui/all"])?;
         fs::write(tools.host.join("built"), "")?;
     }
     if !tools.qt.join("configured").exists() {

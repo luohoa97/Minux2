@@ -134,6 +134,20 @@ const LIBRARIES: &[Library] = &[
         directory: "",
         headers: &[("source/include/xkbcommon", &["*.h"])],
     },
+    Library {
+        name: "nogl",
+        archive: "GLESv2",
+        packages: &["glesv2", "EGL"],
+        version: "3.2",
+        needs: "",
+        directory: "",
+        headers: &[
+            ("source/include/EGL", &["*.h"]),
+            ("source/include/GLES2", &["*.h"]),
+            ("source/include/GLES3", &["*.h"]),
+            ("source/include/KHR", &["*.h"]),
+        ],
+    },
 ];
 
 /// Adds all of them to a sysroot.
