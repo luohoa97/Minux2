@@ -3133,8 +3133,12 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &[
-    "snake", "hang", "printenv", "toybox", "ping", "sudo", "curl", "bsdtar", "bsdunzip",
+    "snake", "hang", "printenv", "toybox", "ping", "sudo", "curl",
 ];
+
+/// The same, but only in `/usr/bin`, where fish finds them. The bootloader doesn't load them
+/// for our old shell, because each file it loads takes some of init's memory.
+const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip"];
 
 /// The same, but the shell only has these where Weston runs.
 const DESKTOP: &[&str] = &["netsurf"];
@@ -3147,7 +3151,7 @@ const TARGET: &str = "x86_64-unknown-none";
 /// Builds the kernel, the user programs, and `more` of them. Each call of Cargo takes a
 /// moment, so there are only two.
 fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
-    let mut programs = [PROGRAMS, DESKTOP, EMBEDDED, more].concat();
+    let mut programs = [PROGRAMS, ONLY_IN_USR, DESKTOP, EMBEDDED, more].concat();
     if blood {
         blood_library()?;
         programs.push("greeter");
@@ -3738,7 +3742,8 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
     }
     let user = root().join("user");
     let doom_program = doom.then_some("doom");
-    for name in [PROGRAMS, DESKTOP].concat().into_iter().chain(doom_program) {
+    let programs = [PROGRAMS, ONLY_IN_USR, DESKTOP].concat();
+    for name in programs.into_iter().chain(doom_program) {
         let program = fs::read(built(name))?;
         let needs = fs::read_to_string(user.join(name).join(format!("{name}.needs")))?;
         let parsed = Needs::parse(&needs);
