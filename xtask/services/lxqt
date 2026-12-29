@@ -70,6 +70,13 @@ shares
 user
 env PATH /usr/bin
 env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP LXQt:labwc
+env XDG_SESSION_TYPE wayland
+env XDG_MENU_PREFIX lxqt-
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME lxqt
 log
 opener terminal terminal-2
 space
@@ -101,6 +108,7 @@ env XDG_MENU_PREFIX lxqt-
 env XDG_CONFIG_DIRS /etc/xdg
 env XDG_DATA_DIRS /usr/share
 env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME lxqt
 window
 space
 memory 64

@@ -1,0 +1,9 @@
+window
+memory
+directory /usr/share
+directory /usr/bin
+directory /etc/xdg
+directory /etc/fonts
+# What it is for, and its messages.
+directory ~/.config/lxqt
+directory ~/.cache

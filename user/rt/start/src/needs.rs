@@ -96,6 +96,9 @@ pub struct Needs<'a> {
     /// `picker`: a way to ask the user where to save something. The program gets only the
     /// file that they pick.
     pub picker: bool,
+    /// `launcher`: a way to start programs that have a window, by their names. Each gets what
+    /// its own needs say, and nothing from the one who asked.
+    pub launcher: bool,
     /// `directory`: the current directory of whoever starts it, and what is in it.
     pub directory: bool,
     /// The whole text, for the lines with `arguments`.
@@ -126,6 +129,7 @@ impl<'a> Needs<'a> {
             network: Network::Nothing,
             sound: false,
             picker: false,
+            launcher: false,
             directory: false,
             text,
             only: [None; MAX_DIRECTORIES],
@@ -147,6 +151,7 @@ impl<'a> Needs<'a> {
             ("console", "") => self.console = true,
             ("sound", "") => self.sound = true,
             ("picker", "") => self.picker = true,
+            ("launcher", "") => self.launcher = true,
             ("services", "") => self.services = true,
             ("programs", "") => self.programs = true,
             ("end", "") => self.end = true,
@@ -205,7 +210,7 @@ impl<'a> Needs<'a> {
 
     /// What is left of these needs for a program that didn't come with the system. Whoever
     /// made it wrote them, so they are only a question. What nobody gets to say yes to is
-    /// gone: the services, other programs, private networks, files in its arguments, and
+    /// gone: the services, starting other programs, private networks, files in its arguments, and
     /// directories that aren't the user's own.
     ///
     /// It can have a terminal, windows, sound, some memory and the file picker without
@@ -236,6 +241,7 @@ impl<'a> Needs<'a> {
             },
             sound: self.sound,
             picker: self.picker,
+            launcher: false,
             directory: false,
             text: "",
             only,
