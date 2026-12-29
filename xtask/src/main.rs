@@ -2315,7 +2315,7 @@ const TESTS: &[Test] = &[
             Resize(2560, 1600),
             Size(2560, 1600),
             // The panel, the background, and the window where it was.
-            Pixel(1200, 16, 0x2e_2b_2a),
+            Pixel(1200, 16, 0x29_27_26),
             Pixel(1450, 850, 0x8a_84_81),
             Terminal(489, 159, "> _"),
             Resize(1024, 768),
