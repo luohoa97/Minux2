@@ -41,7 +41,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `kernel/` | The kernel, for `x86_64-unknown-none` |
 | `wayland/` | The Wayland message format and numbers, for any compositor or client |
 | `user/rt/` | Runtime library for programs: syscalls, the program loader, and how to talk to the services |
-| `user/init/` | The first program. Its service list in `src/services.rs` says what runs and what each program may use |
+| `user/init/` | The first program. Its service list in `src/services.rs` says what runs and what each program may use. `list/` reads one from a file, and `acpi/` finds out how to turn the computer off |
 | `user/names/`, `user/serial/` | The name server and the serial driver, which can be the shell's terminal too |
 | `user/easton/` | The compositor. Its rules for windows, input and drawing are in `core/`, with unit tests that run on your computer |
 | `user/terminal/` | The terminal: draws text in a window or on the whole screen, and takes the keys for the shell and its programs. What escape codes do is in `user/rt/vt/`, with unit tests that run on your computer |
@@ -64,10 +64,11 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/fish/` | What changes in fish, and what it needs. The build downloads the rest |
 | `user/shell/`, `user/snake/` | Our own shell, which only tests use now, and Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
+| `user/memory/` | Has all memory that no service has for itself, and gives it to programs while they run. Who has what is in `core/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they have memory for programs, and connect them with pipes. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
+| `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they were handed that directory, and connect them with pipes. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
@@ -156,7 +157,7 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 
 The round button in the panel opens it, or `netsurf example.com` in the shell. It only runs with Weston, where it's also the default browser: `BROWSER` says so, and fish's `help` opens its pages there. `browser example.com` does the same as `netsurf`, but the prompt comes right back.
 
-- The button opens one, and each terminal can have one more, because every NetSurf takes 128 MB. Those from a terminal close together with it.
+- The button opens one window, and terminals can open more. They take memory while they need it, as [Memory](#memory) explains. Those from a terminal close together with it.
 - The button gives it the same as `netsurf.needs`. That's `BROWSER` in `user/init/src/services.rs`.
 
 - There is no JavaScript, so it's for simple pages. Pictures can be JPEG, PNG, GIF or BMP, but not WebP or SVG.
@@ -246,7 +247,7 @@ clang --config=$config hello.c -o hello
 
 With Make and most `configure` scripts, `CC="clang --config=$config"` is enough. CMake takes `-DCMAKE_TOOLCHAIN_FILE=.../share/cmake/minux.cmake`, and Meson `--cross-file .../share/meson/minux.ini`. `examples/c/` has a program with files for all three. Lua, bzip2, bc, expat and PCRE2 build and run without changes.
 
-A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goes a file `/usr/share/needs/NAME.needs` that says what it gets, since it can't have anything else. `console` lets it write in the terminal, and `memory 2048` gives it 8 MiB, which is about the least for a C program. Files need an `arguments` line, as in `user/toybox/toybox.needs`.
+A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goes a file `/usr/share/needs/NAME.needs` that says what it gets, since it can't have anything else. `console` lets it write in the terminal, and `memory` lets it have as much as it needs, which every C program should have. Files need an `arguments` line, as in `user/toybox/toybox.needs`.
 
 Not there: `fork`, dynamic libraries, `popen`, `wordexp`, and languages other than English in messages. A C++ program needs a C++ library of its own.
 
@@ -296,6 +297,35 @@ cargo xtask run example.tar
 - A signature covers everything in the version, and its name and date in the boot menu. Each version keeps its own on the boot partition. `sign` and `run` must be from the same version of this repository, or they may not agree on what's in it.
 - This is about updates. Someone who can write to the disk directly can still change everything, the trusted key too, because nothing checks the bootloader.
 - Minux itself, with a plain `cargo xtask run`, isn't signed.
+
+## Memory
+
+Services have a fixed amount of memory, which the service list says. Everything else is in one pool, and programs take it from there when they need it. So a browser can have nearly all of the computer's memory, and it goes back when the browser ends.
+
+- The memory service in `user/memory/` has the pool. It hands out pieces of 512 KB, and never sees what's in them. The kernel only knows regions, as before.
+- A program needs a capability for its account there, which a line `memory` in its needs file asks for. With a number behind it, as in `memory 4096`, it can have only that many pages of 4 KB. All limits together can be more than there is.
+- What a program takes also counts for the one that started it. When a program ends, everything goes back, together with the programs that it started.
+- In C, `malloc` and `mmap` fail when nothing is left, and nobody else has to end for that. A thirty-second of the pool is only for services such as the desktop.
+- `free` and `munmap` give blocks of 1 MB or more back at once. Smaller ones stay with the program, which uses them again.
+- `mmap` takes all of its memory right away, not when the program first touches it. So a program that reserves much more than it uses doesn't work yet.
+- If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
+
+## Services
+
+Init starts every service, gives each only what its list says, and starts it again if it crashes. In a shell:
+
+| Command | What it does |
+| --- | --- |
+| `service` | Shows all services and how they are |
+| `pstree` | The services that run, and the programs that you started from this shell |
+| `service restart NAME` | Ends one and starts it again. After `service restart compositor`, the panel and the terminals come back, but all open windows are gone. The file service and the disk drivers refuse, because files could get lost |
+| `poweroff`, `reboot` | End all programs, write everything to the disk, and only then turn the computer off or restart it |
+
+The computer's power button, or `system_powerdown` in QEMU's monitor, does the same as `poweroff`. Programs get no warning, so save first.
+
+Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
+
+An image can bring its own list, as a file called `services` that's loaded with the kernel. `user/init/list/src/lib.rs` describes the format. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only a shell on the whole screen, without files.
 
 ## The shell and its limits
 
