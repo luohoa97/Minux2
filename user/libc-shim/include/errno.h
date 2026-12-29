@@ -8,6 +8,7 @@
 #define EIO 5
 #define E2BIG 7
 #define EBADF 9
+#define ECHILD 10
 #define EAGAIN 11
 #define ENOMEM 12
 #define EACCES 13
@@ -46,3 +47,8 @@
 
 int *__errno_location(void);
 #define errno (*__errno_location())
+#define ETIME 62
+#define ENOBUFS 105
+
+/* What this program was started as. */
+extern char *program_invocation_short_name;

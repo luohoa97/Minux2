@@ -13,7 +13,7 @@ pub const EBADF: i32 = 9;
 const EAGAIN: i32 = 11;
 pub const ENOMEM: i32 = 12;
 pub const EINVAL: i32 = 22;
-const ENOSYS: i32 = 38;
+pub const ENOSYS: i32 = 38;
 
 static ERRNO: Local<i32> = Local::new(0);
 static OUTPUT: Local<Option<Output>> = Local::new(None);
@@ -99,8 +99,100 @@ extern "C" fn _exit(code: i32) -> ! {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn setsid() -> i32 {
+    1
+}
+
+/// Starting other programs takes capabilities that C code doesn't have.
+#[unsafe(no_mangle)]
+extern "C" fn fork() -> i32 {
+    set_errno(ENOSYS)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn execve(
+    _path: *const c_char,
+    _arguments: *const *const c_char,
+    _environment: *const *const c_char,
+) -> i32 {
+    set_errno(ENOSYS)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn execvp(_name: *const c_char, _arguments: *const *const c_char) -> i32 {
+    set_errno(ENOSYS)
+}
+
+/// The arguments that follow make no difference.
+#[unsafe(no_mangle)]
+extern "C" fn execl(_path: *const c_char) -> i32 {
+    set_errno(ENOSYS)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn system(command: *const c_char) -> i32 {
+    // Asks whether there is a shell.
+    if command.is_null() {
+        return 0;
+    }
+    set_errno(ENOSYS)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn waitpid(_which: i32, _status: *mut i32, _options: i32) -> i32 {
+    const ECHILD: i32 = 10;
+    set_errno(ECHILD)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn wait(status: *mut i32) -> i32 {
+    waitpid(-1, status, 0)
+}
+
+/// Every C program has the same name here. It's only for messages.
+#[unsafe(no_mangle)]
+static program_invocation_short_name: Name = Name(c"program".as_ptr());
+
+#[repr(transparent)]
+struct Name(*const c_char);
+
+// SAFETY: it never changes.
+unsafe impl Sync for Name {}
+
+/// The compiler calls this to count the bits of a number.
+#[unsafe(no_mangle)]
+extern "C" fn __popcountdi2(number: u64) -> i32 {
+    // `count_ones` would become a call to this.
+    let mut rest = number;
+    let mut count = 0;
+    while rest != 0 {
+        rest &= rest - 1;
+        count += 1;
+    }
+    count
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn getpid() -> i32 {
     1
+}
+
+/// There are no users.
+#[unsafe(no_mangle)]
+extern "C" fn getuid() -> u32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn seteuid(_user: u32) -> i32 {
+    0
+}
+
+/// No file is a terminal.
+#[unsafe(no_mangle)]
+extern "C" fn ttyname(_number: i32) -> *mut c_char {
+    set_errno(25);
+    core::ptr::null_mut()
 }
 
 #[unsafe(no_mangle)]
@@ -353,18 +445,6 @@ unsafe extern "C" fn newlocale(
 #[unsafe(no_mangle)]
 extern "C" fn freelocale(_locale: *mut c_void) {}
 
-// There are no shared libraries.
-
-#[unsafe(no_mangle)]
-extern "C" fn dlsym(_library: *mut c_void, _name: *const c_char) -> *mut c_void {
-    null_mut()
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn dlerror() -> *mut c_char {
-    null_mut()
-}
-
 /// `struct timespec`.
 #[repr(C)]
 pub struct Time {
@@ -398,6 +478,27 @@ impl Time {
 unsafe extern "C" fn clock_gettime(_clock: i32, result: *mut Time) -> i32 {
     // SAFETY: the caller guarantees it.
     unsafe { result.write(Time::from_milliseconds(clock())) };
+    0
+}
+
+/// # Safety
+/// `result` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gettimeofday(result: *mut [i64; 2], _zone: *mut c_void) -> i32 {
+    let now = clock() as i64;
+    // SAFETY: the caller guarantees it.
+    unsafe { result.write([now / 1000, now % 1000 * 1000]) };
+    0
+}
+
+/// # Safety
+/// `result` must be null or valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn clock_getres(_clock: i32, result: *mut Time) -> i32 {
+    if !result.is_null() {
+        // SAFETY: the caller guarantees it.
+        unsafe { result.write(Time::from_milliseconds(1)) };
+    }
     0
 }
 

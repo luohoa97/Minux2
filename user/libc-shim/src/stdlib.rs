@@ -42,12 +42,6 @@ pub extern "C" fn exit(code: i32) -> ! {
     rt::exit(code as u64)
 }
 
-/// There is nothing that could run a command.
-#[unsafe(no_mangle)]
-extern "C" fn system(command: *const c_char) -> i32 {
-    if command.is_null() { 0 } else { -1 }
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn abs(number: i32) -> i32 {
     number.wrapping_abs()

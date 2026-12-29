@@ -51,5 +51,17 @@ int fsync(int file);
 
 int getpid(void);
 int getppid(void);
+uid_t getuid(void);
+int seteuid(uid_t user);
+char *ttyname(int file);
 int getpagesize(void);
+int pipe(int ends[2]);
+int pipe2(int ends[2], int flags);
+
+/* These always fail. */
+pid_t fork(void);
+int execve(const char *path, char *const arguments[], char *const environment[]);
+int execvp(const char *name, char *const arguments[]);
+int execl(const char *path, const char *argument, ...);
+pid_t setsid(void);
 _Noreturn void _exit(int code);

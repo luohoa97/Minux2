@@ -3,6 +3,7 @@
 
 use crate::{
     Local,
+    connections::Connection,
     events::{Counter, Poller, Timer},
     files::{self, Failure, Kind, Name},
     heap,
@@ -33,7 +34,7 @@ pub struct Open {
     /// Fails instead of waiting.
     pub is_impatient: Cell<bool>,
     /// The path that this was opened with, if it was.
-    pub name: Option<Name>,
+    pub(crate) name: Option<Name>,
 }
 
 pub enum What {
@@ -50,6 +51,9 @@ pub enum What {
     /// Signals. There are none, so nothing ever happens here.
     Signals,
     Socket(Socket),
+    /// Another program that connected to this one.
+    Program(Rc<Connection>),
+    Listener,
     Memory(Rc<Memory>),
 }
 
@@ -233,6 +237,42 @@ unsafe extern "C" fn openat(directory: i32, name: *const c_char, flags: i32) -> 
         .unwrap_or_else(fail)
 }
 
+/// Makes a new file, with letters in place of the six X at the end of the name.
+///
+/// # Safety
+/// `name` must be a C string that nothing else uses.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mkstemp(name: *mut c_char) -> i32 {
+    static NEXT: Local<u64> = Local::new(0);
+    // SAFETY: the caller guarantees it.
+    let length = unsafe { CStr::from_ptr(name) }.count_bytes();
+    // SAFETY: as above, and nothing else refers to it.
+    let bytes = unsafe { core::slice::from_raw_parts_mut(name.cast::<u8>(), length) };
+    let Some(place) = bytes.last_chunk_mut::<6>().filter(|end| *end == b"XXXXXX") else {
+        return fail(Failure::BadArgument);
+    };
+    // Only programs that share a directory could take the same name.
+    for _ in 0..1000 {
+        let mut number = NEXT.with(|next| {
+            *next += 1;
+            *next + rt::clock() * 1000
+        });
+        for byte in &mut *place {
+            *byte = b'a' + (number % 26) as u8;
+            number /= 26;
+        }
+        // SAFETY: it's still a C string.
+        let open = unsafe { name_at(AT_FDCWD, name) }
+            .and_then(|name| open_path(name, O_RDWR | O_CREAT | O_EXCL));
+        match open {
+            Ok(number) => return number,
+            Err(Failure::Exists) => {}
+            Err(why) => return fail(why),
+        }
+    }
+    fail(Failure::Exists)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn close(number: i32) -> i32 {
     let old = TABLE.with(|table| table.get_mut(number as usize).and_then(Option::take));
@@ -273,8 +313,9 @@ unsafe fn read_at(
         What::Counter(counter) => return counter.read(&open, bytes()),
         What::Timer(timer) => return timer.read(&open, bytes()),
         What::Socket(socket) => return socket.read(&open, bytes()),
+        What::Program(program) => return Ok(program.receive(&mut [bytes()])?.0),
         What::Signals => return Err(Failure::TryAgain),
-        What::Poller(_) => return Err(Failure::BadArgument),
+        What::Poller(_) | What::Listener => return Err(Failure::BadArgument),
     };
     if at.is_none() {
         open.position.set(from + count);
@@ -353,6 +394,7 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
         }
         What::Counter(counter) => counter.write(&open, bytes),
         What::Socket(socket) => socket.write(&open, bytes),
+        What::Program(program) => program.send(&[bytes]),
         _ => Err(Failure::BadArgument),
     }
 }
@@ -510,6 +552,8 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
     const F_GETFL: i32 = 3;
     const F_SETFL: i32 = 4;
     const F_DUPFD_CLOEXEC: i32 = 1030;
+    const F_ADD_SEALS: i32 = 1033;
+    const F_GET_SEALS: i32 = 1034;
     const FD_CLOEXEC: i32 = 1;
 
     let open = match get(number) {
@@ -536,7 +580,12 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
             open.is_impatient.set(argument as i32 & O_NONBLOCK != 0);
             0
         }
-        // No file here can be sealed against changes.
+        F_ADD_SEALS | F_GET_SEALS if let What::Memory(memory) = &open.what => {
+            if command == F_GET_SEALS {
+                return memory.seals();
+            }
+            memory.add_seals(argument as i32).map_or_else(fail, |()| 0)
+        }
         _ => set_errno(EINVAL),
     }
 }

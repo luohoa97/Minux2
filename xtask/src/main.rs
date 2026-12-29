@@ -33,6 +33,9 @@ const BLOOD_OPTIONS: &str = "argument=5";
 /// Starts the shell on the whole screen, without windows.
 const CONSOLE_OPTIONS: &str = "argument=9";
 
+/// Starts the desktop with Weston instead of Easton.
+const WESTON_OPTIONS: &str = "argument=19";
+
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
 const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
@@ -108,8 +111,13 @@ impl Test {
         second_run: &[],
     };
 
-    fn has_c_tests(&self) -> bool {
-        self.name.starts_with("c-")
+    /// The large program that only the image of this test has, if any.
+    fn own_program(&self) -> Option<&'static str> {
+        match self.name.split('-').next() {
+            Some("c") => Some(C_TESTS),
+            Some("weston") => Some(WESTON),
+            _ => None,
+        }
     }
 }
 
@@ -731,6 +739,54 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "weston",
+        options: "exit argument=18",
+        output: &["init: shell finished: Exited(0)", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            // Weston's kiosk shell puts every window in the middle.
+            Window(320, 171, "Type help for a list of commands.\nsh> _"),
+            Pixel(20, 20, 0),
+            // A white part of the pointer.
+            Move(-1000, -1000),
+            Pixel(1, 2, 0xff_ff_ff),
+            Move(1000, 1000),
+            Pixel(1, 2, 0),
+            Keys("e c h o spc shift-h i ret"),
+            Window(320, 171, "sh> echo Hi\nHi\nsh> _"),
+            Keys("s n a k e spc 1 2 4 ret"),
+            Window(360, 215, "Score: 0     Best: 0     Arrows or WASD steer"),
+            // Only the window in front gets keys.
+            Keys("up"),
+            Window(360, 215, "Score: 1     Best: 1     Game over"),
+            Keys("q"),
+            Window(320, 171, "sh> snake 124\nsh> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "weston-doom",
+        options: "exit argument=18",
+        doom: true,
+        output: &["init: shell finished: Exited(0)", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Window(320, 171, "sh> _"),
+            // The title picture, and the pistol in a new game.
+            Keys("d o o m ret"),
+            Pixel(640, 407, 0x28_54_1c),
+            Keys("esc ret ret ret"),
+            Pixel(640, 439, 0x80_01_01),
+            Keys("f10"),
+            Keys("y"),
+            Window(320, 171, "sh> doom\nsh> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "shaking-window",
         options: "exit argument=10",
         output: &["init: shell finished: Exited(0)", "init: all done"],
@@ -925,12 +981,13 @@ fn main() -> ExitCode {
         Some("run") => match env::args().nth(2).as_deref() {
             None => run("minux", ""),
             Some("console") => run("minux-console", CONSOLE_OPTIONS),
+            Some("weston") => run("minux-weston", WESTON_OPTIONS),
             Some("blood") => run("minux-blood", BLOOD_OPTIONS),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
         },
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
-        _ => Err("usage: cargo xtask <build|run [console|blood]|test [name]|verify>".into()),
+        _ => Err("usage: cargo xtask <build|run [weston|console|blood]|test [name]|verify>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -944,10 +1001,14 @@ fn main() -> ExitCode {
 /// An image for people. Blood takes a large download, so it's only in there if
 /// they ask.
 fn normal_image(name: &str, options: &str) -> Result<PathBuf> {
+    let weston = options == WESTON_OPTIONS;
     // The other two don't have windows.
-    let doom = options.is_empty();
+    let doom = weston || options.is_empty();
     build_guest(options == BLOOD_OPTIONS, doom)?;
-    image(name, options, doom, false)
+    if weston {
+        build(&[WESTON])?;
+    }
+    image(name, options, doom, weston.then_some(WESTON))
 }
 
 /// Whether QEMU can run Minux directly on this computer's CPU. Tests never do, so
@@ -1030,14 +1091,16 @@ fn test(name: &str) -> Result<()> {
         "ext2",
     ]))?;
     build_guest(true, tests.iter().any(|test| test.doom))?;
-    if tests.iter().any(|test| test.has_c_tests()) {
-        build(&[C_TESTS])?;
+    for program in [C_TESTS, WESTON] {
+        if tests.iter().any(|test| test.own_program() == Some(program)) {
+            build(&[program])?;
+        }
     }
     let isos = tests
         .iter()
         .map(|test| {
             let name = format!("test-{}", test.name);
-            image(&name, test.options, test.doom, test.has_c_tests())
+            image(&name, test.options, test.doom, test.own_program())
         })
         .collect::<Result<Vec<_>>>()?;
     // Each test is its own single-CPU virtual machine, so they run in parallel.
@@ -1274,8 +1337,9 @@ const EMBEDDED: &[&str] = &[
 /// Programs that the kernel can start first.
 const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 
-/// The same, but only in the images of its own tests, because it's large.
+/// These are only in the images of their own tests, because they're large.
 const C_TESTS: &str = "ctests";
+const WESTON: &str = "weston";
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
@@ -1589,7 +1653,7 @@ fn files_archive(path: &Path) -> Result<()> {
 }
 
 /// Packs the built kernel into a bootable ISO.
-fn image(name: &str, options: &str, doom: bool, c_tests: bool) -> Result<PathBuf> {
+fn image(name: &str, options: &str, doom: bool, own: Option<&str>) -> Result<PathBuf> {
     let target = root().join("target");
     let limine = limine(&target)?;
     let files = target.join("images").join(name);
@@ -1615,10 +1679,10 @@ fn image(name: &str, options: &str, doom: bool, c_tests: bool) -> Result<PathBuf
         fs::copy(source, files.join("boot").join(&needs))?;
         modules.extend([name.to_owned(), needs]);
     }
-    if c_tests {
-        let program = target.join(TARGET).join("release").join(C_TESTS);
-        fs::copy(program, files.join("boot").join(C_TESTS))?;
-        modules.push(C_TESTS.to_owned());
+    if let Some(name) = own {
+        let program = target.join(TARGET).join("release").join(name);
+        fs::copy(program, files.join("boot").join(name))?;
+        modules.push(name.to_owned());
     }
     if doom {
         let data = freedoom(&target)?;

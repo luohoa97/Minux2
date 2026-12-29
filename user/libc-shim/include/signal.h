@@ -22,6 +22,7 @@
 #define SIGTERM 15
 #define SIGCHLD 17
 #define SIGCONT 18
+#define SIGSTOP 19
 
 #define SIG_DFL ((void (*)(int))0)
 #define SIG_IGN ((void (*)(int))1)
@@ -62,6 +63,11 @@ struct sigaction {
 
 static inline int sigemptyset(sigset_t *set) {
     *set = (sigset_t){{0}};
+    return 0;
+}
+
+static inline int sigfillset(sigset_t *set) {
+    __builtin_memset(set, 0xff, sizeof *set);
     return 0;
 }
 

@@ -1,0 +1,510 @@
+/* Weston's backend for Minux: one output, which is the screen, and one seat with
+ * the keyboard and the mouse.
+ *
+ * Weston's frontend only knows its own backends by name. This one takes the place of
+ * the headless backend, because that has the same settings, and it started out as a
+ * copy of that. The other half of this is in main.rs. */
+
+#include "config.h"
+
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include <libweston/backend-headless.h>
+#include <libweston/libweston.h>
+#include <libweston/windowed-output-api.h>
+
+#include "backend.h"
+#include "libweston-internal.h"
+#include "pixel-formats.h"
+#include "pixman-renderer.h"
+#include "presentation-time-server-protocol.h"
+#include "shared/helpers.h"
+#include "shared/timespec-util.h"
+#include "shared/weston-drm-fourcc.h"
+#include "shared/xalloc.h"
+
+/* In mHz. */
+#define REFRESH 60000
+#define MAX_PICTURES 2
+#define CURSOR_WIDTH 12
+#define CURSOR_HEIGHT 19
+
+/* What the input driver says, as in user/rt/src/compositor.rs. */
+enum { KEY, MOTION, BUTTON, POSITION };
+#define POSITION_END 65536
+
+int minux_open_input(void);
+int minux_pictures(void);
+/* Copies a part of a frame to one of the screen's pictures. If there is a cursor in
+ * that part, it goes on top. */
+void minux_copy(int picture, const uint32_t *pixels, int width, int x1, int y1, int x2,
+		int y2, bool has_cursor, int cursor_x, int cursor_y);
+void minux_show(int picture);
+
+struct backend {
+	struct weston_backend base;
+	struct weston_compositor *compositor;
+	struct weston_seat seat;
+	int input;
+	struct wl_event_source *input_source;
+};
+
+struct head {
+	struct weston_head base;
+};
+
+struct cursor {
+	bool is_there;
+	int x, y;
+};
+
+struct output {
+	struct weston_output base;
+	struct backend *backend;
+	struct weston_mode mode;
+	struct wl_event_source *timer;
+	weston_renderbuffer_t renderbuffer;
+	/* Weston draws here. The screen's own memory is slow to read, and Weston
+	 * reads what it blends with. */
+	uint32_t *pixels;
+	/* What has changed since each of the screen's pictures was drawn. */
+	pixman_region32_t changed[MAX_PICTURES];
+	int pictures, next;
+	struct cursor cursor;
+};
+
+static void
+backend_destroy(struct weston_backend *base);
+static void
+output_destroy(struct weston_output *base);
+
+static struct head *
+to_head(struct weston_head *base)
+{
+	if (base->backend->destroy != backend_destroy)
+		return NULL;
+	return container_of(base, struct head, base);
+}
+
+static struct output *
+to_output(struct weston_output *base)
+{
+	if (base->destroy != output_destroy)
+		return NULL;
+	return container_of(base, struct output, base);
+}
+
+static int
+start_repaint_loop(struct weston_output *base)
+{
+	struct timespec now;
+
+	weston_compositor_read_presentation_clock(base->compositor, &now);
+	weston_output_finish_frame(base, &now, WP_PRESENTATION_FEEDBACK_INVALID);
+	return 0;
+}
+
+static int
+finish_frame(void *data)
+{
+	struct output *output = data;
+
+	weston_output_finish_frame_from_timer(&output->base);
+	return 1;
+}
+
+static void
+add_change(struct output *output, pixman_region32_t *region)
+{
+	for (int i = 0; i < output->pictures; i++)
+		pixman_region32_union(&output->changed[i], &output->changed[i], region);
+}
+
+static void
+add_cursor_change(struct output *output)
+{
+	pixman_region32_t place;
+
+	if (!output->cursor.is_there)
+		return;
+	pixman_region32_init_rect(&place, output->cursor.x, output->cursor.y,
+				  CURSOR_WIDTH, CURSOR_HEIGHT);
+	add_change(output, &place);
+	pixman_region32_fini(&place);
+}
+
+/* Programs can bring their own cursor, which Weston draws. Without one there still has
+ * to be something. */
+static struct cursor
+find_cursor(struct output *output)
+{
+	struct weston_pointer *pointer =
+		weston_seat_get_pointer(&output->backend->seat);
+	struct cursor cursor = { 0 };
+
+	if (pointer && !pointer->sprite) {
+		cursor.is_there = true;
+		cursor.x = (int)pointer->pos.c.x;
+		cursor.y = (int)pointer->pos.c.y;
+	}
+	return cursor;
+}
+
+static int
+repaint(struct weston_output *base)
+{
+	struct output *output = to_output(base);
+	struct weston_renderer *renderer = base->compositor->renderer;
+	pixman_region32_t damage, *changed = &output->changed[output->next];
+	struct cursor cursor = find_cursor(output);
+	pixman_box32_t *boxes;
+	int count;
+
+	pixman_region32_init(&damage);
+	weston_output_flush_damage_for_primary_plane(base, &damage);
+	renderer->repaint_output(base, &damage, output->renderbuffer);
+	add_change(output, &damage);
+	pixman_region32_fini(&damage);
+
+	if (memcmp(&cursor, &output->cursor, sizeof cursor) != 0) {
+		add_cursor_change(output);
+		output->cursor = cursor;
+		add_cursor_change(output);
+	}
+
+	pixman_region32_intersect_rect(changed, changed, 0, 0, output->mode.width,
+				       output->mode.height);
+	boxes = pixman_region32_rectangles(changed, &count);
+	if (count > 0) {
+		for (int i = 0; i < count; i++)
+			minux_copy(output->next, output->pixels, output->mode.width,
+				   boxes[i].x1, boxes[i].y1, boxes[i].x2, boxes[i].y2,
+				   cursor.is_there, cursor.x, cursor.y);
+		minux_show(output->next);
+		pixman_region32_clear(changed);
+		output->next = (output->next + 1) % output->pictures;
+	}
+
+	weston_output_arm_frame_timer(base, output->timer);
+	return 0;
+}
+
+static int
+output_enable(struct weston_output *base)
+{
+	struct output *output = to_output(base);
+	struct weston_renderer *renderer = base->compositor->renderer;
+	int width = output->mode.width, height = output->mode.height;
+	const struct pixman_renderer_output_options options = {
+		.fb_size = { .width = width, .height = height },
+		.format = pixel_format_get_info(DRM_FORMAT_XRGB8888),
+	};
+	struct wl_event_loop *loop =
+		wl_display_get_event_loop(base->compositor->wl_display);
+
+	output->pixels = calloc((size_t)width * height, sizeof *output->pixels);
+	if (!output->pixels)
+		return -1;
+	output->timer = wl_event_loop_add_timer(loop, finish_frame, output);
+	if (!output->timer)
+		goto err_pixels;
+	if (renderer->pixman->output_create(base, &options) < 0)
+		goto err_timer;
+	output->renderbuffer =
+		renderer->create_renderbuffer(base, options.format, output->pixels,
+					      width * 4, NULL, NULL);
+	if (!output->renderbuffer)
+		goto err_output;
+
+	output->pictures = MIN(minux_pictures(), MAX_PICTURES);
+	/* The first one is on the screen already. */
+	output->next = output->pictures - 1;
+	for (int i = 0; i < output->pictures; i++)
+		pixman_region32_init_rect(&output->changed[i], 0, 0, width, height);
+	return 0;
+
+err_output:
+	renderer->pixman->output_destroy(base);
+err_timer:
+	wl_event_source_remove(output->timer);
+err_pixels:
+	free(output->pixels);
+	output->pixels = NULL;
+	return -1;
+}
+
+static int
+output_disable(struct weston_output *base)
+{
+	struct output *output = to_output(base);
+	struct weston_renderer *renderer = base->compositor->renderer;
+
+	if (!base->enabled)
+		return 0;
+	wl_event_source_remove(output->timer);
+	renderer->destroy_renderbuffer(output->renderbuffer);
+	renderer->pixman->output_destroy(base);
+	for (int i = 0; i < output->pictures; i++)
+		pixman_region32_fini(&output->changed[i]);
+	free(output->pixels);
+	output->pixels = NULL;
+	return 0;
+}
+
+static void
+output_destroy(struct weston_output *base)
+{
+	struct output *output = to_output(base);
+
+	output_disable(base);
+	weston_output_release(base);
+	free(output);
+}
+
+static int
+output_set_size(struct weston_output *base, int width, int height)
+{
+	struct output *output = to_output(base);
+	struct weston_head *head;
+
+	if (!output)
+		return -1;
+	assert(!base->current_mode);
+	assert(base->current_scale);
+
+	wl_list_for_each(head, &base->head_list, output_link) {
+		weston_head_set_monitor_strings(head, "Minux", "screen", NULL);
+		weston_head_set_physical_size(head, width, height);
+	}
+
+	output->mode.flags = WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED;
+	output->mode.width = width * base->current_scale;
+	output->mode.height = height * base->current_scale;
+	output->mode.refresh = REFRESH;
+	wl_list_insert(&base->mode_list, &output->mode.link);
+	base->current_mode = &output->mode;
+
+	base->start_repaint_loop = start_repaint_loop;
+	base->repaint = repaint;
+	return 0;
+}
+
+static struct weston_output *
+create_output(struct weston_backend *base, const char *name)
+{
+	struct backend *backend = container_of(base, struct backend, base);
+	struct output *output = zalloc(sizeof *output);
+
+	if (!output)
+		return NULL;
+	weston_output_init(&output->base, backend->compositor, name);
+	output->base.destroy = output_destroy;
+	output->base.disable = output_disable;
+	output->base.enable = output_enable;
+	output->backend = backend;
+	weston_compositor_add_pending_output(&output->base, backend->compositor);
+	return &output->base;
+}
+
+static int
+create_head(struct weston_backend *base, const char *name)
+{
+	struct backend *backend = container_of(base, struct backend, base);
+	struct head *head = zalloc(sizeof *head);
+
+	if (!head)
+		return -1;
+	weston_head_init(&head->base, name);
+	head->base.backend = base;
+	weston_head_set_connection_status(&head->base, true);
+	weston_head_set_supported_eotf_mask(&head->base, WESTON_EOTF_MODE_SDR);
+	weston_head_set_supported_colorimetry_mask(&head->base,
+						   WESTON_COLORIMETRY_MODE_DEFAULT);
+	weston_compositor_add_head(backend->compositor, &head->base);
+	return 0;
+}
+
+static void
+move_pointer(struct backend *backend, struct timespec *now, const uint64_t event[4])
+{
+	struct weston_seat *seat = &backend->seat;
+	struct weston_compositor *compositor = backend->compositor;
+	struct weston_pointer_motion_event motion;
+	struct weston_output *output;
+
+	if (event[0] == MOTION) {
+		struct weston_coord by =
+			weston_coord((int64_t)event[1], (int64_t)event[2]);
+
+		weston_pointer_motion_event_init(&motion, now, seat,
+						 WESTON_POINTER_MOTION_REL, NULL,
+						 &by, NULL);
+	} else {
+		struct weston_coord_global to;
+
+		if (wl_list_empty(&compositor->output_list))
+			return;
+		output = container_of(compositor->output_list.next,
+				      struct weston_output, link);
+		to = weston_coord_global_from_output_point(
+			(double)MIN(event[1], POSITION_END) / POSITION_END *
+				output->width,
+			(double)MIN(event[2], POSITION_END) / POSITION_END *
+				output->height,
+			output);
+		weston_pointer_motion_event_init(&motion, now, seat,
+						 WESTON_POINTER_MOTION_ABS, &to,
+						 NULL, NULL);
+	}
+	notify_motion(&motion);
+	notify_pointer_frame(seat);
+	/* Nothing else may have changed, but the cursor did. */
+	weston_compositor_schedule_repaint(compositor);
+}
+
+static void
+handle(struct backend *backend, const uint64_t event[4])
+{
+	struct weston_seat *seat = &backend->seat;
+	struct timespec now;
+
+	weston_compositor_get_time(&now);
+	switch (event[0]) {
+	case KEY: {
+		struct weston_key_event key;
+
+		weston_key_event_init(&key, &now, seat, event[1],
+				      event[2] ? WL_KEYBOARD_KEY_STATE_PRESSED
+					       : WL_KEYBOARD_KEY_STATE_RELEASED,
+				      STATE_UPDATE_AUTOMATIC);
+		notify_key(&key);
+		break;
+	}
+	case BUTTON: {
+		struct weston_pointer_button_event button;
+
+		weston_pointer_button_event_init(
+			&button, &now, seat, event[1],
+			event[2] ? WL_POINTER_BUTTON_STATE_PRESSED
+				 : WL_POINTER_BUTTON_STATE_RELEASED);
+		notify_button(&button);
+		notify_pointer_frame(seat);
+		break;
+	}
+	case MOTION:
+	case POSITION:
+		move_pointer(backend, &now, event);
+		break;
+	}
+}
+
+static int
+read_input(int fd, uint32_t mask, void *data)
+{
+	struct backend *backend = data;
+	uint64_t events[16][4];
+	ssize_t length = read(fd, events, sizeof events);
+
+	/* The driver's calls each put a whole event there. */
+	for (ssize_t i = 0; i < length / (ssize_t)sizeof events[0]; i++)
+		handle(backend, events[i]);
+	return 1;
+}
+
+static bool
+add_seat(struct backend *backend)
+{
+	struct wl_event_loop *loop =
+		wl_display_get_event_loop(backend->compositor->wl_display);
+
+	weston_seat_init(&backend->seat, backend->compositor, "default");
+	if (weston_seat_init_pointer(&backend->seat) < 0 ||
+	    weston_seat_init_keyboard(&backend->seat, NULL) < 0)
+		goto err_seat;
+	backend->input = minux_open_input();
+	if (backend->input < 0)
+		goto err_seat;
+	backend->input_source = wl_event_loop_add_fd(
+		loop, backend->input, WL_EVENT_READABLE, read_input, backend);
+	if (!backend->input_source)
+		goto err_input;
+	return true;
+
+err_input:
+	close(backend->input);
+err_seat:
+	weston_seat_release(&backend->seat);
+	return false;
+}
+
+static void
+backend_destroy(struct weston_backend *base)
+{
+	struct backend *backend = container_of(base, struct backend, base);
+	struct weston_head *head, *next;
+
+	wl_list_remove(&base->link);
+	wl_list_for_each_safe(head, next, &backend->compositor->head_list,
+			      compositor_link) {
+		struct head *mine = to_head(head);
+
+		if (mine) {
+			weston_head_release(head);
+			free(mine);
+		}
+	}
+	wl_event_source_remove(backend->input_source);
+	close(backend->input);
+	weston_seat_release(&backend->seat);
+	free(backend);
+}
+
+static const struct weston_windowed_output_api api = {
+	output_set_size,
+	create_head,
+};
+
+/* Weston finds this through `dlsym`, by its usual name. */
+int
+minux_backend_init(struct weston_compositor *compositor,
+		   struct weston_backend_config *config)
+{
+	struct backend *backend;
+
+	if (config == NULL ||
+	    config->struct_version != WESTON_HEADLESS_BACKEND_CONFIG_VERSION) {
+		weston_log("The backend's settings are invalid.\n");
+		return -1;
+	}
+	backend = zalloc(sizeof *backend);
+	if (!backend)
+		return -1;
+	backend->compositor = compositor;
+	backend->base.supported_presentation_clocks = WESTON_PRESENTATION_CLOCKS_SOFTWARE;
+	backend->base.destroy = backend_destroy;
+	backend->base.create_output = create_output;
+	wl_list_insert(&compositor->backend_list, &backend->base.link);
+
+	if (weston_compositor_init_renderer(compositor, WESTON_RENDERER_PIXMAN, NULL) < 0)
+		goto err;
+	if (!add_seat(backend)) {
+		weston_log("Can't use the keyboard and the mouse.\n");
+		goto err;
+	}
+	if (weston_plugin_api_register(compositor, WESTON_WINDOWED_OUTPUT_API_NAME_HEADLESS,
+				       &api, sizeof api) < 0) {
+		weston_log("Can't register the output.\n");
+		goto err;
+	}
+	return 0;
+
+err:
+	/* Weston ends now, and gives everything back. */
+	wl_list_remove(&backend->base.link);
+	return -1;
+}

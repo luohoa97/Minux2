@@ -36,3 +36,11 @@ int posix_fallocate(int file, off_t offset, off_t length);
 int open(const char *path, int flags, ...);
 int openat(int directory, const char *path, int flags, ...);
 int fcntl(int file, int command, ...);
+
+/* Things that can't be done any more to memory from `memfd_create`. */
+#define F_ADD_SEALS 1033
+#define F_GET_SEALS 1034
+#define F_SEAL_SEAL 1
+#define F_SEAL_SHRINK 2
+#define F_SEAL_GROW 4
+#define F_SEAL_WRITE 8

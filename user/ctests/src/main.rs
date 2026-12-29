@@ -13,11 +13,9 @@ use core::{
     cell::RefCell,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
-use libc_shim::files::{self, Failure};
 use libwayland as _;
 use pixman as _;
 use rt::{Log, object::make_region, service::EXTRAS, shell, start::capability};
-use xkbcommon as _;
 
 rt::entry!(main);
 
@@ -34,9 +32,6 @@ unsafe extern "C" {
     safe fn test_wayland() -> i32;
     safe fn test_unicode_and_dates() -> i32;
 }
-
-/// Keyboard layouts, as names and contents.
-const DATA: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/data.rs"));
 
 fn main(argument: usize) -> u64 {
     let given = (capability(shell::SPACE), capability(shell::MEMORY));
@@ -60,7 +55,7 @@ fn main(argument: usize) -> u64 {
         1 => test_library(),
         2 => test_pictures(),
         3 => test_files(),
-        4 => match add_data() {
+        4 => match xkbcommon::add_layouts() {
             Ok(()) => test_keyboard(),
             Err(_) => return 4,
         },
@@ -74,21 +69,6 @@ fn main(argument: usize) -> u64 {
         print(b"all as expected\n");
     }
     failed as u64
-}
-
-/// Puts the layouts where libxkbcommon looks for them.
-fn add_data() -> Result<(), Failure> {
-    for (name, data) in DATA {
-        let mut path = [0; 64];
-        let parts = ["/usr/share/xkb/", name];
-        let mut length = 0;
-        for part in parts {
-            path[length..length + part.len()].copy_from_slice(part.as_bytes());
-            length += part.len();
-        }
-        files::add(str::from_utf8(&path[..length]).unwrap_or(name), data)?;
-    }
-    Ok(())
 }
 
 /// The handle of the kernel's log.

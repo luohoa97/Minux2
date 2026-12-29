@@ -1,0 +1,26 @@
+[package]
+name = "weston"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND GPL-3.0-only"
+publish.workspace = true
+
+[[bin]]
+name = "weston"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+easton-core = { path = "../easton/core" }
+libc-shim = { path = "../libc-shim" }
+libwayland = { path = "../libwayland" }
+pixman = { path = "../pixman" }
+rt = { path = "../rt" }
+xkbcommon = { path = "../xkbcommon" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

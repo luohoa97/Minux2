@@ -354,6 +354,7 @@ dependencies = [
  "libc-core",
  "libm",
  "rt",
+ "wayland",
 ]
 
 [[package]]
@@ -633,6 +634,20 @@ dependencies = [
 [[package]]
 name = "wayland"
 version = "0.1.0"
+
+[[package]]
+name = "weston"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "easton-core",
+ "libc-shim",
+ "libwayland",
+ "pixman",
+ "rt",
+ "xkbcommon",
+]
 
 [[package]]
 name = "window"

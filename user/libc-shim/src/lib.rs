@@ -13,6 +13,7 @@
 
 extern crate alloc;
 
+pub mod connections;
 mod descriptors;
 mod directories;
 mod events;
@@ -21,6 +22,7 @@ pub mod files;
 mod float;
 mod heap;
 mod jump;
+pub mod modules;
 mod paths;
 mod posix;
 mod service;
