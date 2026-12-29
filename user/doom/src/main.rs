@@ -60,6 +60,7 @@ const SIDE_TURN: i32 = 1500;
 
 unsafe extern "C" {
     fn minux_start(count: c_int, arguments: *const *const c_char, quit: extern "C" fn());
+    fn minux_wants_input() -> c_int;
     fn minux_mouse(down: c_int, right: c_int);
     fn doomgeneric_Tick();
     fn chdir(path: *const c_char) -> c_int;
@@ -274,15 +275,19 @@ extern "C" fn DG_SetWindowTitle(_title: *const c_char) {}
 /// Both must be valid for writes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
+    // SAFETY: there is one thread.
+    if unsafe { minux_wants_input() } == 0 {
+        // It all waits, and so does how far the mouse moved.
+        return 0;
+    }
     let Some((code, down)) = next_key() else {
-        let (button, turn) = game(|game| {
-            let place = game.window.pointer();
-            Ok((game.button, game.mouse.turn(place, clock())))
-        });
-        // SAFETY: Doom is ready for events when it asks for keys.
-        unsafe { minux_mouse(button.into(), turn) };
+        tell_mouse();
         return 0;
     };
+    if !down {
+        // Doom doesn't ask again in this step.
+        tell_mouse();
+    }
     // SAFETY: the caller guarantees it.
     unsafe {
         pressed.write(down.into());
@@ -291,8 +296,19 @@ unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
     1
 }
 
-/// Doom asks until there are no more, and then moves the game on by one step. Returns
-/// Doom's own number for a key, and whether it's down.
+/// Tells Doom about the mouse. This must run once in each step, at its end: Doom only looks
+/// at the last movement, and one that nobody looked at in time could get lost.
+fn tell_mouse() {
+    let (button, turn) = game(|game| {
+        let place = game.window.pointer();
+        Ok((game.button, game.mouse.turn(place, clock())))
+    });
+    // SAFETY: Doom is ready for events when it asks for keys.
+    unsafe { minux_mouse(button.into(), turn) };
+}
+
+/// Doom asks until there are no more or a key went up, and then moves the game on by one
+/// step. Returns Doom's own number for a key, and whether it's down.
 fn next_key() -> Option<(u8, bool)> {
     game(|game| {
         // If this also went up by then, it would do nothing.

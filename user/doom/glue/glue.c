@@ -5,6 +5,7 @@
 #include "doomgeneric.h"
 #include "doomstat.h"
 #include "doomtype.h"
+#include "g_game.h"
 #include "i_system.h"
 #include "m_argv.h"
 
@@ -19,6 +20,23 @@ void I_InitTimidityConfig(void) {}
 
 /* From `d_main.c`. */
 extern int show_endoom;
+
+/* How many steps of the game have their input. */
+static int steps_with_input;
+
+/* The linker puts this in the place of Doom's own, which has the first name here. */
+void __real_G_BuildTiccmd(ticcmd_t *input, int step);
+void __wrap_G_BuildTiccmd(ticcmd_t *input, int step) {
+    __real_G_BuildTiccmd(input, step);
+    steps_with_input = step + 1;
+}
+
+/* Whether Doom uses what happens now. When it's slow, it has input for some steps that
+ * it didn't get to yet, and then asks for more without using it. The next movement of the
+ * mouse would replace that one. `BuildNewTic` in `d_loop.c` has the same limit. */
+int minux_wants_input(void) {
+    return steps_with_input - gametic <= 2;
+}
 
 /* Whether the left mouse button is down, and how far to turn right. Doom only looks at
  * the last of these in each step. */
