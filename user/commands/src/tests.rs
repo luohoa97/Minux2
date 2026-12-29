@@ -25,6 +25,8 @@ fn understands_what_people_type() {
         let host = "a.example";
         assert_eq!(try_read(line), Ok(Ping { count, host }), "{line}");
     }
+    let action = Some(PermissionsAction::Forget { name: "cat" });
+    assert_eq!(try_read("forget cat"), Ok(Permissions { action }));
     assert_eq!(try_read("7"), Ok(Snake { seed: Some(7) }));
     let remote = |line| match try_read(line) {
         Ok(Hatpak {
@@ -56,6 +58,7 @@ fn explains_mistakes() {
         try_read::<Snake>("fast").unwrap_err(),
         try_read::<Hatpak>("").unwrap_err(),
         try_read::<Hatpak>("remove").unwrap_err(),
+        try_read::<Permissions>("forget").unwrap_err(),
     ] {
         assert_eq!((code, results.as_str()), (MISTAKE, ""));
         assert!(problems.contains("\n\nUsage: "), "{problems}");
@@ -70,4 +73,14 @@ fn helps() {
         results.contains("Usage: ping [OPTIONS] <HOST>"),
         "{results}"
     );
+}
+
+#[test]
+fn says_how_it_went() {
+    for (answer, code, expected) in [(Ok(()), 0, ""), (Err("no"), 1, "poweroff: no\n")] {
+        let (mut results, mut problems) = (String::new(), String::new());
+        let words = core::iter::empty();
+        let ended = run(words, &mut results, &mut problems, |_: Poweroff| answer);
+        assert_eq!((ended, problems.as_str()), (code, expected));
+    }
 }
