@@ -2081,6 +2081,7 @@ dependencies = [
  "fatfs",
  "flate2",
  "internet",
+ "memchr",
  "object",
  "serde_json",
  "service-list",

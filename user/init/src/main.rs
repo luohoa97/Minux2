@@ -211,6 +211,7 @@ fn main(argument: usize) -> u64 {
         52 => services::WITH_FRAGILE_SOUND,
         44 => services::WITH_BUSY_DISK,
         60 => services::WITH_ENCRYPTED_HOME,
+        61 => services::WITH_BUSY_HOME,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
         _ => services::CIRCLE,

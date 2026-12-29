@@ -1691,44 +1691,49 @@ const CONTAINERS: &str = "/var/lib/homes";
 
 const HOME_DEMO: &[u8] = include_bytes!(env!("PROGRAM_HOME-DEMO"));
 
+/// Stands in for the service with the accounts.
+const KEY_KEEPER: Service = Service {
+    name: "accounts",
+    file: HOME_DEMO,
+    frames: 600,
+    uses: USES_FILES,
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::Directory(CONTAINERS, READ_WRITE),
+    ],
+    ..NAME_SERVER
+};
+
+const USES_HOME: &[Use] = &[
+    Use {
+        role: "files",
+        provider: "files",
+    },
+    Use {
+        role: "home",
+        provider: "home",
+    },
+    Use {
+        role: "accounts",
+        provider: "accounts",
+    },
+];
+
 /// A program that uses an encrypted home, and one that has the key for it.
 pub const WITH_ENCRYPTED_HOME: &[Service] = &[
     NAME_SERVER,
     DISK_DRIVER,
     FILE_SERVICE_ON_DISK,
-    Service {
-        name: "accounts",
-        file: HOME_DEMO,
-        frames: 600,
-        uses: USES_FILES,
-        extras: &[
-            Extra::Log,
-            Extra::OwnSpace,
-            Extra::Memory(64),
-            Extra::Directory(CONTAINERS, READ_WRITE),
-        ],
-        ..NAME_SERVER
-    },
+    KEY_KEEPER,
     HOME_SERVICE,
     Service {
         name: "worker",
         file: HOME_DEMO,
         argument: 1,
         frames: 600,
-        uses: &[
-            Use {
-                role: "files",
-                provider: "files",
-            },
-            Use {
-                role: "home",
-                provider: "home",
-            },
-            Use {
-                role: "accounts",
-                provider: "accounts",
-            },
-        ],
+        uses: USES_HOME,
         extras: &[
             Extra::Log,
             Extra::OwnSpace,
@@ -1737,6 +1742,26 @@ pub const WITH_ENCRYPTED_HOME: &[Service] = &[
             Extra::Directory("/var/tmp", READ_WRITE),
         ],
         ..DEMO_CLIENT
+    },
+];
+
+/// One that writes to it all the time.
+pub const WITH_BUSY_HOME: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    KEY_KEEPER,
+    HOME_SERVICE,
+    Service {
+        argument: 21,
+        uses: USES_HOME,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(64),
+            Extra::Directory("~", READ_WRITE),
+        ],
+        ..DISK_USER
     },
 ];
 

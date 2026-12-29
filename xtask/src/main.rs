@@ -212,6 +212,8 @@ struct Test {
     damages_system: bool,
     /// Whether there is a disk. It starts out empty.
     disk: bool,
+    /// What can't be anywhere on that afterwards.
+    hidden: &'static [&'static str],
     /// Whether that has a home where older versions of Minux had it.
     old_home: bool,
     /// Whether the test stops something in the middle of a change to the disk.
@@ -262,6 +264,7 @@ impl Test {
         system: false,
         damages_system: false,
         disk: false,
+        hidden: &[],
         old_home: false,
         reboots: false,
         crashes_disk: false,
@@ -3109,6 +3112,17 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "home-encrypted-cuts",
+        options: "exit argument=61",
+        exit: 0,
+        output: &["home: opened the one of me", "demo: found", "demo: saved"],
+        steps: &[Log("demo: saved"), Quit],
+        disk: true,
+        crashes_disk: true,
+        cuts: 8,
+        ..Test::DEFAULT
+    },
+    Test {
         name: "home-encrypted",
         options: "exit argument=60",
         output: &[
@@ -3127,6 +3141,7 @@ const TESTS: &[Test] = &[
             "init: worker finished: Exited(0)",
         ],
         disk: true,
+        hidden: &["nobody else reads this", "a-secret-name", "correct horse"],
         ..Test::DEFAULT
     },
     Test {
@@ -4157,6 +4172,7 @@ fn run_test(test: &Test, iso: &Path, cores: usize) -> Result<()> {
         }
     }
     if test.disk {
+        disk::check_hidden(&disk, test.hidden)?;
         fs::remove_file(&disk)?;
     }
     if test.damages_system {

@@ -128,7 +128,10 @@ fn give_key() -> Option<()> {
             .ok()?;
     }
     let wrong = homes::unlock(&mut storage, b"wrong horse");
-    expect("a wrong password", wrong.err() == Some(Problem::WrongPassword))?;
+    expect(
+        "a wrong password",
+        wrong.err() == Some(Problem::WrongPassword),
+    )?;
     let mut key = Some(homes::unlock(&mut storage, PASSWORD).ok()?);
     LOG.line(format_args!("home-demo: the password is right"))
         .ok()?;

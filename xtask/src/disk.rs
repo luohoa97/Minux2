@@ -209,3 +209,17 @@ pub fn check(path: &Path, was_in_use: bool) -> Result<()> {
         _ => Err(format!("e2fsck: {text}").into()),
     }
 }
+
+/// Makes sure that none of these texts is anywhere on a disk, not even in what is free there.
+pub fn check_hidden(path: &Path, hidden: &[&str]) -> Result<()> {
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    let disk = fs::read(path)?;
+    for text in hidden {
+        if memchr::memmem::find(&disk, text.as_bytes()).is_some() {
+            return Err(format!("{text:?} is on the disk for everyone to read").into());
+        }
+    }
+    Ok(())
+}
