@@ -447,9 +447,11 @@ Services have a fixed amount of memory, which the service list says. Everything 
 - The memory service in `user/memory/` has the pool. It hands out pieces of 512 KB, and never sees what's in them. The kernel only knows regions, as before.
 - A program needs a capability for its account there, which a line `memory` in its needs file asks for. With a number behind it, as in `memory 4096`, it can have only that many pages of 4 KB. All limits together can be more than there is.
 - What a program takes also counts for the one that started it. When a program ends, everything goes back, together with the programs that it started.
-- In C, `malloc` and `mmap` fail when nothing is left, and nobody else has to end for that. A thirty-second of the pool is only for services such as the desktop.
+- In C, `malloc` fails when nothing is left, and nobody else has to end for that. A thirty-second of the pool is only for services such as the desktop.
 - `free` and `munmap` give blocks of 1 MB or more back at once. Smaller ones stay with the program, which uses them again.
-- `mmap` takes all of its memory right away, not when the program first touches it. So a program that reserves much more than it uses doesn't work yet.
+- `mmap` only reserves addresses, and memory comes page by page when the program first uses it. So a program can reserve many gigabytes, as browsers do. The kernel sends a page fault back to the thread that caused it, and the C library in the same program gets the page (`user/libc/src/lazy.rs`). Files, `malloc`, stacks and a program's own code still take everything right away.
+- If nothing is left when a program first uses a page, the program ends. `mmap` refuses what is larger than all memory that's left, except with `PROT_NONE` or `MAP_NORESERVE`.
+- `mprotect` works for memory from `mmap`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
 - If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
 
 ## Users
