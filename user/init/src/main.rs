@@ -710,7 +710,12 @@ impl Init {
     /// Whether files could get lost if this service ended: the file service, and the
     /// drivers of its disks.
     fn keeps_files(&self, i: usize) -> bool {
-        self.services[i].keep == Keep::AnsweringSlowly
+        // A compositor gets as much time, but it has no files.
+        let service = &self.services[i];
+        let mut uses = self.services.iter().flat_map(|service| service.uses);
+        let is_compositor =
+            uses.any(|used| used.role == COMPOSITOR && used.provider == service.name);
+        service.keep == Keep::AnsweringSlowly && !is_compositor
     }
 
     /// Whether this service gives all others their memory, so that they end with it.
