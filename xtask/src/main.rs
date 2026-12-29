@@ -519,6 +519,8 @@ const TESTS: &[Test] = &[
     c_test!("c-waiting", 6),
     c_test!("c-wayland", 7),
     c_test!("c-text", 8),
+    // GLib, libxml2 and FriBidi.
+    c_test!("c-desktop", 14),
     c_test!("c-threads", 11),
     // And for Cairo 1.18.4.
     c_test!(

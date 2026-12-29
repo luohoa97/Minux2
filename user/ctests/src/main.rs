@@ -16,8 +16,11 @@ use core::{
     ptr::null_mut,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
+use fribidi as _;
+use glib as _;
 use libc_shim::{internet::use_network, threads};
 use libwayland as _;
+use libxml2 as _;
 use mbedtls as _;
 use pixman as _;
 use rt::{Endpoint, Log, object::make_region, service::EXTRAS, shell, start::capability};
@@ -42,6 +45,7 @@ unsafe extern "C" {
     safe fn test_unicode_and_dates() -> i32;
     safe fn test_threads() -> i32;
     safe fn test_programs() -> i32;
+    safe fn test_desktop() -> i32;
 }
 
 fn main(argument: usize) -> u64 {
@@ -75,6 +79,7 @@ fn main(argument: usize) -> u64 {
         7 => test_wayland(),
         8 => test_unicode_and_dates(),
         12 => test_programs(),
+        14 => test_desktop(),
         // The same with threads.
         11 | 13 => {
             let test: extern "C" fn(_) -> _ = match argument as u32 {

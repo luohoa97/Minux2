@@ -20,6 +20,7 @@ int test_threads(void);
 int test_programs(void);
 int test_internet(void);
 int test_wayland(void);
+int test_desktop(void);
 
 static int failures;
 

@@ -13,8 +13,11 @@ bench = false
 [dependencies]
 abi = { path = "../../abi" }
 cairo = { path = "../cairo" }
+fribidi = { path = "../fribidi" }
+glib = { path = "../glib" }
 libwayland = { path = "../libwayland" }
 libc-shim = { path = "../libc-shim" }
+libxml2 = { path = "../libxml2" }
 mbedtls = { path = "../mbedtls" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }
