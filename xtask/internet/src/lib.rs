@@ -455,6 +455,10 @@ impl Visitor {
             "/" => ("200 OK", HELLO.into()),
             "/host" => ("200 OK", host.unwrap_or("nobody").into()),
             "/large" => ("200 OK", (0..LARGE).map(|i| (i % 251) as u8).collect()),
+            // Made with Info-ZIP's `zip`: a directory with two files, one of them compressed.
+            "/example.zip" => ("200 OK", include_bytes!("example.zip").to_vec()),
+            // Its names lead out of the directory where it's unpacked, except for `good`.
+            "/evil.zip" => ("200 OK", include_bytes!("evil.zip").to_vec()),
             "/visits" => {
                 *visits += 1;
                 ("200 OK", visits.to_string().into())

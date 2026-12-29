@@ -2226,6 +2226,55 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "archives",
+        options: HEADLESS_OPTIONS,
+        trusts_fake: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("curl -sO https://example.com/example.zip; unzip example.zip\r"),
+            Serial("album/songs/one.txt"),
+            Serial("\x1b]133;D;0"),
+            Type("echo is (cat album/songs/one.txt) (wc -l album/numbers.txt)\r"),
+            Serial("is la la la 2000 album/numbers.txt\r\n"),
+            Type("unzip -l example.zip\r"),
+            Serial("8893"),
+            Serial("album/numbers.txt"),
+            // Only one file, to another directory.
+            Type(
+                "mkdir d; unzip -q example.zip album/numbers.txt -d d; echo in (find d -type f)\r",
+            ),
+            Serial("in d/album/numbers.txt\r\n"),
+            Type("cmp d/album/numbers.txt album/numbers.txt; echo same $status\r"),
+            Serial("same 0\r\n"),
+            // Tar, with what it makes itself, and with a directory elsewhere.
+            Type("tar czf a.tar.gz album; rm -r album; tar tf a.tar.gz\r"),
+            Serial("album/songs/one.txt\r\n"),
+            Type(
+                "tar xf a.tar.gz; tar -xzf a.tar.gz -C d album/songs; echo is (cat d/album/songs/one.txt) (wc -l album/numbers.txt)\r",
+            ),
+            Serial("is la la la 2000 album/numbers.txt\r\n"),
+            // It reads zip files, too.
+            Type("rm -r album; tar xf example.zip; echo is (cat album/songs/one.txt)\r"),
+            Serial("is la la la\r\n"),
+            // Nothing lands outside.
+            Type("mkdir e; curl -sO https://example.com/evil.zip; unzip evil.zip -d e\r"),
+            Serial("\x1b]133;D;"),
+            Type("echo found (find . -name outside -o -name absolute -o -name good)\r"),
+            Serial("found ./e/good\r\n"),
+            // Not even if tar is told not to care.
+            Type("rm e/good; tar xPf evil.zip -C e\r"),
+            Serial("\x1b]133;D;1"),
+            Type("echo found (find . -name outside -o -name absolute -o -name good)\r"),
+            Serial("found ./e/good\r\n"),
+            // To look into an archive takes no more than that. It can't be changed.
+            Type("unzip nothing.zip\r"),
+            Serial("nothing.zip"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -3059,7 +3108,7 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &[
-    "snake", "hang", "printenv", "toybox", "ping", "sudo", "curl",
+    "snake", "hang", "printenv", "toybox", "ping", "sudo", "curl", "bsdtar", "bsdunzip",
 ];
 
 /// The same, but the shell only has these where Weston runs.
