@@ -90,6 +90,9 @@ void _pthread_cleanup_pop(struct minux_cleanup *cleanup, int run);
     } while (0)
 int pthread_equal(pthread_t a, pthread_t b);
 int pthread_setname_np(pthread_t thread, const char *name);
+int pthread_getschedparam(pthread_t thread, int *kind, struct sched_param *result);
+int pthread_setschedparam(pthread_t thread, int kind, const struct sched_param *priority);
+int pthread_getname_np(pthread_t thread, char *result, size_t size);
 int pthread_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void));
 
 int pthread_attr_init(pthread_attr_t *how);

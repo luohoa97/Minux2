@@ -8,6 +8,7 @@ use crate::{
     descriptors::{fail, name_at},
     events::select,
     files::Failure,
+    heap,
     lock::hold,
     posix::{EINVAL, ENOSYS, Time, set_errno, strerror},
     processes,
@@ -404,6 +405,12 @@ extern "C" fn sysconf(name: i32) -> i64 {
         70 => 64,
         // _SC_NPROCESSORS_CONF, _SC_NPROCESSORS_ONLN
         83 | 84 => 1,
+        // _SC_PHYS_PAGES, _SC_AVPHYS_PAGES: only what this program may use.
+        85 | 86 => match heap::pool().map(|pool| pool.usage()) {
+            Some(Ok(usage)) if name == 85 => (usage.own + usage.available) as i64,
+            Some(Ok(usage)) => usage.available as i64,
+            _ => set_errno(EINVAL).into(),
+        },
         _ => set_errno(EINVAL).into(),
     }
 }
@@ -493,7 +500,7 @@ unsafe extern "C" fn times(result: *mut [i64; 4]) -> i64 {
 /// # Safety
 /// `to` must have room for `size` bytes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn getrandom(to: *mut u8, size: usize, _flags: u32) -> isize {
+pub unsafe extern "C" fn getrandom(to: *mut u8, size: usize, _flags: u32) -> isize {
     let mut bytes = [0; 256];
     let bytes = &mut bytes[..size.min(256)];
     if random::fill(bytes).is_err() {

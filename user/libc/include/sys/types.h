@@ -14,6 +14,7 @@ typedef uint16_t u_int16_t;
 typedef uint32_t u_int32_t;
 typedef uint64_t u_int64_t;
 typedef char *caddr_t;
+typedef off_t loff_t;
 
 /* C code expects it from here, too. */
 #include <sys/select.h>

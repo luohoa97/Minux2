@@ -22,6 +22,9 @@ extern "C" {
 
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
+/* Only so that programs can ask for it, which fails. */
+#define SOCK_SEQPACKET 5
+#define SOMAXCONN 4096
 #define SOCK_NONBLOCK O_NONBLOCK
 #define SOCK_CLOEXEC O_CLOEXEC
 
@@ -30,10 +33,14 @@ extern "C" {
 #define SO_ERROR 4
 #define SO_KEEPALIVE 9
 #define SO_PEERCRED 17
+#define SO_RCVTIMEO 20
+#define SO_SNDTIMEO 21
 #define SO_ACCEPTCONN 30
 #define SCM_RIGHTS 1
 
+#define MSG_PEEK 2
 #define MSG_CTRUNC 8
+#define MSG_TRUNC 0x20
 #define MSG_DONTWAIT 0x40
 #define MSG_NOSIGNAL 0x4000
 #define MSG_CMSG_CLOEXEC 0x40000000
@@ -48,6 +55,13 @@ typedef unsigned short sa_family_t;
 struct sockaddr {
     sa_family_t sa_family;
     char sa_data[14];
+};
+
+/* Large enough for every kind of address. */
+struct sockaddr_storage {
+    sa_family_t ss_family;
+    char __ss_padding[118];
+    unsigned long __ss_align;
 };
 
 struct ucred {

@@ -585,7 +585,7 @@ _GL_WARN_EXTERN_C int _gl_warn_on_use
 # endif
 #endif
 
-#if !0
+#if !1
 
 # if !GNULIB_defined_struct_sched_param
 struct sched_param

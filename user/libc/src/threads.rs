@@ -33,6 +33,8 @@ use rt::{
 };
 
 const ESRCH: i32 = 3;
+const EPERM: i32 = 1;
+const ERANGE: i32 = 34;
 const EAGAIN: i32 = 11;
 const EBUSY: i32 = 16;
 const EDEADLK: i32 = 35;
@@ -701,6 +703,91 @@ extern "C" fn pthread_setname_np(_thread: *const Thread, _name: *const c_char) -
     0
 }
 
+/// # Safety
+/// `result` must be valid for `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pthread_getname_np(
+    _thread: *const Thread,
+    result: *mut c_char,
+    size: usize,
+) -> i32 {
+    if size == 0 {
+        return ERANGE;
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe { result.write(0) };
+    0
+}
+
+/// `SCHED_OTHER`, the only kind that there is.
+const OTHER: i32 = 0;
+
+#[unsafe(no_mangle)]
+extern "C" fn sched_get_priority_min(_kind: i32) -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn sched_get_priority_max(_kind: i32) -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn sched_getscheduler(_thread: i32) -> i32 {
+    OTHER
+}
+
+/// # Safety
+/// `result` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sched_getparam(_thread: i32, result: *mut i32) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { result.write(0) };
+    0
+}
+
+/// # Safety
+/// `priority` must be valid for a read.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sched_setscheduler(_thread: i32, kind: i32, priority: *const i32) -> i32 {
+    // SAFETY: the caller guarantees it.
+    match (kind, unsafe { priority.read() }) {
+        (OTHER, 0) => 0,
+        _ => set_errno(EPERM),
+    }
+}
+
+/// # Safety
+/// `kind` and `result` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pthread_getschedparam(
+    _thread: *const Thread,
+    kind: *mut i32,
+    result: *mut i32,
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        kind.write(OTHER);
+        result.write(0);
+    }
+    0
+}
+
+/// # Safety
+/// `priority` must be valid for a read.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pthread_setschedparam(
+    _thread: *const Thread,
+    kind: i32,
+    priority: *const i32,
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    match (kind, unsafe { priority.read() }) {
+        (OTHER, 0) => 0,
+        _ => EPERM,
+    }
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn sched_yield() -> i32 {
     yield_now();
@@ -1002,7 +1089,6 @@ impl Mutex {
     }
 
     fn unlock(&self) -> i32 {
-        const EPERM: i32 = 1;
         if self.kind != 0 && self.owner.load(Ordering::Relaxed) != number() as u64 {
             return EPERM;
         }

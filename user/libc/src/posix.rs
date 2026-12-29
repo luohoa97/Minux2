@@ -540,6 +540,7 @@ unsafe extern "C" fn syscall(
 ) -> i64 {
     const FUTEX: i64 = 202;
     const GETTID: i64 = 186;
+    const GETRANDOM: i64 = 318;
     const WAIT: i32 = 0;
     const WAKE: i32 = 1;
     const WAIT_BITS: i32 = 9;
@@ -547,6 +548,12 @@ unsafe extern "C" fn syscall(
     /// The private and clock flags make no difference here.
     const OPERATION: i32 = 0x7f;
 
+    if number == GETRANDOM {
+        // SAFETY: the caller guarantees it.
+        return unsafe {
+            crate::system::getrandom(address.cast_mut().cast(), operation as usize, value)
+        } as i64;
+    }
     if number == GETTID {
         return gettid().into();
     }
