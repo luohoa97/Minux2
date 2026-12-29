@@ -117,20 +117,20 @@ keep when-asked
 
 service disk
 program disk
-frames 96
+frames 128
 virtio 2 0
 dma
 space
-memory 16
+memory 48
 keep answering-slowly
 
 service disk-2
 program disk
-frames 96
+frames 128
 virtio 2 1
 dma
 space
-memory 16
+memory 48
 keep answering-slowly
 
 service files
