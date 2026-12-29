@@ -212,6 +212,8 @@ struct Test {
     damages_system: bool,
     /// Whether there is a disk. It starts out empty.
     disk: bool,
+    /// Whether that has a home where older versions of Minux had it.
+    old_home: bool,
     /// Whether the test stops something in the middle of a change to the disk.
     crashes_disk: bool,
     network: Wire,
@@ -260,6 +262,7 @@ impl Test {
         system: false,
         damages_system: false,
         disk: false,
+        old_home: false,
         reboots: false,
         crashes_disk: false,
         network: Wire::None,
@@ -1147,7 +1150,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Window(SHELL.0, SHELL.1, "~> _"),
             Keys("p w d ret"),
-            Window(SHELL.0, SHELL.1, "~> pwd\n/var/users/me\nme@"),
+            Window(SHELL.0, SHELL.1, "~> pwd\n/var/home/me\nme@"),
             Quit,
         ],
         doom: true,
@@ -1172,7 +1175,7 @@ const TESTS: &[Test] = &[
             Attach,
             Serial("~\x1b[m\x1b[m> "),
             Type("pwd\r"),
-            Serial("\x1b[m\r/var/users/me\r\n"),
+            Serial("\x1b[m\r/var/home/me\r\n"),
             Type("cp /etc/hostname 'my notes'\r"),
             Serial("\x1b]133;D;0"),
             Type("cat ~/my\\ notes\r"),
@@ -1237,10 +1240,10 @@ const TESTS: &[Test] = &[
             Serial("is 2 a b f\r\n"),
             Type("touch g; tee h < a > g; sort -o a b h; echo is (cat g a)\r"),
             Serial("is one one two\r\n"),
-            Type("cd /; echo top (command ls) (command ls var) (find /var/users -name h)\r"),
-            Serial("top etc usr var tmp users /var/users/me/h\r\n"),
+            Type("cd /; echo top (command ls) (command ls var) (find /var/home -name h)\r"),
+            Serial("top etc usr var home tmp /var/home/me/h\r\n"),
             Type("cd; pwd; rm -r *; echo none (ls) (command pwd)\r"),
-            Serial("none /var/users/me\r\n"),
+            Serial("none /var/home/me\r\n"),
             Type("cat nothing\r"),
             Serial("cat: nothing: No such file or directory\r\n"),
             Type("rm -f /etc/hostname\r"),
@@ -1364,7 +1367,7 @@ const TESTS: &[Test] = &[
             Type("hello kernel os minux\r"),
             Serial("From the shortest to the longest: os minux kernel\r\n"),
             Serial("The square root of 3 is 1.7321.\r\n"),
-            Serial(", and home is /var/users/me.\r\n"),
+            Serial(", and home is /var/home/me.\r\n"),
             // It needs nothing from being installed.
             Type("cat /usr/bin/hello > download; ./download one\r"),
             Serial("From the shortest to the longest: one\r\n"),
@@ -1512,6 +1515,24 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // The files of someone who used Minux before homes were in `/var/home`.
+    Test {
+        name: "old-home",
+        options: HEADLESS_OPTIONS,
+        old_home: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("echo $USER $HOME (pwd) (cat note)\r"),
+            Serial("me /var/home/me /var/home/me from before\r\n"),
+            // Programs in C ask the C library.
+            Type("command ls -l note; echo top (command ls /var)\r"),
+            Serial(" me me "),
+            Serial("top home"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // Our own programs print where the shell says, and problems go somewhere else.
     Test {
         name: "fish-pipes",
@@ -1652,7 +1673,7 @@ const TESTS: &[Test] = &[
             ),
             // What saved nothing leaves nothing.
             Type("./env | grep HOME; echo left (command ls Programs | wc -l)\r"),
-            Serial("=/var/users/me/Programs/env-"),
+            Serial("=/var/home/me/Programs/env-"),
             Serial("left 0\r\n"),
             Type(
                 "set own (./env | string replace -f HOME= '' | string replace env- tee-); echo level 3 | ./tee $own/save\r",
@@ -1679,10 +1700,10 @@ const TESTS: &[Test] = &[
             Serial("less 0\r\n"),
             // A script has one, too, and it isn't the one of the program it names.
             Type("printf '#!/usr/bin/printenv HOME\\n' > script; ./script\r"),
-            Serial("/var/users/me/Programs/script-"),
+            Serial("/var/home/me/Programs/script-"),
             // Programs of the system have none.
             Type("printenv HOME\r"),
-            Serial("/var/users/me\r\n"),
+            Serial("/var/home/me\r\n"),
             Type("rm -r $own; echo gone (command ls Programs | wc -l)\r"),
             Serial("gone 0\r\n"),
             Type("exit\r"),
@@ -3426,7 +3447,7 @@ const TESTS: &[Test] = &[
             Serial("example.com"),
             Type("wget -O /var/tmp/host http://example.com/host\r"),
             Serial("wget: /var/tmp/host: Permission denied\r\n"),
-            Type("wget -O /var/users/me/two http://example.com/\r"),
+            Type("wget -O /var/home/me/two http://example.com/\r"),
             Serial("\x1b]133;D;0"),
             Type("cat two\r"),
             Serial("Hello from a tiny internet!\r\n"),
@@ -4220,6 +4241,9 @@ fn run_test(test: &Test, iso: &Path, cores: usize) -> Result<()> {
     let mut disks = Vec::new();
     if test.disk {
         disk::create(&disk)?;
+        if test.old_home {
+            disk::add_old_home(&disk)?;
+        }
         disks.push(Drive::writable(&disk));
     }
     let system = system_disk();
@@ -5139,7 +5163,7 @@ impl Picture {
 const FILES: &str = "files.tar";
 
 /// Directories that start out empty, which Git doesn't keep.
-const EMPTY: [&str; 3] = ["var/log", "var/tmp", "var/users"];
+const EMPTY: [&str; 3] = ["var/log", "var/tmp", "var/home"];
 
 /// Packs files for the file service. Nothing about this computer gets in, such as who built
 /// it.

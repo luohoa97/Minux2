@@ -14,7 +14,7 @@ use crate::{
 };
 use alloc::string::String;
 use core::ffi::CStr;
-use rt::files::{MAX_NAME, downloads, entry};
+use rt::files::{HOMES, MAX_NAME, downloads, entry};
 use sha2::{Digest, Sha256};
 
 /// How much of the hash is in the name of the directory, in bytes. Finding another file
@@ -81,7 +81,7 @@ pub fn home() -> Option<&'static CStr> {
 pub fn directory_for(program: &Name, identity: Identity) -> Option<Name> {
     let home = Name::new(home()?.to_bytes()).ok()?;
     // Anywhere else, nothing would limit it.
-    if home.parent().get() != downloads::USERS {
+    if home.parent().get() != HOMES.trim_start_matches('/').as_bytes() {
         return None;
     }
     let all = home.join(downloads::NAME).ok()?;

@@ -6,7 +6,7 @@ use crate::{
     tree::Node,
 };
 use abi::rights;
-use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, Slot};
+use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, ROOT, Slot};
 use files_protocol::{
     Failure::{self, *},
     downloads, entry, flags, node,
@@ -91,8 +91,12 @@ impl Disk for Fake {
 const BLOCKS: u32 = 2048;
 
 fn new_disk() -> Fake {
+    new_disk_with(BLOCKS)
+}
+
+fn new_disk_with(blocks: u32) -> Fake {
     let mut disk = Fake {
-        data: Rc::new(RefCell::new(vec![0; BLOCKS as usize * BLOCK])),
+        data: Rc::new(RefCell::new(vec![0; blocks as usize * BLOCK])),
         works: Rc::new(Cell::new(true)),
         left: Rc::new(Cell::new(usize::MAX)),
     };
@@ -101,12 +105,13 @@ fn new_disk() -> Fake {
         id: [7; 16],
         time: 0,
     };
-    ext2::format(&mut disk, BLOCKS, &label).unwrap();
+    ext2::format(&mut disk, blocks, &label).unwrap();
     disk
 }
 
 fn open(disk: &Fake) -> Ext2<'static, Fake> {
-    Ext2::open(disk.clone(), BLOCKS, vec![Slot::EMPTY; 96].leak()).unwrap()
+    let blocks = (disk.data.borrow().len() / BLOCK) as u32;
+    Ext2::open(disk.clone(), blocks, vec![Slot::EMPTY; 96].leak()).unwrap()
 }
 
 /// Client 0 has all of `/var` open as 0, and `/etc` as 1.
@@ -449,11 +454,11 @@ fn grants_fit_in_a_badge_and_run_out() {
 #[test]
 fn makes_paths() {
     let mut s = server();
-    assert_eq!(s.make_path(b"/var/users/me/.new", 0), Ok(()));
-    let made = s.grant(b"/var/users/me/.new", BOTH).unwrap();
+    assert_eq!(s.make_path(b"/var/home/me/.new", 0), Ok(()));
+    let made = s.grant(b"/var/home/me/.new", BOTH).unwrap();
     // It leaves what is there alone.
-    assert_eq!(s.make_path(b"/var/users/me/.new", 0), Ok(()));
-    assert_eq!(s.grant(b"/var/users/me/.new", BOTH), Ok(made));
+    assert_eq!(s.make_path(b"/var/home/me/.new", 0), Ok(()));
+    assert_eq!(s.grant(b"/var/home/me/.new", BOTH), Ok(made));
     assert_eq!(s.make_path(b"/..", 0), Err(NotAllowed));
     assert_eq!(s.make_path(b"var", 0), Err(BadArgument));
     s.make("f", "1");
@@ -830,8 +835,8 @@ fn files_from_the_image() {
         ("./usr/share/hello", b'0', b"hi there"),
         ("etc/big", b'0', &big),
         ("etc/empty", 0, b""),
-        ("var/users/neil/", b'5', b""),
-        ("var/users/", b'5', b""),
+        ("var/home/neil/", b'5', b""),
+        ("var/home/", b'5', b""),
         (&long, b'0', b"deep"),
     ]);
     let (mut s, problems) = server_with(image, 64, 4);
@@ -841,7 +846,7 @@ fn files_from_the_image() {
     assert_eq!(s.contents(top, "usr/share/hello"), Ok("hi there".into()));
     assert_eq!(s.contents(top, &long), Ok("deep".into()));
     assert_eq!(s.contents(1, "empty"), Ok("".into()));
-    assert_eq!(s.ls(0, "users"), ["neil"]);
+    assert_eq!(s.ls(0, "home"), ["neil"]);
 
     // The system never changes.
     assert_eq!(s.o(top, "usr/share/hello", RW), Err(NotAllowed));
@@ -994,8 +999,8 @@ fn pages_match_an_array() {
 fn image_with_var() -> Vec<u8> {
     archive(&[
         ("etc/name", b'0', b"minux"),
-        ("var/users/", b'5', b""),
-        ("var/users/hello", b'0', b"from the image"),
+        ("var/home/", b'5', b""),
+        ("var/home/hello", b'0', b"from the image"),
         ("var/log/", b'5', b""),
     ])
 }
@@ -1021,16 +1026,16 @@ fn start(disk: &Fake) -> TestServer {
 fn files_on_a_disk_stay() {
     let disk = new_disk();
     let mut s = start(&disk);
-    assert_eq!(s.contents(0, "users/hello"), Ok("from the image".into()));
-    s.make("users/new", "1");
-    s.make("users/gone", "2");
-    s.make("users/moved", "3");
+    assert_eq!(s.contents(0, "home/hello"), Ok("from the image".into()));
+    s.make("home/new", "1");
+    s.make("home/gone", "2");
+    s.make("home/moved", "3");
     s.make("log/replaced", "4");
-    s.dir("users/me").unwrap();
-    s.rm("users/gone").unwrap();
-    s.rm("users/hello").unwrap();
-    s.mv("users/moved", "log/replaced").unwrap();
-    s.mv("users/me", "log/you").unwrap();
+    s.dir("home/me").unwrap();
+    s.rm("home/gone").unwrap();
+    s.rm("home/hello").unwrap();
+    s.mv("home/moved", "log/replaced").unwrap();
+    s.mv("home/me", "log/you").unwrap();
     let long: Vec<u8> = (0..50_000).map(|i| ((i * 7) >> 3) as u8).collect();
     let f = s.o(0, "long", NEW).unwrap();
     assert_eq!(s.put(f, 100, &long), Ok((50_000, 50_100)));
@@ -1040,8 +1045,8 @@ fn files_on_a_disk_stay() {
     drop(s);
 
     let mut s = start(&disk);
-    assert_eq!(s.ls(0, "users"), ["new"]);
-    assert_eq!(s.contents(0, "users/new"), Ok("1".into()));
+    assert_eq!(s.ls(0, "home"), ["new"]);
+    assert_eq!(s.contents(0, "home/new"), Ok("1".into()));
     let mut log = s.ls(0, "log");
     log.sort();
     assert_eq!(log, ["replaced", "you"]);
@@ -1052,8 +1057,8 @@ fn files_on_a_disk_stay() {
     // The rest isn't on the disk.
     assert_eq!(s.contents(1, "name"), Ok("minux".into()));
     // Numbers of files that are gone get used again.
-    s.make("users/more", "5");
-    assert_eq!(s.contents(0, "users/new"), Ok("1".into()));
+    s.make("home/more", "5");
+    assert_eq!(s.contents(0, "home/new"), Ok("1".into()));
 }
 
 #[test]
@@ -1103,14 +1108,14 @@ fn modes_stay_and_decide_nothing() {
 fn directories_of_the_image_come_back() {
     let disk = new_disk();
     let mut s = start(&disk);
-    s.rm("users/hello").unwrap();
-    s.rmdir("users").unwrap();
+    s.rm("home/hello").unwrap();
+    s.rmdir("home").unwrap();
     s.rmdir("log").unwrap();
     s.make("log", "in the way");
     drop(s);
     let (mut s, left_out) = start_with(image_with_var(), 64, &disk);
     assert_eq!(left_out, [("log".into(), LeftOut::InTheWay)]);
-    assert!(s.ls(0, "users").is_empty());
+    assert!(s.ls(0, "home").is_empty());
     assert_eq!(s.contents(0, "log"), Ok("in the way".into()));
 }
 
@@ -1155,10 +1160,10 @@ fn a_disk_that_breaks() {
     let mut s = start(&disk);
     disk.works.set(false);
     assert_eq!(s.o(0, "f", NEW), Err(Failure::Broken));
-    assert_eq!(s.dir("users/d"), Err(Failure::Broken));
+    assert_eq!(s.dir("home/d"), Err(Failure::Broken));
     disk.works.set(true);
     // Nothing of that is there.
-    assert_eq!(s.ls(0, ""), ["lost+found", "users", "log"]);
+    assert_eq!(s.ls(0, ""), ["lost+found", "home", "log"]);
     s.make("f", "");
 
     disk.works.set(false);
@@ -1168,8 +1173,8 @@ fn a_disk_that_breaks() {
     disk.works.set(false);
     assert_eq!(s.mount(fs, |_, _| ()), Err(ext2::Problem::Broken));
     // Then it's all in memory.
-    assert_eq!(s.contents(0, "users/hello"), Ok("from the image".into()));
-    s.make("users/new", "1");
+    assert_eq!(s.contents(0, "home/hello"), Ok("from the image".into()));
+    s.make("home/new", "1");
 }
 
 #[test]
@@ -1472,16 +1477,14 @@ const OWN_LIMIT: usize = BLOCKS as usize / downloads::PART_OF_DISK as usize * BL
 fn start_downloads(disk: &Fake, nodes: usize) -> (TestServer, u64) {
     let (mut s, _) = start_with(image_with_var(), nodes, disk);
     for path in [
-        "users/me",
-        "users/me/Programs",
-        "users/me/Programs/a",
-        "users/me/Programs/b",
+        "home/me",
+        "home/me/Programs",
+        "home/me/Programs/a",
+        "home/me/Programs/b",
     ] {
         assert!(matches!(s.dir(path), Ok(()) | Err(Exists)));
     }
-    let a = s
-        .o(0, "users/me/Programs/a", RW | flags::DIRECTORY)
-        .unwrap();
+    let a = s.o(0, "home/me/Programs/a", RW | flags::DIRECTORY).unwrap();
     (s, a)
 }
 
@@ -1524,10 +1527,10 @@ fn programs_cannot_fill_the_disk() {
     s.make_directory(0, a, b"d", 0).unwrap();
 
     // Nobody else notices.
-    assert_eq!(fill(&mut s, 0, "users/me/Programs/b/big"), OWN_LIMIT);
-    s.rm("users/me/Programs/b/big").unwrap();
-    assert!(fill(&mut s, 0, "users/me/big") > OWN_LIMIT);
-    s.rm("users/me/big").unwrap();
+    assert_eq!(fill(&mut s, 0, "home/me/Programs/b/big"), OWN_LIMIT);
+    s.rm("home/me/Programs/b/big").unwrap();
+    assert!(fill(&mut s, 0, "home/me/big") > OWN_LIMIT);
+    s.rm("home/me/big").unwrap();
 
     // It's the same after a restart. The small file and the directory take one block each.
     s.settle(9).unwrap();
@@ -1550,42 +1553,42 @@ fn programs_cannot_have_all_files() {
     assert_eq!(s.make_directory(0, a, b"d", 0), Err(NoSpace));
     s.remove(0, a, b"7", node::FILE, 0).unwrap();
     make(&mut s, 1000).unwrap();
-    s.make("users/me/Programs/b/one", "1");
+    s.make("home/me/Programs/b/one", "1");
 }
 
 #[test]
 fn moved_files_count_where_they_are() {
     let disk = new_disk();
     let (mut s, a) = start_downloads(&disk, 64);
-    s.dir("users/me/saves").unwrap();
-    let big = s.o(0, "users/me/saves/big", NEW).unwrap();
+    s.dir("home/me/saves").unwrap();
+    let big = s.o(0, "home/me/saves/big", NEW).unwrap();
     s.resize(0, big, OWN_LIMIT as u64 + 1, 0).unwrap();
     // The user may do that, and the program can't add to it.
-    s.mv("users/me/saves", "users/me/Programs/a/saves").unwrap();
+    s.mv("home/me/saves", "home/me/Programs/a/saves").unwrap();
     assert_eq!(s.make_directory(0, a, b"d", 0), Err(NoSpace));
     assert_eq!(s.resize(0, big, 2 << 40, 0), Err(NoSpace));
     s.resize(0, big, OWN_LIMIT as u64, 0).unwrap();
-    s.mv("users/me/Programs/a/saves", "users/me/Programs/b/saves")
+    s.mv("home/me/Programs/a/saves", "home/me/Programs/b/saves")
         .unwrap();
     s.make_directory(0, a, b"d", 0).unwrap();
-    assert_eq!(s.dir("users/me/Programs/b/d"), Err(NoSpace));
+    assert_eq!(s.dir("home/me/Programs/b/d"), Err(NoSpace));
 
     // Other directories with that name are like any other.
-    s.mv("users/me/Programs", "users/Programs").unwrap();
-    s.dir("users/Programs/b/d").unwrap();
-    s.mv("users/Programs", "users/me/Programs").unwrap();
-    assert_eq!(s.dir("users/me/Programs/b/e"), Err(NoSpace));
+    s.mv("home/me/Programs", "home/Programs").unwrap();
+    s.dir("home/Programs/b/d").unwrap();
+    s.mv("home/Programs", "home/me/Programs").unwrap();
+    assert_eq!(s.dir("home/me/Programs/b/e"), Err(NoSpace));
 
     // Removed while something in it is open, which then has nowhere to count.
     let file = s.o(a, "f", NEW).unwrap();
-    s.rm("users/me/Programs/a/f").unwrap();
-    s.rmdir("users/me/Programs/a/d").unwrap();
-    s.rmdir("users/me/Programs/a").unwrap();
+    s.rm("home/me/Programs/a/f").unwrap();
+    s.rmdir("home/me/Programs/a/d").unwrap();
+    s.rmdir("home/me/Programs/a").unwrap();
     s.close(0, a).unwrap();
-    s.dir("users/me/Programs/c").unwrap();
+    s.dir("home/me/Programs/c").unwrap();
     s.put(file, 0, b"still here").unwrap();
     s.close(0, file).unwrap();
-    assert_eq!(fill(&mut s, 0, "users/me/Programs/c/big"), OWN_LIMIT);
+    assert_eq!(fill(&mut s, 0, "home/me/Programs/c/big"), OWN_LIMIT);
 }
 
 #[test]
@@ -1601,4 +1604,164 @@ fn removes_unused_directories() {
     assert_eq!(rm(&mut s, b"d"), Err(NotAllowed));
     s.close(0, open).unwrap();
     rm(&mut s, b"d").unwrap();
+}
+
+/// Has files where an older version of Minux put them.
+fn add_old_homes(disk: &Fake, files: &[(&str, &str)]) {
+    let mut fs = open(disk);
+    for (path, contents) in files {
+        let (above, name) = path.rsplit_once('/').unwrap();
+        let mut here = ROOT;
+        for part in above.split('/') {
+            let part = part.as_bytes();
+            here = match fs.find(here, part).unwrap() {
+                Some(found) => found,
+                None => fs.create(here, part, true, 0).unwrap(),
+            };
+        }
+        let file = fs.create(here, name.as_bytes(), false, 0).unwrap();
+        let copy = |at: usize, to: &mut [u8]| {
+            to.copy_from_slice(&contents.as_bytes()[at..][..to.len()]);
+        };
+        fs.write(file, 0, contents.len(), 0, copy).unwrap();
+    }
+    fs.settle(0).unwrap();
+}
+
+const OLD_HOME: &[(&str, &str)] = &[
+    ("users/me/note", "still here"),
+    ("users/me/.config/fish/history", "ls"),
+    ("users/me/Programs/a/save", "level 3"),
+];
+
+fn sorted(s: &mut TestServer, path: &str) -> Vec<String> {
+    let mut names = s.ls(0, path);
+    names.sort();
+    names
+}
+
+#[test]
+fn old_homes_move() {
+    let disk = new_disk();
+    add_old_homes(&disk, OLD_HOME);
+    // An empty one is in the way, and so is an empty user in there.
+    add_old_homes(&disk, &[("log/x", "")]);
+    let mut s = start(&disk);
+    assert_eq!(sorted(&mut s, ""), ["home", "log", "lost+found"]);
+    assert_eq!(s.contents(0, "home/me/note"), Ok("still here".into()));
+    let history = s.contents(0, "home/me/.config/fish/history");
+    assert_eq!(history, Ok("ls".into()));
+    // The limit for programs also counts what was there before.
+    let a = s.o(0, "home/me/Programs/a", RW | flags::DIRECTORY).unwrap();
+    assert_eq!(fill(&mut s, a, "big"), OWN_LIMIT - BLOCK);
+    s.settle(5000).unwrap();
+    // It happens once.
+    let mut s = start(&disk);
+    assert_eq!(sorted(&mut s, ""), ["home", "log", "lost+found"]);
+    assert_eq!(sorted(&mut s, "home/me"), [".config", "Programs", "note"]);
+}
+
+#[test]
+fn homes_of_an_older_version_stay_apart() {
+    let disk = new_disk();
+    drop(start(&disk));
+    add_old_homes(&disk, OLD_HOME);
+    let mut s = start(&disk);
+    assert_eq!(s.contents(0, "home/me/note"), Ok("still here".into()));
+    drop(s);
+    // Someone starts the older version, which makes another home, and then this one.
+    for (number, name) in [("1", "old-home"), ("2", "old-home-2")] {
+        add_old_homes(
+            &disk,
+            &[
+                ("users/me/note", number),
+                ("users/you/note", number),
+                ("users/hello", number),
+            ],
+        );
+        let (mut s, left_out) = start_with(image_with_var(), 64, &disk);
+        assert_eq!(s.contents(0, "home/me/note"), Ok("still here".into()));
+        let kept = format!("home/me/{name}/note");
+        assert_eq!(s.contents(0, &kept), Ok(number.into()));
+        assert_eq!(s.contents(0, "home/you/note"), Ok("1".into()));
+        // That's the name of a file in both, so it stays.
+        assert_eq!(left_out, [("hello".into(), LeftOut::InTheWay)]);
+        assert_eq!(s.ls(0, "users"), ["hello"]);
+        s.rm("users/hello").unwrap();
+        s.settle(5000).unwrap();
+    }
+    let mut s = start(&disk);
+    assert_eq!(sorted(&mut s, ""), ["home", "log", "lost+found"]);
+    let names = [".config", "Programs", "note", "old-home", "old-home-2"];
+    assert_eq!(sorted(&mut s, "home/me"), names);
+}
+
+#[test]
+fn something_else_is_called_home() {
+    let disk = new_disk();
+    add_old_homes(&disk, OLD_HOME);
+    add_old_homes(&disk, &[("log/x", "")]);
+    let mut fs = open(&disk);
+    fs.create(ROOT, b"home", false, 0).unwrap();
+    fs.settle(0).unwrap();
+    let (mut s, left_out) = start_with(image_with_var(), 64, &disk);
+    assert_eq!(left_out[0], ("home".into(), LeftOut::InTheWay));
+    assert_eq!(s.contents(0, "users/me/note"), Ok("still here".into()));
+}
+
+#[test]
+fn a_power_cut_harms_no_homes() {
+    for has_journal in [true, false] {
+        for has_new_home in [false, true] {
+            // A journal needs more room.
+            let before = new_disk_with(if has_journal { 2 * BLOCKS } else { BLOCKS });
+            if has_journal {
+                let mut fs = open(&before);
+                fs.add_journal().unwrap();
+                fs.settle(0).unwrap();
+            }
+            if has_new_home {
+                add_old_homes(&before, &[("home/me/new", "newer")]);
+            }
+            add_old_homes(&before, OLD_HOME);
+            add_old_homes(&before, &[("users/you/note", "yours")]);
+            let mut finished = false;
+            for writes in 0.. {
+                let disk = Fake {
+                    data: Rc::new(RefCell::new(before.data.borrow().clone())),
+                    left: Rc::new(Cell::new(writes)),
+                    ..before.clone()
+                };
+                start_with(image_with_var(), 64, &disk).0.settle(9).unwrap();
+                finished |= disk.left.get() > 0;
+                disk.left.set(usize::MAX);
+
+                let (mut s, left_out) = start_with(image_with_var(), 64, &disk);
+                let what = format!("journal {has_journal}, home {has_new_home}, {writes}");
+                assert_eq!(left_out, [], "{what}");
+                let home = match has_new_home {
+                    true => "home/me/old-home",
+                    false => "home/me",
+                };
+                for (path, contents) in OLD_HOME {
+                    let path = path.replace("users/me", home);
+                    let found = s.contents(0, &path);
+                    assert_eq!(found, Ok((*contents).into()), "{what}: {path}");
+                }
+                assert_eq!(s.contents(0, "home/you/note"), Ok("yours".into()), "{what}");
+                if has_new_home {
+                    let new = s.contents(0, "home/me/new");
+                    assert_eq!(new, Ok("newer".into()), "{what}");
+                    assert_eq!(sorted(&mut s, "home/me"), ["new", "old-home"], "{what}");
+                }
+                let mut all = sorted(&mut s, "");
+                all.retain(|name| name != "log" && name != "lost+found");
+                assert_eq!(all, ["home"], "{what}");
+                if finished {
+                    assert!(writes > 3, "{what}");
+                    break;
+                }
+            }
+        }
+    }
 }

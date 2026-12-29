@@ -349,7 +349,8 @@ impl<D: Disk> Ext2<'_, D> {
     /// Moves something. If the new name exists, it must be of the same type, and an
     /// empty directory. Returns the inode that had the name, for [`Self::free`].
     ///
-    /// Without a journal, it can have both names if the computer stops in the middle.
+    /// Without a journal, it can have both names if the computer stops in the middle. Doing
+    /// it again then finishes it.
     pub fn rename(
         &mut self,
         (from, old): (u32, &[u8]),
@@ -363,6 +364,14 @@ impl<D: Disk> Ext2<'_, D> {
         let is_directory = kind == Type::Directory;
         let directory = self.directory(to)?;
         let replaced = self.find_entry(&directory, new)?;
+        if is_directory && replaced.is_some_and(|(_, entry)| entry.inode == number) {
+            if (from, old) != (to, new) {
+                self.run(Order::Shrink, |fs| {
+                    fs.leave_old_place(from, old, (number, true), to, seconds)
+                })?;
+            }
+            return Ok(None);
+        }
         if let Some((_, entry)) = replaced
             && is_directory
             && !self.is_empty(entry.inode)?
