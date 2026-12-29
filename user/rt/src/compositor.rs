@@ -38,6 +38,11 @@ pub const KEY: u64 = 0;
 pub const MOTION: u64 = 1;
 /// A mouse button by its Linux number, and whether it's down.
 pub const BUTTON: u64 = 2;
+/// Where the mouse is now, from the left and from the top. Each goes from 0 to
+/// [`POSITION_END`], which is the other end of the screen.
+pub const POSITION: u64 = 3;
+
+pub const POSITION_END: u64 = 1 << 16;
 
 /// One frame for the positions, one for requests, and four for events.
 pub const RING_FRAMES: u64 = 6;

@@ -4,7 +4,8 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     env, fs,
-    io::Write,
+    io::{BufRead, BufReader, Write},
+    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
@@ -46,6 +47,8 @@ enum Step {
     Window(usize, usize, &'static str),
     /// Moves the mouse to the right and down.
     Move(i32, i32),
+    /// Puts the mouse at a pixel. Only for tests with an absolute mouse.
+    Point(u32, u32),
     /// Presses the left mouse button, or lets it go.
     Button(bool),
     /// Moves the mouse back and forth this many times, and looks at the screen each
@@ -54,7 +57,7 @@ enum Step {
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
 }
-use Step::{Button, Keys, Log, Move, Pixel, Screen, Shake, Window};
+use Step::{Button, Keys, Log, Move, Pixel, Point, Screen, Shake, Window};
 
 struct Test {
     name: &'static str,
@@ -67,6 +70,9 @@ struct Test {
     second_output: &'static [&'static str],
     /// What to do while it runs.
     steps: &'static [Step],
+    /// Whether QEMU says where the mouse is, as it does for people. Otherwise it
+    /// says how far it moved, as a real PS/2 mouse does.
+    absolute_mouse: bool,
 }
 
 impl Test {
@@ -78,6 +84,7 @@ impl Test {
         output: &[],
         second_output: &[],
         steps: &[],
+        absolute_mouse: false,
     };
 }
 
@@ -512,6 +519,46 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "absolute-mouse",
+        options: "exit argument=11",
+        output: &["init: restarting easton", "init: shell finished: Exited(0)"],
+        absolute_mouse: true,
+        steps: &[
+            Log("init: ps2 is ready"),
+            Window(SHELL.0, SHELL.1, "Type help for a list of commands.\nsh> _"),
+            // The tip of the pointer is exactly there, and moves nowhere by itself.
+            Point(640, 700),
+            Pixel(640, 700, 0),
+            Pixel(639, 700, 0x2b_3a_4a),
+            Point(1200, 20),
+            Pixel(1200, 20, 0),
+            Pixel(1199, 20, 0x2b_3a_4a),
+            Pixel(640, 700, 0x2b_3a_4a),
+            // Drag the shell by its title bar.
+            Point(SHELL.0 as u32 + 100, SHELL.1 as u32 - 12),
+            Button(true),
+            Point(SHELL.0 as u32 + 200, SHELL.1 as u32 + 38),
+            Button(false),
+            Point(5, 790),
+            Window(
+                SHELL.0 + 100,
+                SHELL.1 + 50,
+                "Type help for a list of commands.\nsh> _",
+            ),
+            // This restarts the driver too, which must find the mouse again.
+            Keys("f12"),
+            Log("init: restarting easton"),
+            Window(SHELL.0, SHELL.1, "Type help"),
+            Keys("e c h o spc o k ret"),
+            Window(SHELL.0, SHELL.1, "sh> echo ok\nok\nsh> _"),
+            Point(640, 700),
+            Pixel(640, 700, 0),
+            Pixel(639, 700, 0x2b_3a_4a),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "desktop",
         options: "exit argument=10",
         output: &["init: shell finished: Exited(0)", "init: all done"],
@@ -704,7 +751,7 @@ fn can_open_windows() -> bool {
 
 fn run(name: &str, options: &str) -> Result<()> {
     let iso = normal_image(name, options)?;
-    let mut qemu = qemu(&iso);
+    let mut qemu = qemu(&iso, true);
     if can_use_kvm() {
         // Tried in this order.
         qemu.args(["-accel", "kvm", "-accel", "tcg"]);
@@ -811,7 +858,10 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
     for log in [&log, &second_log] {
         fs::write(log, "")?;
     }
-    let mut qemu = qemu(iso)
+    let socket = control_socket(iso);
+    let mut qemu = qemu(iso, test.absolute_mouse)
+        .arg("-qmp")
+        .arg(format!("unix:{},server=on,wait=off", socket.display()))
         .args(["-display", "none"])
         .arg("-serial")
         .arg(format!("file:{}", log.display()))
@@ -844,6 +894,8 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
         thread::sleep(Duration::from_millis(20));
     };
 
+    // QEMU removes it too, unless it was killed.
+    let _ = fs::remove_file(&socket);
     let output = String::from_utf8_lossy(&fs::read(&log)?).into_owned();
     steps.map_err(|error| format!("{error}, serial output:\n{output}"))?;
     let Some(status) = status else {
@@ -887,12 +939,50 @@ fn compare_paths(slow: &str) -> Result<()> {
     Ok(())
 }
 
-fn qemu(iso: &Path) -> Command {
+/// Where a test's QEMU takes commands that its text prompt doesn't have. The path of
+/// a socket must be short.
+fn control_socket(iso: &Path) -> PathBuf {
+    let name = iso.file_stem().unwrap_or_default().to_string_lossy();
+    env::temp_dir().join(format!("minux-{}-{name}", std::process::id()))
+}
+
+/// Moves the pointer to a pixel, as QEMU's window does.
+fn point(iso: &Path, x: u32, y: u32) -> Result<()> {
+    let mut socket = UnixStream::connect(control_socket(iso))?;
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut answers = BufReader::new(socket.try_clone()?).lines();
+    let axis = |name, place: u32, size: u32| {
+        let value = place * 0x7fff / size;
+        format!(r#"{{"type":"abs","data":{{"axis":"{name}","value":{value}}}}}"#)
+    };
+    let (x, y) = (axis("x", x, 1280), axis("y", y, 800));
+    // It says hello first.
+    answers.next().ok_or("QEMU closed the socket")??;
+    for command in [
+        r#"{"execute":"qmp_capabilities"}"#.to_owned(),
+        format!(r#"{{"execute":"input-send-event","arguments":{{"events":[{x},{y}]}}}}"#),
+    ] {
+        writeln!(socket, "{command}")?;
+        let answer = answers.next().ok_or("QEMU closed the socket")??;
+        if !answer.contains("return") {
+            return Err(format!("QEMU refused to move the mouse: {answer}").into());
+        }
+    }
+    thread::sleep(Duration::from_millis(40));
+    Ok(())
+}
+
+fn qemu(iso: &Path, absolute_mouse: bool) -> Command {
     let mut command = Command::new("qemu-system-x86_64");
     command
         .args([
             "-machine",
-            "q35",
+            // Has the absolute mouse. Without it, there is only a PS/2 one.
+            if absolute_mouse {
+                "q35,vmport=on"
+            } else {
+                "q35,vmport=off"
+            },
             "-cpu",
             "qemu64,+smep,+smap",
             "-smp",
@@ -1047,6 +1137,10 @@ impl Step {
                     }
                     true
                 }
+                Point(x, y) => {
+                    point(iso, x, y)?;
+                    true
+                }
                 Button(down) => {
                     writeln!(monitor, "mouse_button {}", u8::from(down))?;
                     thread::sleep(Duration::from_millis(40));
@@ -1067,7 +1161,7 @@ impl Step {
             _ if !looked => format!("no time left for {self:?}"),
             Log(text) => format!("the log never said {text:?}"),
             Keys(keys) => format!("ended before pressing {keys:?}"),
-            Move(..) | Button(_) | Shake(_) => "ended before using the mouse".into(),
+            Move(..) | Point(..) | Button(_) | Shake(_) => "ended before using the mouse".into(),
             Screen(text) | Window(_, _, text) => {
                 format!("the screen never showed {text:?}, but:\n{last}\n")
             }

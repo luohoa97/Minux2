@@ -54,3 +54,22 @@ pub unsafe fn inb(port: u16) -> u8 {
     }
     value
 }
+
+/// Reads 32 bits from an I/O port with these values in `eax`, `ebx` and `ecx`, and
+/// returns `eax`, `ebx`, `ecx` and `edx`. A hypervisor can use and change them.
+///
+/// # Safety
+/// As for [`inb`], and the same goes for the hypervisor.
+pub unsafe fn exchange(port: u16, [mut a, b, mut c]: [u32; 3]) -> [u32; 4] {
+    let mut b = u64::from(b);
+    let mut d = u32::from(port);
+    // SAFETY: the caller vouches for the side effects. Compilers reserve `rbx`, so
+    // it's put back. QEMU cuts off the upper halves of `rsi` and `rdi`.
+    unsafe {
+        asm!("xchg {b}, rbx", "in eax, dx", "xchg {b}, rbx",
+             b = inout(reg) b, inout("eax") a, inout("ecx") c, inout("edx") d,
+             out("rsi") _, out("rdi") _,
+             options(nostack, preserves_flags));
+    }
+    [a, b as u32, c, d]
+}

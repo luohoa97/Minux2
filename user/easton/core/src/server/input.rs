@@ -142,6 +142,12 @@ impl Server {
         self.settle(host);
     }
 
+    /// The mouse is here now, in pixels.
+    pub fn move_to(&mut self, host: &mut impl Host, time: u32, x: i32, y: i32) {
+        let (left, top) = self.input.position();
+        self.motion(host, time, x.saturating_sub(left), y.saturating_sub(top));
+    }
+
     /// A mouse button went down or up. The number is one of
     /// [`wayland::protocol::button`].
     pub fn button(&mut self, host: &mut impl Host, time: u32, number: u32, down: bool) {

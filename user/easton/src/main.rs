@@ -18,7 +18,9 @@ use easton_core::server::{MAX_PICTURES, Server};
 use programs::{Programs, is_connection};
 use rt::{
     Extra, Message, Received, clock,
-    compositor::{BUTTON, CONNECT, FRAME, INPUT, KEY, MOTION, OK, REFUSED, WAKE},
+    compositor::{
+        BUTTON, CONNECT, FRAME, INPUT, KEY, MOTION, OK, POSITION, POSITION_END, REFUSED, WAKE,
+    },
     object::{delete, screen},
     reply_with,
     screen::{Flipper, Pixels},
@@ -146,6 +148,15 @@ fn input(server: &mut Server, programs: &mut Programs, [what, a, b, _]: [u64; 4]
         MOTION => {
             let distance = |word: u64| i32::try_from(word.cast_signed()).ok();
             server.motion(programs, time, distance(a)?, distance(b)?);
+        }
+        POSITION => {
+            let (width, height) = server.size();
+            // To the nearest pixel, because the driver's numbers were cut off.
+            let pixel = |place: u64, size: i32| {
+                let place = place.min(POSITION_END) * u64::from(size.unsigned_abs());
+                ((place + POSITION_END / 2) / POSITION_END) as i32
+            };
+            server.move_to(programs, time, pixel(a, width), pixel(b, height));
         }
         BUTTON => server.button(programs, time, u32::try_from(a).ok()?, b != 0),
         _ => return None,

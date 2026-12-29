@@ -6,14 +6,15 @@
 #![no_std]
 #![no_main]
 
+mod absolute;
 mod decode;
 
 use abi::{Error, kind, rights};
 use core::num::NonZeroU32;
-use decode::{Decoder, Movement, Packets};
+use decode::{Decoder, Packets};
 use rt::{
     Endpoint, Message, Notification, clock,
-    compositor::{BUTTON, INPUT, KEY, MOTION},
+    compositor::{BUTTON, INPUT, KEY, MOTION, POSITION},
     keyboard::{Key, MAX_WAIT, NOTHING, OK, READ, REFUSED},
     layout::{self, Modifiers},
     names::look_up,
@@ -32,6 +33,7 @@ const INTERRUPT: u64 = EXTRAS + 2;
 const MEMORY: u64 = EXTRAS + 3;
 /// Only together with a compositor.
 const MOUSE_INTERRUPT: u64 = EXTRAS + 4;
+const HYPERVISOR_PORTS: u64 = EXTRAS + 5;
 
 /// Bits of the notification.
 const KEYBOARD_BIT: u64 = 1;
@@ -116,6 +118,7 @@ fn answer_programs() -> Result<(), Error> {
 fn tell_compositor() -> Result<(), Error> {
     let compositor = look_up("compositor").map_err(|_| Error::BadArgument)?;
     let interrupts = set_up(true)?;
+    let mut absolute = absolute::Mouse::set_up(HYPERVISOR_PORTS)?;
     service::ready()?;
     let (mut decoder, mut packets) = (Decoder::default(), Packets::default());
     let mut buttons = 0;
@@ -125,9 +128,24 @@ fn tell_compositor() -> Result<(), Error> {
                 if let Some((number, down)) = decoder.decode(byte) {
                     tell(compositor, KEY, [number.into(), down.into()]);
                 }
-            } else if let Some(movement) = packets.decode(byte) {
-                tell_movement(compositor, movement, &mut buttons);
+            } else if let Some(movement) = packets.decode(byte)
+                && absolute.is_none()
+            {
+                let (right, down) = (movement.right, movement.down);
+                if (right, down) != (0, 0) {
+                    let word = |distance: i32| i64::from(distance).cast_unsigned();
+                    tell(compositor, MOTION, [word(right), word(down)]);
+                }
+                tell_buttons(compositor, movement.buttons, &mut buttons);
             }
+        }
+        while let Some(mouse) = &mut absolute
+            && let Some(event) = mouse.next()?
+        {
+            if let Some((x, y)) = event.position {
+                tell(compositor, POSITION, [x.into(), y.into()]);
+            }
+            tell_buttons(compositor, event.buttons, &mut buttons);
         }
         let bits = interrupts.wait()?;
         for (bit, interrupt) in [(KEYBOARD_BIT, INTERRUPT), (MOUSE_BIT, MOUSE_INTERRUPT)] {
@@ -138,21 +156,17 @@ fn tell_compositor() -> Result<(), Error> {
     }
 }
 
-fn tell_movement(compositor: Endpoint, movement: Movement, buttons: &mut u8) {
-    let Movement { right, down, .. } = movement;
-    if (right, down) != (0, 0) {
-        let word = |distance: i32| i64::from(distance).cast_unsigned();
-        tell(compositor, MOTION, [word(right), word(down)]);
-    }
-    let changed = *buttons ^ movement.buttons;
-    *buttons = movement.buttons;
+/// Says which buttons changed.
+fn tell_buttons(compositor: Endpoint, now: u8, buttons: &mut u8) {
+    let changed = *buttons ^ now;
+    *buttons = now;
     for (bit, number) in [
         (1 << 0, button::LEFT),
         (1 << 1, button::RIGHT),
         (1 << 2, button::MIDDLE),
     ] {
         if changed & bit != 0 {
-            let down = movement.buttons & bit != 0;
+            let down = now & bit != 0;
             tell(compositor, BUTTON, [number.into(), down.into()]);
         }
     }

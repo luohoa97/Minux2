@@ -58,6 +58,16 @@ pub fn handle(frame: *mut TrapFrame) {
                 (*frame).r10 = screen.pages();
             }
         }),
+        abi::PORT_EXCHANGE => kernel::with(|k| exchange_port(k, a, b, [c, d, e])).map(|values| {
+            let [a, b, c, d] = values.map(u64::from);
+            // SAFETY: as above.
+            unsafe {
+                (*frame).rdi = a;
+                (*frame).rsi = b;
+                (*frame).rdx = c;
+                (*frame).r10 = d;
+            }
+        }),
         abi::CLOCK => {
             // SAFETY: as above.
             unsafe { (*frame).rdi = timer::clock() };
@@ -241,6 +251,26 @@ fn line(kernel: &Kernel, handle: u64) -> Result<u16, Error> {
     })?;
     line.filter(|&line| interrupts::is_available(line))
         .ok_or(Error::BadArgument)
+}
+
+fn exchange_port(
+    kernel: &Kernel,
+    handle: u64,
+    first: u64,
+    values: [u64; 3],
+) -> Result<[u32; 4], Error> {
+    let both = Rights::READ.union(Rights::WRITE);
+    let first = port(kernel, handle, first, both)?;
+    for next in 1..4 {
+        port(kernel, handle, u64::from(first) + next, both)?;
+    }
+    let mut registers = [0; 3];
+    for (register, value) in registers.iter_mut().zip(values) {
+        *register = u32::try_from(value).map_err(|_| Error::BadArgument)?;
+    }
+    // SAFETY: as for `PORT_READ`. Init must not give out ports of a hypervisor
+    // that can change memory either.
+    Ok(unsafe { crate::port::exchange(first, registers) })
 }
 
 fn port(kernel: &Kernel, handle: u64, port: u64, needed: Rights) -> Result<u16, Error> {
