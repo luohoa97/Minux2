@@ -1,5 +1,5 @@
 use crate::{
-    COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, NETWORK, SOUND, Service,
+    COMPOSITOR, Extra, FILES, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, NETWORK, SOUND, Service,
 };
 
 /// Looks for mistakes in a service list. Returns which service has one, and what it is.
@@ -73,15 +73,9 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
                 return Err("a service has windows, but doesn't use a compositor");
             }
             Extra::Opener(names) => {
-                let mut can_open = false;
-                for name in *names {
-                    let opened = find(services, name);
-                    let opened = opened.ok_or("a service opens one that doesn't exist")?;
-                    // Init skips the others, because they run already.
-                    can_open |= services[opened].keep == Keep::WhenAsked;
-                }
-                if !can_open {
-                    return Err("a service opens only ones that don't wait to be asked");
+                let exists = |name: &&str| find(services, name).is_some();
+                if names.is_empty() || !names.iter().all(exists) {
+                    return Err("a service opens one that doesn't exist");
                 }
             }
             Extra::Memory(frames) | Extra::ProgramMemory(frames) => {

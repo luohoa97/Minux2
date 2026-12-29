@@ -565,6 +565,9 @@ const WESTON_TERMINAL: Service = Service {
         FONTS,
         FONT_SETTINGS,
     ],
+    // Nobody checks whether it answers, because it can take many seconds until it has
+    // loaded its fonts.
+    keep: Keep::Running,
     ..TERMINAL_WINDOW
 };
 
