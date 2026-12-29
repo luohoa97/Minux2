@@ -1,0 +1,186 @@
+//! Who uses the computer, and how they log in.
+//!
+//! A user is a name, a home in `/var/home`, and what init's service list
+//! hands to those who are logged in. There is no user that may do everything. The number is
+//! only for ported programs that expect one, and nothing here decides by it.
+//!
+//! The service with the role "accounts" keeps the list of users and checks passwords. It tells
+//! init who is there, and init then starts the services that work for a user, with only that
+//! user's home. When they log out, init ends all of those again.
+//!
+//! Passwords go to the service in pieces, see [`PIECE`], and it forgets them after the call
+//! that they are for.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+/// How long the name of a user can be.
+pub const MAX_NAME: usize = 16;
+/// How long a password can be, in bytes.
+pub const MAX_PASSWORD: usize = 256;
+
+/// The badge of a capability for a program that works for the user who is logged in.
+/// Init's own badges are small numbers.
+pub const FOR_USER: u64 = 1 << 62;
+/// That of the login screen.
+pub const LOGIN_SCREEN: u64 = 1 << 62 | 1;
+
+/// Adds to a password. The words are up to 32 bytes, the label's upper half says how many,
+/// and [`NEW`] may be set too.
+pub const PIECE: u64 = 1;
+/// In the label of a [`PIECE`]: it's for the new password, not for the one of now.
+pub const NEW: u64 = 1 << 16;
+/// Forgets both passwords, before the first piece.
+pub const FORGET: u64 = 2;
+/// The first word is a number from 0 on. Returns the user in that place, as a [`User`] with [`flags`] in the last word. The
+/// answer is [`Answer::Unknown`] after the last one.
+pub const LIST: u64 = 3;
+/// Only for the login screen: checks the password of the user with this name.
+pub const CHECK: u64 = 4;
+/// Only for the login screen: the user whose password was right last is logged in now.
+pub const ENTER: u64 = 5;
+
+/// The others are for the user who is logged in. This ends their programs.
+pub const LOG_OUT: u64 = 16;
+/// Changes their own password. An empty one means none.
+pub const SET_PASSWORD: u64 = 17;
+/// Makes a user with this name and the new password. The third word is a [`flags`].
+pub const ADD: u64 = 18;
+/// Removes the user with this name. The third word is a [`flags`].
+pub const REMOVE: u64 = 19;
+
+/// What [`ADD`], [`REMOVE`] and [`LIST`] can say about a user.
+pub mod flags {
+    /// May add and remove others.
+    pub const MANAGES: u64 = 1 << 0;
+    pub const HAS_PASSWORD: u64 = 1 << 1;
+    /// The one who is logged in.
+    pub const IS_HERE: u64 = 1 << 2;
+    /// For [`ADD`]: takes over a home that is there already. For [`REMOVE`]: removes it too.
+    pub const WITH_HOME: u64 = 1 << 3;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u64)]
+pub enum Answer {
+    Done = 0,
+    WrongPassword,
+    /// This capability isn't for that, or this user may not do it.
+    NotAllowed,
+    Unknown,
+    /// There is such a user already.
+    Exists,
+    /// There is a home with this name, but no user.
+    HomeExists,
+    BadName,
+    TooLong,
+    TooMany,
+    /// It's the one who is logged in.
+    IsHere,
+    /// The disk is full or broken. Nothing changed.
+    NotSaved,
+    /// The user is gone, but not all of their files.
+    HomeStays,
+}
+
+impl Answer {
+    const ALL: [Self; 12] = [
+        Self::Done,
+        Self::WrongPassword,
+        Self::NotAllowed,
+        Self::Unknown,
+        Self::Exists,
+        Self::HomeExists,
+        Self::BadName,
+        Self::TooLong,
+        Self::TooMany,
+        Self::IsHere,
+        Self::NotSaved,
+        Self::HomeStays,
+    ];
+
+    pub fn new(label: u64) -> Self {
+        let mut all = Self::ALL.into_iter();
+        all.find(|answer| *answer as u64 == label)
+            .unwrap_or(Self::NotAllowed)
+    }
+}
+
+/// The name of a user, in the first two words of a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Name([u8; MAX_NAME]);
+
+impl Name {
+    /// Cuts it off after [`MAX_NAME`] bytes. See [`is_fine`](Self::is_fine).
+    pub fn new(name: &str) -> Self {
+        let mut bytes = [0; MAX_NAME];
+        for (to, from) in bytes.iter_mut().zip(name.bytes()) {
+            *to = from;
+        }
+        Self(bytes)
+    }
+
+    pub fn from_words([a, b, ..]: [u64; 4]) -> Self {
+        let mut bytes = [0; MAX_NAME];
+        bytes[..8].copy_from_slice(&a.to_le_bytes());
+        bytes[8..].copy_from_slice(&b.to_le_bytes());
+        Self(bytes)
+    }
+
+    pub fn words(self) -> [u64; 2] {
+        let whole = u128::from_le_bytes(self.0);
+        [whole as u64, (whole >> 64) as u64]
+    }
+
+    /// Empty if it isn't text.
+    pub fn as_str(&self) -> &str {
+        let end = self.0.iter().position(|byte| *byte == 0);
+        str::from_utf8(&self.0[..end.unwrap_or(MAX_NAME)]).unwrap_or("")
+    }
+
+    /// Whether a user can be called that. It's also the name of a directory.
+    pub fn is_fine(name: &str) -> bool {
+        let inside = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_".contains(c);
+        name.len() <= MAX_NAME
+            && name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name.chars().all(inside)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct User {
+    pub name: Name,
+    pub number: u32,
+}
+
+impl User {
+    /// The one who is there if a system has no accounts. With accounts, it's the first one,
+    /// has no password, and manages the others.
+    pub fn first() -> Self {
+        Self {
+            name: Name::new("me"),
+            number: FIRST_NUMBER,
+        }
+    }
+
+    pub fn words(self) -> [u64; 4] {
+        let [a, b] = self.name.words();
+        [a, b, self.number.into(), 0]
+    }
+
+    pub fn from_words(words: [u64; 4]) -> Self {
+        Self {
+            name: Name::from_words(words),
+            number: words[2] as u32,
+        }
+    }
+}
+
+pub const FIRST_NUMBER: u32 = 1000;
+
+/// Labels of the calls to init, with the capability that the service for accounts has. The
+/// words of the first are a [`User`].
+pub const BEGIN: u64 = 16;
+pub const END: u64 = 17;
+/// Returns the user who is logged in, or no name.
+pub const WHO: u64 = 18;

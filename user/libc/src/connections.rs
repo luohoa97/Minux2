@@ -461,8 +461,8 @@ struct Listening {
     endpoint: u64,
     /// The badge of the input driver.
     driver: u64,
-    /// The badge that [`expect`] is about.
-    expected: Option<u64>,
+    /// The badges that [`expect`] is about.
+    expected: [u64; 2],
     /// What it said, and the end of a socket that shows it to C code.
     input: Rc<RefCell<Queue>>,
     input_end: Weak<Open>,
@@ -477,9 +477,9 @@ struct Listening {
 static LISTENING: Local<Option<Listening>> = Local::new(None);
 
 /// Lets C code listen. `endpoint` is this program's own, and `driver` the badge of
-/// the input driver. `expected` is the badge of the program that [`expect`] waits for,
-/// if any. The memory that programs share comes from the pool.
-pub fn allow(endpoint: u64, driver: u64, expected: Option<u64>) -> Result<(), Error> {
+/// the input driver. `expected` are the badges of the programs that [`expect`] waits for,
+/// one at a time. Those that aren't there are 0. The memory that programs share comes from the pool.
+pub fn allow(endpoint: u64, driver: u64, expected: [u64; 2]) -> Result<(), Error> {
     heap::pool().ok_or(Error::OutOfMemory)?;
     SLOTS.with(|slots| slots.resize_with(EXPECTED + 1, Slot::default));
     let listening = Listening {
@@ -529,7 +529,7 @@ impl Listening {
 
     /// Returns a handle for the new connection. `caller` is who asks.
     fn connect(&mut self, caller: u64, notification: u64) -> Result<Option<u64>, Error> {
-        let is_expected = self.expected == Some(caller);
+        let is_expected = self.expected.contains(&caller);
         let waiting = |c: &&Rc<Connection>| c.notification.get().is_none() && !c.is_gone.get();
         let waiting = self.all.iter().find(waiting).cloned();
         let slot = SLOTS.with(|slots| {
@@ -766,7 +766,7 @@ pub fn look_at_others() {
 /// Returns -1 if there is no such program.
 pub fn expect() -> i32 {
     LISTENING.with(|listening| match listening {
-        Some(this) if this.expected.is_some() => add_new(What::Program(this.add_connection()), 0),
+        Some(this) if this.expected != [0; 2] => add_new(What::Program(this.add_connection()), 0),
         _ => fail(Failure::NotPermitted),
     })
 }

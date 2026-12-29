@@ -1,6 +1,6 @@
 //! What programs ask about the computer and who uses it: limits, names and settings.
 //!
-//! There is one user, who can't become another. That name gives no rights: programs may
+//! A program works for one user, and can't become another. That name gives no rights: programs may
 //! do what their capabilities let them do.
 
 use crate::{
@@ -18,33 +18,46 @@ use core::{
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
 };
-use rt::{object::cpu_time, random};
+use rt::{accounts::FIRST_NUMBER, object::cpu_time, random};
 
 const EPERM: i32 = 1;
 const ENOTTY: i32 = 25;
 const ERANGE: i32 = 34;
 
 const HOST: &CStr = c"minux";
-pub const USER_NUMBER: u32 = 1000;
+
+/// What programs see as the number of the user and of the user's group. Init says it when it
+/// starts the user's programs. Like the name, it gives no rights, and nothing here decides by it.
+pub fn user_number() -> u32 {
+    // SAFETY: the name is a C string.
+    let number = unsafe { crate::posix::getenv(c"USER_ID".as_ptr()) };
+    if number.is_null() {
+        return FIRST_NUMBER;
+    }
+    // SAFETY: so is the value.
+    let number = unsafe { CStr::from_ptr(number) }.to_str().ok();
+    let number = number.and_then(|number| number.parse().ok());
+    number.unwrap_or(FIRST_NUMBER)
+}
 
 #[unsafe(no_mangle)]
 extern "C" fn getuid() -> u32 {
-    USER_NUMBER
+    user_number()
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn geteuid() -> u32 {
-    USER_NUMBER
+    user_number()
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn getgid() -> u32 {
-    USER_NUMBER
+    user_number()
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn getegid() -> u32 {
-    USER_NUMBER
+    user_number()
 }
 
 /// What the user is called. Init says that when it starts the user's programs, and they pass
@@ -61,9 +74,9 @@ fn user_name() -> &'static CStr {
 
 /// Only works for the one that it already is.
 fn become_user(number: u32) -> i32 {
-    match number {
-        USER_NUMBER => 0,
-        _ => set_errno(EPERM),
+    match number == user_number() {
+        true => 0,
+        false => set_errno(EPERM),
     }
 }
 
@@ -106,8 +119,8 @@ fn the_user() -> User {
     User {
         name: user_name().as_ptr(),
         password: c"".as_ptr(),
-        user: USER_NUMBER,
-        group: USER_NUMBER,
+        user: user_number(),
+        group: user_number(),
         about: c"".as_ptr(),
         home: if home.is_null() { c"/".as_ptr() } else { home },
         shell: c"/usr/bin/fish".as_ptr(),
@@ -140,7 +153,7 @@ unsafe extern "C" fn getpwuid_r(
     result: *mut *mut User,
 ) -> i32 {
     // SAFETY: the caller guarantees it.
-    unsafe { give_user(number == USER_NUMBER, to, result) }
+    unsafe { give_user(number == user_number(), to, result) }
 }
 
 /// # Safety
@@ -179,7 +192,7 @@ fn keep_user(is_it: bool) -> *const User {
 
 #[unsafe(no_mangle)]
 extern "C" fn getpwuid(number: u32) -> *const User {
-    keep_user(number == USER_NUMBER)
+    keep_user(number == user_number())
 }
 
 /// # Safety
@@ -206,7 +219,7 @@ fn the_group() -> Group {
     Group {
         name: user_name().as_ptr(),
         password: c"".as_ptr(),
-        number: USER_NUMBER,
+        number: user_number(),
         members: (&raw const NOBODY).cast(),
     }
 }
@@ -235,7 +248,7 @@ unsafe extern "C" fn getgrgid_r(
     result: *mut *mut Group,
 ) -> i32 {
     // SAFETY: the caller guarantees it.
-    unsafe { give_group(number == USER_NUMBER, to, result) }
+    unsafe { give_group(number == user_number(), to, result) }
 }
 
 /// # Safety
@@ -255,7 +268,7 @@ unsafe extern "C" fn getgrnam_r(
 #[unsafe(no_mangle)]
 extern "C" fn getgrgid(number: u32) -> *const Group {
     static LAST: Local<Option<Group>> = Local::new(None);
-    if number != USER_NUMBER {
+    if number != user_number() {
         return null();
     }
     LAST.with(|last| &raw const *last.insert(the_group()))
@@ -267,7 +280,7 @@ extern "C" fn getgrgid(number: u32) -> *const Group {
 unsafe extern "C" fn getgrnam(name: *const c_char) -> *const Group {
     // SAFETY: the caller guarantees it.
     getgrgid(if unsafe { CStr::from_ptr(name) } == user_name() {
-        USER_NUMBER
+        user_number()
     } else {
         0
     })

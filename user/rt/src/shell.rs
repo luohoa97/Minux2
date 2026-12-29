@@ -34,6 +34,12 @@ pub const RESTART: &str = "restart";
 /// Turns the computer off. See [`crate::services::power`].
 pub const POWER: &str = "power";
 
+/// Lets the program ask for a change to the accounts, as the user who is logged in. See
+/// [`crate::accounts`]. The login screen gets another one by this name.
+pub const ACCOUNTS: &str = "accounts";
+/// Tells init who is logged in, which only the service for accounts gets.
+pub const SESSIONS: &str = "sessions";
+
 /// The name server, if init started the program. Then it finds the console, the compositor
 /// and so on there, and says when it's ready.
 pub const NAMES: &str = "names";

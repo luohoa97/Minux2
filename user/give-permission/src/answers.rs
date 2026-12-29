@@ -1,4 +1,5 @@
-//! The answers that the user gave, as files in a directory that no other program has.
+//! The answers that the user gave, as files in a directory that no other program has. In there,
+//! each user has one, by their number, which nobody gets again after them.
 
 use alloc::{string::String, vec, vec::Vec};
 use permissions_core::Record;
@@ -22,10 +23,16 @@ pub struct Answers {
 }
 
 impl Answers {
-    /// Takes a grant of the directory. Call this only once.
-    pub fn new(grant: Endpoint, space: u64, memory: u64) -> Result<Self, Failure> {
+    /// Takes a grant of the directory for all users. Call this only once.
+    pub fn new(grant: Endpoint, user: &str, space: u64, memory: u64) -> Result<Self, Failure> {
         // SAFETY: nothing else uses the addresses, and this runs once.
-        let (files, top) = unsafe { Files::connect(grant, space, memory, BUFFER) }?;
+        let (mut files, all) = unsafe { Files::connect(grant, space, memory, BUFFER) }?;
+        match files.make_directory(all, user.as_bytes()) {
+            Ok(()) | Err(Failure::Exists) => {}
+            Err(why) => return Err(why),
+        }
+        let how = flags::READ | flags::WRITE | flags::DIRECTORY;
+        let top = files.open(all, user.as_bytes(), how)?;
         Ok(Self { files, top })
     }
 

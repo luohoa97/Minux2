@@ -1,0 +1,159 @@
+//! How to talk to the service for accounts, and that one to init.
+
+use crate::{Endpoint, Message};
+use abi::Error;
+pub use accounts_protocol::*;
+use core::num::NonZeroU32;
+
+/// What [`LIST`] says about one user.
+#[derive(Clone, Copy, Debug)]
+pub struct Listed {
+    pub user: User,
+    /// As in [`flags`].
+    pub flags: u64,
+}
+
+impl Listed {
+    pub fn message(self) -> Message {
+        let mut words = self.user.words();
+        words[3] = self.flags;
+        Message {
+            label: Answer::Done as u64,
+            words,
+        }
+    }
+}
+
+/// The way to the service for programs.
+#[derive(Clone, Copy)]
+pub struct Accounts(pub Endpoint);
+
+impl Accounts {
+    fn ask(self, label: u64, words: [u64; 4]) -> Result<Answer, Error> {
+        Ok(Answer::new(self.0.call(Message { label, words })?.label))
+    }
+
+    pub fn list(self) -> impl Iterator<Item = Listed> {
+        (0..).map_while(move |i| {
+            let words = [i, 0, 0, 0];
+            let reply = self.0.call(Message { label: LIST, words }).ok()?;
+            (reply.label == Answer::Done as u64).then(|| Listed {
+                user: User::from_words(reply.words),
+                flags: reply.words[3],
+            })
+        })
+    }
+
+    fn send(self, password: &[u8], new: u64) -> Result<Answer, Error> {
+        for piece in password.chunks(32) {
+            let mut bytes = [0; 32];
+            bytes[..piece.len()].copy_from_slice(piece);
+            let words = bytes.as_chunks().0;
+            let words = core::array::from_fn(|i| u64::from_le_bytes(words[i]));
+            let label = PIECE | new | (piece.len() as u64) << 32;
+            let answer = self.ask(label, words)?;
+            if answer != Answer::Done {
+                return Ok(answer);
+            }
+        }
+        Ok(Answer::Done)
+    }
+
+    /// Sends passwords, and then what they are for.
+    fn ask_with(
+        self,
+        old: &[u8],
+        new: &[u8],
+        label: u64,
+        words: [u64; 4],
+    ) -> Result<Answer, Error> {
+        self.ask(FORGET, [0; 4])?;
+        for (password, which) in [(old, 0), (new, NEW)] {
+            let answer = self.send(password, which)?;
+            if answer != Answer::Done {
+                return Ok(answer);
+            }
+        }
+        self.ask(label, words)
+    }
+
+    /// Takes a moment, because it has to be slow for those who guess.
+    pub fn check(self, name: Name, password: &[u8]) -> Result<Answer, Error> {
+        let [a, b] = name.words();
+        self.ask_with(password, &[], CHECK, [a, b, 0, 0])
+    }
+
+    pub fn enter(self) -> Result<Answer, Error> {
+        self.ask(ENTER, [0; 4])
+    }
+
+    pub fn log_out(self) -> Result<Answer, Error> {
+        self.ask(LOG_OUT, [0; 4])
+    }
+
+    pub fn set_password(self, old: &[u8], new: &[u8]) -> Result<Answer, Error> {
+        self.ask_with(old, new, SET_PASSWORD, [0; 4])
+    }
+
+    pub fn add(self, name: Name, password: &[u8], flags: u64) -> Result<Answer, Error> {
+        let [a, b] = name.words();
+        self.ask_with(&[], password, ADD, [a, b, flags, 0])
+    }
+
+    pub fn remove(self, name: Name, flags: u64) -> Result<Answer, Error> {
+        let [a, b] = name.words();
+        self.ask(REMOVE, [a, b, flags, 0])
+    }
+}
+
+/// The bytes of a [`PIECE`]. Nothing if there can't be so many.
+pub fn piece(message: &Message, to: &mut [u8; 32]) -> Option<usize> {
+    for (bytes, word) in to.as_chunks_mut().0.iter_mut().zip(message.words) {
+        *bytes = word.to_le_bytes();
+    }
+    let length = (message.label >> 32) as usize;
+    (length <= to.len()).then_some(length)
+}
+
+/// Init's side of [`BEGIN`].
+pub fn user_in(message: Message) -> Option<User> {
+    let user = User::from_words(message.words);
+    Name::is_fine(user.name.as_str()).then_some(user)
+}
+
+/// Init's answer to [`WHO`].
+pub fn who_is_there(user: Option<User>) -> Message {
+    Message {
+        label: 0,
+        words: user.map_or([0; 4], User::words),
+    }
+}
+
+/// Tells init who is logged in.
+#[derive(Clone, Copy)]
+pub struct Sessions(pub Endpoint);
+
+impl Sessions {
+    /// Gives up after a moment, because init may be waiting for an answer from this program.
+    /// Then it has to answer calls and try again.
+    pub fn change(self, user: Option<User>, limit: NonZeroU32) -> Result<(), Error> {
+        let (label, words) = match user {
+            Some(user) => (BEGIN, user.words()),
+            None => (END, [0; 4]),
+        };
+        let reply = self.0.call_for(Message { label, words }, limit)?;
+        match reply.label {
+            0 => Ok(()),
+            _ => Err(Error::BadArgument),
+        }
+    }
+
+    pub fn who(self, limit: NonZeroU32) -> Result<Option<User>, Error> {
+        let message = Message {
+            label: WHO,
+            ..Message::default()
+        };
+        let reply = self.0.call_for(message, limit)?;
+        Ok(user_in(reply))
+    }
+}

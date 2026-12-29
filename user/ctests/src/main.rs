@@ -47,6 +47,8 @@ unsafe extern "C" {
     safe fn test_layout() -> i32;
     safe fn test_keyboard() -> i32;
     safe fn test_memory() -> i32;
+    safe fn test_lazy() -> i32;
+    safe fn test_guard() -> i32;
     safe fn test_file_service() -> i32;
     safe fn test_waiting() -> i32;
     safe fn test_internet() -> i32;
@@ -104,9 +106,11 @@ fn main(argument: usize) -> u64 {
             }
         }
         // The same with threads.
-        11 | 13 => {
+        11 | 13 | 30 | 31 => {
             let test: extern "C" fn(_) -> _ = match argument as u32 {
                 11 => run_threads,
+                30 => run_lazy,
+                31 => run_guard,
                 _ => run_programs,
             };
             let why = threads::run(test, null_mut(), 64 << 10);
@@ -138,6 +142,14 @@ fn main(argument: usize) -> u64 {
 
 extern "C" fn run_threads(_: *mut c_void) -> *mut c_void {
     end_with(test_threads())
+}
+
+extern "C" fn run_lazy(_: *mut c_void) -> *mut c_void {
+    end_with(test_lazy())
+}
+
+extern "C" fn run_guard(_: *mut c_void) -> *mut c_void {
+    end_with(test_guard())
 }
 
 extern "C" fn run_programs(_: *mut c_void) -> *mut c_void {
