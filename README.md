@@ -20,6 +20,7 @@ cargo xtask verify # run the Kani proofs (takes several minutes)
 cargo xtask build  # only build target/images/minux.img
 cargo xtask base   # make the container images that distros start from, see below
 cargo xtask sysroot # make what compilers need to build C programs for Minux, see below
+cargo xtask toolchain # the same for programs in Rust
 cargo xtask test snake # only the tests with this in their name
 ```
 
@@ -57,6 +58,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
+| `examples/rust/` | A small program in Rust, to start your own from. `xtask/src/toolchain.rs` has the target |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
@@ -260,6 +262,20 @@ A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goe
 
 Not there: `fork`, dynamic libraries, `popen`, `wordexp`, and languages other than English in messages. A C++ program needs a C++ library of its own.
 
+## Programs in Rust
+
+Minux is a target for Rust too, also called `x86_64-unknown-minux`, with the whole standard library: files, threads, `HashMap`, TCP and so on. `cargo xtask toolchain` makes `target/toolchain`, which is your installed Rust plus that target. Tell rustup about it once, and then build like for any other system:
+
+```fish
+rustup toolchain link minux (cargo xtask toolchain | tail -1)
+cd examples/rust
+cargo +minux build --release --target x86_64-unknown-minux
+```
+
+Run `cargo xtask toolchain` again after a change in the C library or to another version of Rust, and `cargo clean` in your program, because Cargo doesn't notice a new C library. The standard library is Rust's own, unchanged, on top of our C library. That one has the names and types of musl, so crates see `target_os = "linux"` and `target_env = "musl"`, and most build as they are. What asks the Linux kernel directly, without the C library, doesn't work. Code only for Minux can check for `target_vendor = "minux"`.
+
+The program goes to `/usr/bin` with a file of needs, as in C. A panic ends the whole program, since nothing here can unwind.
+
 ## Making a distro
 
 A distro of Minux is a container image, made with Podman or Docker outside of this repository. Two commands here do the rest: one makes the images to start from, the other turns yours into a disk that boots.
@@ -278,7 +294,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 
 - An image can only have files in `/usr`, `/etc` and `/var`. `/usr` is read-only and checked, like in Minux itself. `/etc` has the default settings, and `/var` what an empty disk starts with.
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
-- `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. A distro can't have its own list of services yet, because that list is part of init.
+- `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. With `weston`, a distro can also bring its own list of services as `/usr/lib/minux/services`, to start more, fewer or others, and to decide what each may use. It replaces the whole list, so start from a copy of `/usr/lib/minux/services.default` in the base image. [Services](#services) has the rest. `image` and `run` refuse a list with a mistake, and say in which line it is. The list only knows programs that are part of init or in `/usr/lib/minux/boot/`.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
 - Wallpapers are PNG files in `/usr/share/backgrounds/`, with up to about 2560x1440 pixels. One that is broken or too large leaves a plain color. Weston, its panel and its terminal can read the settings, and only the panel the wallpapers, but nothing else in `/etc` or `/usr`.
 - Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
@@ -334,7 +350,7 @@ The computer's power button, or `system_powerdown` in QEMU's monitor, does the s
 
 Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
 
-An image can bring its own list, as a file called `services` that's loaded with the kernel. `user/init/list/src/lib.rs` describes the format. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only a shell on the whole screen, without files.
+A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only a shell on the whole screen, without files.
 
 ## The shell and its limits
 

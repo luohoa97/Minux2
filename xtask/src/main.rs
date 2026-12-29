@@ -10,6 +10,7 @@ mod network;
 mod oci;
 mod sound;
 mod sysroot;
+mod toolchain;
 mod versions;
 
 use disk::Entry;
@@ -195,6 +196,8 @@ struct Test {
     trusts_fake: bool,
     /// Whether it also has the program in `examples/c/`, built with nothing but the sysroot.
     c_example: bool,
+    /// Whether it also has the one in `examples/rust/`, built with the toolchain for that.
+    rust_example: bool,
     /// The image's own service list. Only for a CD.
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
@@ -235,6 +238,7 @@ impl Test {
         sound: Sound::None,
         trusts_fake: false,
         c_example: false,
+        rust_example: false,
         services: None,
         cxx_test: false,
         distro: false,
@@ -828,6 +832,10 @@ const TESTS: &[Test] = &[
     Test {
         name: "distro-run",
         options: WESTON_OPTIONS,
+        output: &[
+            "init: using the service list of this image",
+            "init: extra is ready",
+        ],
         steps: &[
             Log("init: panel is ready"),
             Pixel(20, 20, 0x55_55_55),
@@ -1141,6 +1149,26 @@ const TESTS: &[Test] = &[
             Serial("From the shortest to the longest: os minux kernel\r\n"),
             Serial("The square root of 3 is 1.7321.\r\n"),
             Serial(", and home is /var/users/me.\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "toolchain",
+        options: HEADLESS_OPTIONS,
+        rust_example: true,
+        steps: &[
+            Serial("me\x1b[m@"),
+            Type("words\r"),
+            Serial("usage: words FILE...\r\n"),
+            Type("echo one two two > a; echo two three > b; echo no > c\r"),
+            Type("words a b nothing\r"),
+            Serial("words: nothing: No such file or directory (os error 2)\r\n"),
+            Serial("3 two\r\n1 one\r\n1 three\r\n"),
+            // Without the name in the arguments, it can't open anything.
+            Type("words --also=c a\r"),
+            Serial("words: c: "),
+            Serial("2 two\r\n1 one\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2463,6 +2491,12 @@ const TESTS: &[Test] = &[
         ],
         ..Test::DEFAULT
     },
+    // If this fails, change `user/init/weston.services` in the same way as init's list.
+    Test {
+        name: "default-services",
+        options: "exit argument=45",
+        ..Test::DEFAULT
+    },
     Test {
         name: "curl",
         options: HEADLESS_OPTIONS,
@@ -2590,10 +2624,13 @@ fn main() -> ExitCode {
             _ => Err("sign needs the image, and the path of the private key".into()),
         },
         Some("sysroot") => sysroot::make().map(|path| println!("{}", path.display())),
+        Some("toolchain") => sysroot::archive()
+            .and_then(|()| toolchain::make())
+            .map(|path| println!("{}", path.display())),
         Some("test") => test(argument(1).unwrap_or(""), cores),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|test [name]|verify> [--cores N]"
+            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
                 .into(),
         ),
     };
@@ -2987,6 +3024,9 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
         }
+        if test.rust_example {
+            add_program("words", toolchain::example()?, "examples/rust/words.needs")?;
+        }
         if test.cxx_test {
             add_program(
                 "cxx-test",
@@ -3049,7 +3089,13 @@ fn example_distro(name: &str) -> Result<PathBuf> {
         distro_image(&file, "serial: yes\n")
     };
     add(&layers)?;
+    // One more than the desktop has.
+    let services = concat!(
+        include_str!("../../user/init/weston.services"),
+        "\nservice extra\nprogram adder\nframes 64\nkeep answering\n"
+    );
     let change = [
+        ("usr/lib/minux/services", services),
         ("etc/hostname", "newer\n"),
         ("etc/xdg/weston/weston.ini", "[shell\n"),
     ]
