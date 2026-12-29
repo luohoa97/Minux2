@@ -9,7 +9,7 @@ use crate::{
 };
 use abi::rights::{READ, WRITE};
 use ext2::{Disk, Ext2};
-use files_protocol::{Failure, flags, node};
+use files_protocol::{Failure, WITHOUT_PRIVATE, flags, is_private, node};
 use store::Store;
 
 /// How much one program can have open.
@@ -26,10 +26,12 @@ pub struct Grant {
 }
 
 const RIGHTS: u8 = READ | WRITE;
+/// Everything that can be in the `rights` of a grant or handle.
+const ALL_BITS: u8 = RIGHTS | WITHOUT_PRIVATE;
 const NODE_BITS: u32 = 14;
-const RIGHTS_BITS: u32 = 2;
+const RIGHTS_BITS: u32 = 3;
 const _: () = assert!(crate::tree::MAX_NODES <= 1 << NODE_BITS);
-const _: () = assert!(RIGHTS < 1 << RIGHTS_BITS);
+const _: () = assert!(ALL_BITS < 1 << RIGHTS_BITS);
 
 impl Grant {
     /// How many bits [`Self::pack`] needs.
@@ -44,7 +46,7 @@ impl Grant {
         Self {
             node: node as u32,
             number: bits >> (RIGHTS_BITS + NODE_BITS) & ((1 << NUMBER_BITS) - 1),
-            rights: bits as u8 & RIGHTS,
+            rights: bits as u8 & ALL_BITS,
         }
     }
 }
@@ -198,7 +200,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         Ok(Grant {
             node,
             number: self.tree.node(node).number(),
-            rights: rights & RIGHTS,
+            rights: rights & ALL_BITS,
         })
     }
 
@@ -227,7 +229,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         // It could be from before a restart, and from a different table.
         let node = self.tree.find(grant.node, grant.number);
         let node = node.ok_or(Failure::NotFound)?;
-        if grant.rights == 0 {
+        if grant.rights & RIGHTS == 0 {
             return Err(Failure::NotAllowed);
         }
         Ok(self.add(client, i, node, grant.rights))
@@ -235,7 +237,8 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
 
     pub fn share(&self, client: usize, open: u64, rights: u8) -> Result<Grant, Failure> {
         let handle = self.handle(client, open)?;
-        self.make_grant(handle.node, handle.rights & rights)
+        let limit = (handle.rights | rights) & WITHOUT_PRIVATE;
+        self.make_grant(handle.node, handle.rights & rights & RIGHTS | limit)
     }
 
     pub fn open(
@@ -261,6 +264,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         if rights & !at.rights != 0 {
             return Err(Failure::NotAllowed);
         }
+        self.check_private(at, path)?;
         let i = self.free_handle(client)?;
         if has(flags::NAME) {
             let node = self.name(at, path)?;
@@ -296,7 +300,31 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         if has(flags::TRUNCATE) {
             self.tree.resize(node, 0, now)?;
         }
-        Ok(self.add(client, i, node, rights))
+        // Whoever opens the same directory again finds no more in it.
+        let limit = match node == at.node {
+            true => at.rights & WITHOUT_PRIVATE,
+            false => 0,
+        };
+        Ok(self.add(client, i, node, rights | limit))
+    }
+
+    /// Fails if a path leads through something private that whoever has this open must not
+    /// find. Private is only what is right inside.
+    fn check_private(&self, at: Handle, path: &[u8]) -> Result<(), Failure> {
+        if at.rights & WITHOUT_PRIVATE == 0 {
+            return Ok(());
+        }
+        let mut depth = 0u32;
+        for name in path.split(|byte| *byte == b'/') {
+            match name {
+                b"" | b"." => {}
+                // It can't lead further up, see [`Tree::walk`].
+                b".." => depth = depth.saturating_sub(1),
+                name if depth == 0 && is_private(name) => return Err(Failure::NotAllowed),
+                _ => depth += 1,
+            }
+        }
+        Ok(())
     }
 
     /// Follows a path. With an empty one from a name, that's the file with that name.
@@ -396,6 +424,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     ) -> Result<(), Failure> {
         let at = self.handle(client, at)?;
         may_write(at)?;
+        self.check_private(at, path)?;
         let node = self.walk(at.node, path)?;
         if self.tree.node(node).is_fixed() {
             return Err(Failure::NotAllowed);
@@ -408,6 +437,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         if !path.is_empty() {
             may_read(at)?;
         }
+        self.check_private(at, path)?;
         let i = self.walk(at.node, path)?;
         let node = self.tree.node(i);
         let lost = match node.is_fixed() && i != TOP {
@@ -417,7 +447,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         Ok(Status {
             size: node.size(),
             kind: node.kind(),
-            rights: at.rights & !lost,
+            rights: at.rights & RIGHTS & !lost,
             number: node.number(),
             modified: node.modified(),
             mode: node.mode(),
@@ -438,7 +468,9 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         if !self.tree.node(handle.node).is_directory() {
             return Err(Failure::NotDirectory);
         }
-        self.tree.list(handle.node, place, room, out)
+        let hides = handle.rights & WITHOUT_PRIVATE != 0;
+        let is_shown = |name: &[u8]| !hides || !is_private(name);
+        self.tree.list(handle.node, place, room, is_shown, out)
     }
 
     pub fn make_directory(
@@ -450,6 +482,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     ) -> Result<(), Failure> {
         let at = self.handle(client, at)?;
         may_write(at)?;
+        self.check_private(at, path)?;
         let last = self.tree.walk_to_last(at.node, path)?;
         if self.tree.child(last.directory, last.name).is_some() {
             return Err(Failure::Exists);
@@ -468,6 +501,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     ) -> Result<(), Failure> {
         let at = self.handle(client, at)?;
         may_write(at)?;
+        self.check_private(at, path)?;
         let last = self.tree.walk_to_last(at.node, path)?;
         let found = self.tree.child(last.directory, last.name);
         let found = found.ok_or(Failure::NotFound)?;
@@ -497,9 +531,11 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         may_write(to)?;
         // Or a program that may only write to a directory could move a file to where
         // it can read it.
-        if to.rights & !from.rights != 0 {
+        if to.rights & RIGHTS & !from.rights != 0 {
             return Err(Failure::NotAllowed);
         }
+        self.check_private(from, old)?;
+        self.check_private(to, new)?;
         let old = self.tree.walk_to_last(from.node, old)?;
         let new = self.tree.walk_to_last(to.node, new)?;
         let found = self.tree.child(old.directory, old.name);

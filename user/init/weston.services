@@ -22,7 +22,7 @@ keep running
 service compositor
 program weston
 argument caller ps2 panel
-prompts permissions
+prompts ask-permission
 frames 1600
 use files files
 use memory memory
@@ -356,6 +356,20 @@ pool
 keep answering-slowly
 
 service permissions
+program give-permission
+frames 400
+use files files
+use memory memory
+space
+memory 64
+endpoint
+log
+directory /var/lib/permissions write
+calls ask-permission
+pool
+keep answering-slowly
+
+service ask-permission
 program ask-permission
 frames 1600
 use compositor compositor
@@ -364,9 +378,7 @@ use memory memory
 env XDG_RUNTIME_DIR /var/run
 space
 memory 64
-endpoint
 log
-directory /var/lib/permissions write
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
