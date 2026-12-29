@@ -6,11 +6,14 @@
 
 #include "config.h"
 
+#include <stdint.h>
 #include <string.h>
 #include <unistd.h>
 
 #include <libweston/libweston.h>
 #include <libweston/shell-utils.h>
+
+#include "desktop-shell/shell.h"
 
 int
 minux_expect_panel(void);
@@ -22,12 +25,32 @@ minux_wait_for_panel(struct weston_compositor *compositor, const char *path)
 	struct wl_client *client;
 	int socket = minux_expect_panel();
 
+	/* What the last one drew would otherwise stay, with holes where a window moved. */
+	weston_compositor_damage_all(compositor);
 	if (socket < 0)
 		return NULL;
 	client = wl_client_create(compositor->wl_display, socket);
 	if (!client)
 		close(socket);
 	return client;
+}
+
+/* `desktop-shell/shell.c` calls this instead of `wl_client_add_destroy_listener`, each time
+ * after the function above.
+ *
+ * Weston would end if the panel's program did in the first 30 seconds, and stop waiting for
+ * the next one after a few times. But init decides here how often it starts again, and
+ * someone may have asked for that. So for Weston, each time is the first one, and it
+ * started long ago. */
+void
+minux_watch_panel(struct wl_client *client, struct wl_listener *listener)
+{
+	struct desktop_shell *shell =
+		wl_container_of(listener, shell, child.client_destroy_listener);
+
+	shell->startup_time.tv_sec = INT32_MIN;
+	shell->child.deathcount = 0;
+	wl_client_add_destroy_listener(client, listener);
 }
 
 static void

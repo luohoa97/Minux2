@@ -107,9 +107,10 @@ fn main() {
     for (dir, files) in FILES {
         for file in *files {
             let flags: &[&str] = match *file {
-                // Both are in `src/panel.c`, and say why.
+                // They are in `src/panel.c`, and that says why.
                 "shell" => &[
                     "-Dwet_client_start=minux_wait_for_panel",
+                    "-Dwl_client_add_destroy_listener=minux_watch_panel",
                     "-Dweston_shell_utils_curtain_create=minux_create_curtain",
                 ],
                 _ => &[],
