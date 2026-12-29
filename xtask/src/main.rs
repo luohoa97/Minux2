@@ -585,7 +585,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "weston-run",
         options: WESTON_OPTIONS,
-        steps: &[Window(320, 171, "sh> _"), Quit],
+        steps: &[Window(316, 165, "sh> _"), Quit],
         doom: true,
         ..Test::AS_RUN
     },
@@ -860,23 +860,33 @@ const TESTS: &[Test] = &[
         output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            // Weston's kiosk shell puts every window in the middle.
-            Window(320, 171, "Type help for a list of commands.\nsh> _"),
-            Pixel(20, 20, 0),
+            // The desktop shell picks places at random, but always the same ones.
+            Window(316, 165, "Type help for a list of commands.\nsh> _"),
+            Pixel(20, 20, 0x2b_3a_4a),
             // A white part of the pointer.
             Move(-1000, -1000),
             Pixel(1, 2, 0xff_ff_ff),
             Move(1000, 1000),
-            Pixel(1, 2, 0),
-            Keys("e c h o spc shift-h i ret"),
-            Window(320, 171, "sh> echo Hi\nHi\nsh> _"),
+            Pixel(1, 2, 0x2b_3a_4a),
+            // Drags the window by its title. The program asks for that itself, so it's
+            // sure to have started once the program shows a later key.
+            Move(-589, -647),
+            Button(true),
+            Keys("e"),
+            Window(316, 165, "sh> e_"),
+            Move(150, 80),
+            Window(466, 245, "sh> e_"),
+            Button(false),
+            Move(1000, 1000),
+            Keys("c h o spc shift-h i ret"),
+            Window(466, 245, "sh> echo Hi\nHi\nsh> _"),
             Keys("s n a k e spc 1 2 4 ret"),
-            Window(360, 215, "Score: 0     Best: 0     Arrows or WASD steer"),
+            Window(438, 160, "Score: 0     Best: 0     Arrows or WASD steer"),
             // Only the window in front gets keys.
             Keys("up"),
-            Window(360, 215, "Score: 1     Best: 1     Game over"),
+            Window(438, 160, "Score: 1     Best: 1     Game over"),
             Keys("q"),
-            Window(320, 171, "sh> snake 124\nsh> _"),
+            Window(466, 245, "sh> snake 124\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -889,15 +899,15 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Window(320, 171, "sh> _"),
+            Window(316, 165, "sh> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
-            Pixel(640, 407, 0x28_54_1c),
+            Pixel(778, 466, 0x28_54_1c),
             Keys("esc ret ret ret"),
-            Pixel(640, 439, 0x80_01_01),
+            Pixel(778, 498, 0x80_01_01),
             Keys("f10"),
             Keys("y"),
-            Window(320, 171, "sh> doom\nsh> _"),
+            Window(316, 165, "sh> doom\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
