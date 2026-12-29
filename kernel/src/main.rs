@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod apic;
 mod bochs;
 mod cpu;
 mod gdt;
@@ -16,13 +17,14 @@ mod process;
 mod qemu;
 mod selftest;
 mod serial;
+mod smp;
 mod syscall;
 mod thread;
 mod timer;
 mod trap;
 
 use kernel::Files;
-use thread::{ExitStatus, Progress};
+use thread::ExitStatus;
 
 /// Entry point. Limine enters here in 64-bit mode with interrupts off, on a
 /// 64 KiB stack.
@@ -43,15 +45,19 @@ extern "C" fn kmain() -> ! {
     // SAFETY: this is the only call to each, in the order they need, and Limine
     // enters the kernel with interrupts off.
     let mut memory = unsafe {
-        gdt::init();
+        gdt::init(0);
         trap::init();
+        trap::init_cpu(0);
         cpu::init();
+        smp::acquire();
         let mut memory = memory::init();
-        timer::init(&mut memory);
+        apic::init(&mut memory);
+        trap::accept_interrupts();
+        timer::init();
         memory
     };
+    smp::set_kernel_root(memory.space.root());
     thread::spawn(&mut memory, main_thread, 0).expect("starting the main thread");
-    let root = memory.space.root();
     let boot = Boot {
         memory,
         programs: Programs::collect(),
@@ -61,7 +67,7 @@ extern "C" fn kmain() -> ! {
     // SAFETY: nothing else runs yet, so this is the only access.
     unsafe { (&raw mut BOOT).write(Some(boot)) };
     // SAFETY: the main thread is the only one so far.
-    unsafe { thread::run_first(root) }
+    unsafe { thread::run_first() }
 }
 
 /// What the boot code hands to the main thread.
@@ -132,6 +138,8 @@ extern "C" fn main_thread(_: usize) {
         cmdline,
         screen,
     } = boot.expect("the boot code filled this in");
+    // Before that memory is used again, because they wait in there.
+    smp::start_others(&mut memory).expect("starting the other CPUs");
     // SAFETY: the boot stack is gone and the command line was copied. The
     // kernel asks the bootloader for nothing after this.
     unsafe { memory.reclaim_bootloader() };
@@ -147,12 +155,7 @@ extern "C" fn main_thread(_: usize) {
     let file = programs.get(option("init=").unwrap_or("init"));
     let argument = option("argument=").map_or(0, |a| a.parse().expect("a number"));
     let init = process::start_init(memory, screen, programs.0, file, argument);
-    let status = loop {
-        if let Some(Progress::Ended(status)) = thread::progress(init) {
-            break status;
-        }
-        thread::idle();
-    };
+    let status = thread::wait_for_end(init);
     println!("the first program ended: {status:?}");
     println!("{} fast switches", ipc::fast_switches());
     if options().any(|o| o == "exit") {
@@ -161,8 +164,9 @@ extern "C" fn main_thread(_: usize) {
             _ => qemu::ExitCode::Failure,
         });
     }
+    // Other programs may still run.
     loop {
-        thread::idle();
+        let _ = thread::block(thread::NEVER);
     }
 }
 

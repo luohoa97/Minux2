@@ -6,6 +6,7 @@
 
 use core::{
     ffi::{CStr, c_char},
+    mem::offset_of,
     ops::Range,
     ptr, slice,
     sync::atomic::{AtomicPtr, AtomicU64, Ordering},
@@ -38,6 +39,14 @@ static REVISION_TAG: [AtomicU64; 3] = [
     AtomicU64::new(0x6a7b_3849_4453_6bdc),
     AtomicU64::new(BASE_REVISION),
 ];
+
+/// Has flags after what all requests have. The bootloader only starts the other CPUs if
+/// there is this request.
+#[repr(C)]
+struct CpuRequest {
+    request: Request<CpuResponse>,
+    flags: u64,
+}
 
 #[repr(C)]
 struct Request<T> {
@@ -121,6 +130,39 @@ struct Framebuffer {
     masks: [u8; 6],
 }
 
+#[repr(C)]
+struct CpuResponse {
+    revision: u64,
+    flags: u32,
+    /// The APIC of the CPU that runs the kernel.
+    first: u32,
+    count: u64,
+    cpus: *const &'static Cpu,
+}
+
+/// A CPU that waits in the bootloader's code, unless it's the first one.
+#[repr(C)]
+pub struct Cpu {
+    processor: u32,
+    /// The number of its APIC.
+    pub apic: u32,
+    reserved: u64,
+    /// The CPU jumps there as soon as this isn't null.
+    entry: AtomicPtr<()>,
+    argument: AtomicU64,
+}
+
+/// Where the entry point finds its argument.
+pub const CPU_ARGUMENT: usize = offset_of!(Cpu, argument);
+
+impl Cpu {
+    /// Makes the CPU jump to `entry`, with this in `rdi`.
+    pub fn start(&self, entry: unsafe extern "C" fn() -> !, argument: u64) {
+        self.argument.store(argument, Ordering::Relaxed);
+        self.entry.store(entry as *mut (), Ordering::Release);
+    }
+}
+
 /// A file Limine loaded with the kernel. There are more fields after these.
 #[repr(C)]
 struct File {
@@ -188,6 +230,13 @@ static MODULES: Request<ModuleResponse> =
 static SCREENS: Request<ScreenResponse> =
     Request::new([0x9d58_27dc_d881_dd75, 0xa314_8604_f6fa_b11b]);
 
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static CPUS: CpuRequest = CpuRequest {
+    request: Request::new([0x95a6_7b81_9a1b_857e, 0xa0b6_1b72_3b6a_73e0]),
+    flags: 0,
+};
+
 /// Limine sets the tag's last word to 0 when it supports the revision.
 pub fn base_revision_supported() -> bool {
     REVISION_TAG[2].load(Ordering::Relaxed) == 0
@@ -196,6 +245,23 @@ pub fn base_revision_supported() -> bool {
 /// When the computer started, in seconds since 1970, by its battery-backed clock.
 pub fn date_at_boot() -> Option<u64> {
     u64::try_from(DATE.response()?.seconds).ok()
+}
+
+/// All CPUs but this one.
+pub fn other_cpus() -> impl Iterator<Item = &'static Cpu> {
+    let (first, cpus): (_, &[&Cpu]) = match CPUS.request.response() {
+        // SAFETY: Limine points `cpus` at `count` valid pointers.
+        Some(r) if r.count > 0 => (r.first, unsafe {
+            slice::from_raw_parts(r.cpus, r.count as usize)
+        }),
+        _ => (0, &[]),
+    };
+    cpus.iter().copied().filter(move |cpu| cpu.apic != first)
+}
+
+/// The number of this CPU's APIC, if there are others.
+pub fn first_apic() -> Option<u32> {
+    CPUS.request.response().map(|r| r.first)
 }
 
 /// Where Limine maps physical address 0.

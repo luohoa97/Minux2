@@ -5,6 +5,7 @@ use crate::{
     ipc,
     memory::{Memory, Occupied},
     paging::{self, Access, AddressSpace, DirectMap, MapError},
+    smp,
     thread::{self, Program},
 };
 use abi::Error;
@@ -58,9 +59,9 @@ static mut KERNEL: Option<Kernel> = None;
 
 /// Runs `f` on the kernel's state. `f` must not switch threads or call this.
 pub fn with<T>(f: impl FnOnce(&mut Kernel) -> T) -> T {
-    thread::assert_interrupts_off();
+    smp::assert_locked();
     let kernel = &raw mut KERNEL;
-    // SAFETY: with interrupts off on one CPU, nothing else is using this.
+    // SAFETY: with the lock, nothing else is using this.
     f(unsafe { (*kernel).as_mut() }.expect("programs only run after `take_over`"))
 }
 
@@ -83,7 +84,7 @@ pub fn take_over(
             region(id.expect("free frames were reserved"), size);
         }
     });
-    thread::assert_interrupts_off();
+    smp::assert_locked();
     let kernel = Kernel {
         objects,
         space: memory.space,
@@ -169,7 +170,8 @@ impl Kernel {
         self.destroy_each(region, Kind::Space, |kernel, id| {
             if !kernel.objects.is_used(id) {
                 let mut space = kernel.space(id);
-                // SAFETY: only a thread that uses it could make it active.
+                // SAFETY: only a CPU that runs one of its threads has it active, and
+                // there are none left.
                 unsafe { space.clear_user(|frame| kernel.release_frame(frame)) };
             }
         });
@@ -229,10 +231,13 @@ impl Kernel {
         if !paging::is_user_page(page) {
             return Err(Error::BadArgument);
         }
-        let mut space = self.space(space);
+        let id = space;
+        let mut space = self.space(id);
         let foreign = space.is_foreign(page);
         // SAFETY: it's a program's page, so the kernel doesn't use it.
         let frame = unsafe { space.unmap(page) }.ok_or(Error::BadArgument)?;
+        // Before anything else can get the frame.
+        thread::flush_space(id);
         if !foreign {
             self.release_frame(frame);
         }
@@ -382,7 +387,8 @@ impl Kernel {
                 .and_then(|address| space.user_address(address))
                 .ok_or(Error::BadAddress)?;
             // SAFETY: user pages are always RAM, which the direct map covers.
-            // No program is running, so nothing writes there meanwhile.
+            // Another thread of the program may write there meanwhile. Then this
+            // gets the old byte or the new one.
             *byte = unsafe { (self.memory.address(physical) as *const u8).read_volatile() };
         }
         Ok(())

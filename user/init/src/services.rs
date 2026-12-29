@@ -693,6 +693,20 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
 ];
 
+/// Opens by itself, but not before the panel is there. Otherwise its place would depend on
+/// which of them is faster.
+const FIRST_TERMINAL: Service = Service {
+    uses: &[
+        USES_WESTON[0],
+        FROM_FILES,
+        Use {
+            role: "panel",
+            provider: "panel",
+        },
+    ],
+    ..WESTON_TERMINAL
+};
+
 /// The same, but it ends with fish, and has only one.
 pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
@@ -708,7 +722,7 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
         ],
         ..WESTON_PANEL
     },
-    WESTON_TERMINAL,
+    FIRST_TERMINAL,
     Service {
         keep: Keep::Once,
         ..WESTON_FISH
@@ -728,7 +742,7 @@ pub const WESTON_ONCE: &[Service] = &[
     WESTON_INPUT_DRIVER,
     WESTON,
     WESTON_PANEL,
-    WESTON_TERMINAL,
+    FIRST_TERMINAL,
     Service {
         keep: Keep::Once,
         ..OFFLINE_WESTON_FISH
