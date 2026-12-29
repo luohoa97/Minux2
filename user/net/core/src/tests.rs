@@ -6,7 +6,7 @@ use crate::{
 };
 use core::net::Ipv4Addr;
 use internet::{EXAMPLE, GUEST, HELLO, Internet, LARGE, OTHER, ROUTER, SILENT, Trouble};
-use net_protocol::{Failure, flags, host_in, is_name};
+use net_protocol::{Failure, flags, host_in, is_name, www_form};
 use smoltcp::{
     phy::{self, Device, DeviceCapabilities},
     time::Instant,
@@ -81,6 +81,38 @@ fn hosts_in_arguments() {
         }
     }
     assert!(!rules("Internet").cover(&rules("example.com")));
+}
+
+#[test]
+fn hosts_with_and_without_www() {
+    let long = "a.".repeat(125) + "com";
+    for (host, other) in [
+        ("example.com", Some("www.example.com")),
+        ("www.example.com", Some("example.com")),
+        ("WWW.Example.com.", Some("Example.com.")),
+        ("example.com:8080", Some("www.example.com:8080")),
+        ("www.example.com:80", Some("example.com:80")),
+        ("a.example.com", Some("www.a.example.com")),
+        ("wwwexample.com", Some("www.wwwexample.com")),
+        ("www.www.example.com", Some("www.example.com")),
+        // None of these may turn into more than one site.
+        ("www.com", None),
+        ("www.com.", None),
+        ("www.internet", None),
+        ("internet:80", None),
+        ("com", None),
+        ("www.", None),
+        ("www.10.0.2.2", None),
+        ("10.0.2.2", None),
+        ("10.0.2.2:80", None),
+        (&long, None),
+    ] {
+        let found = www_form(host).map(|(before, rest)| format!("{before}{rest}"));
+        assert_eq!(found.as_deref(), other, "{host:?}");
+        if let Some(found) = found {
+            assert_eq!(host_in(&found), Some(&*found));
+        }
+    }
 }
 
 #[test]

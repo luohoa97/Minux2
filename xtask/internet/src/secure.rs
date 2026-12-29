@@ -40,6 +40,11 @@ const GOOD: Host = Host {
 const HOSTS: &[Host] = &[
     GOOD,
     Host {
+        name: "www.example.com",
+        certificate_for: "www.example.com",
+        ..GOOD
+    },
+    Host {
         name: "old.example.com",
         certificate_for: "old.example.com",
         is_old: true,
@@ -138,13 +143,13 @@ impl World {
 /// One connection.
 pub enum Secure {
     /// Before the client said which server it wants.
-    Hello(Acceptor),
+    Hello(Box<Acceptor>),
     Open(Box<ServerConnection>),
 }
 
 impl Secure {
     pub fn new() -> Self {
-        Self::Hello(Acceptor::default())
+        Self::Hello(Box::default())
     }
 
     /// Takes data from the wire. Adds what it says to `request`, and what to send to

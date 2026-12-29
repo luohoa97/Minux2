@@ -10,6 +10,9 @@ pub enum Network {
     Nothing,
     /// `network`: the hosts in its arguments, and no others.
     Named,
+    /// `network www`: the same, and each of them with `www.` in front, or without it if
+    /// it has that. That's where many web sites send a program.
+    NamedWithWww,
     /// `network all`: whatever the one who starts it may reach.
     All,
 }
@@ -74,6 +77,7 @@ impl<'a> Needs<'a> {
             ("window", "") => self.window = true,
             ("console", "") => self.console = true,
             ("network", "") => self.network = Network::Named,
+            ("network", "www") => self.network = Network::NamedWithWww,
             ("network", "all") => self.network = Network::All,
             ("memory", frames) => self.memory = frames.parse().ok()?,
             ("directory", "") => self.directory = true,

@@ -9,6 +9,7 @@
 #include <netdb.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <tls.h>
 #include <unistd.h>
 
 #define LARGE 300000
@@ -109,6 +110,42 @@ static void test_impatient(void) {
     close(file);
 }
 
+/* Returns what `tls_close` does, or -2 if reading fails before. */
+static int read_safely(const char *path) {
+    char text[1000] = {0};
+    size_t count = 0;
+    ssize_t more;
+    struct tls *tls = tls_client();
+    if (!tls || tls_connect(tls, "example.com", "443") < 0) {
+        printf("%s\n", tls_error(tls));
+        failures++;
+        tls_free(tls);
+        return -2;
+    }
+    snprintf(text, sizeof text, "GET %s HTTP/1.1\r\nHost: example.com\r\n\r\n", path);
+    CHECK(tls_write(tls, text, strlen(text)) == (ssize_t)strlen(text));
+    while ((more = tls_read(tls, text + count, sizeof text - 1 - count)) > 0) {
+        count += more;
+    }
+    CHECK(count > 0);
+    int result = -2;
+    if (more == 0) {
+        /* It stays that way. */
+        CHECK(tls_read(tls, text, sizeof text) == 0);
+        result = tls_close(tls);
+        CHECK(result == 0 || strcmp(tls_error(tls), "EOF without close notify") == 0);
+    }
+    tls_free(tls);
+    return result;
+}
+
+/* The same as with LibreSSL. */
+static void test_ends(void) {
+    CHECK(read_safely("/") == 0);
+    CHECK(read_safely("/curt") == -1);
+    CHECK(read_safely("/rude") == -2);
+}
+
 /* Init lets this program reach only public addresses. */
 static void test_limits(void) {
     struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(80)};
@@ -125,6 +162,7 @@ int test_internet(void) {
     test_names();
     test_page();
     test_impatient();
+    test_ends();
     test_limits();
     return failures;
 }

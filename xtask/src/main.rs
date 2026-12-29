@@ -1,10 +1,13 @@
 //! Host-side build, image, run and test commands. See the README.
 
 mod disk;
+mod distro;
 mod network;
+mod oci;
 mod versions;
 
 use disk::Entry;
+use distro::Distro;
 use network::Wire;
 use sha2::{Digest, Sha256};
 use start_page::Needs;
@@ -47,6 +50,14 @@ const WESTON_OPTIONS: &str = "argument=19";
 
 /// Starts the shell at the second serial port, without any screen.
 const HEADLESS_OPTIONS: &str = "argument=21";
+
+/// What a distro can start, by the names that `cargo xtask run` has for them.
+const MODES: [(&str, &str); 4] = [
+    ("weston", WESTON_OPTIONS),
+    ("easton", EASTON_OPTIONS),
+    ("console", CONSOLE_OPTIONS),
+    ("headless", HEADLESS_OPTIONS),
+];
 
 /// How much memory people get.
 const MEMORY: &str = "2G";
@@ -124,6 +135,8 @@ struct Test {
     network: Wire,
     /// Whether the system trusts the certificates of the fake internet. Only for a CD.
     trusts_fake: bool,
+    /// Whether it's the distro in `examples/distro/` instead of Minux itself.
+    distro: bool,
     /// Whether the disk that it starts from has an older version too.
     versions: bool,
     /// If there is any, it runs a second time with the same disk, and the output must
@@ -149,6 +162,7 @@ impl Test {
         crashes_disk: false,
         network: Wire::None,
         trusts_fake: false,
+        distro: false,
         versions: false,
         second_run: &[],
     };
@@ -509,6 +523,8 @@ const TESTS: &[Test] = &[
         name: "c-network",
         options: "exit argument=34",
         network: Wire::Fake,
+        trusts_fake: true,
+        system: true,
         output: &["all as expected", "init: ctests finished: Exited(0)"],
         ..Test::DEFAULT
     },
@@ -628,6 +644,19 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     // What people get with `cargo xtask run`, with the same options.
+    Test {
+        name: "distro-run",
+        options: WESTON_OPTIONS,
+        steps: &[
+            Window(316, 151, "sh> _"),
+            Keys("c a t spc slash e t c slash h o s t n a m e ret"),
+            Window(316, 151, "sh> cat /etc/hostname\nexample\nsh> _"),
+            Quit,
+        ],
+        doom: true,
+        distro: true,
+        ..Test::AS_RUN
+    },
     Test {
         name: "run",
         options: WESTON_OPTIONS,
@@ -1398,9 +1427,17 @@ const TESTS: &[Test] = &[
             Serial("early.example.com: it isn't valid yet, or the date here is wrong\r\n"),
             Type("wget -O - https://stranger.example.com/\r"),
             Serial("stranger.example.com: nobody trusted vouches for it\r\n"),
-            // Someone cuts it off.
+            // The way of google.com: to the other form of its name, and it never says
+            // that an answer was all.
+            Type("wget -O - https://example.com/www\r"),
+            Serial("This is all there is\r\n"),
+            Type("wget -O - http://www.example.com/bare\r"),
+            Serial("Hello from a tiny internet!\r\n"),
+            Type("wget -O - https://example.com/away\r"),
+            Serial("wget: two.example.com:80: This program may not reach that\r\n"),
+            // The connection breaks.
             Type("wget -O - https://example.com/rude\r"),
-            Serial("the connection ended in the middle\r\n"),
+            Serial("the connection broke\r\n"),
             // Other commands can't tell whom to trust.
             Type("toybox wget -O - https://example.com/\r"),
             Serial("This program may not reach that\r\n"),
@@ -1429,12 +1466,19 @@ fn main() -> ExitCode {
             Some("console") => run("minux-console", CONSOLE_OPTIONS),
             Some("headless") => run("minux-headless", HEADLESS_OPTIONS),
             Some("blood") => run("minux-blood", BLOOD_OPTIONS),
+            Some(file) if file.ends_with(".tar") => run_distro(Path::new(file)),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
+        },
+        Some("base") => base(),
+        Some("image") => match env::args().nth(2) {
+            Some(file) => distro_image(Path::new(&file))
+                .map(|(disk, _, _)| println!("{}", disk.display())),
+            None => Err("image needs the file that `podman save` wrote".into()),
         },
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [easton|console|headless|blood]|test [name]|verify>"
+            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|test [name]|verify>"
                 .into(),
         ),
     };
@@ -1447,19 +1491,81 @@ fn main() -> ExitCode {
     }
 }
 
-/// An image for people. Blood takes a large download, so it's only in there if
-/// they ask.
+/// An image for people. Blood takes a large download, so it's only in there if they ask.
 fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let weston = options == WESTON_OPTIONS;
     // The others don't have windows.
     let doom = weston || options == EASTON_OPTIONS;
-    let more = if weston { WESTON } else { &[] };
-    build_guest(options == BLOOD_OPTIONS, doom, more)?;
-    // In the person's own time zone, which only this knows.
-    let date = Command::new("date").arg("+%Y-%m-%d %H:%M:%S").output()?;
-    let title = format!("Minux from {}", str::from_utf8(&date.stdout)?.trim());
     let own = if weston { WESTON } else { &[] };
-    install(name, options, doom, own, usr(doom)?, &title, "")
+    build_guest(options == BLOOD_OPTIONS, doom, own)?;
+    let title = format!("Minux from {}", now()?);
+    install(name, options, system(doom, own, usr(doom)?)?, &title, "")
+}
+
+/// The date and time in the person's own time zone, which only this command knows.
+fn now() -> Result<String> {
+    let date = Command::new("date").arg("+%Y-%m-%d %H:%M:%S").output()?;
+    Ok(str::from_utf8(&date.stdout)?.trim().to_owned())
+}
+
+/// The names of the images that distros start from.
+const BASE: &str = "localhost/minux-base:latest";
+const DOOM: &str = "localhost/minux-doom:latest";
+
+/// Makes the images that distros start from.
+fn base() -> Result<()> {
+    build_guest(false, true, WESTON)?;
+    let (base, doom) = base_trees()?;
+    let target = root().join("target");
+    for (file, name, tree) in [
+        ("minux-base.tar", BASE, base),
+        ("minux-doom.tar", DOOM, doom),
+    ] {
+        let path = target.join(file);
+        oci::write(&path, name, &[oci::layer(&tree)?])?;
+        println!("{}", path.display());
+    }
+    Ok(())
+}
+
+/// The files of the base image, and what Doom adds to them.
+fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
+    let tree = |doom| -> Result<_> { Ok(system(doom, WESTON, usr(doom)?)?.into_tree()) };
+    let base = tree(false)?;
+    let mut doom = tree(true)?;
+    doom.retain(|path, node| *node == oci::Node::Directory || base.get(path) != Some(node));
+    let files: Vec<_> = doom.keys().cloned().collect();
+    // Only the directories that lead to something new.
+    doom.retain(|path, _| {
+        let start = format!("{path}/");
+        let mut inside = files.iter().filter(|file| file.starts_with(&start));
+        !base.contains_key(path) || inside.any(|file| !base.contains_key(file))
+    });
+    Ok((base, doom))
+}
+
+/// Makes a disk from an image that someone made for a distro. Returns its path, how many
+/// versions are on it, and the options for the kernel.
+fn distro_image(file: &Path) -> Result<(PathBuf, usize, &'static str)> {
+    let tree = oci::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    let distro = Distro::from_tree(&tree)?;
+    let options = mode_options(&distro.mode)?;
+    let title = format!("{} from {}", distro.name(), now()?);
+    let name = format!("distro-{}", distro_name(file)?);
+    let (disk, versions) = install(&name, options, distro, &title, "")?;
+    Ok((disk, versions, options))
+}
+
+fn distro_name(file: &Path) -> Result<&str> {
+    let name = file.file_stem().and_then(|name| name.to_str());
+    Ok(name.ok_or("the file needs a name")?)
+}
+
+fn mode_options(mode: &str) -> Result<&'static str> {
+    let found = MODES.iter().find(|(name, _)| *name == mode);
+    let names = MODES.map(|(name, _)| name).join(", ");
+    let error = || format!("/usr/lib/minux/mode has {mode:?}, but must be one of: {names}");
+    Ok(found.ok_or_else(error)?.1)
 }
 
 /// Whether QEMU can run Minux directly on this computer's CPU. Tests never do, so
@@ -1476,16 +1582,26 @@ fn can_open_windows() -> bool {
 
 fn run(name: &str, options: &str) -> Result<()> {
     let (system, versions) = normal_image(name, options)?;
-    let disk = root().join("disk.img");
+    start(&system, versions, options, &root().join("disk.img"))
+}
+
+/// Each distro has its own disk, because the settings on it are for that one.
+fn run_distro(file: &Path) -> Result<()> {
+    let (system, versions, options) = distro_image(file)?;
+    let disk = root().join(format!("disk-{}.img", distro_name(file)?));
+    start(&system, versions, options, &disk)
+}
+
+fn start(system: &Path, versions: usize, options: &str, disk: &Path) -> Result<()> {
     if !disk.exists() {
-        disk::create(&disk)?;
+        disk::create(disk)?;
         println!("Made an empty disk for Minux: {}", disk.display());
     }
     let mut qemu = qemu(
         None,
         MEMORY,
         true,
-        &[Drive::writable(&disk), Drive::bootable(&system)],
+        &[Drive::writable(disk), Drive::bootable(system)],
     );
     network::add_real(&mut qemu);
     if can_use_kvm() {
@@ -1647,6 +1763,9 @@ fn test(name: &str) -> Result<()> {
 fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     let disk = root().join("target/images").join(format!("{name}.img"));
     let _ = fs::remove_file(&disk);
+    if test.distro {
+        return example_distro(name);
+    }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
         for entry in &mut usr {
@@ -1656,10 +1775,10 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
                 contents.extend(change.as_bytes());
             }
         }
-        let own = test.own_programs();
         // So that the test sees the menu.
         let settings = "serial: yes\n";
-        install(name, test.options, test.doom, own, usr, title, settings)
+        let system = system(test.doom, test.own_programs(), usr)?;
+        install(name, test.options, system, title, settings)
     };
     if test.versions {
         add("Minux before", "VERSION=before\n")?;
@@ -1667,6 +1786,27 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     } else {
         add("Minux", "")?;
     }
+    Ok(disk)
+}
+
+/// Makes the disk of the distro in `examples/distro/`. Does the same as its Containerfile,
+/// so that tests don't need Podman.
+fn example_distro(name: &str) -> Result<PathBuf> {
+    let (base, doom) = base_trees()?;
+    let own = entries(&root().join("examples/distro"))?.into_iter();
+    let own = own.filter(|entry| entry.path != "Containerfile");
+    let own = own.map(|Entry { path, contents }| {
+        let node = contents.map_or(oci::Node::Directory, oci::Node::File);
+        (path, node)
+    });
+    let layers = [base, doom, own.collect()];
+    let layers = layers.iter().map(oci::layer).collect::<Result<Vec<_>>>()?;
+    let file = root().join("target/images").join(format!("{name}.tar"));
+    fs::create_dir_all(file.parent().expect("it's in a directory"))?;
+    oci::write(&file, "localhost/example:latest", &layers)?;
+    let _ = fs::remove_file(file.with_file_name(format!("distro-{name}.img")));
+    let (disk, _, _) = distro_image(&file)?;
+    fs::remove_file(file)?;
     Ok(disk)
 }
 
@@ -2261,36 +2401,43 @@ const FILES: &str = "files.tar";
 /// Directories that start out empty, which Git doesn't keep.
 const EMPTY: [&str; 3] = ["var/log", "var/tmp", "var/users"];
 
-/// Packs everything in `image/` except for `usr`. Nothing about this computer gets in, such as who
-/// built it.
-fn files_archive(path: &Path, trusted: Option<&str>) -> Result<()> {
-    let mut archive = tar::Builder::new(fs::File::create(path)?);
-    let mut add = |name: &str, contents: Option<&[u8]>| {
+/// Packs files for the file service. Nothing about this computer gets in, such as who built
+/// it.
+fn files_archive(entries: &[Entry]) -> Result<Vec<u8>> {
+    let mut archive = tar::Builder::new(Vec::new());
+    for Entry { path, contents } in entries {
         let (kind, mode) = match contents {
             None => (tar::EntryType::Directory, 0o755),
             Some(_) => (tar::EntryType::Regular, 0o644),
         };
-        let contents = contents.unwrap_or_default();
+        let contents = contents.as_deref().unwrap_or_default();
         let mut header = tar::Header::new_ustar();
         header.set_entry_type(kind);
         header.set_size(contents.len() as u64);
         header.set_mode(mode);
-        archive.append_data(&mut header, name, contents)
+        archive.append_data(&mut header, path, contents)?;
+    }
+    Ok(archive.into_inner()?)
+}
+
+/// What `/etc` and `/var` start with. The certificate is one more that the system trusts.
+fn first_files(trusted: Option<&str>) -> Result<Vec<Entry>> {
+    let directory = |path: &str| Entry {
+        path: path.to_owned(),
+        contents: None,
     };
-    for name in EMPTY {
-        add(name, None)?;
-    }
-    for entry in entries(&root().join("image"))? {
-        if entry.path != "usr" && !entry.path.starts_with("usr/") {
-            add(&entry.path, entry.contents.as_deref())?;
-        }
-    }
+    let mut all: Vec<_> = EMPTY.iter().map(|path| directory(path)).collect();
+    let mut image = entries(&root().join("image"))?;
+    image.retain(|entry| entry.path != "usr" && !entry.path.starts_with("usr/"));
+    all.extend(image);
     if let Some(certificate) = trusted {
-        add("etc/certificates", None)?;
-        add("etc/certificates/test.pem", Some(certificate.as_bytes()))?;
+        all.push(directory("etc/certificates"));
+        all.push(Entry {
+            path: "etc/certificates/test.pem".to_owned(),
+            contents: Some(certificate.into()),
+        });
     }
-    archive.finish()?;
-    Ok(())
+    Ok(all)
 }
 
 /// The disk with `/usr` for the tests that start from a CD, and the list of what is in
@@ -2337,27 +2484,26 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
     Ok(all)
 }
 
-/// Puts a version of the system on the disk of an image, in front of older ones. Returns
-/// the disk, and how many versions there are.
+/// Adds a version to the disk of this name, or makes the disk. Returns its path and how
+/// many versions are on it.
 fn install(
     name: &str,
     options: &str,
-    doom: bool,
-    own: &[&str],
-    usr: Vec<Entry>,
+    distro: Distro,
     title: &str,
     more_settings: &str,
 ) -> Result<(PathBuf, usize)> {
-    // The version makes its own list.
-    let modules = boot_files(name, doom, own, None, "")?;
+    let mut files = distro.boot;
+    // In the order of `boot_files`. The version makes its own list.
+    let after = 1 + FIRST_PROGRAMS.len();
+    files.insert(after, (USR_LIST.to_owned(), Vec::new()));
+    files.insert(after, (FILES.to_owned(), files_archive(&distro.rest)?));
+    let modules = files.len() - 1;
+    let version = versions::Version::new(title, options, files, modules, distro.usr)?;
     let target = root().join("target");
-    let boot = target.join("images").join(name).join("boot");
-    let mut files = Vec::new();
-    for name in iter::once("kernel").chain(modules.iter().map(String::as_str)) {
-        files.push((name.to_owned(), fs::read(boot.join(name))?));
-    }
-    let version = versions::Version::new(title, options, files, modules.len(), usr)?;
-    let disk = target.join("images").join(format!("{name}.img"));
+    let images = target.join("images");
+    fs::create_dir_all(&images)?;
+    let disk = images.join(format!("{name}.img"));
     let count = versions::install(&disk, version, &limine(&target)?, |count| {
         // Only if there's a choice.
         let menu = match count {
@@ -2368,6 +2514,47 @@ fn install(
         format!("{menu}\ninterface_branding: Minux\n{more_settings}")
     })?;
     Ok((disk, count))
+}
+
+/// Everything that is part of Minux itself.
+fn system(doom: bool, own: &[&str], usr: Vec<Entry>) -> Result<Distro> {
+    let mut boot = Vec::new();
+    let first = iter::once(&"kernel").chain(FIRST_PROGRAMS);
+    let first = first.map(|name| (name.to_string(), built(name)));
+    for (name, path) in first.chain(shell_files(doom, own)) {
+        boot.push((name, fs::read(path)?));
+    }
+    Ok(Distro {
+        mode: "weston".to_owned(),
+        boot,
+        usr,
+        rest: first_files(None)?,
+    })
+}
+
+/// Where a program is after it was built.
+fn built(name: &str) -> PathBuf {
+    let target = root().join("target").join(TARGET);
+    target.join("release").join(name)
+}
+
+/// The names and paths of the files that the bootloader loads for the shell, and of the
+/// large programs in only some images.
+fn shell_files(doom: bool, own: &[&str]) -> Vec<(String, PathBuf)> {
+    let user = root().join("user");
+    let mut all = Vec::new();
+    let doom = doom.then_some("doom");
+    for name in PROGRAMS.iter().copied().chain(doom) {
+        let needs = format!("{name}.needs");
+        all.push((name.to_owned(), built(name)));
+        all.push((needs.clone(), user.join(name).join(needs)));
+    }
+    for (program, command) in COMMANDS {
+        let needs = format!("{command}.needs");
+        all.push((needs.clone(), user.join(program).join(needs)));
+    }
+    all.extend(own.iter().map(|name| (name.to_string(), built(name))));
+    all
 }
 
 /// How long the boot menu shows before the newest version starts. Enter starts it at once,
@@ -2390,13 +2577,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
     let user = root().join("user");
     let doom_program = doom.then_some("doom");
     for name in PROGRAMS.iter().copied().chain(doom_program) {
-        let program = fs::read(
-            root()
-                .join("target")
-                .join(TARGET)
-                .join("release")
-                .join(name),
-        )?;
+        let program = fs::read(built(name))?;
         let needs = fs::read_to_string(user.join(name).join(format!("{name}.needs")))?;
         let parsed = Needs::parse(&needs);
         let parsed = parsed.map_err(|line| format!("{name}.needs: line {line} makes no sense"))?;
@@ -2439,42 +2620,20 @@ fn boot_files(
     trusted: Option<&str>,
     list: &str,
 ) -> Result<Vec<String>> {
-    let target = root().join("target");
-    let files = target.join("images").join(name);
-    fs::create_dir_all(files.join("boot"))?;
+    let boot = root().join("target/images").join(name).join("boot");
+    fs::create_dir_all(&boot)?;
+    let mut modules = Vec::new();
     for name in ["kernel"].iter().chain(FIRST_PROGRAMS) {
-        fs::copy(
-            target.join(TARGET).join("release").join(name),
-            files.join("boot").join(name),
-        )?;
+        fs::copy(built(name), boot.join(name))?;
     }
-    files_archive(&files.join("boot").join(FILES), trusted)?;
-    let mut modules: Vec<_> = FIRST_PROGRAMS.iter().map(|name| name.to_string()).collect();
+    modules.extend(FIRST_PROGRAMS.iter().map(|name| name.to_string()));
+    fs::write(boot.join(FILES), files_archive(&first_files(trusted)?)?)?;
     modules.push(FILES.to_owned());
-    fs::write(files.join("boot").join(USR_LIST), list)?;
+    fs::write(boot.join(USR_LIST), list)?;
     modules.push(USR_LIST.to_owned());
-    let mut programs = PROGRAMS.to_vec();
-    if doom {
-        programs.push("doom");
-    }
-    for name in programs {
-        let needs = format!("{name}.needs");
-        let program = target.join(TARGET).join("release").join(name);
-        fs::copy(program, files.join("boot").join(name))?;
-        let source = root().join("user").join(name).join(&needs);
-        fs::copy(source, files.join("boot").join(&needs))?;
-        modules.extend([name.to_owned(), needs]);
-    }
-    for (program, command) in COMMANDS {
-        let needs = format!("{command}.needs");
-        let source = root().join("user").join(program).join(&needs);
-        fs::copy(source, files.join("boot").join(&needs))?;
-        modules.push(needs);
-    }
-    for name in own {
-        let program = target.join(TARGET).join("release").join(name);
-        fs::copy(program, files.join("boot").join(name))?;
-        modules.push(name.to_string());
+    for (name, path) in shell_files(doom, own) {
+        fs::copy(path, boot.join(&name))?;
+        modules.push(name);
     }
     Ok(modules)
 }

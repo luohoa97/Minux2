@@ -18,6 +18,7 @@ use core::{
 };
 use libc_shim::{internet::use_network, threads};
 use libwayland as _;
+use mbedtls as _;
 use pixman as _;
 use rt::{Endpoint, Log, object::make_region, service::EXTRAS, shell, start::capability};
 

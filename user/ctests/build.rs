@@ -12,6 +12,7 @@ fn main() {
         // Otherwise the compiler works out the results itself.
         .flag("-fno-builtin")
         .uses("cairo")
+        .uses("mbedtls")
         .uses("pixman")
         .uses("wayland")
         .uses("xkbcommon")

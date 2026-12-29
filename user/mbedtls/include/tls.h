@@ -29,7 +29,9 @@ int tls_configure(struct tls *tls, struct tls_config *config);
 int tls_connect(struct tls *tls, const char *host, const char *port);
 /* Takes a socket that is connected. It stays open after `tls_close`. */
 int tls_connect_socket(struct tls *tls, int socket, const char *name);
-/* `tls_read` returns 0 only if the server said that this is the end. */
+/* `tls_read` returns 0 at the end, also if the server closed the connection without saying
+   that this is all. Then `tls_close` returns -1, because someone could have cut it off. A
+   program that needs to know must look at that, or at how long the answer should be. */
 ssize_t tls_read(struct tls *tls, void *to, size_t size);
 ssize_t tls_write(struct tls *tls, const void *from, size_t size);
 int tls_close(struct tls *tls);

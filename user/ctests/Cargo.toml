@@ -15,6 +15,7 @@ abi = { path = "../../abi" }
 cairo = { path = "../cairo" }
 libwayland = { path = "../libwayland" }
 libc-shim = { path = "../libc-shim" }
+mbedtls = { path = "../mbedtls" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }
 xkbcommon = { path = "../xkbcommon" }

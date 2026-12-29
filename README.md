@@ -17,12 +17,13 @@ cargo xtask run blood # with the Blood service instead (x86-64 Linux only)
 cargo xtask test   # boot once per test and check the output and exit code (needs Blood too)
 cargo xtask verify # run the Kani proofs (takes several minutes)
 cargo xtask build  # only build target/images/minux.img
+cargo xtask base   # make the container images that distros start from, see below
 cargo xtask test snake # only the tests with this in their name
 ```
 
 `run` gives Minux 2 GB of memory, and boots into a shell in a window. Type `help` for its commands, or `snake` or `doom` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
-`run` also connects Minux to the internet, through QEMU. Try `ping example.com` or `wget -O - https://example.com/` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it.
+`run` also connects Minux to the internet, through QEMU. Try `ping example.com` or `wget -O - https://example.com/` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but it can't follow a link to any other. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -50,6 +51,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/netcard/` | The driver for the network card, which only moves packets |
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `image/` | The files that Minux starts with |
+| `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
 | `user/hang/`, `user/printenv/`, `user/ping/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, and asks other computers to answer |
@@ -184,11 +186,38 @@ The driver in `user/disk/` only moves blocks, and runs once per disk. A disk rea
 - Nothing can move between `/var` and `/etc`, only be copied.
 - No links, owners or permission bits. Files that came with the image have no dates.
 
+## Making a distro
+
+A distro of Minux is a container image, made with Podman or Docker outside of this repository. Two commands here do the rest: one makes the images to start from, the other turns yours into a disk that boots.
+
+```sh
+cargo xtask base                                # makes target/minux-base.tar and target/minux-doom.tar
+podman load -i target/minux-base.tar
+podman load -i target/minux-doom.tar            # only if you want Doom
+podman build -t example examples/distro
+rm -f example.tar                               # podman doesn't replace it
+podman save -o example.tar example
+cargo xtask run example.tar                     # or image, to only make the disk
+```
+
+[`examples/distro/`](examples/distro/Containerfile) is a small one. It adds Doom, and has its own name and hostname.
+
+- An image can only have files in `/usr`, `/etc` and `/var`. `/usr` is read-only and checked, like in Minux itself. `/etc` has the default settings, and `/var` what an empty disk starts with.
+- The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
+- `/usr/lib/minux/mode` says what starts: `weston` (the default), `easton`, `console` or `headless`. A distro can't have its own list of services yet, because that list is part of init.
+- `/usr/lib/minux/boot/` has the kernel and what the bootloader loads with it. The running system doesn't see `/usr/lib/minux/`.
+- Only `FROM` and `COPY` work in the `Containerfile`. `RUN` can't, because the programs in the image are for Minux and not for Linux. The image says that it's for Linux anyway, or the tools would refuse to build on it.
+- Minux has no links. A link to a file becomes a copy, which takes no more space, and a link to a directory is an error. Permissions and owners are ignored.
+- Layers can be compressed with gzip, but not with zstd.
+
+A newer image in a file with the same name becomes a new version on the same disk, `target/images/distro-example.img`, with the older ones still in the boot menu. Each distro also has its own `/var` and changes to `/etc`, on `disk-example.img` in this directory.
+
 ## Limits of the shell
 
 - It finds programs by name among the files that the bootloader loads with the kernel. A small file beside each program, such as `user/doom/doom.needs`, says what it needs, and it gets nothing else. With `directories`, that's every directory that the shell has: `/var/users` and `/var/tmp`, and `/usr` and `/etc` only to read. Few should ask for that. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which the shell makes if it's missing. A program can have four of those. With a `program` line, a command such as `wget` runs another program, but with needs of its own.
 - Environment variables are only settings. They never let a program do anything.
 - It forgets its history when you leave it.
+- `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it.
 - No pipes, redirections or wildcards such as `*.txt`.
 - It runs one program at a time and waits for it. Ctrl-C in the shell's terminal ends the program, even if that hangs, and closing the terminal ends both. What you type while a program with its own window runs is for the shell, which reads it afterwards.
 - `pstree` shows what init runs. The shell's own program is never there, because the shell waits while it runs.
