@@ -390,6 +390,8 @@ To end programs that run in the background, use `kill %1` with the number that `
 
 Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal, at most a quarter of the memory, and a [directory of its own](#downloaded-programs): no other files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. A `.needs` file beside it means nothing either. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
 
+What you type goes only to the shell, or to the program that the shell put in front. A program that you started with `&` can write in the terminal, but if it reads, it waits until `fg` gives it its turn. No program can type for you: there is no request for that, and terminals don't repeat what a program told them, such as the title of their window.
+
 `unzip album.zip` and `tar xf album.tar.gz` can only read the archive, and change the current directory or the one after `-d` or `-C`. So whatever names are in an archive, nothing lands anywhere else. To only list one, with `unzip -l` or `tar tf`, takes no directory. `tar czf album.tar.gz album` makes one, and `tar xf` reads zip files too.
 
 The limits of all that:
