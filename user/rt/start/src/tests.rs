@@ -1,6 +1,6 @@
 extern crate std;
 
-use crate::{Builder, Environment, Full, Needs, Network, Page, SIZE};
+use crate::{Builder, Environment, Full, Needs, Network, Page, Path, SIZE, Unclear, Words};
 use std::{string::String, vec::Vec};
 
 fn texts<'a>(all: impl Iterator<Item = &'a core::ffi::CStr>) -> Vec<&'a str> {
@@ -91,24 +91,74 @@ fn knows_names() {
 }
 
 #[test]
-fn puts_values_into_text() {
+fn splits_words() {
     let mut environment = Environment::new();
     environment.set("NAME", "Minux").unwrap();
-    environment.set("DOLLAR", "$NAME").unwrap();
-    let mut room = [0; 20];
+    environment.set("TRICKY", "a 'b $NAME").unwrap();
+    environment.set("EMPTY", "").unwrap();
+    environment.set("HOME", "/var/users/me").unwrap();
+    let mut room = [0; 40];
     for (text, expected) in [
-        ("", ""),
-        ("hi $NAME!", "hi Minux!"),
-        ("$NAME$NAME", "MinuxMinux"),
-        ("a$OTHER b", "a b"),
-        ("$DOLLAR", "$NAME"),
-        ("$ $5 $", "$ $5 $"),
-        ("$NAME_", ""),
+        ("", &[][..]),
+        ("  \t ", &[]),
+        (" a  bc ", &["a", "bc"]),
+        ("hi $NAME!", &["hi", "Minux!"]),
+        ("$NAME$NAME", &["MinuxMinux"]),
+        ("$TRICKY", &["a 'b $NAME"]),
+        ("a$OTHER $OTHER $EMPTY b", &["a", "b"]),
+        ("\"$OTHER\" '' \"\"", &["", "", ""]),
+        ("$ $5 $", &["$", "$5", "$"]),
+        ("$NAME_", &[]),
+        ("A='hi  you'", &["A=hi  you"]),
+        ("'$NAME \\\"'\"$NAME '\"x", &["$NAME \\\"Minux 'x"]),
+        (r#"a\ b \$NAME \\ \"#, &["a b", "$NAME", "\\", "\\"]),
+        (r#""\$NAME \" \\ \n""#, &[r#"$NAME " \ \n"#]),
+        (
+            "~ ~/a ~b a~",
+            &["/var/users/me", "/var/users/me/a", "~b", "a~"],
+        ),
+        ("'~' \\~ \"~\"", &["~", "~", "~"]),
+        ("ä\\ö", &["äö"]),
     ] {
-        assert_eq!(environment.expand(text, &mut room), Ok(expected));
+        let words = Words::split(text, &environment, &mut room).unwrap();
+        assert_eq!(words.iter().collect::<Vec<_>>(), expected, "{text}");
     }
-    let long = "$NAME$NAME$NAME$NAME$NAME";
-    assert_eq!(environment.expand(long, &mut room), Err(Full));
+    for text in ["'", "a \"b", "\"'\"'", "\"\\\""] {
+        let words = Words::split(text, &environment, &mut room);
+        assert_eq!(words, Err(Unclear::Quote), "{text}");
+    }
+    let long = "x".repeat(40);
+    let words = Words::split(&long, &environment, &mut room);
+    assert_eq!(words, Err(Unclear::TooLong));
+    // Without a home, it's an ordinary character.
+    let words = Words::split("~", &Environment::new(), &mut room).unwrap();
+    assert_eq!(words.iter().collect::<Vec<_>>(), ["~"]);
+}
+
+#[test]
+fn follows_paths() {
+    let start = Path::TOP.join("var/users").unwrap();
+    for (path, expected) in [
+        ("", "/var/users"),
+        (".", "/var/users"),
+        ("me//", "/var/users/me"),
+        ("..", "/var"),
+        ("../..", "/"),
+        ("../../../..", "/"),
+        ("../tmp/./a", "/var/tmp/a"),
+        ("/", "/"),
+        ("/usr/../etc/", "/etc"),
+    ] {
+        assert_eq!(start.join(path).unwrap().as_str(), expected);
+    }
+    assert!(start.join(&"x".repeat(300)).is_err());
+
+    assert_eq!(start.inside("/var"), Some("users"));
+    assert_eq!(start.inside("/var/users"), Some(""));
+    assert_eq!(start.inside("/"), Some("var/users"));
+    assert_eq!(start.inside("/va"), None);
+    assert_eq!(start.inside("/var/users/me"), None);
+    assert_eq!(Path::TOP.inside("/"), Some(""));
 }
 
 #[test]
@@ -121,10 +171,19 @@ fn reads_needs() {
     assert_eq!(needs.program, None);
     assert_eq!(Needs::parse("program box").unwrap().program, Some("box"));
     assert_eq!(Needs::parse("program"), Err(1));
+    let one = Needs::parse("directory").unwrap();
+    assert!(one.directory && !one.directories && !one.is_for_commands());
+    assert!(Needs::parse("program box").unwrap().is_for_commands());
     let network = |text| Needs::parse(text).map(|needs| needs.network);
     assert_eq!(network("network"), Ok(Network::Named));
     assert_eq!(network("network all"), Ok(Network::All));
     assert_eq!(network("network example.com"), Err(1));
+    assert!(!needs.directories);
+    assert_eq!(needs.commands().count(), 0);
+    let needs = Needs::parse("directories\ncommands ls cat").unwrap();
+    assert!(needs.directories);
+    assert_eq!(needs.commands().collect::<Vec<_>>(), ["ls", "cat"]);
+    assert_eq!(Needs::parse("commands"), Err(1));
     assert_eq!(Needs::parse("window\ndisk\n"), Err(2));
     assert_eq!(Needs::parse("memory many"), Err(1));
     assert_eq!(Needs::parse("file"), Err(1));

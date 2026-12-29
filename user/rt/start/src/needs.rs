@@ -28,6 +28,13 @@ pub struct Needs<'a> {
     /// `memory` and a number: untyped memory, in frames.
     pub memory: u64,
     pub network: Network,
+    /// `directory`: the current directory of whoever starts it, and what is in it.
+    pub directory: bool,
+    /// `directories`: every directory that whoever starts it has, under its own path.
+    pub directories: bool,
+    /// `commands` and names: other names for the program. It finds the one that was
+    /// used in its first argument.
+    commands: &'a str,
     /// `file` and a name: a file, only to read.
     files: [Option<&'a str>; MAX_FILES],
 }
@@ -41,6 +48,9 @@ impl<'a> Needs<'a> {
             console: false,
             memory: 0,
             network: Network::Nothing,
+            directory: false,
+            directories: false,
+            commands: "",
             files: [None; MAX_FILES],
         };
         for (number, line) in (1_usize..).zip(text.lines()) {
@@ -60,12 +70,24 @@ impl<'a> Needs<'a> {
             ("network", "") => self.network = Network::Named,
             ("network", "all") => self.network = Network::All,
             ("memory", frames) => self.memory = frames.parse().ok()?,
+            ("directory", "") => self.directory = true,
+            ("directories", "") => self.directories = true,
+            ("commands", names) if !names.is_empty() => self.commands = names,
             ("file", name) if !name.is_empty() => {
                 *self.files.iter_mut().find(|file| file.is_none())? = Some(name);
             }
             _ => return None,
         }
         Some(())
+    }
+
+    pub fn commands(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        self.commands.split_whitespace()
+    }
+
+    /// Whether this is for commands, which say themselves what goes wrong.
+    pub fn is_for_commands(&self) -> bool {
+        self.program.is_some() || !self.commands.is_empty()
     }
 
     pub fn files(&self) -> impl Iterator<Item = &'a str> {

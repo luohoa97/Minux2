@@ -2,16 +2,17 @@
 //! passed to [`add`] or [`mount`], and those it writes itself.
 //!
 //! What it writes outside of any [`mount`] is only in its own memory, and gone when
-//! it ends. There are no directories of their own there. If a file is called
+//! it ends, unless the program called [`keep_none`]. There are no directories of their own there. If a file is called
 //! `etc/fonts/a.conf`, then `etc` and `etc/fonts` are directories.
 //!
-//! A program that was handed a capability named `.` starts there, and `PWD` in its
-//! environment says where that is. All others start at the top, where `/etc` and `etc`
-//! are the same.
+//! A program starts in the directory that `PWD` in its environment names. A capability
+//! named `.` is for that one. Without either, it starts at the top, where `/etc` and
+//! `etc` are the same.
 
 use crate::{
     Local,
     heap::{free, realloc},
+    paths::change_directory,
     service,
 };
 use core::ptr::{self, null_mut};
@@ -226,7 +227,7 @@ pub fn mount(path: &str, grant: Endpoint) -> Result<(), Failure> {
 }
 
 /// Mounts every directory that this program was started with, where it really is, and
-/// starts in the current one.
+/// starts where `PWD` says, if that's a directory.
 pub(crate) fn mount_given() -> Result<(), Failure> {
     let current = rt::start::variable("PWD").filter(|path| path.starts_with('/'));
     for (name, handle) in rt::start::page().capabilities() {
@@ -236,8 +237,11 @@ pub(crate) fn mount_given() -> Result<(), Failure> {
             // If nobody says where it is, it's the top.
             let path = current.unwrap_or("/");
             mount(path, Endpoint(handle))?;
-            Name::new(path.as_bytes())?.make_current();
         }
+    }
+    if let Some(path) = current {
+        // Otherwise it starts at the top.
+        let _ = Name::new(path.as_bytes()).and_then(change_directory);
     }
     Ok(())
 }
@@ -308,8 +312,19 @@ fn with<R>(i: usize, f: impl FnOnce(&mut File) -> R) -> Result<R, Failure> {
     })
 }
 
+static KEEPS_NONE: Local<bool> = Local::new(false);
+
+/// From now on, C code can't make files that are only in memory. That's for programs
+/// where people would lose what they wanted to save.
+pub fn keep_none() {
+    KEEPS_NONE.with(|none| *none = true);
+}
+
 /// Makes an empty file. There must not be one.
 pub(crate) fn create(name: Name) -> Result<usize, Failure> {
+    if KEEPS_NONE.with(|none| *none) {
+        return Err(Failure::NotAllowed);
+    }
     new(Entry::File(File {
         name,
         data: null_mut(),

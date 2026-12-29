@@ -11,6 +11,7 @@ use crate::{
     files::Failure,
     heap,
     posix::{EINVAL, set_errno},
+    service,
 };
 use abi::{Error, kind};
 use alloc::boxed::Box;
@@ -29,8 +30,8 @@ use rt::{
 };
 
 /// Where the buffer goes that the program shares with the service. Nothing else in a
-/// program uses this address, which is after the heap.
-const BUFFER: u64 = heap::END;
+/// program uses this address, which is after the one for files.
+const BUFFER: u64 = service::BUFFER_END;
 
 /// How long to look for the address of a name, in milliseconds. The service gives up
 /// before that.

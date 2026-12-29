@@ -3,4 +3,6 @@ program toybox
 console
 # Only the host in its arguments.
 network
+# To save files where the shell is.
+directory
 memory 1024

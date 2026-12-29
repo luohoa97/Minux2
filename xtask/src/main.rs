@@ -585,7 +585,12 @@ const TESTS: &[Test] = &[
     // What people get with `cargo xtask run`, with the same options.
     Test {
         name: "run",
-        steps: &[Window(SHELL.0, SHELL.1, "sh> _"), Quit],
+        steps: &[
+            Window(SHELL.0, SHELL.1, "sh> _"),
+            Keys("p w d ret"),
+            Window(SHELL.0, SHELL.1, "sh> pwd\n/var/users/me\nsh> _"),
+            Quit,
+        ],
         doom: true,
         ..Test::AS_RUN
     },
@@ -609,6 +614,39 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "shell-files",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Serial("sh> "),
+            Type("pwd\r"),
+            Serial("/var/users/me\r\nsh> "),
+            Type("cp /etc/hostname 'my notes'\r"),
+            Serial("[?25hsh> "),
+            Type("cat ~/my\\ notes\r"),
+            Serial("minux\r\n"),
+            Type("cd ..\r"),
+            Type("ls -p\r"),
+            Serial("me/\r\n"),
+            Type("cd /usr/lib\r"),
+            Type("grep NAME= os-release\r"),
+            Serial("NAME="),
+            Type("cp os-release copy\r"),
+            Serial("cp: "),
+            Type("cd /nowhere\r"),
+            Serial("cd: /nowhere: no such directory\r\nsh> "),
+            Type("cd os-release\r"),
+            Serial("cd: os-release: not a directory\r\nsh> "),
+            Type("cd /\r"),
+            Type("ls\r"),
+            Serial("etc"),
+            // It isn't an error of the program.
+            Type("false\r"),
+            Serial("sh> false\r\n\x1b[0m\x1b[?25hsh> "),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "blood-run",
         options: BLOOD_OPTIONS,
         steps: &[Log("init: greeter is ready"), Quit],
@@ -621,7 +659,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Screen("Type help for a list of commands.\nsh> _"),
             Keys("h e l p ret"),
-            Screen("Ctrl-C ends a program.\nPrograms: snake hang printenv toybox ping wget\nsh> _"),
+            Screen("Ctrl-C ends a program.\nPrograms: snake hang printenv toybox basename cat "),
             Keys("c l e a r ret"),
             // Wrong letters, fixed in the middle and at both ends.
             Keys("x c h o spc h i x home delete e end backspace shift-1"),
@@ -644,7 +682,7 @@ const TESTS: &[Test] = &[
             )),
             Keys("c l e a r ret p s t r e e ret"),
             Screen("sh> pstree\ninit\n|-names\n|-ps2\n|-terminal\n`-shell\nsh> _"),
-            Keys("e x p o r t spc shift-a equal h i spc y o u ret"),
+            Keys("e x p o r t spc shift-a equal apostrophe h i spc y o u apostrophe ret"),
             Keys("e c h o spc shift-4 shift-a shift-1 ret e n v ret"),
             Screen("\nhi you!\nsh> env\nPROMPT=sh>\nA=hi you\nsh> _"),
             // Programs get them, too.
@@ -1216,9 +1254,22 @@ const TESTS: &[Test] = &[
             Serial("wget: two.example.com:80: This program may not reach that\r\n"),
             Type("wget -O - http://example.com/nothing\r"),
             Serial("wget: response 404\r\n"),
-            // Only that command gets the network.
+            // Only that command gets the network, but not all the files.
             Type("toybox wget -O - http://example.com/\r"),
             Serial("wget: example.com:80: This program may not reach that\r\n"),
+            Type("wget http://example.com/host\r"),
+            Serial("\x1b[?25hsh> "),
+            Type("cat ~/host\r"),
+            Serial("example.com"),
+            Type("wget -O /var/tmp/host http://example.com/host\r"),
+            Serial("wget: /var/tmp/host: Permission denied\r\n"),
+            Type("wget -O /var/users/me/two http://example.com/\r"),
+            Serial("\x1b[?25hsh> "),
+            Type("cat two\r"),
+            Serial("Hello from a tiny internet!\r\n"),
+            Type("cd /usr\r"),
+            Type("wget -O x http://example.com/\r"),
+            Serial("wget: x: Permission denied\r\n"),
             Type("exit\r"),
         ],
         ..Test::DEFAULT

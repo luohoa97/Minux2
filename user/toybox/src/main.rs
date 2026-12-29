@@ -10,7 +10,7 @@
 
 use abi::{Error, kind};
 use core::ffi::{c_char, c_int};
-use libc_shim::{internet::use_network, terminal::use_terminal};
+use libc_shim::{files::keep_none, internet::use_network, terminal::use_terminal};
 use rt::{
     Endpoint, Notification,
     object::make,
@@ -41,6 +41,7 @@ fn start() -> Result<u64, Error> {
     unsafe { libc_shim::init(capability(SPACE)?, memory, |_| {}) }?;
     let events = Notification(make(memory, kind::NOTIFICATION)?);
     use_terminal(Endpoint(capability(CONSOLE)?), events)?;
+    keep_none();
     if let Ok(grant) = capability(NETWORK) {
         use_network(Endpoint(grant));
     }

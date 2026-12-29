@@ -72,32 +72,6 @@ impl Environment {
             .find_map(|(other, value)| (other == name).then_some(value))
     }
 
-    /// Replaces each `$NAME` with the value, or nothing. Fails if there isn't
-    /// enough room.
-    pub fn expand<'a>(&self, text: &str, room: &'a mut [u8]) -> Result<&'a str, Full> {
-        let mut length = 0;
-        let mut add = |text: &str| {
-            let place = room.get_mut(length..length + text.len()).ok_or(Full)?;
-            place.copy_from_slice(text.as_bytes());
-            length += text.len();
-            Ok(())
-        };
-        let mut parts = text.split('$');
-        add(parts.next().unwrap_or(""))?;
-        for part in parts {
-            let is_end = |c: char| !c.is_ascii_alphanumeric() && c != '_';
-            let (name, rest) = part.split_at(part.find(is_end).unwrap_or(part.len()));
-            if Self::is_name(name) {
-                add(self.get(name).unwrap_or(""))?;
-                add(rest)?;
-            } else {
-                add("$")?;
-                add(part)?;
-            }
-        }
-        str::from_utf8(&room[..length]).map_err(|_| Full)
-    }
-
     /// Names with their values.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
         let all = self.bytes[..self.length].split(|byte| *byte == 0);

@@ -191,8 +191,7 @@ impl Programs {
                 *place = None;
             }
         }
-        for client in 0..MAX_CLIENTS {
-            let program = &mut self.programs[client];
+        for (client, program) in self.programs.iter_mut().enumerate() {
             if program.state == State::Connected
                 && (!stack.is_connected(client) || program.notification.notify().is_err())
             {
