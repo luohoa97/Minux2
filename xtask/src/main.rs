@@ -1,9 +1,10 @@
 //! Host-side build, image, run and test commands. See the README.
 
 mod disk;
+mod network;
 
 use disk::Entry;
-
+use network::Wire;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -112,6 +113,7 @@ struct Test {
     disk: bool,
     /// Whether the test stops something in the middle of a change to the disk.
     crashes_disk: bool,
+    network: Wire,
     /// If there is any, it runs a second time with the same disk, and the output must
     /// contain these.
     second_run: &'static [&'static str],
@@ -133,6 +135,7 @@ impl Test {
         damages_system: false,
         disk: false,
         crashes_disk: false,
+        network: Wire::None,
         second_run: &[],
     };
 
@@ -143,6 +146,7 @@ impl Test {
         as_run: true,
         system: true,
         disk: true,
+        network: Wire::Fake,
         ..Self::DEFAULT
     };
 
@@ -610,7 +614,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Screen("Type help for a list of commands.\nsh> _"),
             Keys("h e l p ret"),
-            Screen("Ctrl-C ends a program.\nPrograms: snake hang printenv toybox\nsh> _"),
+            Screen("Ctrl-C ends a program.\nPrograms: snake hang printenv toybox ping\nsh> _"),
             Keys("c l e a r ret"),
             // Wrong letters, fixed in the middle and at both ends.
             Keys("x c h o spc h i x home delete e end backspace shift-1"),
@@ -1105,6 +1109,91 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "network",
+        options: "exit argument=30",
+        network: Wire::Fake,
+        output: &[
+            "net: this is 10.0.2.15",
+            "demo: loaded a page",
+            "demo: loaded 300000 bytes",
+            "demo: got a pong",
+            "demo: shared one host",
+            "demo: came and went",
+            "init: demo finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "network-one-host",
+        options: "exit argument=30",
+        network: Wire::Fake,
+        output: &[
+            "demo: only reached one host",
+            "init: limited finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "network-driver-crash",
+        options: "exit argument=31",
+        network: Wire::Fake,
+        output: &[
+            "demo: crashing the driver",
+            "init: restarting demo: it used net",
+            "init: restarting net: it used netcard",
+            "init: restarting netcard: Exited(666)",
+            "demo: back online",
+            "init: demo finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "network-qemu",
+        options: "exit argument=32",
+        network: Wire::Router,
+        output: &[
+            "demo: 10.0.2.2 answered 10.0.2.15",
+            "init: demo finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "network-missing",
+        options: "exit argument=32",
+        output: &[
+            "net: there is no network card",
+            "demo: there is no network",
+            "init: demo finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "ping",
+        options: "exit argument=33",
+        network: Wire::Fake,
+        output: &["init: shell finished: ", "init: all done"],
+        steps: &[
+            Serial("sh> "),
+            Type("ping -c 2 example.com\r"),
+            Serial(
+                "Pinging example.com (93.184.216.34) with 56 bytes\r\n64 bytes from 93.184.216.34: seq=1 time",
+            ),
+            Serial("2 sent, 2 answered\r\n"),
+            Type("ping nothing.example.com\r"),
+            Serial("ping: nothing.example.com: nothing has that name\r\n"),
+            // It gets nothing for these.
+            Type("ping internet\r"),
+            Serial("ping: internet: that's no host\r\n"),
+            Type("ping\r"),
+            Serial("usage: ping [-c count] host\r\n"),
+            Type("ping -c 1 10.0.2.2\r"),
+            Serial("64 bytes from 10.0.2.2: seq=1 time"),
+            Serial("1 sent, 1 answered\r\n"),
+            Type("exit\r"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -1179,6 +1268,7 @@ fn run(name: &str, options: &str) -> Result<()> {
         true,
         &[Drive::writable(&disk), Drive::read_only(&system_disk())],
     );
+    network::add_real(&mut qemu);
     if can_use_kvm() {
         // Tried in this order.
         qemu.args(["-accel", "kvm", "-accel", "tcg"]);
@@ -1258,6 +1348,8 @@ fn test(name: &str) -> Result<()> {
         "vt",
         "--package",
         "store",
+        "--package",
+        "net-core",
     ]))?;
     build_guest(true, tests.iter().any(|test| test.doom))?;
     for program in [C_TESTS, WESTON] {
@@ -1365,7 +1457,11 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
     }
     let socket = control_socket(iso);
     let memory = if test.as_run { MEMORY } else { TEST_MEMORY };
-    let mut qemu = qemu(iso, memory, test.absolute_mouse, disks)
+    let mut qemu = qemu(iso, memory, test.absolute_mouse, disks);
+    let _internet = test
+        .network
+        .connect(&mut qemu, &socket.with_extension("net"))?;
+    let mut qemu = qemu
         .arg("-qmp")
         .arg(format!("unix:{},server=on,wait=off", socket.display()))
         .args(["-display", "none"])
@@ -1531,7 +1627,7 @@ fn qemu(iso: &Path, memory: &str, absolute_mouse: bool, disks: &[Drive]) -> Comm
                 "q35,vmport=off"
             },
             "-cpu",
-            "qemu64,+smep,+smap",
+            "qemu64,+smep,+smap,+rdrand",
             "-smp",
             "1",
             "-m",
@@ -1560,8 +1656,8 @@ fn root() -> &'static Path {
 
 /// Programs that others contain, so they get built first.
 const EMBEDDED: &[&str] = &[
-    "adder", "demo", "disk", "display", "easton", "files", "ipc", "keyboard", "names", "probe",
-    "serial", "shell", "terminal",
+    "adder", "demo", "disk", "display", "easton", "files", "ipc", "keyboard", "names", "net",
+    "netcard", "probe", "serial", "shell", "terminal",
 ];
 
 /// Programs that the kernel can start first.
@@ -1573,7 +1669,7 @@ const WESTON: &str = "weston";
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
-const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox"];
+const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox", "ping"];
 
 const TARGET: &str = "x86_64-unknown-none";
 

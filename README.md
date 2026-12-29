@@ -1,6 +1,6 @@
 # Minux
 
-A small x86-64 microkernel in Rust, with windows, a shell, Snake and Doom. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse and the second serial port, and a compositor called Easton gives programs windows, which they ask for with the real Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
+A small x86-64 microkernel in Rust, with windows, a shell, Snake and Doom. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse, the disk, the network card and the second serial port, and a compositor called Easton gives programs windows, which they ask for with the real Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
 
@@ -21,6 +21,8 @@ cargo xtask test snake # only the tests with this in their name
 ```
 
 `run` gives Minux 2 GB of memory, and boots into a shell in a window. Type `help` for its commands, or `snake` or `doom` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
+
+`run` also connects Minux to the internet, through QEMU. Try `ping example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. Each program's file of needs says whether it gets that. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -45,10 +47,12 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/ext2/` | The ext2 file system, with unit tests that run on your computer. The build uses it too, to make disks |
 | `user/store/` | Keeps the files of `/usr` and checks them against their hashes, with unit tests that run on your computer. The build uses it too |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
+| `user/netcard/` | The driver for the network card, which only moves packets |
+| `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `image/` | The files that Minux starts with |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
-| `user/hang/`, `user/printenv/` | Hangs, to try Ctrl-C in the shell on, and prints the environment variables |
+| `user/hang/`, `user/printenv/`, `user/ping/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, and asks other computers to answer |
 | `user/shell/`, `user/snake/` | The shell, which only reads and writes text, and Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
@@ -62,7 +66,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/build-c/` | Compiles C code for Minux, for build scripts. Needs `cc` and `ar` |
 | `user/ctests/` | Tests the C library, Pixman, libxkbcommon and libwayland, with tests written in C |
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
-| `xtask/` | Build, image, run and test commands |
+| `xtask/` | Build, image, run and test commands, and the fake internet for tests |
 
 ## What Kani proves
 

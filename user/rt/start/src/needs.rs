@@ -3,6 +3,16 @@
 
 pub const MAX_FILES: usize = 4;
 
+/// How much of the internet a program needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    Nothing,
+    /// `network`: the hosts in its arguments, and no others.
+    Named,
+    /// `network all`: whatever the one who starts it may reach.
+    All,
+}
+
 /// One line for each thing. Empty lines and those that start with `#` say
 /// nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +24,7 @@ pub struct Needs<'a> {
     pub console: bool,
     /// `memory` and a number: untyped memory, in frames.
     pub memory: u64,
+    pub network: Network,
     /// `file` and a name: a file, only to read.
     files: [Option<&'a str>; MAX_FILES],
 }
@@ -25,6 +36,7 @@ impl<'a> Needs<'a> {
             window: false,
             console: false,
             memory: 0,
+            network: Network::Nothing,
             files: [None; MAX_FILES],
         };
         for (number, line) in (1_usize..).zip(text.lines()) {
@@ -40,6 +52,8 @@ impl<'a> Needs<'a> {
         match line.split_once(' ').unwrap_or((line, "")) {
             ("window", "") => self.window = true,
             ("console", "") => self.console = true,
+            ("network", "") => self.network = Network::Named,
+            ("network", "all") => self.network = Network::All,
             ("memory", frames) => self.memory = frames.parse().ok()?,
             ("file", name) if !name.is_empty() => {
                 *self.files.iter_mut().find(|file| file.is_none())? = Some(name);

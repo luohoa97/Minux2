@@ -1,6 +1,6 @@
 extern crate std;
 
-use crate::{Builder, Environment, Full, Needs, Page, SIZE};
+use crate::{Builder, Environment, Full, Needs, Network, Page, SIZE};
 use std::{string::String, vec::Vec};
 
 fn texts<'a>(all: impl Iterator<Item = &'a core::ffi::CStr>) -> Vec<&'a str> {
@@ -117,6 +117,11 @@ fn reads_needs() {
     assert!(needs.window && !needs.console);
     assert_eq!(needs.memory, 4900);
     assert_eq!(needs.files().collect::<Vec<_>>(), ["a.wad", "b"]);
+    assert_eq!(needs.network, Network::Nothing);
+    let network = |text| Needs::parse(text).map(|needs| needs.network);
+    assert_eq!(network("network"), Ok(Network::Named));
+    assert_eq!(network("network all"), Ok(Network::All));
+    assert_eq!(network("network example.com"), Err(1));
     assert_eq!(Needs::parse("window\ndisk\n"), Err(2));
     assert_eq!(Needs::parse("memory many"), Err(1));
     assert_eq!(Needs::parse("file"), Err(1));

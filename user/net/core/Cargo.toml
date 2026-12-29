@@ -1,0 +1,33 @@
+[package]
+name = "net-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+net-protocol = { path = "../protocol" }
+
+[dependencies.smoltcp]
+version = "=0.14.0"
+default-features = false
+features = [
+    "medium-ethernet",
+    "proto-ipv4",
+    "proto-dhcpv4",
+    "socket-dhcpv4",
+    "socket-dns",
+    "socket-icmp",
+    "socket-tcp",
+    "socket-tcp-reno",
+    "assembler-max-segment-count-16",
+    "dns-max-result-count-4",
+    "dns-max-server-count-3",
+    "iface-neighbor-cache-count-16",
+]
+
+[dev-dependencies]
+internet = { path = "../../../xtask/internet" }
+
+[lints]
+workspace = true

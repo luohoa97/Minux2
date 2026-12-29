@@ -10,6 +10,7 @@ start-page = { path = "start" }
 vt = { path = "vt" }
 abi = { path = "../../abi" }
 files-protocol = { path = "../files/protocol" }
+net-protocol = { path = "../net/protocol" }
 elf = { path = "../../elf" }
 wayland = { path = "../../wayland" }
 

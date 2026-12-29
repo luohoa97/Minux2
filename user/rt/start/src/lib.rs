@@ -11,7 +11,7 @@ mod needs;
 mod tests;
 
 pub use environment::Environment;
-pub use needs::{MAX_FILES, Needs};
+pub use needs::{MAX_FILES, Needs, Network};
 
 use core::ffi::CStr;
 

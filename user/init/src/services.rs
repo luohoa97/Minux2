@@ -4,7 +4,7 @@ use abi::rights;
 use rt::screen::Flipper;
 
 /// Something init gives a program directly.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Extra {
     /// The kernel's log.
     Log,
@@ -37,6 +37,12 @@ pub enum Extra {
     /// of that kind come before it. The start page says where they are. Without that device, this is like a missing
     /// [`Self::File`]. Only one program may have it.
     Virtio(u16, u8),
+    /// The interrupt line of that device. Without one, it's like a missing
+    /// [`Self::File`].
+    VirtioInterrupt,
+    /// Some of the internet, by the [rules](rt::network#rules) for that. The program
+    /// must use the role "network".
+    Network(&'static str),
     /// Lets the program find out where its memory is, to tell a device. The device can
     /// use any memory, so this program is as trusted as the kernel.
     Dma,
@@ -181,6 +187,12 @@ const KEYBOARD_DRIVER: Service = Service {
 
 const SHELL: &[u8] = include_bytes!(env!("PROGRAM_SHELL"));
 
+/// People type the hosts that programs may reach, so the shell itself has all.
+const fn online_shell_extras(program_frames: u64) -> [Extra; 6] {
+    let [a, b, c, d, e] = shell_extras(program_frames);
+    [a, b, c, d, e, Extra::Network("*")]
+}
+
 const fn shell_extras(program_frames: u64) -> [Extra; 5] {
     [
         Extra::OwnSpace,
@@ -319,16 +331,38 @@ const SHELL_WITH_DOOM: Service = Service {
     ..WINDOWED_SHELL
 };
 
+/// The same with internet, for its programs.
+const ONLINE_SHELL: Service = Service {
+    uses: &[
+        Use {
+            role: "console",
+            provider: "terminal",
+        },
+        Use {
+            role: "compositor",
+            provider: "easton",
+        },
+        Use {
+            role: "network",
+            provider: "net",
+        },
+    ],
+    extras: &online_shell_extras(5500),
+    ..SHELL_WITH_DOOM
+};
+
 /// What people get.
 pub const DESKTOP: &[Service] = &[
     NAME_SERVER,
     INPUT_DRIVER,
     COMPOSITOR,
     TERMINAL_WINDOW,
-    SHELL_WITH_DOOM,
+    ONLINE_SHELL,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
+    CARD_DRIVER,
+    NETWORK_SERVICE,
 ];
 
 /// The same, but it ends with the shell.
@@ -446,16 +480,38 @@ const WESTON_SHELL: Service = Service {
     ..SHELL_WITH_DOOM
 };
 
+/// That with internet.
+const ONLINE_WESTON_SHELL: Service = Service {
+    uses: &[
+        Use {
+            role: "console",
+            provider: "terminal",
+        },
+        Use {
+            role: "compositor",
+            provider: "weston",
+        },
+        Use {
+            role: "network",
+            provider: "net",
+        },
+    ],
+    extras: &online_shell_extras(5500),
+    ..SHELL_WITH_DOOM
+};
+
 /// What people get, with Weston instead of Easton.
 pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     WESTON,
     WESTON_TERMINAL,
-    WESTON_SHELL,
+    ONLINE_WESTON_SHELL,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
+    CARD_DRIVER,
+    NETWORK_SERVICE,
 ];
 
 /// The same, but it ends with the shell.
@@ -501,17 +557,43 @@ const USES_SERIAL: &[Use] = &[Use {
     provider: "serial",
 }];
 
+const ONLINE_SERIAL_SHELL: Service = Service {
+    uses: &[
+        Use {
+            role: "console",
+            provider: "serial",
+        },
+        Use {
+            role: "network",
+            provider: "net",
+        },
+    ],
+    extras: &online_shell_extras(1400),
+    ..SHELL_PROGRAM
+};
+
 /// Without any screen: the shell is at the serial port.
 pub const HEADLESS: &[Service] = &[
     NAME_SERVER,
     TERMINAL_SERIAL,
-    Service {
-        uses: USES_SERIAL,
-        ..SHELL_PROGRAM
-    },
+    ONLINE_SERIAL_SHELL,
+    CARD_DRIVER,
+    NETWORK_SERVICE,
 ];
 
 /// The same, but it ends with the shell.
+pub const ONLINE_ONCE: &[Service] = &[
+    NAME_SERVER,
+    TERMINAL_SERIAL,
+    Service {
+        keep: Keep::Once,
+        ..ONLINE_SERIAL_SHELL
+    },
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+];
+
+/// That without a network.
 pub const HEADLESS_ONCE: &[Service] = &[
     NAME_SERVER,
     TERMINAL_SERIAL,
@@ -673,6 +755,114 @@ const FILE_SERVICE_ON_DISK: Service = Service {
     keep: Keep::AnsweringSlowly,
     ..FILE_SERVICE
 };
+
+const NETCARD: &[u8] = include_bytes!(env!("PROGRAM_NETCARD"));
+
+/// The driver of the virtual machine's network card. It's trusted with everything too,
+/// so all it does is move packets.
+const CARD_DRIVER: Service = Service {
+    name: "netcard",
+    file: NETCARD,
+    frames: 128,
+    extras: &[
+        Extra::Virtio(virtio::kind::NETWORK, 0),
+        Extra::VirtioInterrupt,
+        Extra::Dma,
+        Extra::OwnSpace,
+        Extra::Memory(64),
+    ],
+    ..NAME_SERVER
+};
+
+const NET: &[u8] = include_bytes!(env!("PROGRAM_NET"));
+
+/// Who may reach what comes from [`Extra::Network`]. As with files, a program can't do
+/// anything with the service itself.
+const NETWORK_SERVICE: Service = Service {
+    name: "net",
+    file: NET,
+    // Mostly for what waits to be sent or read.
+    frames: 640,
+    uses: &[Use {
+        role: "card",
+        provider: "netcard",
+    }],
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(200),
+        Extra::OwnEndpoint,
+    ],
+    ..NAME_SERVER
+};
+
+const USES_NETWORK: &[Use] = &[Use {
+    role: "network",
+    provider: "net",
+}];
+
+const NETWORK_USER: Service = Service {
+    argument: 12,
+    frames: 160,
+    uses: USES_NETWORK,
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(48),
+        Extra::Network("internet"),
+    ],
+    ..DEMO_CLIENT
+};
+
+/// One program may use all of the internet, and another only one host.
+pub const WITH_NETWORK: &[Service] = &[
+    NAME_SERVER,
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+    NETWORK_USER,
+    Service {
+        name: "limited",
+        argument: 13,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(48),
+            Extra::Network("example.com:80"),
+        ],
+        ..NETWORK_USER
+    },
+];
+
+/// The driver crashes when asked to.
+pub const WITH_FRAGILE_NETWORK: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        argument: 1,
+        ..CARD_DRIVER
+    },
+    NETWORK_SERVICE,
+    Service {
+        argument: 14,
+        ..NETWORK_USER
+    },
+];
+
+/// Pings the router, whatever that is.
+pub const WITH_REAL_NETWORK: &[Service] = &[
+    NAME_SERVER,
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+    Service {
+        argument: 15,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(48),
+            Extra::Network("*"),
+        ],
+        ..NETWORK_USER
+    },
+];
 
 const USES_FILES: &[Use] = &[Use {
     role: "files",

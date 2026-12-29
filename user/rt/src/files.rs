@@ -378,7 +378,7 @@ impl Buffer {
 ///
 /// # Safety
 /// Both must be valid for that many bytes, and not overlap.
-unsafe fn copy(from: *const u8, to: *mut u8, length: usize) {
+pub unsafe fn copy(from: *const u8, to: *mut u8, length: usize) {
     // SAFETY: the caller promises that the memory is there. The direction flag is
     // clear, as it always is between instructions of Rust code.
     unsafe {

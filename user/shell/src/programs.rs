@@ -4,9 +4,10 @@ use abi::{Error, rights};
 use rt::{
     Endpoint, line,
     loader::{Child, LoadError, map_whole_file},
+    network::{self, Failure, MAX_RULES, host_in},
     object::{Status, copy, delete, make_region, reset, status, watch},
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NEEDS, PROGRAM_MEMORY, SPACE},
-    start::{self, Builder, Environment, Full, Needs, Page, capability},
+    shell::{COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, PROGRAM_MEMORY, SPACE},
+    start::{self, Builder, Environment, Full, Needs, Network, Page, capability},
     terminal::{FIRST_FREE_BIT, Terminal},
 };
 
@@ -28,6 +29,8 @@ const FIRST_SCREEN: &str = "\x1b[?1047l";
 pub struct Programs {
     /// Opens windows, if there are any.
     compositor: Option<Endpoint>,
+    /// A grant for all of the internet, if there is any.
+    network: Option<Endpoint>,
     space: u64,
     memory: u64,
     /// Each program gets everything from this, and gives it back at the end.
@@ -49,6 +52,7 @@ impl Programs {
     pub fn new(events: u64, compositor: Option<Endpoint>) -> Result<Self, Error> {
         Ok(Self {
             compositor,
+            network: capability(NETWORK).ok().map(Endpoint),
             space: capability(SPACE)?,
             memory: capability(MEMORY)?,
             region: capability(PROGRAM_MEMORY)?,
@@ -172,6 +176,12 @@ impl Programs {
             give(&mut page, MEMORY, memory, rights::WRITE)?;
             delete(memory)?;
         }
+        if let Some(network) = self.network
+            && let Some(grant) = self.grant_network(network, needs.network, arguments)?
+        {
+            give(&mut page, NETWORK, grant, rights::SEND)?;
+            delete(grant)?;
+        }
         for name in needs.files() {
             let handle = child.grant(start::file(name)?, rights::READ, 0)?;
             fits = fits.and(page.file(name, handle));
@@ -184,6 +194,49 @@ impl Programs {
         child.start(0)?;
         child.forget_all_but_thread()?;
         Ok(child.thread)
+    }
+}
+
+impl Programs {
+    /// Lets a program reach what it needs, until its memory is freed. Without hosts in
+    /// its arguments, that can be nothing.
+    fn grant_network(
+        &self,
+        all: Endpoint,
+        needs: Network,
+        arguments: &str,
+    ) -> Result<Option<u64>, Error> {
+        let mut rules = [0; MAX_RULES];
+        let mut length = 0;
+        match needs {
+            Network::Nothing => return Ok(None),
+            Network::All => {
+                rules[0] = b'*';
+                length = 1;
+            }
+            Network::Named => {
+                for host in arguments.split_whitespace().filter_map(host_in) {
+                    let start = if length == 0 { 0 } else { length + 1 };
+                    let end = start + host.len();
+                    let place = rules.get_mut(start..end).ok_or(Error::TooLong)?;
+                    place.copy_from_slice(host.as_bytes());
+                    if start > 0 {
+                        rules[length] = b' ';
+                    }
+                    length = end;
+                }
+            }
+        }
+        let rules = str::from_utf8(&rules[..length]).unwrap_or("");
+        if rules.is_empty() {
+            return Ok(None);
+        }
+        match network::share(all, rules, self.space, self.region) {
+            Ok(grant) => Ok(Some(grant)),
+            // The service is about to come back, and so is this shell.
+            Err(Failure::Unreachable) => Ok(None),
+            Err(_) => Err(Error::OutOfMemory),
+        }
     }
 }
 

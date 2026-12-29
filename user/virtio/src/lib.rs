@@ -7,6 +7,10 @@
 
 #![no_std]
 
+mod ring;
+
+pub use ring::{RING_ROOM, Ring, SLOTS};
+
 use abi::{Error, FRAME_SIZE, access, kind as object_kind};
 use core::{
     fmt,
@@ -19,6 +23,7 @@ use rt::{
 
 /// What a device is.
 pub mod kind {
+    pub const NETWORK: u16 = 1;
     pub const DISK: u16 = 2;
 }
 
@@ -38,6 +43,8 @@ pub struct Location {
     pub device: u64,
     /// The distance between the places to notify each queue.
     pub multiplier: u64,
+    /// Where the driver finds out why there was an interrupt.
+    pub interrupt: u64,
 }
 
 /// More make no sense for the devices so far.
@@ -55,10 +62,11 @@ impl fmt::Display for Location {
             notify,
             device,
             multiplier,
+            interrupt,
         } = self;
         write!(
             f,
-            "{start:x} {pages:x} {common:x} {notify:x} {device:x} {multiplier:x}"
+            "{start:x} {pages:x} {common:x} {notify:x} {device:x} {multiplier:x} {interrupt:x}"
         )
     }
 }
@@ -75,6 +83,7 @@ impl Location {
             notify: next()?,
             device: next()?,
             multiplier: next()?,
+            interrupt: next()?,
         })
     }
 
@@ -82,11 +91,14 @@ impl Location {
     pub fn makes_sense(&self) -> bool {
         let size = self.pages * FRAME_SIZE;
         let fits = |start: u64, length| start.is_multiple_of(4) && start + length <= size;
+        // This one is a single byte, at any place.
+        let interrupt_fits = self.interrupt < size;
         self.start.is_multiple_of(FRAME_SIZE)
             && (1..=MAX_PAGES).contains(&self.pages)
             && fits(self.common, COMMON_SIZE)
             && fits(self.notify, 4)
             && fits(self.device, 8)
+            && interrupt_fits
     }
 }
 
@@ -234,6 +246,31 @@ impl Device {
         Ok(features)
     }
 
+    /// Selects a queue, and returns the address to notify it.
+    fn check_queue(&self, number: u16, size: u16) -> Result<u64, Problem> {
+        self.write(self.common(QUEUE_SELECT), number);
+        if self.read::<u16>(self.common(QUEUE_SIZE)) < size {
+            return Err(Problem::Unsupported);
+        }
+        let notify: u16 = self.read(self.common(QUEUE_NOTIFY));
+        let notify = self.location.notify + u64::from(notify) * self.location.multiplier;
+        if notify + 2 > self.location.pages * FRAME_SIZE || !notify.is_multiple_of(2) {
+            return Err(Problem::Unsupported);
+        }
+        Ok(self.address + notify)
+    }
+
+    /// Tells the device where the parts of the selected queue are.
+    fn enable_queue(&self, size: u16, parts: [u64; 3]) {
+        self.write(self.common(QUEUE_SIZE), size);
+        for (i, part) in parts.into_iter().enumerate() {
+            let place = self.common(QUEUE_PARTS) + 8 * i as u64;
+            self.write(place, part as u32);
+            self.write(place + 4, (part >> 32) as u32);
+        }
+        self.write(self.common(QUEUE_ENABLE), 1u16);
+    }
+
     /// Makes a queue out of a new frame. `address` is where to map that, and `dma`
     /// allows asking where it is.
     ///
@@ -248,28 +285,16 @@ impl Device {
         dma: u64,
         address: u64,
     ) -> Result<Queue, Problem> {
-        self.write(self.common(QUEUE_SELECT), number);
-        if self.read::<u16>(self.common(QUEUE_SIZE)) < SIZE {
-            return Err(Problem::Unsupported);
-        }
-        let notify: u16 = self.read(self.common(QUEUE_NOTIFY));
-        let notify = self.location.notify + u64::from(notify) * self.location.multiplier;
-        if notify + 2 > self.location.pages * FRAME_SIZE || !notify.is_multiple_of(2) {
-            return Err(Problem::Unsupported);
-        }
+        let notify = self.check_queue(number, SIZE)?;
         // SAFETY: passed on to the caller.
         let physical = unsafe { map_for_device(space, memory, dma, address) }?.0;
-        self.write(self.common(QUEUE_SIZE), SIZE);
-        for (i, part) in [0, AVAILABLE, USED].into_iter().enumerate() {
-            let place = self.common(QUEUE_PARTS) + 8 * i as u64;
-            let part = physical + part as u64;
-            self.write(place, part as u32);
-            self.write(place + 4, (part >> 32) as u32);
-        }
-        self.write(self.common(QUEUE_ENABLE), 1u16);
+        self.enable_queue(
+            SIZE,
+            [0, AVAILABLE, USED].map(|part| physical + part as u64),
+        );
         let queue = Queue {
             number,
-            notify: self.address + notify,
+            notify,
             address,
             physical,
             sent: 0,
@@ -282,6 +307,12 @@ impl Device {
     pub fn start(&self) {
         let state: u8 = self.read(self.common(STATUS));
         self.write(self.common(STATUS), state | status::DRIVER_OK);
+    }
+
+    /// Lets the device stop its interrupt. Call this before the kernel turns the line
+    /// on again.
+    pub fn take_interrupt(&self) {
+        let _: u8 = self.read(self.location.interrupt);
     }
 
     /// Reads a register that only this kind of device has. There are at least 8 bytes.
@@ -343,6 +374,27 @@ pub struct Part {
     pub device_writes: bool,
 }
 
+/// Writes to a page that a device can use at the same time, so there can be no
+/// references to it.
+///
+/// # Safety
+/// The page must be mapped, and only for a queue.
+unsafe fn put<T>(page: u64, at: usize, value: T) {
+    assert!(at + size_of::<T>() <= FRAME_SIZE as usize);
+    // SAFETY: it's inside the page.
+    unsafe { ((page + at as u64) as *mut T).write_volatile(value) }
+}
+
+/// Reads from such a page.
+///
+/// # Safety
+/// As for [`put`], and any bytes there must make a `T`.
+unsafe fn get<T: Copy>(page: u64, at: usize) -> T {
+    assert!(at + size_of::<T>() <= FRAME_SIZE as usize);
+    // SAFETY: it's inside the page.
+    unsafe { ((page + at as u64) as *const T).read_volatile() }
+}
+
 /// Requests for a device, one at a time.
 pub struct Queue {
     number: u16,
@@ -355,16 +407,13 @@ pub struct Queue {
 
 impl Queue {
     fn put<T>(&self, at: usize, value: T) {
-        assert!(at + size_of::<T>() <= FRAME_SIZE as usize);
-        // SAFETY: the page is mapped and only for this queue. The device can use it at
-        // the same time, so there are no references to it.
-        unsafe { ((self.address + at as u64) as *mut T).write_volatile(value) }
+        // SAFETY: the page is mapped and only for this queue.
+        unsafe { put(self.address, at, value) }
     }
 
     fn get<T: Copy>(&self, at: usize) -> T {
-        assert!(at + size_of::<T>() <= FRAME_SIZE as usize);
         // SAFETY: as above. Callers only read numbers.
-        unsafe { ((self.address + at as u64) as *const T).read_volatile() }
+        unsafe { get(self.address, at) }
     }
 
     /// Writes to the driver's part of the page, which starts at [`QUEUE_ROOM`].
