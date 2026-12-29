@@ -1261,7 +1261,29 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started lxqt-config"),
-            Pause(100_000),
+            // The one page that is about looks.
+            Pixel(354, 236, 0x3d_ae_e9),
+            Point(368, 246),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started lxqt-config-appearance"),
+            Pixel(358, 231, 0x47_93_e8),
+            // Its list of themes, where the light one is chosen.
+            Point(397, 325),
+            Button(true),
+            Button(false),
+            Pixel(700, 481, 0x3c_8c_e6),
+            Point(573, 228),
+            Button(true),
+            Button(false),
+            Pixel(700, 229, 0x46_93_e7),
+            Point(888, 597),
+            Button(true),
+            Button(false),
+            // The panel is another program, and follows at once.
+            Pixel(900, 790, 0x00_29_3e),
             Quit,
         ],
         ..Test::AS_RUN
@@ -4007,7 +4029,11 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
         }
-        let lxqt = test.name.starts_with("lxqt").then(lxqt::parts).transpose()?;
+        let lxqt = test
+            .name
+            .starts_with("lxqt")
+            .then(lxqt::parts)
+            .transpose()?;
         if test.qt_test {
             add_program("qt-test", qt::test_program()?, "user/qt/test/qt-test.needs")?;
         }

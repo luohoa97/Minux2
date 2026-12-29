@@ -44,8 +44,8 @@ use rt::{
     picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, COMPOSITOR, CONSOLE, LAUNCHER, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART, SERVICES, SOUND,
-        SPACE,
+        self, COMPOSITOR, CONSOLE, LAUNCHER, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART,
+        SERVICES, SOUND, SPACE,
     },
     start::{self, Builder, Full, Mode, Needs, Network},
 };
