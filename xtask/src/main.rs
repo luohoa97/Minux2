@@ -123,12 +123,14 @@ enum Step {
     Wiggle(usize),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
+    /// Gives a program half a second, for when nothing on the screen says that it's done.
+    Settle,
     /// Turns the computer off.
     Quit,
 }
 use Step::{
-    Attach, Button, Keys, Log, Move, Pixel, Point, Quit, RightButton, Screen, Serial, Shake,
-    Terminal, Type, Wheel, Wiggle, Window,
+    Attach, Button, Keys, Log, Move, Pixel, Point, Quit, RightButton, Screen, Serial, Settle,
+    Shake, Terminal, Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -1313,20 +1315,22 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             Terminal(240, 170, "> _"),
-            // By its title.
+            // By its title. The terminal gets the click, and asks labwc to move it.
             Point(640, 151),
             Button(true),
+            Settle,
             Point(600, 130),
             Point(540, 101),
-            Button(false),
             Terminal(140, 120, "> _"),
+            Button(false),
             // By its corner. The frame around it is gray.
             Point(948, 608),
             Button(true),
+            Settle,
             Point(1000, 650),
             Point(1050, 670),
-            Button(false),
             Pixel(1049, 400, 0xcccccc),
+            Button(false),
             Terminal(140, 120, "> _"),
             // Minimizes it, with the second entry of its menu.
             Keys("alt-spc"),
@@ -3119,6 +3123,10 @@ impl Step {
                     thread::sleep(Duration::from_millis(40));
                     true
                 }
+                Settle => {
+                    thread::sleep(Duration::from_millis(500));
+                    true
+                }
                 Quit => {
                     writeln!(monitor, "quit")?;
                     true
@@ -3141,7 +3149,7 @@ impl Step {
             Attach => "ended before the terminal was there".into(),
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
-            Quit => "ended by itself".into(),
+            Settle | Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | RightButton(_) | Shake(_) | Wheel(_) | Wiggle(_) => {
                 "ended before using the mouse".into()
             }
