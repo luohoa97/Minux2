@@ -15,13 +15,10 @@ use rt::{
     start::capability,
 };
 
-/// How many samples wait at a time. Doom makes more with each picture, 35 times a second.
-/// `glue/sound.h` says the same.
-///
-/// The first is for effects, which have to come soon: 45 milliseconds. The second is for
-/// music. Nobody hears when that is late, but everybody hears a gap when a picture takes
-/// longer, so it's 167 milliseconds.
-const AHEAD: [usize; 2] = [2160, 8000];
+/// How many samples wait at a time: 167 milliseconds. Doom makes more with each picture, 35
+/// times a second, but everybody hears a gap when one takes longer. `glue/sound.h` says the
+/// same.
+const AHEAD: usize = 8000;
 
 /// The pages for the samples. Nothing else here uses addresses like these.
 const BUFFERS: u64 = 0x5000_0000_0000;
@@ -65,8 +62,20 @@ extern "C" fn minux_sound_room(kind: c_int) -> c_int {
     let kind = kind as usize;
     let waiting = sound().as_mut().map(|sounds| sounds[kind].waiting());
     match waiting {
-        Some(Ok(waiting)) => AHEAD[kind].saturating_sub(waiting) as c_int,
+        Some(Ok(waiting)) => AHEAD.saturating_sub(waiting) as c_int,
         // The service is gone. The game goes on without it.
+        _ => 0,
+    }
+}
+
+/// Takes back what waits, except for the next `keep` samples. Returns how many that were.
+#[unsafe(no_mangle)]
+extern "C" fn minux_sound_take_back(kind: c_int, keep: c_int) -> c_int {
+    let taken = sound()
+        .as_mut()
+        .map(|sounds| sounds[kind as usize].take_back(keep as usize));
+    match taken {
+        Some(Ok(taken)) => taken as c_int,
         _ => 0,
     }
 }

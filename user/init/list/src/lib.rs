@@ -25,8 +25,9 @@
 //! programs, because it decides the numbers of the capabilities:
 //!
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
-//! `pool`, `all-memory`, `services`, `sound`, `window`, `restart`, `power`,
-//! `file NAME`, `directory PATH read` or `write` (which includes reading), `network RULES`,
+//! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
+//! `ask-for-files`, `restart`, `power`, `file NAME`,
+//! `directory PATH read` or `write` (which includes reading), `network RULES`,
 //! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `endpoint` and `opener NAME...`.
 
 #![no_std]
@@ -73,6 +74,8 @@ pub const NETWORK: &str = "network";
 pub const COMPOSITOR: &str = "compositor";
 /// The role of the one that plays sound.
 pub const SOUND: &str = "sound";
+/// The role of the one that asks people for files.
+pub const PICKER: &str = "picker";
 /// The role of the one that has the memory for programs.
 pub const MEMORY: &str = "memory";
 
@@ -131,6 +134,12 @@ pub enum Extra<'a> {
     Network(&'a str),
     /// Lets the program play sound. It must use the role "sound".
     Sound,
+    /// Lets the program introduce those that it starts to the picker, so that they can ask
+    /// the user for a file. It must use the role "picker".
+    Picker,
+    /// Lets the program itself ask the user for a file, like a line `picker` in a file of
+    /// needs. It must use the role "picker".
+    AskForFiles,
     /// Lets the program open windows, as if a shell had started it: it finds the compositor
     /// on its start page, and never says that it's ready. It must use the role
     /// "compositor".
