@@ -1201,13 +1201,42 @@ const TESTS: &[Test] = &[
         output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Move(1000, 1000),
+            // To the corner. Weston starts the pointer near the other one.
+            Move(1300, 1000),
             Terminal(586, 98, "sh> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
             Keys("esc ret ret ret"),
             Pixel(778, 530, 0x80_01_01),
+            // The number of bullets, on the full screen.
+            Keys("f11"),
+            Pixel(93, 685, 0x5c_01_01),
+            // Nothing happens, but Doom finds out where the mouse is.
+            Keys("shift shift shift shift"),
+            // Half a turn, to the sky behind a window.
+            Move(-640, -400),
+            Pixel(520, 80, 0x97_97_97),
+            Keys("f11"),
+            Pixel(504, 644, 0x5c_01_01),
+            // The button to maximize, and a double click on the title to go back.
+            Move(425, -109),
+            Button(true),
+            Button(false),
+            Pixel(132, 691, 0x5c_01_01),
+            Move(-400, -245),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Pixel(504, 644, 0x5c_01_01),
+            // The bottom right corner, which takes the right edge along.
+            Move(433, 656),
+            Button(true),
+            Move(120, 75),
+            // Weston only starts to resize when Doom asks for it, which takes a moment.
+            Pixel(1218, 500, 0x3d_6f_9e),
+            Button(false),
             Keys("f10"),
             Keys("y"),
             Terminal(586, 98, "sh> doom\nsh> _"),
