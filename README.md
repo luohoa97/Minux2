@@ -79,6 +79,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/gpu/` | The driver for the screen of Weston and labwc. It uses virtio-gpu, the graphics card of virtual machines, or else the picture that the bootloader set up. It also passes on the 3D commands of programs |
 | `user/gpu-test/` | A cube that your computer's GPU draws, or the reason why it can't |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
+| `user/commands/` | What someone can type after our own commands. One struct for each makes its `--help`, its errors and its completions in fish |
 | `user/hang/`, `user/printenv/`, `user/ping/`, `user/sudo/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, asks other computers to answer, and asks who you think you are |
 | `user/fish/` | What changes in fish, and what it needs. The build downloads the rest |
 | `user/snake/` | Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
@@ -229,6 +230,7 @@ The test `fish-gpu` checks what the card draws, and `weston-gpu` restarts the dr
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
 - The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, and *File Associations* has the default programs. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
+- The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
 - Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
 - There is only English so far, no file manager and no notifications. LXQt's parts would talk to each other over D-Bus, which is missing too.
@@ -460,6 +462,8 @@ Init starts every service, gives each only what its list says, and starts it aga
 The computer's power button, or `system_powerdown` in QEMU's monitor, does the same as `poweroff`. Programs get no warning, so save first.
 
 The drivers of the network card and the sound card can crash or restart alone. They are clients of the network and the sound service, which own the memory for packets and sound. A download goes on once the driver is back, and sound has a short gap. If the service itself crashes, the driver and all programs that use it end too. The disk drivers aren't like that yet.
+
+Each of our own commands explains itself with `--help`. To add an option to one, add a field to its struct in `user/commands/src/lib.rs`. They use [getargs-derive](https://crates.io/crates/getargs-derive), which looks like clap. Clap itself needs Rust's standard library, and would make each of these programs five times as large.
 
 Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
 

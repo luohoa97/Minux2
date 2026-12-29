@@ -302,6 +302,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
+name = "commands"
+version = "0.1.0"
+dependencies = [
+ "getargs",
+ "getargs-derive",
+]
+
+[[package]]
 name = "constant_time_eq"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -638,6 +646,33 @@ checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
 dependencies = [
  "typenum",
  "version_check",
+]
+
+[[package]]
+name = "getargs"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "084c6b182b01dec54ff12986b9cc8859a9b0d92b074f878c382a4481a070e66e"
+
+[[package]]
+name = "getargs-derive"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f917a6a798791ab4dee759222c9ae3d6c55254b80fc36261bf2a00fd6b55f3e"
+dependencies = [
+ "getargs",
+ "getargs-derive-macros",
+]
+
+[[package]]
+name = "getargs-derive-macros"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d8296c83aad13605fcb407135cf737dedaafbfadc5ace40a1759b034d6a6273d"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -1244,6 +1279,7 @@ name = "ping"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "commands",
  "minux-libc",
  "rt",
 ]
@@ -1266,6 +1302,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 name = "printenv"
 version = "0.1.0"
 dependencies = [
+ "commands",
  "minux-libc",
  "rt",
 ]
@@ -1448,6 +1485,7 @@ name = "service"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "commands",
  "minux-libc",
  "rt",
 ]
@@ -1503,6 +1541,8 @@ name = "snake"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "commands",
+ "minux-libc",
  "rt",
  "snake-game",
  "window",
@@ -2029,6 +2069,7 @@ dependencies = [
  "build-c",
  "clap",
  "clap_complete",
+ "commands",
  "ext2",
  "fatfs",
  "flate2",

@@ -52,8 +52,8 @@ pub enum Kind {
 /// A thread's frames hold its kernel stack.
 pub const THREAD_FRAMES: u32 = 4;
 
-/// A table of capabilities has room for 256 of them.
-pub const TABLE_FRAMES: u32 = 2;
+/// A table of capabilities has room for 1024 of them.
+pub const TABLE_FRAMES: u32 = 8;
 
 impl Kind {
     /// How many frames an object takes. Regions of untyped memory have any size.

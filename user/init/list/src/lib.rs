@@ -75,7 +75,7 @@ pub const MAX_USES: usize = 192;
 /// How many openers a whole list can have.
 pub const MAX_OPENERS: usize = 8;
 /// How many extras a service can have.
-pub const MAX_EXTRAS: usize = 16;
+pub const MAX_EXTRAS: usize = 24;
 /// The role of the service that has the directories.
 pub const FILES: &str = "files";
 /// The role of the one that has the internet.
@@ -230,7 +230,8 @@ pub struct Service<'a> {
     /// `file` doesn't count.
     pub loaded: Option<&'a str>,
     pub argument: u64,
-    /// Everything it has comes from this many frames, its extra memory included.
+    /// Everything it has comes from this many frames, its extra memory included. Only its
+    /// table of handles comes on top.
     pub frames: u64,
     /// It starts once all of these are ready.
     pub uses: &'a [Use<'a>],
