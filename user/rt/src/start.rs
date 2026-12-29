@@ -20,11 +20,6 @@ pub fn capability(name: &str) -> Result<u64, Error> {
     page().capability(name).ok_or(Error::BadHandle)
 }
 
-/// The handle of a file that this program got.
-pub fn file(name: &str) -> Result<u64, Error> {
-    page().file(name).ok_or(Error::BadHandle)
-}
-
 /// An environment variable.
 pub fn variable(name: &str) -> Option<&'static str> {
     page().variable(name)

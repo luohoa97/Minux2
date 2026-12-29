@@ -15,7 +15,7 @@ mod words;
 
 pub use arguments::{Arguments, Mode};
 pub use environment::Environment;
-pub use needs::{MAX_FILES, Needs, Network};
+pub use needs::{Needs, Network};
 pub use path::Path;
 pub use words::{Unclear, Words};
 
@@ -34,9 +34,6 @@ const ARGUMENT: u8 = 1;
 const VARIABLE: u8 = 2;
 /// With the handle plus one, and a name.
 const CAPABILITY: u8 = 3;
-
-/// Comes before the name of a file, among the capabilities.
-const FILE: &str = "file:";
 
 /// Writes a start page.
 pub struct Builder {
@@ -95,13 +92,6 @@ impl Builder {
         let handle = u8::try_from(handle + 1).map_err(|_| Full)?;
         self.add(&[CAPABILITY, handle], &[name])
     }
-
-    /// The same for a file. Programs find it with a prefix, so that no file can
-    /// pass for something else.
-    pub fn file(&mut self, name: &str, handle: u64) -> Result<(), Full> {
-        let handle = u8::try_from(handle + 1).map_err(|_| Full)?;
-        self.add(&[CAPABILITY, handle], &[FILE, name])
-    }
 }
 
 /// Reads a start page.
@@ -141,17 +131,6 @@ impl<'a> Page<'a> {
     pub fn variable(self, name: &str) -> Option<&'a str> {
         let mut all = self.environment().filter_map(|text| text.to_str().ok());
         all.find_map(|text| text.strip_prefix(name)?.strip_prefix('='))
-    }
-
-    /// What a file is called, if this is the name of a capability for one.
-    pub fn file_name(name: &str) -> Option<&str> {
-        name.strip_prefix(FILE)
-    }
-
-    /// The handle of a file.
-    pub fn file(self, name: &str) -> Option<u64> {
-        let mut all = self.capabilities();
-        all.find_map(|(other, handle)| (Self::file_name(other)? == name).then_some(handle))
     }
 
     /// The names of all capabilities, with their handles.
