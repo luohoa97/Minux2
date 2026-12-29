@@ -1094,6 +1094,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libdrm"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "minux-libc",
+]
+
+[[package]]
 name = "libjpeg"
 version = "0.1.0"
 dependencies = [
@@ -1188,6 +1196,16 @@ dependencies = [
 [[package]]
 name = "memory-core"
 version = "0.1.0"
+
+[[package]]
+name = "mesa"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libdrm",
+ "libwayland",
+ "minux-libc",
+]
 
 [[package]]
 name = "minimal-lexical"
@@ -2092,6 +2110,16 @@ version = "0.1.0"
 dependencies = [
  "minux-libc",
  "rt",
+]
+
+[[package]]
+name = "weston-simple-egl"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-archive",
+ "libwayland",
+ "mesa",
 ]
 
 [[package]]

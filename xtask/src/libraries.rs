@@ -115,13 +115,19 @@ const LIBRARIES: &[Library] = &[
     Library {
         name: "libwayland",
         archive: "wayland",
-        packages: &["wayland-client", "wayland-cursor", "wayland-server"],
+        packages: &[
+            "wayland-client",
+            "wayland-cursor",
+            "wayland-server",
+            "wayland-egl",
+        ],
         version: "1.26.0",
         needs: "",
         directory: "",
         headers: &[
             ("source/src", &["wayland-*.h"]),
             ("source/cursor", &["wayland-cursor.h"]),
+            ("source/egl", &["wayland-egl*.h"]),
             ("config/generated", &["wayland-*.h"]),
         ],
     },
@@ -167,7 +173,38 @@ const LIBRARIES: &[Library] = &[
         directory: "",
         headers: &[("source/include/xkbcommon", &["*.h"])],
     },
+    Library {
+        name: "libdrm",
+        archive: "drm",
+        packages: &["libdrm"],
+        version: "2.4.134",
+        needs: "",
+        directory: "libdrm",
+        headers: &[
+            ("source", &["xf86drm.h", "xf86drmMode.h", "libsync.h"]),
+            ("source/include/drm", &["*.h"]),
+        ],
+    },
+    Library {
+        name: "mesa",
+        archive: "mesa",
+        packages: &["egl", "glesv2", "gbm"],
+        version: "26.2.8",
+        needs: "libdrm wayland-client",
+        directory: "",
+        headers: &[
+            ("source/include/EGL", &["*.h"]),
+            ("source/include/GLES", &["*.h"]),
+            ("source/include/GLES2", &["*.h"]),
+            ("source/include/GLES3", &["*.h"]),
+            ("source/include/KHR", &["*.h"]),
+            ("source/src/gbm/main", &["gbm.h"]),
+        ],
+    },
 ];
+
+/// Other names that programs look for, and the archive that has it all.
+const ALIASES: &[(&str, &str)] = &[("EGL", "mesa"), ("GLESv2", "mesa")];
 
 /// Adds all of them to a sysroot.
 pub fn add(sysroot: &Path) -> Result<()> {
@@ -176,6 +213,12 @@ pub fn add(sysroot: &Path) -> Result<()> {
     let library = sysroot.join("lib");
     let packages = library.join("pkgconfig");
     fs::create_dir_all(&packages)?;
+    for (name, archive) in ALIASES {
+        fs::write(
+            library.join(format!("lib{name}.a")),
+            format!("INPUT(-l{archive})\n"),
+        )?;
+    }
     for this in LIBRARIES {
         let archive = format!("lib{}.a", this.archive);
         // CMake doesn't know what a static library needs. The linker does if the library
@@ -200,8 +243,11 @@ pub fn add(sysroot: &Path) -> Result<()> {
         for (directory, patterns) in this.headers {
             // What follows these is how programs name the header.
             let inside = [
+                "source/include/drm",
                 "source/include",
+                "source/src/gbm/main",
                 "source/src",
+                "source/egl",
                 "source/cursor",
                 "config/generated",
             ]
