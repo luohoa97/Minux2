@@ -68,7 +68,7 @@ pub fn is_for_programs(badge: u64) -> bool {
 
 /// The answer to a program: the label, the words, and maybe a new capability to hand over,
 /// with its rights.
-pub type Answer = (Message, Option<(u64, u8)>);
+pub type Answer = (Message, Option<Sent>);
 
 /// A list in memory that only gets there, page by page, once it's used. It stays there for
 /// the next program.
@@ -194,6 +194,9 @@ enum Taker {
     Program(usize),
     Screen,
 }
+
+/// A capability in an answer, and the rights that it gets there.
+type Sent = (u64, u8);
 
 /// Someone who uses a resource of another program.
 #[derive(Clone, Copy)]
@@ -698,7 +701,7 @@ impl Programs {
         &mut self,
         notification: Notification,
         card: &mut Card,
-    ) -> Result<([u64; 4], Option<(u64, u8)>), Failure> {
+    ) -> Result<([u64; 4], Option<Sent>), Failure> {
         let kind = card.kind().ok_or(Failure::Refused)?;
         let free = self.programs.iter().position(|p| p.state == State::Free);
         let Some(i) = free.filter(|_| card.free_slots() > 0) else {
