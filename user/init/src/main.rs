@@ -390,8 +390,13 @@ impl Init {
         let read_write = rights::READ | rights::WRITE;
         let (handle, keep) = match extra {
             Extra::Log => (copy(init::LOG, rights::ALL, 0)?, rights::WRITE),
-            Extra::Ports(first, last) => (narrow(init::PORTS, first, last)?, read_write),
-            Extra::Interrupt(line) => (narrow(init::INTERRUPTS, line, line)?, rights::WRITE),
+            Extra::Ports(first, last) => {
+                (narrow(init::PORTS, first.into(), last.into())?, read_write)
+            }
+            Extra::Interrupt(line) => (
+                narrow(init::INTERRUPTS, line.into(), line.into())?,
+                rights::WRITE,
+            ),
             Extra::Screen => (copy(init::SCREEN, rights::ALL, 0)?, read_write),
             Extra::OwnSpace => (copy(child.space, rights::ALL, 0)?, rights::WRITE),
             Extra::Memory(frames) | Extra::ProgramMemory(frames) => {

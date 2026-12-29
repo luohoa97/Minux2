@@ -42,9 +42,9 @@ pub fn copy_to(table: u64, handle: u64, rights: u8, badge: u64) -> Result<u64, E
     value(abi::COPY, [handle, rights.into(), badge, table])
 }
 
-/// Copies a capability for only some of its ports or interrupts.
-pub fn narrow(handle: u64, first: u16, last: u16) -> Result<u64, Error> {
-    value(abi::NARROW, [handle, first.into(), last.into(), 0])
+/// Copies a capability for only some of its ports, interrupts or frames of registers.
+pub fn narrow(handle: u64, first: u64, last: u64) -> Result<u64, Error> {
+    value(abi::NARROW, [handle, first, last, 0])
 }
 
 pub fn delete(handle: u64) -> Result<(), Error> {
@@ -143,6 +143,32 @@ pub fn port_write(ports: u64, port: u16, value: u8) -> Result<(), Error> {
 
 pub fn port_write_16(ports: u64, port: u16, value: u16) -> Result<(), Error> {
     simple(abi::PORT_WRITE_16, [ports, port.into(), value.into()])
+}
+
+pub fn port_read_32(ports: u64, port: u16) -> Result<u32, Error> {
+    value(abi::PORT_READ_32, [ports, port.into(), 0, 0]).map(|value| value as u32)
+}
+
+pub fn port_write_32(ports: u64, port: u16, value: u32) -> Result<(), Error> {
+    simple(abi::PORT_WRITE_32, [ports, port.into(), value.into()])
+}
+
+/// Maps one page of device registers. See [`abi::MAP_REGISTERS`].
+///
+/// # Safety
+/// As for [`map`]. The device must not break this program's memory safety.
+pub unsafe fn map_registers(
+    space: u64,
+    registers: u64,
+    address: u64,
+    frame: u64,
+) -> Result<(), Error> {
+    value(abi::MAP_REGISTERS, [space, registers, address, frame]).map(|_| ())
+}
+
+/// Says where a frame is in physical memory. See [`abi::FRAME_ADDRESS`].
+pub fn frame_address(dma: u64, frame: u64) -> Result<u64, Error> {
+    value(abi::FRAME_ADDRESS, [dma, frame, 0, 0])
 }
 
 /// Talks to a hypervisor. See [`abi::PORT_EXCHANGE`].

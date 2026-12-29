@@ -14,12 +14,64 @@ use kcore::{
 /// that neither the direct map nor the kernel image reaches.
 const DEVICES: u64 = 0xffff_ff00_0000_0000;
 
+/// Physical addresses that can't be the registers of a device that programs may
+/// have, in frames.
+#[derive(Clone, Copy)]
+pub struct Occupied {
+    ranges: [(u32, u32); Self::MAX],
+    count: usize,
+}
+
+impl Occupied {
+    const MAX: usize = 64;
+
+    /// Everything that the bootloader knows about, which is memory of any kind and
+    /// the screen. Also the old devices below 1 MiB and the interrupt controllers.
+    fn collect() -> Self {
+        let mut all = Self {
+            ranges: [(0, 0); Self::MAX],
+            count: 0,
+        };
+        all.add(0..0x10_0000);
+        all.add(0xfec0_0000..0xff00_0000);
+        for region in limine::memory_map().into_iter().flatten() {
+            all.add(region.range());
+        }
+        all
+    }
+
+    fn add(&mut self, range: Range<u64>) {
+        let first = u32::try_from(range.start / FRAME_SIZE);
+        let end = range.end.div_ceil(FRAME_SIZE);
+        // No capability reaches what is beyond these numbers.
+        let Ok(first) = first else { return };
+        let end = u32::try_from(end).unwrap_or(u32::MAX);
+        if self.count > 0 && self.ranges[self.count - 1].1 == first {
+            self.ranges[self.count - 1].1 = end;
+            return;
+        }
+        assert!(self.count < Self::MAX, "too many regions of memory");
+        self.ranges[self.count] = (first, end);
+        self.count += 1;
+    }
+
+    pub fn contains(&self, frame: u32) -> bool {
+        let ranges = &self.ranges[..self.count];
+        // The very last frame could be cut off above.
+        frame == u32::MAX
+            || ranges
+                .iter()
+                .any(|(first, end)| (*first..*end).contains(&frame))
+    }
+}
+
 pub struct Memory {
     pub frames: FrameAllocator<'static>,
     pub space: AddressSpace,
     pub direct_map: DirectMap,
     /// For the objects that programs make after boot. One for every frame.
     pub records: &'static mut [Record],
+    pub occupied: Occupied,
     next_device: u64,
 }
 
@@ -89,6 +141,7 @@ pub unsafe fn init() -> Memory {
         space,
         direct_map,
         records,
+        occupied: Occupied::collect(),
         next_device: DEVICES,
     }
 }

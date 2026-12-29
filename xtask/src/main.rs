@@ -370,6 +370,7 @@ const TESTS: &[Test] = &[
     program_test!("devices", 23),
     program_test!("screen", 24),
     program_test!("files", 25),
+    program_test!("registers", 26),
     c_test!(
         "c-library",
         1,

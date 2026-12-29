@@ -62,9 +62,11 @@ pub fn start_init(
                 Object::Log,
                 Object::Memory(space),
                 Object::Memory(table),
-                Object::Ports(everything(0, u16::MAX)),
+                Object::Ports(everything(0, u16::MAX.into())),
                 Object::Interrupts(everything(0, 15)),
                 Object::Screen,
+                Object::Registers(everything(0, u32::MAX)),
+                Object::Dma,
             ];
             let memory = regions.into_iter().flatten().map(Object::Memory);
             let count_files = files.iter().flatten().count();
@@ -82,7 +84,7 @@ pub fn start_init(
 
 const _: () = assert!(init::LOG == 0 && init::SPACE == 1 && init::CAPABILITIES == 2);
 const _: () = assert!(init::PORTS == 3 && init::INTERRUPTS == 4 && init::SCREEN == 5);
-const _: () = assert!(init::FIRST_REGION == 6);
+const _: () = assert!(init::REGISTERS == 6 && init::DMA == 7 && init::FIRST_REGION == 8);
 
 /// Loads and starts a program with memory from `region`. `prepare` fills its
 /// capability table and returns its argument.

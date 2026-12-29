@@ -4,7 +4,7 @@ use crate::{
     interrupts, ipc,
     kernel::{self, Kernel},
     paging::Access,
-    port::{inb, outb, outw},
+    port::{inb, inl, outb, outl, outw},
     serial,
     thread::{self, ExitStatus, Program, Progress},
     timer,
@@ -119,6 +119,16 @@ pub fn handle(frame: *mut TrapFrame) {
                 let (_, file) = kernel.file(b)?;
                 kernel.map_file(space, file, c, d).map(|()| None)
             }
+            abi::MAP_REGISTERS => {
+                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                kernel.map_registers(space, b, c, d).map(|()| None)
+            }
+            abi::FRAME_ADDRESS => {
+                kernel.check_device(a, Rights::READ, |object| object == Object::Dma)?;
+                let both = Rights::READ.union(Rights::WRITE);
+                let frame = kernel.find(b, Kind::Frame, both)?;
+                Ok(Some(frame.frame().address()))
+            }
             abi::START => {
                 let thread = kernel.find(a, Kind::Thread, Rights::WRITE)?;
                 let program = Program {
@@ -136,8 +146,9 @@ pub fn handle(frame: *mut TrapFrame) {
             }
             abi::PORT_READ => {
                 let port = port(kernel, a, b, Rights::READ)?;
-                // SAFETY: init decides which programs get a device's ports, and
-                // it must not give out any that can start DMA.
+                // SAFETY: init decides which programs get a device's ports. Some
+                // can make a device change any memory, such as those of the PCI
+                // bus. Whoever gets those is trusted like the kernel.
                 Ok(Some(u64::from(unsafe { inb(port) })))
             }
             abi::PORT_WRITE => {
@@ -153,6 +164,18 @@ pub fn handle(frame: *mut TrapFrame) {
                 let value = u16::try_from(c).map_err(|_| Error::BadArgument)?;
                 // SAFETY: as above.
                 unsafe { outw(port, value) };
+                Ok(None)
+            }
+            abi::PORT_READ_32 => {
+                let port = four_ports(kernel, a, b, Rights::READ)?;
+                // SAFETY: as above.
+                Ok(Some(u64::from(unsafe { inl(port) })))
+            }
+            abi::PORT_WRITE_32 => {
+                let port = four_ports(kernel, a, b, Rights::WRITE)?;
+                let value = u32::try_from(c).map_err(|_| Error::BadArgument)?;
+                // SAFETY: as above.
+                unsafe { outl(port, value) };
                 Ok(None)
             }
             _ => Err(Error::UnknownSyscall),
@@ -258,7 +281,7 @@ fn line(kernel: &Kernel, handle: u64) -> Result<u16, Error> {
     let mut line = None;
     kernel.check_device(handle, Rights::WRITE, |object| match object {
         Object::Interrupts(span) => {
-            line = span.single();
+            line = span.single().and_then(|line| u16::try_from(line).ok());
             true
         }
         _ => false,
@@ -274,10 +297,7 @@ fn exchange_port(
     values: [u64; 3],
 ) -> Result<[u32; 4], Error> {
     let both = Rights::READ.union(Rights::WRITE);
-    let first = port(kernel, handle, first, both)?;
-    for next in 1..4 {
-        port(kernel, handle, u64::from(first) + next, both)?;
-    }
+    let first = four_ports(kernel, handle, first, both)?;
     let mut registers = [0; 3];
     for (register, value) in registers.iter_mut().zip(values) {
         *register = u32::try_from(value).map_err(|_| Error::BadArgument)?;
@@ -292,7 +312,7 @@ fn port(kernel: &Kernel, handle: u64, port: u64, needed: Rights) -> Result<u16, 
     let mut covered = false;
     kernel.check_device(handle, needed, |object| match object {
         Object::Ports(span) => {
-            covered = span.contains(port);
+            covered = span.contains(port.into());
             true
         }
         _ => false,
@@ -302,6 +322,15 @@ fn port(kernel: &Kernel, handle: u64, port: u64, needed: Rights) -> Result<u16, 
     } else {
         Err(Error::BadArgument)
     }
+}
+
+/// Checks a port and the three after it.
+fn four_ports(kernel: &Kernel, handle: u64, first: u64, needed: Rights) -> Result<u16, Error> {
+    let port = port(kernel, handle, first, needed)?;
+    for next in 1..4 {
+        self::port(kernel, handle, first + next, needed)?;
+    }
+    Ok(port)
 }
 
 /// The interrupt controllers, the timer and COM1 stay with the kernel.
