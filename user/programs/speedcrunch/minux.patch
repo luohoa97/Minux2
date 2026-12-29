@@ -1,0 +1,347 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 0c58f8f..f597654 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -29,7 +29,7 @@ if(ENABLE_UPDATE_CHECKS)
+     add_compile_definitions(SPEEDCRUNCH_ENABLE_UPDATE_CHECKS)
+ endif()
+ 
+-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Widgets Help Network LinguistTools)
++find_package(Qt6 6.4 REQUIRED COMPONENTS Core Widgets Network)
+ qt_standard_project_setup()
+ message(STATUS "Found Qt version: ${Qt6_VERSION}")
+ 
+@@ -203,7 +203,6 @@ set(HTML_DOCS_DIR
+     "${CMAKE_CURRENT_SOURCE_DIR}/../doc/build_html_embedded"
+     CACHE PATH
+     "Path to the HTML manual. Defaults to the bundled prebuilt copy.")
+-set(speedcrunch_RESOURCES ${speedcrunch_RESOURCES} ${HTML_DOCS_DIR}/manual.qrc)
+ 
+ if(WIN32)
+     add_executable(${APPLICATION_NAME} WIN32 ${speedcrunch_SOURCES} ${speedcrunch_RESOURCES} ${WIN32_RES_FILE})
+@@ -244,22 +243,6 @@ if(STRIP_BINARY)
+     endif()
+ endif()
+ 
+-file(GLOB speedcrunch_TS_SOURCES CONFIGURE_DEPENDS
+-    "${CMAKE_CURRENT_SOURCE_DIR}/resources/locale/*.ts")
+-qt_add_translations(${APPLICATION_NAME}
+-    TS_FILES ${speedcrunch_TS_SOURCES}
+-    LUPDATE_OPTIONS -no-obsolete
+-    QM_FILES_OUTPUT_VARIABLE speedcrunch_QM_FILES
+-)
+-set(speedcrunch_TRANSLATION_TARGETS ${APPLICATION_NAME})
+-# Qt creates this target later, so it can't be looked up here. Qt 6.7 and
+-# later name it after the project, older Qt after the target.
+-if(Qt6LinguistTools_VERSION VERSION_LESS 6.7)
+-    set(speedcrunch_LRELEASE_TARGET ${APPLICATION_NAME}_lrelease)
+-else()
+-    set(speedcrunch_LRELEASE_TARGET ${PROJECT_NAME}_lrelease)
+-endif()
+-
+ target_compile_definitions(${APPLICATION_NAME}
+     PRIVATE
+         $<$<BOOL:${ENABLE_STARTUP_DIAGNOSTICS}>:SPEEDCRUNCH_ENABLE_STARTUP_DIAGNOSTICS>
+@@ -272,7 +255,7 @@ add_custom_target(confclean
+     COMMAND rm -rf Makefile CMakeFiles/ CMakeCache.txt cmake_install.cmake DartTestfile.txt install_manifest.txt
+     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+ 
+-set(QT_LIBRARIES Qt6::Widgets Qt6::Help Qt6::Network Qt6::Core)
++set(QT_LIBRARIES Qt6::Widgets Qt6::Network Qt6::Core)
+ target_link_libraries(${APPLICATION_NAME} PRIVATE ${QT_LIBRARIES})
+ 
+ if(BUILD_TESTING)
+@@ -451,19 +434,6 @@ if(BUILD_TESTING)
+     endif()
+ endif()
+ 
+-# Embed the same generated catalogs in the application and test executables.
+-# Make and Visual Studio copy the lrelease rule into every target that embeds
+-# the catalogs. Build them once first, so the copies find them up to date
+-# instead of all writing the same files at the same time.
+-foreach(translation_target IN LISTS speedcrunch_TRANSLATION_TARGETS)
+-    add_dependencies(${translation_target} ${speedcrunch_LRELEASE_TARGET})
+-    qt_add_resources(${translation_target} "${translation_target}_translations"
+-        PREFIX "/locale"
+-        BASE "${CMAKE_CURRENT_BINARY_DIR}"
+-        FILES ${speedcrunch_QM_FILES}
+-    )
+-endforeach()
+-
+ include_directories("${CMAKE_CURRENT_BINARY_DIR}" thirdparty core gui math)
+ 
+ ################################# INSTALL ######################################
+diff --git a/src/core/manualserver.cpp b/src/core/manualserver.cpp
+index 8cc9acd..88f9112 100644
+--- a/src/core/manualserver.cpp
++++ b/src/core/manualserver.cpp
+@@ -4,84 +4,14 @@
+ 
+ 
+ #include "core/manualserver.h"
+-#include "core/settings.h"
++#include <QByteArray>
++#include <QUrl>
+ 
+-#include <QtCore/QDir>
+-#include <QtCore/QLocale>
+-#include <QFile>
+-#include <QtHelp/QHelpEngineCore>
+-#include <QtHelp/QHelpLink>
+-#include <QString>
+-#include <QMap>
+-#include <QEvent>
+-
+-#define FALLBACK_LANG "en_US"
+-
+-#define COPY_OVERWRITE(source, dest) \
+-    if (QFile::exists(dest)) \
+-        QFile::remove(dest); \
+-    QFile::copy(source, dest);
+-
+-#define QHC_NAME(lang) ("manual-" + QString(lang) + ".qhc")
+-#define QCH_NAME(lang) ("manual-" + QString(lang) + ".qch")
+-#define QHC_RES_PATH(lang) (":/manual/" + QHC_NAME(lang))
+-#define QCH_RES_PATH(lang) (":/manual/" + QCH_NAME(lang))
++// Without Qt's help library, there is no manual.
+ 
+ ManualServer* ManualServer::s_instance = nullptr;
+ 
+-QString ManualServer::deployDocs()
+-{
+-    QString dest = Settings::getCachePath() + "/manual/";
+-    QDir qdir;
+-    qdir.mkpath(dest);
+-    QString lang = Settings::instance()->language;
+-    m_deployedLanguage = lang;
+-    if (lang == "C")
+-        lang = QLocale().name();
+-
+-    if (!isSupportedLanguage(lang)) {
+-        // Extract the language from the locale and try to find a generic translation for it
+-        QStringList languages = QLocale((QLocale(lang).language())).uiLanguages();
+-        lang = FALLBACK_LANG;
+-        for (int i = 0; i < languages.size(); ++i) {
+-            QString extra_lang = languages[i].replace('-', '_');
+-            if (isSupportedLanguage(extra_lang)) {
+-                lang = extra_lang;
+-                break;
+-            }
+-        }
+-    }
+-
+-    QFile::remove(dest + QHC_NAME(lang));
+-    QFile::remove(dest + QCH_NAME(lang));
+-
+-    QFile::copy(QHC_RES_PATH(lang), dest + QHC_NAME(lang));
+-    QFile::copy(QCH_RES_PATH(lang), dest + QCH_NAME(lang));
+-
+-    QFile qhc(dest + QHC_NAME(lang));
+-    qhc.setPermissions(QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner);
+-    QFile qch(dest + QCH_NAME(lang));
+-    qch.setPermissions(QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner);
+-
+-    return dest + "manual-" + lang + ".qhc";
+-}
+-
+-bool ManualServer::isSupportedLanguage(const QString& lang) {
+-  return (QFile(QHC_RES_PATH(lang)).exists() && QFile(QCH_RES_PATH(lang)).exists());
+-}
+-
+-void ManualServer::setupHelpEngine()
+-{
+-    QString collectionFile = deployDocs() ;
+-
+-    m_helpEngine = new QHelpEngineCore(collectionFile, this);
+-
+-    QStringList filters = m_helpEngine->customFilters();
+-    if (!filters.isEmpty())
+-        m_helpEngine->setCurrentFilter(filters.first());
+-}
+-
+-ManualServer *ManualServer::instance()
++ManualServer* ManualServer::instance()
+ {
+     if (!s_instance)
+         s_instance = new ManualServer();
+@@ -90,50 +20,28 @@ ManualServer *ManualServer::instance()
+ 
+ QUrl ManualServer::homePage()
+ {
+-    ensureCorrectLanguage();
+-    if (!m_helpEngine)
+-        return QUrl();
+-    auto docs = m_helpEngine->documentsForKeyword("SpeedCrunch");
+-    if (!docs.isEmpty()) {
+-        return docs[0].url;
+-    }
+     return QUrl();
+ }
+ 
+-QUrl ManualServer::urlForKeyword(const QString& keyword)
++QUrl ManualServer::urlForKeyword(const QString&)
+ {
+-    ensureCorrectLanguage();
+-    if (!m_helpEngine)
+-        return QUrl();
+-    auto constants = m_helpEngine->documentsForIdentifier(QString("constant.%1").arg(keyword));
+-    if (!constants.isEmpty()) {
+-        return constants[0].url;
+-    }
+-    auto functions = m_helpEngine->documentsForIdentifier(QString("function.%1").arg(keyword));
+-    if (!functions.isEmpty()) {
+-        return functions[0].url;
+-    }
+     return QUrl();
+ }
+ 
+-QByteArray ManualServer::fileData(const QUrl &url)
++QByteArray ManualServer::fileData(const QUrl&)
+ {
+-    ensureCorrectLanguage();
+-    return m_helpEngine->fileData(url);
++    return QByteArray();
+ }
+ 
+-void ManualServer::languageChanged()
++bool ManualServer::isSupportedLanguage(const QString&)
+ {
+-    setupHelpEngine();
++    return false;
+ }
+ 
+ void ManualServer::ensureCorrectLanguage()
+ {
+-    if (Settings::instance()->language != m_deployedLanguage)
+-        languageChanged();
+ }
+ 
+ ManualServer::ManualServer()
+ {
+-    m_helpEngine = nullptr;
+ }
+diff --git a/src/core/manualserver.h b/src/core/manualserver.h
+index 1899e40..88e7641 100644
+--- a/src/core/manualserver.h
++++ b/src/core/manualserver.h
+@@ -8,8 +8,6 @@
+ #include <QObject>
+ #include <QMap>
+ 
+-class QHelpEngineCore;
+-
+ class QCloseEvent;
+ class QUrl;
+ class QString;
+@@ -18,10 +16,6 @@ class QByteArray;
+ class ManualServer : public QObject {
+     Q_OBJECT
+ 
+-private:
+-    QString deployDocs();
+-    void setupHelpEngine();
+-
+ public:
+     static ManualServer* instance();
+     QUrl homePage();
+@@ -36,11 +30,7 @@ private:
+     ManualServer();
+     Q_DISABLE_COPY(ManualServer)
+ 
+-    void languageChanged();
+-
+-    QHelpEngineCore *m_helpEngine;
+     static ManualServer* s_instance;
+-    QString m_deployedLanguage;
+ };
+ 
+ #endif // CORE_MANUALSERVER_H
+diff --git a/src/core/singleinstance.cpp b/src/core/singleinstance.cpp
+index f620f9c..69334b7 100644
+--- a/src/core/singleinstance.cpp
++++ b/src/core/singleinstance.cpp
+@@ -153,6 +153,10 @@ bool SingleInstance::notifyRunningInstance(const QString& name, const LaunchRequ
+ 
+ SingleInstance::StartResult SingleInstance::start(const QString& name, const LaunchRequest& request)
+ {
++#ifdef __minux__
++    // Programs can't find each other by a name there, so each has its own window.
++    return PrimaryInstance;
++#endif
+     StartupDiagnostics::Scope timing("Contact running instance");
+     if (notifyRunningInstance(name, request))
+         return SecondaryInstance;
+diff --git a/src/gui/mainwindow.cpp b/src/gui/mainwindow.cpp
+index 4451949..1080786 100644
+--- a/src/gui/mainwindow.cpp
++++ b/src/gui/mainwindow.cpp
+@@ -5692,9 +5692,6 @@ void MainWindow::createMenus()
+ 
+     m_menus.help = new QMenu("", this);
+     bar->addMenu(m_menus.help);
+-    m_menus.help->addAction(m_actions.helpManual);
+-    m_menus.help->addAction(m_actions.contextHelp);
+-    m_menus.help->addSeparator();
+     m_menus.help->addAction(m_actions.helpCommunity);
+     m_menus.help->addAction(m_actions.helpFeedback);
+     m_menus.help->addAction(m_actions.helpSource);
+diff --git a/src/gui/manualwindow.cpp b/src/gui/manualwindow.cpp
+index 55aa5a2..4597984 100644
+--- a/src/gui/manualwindow.cpp
++++ b/src/gui/manualwindow.cpp
+@@ -8,7 +8,6 @@
+ 
+ #include <QtCore/QEvent>
+ #include <QKeyEvent>
+-#include <QtHelp/QHelpEngineCore>
+ #include <QDesktopServices>
+ #include <QIcon>
+ 
+diff --git a/src/math/floatnum/floatio.c b/src/math/floatnum/floatio.c
+index 286bf5b..b9c0db4 100644
+--- a/src/math/floatnum/floatio.c
++++ b/src/math/floatnum/floatio.c
+@@ -737,7 +737,7 @@ _parsecmpl(
+ }
+ 
+ Error
+-parse(
++floatnum_parse(
+   p_itokens tokens,
+   const char** buffer)
+ {
+diff --git a/src/math/floatnum/floatio.h b/src/math/floatnum/floatio.h
+index 4d030d8..77b0c15 100644
+--- a/src/math/floatnum/floatio.h
++++ b/src/math/floatnum/floatio.h
+@@ -145,7 +145,7 @@ typedef struct{
+ typedef t_ioparams* p_ioparams;
+ 
+ const char* basePrefix(char base);
+-Error parse(p_itokens tokens, const char** buf);
++Error floatnum_parse(p_itokens tokens, const char** buf);
+ int cattokens(char* buf, int bufsz, p_otokens tokens,
+               signed char expbase, unsigned flags);
+ void float_stdconvert(void);
+diff --git a/src/math/hmath.cpp b/src/math/hmath.cpp
+index 3c22fe8..2ae6566 100644
+--- a/src/math/hmath.cpp
++++ b/src/math/hmath.cpp
+@@ -257,7 +257,7 @@ HNumber::HNumber(const char* str) : d(new HNumberPrivate)
+ {
+     t_itokens tokens;
+ 
+-    if ((d->error = parse(&tokens, &str)) == Success && *str == 0)
++    if ((d->error = floatnum_parse(&tokens, &str)) == Success && *str == 0)
+         d->error = float_in(&d->fnum, &tokens);
+     float_geterror();
+ }
+@@ -2248,7 +2248,7 @@ HNumber HMath::parse_str(const char* str_in, const char** str_out) {
+     t_itokens tokens;
+ 
+     HNumber x;
+-    if ((x.d->error = parse(&tokens, &str)) == Success)
++    if ((x.d->error = floatnum_parse(&tokens, &str)) == Success)
+     x.d->error = float_in(&x.d->fnum, &tokens);
+     float_geterror();
+ 

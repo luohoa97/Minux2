@@ -3,7 +3,7 @@
 //! Each package gets installed into a directory that looks like the root of a system, where
 //! the next one finds it. An image gets what its programs read from there.
 
-use crate::{Distro, Entry, Result, add_missing, built, entries, gtk, qt, root};
+use crate::{Distro, Entry, Result, add_missing, built, entries, gtk, programs, qt, root};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -252,6 +252,9 @@ pub fn parts() -> Result<Parts> {
     // Our own settings come before those of LXQt.
     replace(&mut usr, entries(&ours.join("files/usr"))?);
     replace(&mut etc, below("etc/", entries(&ours.join("files/etc"))?));
+    // Something to do on it.
+    let everyday = programs::parts(&tools, &tree, &ours.join("glue"))?;
+    add_missing(&mut usr, &everyday);
     Ok(Parts {
         usr,
         etc,
