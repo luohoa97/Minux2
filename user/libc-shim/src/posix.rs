@@ -6,7 +6,7 @@ use core::{
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
 };
-use rt::{clock, sleep, yield_now};
+use rt::{clock, sleep};
 
 const ENOENT: i32 = 2;
 pub const EBADF: i32 = 9;
@@ -37,6 +37,7 @@ pub extern "C" fn strerror(error: i32) -> *const c_char {
         ENOENT => c"No such file or directory",
         4 => c"Interrupted system call",
         5 => c"Input/output error",
+        7 => c"Argument list too long",
         EBADF => c"Bad file descriptor",
         EAGAIN => c"Resource temporarily unavailable",
         ENOMEM => c"Cannot allocate memory",
@@ -59,6 +60,10 @@ pub extern "C" fn strerror(error: i32) -> *const c_char {
         36 => c"File name too long",
         ENOSYS => c"Function not implemented",
         39 => c"Directory not empty",
+        88 => c"Socket operation on non-socket",
+        97 => c"Address family not supported by protocol",
+        98 => c"Address already in use",
+        107 => c"Transport endpoint is not connected",
         71 => c"Protocol error",
         75 => c"Value too large for defined data type",
         95 => c"Operation not supported",
@@ -197,6 +202,109 @@ unsafe extern "C" fn getenv(name: *const c_char) -> *const c_char {
     }
 }
 
+/// Where `environ` has the variable, if it does, and where the list ends.
+fn find_variable(name: &[u8]) -> (Option<*mut *const c_char>, usize) {
+    // SAFETY: there is one thread.
+    let first = unsafe { *environ.0.get() }.cast_mut();
+    let (mut found, mut count) = (None, 0);
+    while !first.is_null() {
+        let place = first.wrapping_add(count);
+        // SAFETY: `environ` has pointers to C strings, up to a null pointer.
+        let text = unsafe {
+            if (*place).is_null() {
+                break;
+            }
+            CStr::from_ptr(*place).to_bytes()
+        };
+        if found.is_none() && matches!(text.strip_prefix(name), Some([b'=', ..])) {
+            found = Some(place);
+        }
+        count += 1;
+    }
+    (found, count)
+}
+
+/// Whether a variable can have this name.
+fn is_name(name: &[u8]) -> bool {
+    !name.is_empty() && !name.contains(&b'=')
+}
+
+/// Only this program sees the change. The old text stays, because `getenv` may have
+/// given it to someone.
+///
+/// # Safety
+/// `name` and `value` must be C strings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn setenv(name: *const c_char, value: *const c_char, replaces: i32) -> i32 {
+    // SAFETY: the caller guarantees it.
+    let (name, value) = unsafe {
+        (
+            CStr::from_ptr(name).to_bytes(),
+            CStr::from_ptr(value).to_bytes_with_nul(),
+        )
+    };
+    if !is_name(name) {
+        return set_errno(EINVAL);
+    }
+    let (found, count) = find_variable(name);
+    if found.is_some() && replaces == 0 {
+        return 0;
+    }
+    if found.is_none() && count == MAX_VARIABLES {
+        return set_errno(ENOMEM);
+    }
+    let text = crate::heap::malloc(name.len() + 1 + value.len()).cast::<u8>();
+    if text.is_null() {
+        return set_errno(ENOMEM);
+    }
+    // SAFETY: that's how much was allocated, and it's new.
+    unsafe {
+        text.copy_from_nonoverlapping(name.as_ptr(), name.len());
+        text.add(name.len()).write(b'=');
+        text.add(name.len() + 1)
+            .copy_from_nonoverlapping(value.as_ptr(), value.len());
+    }
+    if let Some(place) = found {
+        // SAFETY: `find_variable` found it in the list.
+        unsafe { *place = text.cast() };
+        return 0;
+    }
+    VARIABLES.with(|Variables(pointers)| {
+        // SAFETY: there is one thread, and `count` pointers are in the list. It may be
+        // this one, or one that C code made.
+        unsafe {
+            if count > 0 {
+                core::ptr::copy(*environ.0.get(), pointers.as_mut_ptr(), count);
+            }
+            *environ.0.get() = pointers.as_ptr();
+        }
+        pointers[count] = text.cast();
+        pointers[count + 1] = null();
+    });
+    0
+}
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn unsetenv(name: *const c_char) -> i32 {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    if !is_name(name) {
+        return set_errno(EINVAL);
+    }
+    while let (Some(mut place), _) = find_variable(name) {
+        // SAFETY: it's in the list, which ends with a null pointer.
+        unsafe {
+            while !(*place).is_null() {
+                *place = *place.add(1);
+                place = place.add(1);
+            }
+        }
+    }
+    0
+}
+
 /// Nothing here runs with more rights than who started it.
 ///
 /// # Safety
@@ -256,55 +364,29 @@ extern "C" fn dlerror() -> *mut c_char {
     null_mut()
 }
 
-// Threads. There is only one.
-
-#[unsafe(no_mangle)]
-extern "C" fn pthread_self() -> usize {
-    1
-}
-
-/// Nothing ever forks.
-#[unsafe(no_mangle)]
-extern "C" fn pthread_atfork(
-    _prepare: *const c_void,
-    _parent: *const c_void,
-    _child: *const c_void,
-) -> i32 {
-    0
-}
-
-/// Keys exist to clean up when a thread ends. Here that is when the program does,
-/// and then the kernel cleans up. So the values are never needed again.
-///
-/// # Safety
-/// `key` must be valid for a write.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pthread_key_create(key: *mut u32, _clean_up: *const c_void) -> i32 {
-    static KEYS: Local<u32> = Local::new(0);
-    let new = KEYS.with(|keys| {
-        *keys += 1;
-        *keys
-    });
-    // SAFETY: the caller guarantees it.
-    unsafe { key.write(new) };
-    0
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn pthread_setspecific(_key: u32, _value: *const c_void) -> i32 {
-    0
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn sched_yield() -> i32 {
-    yield_now();
-    0
-}
-
+/// `struct timespec`.
 #[repr(C)]
-struct Time {
-    seconds: i64,
-    nanoseconds: i64,
+pub struct Time {
+    pub seconds: i64,
+    pub nanoseconds: i64,
+}
+
+impl Time {
+    pub fn from_milliseconds(all: u64) -> Self {
+        Self {
+            seconds: (all / 1000) as i64,
+            nanoseconds: (all % 1000 * 1_000_000) as i64,
+        }
+    }
+
+    /// Rounded up, so that nothing happens too early. There are none if it makes no
+    /// sense.
+    pub fn milliseconds(&self) -> Option<u64> {
+        let seconds = u64::try_from(self.seconds).ok()?;
+        let nanoseconds = u64::try_from(self.nanoseconds).ok()?;
+        let rest = nanoseconds.div_ceil(1_000_000);
+        (nanoseconds < 1_000_000_000).then(|| seconds.saturating_mul(1000).saturating_add(rest))
+    }
 }
 
 /// Every clock starts at boot, because Minux doesn't know the date.
@@ -313,13 +395,8 @@ struct Time {
 /// `result` must be valid for a write.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn clock_gettime(_clock: i32, result: *mut Time) -> i32 {
-    let now = clock() as i64;
-    let time = Time {
-        seconds: now / 1000,
-        nanoseconds: now % 1000 * 1_000_000,
-    };
     // SAFETY: the caller guarantees it.
-    unsafe { result.write(time) };
+    unsafe { result.write(Time::from_milliseconds(clock())) };
     0
 }
 
@@ -330,17 +407,10 @@ unsafe extern "C" fn clock_gettime(_clock: i32, result: *mut Time) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn nanosleep(time: *const Time, _left: *mut Time) -> i32 {
     // SAFETY: the caller guarantees it.
-    let Time {
-        seconds,
-        nanoseconds,
-    } = unsafe { time.read() };
-    let (Ok(seconds), Ok(nanoseconds @ 0..1_000_000_000)) =
-        (u64::try_from(seconds), u64::try_from(nanoseconds))
-    else {
+    let Some(milliseconds) = (unsafe { (*time).milliseconds() }) else {
         return set_errno(EINVAL);
     };
-    let milliseconds = seconds.saturating_mul(1000);
-    sleep(milliseconds.saturating_add(nanoseconds.div_ceil(1_000_000)));
+    sleep(milliseconds);
     0
 }
 

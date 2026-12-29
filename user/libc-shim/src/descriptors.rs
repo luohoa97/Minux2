@@ -1,73 +1,100 @@
-//! `open`, `read`, `stat` and so on: files by number, and everything about them
-//! that isn't kept in the file itself. [`crate::files`] has the files.
+//! `open`, `read` and so on: everything that C code has by number. That's files, but
+//! also what is in [`crate::events`], [`crate::sockets`] and [`crate::shared`].
 
 use crate::{
     Local,
+    events::{Counter, Poller, Timer},
     files::{self, Failure, Kind},
-    heap::{self, free, malloc},
+    heap,
     posix::{EBADF, EINVAL, output, set_errno},
     service,
+    shared::Memory,
+    sockets::Socket,
 };
-use abi::rights;
+use alloc::rc::Rc;
 use core::{
+    cell::Cell,
     ffi::{CStr, c_char, c_void},
-    ptr::null_mut,
     slice,
 };
-use rt::files::{END, MAX_NAME, Status, entry, flags};
+use rt::files::{END, flags};
 
-const MAX_DESCRIPTORS: usize = 64;
+const MAX_DESCRIPTORS: usize = 256;
 
-/// What a number stands for. Copies made with `dup` share this.
-#[derive(Clone, Copy)]
-struct Open {
-    what: What,
-    position: usize,
-    can_read: bool,
-    can_write: bool,
+/// What a number stands for. Copies made with `dup` share this. It closes when
+/// nothing has it any more.
+pub struct Open {
+    pub what: What,
+    pub position: Cell<usize>,
+    pub can_read: bool,
+    pub can_write: bool,
     /// Writes always go to the end.
-    appends: bool,
-    /// How many numbers there are for it. It's free if there are none.
-    users: usize,
+    pub appends: Cell<bool>,
+    /// Fails instead of waiting.
+    pub is_impatient: Cell<bool>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum What {
+pub enum What {
     /// Always at its end.
     Input,
     /// The program's output.
     Output,
-    File(usize),
+    File(OwnFile),
     Directory,
-    /// A file or directory in the file service.
-    Served(rt::files::Open),
+    Served(ServedFile),
+    Counter(Counter),
+    Timer(Timer),
+    Poller(Poller),
+    /// Signals. There are none, so nothing ever happens here.
+    Signals,
+    Socket(Socket),
+    Memory(Rc<Memory>),
 }
 
-const fn standard(what: What, users: usize) -> Open {
-    Open {
-        what,
-        position: 0,
-        can_read: matches!(what, What::Input),
-        can_write: matches!(what, What::Output),
-        appends: false,
-        users,
+/// An open file in the program's own memory.
+pub struct OwnFile(pub usize);
+
+impl Drop for OwnFile {
+    fn drop(&mut self) {
+        files::count_open(self.0, -1);
     }
 }
 
-struct Table {
-    /// Which of `open` each number stands for.
-    numbers: [Option<usize>; MAX_DESCRIPTORS],
-    open: [Open; MAX_DESCRIPTORS],
+/// A file or directory in the file service.
+pub struct ServedFile(pub rt::files::Open);
+
+impl Drop for ServedFile {
+    fn drop(&mut self) {
+        service::close(self.0);
+    }
 }
 
-static TABLE: Local<Table> = Local::new({
-    let mut numbers = [None; MAX_DESCRIPTORS];
-    (numbers[0], numbers[1], numbers[2]) = (Some(0), Some(1), Some(1));
-    let mut open = [standard(What::Input, 0); MAX_DESCRIPTORS];
-    open[0] = standard(What::Input, 1);
-    open[1] = standard(What::Output, 2);
-    Table { numbers, open }
-});
+impl Open {
+    pub fn new(what: What, can_read: bool, can_write: bool) -> Self {
+        Self {
+            what,
+            position: Cell::new(0),
+            can_read,
+            can_write,
+            appends: Cell::new(false),
+            is_impatient: Cell::new(false),
+        }
+    }
+}
+
+type Table = [Option<Rc<Open>>; MAX_DESCRIPTORS];
+
+static TABLE: Local<Table> = Local::new([const { None }; MAX_DESCRIPTORS]);
+
+/// Opens the three that every program has. Needs the heap.
+pub fn init() {
+    let output = Rc::new(Open::new(What::Output, false, true));
+    TABLE.with(|table| {
+        table[0] = Some(Rc::new(Open::new(What::Input, true, false)));
+        table[1] = Some(output.clone());
+        table[2] = Some(output);
+    });
+}
 
 const O_ACCESS: i32 = 3;
 const O_WRONLY: i32 = 1;
@@ -76,52 +103,48 @@ const O_CREAT: i32 = 0o100;
 const O_EXCL: i32 = 0o200;
 const O_TRUNC: i32 = 0o1000;
 const O_APPEND: i32 = 0o2000;
+/// The same as `SOCK_NONBLOCK`, `EFD_NONBLOCK` and so on.
+pub const O_NONBLOCK: i32 = 0o4000;
 const O_DIRECTORY: i32 = 0o200000;
 
 pub fn fail(why: Failure) -> i32 {
     set_errno(why as i32)
 }
 
-impl Table {
-    /// Gives something the lowest free number that is at least `from`.
-    fn add_number(&mut self, open: usize, from: usize) -> Result<i32, Failure> {
-        let free = self.numbers.iter().skip(from).position(Option::is_none);
-        let number = from + free.ok_or(Failure::TooManyOpen)?;
-        self.numbers[number] = Some(open);
-        self.open[open].users += 1;
-        Ok(number as i32)
-    }
-
-    fn add(&mut self, new: Open) -> Result<i32, Failure> {
-        let free = self.open.iter().position(|open| open.users == 0);
-        let free = free.ok_or(Failure::TooManyOpen)?;
-        self.open[free] = Open { users: 0, ..new };
-        self.add_number(free, 0)
-    }
-
-    fn index(&self, number: i32) -> Result<usize, Failure> {
-        let open = usize::try_from(number).ok();
-        let open = open.and_then(|number| *self.numbers.get(number)?);
-        open.ok_or(Failure::NotOpen)
-    }
-}
-
-/// Runs `f` on what a number stands for. `f` must not use the table again.
-fn with<R>(number: i32, f: impl FnOnce(&mut Open) -> Result<R, Failure>) -> Result<R, Failure> {
+/// Gives something the lowest free number that is at least `from`.
+fn add_from(open: Rc<Open>, from: usize) -> Result<i32, Failure> {
     TABLE.with(|table| {
-        let index = table.index(number)?;
-        f(&mut table.open[index])
+        let free = table.iter().skip(from).position(Option::is_none);
+        let number = from + free.ok_or(Failure::TooManyOpen)?;
+        table[number] = Some(open);
+        Ok(number as i32)
     })
 }
 
-pub fn is_file_open(file: usize) -> bool {
-    let is_it = |open: &Open| open.users > 0 && open.what == What::File(file);
-    TABLE.with(|table| table.open.iter().any(is_it))
+pub fn add(open: Rc<Open>) -> Result<i32, Failure> {
+    add_from(open, 0)
+}
+
+/// Gives something new a number, or fails the way C functions do. `flags` can have
+/// [`O_NONBLOCK`].
+pub fn add_new(what: What, flags: i32) -> i32 {
+    let open = Open::new(what, true, true);
+    open.is_impatient.set(flags & O_NONBLOCK != 0);
+    add(Rc::new(open)).unwrap_or_else(fail)
+}
+
+pub fn get(number: i32) -> Result<Rc<Open>, Failure> {
+    let find = |number| TABLE.with(|table| table.get(number as usize).cloned().flatten());
+    find(number).ok_or(Failure::NotOpen)
 }
 
 pub fn open_path(path: &[u8], flags: i32) -> Result<i32, Failure> {
     let access = flags & O_ACCESS;
     let writes = matches!(access, O_WRONLY | O_RDWR);
+    let own = |file| {
+        files::count_open(file, 1);
+        What::File(OwnFile(file))
+    };
     let what = match files::find(path)? {
         Some(Kind::File(_) | Kind::Directory) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => {
             return Err(Failure::Exists);
@@ -133,42 +156,31 @@ pub fn open_path(path: &[u8], flags: i32) -> Result<i32, Failure> {
             if writes {
                 files::prepare_to_write(file, flags & O_TRUNC != 0)?;
             }
-            What::File(file)
+            own(file)
         }
         Some(Kind::Served(at, rest)) => {
-            let set = |flag, meaning| if flags & flag != 0 { meaning } else { 0 };
             let access = match access {
                 O_WRONLY => flags::WRITE,
                 O_RDWR => flags::READ | flags::WRITE,
                 _ => flags::READ,
             };
-            let flags = access
-                | set(O_CREAT, flags::CREATE)
-                | set(O_EXCL, flags::EXCLUSIVE)
-                | set(O_DIRECTORY, flags::DIRECTORY)
-                | if writes {
-                    set(O_TRUNC, flags::TRUNCATE)
-                } else {
-                    0
-                };
-            What::Served(service::with(|files| files.open(at, rest.get(), flags))?)
+            let meanings = [
+                (O_CREAT, flags::CREATE),
+                (O_EXCL, flags::EXCLUSIVE),
+                (O_DIRECTORY, flags::DIRECTORY),
+                (O_TRUNC, if writes { flags::TRUNCATE } else { 0 }),
+            ];
+            let set = meanings.iter().filter(|(flag, _)| flags & flag != 0);
+            let flags = set.fold(access, |all, (_, meaning)| all | meaning);
+            let open = service::with(|files| files.open(at, rest.get(), flags))?;
+            What::Served(ServedFile(open))
         }
-        None if flags & O_CREAT != 0 => What::File(files::create(path)?),
+        None if flags & O_CREAT != 0 => own(files::create(path)?),
         None => return Err(Failure::NotFound),
     };
-    let new = Open {
-        what,
-        position: 0,
-        can_read: access != O_WRONLY,
-        can_write: writes,
-        appends: flags & O_APPEND != 0,
-        users: 0,
-    };
-    let result = TABLE.with(|table| table.add(new));
-    if let (Err(_), What::Served(open)) = (result, what) {
-        service::close(open);
-    }
-    result
+    let new = Open::new(what, access != O_WRONLY, writes);
+    new.appends.set(flags & O_APPEND != 0);
+    add(Rc::new(new))
 }
 
 /// # Safety
@@ -190,23 +202,9 @@ unsafe extern "C" fn open(name: *const c_char, flags: i32) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn close(number: i32) -> i32 {
-    let result = TABLE.with(|table| {
-        let index = table.index(number)?;
-        table.numbers[number as usize] = None;
-        let open = &mut table.open[index];
-        open.users -= 1;
-        Ok(*open)
-    });
-    match result {
-        Ok(Open {
-            what: What::Served(open),
-            users: 0,
-            ..
-        }) => service::close(open),
-        Ok(_) => {}
-        Err(why) => return fail(why),
-    }
-    0
+    let old = TABLE.with(|table| table.get_mut(number as usize).and_then(Option::take));
+    // What it stood for may close here, outside of the table.
+    old.map_or_else(|| fail(Failure::NotOpen), |_| 0)
 }
 
 /// Reads from a place in the file, or from where the last one stopped.
@@ -219,36 +217,36 @@ unsafe fn read_at(
     length: usize,
     at: Option<usize>,
 ) -> Result<usize, Failure> {
-    with(number, |open| {
-        if !open.can_read {
-            return Err(Failure::NotOpen);
-        }
-        match open.what {
-            What::Input => Ok(0),
-            What::Output => Err(Failure::NotOpen),
-            What::Directory => Err(Failure::IsDirectory),
-            What::File(file) => {
-                // SAFETY: the caller guarantees that there is room.
-                let count = unsafe { files::read(file, at.unwrap_or(open.position), to, length) };
-                if at.is_none() {
-                    open.position += count;
-                }
-                Ok(count)
-            }
-            What::Served(_) if length == 0 => Ok(0),
-            What::Served(file) => {
-                let from = at.unwrap_or(open.position) as u64;
-                // SAFETY: the caller guarantees that there is room. Whether C code
-                // ever wrote to it, the compiler can't know.
-                let to = unsafe { slice::from_raw_parts_mut(to, length) };
-                let count = service::with(|files| files.read(file, from, to))?;
-                if at.is_none() {
-                    open.position += count;
-                }
-                Ok(count)
-            }
-        }
-    })
+    let open = get(number)?;
+    if !open.can_read {
+        return Err(Failure::NotOpen);
+    }
+    if length == 0 {
+        return Ok(0);
+    }
+    let from = at.unwrap_or(open.position.get());
+    // SAFETY: the caller guarantees that there is room. Whether C code ever wrote to
+    // it, the compiler can't know.
+    let bytes = || unsafe { slice::from_raw_parts_mut(to, length) };
+    let count = match &open.what {
+        What::Input => 0,
+        What::Output => return Err(Failure::NotOpen),
+        What::Directory => return Err(Failure::IsDirectory),
+        // SAFETY: the caller guarantees that there is room.
+        What::File(file) => unsafe { files::read(file.0, from, to, length) },
+        What::Served(file) => service::with(|files| files.read(file.0, from as u64, bytes()))?,
+        What::Memory(memory) => memory.read(from, bytes()),
+        _ if at.is_some() => return Err(Failure::NotSeekable),
+        What::Counter(counter) => return counter.read(&open, bytes()),
+        What::Timer(timer) => return timer.read(&open, bytes()),
+        What::Socket(socket) => return socket.read(&open, bytes()),
+        What::Signals => return Err(Failure::TryAgain),
+        What::Poller(_) => return Err(Failure::BadArgument),
+    };
+    if at.is_none() {
+        open.position.set(from + count);
+    }
+    Ok(count)
 }
 
 /// # Safety
@@ -273,47 +271,57 @@ unsafe extern "C" fn pread(number: i32, to: *mut u8, length: usize, offset: i64)
 }
 
 /// Writes all of it, or fails.
-pub fn write_bytes(number: i32, bytes: &[u8]) -> Result<(), Failure> {
-    match write_some(number, bytes)? {
-        count if count == bytes.len() => Ok(()),
-        _ => Err(Failure::NoSpace),
+pub fn write_bytes(number: i32, mut bytes: &[u8]) -> Result<(), Failure> {
+    while !bytes.is_empty() {
+        match write_some(number, bytes)? {
+            0 => return Err(Failure::NoSpace),
+            count => bytes = &bytes[count..],
+        }
     }
+    Ok(())
 }
 
 /// Returns how many bytes it wrote. That's less if there is no more room.
 fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
-    let written = with(number, |open| {
-        if !open.can_write {
-            return Err(Failure::NotOpen);
+    let open = get(number)?;
+    if !open.can_write {
+        return Err(Failure::NotOpen);
+    }
+    if bytes.is_empty() {
+        return Ok(0);
+    }
+    let position = &open.position;
+    match &open.what {
+        What::Output => {
+            output(bytes);
+            Ok(bytes.len())
         }
-        match open.what {
-            What::File(file) => {
-                if open.appends {
-                    open.position = files::length(file);
-                }
-                files::write(file, open.position, bytes)?;
-                open.position += bytes.len();
-                Ok(Some(bytes.len()))
+        What::File(file) => {
+            if open.appends.get() {
+                position.set(files::length(file.0));
             }
-            What::Served(_) if bytes.is_empty() => Ok(Some(0)),
-            What::Served(file) => {
-                let at = if open.appends {
-                    END
-                } else {
-                    open.position as u64
-                };
-                let (count, end) = service::with(|files| files.write(file, at, bytes))?;
-                open.position = end as usize;
-                Ok(Some(count))
-            }
-            _ => Ok(None),
+            files::write(file.0, position.get(), bytes)?;
+            position.set(position.get() + bytes.len());
+            Ok(bytes.len())
         }
-    })?;
-    // Not inside of `with`, because this calls the program.
-    Ok(written.unwrap_or_else(|| {
-        output(bytes);
-        bytes.len()
-    }))
+        What::Served(file) => {
+            let at = match open.appends.get() {
+                true => END,
+                false => position.get() as u64,
+            };
+            let (count, end) = service::with(|files| files.write(file.0, at, bytes))?;
+            position.set(end as usize);
+            Ok(count)
+        }
+        What::Memory(memory) => {
+            let count = memory.write(position.get(), bytes)?;
+            position.set(position.get() + count);
+            Ok(count)
+        }
+        What::Counter(counter) => counter.write(&open, bytes),
+        What::Socket(socket) => socket.write(&open, bytes),
+        _ => Err(Failure::BadArgument),
+    }
 }
 
 /// # Safety
@@ -331,13 +339,13 @@ unsafe extern "C" fn write(number: i32, from: *const u8, length: usize) -> isize
     }
 }
 
-const ESPIPE: i32 = 29;
-
-fn size_of_file(what: What) -> Result<u64, Failure> {
-    match what {
-        What::File(file) => Ok(files::length(file) as u64),
-        What::Served(open) => Ok(service::with(|files| files.status(open, b""))?.size),
-        _ => Ok(0),
+/// Fails for what has no size.
+fn size(open: &Open) -> Result<usize, Failure> {
+    match &open.what {
+        What::File(file) => Ok(files::length(file.0)),
+        What::Served(file) => Ok(service::with(|files| files.status(file.0, b""))?.size as usize),
+        What::Memory(memory) => Ok(memory.size()),
+        _ => Err(Failure::NotSeekable),
     }
 }
 
@@ -347,40 +355,63 @@ extern "C" fn ftruncate(number: i32, size: i64) -> i32 {
     let Ok(size) = usize::try_from(size) else {
         return set_errno(EINVAL);
     };
-    let result = with(number, |open| match open.what {
+    let result = get(number).and_then(|open| match &open.what {
         _ if !open.can_write => Err(Failure::BadArgument),
-        What::File(file) => files::resize(file, size),
-        What::Served(file) => service::with(|files| files.resize(file, size as u64)),
+        What::File(file) => files::resize(file.0, size),
+        What::Served(file) => service::with(|files| files.resize(file.0, size as u64)),
+        What::Memory(memory) => memory.resize(size),
         _ => Err(Failure::BadArgument),
     });
     result.map_or_else(fail, |()| 0)
 }
 
+/// Makes a file at least this long. Returns the error instead of setting `errno`.
+#[unsafe(no_mangle)]
+extern "C" fn posix_fallocate(number: i32, offset: i64, length: i64) -> i32 {
+    let Some(end) = offset
+        .checked_add(length)
+        .filter(|_| offset >= 0 && length > 0)
+    else {
+        return EINVAL;
+    };
+    match get(number).and_then(|open| size(&open)) {
+        Ok(size) if size as i64 >= end => 0,
+        Ok(_) if ftruncate(number, end) == 0 => 0,
+        Ok(_) => Failure::NoSpace as i32,
+        Err(why) => why as i32,
+    }
+}
+
 /// The service has everything as soon as a write is done.
 #[unsafe(no_mangle)]
 extern "C" fn fsync(number: i32) -> i32 {
-    with(number, |_| Ok(0)).unwrap_or_else(fail)
+    get(number).map_or_else(fail, |_| 0)
+}
+
+/// Always gets the lock. No other program can see files that are only in this one's
+/// memory, and the file service has no locks yet.
+#[unsafe(no_mangle)]
+extern "C" fn flock(number: i32, _operation: i32) -> i32 {
+    get(number).map_or_else(fail, |_| 0)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lseek(number: i32, offset: i64, from: i32) -> i64 {
-    let result = with(number, |open| {
+    let place = || {
+        let open = get(number)?;
+        let end = size(&open)?;
         let start = match from {
-            _ if !matches!(open.what, What::File(_) | What::Served(_)) => return Ok(Err(ESPIPE)),
             0 => 0,
-            1 => open.position,
-            2 => size_of_file(open.what)? as usize,
-            _ => return Ok(Err(EINVAL)),
+            1 => open.position.get(),
+            2 => end,
+            _ => return Err(Failure::BadArgument),
         };
         let place = (start as i64).checked_add(offset);
         let place = place.and_then(|place| usize::try_from(place).ok());
-        Ok(place.ok_or(EINVAL).inspect(|place| open.position = *place))
-    });
-    match result {
-        Ok(Ok(position)) => position as i64,
-        Ok(Err(error)) => set_errno(error).into(),
-        Err(why) => fail(why).into(),
-    }
+        open.position.set(place.ok_or(Failure::BadArgument)?);
+        Ok(open.position.get() as i64)
+    };
+    place().unwrap_or_else(|why| fail(why).into())
 }
 
 #[unsafe(no_mangle)]
@@ -389,10 +420,7 @@ extern "C" fn dup(number: i32) -> i32 {
 }
 
 fn copy_number(number: i32, from: usize) -> i32 {
-    let result = TABLE.with(|table| {
-        let index = table.index(number)?;
-        table.add_number(index, from)
-    });
+    let result = get(number).and_then(|open| add_from(open, from));
     result.unwrap_or_else(fail)
 }
 
@@ -408,16 +436,8 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
     const F_DUPFD_CLOEXEC: i32 = 1030;
     const FD_CLOEXEC: i32 = 1;
 
-    let flags = with(number, |open| {
-        let access = match (open.can_read, open.can_write) {
-            (true, true) => O_RDWR,
-            (false, true) => O_WRONLY,
-            _ => 0,
-        };
-        Ok(access | if open.appends { O_APPEND } else { 0 })
-    });
-    let flags = match flags {
-        Ok(flags) => flags,
+    let open = match get(number) {
+        Ok(open) => open,
         Err(why) => return fail(why),
     };
     match command {
@@ -426,178 +446,32 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
         }
         F_GETFD => FD_CLOEXEC,
         F_SETFD => 0,
-        F_GETFL => flags,
-        F_SETFL => with(number, |open| {
-            open.appends = argument as i32 & O_APPEND != 0;
-            Ok(0)
-        })
-        .unwrap_or_else(fail),
+        F_GETFL => {
+            let access = match (open.can_read, open.can_write) {
+                (true, true) => O_RDWR,
+                (false, true) => O_WRONLY,
+                _ => 0,
+            };
+            let set = |is_set: &Cell<bool>, flag| if is_set.get() { flag } else { 0 };
+            access | set(&open.appends, O_APPEND) | set(&open.is_impatient, O_NONBLOCK)
+        }
+        F_SETFL => {
+            open.appends.set(argument as i32 & O_APPEND != 0);
+            open.is_impatient.set(argument as i32 & O_NONBLOCK != 0);
+            0
+        }
+        // No file here can be sealed against changes.
         _ => set_errno(EINVAL),
     }
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn isatty(number: i32) -> i32 {
-    const ENOTTY: i32 = 25;
-    match with(number, |_| Ok(())) {
-        Ok(()) => set_errno(ENOTTY),
+    match get(number) {
+        Ok(_) => fail(Failure::NotTerminal),
         Err(why) => fail(why),
     };
     0
-}
-
-// What there is to know about a file.
-
-/// `struct stat`, as on Linux.
-#[repr(C)]
-pub struct Stat {
-    device: u64,
-    number: u64,
-    links: u64,
-    mode: u32,
-    user: u32,
-    group: u32,
-    padding: u32,
-    special_device: u64,
-    size: i64,
-    block_size: i64,
-    blocks: i64,
-    /// When it was used, changed, and changed in any way.
-    times: [i64; 6],
-    unused: [i64; 3],
-}
-
-const _: () = assert!(size_of::<Stat>() == 144);
-
-const DIRECTORY: u32 = 0o040_000;
-const CHARACTERS: u32 = 0o020_000;
-const FILE: u32 = 0o100_000;
-
-fn stat_of(what: What) -> Result<Stat, Failure> {
-    let status = match what {
-        What::Input | What::Output => return Ok(new_stat(CHARACTERS | 0o600, 1, 0, 0)),
-        // The service counts from 1, so these are different.
-        What::Directory => return Ok(new_stat(DIRECTORY | 0o555, 1 << 32, 0, 0)),
-        What::File(file) => {
-            let writable = if files::can_change(file) { 0o200 } else { 0 };
-            let number = (1 << 32) + 1 + file as u64;
-            let size = files::length(file) as u64;
-            return Ok(new_stat(FILE | 0o444 | writable, number, size, 0));
-        }
-        What::Served(open) => service::with(|files| files.status(open, b""))?,
-    };
-    Ok(stat_of_status(status))
-}
-
-/// The mode has what this program may do, not what others may.
-fn stat_of_status(status: Status) -> Stat {
-    let mode = if status.is_directory {
-        DIRECTORY | 0o111
-    } else {
-        FILE
-    };
-    let allows = |right, bits| if status.rights & right != 0 { bits } else { 0 };
-    let mode = mode | allows(rights::READ, 0o444) | allows(rights::WRITE, 0o200);
-    new_stat(mode, status.number, status.size, status.modified)
-}
-
-fn new_stat(mode: u32, number: u64, size: u64, modified: u64) -> Stat {
-    let size = size as i64;
-    let seconds = (modified / 1000) as i64;
-    let nanoseconds = (modified % 1000 * 1_000_000) as i64;
-    Stat {
-        device: 1,
-        number,
-        links: 1,
-        mode,
-        user: 0,
-        group: 0,
-        padding: 0,
-        special_device: 0,
-        size,
-        block_size: 4096,
-        blocks: (size + 511) / 512,
-        times: [
-            seconds,
-            nanoseconds,
-            seconds,
-            nanoseconds,
-            seconds,
-            nanoseconds,
-        ],
-        unused: [0; 3],
-    }
-}
-
-/// # Safety
-/// `result` must be valid for a write.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fstat(number: i32, result: *mut Stat) -> i32 {
-    match with(number, |open| stat_of(open.what)) {
-        Ok(about) => {
-            // SAFETY: the caller guarantees it.
-            unsafe { result.write(about) };
-            0
-        }
-        Err(why) => fail(why),
-    }
-}
-
-fn stat_path(path: &[u8]) -> Result<Stat, Failure> {
-    match files::find(path)? {
-        Some(Kind::File(file)) => stat_of(What::File(file)),
-        Some(Kind::Directory) => stat_of(What::Directory),
-        Some(Kind::Served(at, rest)) => {
-            service::with(|files| files.status(at, rest.get())).map(stat_of_status)
-        }
-        None => Err(Failure::NotFound),
-    }
-}
-
-/// # Safety
-/// `name` must be a C string, and `result` valid for a write.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stat(name: *const c_char, result: *mut Stat) -> i32 {
-    // SAFETY: the caller guarantees it.
-    match stat_path(unsafe { path(name) }) {
-        Ok(about) => {
-            // SAFETY: as above.
-            unsafe { result.write(about) };
-            0
-        }
-        Err(why) => fail(why),
-    }
-}
-
-/// There are no links.
-///
-/// # Safety
-/// As for [`stat`].
-#[unsafe(no_mangle)]
-unsafe extern "C" fn lstat(name: *const c_char, result: *mut Stat) -> i32 {
-    // SAFETY: the caller guarantees it.
-    unsafe { stat(name, result) }
-}
-
-/// # Safety
-/// `name` must be a C string.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn access(name: *const c_char, mode: i32) -> i32 {
-    // SAFETY: the caller guarantees it.
-    match stat_path(unsafe { path(name) }) {
-        // Both have the same three bits.
-        Ok(about) if mode as u32 & !(about.mode >> 6) & 7 != 0 => fail(Failure::NotAllowed),
-        Ok(_) => 0,
-        Err(why) => fail(why),
-    }
-}
-
-/// # Safety
-/// `name` must be a C string.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn eaccess(name: *const c_char, mode: i32) -> i32 {
-    // SAFETY: the caller guarantees it.
-    unsafe { access(name, mode) }
 }
 
 /// Copies a part of a file to new memory, for `mmap`. Changes don't show up on the
@@ -613,153 +487,6 @@ pub fn copy_to_pages(number: i32, offset: i64, length: usize) -> Result<*mut u8,
             Err(why as i32)
         }
     }
-}
-
-// Directories.
-
-/// `struct dirent`, as on Linux.
-#[repr(C)]
-pub struct Entry {
-    number: u64,
-    next: i64,
-    length: u16,
-    kind: u8,
-    name: [u8; 256],
-}
-
-enum Source {
-    /// A path in memory, from `strdup`, and what is next.
-    Memory(*mut c_char, usize),
-    /// An open directory, and the place of the last entry.
-    Service(rt::files::Open, u64),
-}
-
-/// What a `DIR *` points to.
-pub struct Listing {
-    from: Source,
-    entry: Entry,
-}
-
-/// # Safety
-/// `name` must be a C string.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn opendir(name: *const c_char) -> *mut Listing {
-    // SAFETY: the caller guarantees it.
-    unsafe { open_listing(name) }.unwrap_or_else(|why| {
-        fail(why);
-        null_mut()
-    })
-}
-
-/// # Safety
-/// `name` must be a C string.
-unsafe fn open_listing(name: *const c_char) -> Result<*mut Listing, Failure> {
-    // SAFETY: the caller guarantees it.
-    let from = match files::find(unsafe { path(name) })? {
-        None => return Err(Failure::NotFound),
-        Some(Kind::File(_)) => return Err(Failure::NotDirectory),
-        Some(Kind::Directory) => {
-            // SAFETY: as above.
-            let copy = unsafe { crate::string::strdup(name) };
-            if copy.is_null() {
-                return Err(Failure::NoMemory);
-            }
-            Source::Memory(copy, 0)
-        }
-        Some(Kind::Served(at, rest)) => {
-            let flags = flags::READ | flags::DIRECTORY;
-            Source::Service(service::with(|files| files.open(at, rest.get(), flags))?, 0)
-        }
-    };
-    let listing = malloc(size_of::<Listing>()).cast::<Listing>();
-    if listing.is_null() {
-        from.close();
-        return Err(Failure::NoMemory);
-    }
-    let entry = Entry {
-        number: 0,
-        next: 0,
-        length: size_of::<Entry>() as u16,
-        kind: 0,
-        name: [0; 256],
-    };
-    // SAFETY: it's new, and has the right size.
-    unsafe { listing.write(Listing { from, entry }) };
-    Ok(listing)
-}
-
-impl Source {
-    fn close(&self) {
-        match *self {
-            // SAFETY: it's from `strdup`, and nothing uses it any more.
-            Self::Memory(path, _) => unsafe { free(path.cast()) },
-            Self::Service(open, _) => service::close(open),
-        }
-    }
-}
-
-impl Entry {
-    fn set(&mut self, name: &[u8], is_directory: bool) {
-        const DIRECTORY: u8 = 4;
-        const FILE: u8 = 8;
-        self.name = [0; 256];
-        self.name[..name.len()].copy_from_slice(name);
-        self.kind = if is_directory { DIRECTORY } else { FILE };
-    }
-}
-
-/// Leaves out `.` and `..`, which it may.
-///
-/// # Safety
-/// It must come from [`opendir`].
-#[unsafe(no_mangle)]
-unsafe extern "C" fn readdir(listing: *mut Listing) -> *mut Entry {
-    // SAFETY: the caller guarantees it.
-    let Listing { from, entry } = unsafe { &mut *listing };
-    match from {
-        Source::Memory(name, next) => {
-            // SAFETY: it's from `strdup`.
-            let path = unsafe { path(*name) };
-            let set = |name: &[u8], is_directory| entry.set(name, is_directory);
-            if !files::list(path, next, set) {
-                return null_mut();
-            }
-            entry.number = *next as u64;
-            entry.next = *next as i64;
-        }
-        Source::Service(open, place) => {
-            // Room for one at a time.
-            let mut space = [0; entry::size(MAX_NAME)];
-            let found = service::with(|files| files.list(*open, *place, &mut space));
-            let found = match found {
-                Ok(mut found) => found.next(),
-                Err(why) => {
-                    fail(why);
-                    None
-                }
-            };
-            let Some(found) = found else {
-                return null_mut();
-            };
-            entry.set(found.name, found.is_directory);
-            entry.number = found.number;
-            entry.next = found.place as i64;
-            *place = found.place;
-        }
-    }
-    entry
-}
-
-/// # Safety
-/// It must come from [`opendir`], and nothing may use it any more.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn closedir(listing: *mut Listing) -> i32 {
-    // SAFETY: the caller guarantees it.
-    unsafe {
-        (*listing).from.close();
-        free(listing.cast());
-    }
-    0
 }
 
 /// There are no special files.

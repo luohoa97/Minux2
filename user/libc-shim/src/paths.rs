@@ -1,7 +1,7 @@
 //! What changes directories: removing, moving and making things.
 
 use crate::{
-    descriptors::{fail, is_file_open, path},
+    descriptors::{fail, path},
     files::{self, Failure, Kind},
     service,
 };
@@ -20,7 +20,7 @@ fn remove_file(path: &[u8]) -> Result<(), Failure> {
         None => Err(Failure::NotFound),
         Some(Kind::Directory) => Err(Failure::IsDirectory),
         // Its number could stand for another file soon.
-        Some(Kind::File(file)) if is_file_open(file) => Err(Failure::Busy),
+        Some(Kind::File(file)) if files::is_open(file) => Err(Failure::Busy),
         Some(Kind::File(file)) => files::remove(file),
         Some(Kind::Served(at, rest)) => service::with(|files| files.remove_file(at, rest.get())),
     }

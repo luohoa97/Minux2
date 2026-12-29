@@ -10,6 +10,11 @@ struct timespec {
     long tv_nsec;
 };
 
+struct itimerspec {
+    struct timespec it_interval;
+    struct timespec it_value;
+};
+
 /* All of them start at boot, because Minux doesn't know the date. */
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1

@@ -17,11 +17,14 @@ fn main() {
         // Otherwise the compiler works out the results itself.
         .flag("-fno-builtin")
         .uses("pixman")
+        .uses("wayland")
         .uses("xkbcommon")
         .file("c/files.c")
         .file("c/keyboard.c")
         .file("c/library.c")
         .file("c/pictures.c")
+        .file("c/waiting.c")
+        .file("c/wayland.c")
         .compile("ctests");
 
     // A list of the files in `data`, by their path from there.

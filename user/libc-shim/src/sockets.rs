@@ -1,0 +1,405 @@
+//! Sockets. A pair made by `socketpair` has both ends in this program.
+
+use crate::{
+    descriptors::{O_NONBLOCK, Open, What, add, add_new, close, fail, get},
+    events::{ERROR, HANG_UP, IN, OUT, wait_until_ready},
+    files::Failure,
+    posix::{EINVAL, set_errno},
+};
+use alloc::{collections::VecDeque, rc::Rc, vec::Vec};
+use core::{cell::RefCell, ffi::c_void, ptr, slice};
+use rt::sleep;
+
+/// How many bytes can wait at one end.
+const ROOM: usize = 200 << 10;
+
+/// One end of a pair.
+pub struct Socket {
+    incoming: Rc<RefCell<Queue>>,
+    outgoing: Rc<RefCell<Queue>>,
+}
+
+/// What goes in one direction. Each end has it, until it's closed.
+#[derive(Default)]
+struct Queue {
+    parts: VecDeque<Part>,
+    length: usize,
+}
+
+/// What was sent together.
+struct Part {
+    bytes: Vec<u8>,
+    /// How many are gone already.
+    start: usize,
+    /// These come with the first byte.
+    open: Vec<Rc<Open>>,
+}
+
+impl Socket {
+    fn is_alone(&self) -> bool {
+        Rc::strong_count(&self.outgoing) == 1
+    }
+
+    pub fn ready(&self) -> u32 {
+        let has_bytes = self.incoming.borrow().length > 0;
+        let has_room = self.outgoing.borrow().length < ROOM;
+        match (self.is_alone(), has_bytes) {
+            (true, _) => IN | OUT | HANG_UP | ERROR,
+            (false, true) if has_room => IN | OUT,
+            (false, true) => IN,
+            (false, false) if has_room => OUT,
+            (false, false) => 0,
+        }
+    }
+
+    pub fn read(&self, open: &Open, to: &mut [u8]) -> Result<usize, Failure> {
+        self.receive(open, &mut [to], false).map(|(count, _)| count)
+    }
+
+    pub fn write(&self, open: &Open, from: &[u8]) -> Result<usize, Failure> {
+        self.send(open, &[from], Vec::new(), false)
+    }
+
+    /// Returns how many bytes there were, and what came with them.
+    fn receive(
+        &self,
+        open: &Open,
+        to: &mut [&mut [u8]],
+        is_impatient: bool,
+    ) -> Result<(usize, Vec<Rc<Open>>), Failure> {
+        if self.incoming.borrow().length == 0 {
+            if self.is_alone() {
+                return Ok((0, Vec::new()));
+            }
+            if is_impatient {
+                return Err(Failure::TryAgain);
+            }
+            wait_until_ready(open, IN)?;
+        }
+        let mut queue = self.incoming.borrow_mut();
+        let mut came = Vec::new();
+        let mut done = 0;
+        let mut to = to.iter_mut().flat_map(|part| part.iter_mut()).peekable();
+        while let Some(part) = queue.parts.front_mut() {
+            // What comes with another part must not come too early.
+            if to.peek().is_none() || done > 0 && !part.open.is_empty() {
+                break;
+            }
+            came.append(&mut part.open);
+            let left = part.bytes[part.start..].iter();
+            let count = left.zip(&mut to).map(|(from, to)| *to = *from).count();
+            part.start += count;
+            done += count;
+            if part.start == part.bytes.len() {
+                queue.parts.pop_front();
+            }
+        }
+        queue.length -= done;
+        Ok((done, came))
+    }
+
+    fn send(
+        &self,
+        open: &Open,
+        from: &[&[u8]],
+        with: Vec<Rc<Open>>,
+        is_impatient: bool,
+    ) -> Result<usize, Failure> {
+        if self.is_alone() {
+            return Err(Failure::Disconnected);
+        }
+        if self.outgoing.borrow().length >= ROOM {
+            if is_impatient {
+                return Err(Failure::TryAgain);
+            }
+            wait_until_ready(open, OUT)?;
+        }
+        let mut queue = self.outgoing.borrow_mut();
+        let mut bytes = from.concat();
+        bytes.truncate(ROOM - queue.length);
+        let count = bytes.len();
+        if count > 0 {
+            queue.length += count;
+            queue.parts.push_back(Part {
+                bytes,
+                start: 0,
+                open: with,
+            });
+        }
+        Ok(count)
+    }
+}
+
+/// Lets time pass until another program could have done something, at most this many
+/// milliseconds.
+pub fn wait_for_others(limit: Option<u64>) {
+    // Nobody can reach this program yet, so only time makes a difference.
+    sleep(limit.unwrap_or(1000));
+}
+
+/// Takes notice of what other programs did, without waiting.
+pub fn look_at_others() {}
+
+const EAFNOSUPPORT: i32 = 97;
+const ECONNREFUSED: i32 = 111;
+
+const AF_UNIX: i32 = 1;
+const SOCK_STREAM: i32 = 1;
+
+/// # Safety
+/// `result` must have room for two numbers.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn socketpair(
+    family: i32,
+    kind: i32,
+    _protocol: i32,
+    result: *mut [i32; 2],
+) -> i32 {
+    if family != AF_UNIX || kind & 0xf != SOCK_STREAM {
+        return set_errno(EINVAL);
+    }
+    let queues: [Rc<RefCell<Queue>>; 2] = Default::default();
+    let [there, back] = &queues;
+    let end = |incoming: &Rc<RefCell<Queue>>, outgoing: &Rc<RefCell<Queue>>| {
+        let (incoming, outgoing) = (incoming.clone(), outgoing.clone());
+        add_new(
+            What::Socket(Socket { incoming, outgoing }),
+            kind & O_NONBLOCK,
+        )
+    };
+    let (one, other) = (end(back, there), end(there, back));
+    if one < 0 || other < 0 {
+        if one >= 0 {
+            close(one);
+        }
+        return fail(Failure::TooManyOpen);
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe { result.write([one, other]) };
+    0
+}
+
+/// `struct iovec`.
+#[repr(C)]
+struct Piece {
+    start: *mut u8,
+    length: usize,
+}
+
+/// `struct msghdr`.
+#[repr(C)]
+struct Envelope {
+    name: *mut c_void,
+    name_length: u32,
+    pieces: *const Piece,
+    count: usize,
+    control: *mut u8,
+    control_length: usize,
+    flags: i32,
+}
+
+/// `struct cmsghdr`. What it's about follows.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Control {
+    length: usize,
+    level: i32,
+    kind: i32,
+}
+
+const CONTROL: usize = size_of::<Control>();
+const SOL_SOCKET: i32 = 1;
+const SCM_RIGHTS: i32 = 1;
+const MSG_DONTWAIT: i32 = 0x40;
+const MSG_CTRUNC: i32 = 8;
+
+/// # Safety
+/// As in C.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sendmsg(number: i32, message: *const Envelope, flags: i32) -> isize {
+    // SAFETY: the caller guarantees it.
+    let result = unsafe { send_message(number, &*message, flags) };
+    result.map_or_else(|why| fail(why) as isize, |count| count as isize)
+}
+
+/// # Safety
+/// The message must be as in C.
+unsafe fn send_message(number: i32, message: &Envelope, flags: i32) -> Result<usize, Failure> {
+    let open = get(number)?;
+    let What::Socket(socket) = &open.what else {
+        return Err(Failure::NotSocket);
+    };
+    let mut with = Vec::new();
+    let mut at = 0;
+    while !message.control.is_null() && at + CONTROL <= message.control_length {
+        // SAFETY: that much is inside of the control data.
+        let start = unsafe { message.control.add(at) };
+        // SAFETY: as above.
+        let control = unsafe { start.cast::<Control>().read_unaligned() };
+        if control.length < CONTROL || control.length > message.control_length - at {
+            return Err(Failure::BadArgument);
+        }
+        if (control.level, control.kind) != (SOL_SOCKET, SCM_RIGHTS) {
+            return Err(Failure::BadArgument);
+        }
+        for i in 0..(control.length - CONTROL) / 4 {
+            // SAFETY: as above.
+            let number = unsafe { start.add(CONTROL).cast::<i32>().add(i).read_unaligned() };
+            with.push(get(number)?);
+        }
+        at += control.length.next_multiple_of(8);
+    }
+    // SAFETY: the caller guarantees it.
+    let pieces = unsafe { pieces(message) };
+    let from: Vec<&[u8]> = pieces
+        // SAFETY: as above.
+        .map(|piece| unsafe { slice::from_raw_parts(piece.start, piece.length) })
+        .collect();
+    socket.send(&open, &from, with, flags & MSG_DONTWAIT != 0)
+}
+
+/// The pieces that aren't empty.
+///
+/// # Safety
+/// The message must be as in C.
+unsafe fn pieces(message: &Envelope) -> impl Iterator<Item = &Piece> {
+    let pieces = match message.count {
+        0 => &[],
+        // SAFETY: the caller guarantees it.
+        count => unsafe { slice::from_raw_parts(message.pieces, count) },
+    };
+    pieces.iter().filter(|piece| piece.length > 0)
+}
+
+/// # Safety
+/// As in C.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn recvmsg(number: i32, message: *mut Envelope, flags: i32) -> isize {
+    // SAFETY: the caller guarantees it.
+    let result = unsafe { receive_message(number, &mut *message, flags) };
+    result.map_or_else(|why| fail(why) as isize, |count| count as isize)
+}
+
+/// # Safety
+/// The message must be as in C.
+unsafe fn receive_message(
+    number: i32,
+    message: &mut Envelope,
+    flags: i32,
+) -> Result<usize, Failure> {
+    let open = get(number)?;
+    let What::Socket(socket) = &open.what else {
+        return Err(Failure::NotSocket);
+    };
+    // SAFETY: the caller guarantees it.
+    let pieces = unsafe { pieces(message) };
+    let mut to: Vec<&mut [u8]> = pieces
+        // SAFETY: as above, and they are separate.
+        .map(|piece| unsafe { slice::from_raw_parts_mut(piece.start, piece.length) })
+        .collect();
+    let (count, came) = socket.receive(&open, &mut to, flags & MSG_DONTWAIT != 0)?;
+    let room = match message.control.is_null() {
+        true => 0,
+        false => message.control_length.saturating_sub(CONTROL) / 4,
+    };
+    message.flags = 0;
+    let mut given = 0;
+    for open in came {
+        // What nobody has room for closes here, as on Linux.
+        let number = if given < room { add(open).ok() } else { None };
+        let Some(number) = number else {
+            message.flags = MSG_CTRUNC;
+            continue;
+        };
+        // SAFETY: there is room for one more.
+        unsafe {
+            let numbers = message.control.add(CONTROL).cast::<i32>();
+            numbers.add(given).write_unaligned(number);
+        }
+        given += 1;
+    }
+    message.control_length = 0;
+    if given > 0 {
+        let control = Control {
+            length: CONTROL + given * 4,
+            level: SOL_SOCKET,
+            kind: SCM_RIGHTS,
+        };
+        // SAFETY: the numbers are right behind this.
+        unsafe { message.control.cast::<Control>().write_unaligned(control) };
+        message.control_length = control.length;
+    }
+    Ok(count)
+}
+
+/// Says who is at the other end, which is always this program or one that has no user.
+///
+/// # Safety
+/// `result` must have room for as many bytes as `length` says.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getsockopt(
+    number: i32,
+    level: i32,
+    option: i32,
+    result: *mut u8,
+    length: *mut u32,
+) -> i32 {
+    const SO_ERROR: i32 = 4;
+    const SO_PEERCRED: i32 = 17;
+    match get(number) {
+        Ok(open) if matches!(open.what, What::Socket(_)) => {}
+        Ok(_) => return fail(Failure::NotSocket),
+        Err(why) => return fail(why),
+    }
+    // The process, the user and the group.
+    let answer: &[i32] = match (level, option) {
+        (SOL_SOCKET, SO_ERROR) => &[0],
+        (SOL_SOCKET, SO_PEERCRED) => &[1, 0, 0],
+        _ => return set_errno(EINVAL),
+    };
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let room = (length.read() as usize).min(size_of_val(answer));
+        ptr::copy_nonoverlapping(answer.as_ptr().cast(), result, room);
+        length.write(room as u32);
+    }
+    0
+}
+
+/// For now, sockets only come from [`socketpair`].
+#[unsafe(no_mangle)]
+extern "C" fn socket(_family: i32, _kind: i32, _protocol: i32) -> i32 {
+    set_errno(EAFNOSUPPORT)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn bind(_socket: i32, _address: *const c_void, _length: u32) -> i32 {
+    set_errno(EINVAL)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn listen(_socket: i32, _waiting: i32) -> i32 {
+    set_errno(EINVAL)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn accept(_socket: i32, _address: *const c_void, _length: *const u32) -> i32 {
+    set_errno(EINVAL)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn connect(_socket: i32, _address: *const c_void, _length: u32) -> i32 {
+    set_errno(ECONNREFUSED)
+}
+
+/// How many bytes `setsockopt` asks for makes no difference.
+#[unsafe(no_mangle)]
+extern "C" fn setsockopt(
+    number: i32,
+    _level: i32,
+    _option: i32,
+    _value: *const c_void,
+    _length: u32,
+) -> i32 {
+    get(number).map_or_else(fail, |_| 0)
+}

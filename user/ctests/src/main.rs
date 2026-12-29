@@ -14,6 +14,7 @@ use core::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 use libc_shim::files::{self, Failure};
+use libwayland as _;
 use pixman as _;
 use rt::{Log, object::make_region, service::EXTRAS, shell, start::capability};
 use xkbcommon as _;
@@ -29,6 +30,8 @@ unsafe extern "C" {
     safe fn test_files() -> i32;
     safe fn test_keyboard() -> i32;
     safe fn test_file_service() -> i32;
+    safe fn test_waiting() -> i32;
+    safe fn test_wayland() -> i32;
 }
 
 /// Keyboard layouts, as names and contents.
@@ -61,6 +64,8 @@ fn main(argument: usize) -> u64 {
             Err(_) => return 4,
         },
         5 => test_files() + test_file_service(),
+        6 => test_waiting(),
+        7 => test_wayland(),
         _ => return 1,
     };
     if failed == 0 {

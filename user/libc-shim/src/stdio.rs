@@ -30,9 +30,38 @@ pub struct Stream {
     is_direct: bool,
     ended: bool,
     failed: bool,
+    /// Where the bytes go instead, if `open_memstream` made this.
+    text: Option<Text>,
     /// Another open stream, as a list of all that `fopen` made.
     next: *mut Stream,
     buffer: [u8; ROOM],
+}
+
+/// Text that grows in memory. The caller has the pointers to it and its length.
+#[derive(Clone, Copy)]
+struct Text {
+    start: *mut *mut u8,
+    length: *mut usize,
+}
+
+impl Text {
+    fn add(self, bytes: &[u8]) -> Result<(), Failure> {
+        // SAFETY: who called `open_memstream` keeps both, and leaves them alone until
+        // it closes the stream. The new room is for the bytes and a zero.
+        unsafe {
+            let length = *self.length;
+            let start = realloc((*self.start).cast(), length + bytes.len() + 1).cast::<u8>();
+            if start.is_null() {
+                return Err(Failure::NoSpace);
+            }
+            start
+                .add(length)
+                .copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+            start.add(length + bytes.len()).write(0);
+            (*self.start, *self.length) = (start, length + bytes.len());
+        }
+        Ok(())
+    }
 }
 
 const fn stream(number: i32) -> Stream {
@@ -44,6 +73,7 @@ const fn stream(number: i32) -> Stream {
         is_direct: number < 3,
         ended: false,
         failed: false,
+        text: None,
         next: null_mut(),
         buffer: [0; ROOM],
     }
@@ -87,7 +117,12 @@ impl Stream {
 
     /// Writes a part of the buffer.
     fn write_now(&mut self, start: usize, end: usize) -> bool {
-        match write_bytes(self.number, &self.buffer[start..end]) {
+        let bytes = &self.buffer[start..end];
+        let written = match self.text {
+            Some(text) => text.add(bytes),
+            None => write_bytes(self.number, bytes),
+        };
+        match written {
             Ok(()) => true,
             Err(why) => self.fail(why),
         }
@@ -109,7 +144,11 @@ impl Stream {
             return false;
         }
         if self.is_direct || bytes.len() > ROOM {
-            return match write_bytes(self.number, bytes) {
+            let written = match self.text {
+                Some(text) => text.add(bytes),
+                None => write_bytes(self.number, bytes),
+            };
+            return match written {
                 Ok(()) => true,
                 Err(why) => self.fail(why),
             };
@@ -201,6 +240,29 @@ unsafe extern "C" fn fdopen(number: i32, mode: *const c_char) -> *mut Stream {
     make(number)
 }
 
+/// A stream that writes to memory. The caller frees it after closing the stream.
+///
+/// # Safety
+/// Both must be valid until the stream is closed.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn open_memstream(start: *mut *mut u8, length: *mut usize) -> *mut Stream {
+    let text = Text { start, length };
+    // SAFETY: the caller guarantees it.
+    unsafe { (*start, *length) = (null_mut(), 0) };
+    if text.add(&[]).is_err() {
+        return null_mut();
+    }
+    let new = make(-1);
+    if new.is_null() {
+        // SAFETY: `add` just allocated it.
+        unsafe { free((*start).cast()) };
+    } else {
+        // SAFETY: it's new.
+        unsafe { (*new).text = Some(text) };
+    }
+    new
+}
+
 fn make(number: i32) -> *mut Stream {
     let new = malloc(size_of::<Stream>()).cast::<Stream>();
     if !new.is_null() {
@@ -226,7 +288,9 @@ fn make(number: i32) -> *mut Stream {
 unsafe extern "C" fn fclose(stream: *mut Stream) -> i32 {
     // SAFETY: the caller guarantees that only this uses it now.
     let (settled, number, next) = unsafe { ((*stream).settle(), (*stream).number, (*stream).next) };
-    let closed = close(number);
+    // SAFETY: as above.
+    let is_file = unsafe { (*stream).text.is_none() };
+    let closed = if is_file { close(number) } else { 0 };
     let is_listed = STREAMS.with(|first| {
         let mut link: *mut *mut Stream = first;
         // SAFETY: the list has only open streams, and ends with null.

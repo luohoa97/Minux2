@@ -1,0 +1,20 @@
+[package]
+name = "libwayland"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND GPL-3.0-only"
+publish.workspace = true
+links = "wayland"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+libc-shim = { path = "../libc-shim" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true
