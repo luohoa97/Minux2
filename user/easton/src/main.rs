@@ -14,14 +14,14 @@ mod programs;
 
 use abi::{Error, rights};
 use core::num::NonZeroU32;
-use easton_core::server::Server;
+use easton_core::server::{MAX_PICTURES, Server};
 use programs::{Programs, is_connection};
 use rt::{
     Extra, Message, Received, clock,
     compositor::{BUTTON, CONNECT, FRAME, INPUT, KEY, MOTION, OK, REFUSED, WAKE},
     object::{delete, screen},
     reply_with,
-    screen::Pixels,
+    screen::{Flipper, Pixels},
     service::{self, CALLS, EXTRAS},
 };
 
@@ -33,6 +33,7 @@ const SPACE: u64 = EXTRAS + 1;
 const MEMORY: u64 = EXTRAS + 2;
 /// This program's own endpoint, to make connections from.
 const ENDPOINT: u64 = EXTRAS + 3;
+const FLIP_PORTS: u64 = EXTRAS + 4;
 
 /// How many milliseconds are between two frames, if there is something to draw.
 const FRAME_TIME: u64 = 20;
@@ -54,8 +55,11 @@ fn run(driver: u64, crash_key: u64) -> Result<(), Error> {
     let server = &raw mut SERVER;
     // SAFETY: this function runs once, and nothing else uses it.
     let server = unsafe { &mut *server };
-    server.resize(size.width as usize, size.height as usize);
-    let mut programs = Programs::new(Pixels::map(SCREEN, SPACE, MEMORY)?)?;
+    let pixels = Pixels::map_pictures(SCREEN, SPACE, MEMORY, MAX_PICTURES as u64)?;
+    let (width, height) = (size.width as usize, size.height as usize);
+    server.resize(width, height, pixels.pictures());
+    let flipper = Flipper::new(FLIP_PORTS, &pixels)?;
+    let mut programs = Programs::new(pixels, flipper)?;
     service::ready()?;
 
     let (mut next_frame, mut next_check) = (0, 0);

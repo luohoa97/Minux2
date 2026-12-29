@@ -11,7 +11,11 @@ const BACKGROUND: u32 = 0x2b_3a_4a;
 
 /// A screen, and clients whose memory is always there.
 struct Fake {
-    screen: Vec<u32>,
+    pictures: [Vec<u32>; MAX_PICTURES],
+    /// The picture that people see.
+    shown: usize,
+    /// Whether there are others.
+    alternatives: bool,
     memory: HashMap<(usize, u32), Vec<u32>>,
     queued: HashMap<usize, Vec<u32>>,
     events: Vec<(usize, Vec<u32>)>,
@@ -22,7 +26,9 @@ struct Fake {
 impl Fake {
     fn new() -> Self {
         Self {
-            screen: vec![0; WIDTH * HEIGHT],
+            pictures: std::array::from_fn(|_| vec![0; WIDTH * HEIGHT]),
+            shown: 0,
+            alternatives: true,
             memory: HashMap::new(),
             queued: HashMap::new(),
             events: Vec::new(),
@@ -46,7 +52,7 @@ impl Fake {
     }
 
     fn pixel(&self, x: usize, y: usize) -> u32 {
-        self.screen[y * WIDTH + x] & 0xff_ff_ff
+        self.pictures[self.shown][y * WIDTH + x] & 0xff_ff_ff
     }
 }
 
@@ -78,9 +84,15 @@ impl Host for Fake {
         pixels.copy_from_slice(&words[..pixels.len()]);
     }
 
-    fn draw(&mut self, x: usize, y: usize, pixels: &[u32]) {
+    fn draw(&mut self, picture: usize, x: usize, y: usize, pixels: &[u32]) {
         assert!(x + pixels.len() <= WIDTH);
-        self.screen[y * WIDTH + x..][..pixels.len()].copy_from_slice(pixels);
+        let visible = picture == self.shown && self.alternatives;
+        assert!(!visible, "people would see it being drawn");
+        self.pictures[picture][y * WIDTH + x..][..pixels.len()].copy_from_slice(pixels);
+    }
+
+    fn show(&mut self, picture: usize) {
+        self.shown = picture;
     }
 }
 
@@ -105,12 +117,15 @@ const BUFFER: u32 = 14;
 
 impl Test {
     fn new() -> Self {
+        Self::with_pictures(MAX_PICTURES)
+    }
+
+    fn with_pictures(pictures: usize) -> Self {
         let mut server = Server::new(WIDTH, HEIGHT);
-        server.redraw();
-        Self {
-            server,
-            host: Fake::new(),
-        }
+        server.resize(WIDTH, HEIGHT, pictures);
+        let mut host = Fake::new();
+        host.alternatives = pictures > 1;
+        Self { server, host }
     }
 
     fn try_send(
@@ -240,6 +255,42 @@ impl Test {
     }
 }
 
+impl Test {
+    /// Checks that the last frame looks as if all of it was drawn again.
+    fn check_picture(&mut self) {
+        self.server.frame(&mut self.host, 0);
+        let picture = self.host.pictures[self.host.shown].clone();
+        self.server.redraw();
+        self.server.frame(&mut self.host, 0);
+        assert!(picture == self.host.pictures[self.host.shown]);
+    }
+}
+
+/// Pictures take turns, so each has to catch up on what it missed.
+#[test]
+fn pictures_miss_nothing() {
+    let mut test = Test::new();
+    let client = test.window((50, 20), 1);
+    test.window((30, 30), 2);
+    let (x, y) = test.position(client);
+    for step in 0..42 {
+        if step == 10 {
+            test.move_to(x + 1, y + 1);
+            test.click(true);
+            let serial = test.server.input.press_serial;
+            test.send(client, TOPLEVEL, toplevel::MOVE, &[SEAT, serial]);
+        }
+        test.server
+            .motion(&mut test.host, 0, 7 * (step % 5 - 2), step % 3 - 1);
+        test.server.frame(&mut test.host, 0);
+        // Not every time, because the check itself draws everything.
+        if step % 9 == 8 {
+            test.check_picture();
+        }
+    }
+    assert_ne!(test.position(client), (x, y));
+}
+
 fn keys(events: &[(u32, u16, Vec<u32>)]) -> Vec<(u32, u32)> {
     let keys = events
         .iter()
@@ -283,7 +334,8 @@ fn shows_a_window() {
 
 #[test]
 fn only_draws_what_is_damaged() {
-    let mut test = Test::new();
+    // Others would have to catch up first.
+    let mut test = Test::with_pictures(1);
     let client = test.window((50, 20), 1);
     let (x, y) = test.position(client);
     assert!(!test.server.needs_frame());

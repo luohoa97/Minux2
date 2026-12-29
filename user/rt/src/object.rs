@@ -58,12 +58,19 @@ pub struct Screen {
     pub height: u64,
     /// Bytes from one row of pixels to the next.
     pub row: u64,
+    /// How many pages of pixels there are.
+    pub pages: u64,
 }
 
 pub fn screen(handle: u64) -> Result<Screen, Error> {
     // SAFETY: only returns numbers.
-    let [width, height, row, _] = unsafe { syscall(abi::SCREEN, [handle, 0, 0, 0, 0, 0]) }?;
-    Ok(Screen { width, height, row })
+    let [width, height, row, pages] = unsafe { syscall(abi::SCREEN, [handle, 0, 0, 0, 0, 0]) }?;
+    Ok(Screen {
+        width,
+        height,
+        row,
+        pages,
+    })
 }
 
 /// Maps one page of a screen's pixels.
@@ -113,6 +120,10 @@ pub fn port_read(ports: u64, port: u16) -> Result<u8, Error> {
 
 pub fn port_write(ports: u64, port: u16, value: u8) -> Result<(), Error> {
     simple(abi::PORT_WRITE, [ports, port.into(), value.into()])
+}
+
+pub fn port_write_16(ports: u64, port: u16, value: u16) -> Result<(), Error> {
+    simple(abi::PORT_WRITE_16, [ports, port.into(), value.into()])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

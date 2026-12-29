@@ -48,10 +48,13 @@ enum Step {
     Move(i32, i32),
     /// Presses the left mouse button, or lets it go.
     Button(bool),
+    /// Moves the mouse back and forth this many times, and looks at the screen each
+    /// time. The shell's window must be alone there, and always whole.
+    Shake(usize),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
 }
-use Step::{Button, Keys, Log, Move, Pixel, Screen, Window};
+use Step::{Button, Keys, Log, Move, Pixel, Screen, Shake, Window};
 
 struct Test {
     name: &'static str,
@@ -119,6 +122,8 @@ macro_rules! ipc_test {
 
 /// Where the text starts in the first window, and in the second.
 const SHELL: (usize, usize) = (42, 64);
+/// How tall its window is, title and borders included.
+const SHELL_HEIGHT: usize = 506;
 const SNAKE: (usize, usize) = (98, 104);
 
 /// Opens and closes one window after another, more than fit at once. Each comes
@@ -564,6 +569,22 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "shaking-window",
+        options: "exit argument=10",
+        output: &["init: shell finished: Exited(0)", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Window(SHELL.0, SHELL.1, "sh> _"),
+            Move(-979, -747),
+            Button(true),
+            Shake(200),
+            Button(false),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "hanging-window",
         options: "exit argument=10",
         output: &["init: shell finished: Exited(0)", "init: all done"],
@@ -669,6 +690,13 @@ fn normal_image(name: &str, options: &str) -> Result<PathBuf> {
     image(name, options)
 }
 
+/// Whether QEMU can run Minux directly on this computer's CPU. Tests never do, so
+/// that they are the same everywhere.
+fn can_use_kvm() -> bool {
+    let mut options = fs::OpenOptions::new();
+    cfg!(target_arch = "x86_64") && options.read(true).write(true).open("/dev/kvm").is_ok()
+}
+
 fn can_open_windows() -> bool {
     let set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
     cfg!(not(target_os = "linux")) || set("DISPLAY") || set("WAYLAND_DISPLAY")
@@ -677,6 +705,12 @@ fn can_open_windows() -> bool {
 fn run(name: &str, options: &str) -> Result<()> {
     let iso = normal_image(name, options)?;
     let mut qemu = qemu(&iso);
+    if can_use_kvm() {
+        // Tried in this order.
+        qemu.args(["-accel", "kvm", "-accel", "tcg"]);
+    } else {
+        println!("This computer's KVM isn't available, so QEMU emulates the CPU. That's slower.");
+    }
     if can_open_windows() {
         println!("Booting Minux. Close its window to quit.");
     } else {
@@ -1000,6 +1034,19 @@ impl Step {
                     }
                     true
                 }
+                Shake(times) => {
+                    for i in 0..times {
+                        let way = if i / 4 % 2 == 0 { 1 } else { -1 };
+                        writeln!(monitor, "mouse_move {} {}", way * 60, way * 25)?;
+                        // Any moment could be the one in which it's drawing.
+                        thread::sleep(Duration::from_millis(i as u64 * 7 % 30));
+                        let picture = Picture::take(monitor, iso)?;
+                        if !picture.is_one_window() {
+                            return Err(format!("picture {i} shows a torn window").into());
+                        }
+                    }
+                    true
+                }
                 Button(down) => {
                     writeln!(monitor, "mouse_button {}", u8::from(down))?;
                     thread::sleep(Duration::from_millis(40));
@@ -1020,7 +1067,7 @@ impl Step {
             _ if !looked => format!("no time left for {self:?}"),
             Log(text) => format!("the log never said {text:?}"),
             Keys(keys) => format!("ended before pressing {keys:?}"),
-            Move(..) | Button(_) => "ended before using the mouse".into(),
+            Move(..) | Button(_) | Shake(_) => "ended before using the mouse".into(),
             Screen(text) | Window(_, _, text) => {
                 format!("the screen never showed {text:?}, but:\n{last}\n")
             }
@@ -1072,6 +1119,24 @@ impl Picture {
             height,
             pixels,
         })
+    }
+
+    /// Whether there is a single rectangle on the background. The mouse must be
+    /// inside.
+    fn is_one_window(&self) -> bool {
+        const BACKGROUND: u32 = 0x2b_3a_4a;
+        let mut edges = (0..self.height).filter_map(|y| {
+            let is_window = |x: &usize| self.pixel(*x, y) != BACKGROUND;
+            let left = (0..self.width).find(is_window)?;
+            let right = (0..self.width).rev().find(is_window)?;
+            Some((left, right, y))
+        });
+        let Some((left, right, top)) = edges.next() else {
+            return false;
+        };
+        let same = |(i, edge)| edge == (left, right, top + 1 + i);
+        let rows: Vec<_> = edges.enumerate().collect();
+        rows.len() + 1 == SHELL_HEIGHT && rows.into_iter().all(same)
     }
 
     fn pixel(&self, x: usize, y: usize) -> u32 {

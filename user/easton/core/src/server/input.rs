@@ -31,7 +31,7 @@ pub(super) struct Input {
     /// Mouse buttons that are down, as bits.
     buttons: u32,
     /// The event for the first of them.
-    press_serial: u32,
+    pub(super) press_serial: u32,
     /// The window that follows the pointer.
     moving: Option<Window>,
     /// Keys that are down, as bits.

@@ -53,6 +53,11 @@ impl Rect {
         }
     }
 
+    /// How many pixels are in it.
+    pub fn size(self) -> i64 {
+        i64::from(self.right - self.left) * i64::from(self.bottom - self.top)
+    }
+
     pub fn contains(self, x: i32, y: i32) -> bool {
         (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
     }

@@ -11,7 +11,7 @@ use core::{
     sync::atomic::{AtomicPtr, AtomicU64, Ordering},
 };
 
-use crate::kernel::Screen;
+use crate::{bochs, kernel::Screen};
 use kcore::frame::FRAME_SIZE;
 
 const COMMON_MAGIC: [u64; 2] = [0xc7b1_dd30_df4c_8b88, 0x0a82_e883_a194_f07b];
@@ -201,12 +201,17 @@ pub fn screen() -> Option<Screen> {
         && screen.memory_model == RGB
         && screen.masks == [8, 16, 8, 8, 8, 0]
         && screen.address.is_multiple_of(FRAME_SIZE);
-    usable.then_some(Screen {
+    let mut screen = usable.then_some(Screen {
         address: screen.address - direct_map_offset()?,
         width: screen.width,
         height: screen.height,
         row: screen.pitch,
-    })
+        size: screen.pitch * screen.height,
+    })?;
+    if let Some(size) = bochs::memory_size(&screen) {
+        screen.size = size;
+    }
+    Some(screen)
 }
 
 /// Physical memory, sorted by address. Usable and bootloader regions are
