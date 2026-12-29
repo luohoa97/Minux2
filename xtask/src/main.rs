@@ -597,7 +597,7 @@ const TESTS: &[Test] = &[
     ),
     c_test!("c-files", 3, "Minux on x86_64"),
     // The same goes for libxkbcommon 1.13.1.
-    c_test!("c-keyboard", 4, "keymap 25713 898c59c6"),
+    c_test!("c-keyboard", 4, "keymap 39846 7c56f087"),
     c_test!("c-waiting", 6),
     c_test!("c-wayland", 7),
     c_test!("c-text", 8),
@@ -2112,7 +2112,6 @@ const TESTS: &[Test] = &[
             Log("init: ps2 is ready"),
             Terminal(489, 159, "> _"),
             Point(900, 300),
-            // With all digits that the test layouts of libxkbcommon have words for.
             Keys("s e q spc 6 7 ret"),
             Terminal(489, 159, "\n66\n67\n  @minux  > _"),
             // Back to the first line, and down again.
@@ -2120,6 +2119,28 @@ const TESTS: &[Test] = &[
             Terminal(489, 159, "Welcome to fish"),
             Wheel(20),
             Terminal(489, 159, "\n66\n67\n  @minux  > _"),
+            // Every key that types something.
+            Keys("e c h o spc apostrophe"),
+            Keys("grave_accent 1 2 3 4 5 6 7 8 9 0 minus equal"),
+            Keys("q w e r t y u i o p bracket_left bracket_right backslash"),
+            Keys("a s d f g h j k l semicolon z x c v b n m comma dot slash apostrophe ret"),
+            Terminal(
+                489,
+                159,
+                "\n`1234567890-=qwertyuiop[]\\asdfghjkl;zxcvbnm,./\n",
+            ),
+            Keys("e c h o spc apostrophe shift-grave_accent shift-1 shift-2 shift-3 shift-4"),
+            Keys("shift-5 shift-6 shift-7 shift-8 shift-9 shift-0 shift-minus shift-equal"),
+            Keys("shift-q shift-w shift-e shift-r shift-t shift-y shift-u shift-i shift-o"),
+            Keys("shift-p shift-bracket_left shift-bracket_right shift-backslash shift-a"),
+            Keys("shift-s shift-d shift-f shift-g shift-h shift-j shift-k shift-l"),
+            Keys("shift-semicolon shift-apostrophe shift-z shift-x shift-c shift-v shift-b"),
+            Keys("shift-n shift-m shift-comma shift-dot shift-slash apostrophe ret"),
+            Terminal(
+                489,
+                159,
+                "\n~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>?\n",
+            ),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
