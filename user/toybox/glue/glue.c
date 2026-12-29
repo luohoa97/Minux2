@@ -8,7 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
-#include <sys/statvfs.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -36,10 +35,6 @@ int fsetxattr(int file, const char *name, const void *from, size_t size, int fla
 
 /* Disks. Nobody but the file service knows about those. */
 
-int statvfs(const char *path, struct statvfs *result) {
-    return unknown();
-}
-
 FILE *setmntent(const char *path, const char *mode) {
     return 0;
 }
@@ -54,19 +49,4 @@ int endmntent(FILE *file) {
 
 int inotify_init(void) {
     return unknown();
-}
-
-/* Settings. */
-
-long pathconf(const char *path, int what) {
-    return what == _PC_NAME_MAX ? 255 : -1;
-}
-
-/* There is only one that knows UTF-8. */
-locale_t uselocale(locale_t locale) {
-    return locale;
-}
-
-long long atoll(const char *text) {
-    return strtoll(text, 0, 10);
 }

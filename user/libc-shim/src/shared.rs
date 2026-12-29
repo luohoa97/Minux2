@@ -1,18 +1,18 @@
-//! Memory that several can have mapped, by number: `memfd_create`.
+//! Memory that several can have mapped, by number: `memfd_create` and `shm_open`.
 
 use crate::{
     Local,
     compositor::{self, Pages},
     connections::Area,
-    descriptors::{What, add_new, get},
+    descriptors::{O_ACCESS, O_CREAT, O_EXCL, O_TRUNC, Open, What, add, add_new, fail, get},
     files::Failure,
     heap::{release_pages, zeroed_pages},
     lock::hold,
 };
-use alloc::{rc::Rc, vec::Vec};
+use alloc::{ffi::CString, rc::Rc, vec::Vec};
 use core::{
     cell::Cell,
-    ffi::c_char,
+    ffi::{CStr, c_char},
     ptr::{self, null_mut},
 };
 
@@ -253,6 +253,59 @@ extern "C" fn memfd_create(_name: *const c_char, _flags: u32) -> i32 {
     let _lock = hold();
     let source = compositor::pages().map_or(Source::Heap, Source::Compositor);
     add_new(What::Memory(Rc::new(Memory::new(source))), 0)
+}
+
+/// What `shm_open` made, until `shm_unlink`. Only this program sees the names.
+static NAMED: Local<Vec<(CString, Rc<Memory>)>> = Local::new(Vec::new());
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shm_open(name: *const c_char, flags: i32, _mode: u32) -> i32 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { CStr::from_ptr(name) };
+    let found = NAMED.with(|all| {
+        let (_, memory) = all.iter().find(|(other, _)| **other == *name)?;
+        Some(memory.clone())
+    });
+    let memory = match found {
+        Some(_) if flags & (O_CREAT | O_EXCL) == O_CREAT | O_EXCL => {
+            return fail(Failure::Exists);
+        }
+        Some(memory) => memory,
+        None if flags & O_CREAT == 0 => return fail(Failure::NotFound),
+        None => {
+            let source = compositor::pages().map_or(Source::Heap, Source::Compositor);
+            let memory = Rc::new(Memory::new(source));
+            NAMED.with(|all| all.push((name.into(), memory.clone())));
+            memory
+        }
+    };
+    let writes = flags & O_ACCESS != 0;
+    if writes
+        && flags & O_TRUNC != 0
+        && let Err(why) = memory.resize(0)
+    {
+        return fail(why);
+    }
+    add(Rc::new(Open::new(What::Memory(memory), true, writes))).unwrap_or_else(fail)
+}
+
+/// Whoever has the memory open keeps it.
+///
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shm_unlink(name: *const c_char) -> i32 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { CStr::from_ptr(name) };
+    let old = NAMED.with(|all| {
+        let i = all.iter().position(|(other, _)| **other == *name)?;
+        Some(all.swap_remove(i))
+    });
+    old.map_or_else(|| fail(Failure::NotFound), |_| 0)
 }
 
 /// The same, but nobody else ever sees it.

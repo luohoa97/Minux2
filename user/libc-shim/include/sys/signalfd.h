@@ -5,6 +5,10 @@
 #include <stdint.h>
 #include <fcntl.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define SFD_NONBLOCK O_NONBLOCK
 #define SFD_CLOEXEC O_CLOEXEC
 
@@ -15,3 +19,7 @@ struct signalfd_siginfo {
 
 /* There are no signals, so nothing ever arrives. */
 int signalfd(int file, const sigset_t *signals, int flags);
+
+#ifdef __cplusplus
+}
+#endif

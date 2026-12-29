@@ -375,6 +375,8 @@ extern "C" fn fchmod(number: i32, mode: u32) -> i32 {
     let _lock = hold();
     let result = get(number).and_then(|open| match &open.what {
         What::Served(file) => service::with(|files| files.set_mode(file.0, b"", mode as u16)),
+        // Nobody can open it a second time once its name is gone.
+        What::Memory(_) => Ok(()),
         _ => Err(Failure::NotPermitted),
     });
     result.map_or_else(fail, |()| 0)

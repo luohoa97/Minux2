@@ -7,6 +7,7 @@ mod keys;
 mod network;
 mod oci;
 mod sound;
+mod sysroot;
 mod versions;
 
 use disk::Entry;
@@ -168,6 +169,8 @@ struct Test {
     sound: Sound,
     /// Whether the system trusts the certificates of the fake internet. Only for a CD.
     trusts_fake: bool,
+    /// Whether it also has the program in `examples/c/`, built with nothing but the sysroot.
+    c_example: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -199,6 +202,7 @@ impl Test {
         network: Wire::None,
         sound: Sound::None,
         trusts_fake: false,
+        c_example: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -509,6 +513,7 @@ const TESTS: &[Test] = &[
         "printf says 42 0.50 ok",
         "fprintf says 42 0.50 ok"
     ),
+    c_test!("c-general", 14, "general: 0 failures"),
     // The checksums are what Pixman 0.46.4 gets on Linux.
     c_test!(
         "c-pixman",
@@ -821,7 +826,7 @@ const TESTS: &[Test] = &[
             Serial("minux\r\n"),
             Type("cd ..\r"),
             Type("ls -p\r"),
-            Serial("me/\r\n"),
+            Serial("me\x1b[0m/\r\n"),
             Type("cd /usr/lib\r"),
             Type("grep NAME= os-release\r"),
             Serial("NAME="),
@@ -892,6 +897,25 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "sysroot",
+        options: HEADLESS_OPTIONS,
+        c_example: true,
+        steps: &[
+            Serial("me\x1b[m@"),
+            Type("hello\r"),
+            Serial("usage: hello WORD...\r\n"),
+            Type("hello kernel os minux\r"),
+            Serial("From the shortest to the longest: os minux kernel\r\n"),
+            Serial("The square root of 3 is 1.7321.\r\n"),
+            Serial(", and home is /var/users/me.\r\n"),
+            // It needs nothing from being installed.
+            Type("cat /usr/bin/hello > download; ./download one\r"),
+            Serial("From the shortest to the longest: one\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "blood-run",
         options: BLOOD_OPTIONS,
         steps: &[Log("init: greeter is ready"), Quit],
@@ -951,7 +975,8 @@ const TESTS: &[Test] = &[
             Attach,
             Serial("me\x1b[m@"),
             Type("ls -p /; echo it was $status\r"),
-            Serial("etc/  usr/  var/"),
+            // Folders are blue.
+            Serial("etc\x1b[0m/  \x1b[1;34musr\x1b[0m/  \x1b[1;34mvar\x1b[0m/"),
             Serial("it was 0\r\n"),
             Type("printf '%s\\n' b c a > list; sort < list | tr a-z A-Z | nl\r"),
             Serial("1\tA\r\n"),
@@ -959,6 +984,9 @@ const TESTS: &[Test] = &[
             Serial("3-Minux\r\n"),
             Type("false; or echo no\r"),
             Serial("no\r\n"),
+            // The length has a byte above 127 in it.
+            Type("yes | head -c 200 | cksum\r"),
+            Serial("2557870776 200\r\n"),
             // Ctrl-C ends a program, and not fish.
             Type("sleep 60\r"),
             Serial("\x1b]0;sleep 60"),
@@ -2091,10 +2119,11 @@ fn main() -> ExitCode {
             (Some(file), Some(key)) => sign_distro(Path::new(&file), Path::new(&key)).map(|path| println!("{}", path.display())),
             _ => Err("sign needs the image, and the path of the private key".into()),
         },
+        Some("sysroot") => sysroot::make().map(|path| println!("{}", path.display())),
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|test [name]|verify>"
+            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|test [name]|verify>"
                 .into(),
         ),
     };
@@ -2350,7 +2379,6 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "files-core",
         "--package",
-        "libc-core",
         "--package",
         "start-page",
         "--package",
@@ -2448,6 +2476,18 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
+        if test.c_example {
+            let needs = root().join("examples/c/hello.needs");
+            for (path, file) in [
+                ("bin/hello", sysroot::example()?),
+                ("share/needs/hello.needs", needs),
+            ] {
+                usr.push(Entry {
+                    path: path.to_owned(),
+                    contents: Some(fs::read(file)?),
+                });
+            }
+        }
         for entry in &mut usr {
             if entry.path == "lib/os-release"
                 && let Some(contents) = &mut entry.contents

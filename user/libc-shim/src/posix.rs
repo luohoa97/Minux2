@@ -12,7 +12,6 @@ use rt::{now, random, sleep};
 const ENOENT: i32 = 2;
 const EIO: i32 = 5;
 pub const EBADF: i32 = 9;
-const EAGAIN: i32 = 11;
 pub const ENOMEM: i32 = 12;
 pub const EINVAL: i32 = 22;
 pub const ENOSYS: i32 = 38;
@@ -31,58 +30,11 @@ pub fn errno() -> i32 {
     unsafe { *threads::errno() }
 }
 
-/// The text for an error number.
-#[unsafe(no_mangle)]
-pub extern "C" fn strerror(error: i32) -> *const c_char {
-    let text = match error {
-        0 => c"Success",
-        1 => c"Operation not permitted",
-        ENOENT => c"No such file or directory",
-        4 => c"Interrupted system call",
-        5 => c"Input/output error",
-        7 => c"Argument list too long",
-        EBADF => c"Bad file descriptor",
-        EAGAIN => c"Resource temporarily unavailable",
-        ENOMEM => c"Cannot allocate memory",
-        13 => c"Permission denied",
-        14 => c"Bad address",
-        16 => c"Device or resource busy",
-        17 => c"File exists",
-        20 => c"Not a directory",
-        21 => c"Is a directory",
-        EINVAL => c"Invalid argument",
-        24 => c"Too many open files",
-        25 => c"Inappropriate ioctl for device",
-        27 => c"File too large",
-        28 => c"No space left on device",
-        29 => c"Illegal seek",
-        30 => c"Read-only file system",
-        32 => c"Broken pipe",
-        33 => c"Numerical argument out of domain",
-        34 => c"Numerical result out of range",
-        36 => c"File name too long",
-        ENOSYS => c"Function not implemented",
-        39 => c"Directory not empty",
-        84 => c"Invalid or incomplete multibyte or wide character",
-        88 => c"Socket operation on non-socket",
-        93 => c"Protocol not supported",
-        97 => c"Address family not supported by protocol",
-        98 => c"Address already in use",
-        100 => c"Network is down",
-        101 => c"Network is unreachable",
-        106 => c"Transport endpoint is already connected",
-        107 => c"Transport endpoint is not connected",
-        71 => c"Protocol error",
-        75 => c"Value too large for defined data type",
-        95 => c"Operation not supported",
-        104 => c"Connection reset by peer",
-        110 => c"Connection timed out",
-        111 => c"Connection refused",
-        114 => c"Operation already in progress",
-        115 => c"Operation now in progress",
-        _ => c"Unknown error",
-    };
-    text.as_ptr()
+unsafe extern "C" {
+    /// The text for an error number.
+    pub safe fn strerror(error: i32) -> *const c_char;
+    /// The only locale, in `support.c`.
+    static minux_locale: c_void;
 }
 
 #[unsafe(no_mangle)]
@@ -116,12 +68,6 @@ extern "C" fn setsid() -> i32 {
 /// A copy of a program would need everything that it has. See `posix_spawn` instead.
 #[unsafe(no_mangle)]
 extern "C" fn fork() -> i32 {
-    set_errno(ENOSYS)
-}
-
-/// The arguments that follow make no difference.
-#[unsafe(no_mangle)]
-extern "C" fn execl(_path: *const c_char) -> i32 {
     set_errno(ENOSYS)
 }
 
@@ -434,8 +380,7 @@ unsafe extern "C" fn newlocale(
 ) -> *mut c_void {
     // SAFETY: the caller guarantees it.
     if is_known_locale(unsafe { CStr::from_ptr(name) }) {
-        // Nobody looks at what is there.
-        return c"C".as_ptr().cast_mut().cast();
+        return (&raw const minux_locale).cast_mut();
     }
     set_errno(ENOENT);
     null_mut()

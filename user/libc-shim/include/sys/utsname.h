@@ -1,6 +1,10 @@
 /* Part of Minux's C library. */
 #pragma once
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 struct utsname {
     char sysname[65];
     char nodename[65];
@@ -11,3 +15,7 @@ struct utsname {
 };
 
 int uname(struct utsname *result);
+
+#ifdef __cplusplus
+}
+#endif

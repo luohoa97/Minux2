@@ -55,8 +55,8 @@ pub const OWN_GROUP: i32 = 1;
 const PROGRAMS: &[u8] = b"usr/bin/";
 const NEEDS: &[u8] = b"/usr/share/needs/";
 
-/// What any other program gets.
-const UNKNOWN: &str = "console\nmemory 1024";
+/// What any other program gets. C programs start with a stack of 4 MiB.
+const UNKNOWN: &str = "console\nmemory 2048";
 /// How many frames such a program can take in all.
 const MAX_UNKNOWN: u64 = 4096;
 
@@ -1208,6 +1208,15 @@ unsafe extern "C" fn execvp(name: *const c_char, arguments: *const *const c_char
     let found = find_in_path(unsafe { CStr::from_ptr(name) });
     let path = found.as_ref().map_or(name, |path| path.as_ptr().cast());
     // SAFETY: as above.
+    unsafe { execve(path, arguments, crate::posix::environment()) }
+}
+
+/// # Safety
+/// As in C.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn execv(path: *const c_char, arguments: *const *const c_char) -> i32 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
     unsafe { execve(path, arguments, crate::posix::environment()) }
 }
 
