@@ -102,6 +102,8 @@ enum Step {
     Point(u32, u32),
     /// Presses the left mouse button, or lets it go.
     Button(bool),
+    /// The same for the right one.
+    RightButton(bool),
     /// Moves the mouse back and forth this many times, and looks at the screen each
     /// time. The shell's window must be alone there, and always whole.
     Shake(usize),
@@ -114,8 +116,8 @@ enum Step {
     Quit,
 }
 use Step::{
-    Button, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Terminal, Type, Wiggle,
-    Window,
+    Button, Keys, Log, Move, Pixel, Point, Quit, RightButton, Screen, Serial, Shake, Terminal,
+    Type, Wiggle, Window,
 };
 
 struct Test {
@@ -1090,14 +1092,15 @@ const TESTS: &[Test] = &[
             Window(438, 226, "Score: 1     Best: 1     Game over"),
             Keys("q"),
             Terminal(436, 178, "sh> snake 124\nsh> _"),
-            // Copies a word, but nothing can be pasted yet.
+            // Copies a word, and pastes it into the same window.
             Move(-839, -614),
             Button(true),
             Move(60, 0),
             Button(false),
             Keys("ctrl-shift-c"),
             Keys("ctrl-shift-v"),
-            Log("can't paste yet"),
+            Terminal(436, 178, "sh> snake 124\nsh> eIcome _"),
+            Keys("backspace backspace backspace backspace backspace backspace backspace"),
             // The button that makes the window as large as the screen.
             Move(538, -24),
             Button(true),
@@ -1134,6 +1137,57 @@ const TESTS: &[Test] = &[
             Button(false),
             Log("init: shell-2 finished: it used terminal-2"),
             Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // What someone copied goes to another program, even once the first one is gone.
+        name: "weston-paste",
+        options: "exit argument=18",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &["init: shell finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(586, 98, "sh> _"),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(184, 165, "sh> _"),
+            Keys("m i n u x"),
+            Terminal(184, 165, "sh> minux_"),
+            Point(230, 186),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            // The menu's first entry copies, and the second one pastes.
+            RightButton(true),
+            RightButton(false),
+            Point(260, 192),
+            Button(true),
+            Button(false),
+            Point(1100, 300),
+            Button(true),
+            Button(false),
+            RightButton(true),
+            RightButton(false),
+            Point(1130, 318),
+            Button(true),
+            Button(false),
+            Terminal(586, 98, "sh> minux_"),
+            Point(300, 400),
+            Button(true),
+            Button(false),
+            Keys("ret e x i t ret"),
+            Log("init: terminal-2 finished: shell-2 ended"),
+            Point(1100, 300),
+            Button(true),
+            Button(false),
+            Keys("ctrl-shift-v"),
+            Terminal(586, 98, "sh> minuxminux_"),
+            Keys("ret e x i t ret"),
         ],
         ..Test::DEFAULT
     },
@@ -1181,6 +1235,8 @@ const TESTS: &[Test] = &[
             Point(502, 201),
             Point(199, 286),
             Point(210, 50),
+            // Otherwise, Weston moves the window instead of its corner.
+            Terminal(218, 84, "sh> _"),
             Button(false),
             Keys("a"),
             Point(1188, 67),
@@ -2614,8 +2670,9 @@ impl Step {
                     point(iso, x, y)?;
                     true
                 }
-                Button(down) => {
-                    writeln!(monitor, "mouse_button {}", u8::from(down))?;
+                Button(down) | RightButton(down) => {
+                    let button = if matches!(self, Button(_)) { 1 } else { 2 };
+                    writeln!(monitor, "mouse_button {}", u8::from(down) * button)?;
                     thread::sleep(Duration::from_millis(40));
                     true
                 }
@@ -2641,7 +2698,7 @@ impl Step {
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
             Quit => "ended by itself".into(),
-            Move(..) | Point(..) | Button(_) | Shake(_) | Wiggle(_) => {
+            Move(..) | Point(..) | Button(_) | RightButton(_) | Shake(_) | Wiggle(_) => {
                 "ended before using the mouse".into()
             }
             Screen(text) | Window(_, _, text) | Terminal(_, _, text) => {
@@ -2684,7 +2741,7 @@ const TERMINAL_FONT: Font = Font {
     cursor: &[
         0, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f,
     ],
-    darkest: 0x40,
+    darkest: 0x59,
 };
 
 /// What the screen shows.

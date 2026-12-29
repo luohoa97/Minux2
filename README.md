@@ -127,8 +127,7 @@ Which program is the compositor is up to init's service list, so another one can
 
 This is what `cargo xtask run` starts. Programs don't notice whether Weston or Easton shows their windows, and init's service list decides which one runs. It's the desktop shell, so windows can be dragged by their titles, resized by their edges, and maximized with the button or a double click on the title. F11 gives a window the full screen. Programs only ask for these, and Weston decides on the size and the place. Snake and other windows with a fixed size leave them out, and there is no button to minimize our own windows, because nothing in the panel could bring them back. The panel and the background come from Weston's own program for that, which init starts like any other. Its settings are in `user/weston/weston.ini`, which is part of the program. It has these limits:
 
-- The terminal is Weston's own, too. For the programs in it, `forkpty` leads to the endpoint that init hands out as "console", so nothing forks. There is only one terminal, and text can be selected but not pasted yet.
-- The button in the panel does nothing yet. It should start a terminal, but Weston's program for the panel would need `fork` for that.
+- The terminal is Weston's own, too. For the programs in it, `forkpty` leads to the endpoint that init hands out as "console", so nothing forks. The button in the panel opens up to four. Copy and paste work between all windows whose programs support it, with Ctrl+Shift+C and Ctrl+Shift+V or the right-click menu.
 - Only one program can draw the panel and the background, the one that init gave this role. It gets 12 MB for its pictures, which is enough for a screen of 1280 by 800 pixels.
 - There is no Xwayland, and nothing to start programs from except the shell.
 - It draws with Pixman, on the CPU.

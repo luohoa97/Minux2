@@ -81,6 +81,16 @@ impl Queue {
 }
 
 impl Socket {
+    /// Two that lead to each other.
+    pub fn pair() -> [Self; 2] {
+        let queues: [Rc<RefCell<Queue>>; 2] = Default::default();
+        let [there, back] = &queues;
+        [(back, there), (there, back)].map(|(incoming, outgoing)| Self {
+            incoming: incoming.clone(),
+            outgoing: outgoing.clone(),
+        })
+    }
+
     /// One that only reads what someone in here adds to the queue.
     pub fn reading(incoming: Rc<RefCell<Queue>>) -> Self {
         // As if the other end were there.
@@ -174,16 +184,7 @@ unsafe extern "C" fn socketpair(
     if family != AF_UNIX || kind & 0xf != SOCK_STREAM {
         return set_errno(EINVAL);
     }
-    let queues: [Rc<RefCell<Queue>>; 2] = Default::default();
-    let [there, back] = &queues;
-    let end = |incoming: &Rc<RefCell<Queue>>, outgoing: &Rc<RefCell<Queue>>| {
-        let (incoming, outgoing) = (incoming.clone(), outgoing.clone());
-        add_new(
-            What::Socket(Socket { incoming, outgoing }),
-            kind & O_NONBLOCK,
-        )
-    };
-    let (one, other) = (end(back, there), end(there, back));
+    let [one, other] = Socket::pair().map(|end| add_new(What::Socket(end), kind & O_NONBLOCK));
     if one < 0 || other < 0 {
         if one >= 0 {
             close(one);

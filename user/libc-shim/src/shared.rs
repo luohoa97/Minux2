@@ -90,14 +90,6 @@ impl Memory {
         }
     }
 
-    /// Memory for a program that expects something to write to.
-    pub fn unseen() -> Result<Rc<Self>, Failure> {
-        let memory = Self::new(Source::Heap);
-        // Programs can't get nothing at all.
-        memory.resize(1)?;
-        Ok(Rc::new(memory))
-    }
-
     /// Where it is, if it's part of these.
     pub fn start_in(&self, pages: &Rc<Pages>) -> Option<*mut u8> {
         match &self.source {

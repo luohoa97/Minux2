@@ -453,6 +453,11 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
     if bytes.is_empty() {
         return Ok(0);
     }
+    write_to(&open, bytes)
+}
+
+/// The same for something that can be written to, with at least one byte.
+pub fn write_to(open: &Open, bytes: &[u8]) -> Result<usize, Failure> {
     let position = &open.position;
     match &open.what {
         What::Terminal => {
@@ -460,7 +465,7 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
             Ok(bytes.len())
         }
         What::Null => Ok(bytes.len()),
-        What::Pipe(end) => end.write(&open, bytes),
+        What::Pipe(end) => end.write(open, bytes),
         What::File(file) => {
             if open.appends.get() {
                 position.set(files::length(file.0));
@@ -483,11 +488,11 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
             position.set(position.get() + count);
             Ok(count)
         }
-        What::Counter(counter) => counter.write(&open, bytes),
-        What::Socket(socket) => socket.write(&open, bytes),
+        What::Counter(counter) => counter.write(open, bytes),
+        What::Socket(socket) => socket.write(open, bytes),
         What::Program(program) => program.send(&[bytes], &[]),
-        What::Stream(stream) => stream.write(&open, bytes, true),
-        What::Compositor(client) => client.send(&open, &[bytes], &[], open.is_impatient.get()),
+        What::Stream(stream) => stream.write(open, bytes, true),
+        What::Compositor(client) => client.send(open, &[bytes], &[], open.is_impatient.get()),
         What::Master(master) => Ok(master.write(bytes)),
         _ => Err(Failure::BadArgument),
     }

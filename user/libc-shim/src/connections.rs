@@ -22,6 +22,7 @@ use crate::{
     pty,
     shared::Memory,
     sockets::{Queue, Socket},
+    streams::{Moved, PART, Served},
 };
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use alloc::{
@@ -38,8 +39,8 @@ use core::{
 use rt::{
     Extra, Message, Notification, Received, clock,
     compositor::{
-        CONNECT, FRAME, INPUT, OK, POOL, RECEIVE, REFUSED, RING_FRAMES, Receiver, Sender, WAKE,
-        compositor_side, memories_sent,
+        CLOSE, CONNECT, FRAME, INPUT, OK, POOL, READ, RECEIVE, REFUSED, RING_FRAMES, Receiver,
+        STREAM, Sender, WAKE, WRITE, compositor_side, memories_sent,
     },
     loader::add_tables,
     object::{copy, delete, make, make_region, map, reset, unmap},
@@ -66,8 +67,8 @@ pub const MEMORY: u64 =
     CHUNKS * (CHUNK_FRAMES + 1) + (EXPECTED as u64 + 1) * (SHARED_FRAMES / CHUNK_FRAMES) * 2 + 4;
 /// How much C code can send that the program didn't take yet. Programs in Rust never do.
 const MOST_SENT: usize = 16;
-/// How many pools a program can name before it sends requests for them.
-const MOST_POOLS: usize = 32;
+/// How many pools and streams a program can name before it sends requests for them.
+const MOST_NAMED: usize = 32;
 
 /// Nothing else in a program uses addresses from here on, up to the end of the last
 /// program's memory.
@@ -191,14 +192,28 @@ pub struct Connection {
     area: OnceCell<Rc<Area>>,
     /// The first frame that nobody here has got yet, until the program names a pool.
     next_pool: Cell<Option<u64>>,
-    /// The first frame and the number of frames of pools that the program named.
-    pools: RefCell<Vec<(u64, u64)>>,
+    /// What the program named for its next requests.
+    named: RefCell<Vec<Named>>,
     /// What C code sent.
-    sent: RefCell<VecDeque<Rc<Memory>>>,
+    sent: RefCell<VecDeque<Sent>>,
+    streams: Served,
     incoming: RefCell<Queue>,
     /// Events that the ring had no room for.
     outgoing: RefCell<Vec<u32>>,
     is_gone: Cell<bool>,
+}
+
+enum Named {
+    /// The first frame of a pool, and how many there are.
+    Pool(u64, u64),
+    /// What others write to.
+    Stream(Rc<Open>),
+}
+
+enum Sent {
+    Memory(Rc<Memory>),
+    /// The number of a stream.
+    Stream(u64),
 }
 
 impl Drop for Connection {
@@ -243,13 +258,20 @@ impl Connection {
         }
         let mut with = Vec::new();
         let area = self.area.get().expect("the rings are in there");
-        let mut pools = core::mem::take(&mut *self.pools.borrow_mut());
+        let mut named = core::mem::take(&mut *self.named.borrow_mut());
         let end = area.frames.get();
         if let Some(first) = self.next_pool.get().filter(|first| *first < end) {
             self.next_pool.set(Some(end));
-            pools.push((first, end - first));
+            named.push(Named::Pool(first, end - first));
         }
-        for (first, count) in pools {
+        for this in named {
+            let (first, count) = match this {
+                Named::Pool(first, count) => (first, count),
+                Named::Stream(open) => {
+                    with.push(open);
+                    continue;
+                }
+            };
             let start = area.address(first) as *mut u8;
             let size = (count * FRAME_SIZE) as usize;
             let memory = Memory::of_program(start, size, area.clone());
@@ -289,14 +311,13 @@ impl Connection {
             return Err(Failure::BadArgument);
         }
         for open in with {
-            self.send_memory(match &open.what {
-                What::Memory(memory) => memory.clone(),
-                // A pipe can't go to another program yet. Weston sends one to get what
-                // someone copied, and would end the connection if that failed. So the
-                // program writes to memory that nobody reads, and Weston gets nothing.
-                What::Socket(_) => Memory::unseen()?,
+            match &open.what {
+                What::Memory(memory) => self.announce(|| Sent::Memory(memory.clone())),
+                _ if open.can_write => {
+                    self.announce(|| Sent::Stream(self.streams.send(open.clone())));
+                }
                 _ => return Err(Failure::NotSupported),
-            });
+            }
         }
         let words = words.iter().map(|word| u32::from_le_bytes(*word));
         self.outgoing.borrow_mut().extend(words);
@@ -305,13 +326,13 @@ impl Connection {
     }
 
     /// The program sees the count before the message that this belongs to.
-    fn send_memory(&self, memory: Rc<Memory>) {
+    fn announce(&self, what: impl FnOnce() -> Sent) {
         let mut sent = self.sent.borrow_mut();
         // Whoever takes nothing doesn't miss it either.
         if self.rings.borrow().is_none() || sent.len() == MOST_SENT {
             return;
         }
-        sent.push_back(memory);
+        sent.push_back(what());
         let area = self.area.get().expect("the rings are in there");
         // SAFETY: that's where the rings are, and they stay as long as the area.
         let count = unsafe { memories_sent(area.address(0)) };
@@ -325,28 +346,73 @@ impl Connection {
     }
 
     fn name_pool(&self, first: u64, count: u64) -> bool {
-        let mut pools = self.pools.borrow_mut();
-        if count == 0 || !self.owns(first, count) || pools.len() == MOST_POOLS {
+        let mut named = self.named.borrow_mut();
+        if count == 0 || !self.owns(first, count) || named.len() == MOST_NAMED {
             return false;
         }
         self.next_pool.set(None);
-        pools.push((first, count));
+        named.push(Named::Pool(first, count));
         true
     }
 
-    /// Returns the size of what C code sent first, after copying it to these frames if
-    /// it fits.
-    fn give(&self, first: u64, count: u64) -> Option<u64> {
+    /// Makes a stream, and returns its number.
+    fn name_stream(&self) -> Option<u64> {
+        let mut named = self.named.borrow_mut();
+        if named.len() == MOST_NAMED {
+            return None;
+        }
+        self.next_pool.set(None);
+        let (number, open) = self.streams.receive();
+        named.push(Named::Stream(open));
+        Some(number)
+    }
+
+    /// Where the frame is that a program wants to use for a stream.
+    fn part(&self, frame: u64) -> Option<*mut u8> {
+        let area = self.area.get().filter(|_| self.owns(frame, 1))?;
+        Some(area.address(frame) as *mut u8)
+    }
+
+    fn read_stream(&self, number: u64, frame: u64) -> Option<Moved> {
+        let part = self.part(frame)?;
+        let mut bytes = [0; PART];
+        let moved = self.streams.read(number, &mut bytes);
+        // SAFETY: the frame is mapped as long as the area is there. The program can use
+        // it at any time, so this copies without references.
+        unsafe { part.copy_from_nonoverlapping(bytes.as_ptr(), moved.0 as usize) };
+        Some(moved)
+    }
+
+    fn write_stream(&self, number: u64, frame: u64, length: u64) -> Option<Moved> {
+        let part = self.part(frame)?;
+        let mut bytes = [0; PART];
+        let bytes = bytes.get_mut(..usize::try_from(length).ok()?)?;
+        // SAFETY: as above.
+        unsafe { part.copy_to_nonoverlapping(bytes.as_mut_ptr(), bytes.len()) };
+        Some(self.streams.write(number, bytes))
+    }
+
+    /// Returns the size and the number of the stream, one of which is 0, of what C code
+    /// sent first. If it's memory, this copies it to these frames if it fits.
+    fn give(&self, first: u64, count: u64) -> Option<(u64, u64)> {
         let mut sent = self.sent.borrow_mut();
-        let memory = sent.front()?;
+        self.next_pool.set(None);
+        let memory = match sent.front()? {
+            Sent::Memory(memory) => memory,
+            Sent::Stream(number) => {
+                let number = *number;
+                sent.pop_front();
+                return Some((0, number));
+            }
+        };
         let size = memory.size();
         if count * FRAME_SIZE < size as u64 {
-            return Some(size as u64);
+            return Some((size as u64, 0));
         }
         let area = self.area.get().filter(|_| self.owns(first, count))?;
         memory.copy_to(area.address(first) as *mut u8);
         sent.pop_front();
-        Some(size as u64)
+        Some((size as u64, 0))
     }
 
     /// Moves as many whole messages as possible to the ring.
@@ -449,8 +515,9 @@ impl Listening {
             rings: RefCell::new(None),
             area: OnceCell::new(),
             next_pool: Cell::new(Some(RING_FRAMES)),
-            pools: RefCell::default(),
+            named: RefCell::default(),
             sent: RefCell::default(),
+            streams: Served::default(),
             incoming: RefCell::default(),
             outgoing: RefCell::default(),
             is_gone: Cell::new(false),
@@ -518,8 +585,8 @@ impl Listening {
         let mut unused = request.capability;
         // A capability for the caller, and the rights to pass on.
         let mut send = None;
-        let mut size = 0;
-        let [first, second, ..] = request.message.words;
+        let mut result = (0, 0);
+        let [first, second, third, _] = request.message.words;
         let done = match request.message.label {
             CONNECT if badge & CONNECTION == 0 => match unused.take() {
                 Some(notification) => {
@@ -546,9 +613,30 @@ impl Listening {
                 .is_some_and(|connection| connection.name_pool(first, second)),
             RECEIVE => {
                 let given = self.find(badge).and_then(|c| c.give(first, second));
-                size = given.unwrap_or(0);
+                result = given.unwrap_or_default();
                 given.is_some()
             }
+            STREAM => {
+                let number = self.find(badge).and_then(|c| c.name_stream());
+                result.0 = number.unwrap_or(0);
+                number.is_some()
+            }
+            label @ (READ | WRITE) => {
+                let moved = self.find(badge).and_then(|c| match label {
+                    READ => c.read_stream(first, second),
+                    _ => c.write_stream(first, second, third),
+                });
+                let (count, is_over) = moved.unwrap_or_default();
+                result = (count, is_over.into());
+                moved.is_some()
+            }
+            CLOSE => match self.find(badge) {
+                Some(connection) => {
+                    connection.streams.close(first);
+                    true
+                }
+                None => false,
+            },
             INPUT if badge == self.driver => {
                 let words = request.message.words.iter();
                 let bytes: Vec<u8> = words.flat_map(|word| word.to_le_bytes()).collect();
@@ -566,7 +654,7 @@ impl Listening {
         }
         let answer = Message {
             label: if done { OK } else { REFUSED },
-            words: [size, 0, 0, 0],
+            words: [result.0, result.1, 0, 0],
         };
         let extra = Extra {
             send,
@@ -590,7 +678,7 @@ impl Listening {
             if !connection.outgoing.borrow().is_empty() {
                 connection.push();
             }
-            if checks {
+            if connection.streams.has_news() || checks {
                 connection.is_there();
             }
         }
@@ -644,6 +732,7 @@ pub fn wait_for_others(limit: Option<u64>) {
         } else {
             limit
         };
+        this.tidy(clock());
         this.listen(limit.min(retry));
         this.tidy(clock());
         true

@@ -31,6 +31,7 @@ const LOG: Log = Log(EXTRAS + 3);
 const SETTINGS: Endpoint = Endpoint(EXTRAS + 4);
 
 unsafe extern "C" {
+    fn minux_set_colors();
     fn terminal_main(count: c_int, arguments: *mut *mut c_char) -> c_int;
 }
 
@@ -59,8 +60,11 @@ fn run() -> Result<i32, Error> {
     let mut name = *b"weston-terminal\0";
     let mut arguments = [name.as_mut_ptr().cast(), core::ptr::null_mut()];
     // SAFETY: the argument is a C string, with a null after it, and both stay until
-    // this returns.
-    Ok(unsafe { terminal_main(1, arguments.as_mut_ptr()) })
+    // this returns. Nothing uses the colors before.
+    Ok(unsafe {
+        minux_set_colors();
+        terminal_main(1, arguments.as_mut_ptr())
+    })
 }
 
 /// Logs text without the end of its line.
