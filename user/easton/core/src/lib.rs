@@ -5,7 +5,7 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
-mod cursor;
+pub mod cursor;
 mod geometry;
 mod list;
 pub mod server;

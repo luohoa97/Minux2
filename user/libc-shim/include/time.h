@@ -18,6 +18,9 @@ struct itimerspec {
 /* All of them start at boot, because Minux doesn't know the date. */
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
+#define CLOCK_MONOTONIC_RAW 4
+#define CLOCK_REALTIME_COARSE 5
+#define CLOCK_MONOTONIC_COARSE 6
 
 /* There is one time zone, UTC. */
 struct tm {
@@ -48,4 +51,5 @@ char *strptime(const char *restrict from, const char *restrict format,
                struct tm *restrict result);
 
 int clock_gettime(clockid_t clock, struct timespec *now);
+int clock_getres(clockid_t clock, struct timespec *resolution);
 int nanosleep(const struct timespec *time, struct timespec *left);

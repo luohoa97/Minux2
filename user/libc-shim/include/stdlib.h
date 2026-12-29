@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 
+#define alloca __builtin_alloca
+
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
 
@@ -14,6 +16,8 @@ int posix_memalign(void **result, size_t alignment, size_t size);
 
 int atexit(void (*function)(void));
 _Noreturn void exit(int code);
+int mkstemp(char *path);
+int system(const char *command);
 _Noreturn void _exit(int code);
 _Noreturn void abort(void);
 int system(const char *command);

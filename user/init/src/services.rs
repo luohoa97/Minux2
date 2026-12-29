@@ -323,6 +323,64 @@ pub const TWO_SHELLS: &[Service] = &[
     },
 ];
 
+/// Weston, which can take Easton's place. Its program is only in the images that use
+/// it.
+const WESTON: Service = Service {
+    name: "weston",
+    file: &[],
+    loaded: Some("weston"),
+    // As for Easton.
+    argument: crate::client_badge(1),
+    frames: 11600,
+    // It makes a path from this, but there is no such directory.
+    environment: &[("XDG_RUNTIME_DIR", "/var/run")],
+    extras: &[
+        Extra::Screen,
+        Extra::OwnSpace,
+        // Of this, 8232 frames are for eight programs.
+        Extra::Memory(10800),
+        Extra::OwnEndpoint,
+        Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
+        Extra::Log,
+    ],
+    ..NAME_SERVER
+};
+
+const USES_WESTON: &[Use] = &[Use {
+    role: "compositor",
+    provider: "weston",
+}];
+
+const WESTON_INPUT_DRIVER: Service = Service {
+    uses: USES_WESTON,
+    ..INPUT_DRIVER
+};
+
+/// What people get, with Weston instead of Easton.
+pub const WESTON_DESKTOP: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    WESTON,
+    Service {
+        uses: USES_WESTON,
+        ..SHELL_WITH_DOOM
+    },
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+];
+
+/// The same, but it ends with the shell.
+pub const WESTON_ONCE: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    WESTON,
+    Service {
+        uses: USES_WESTON,
+        keep: Keep::Once,
+        ..SHELL_WITH_DOOM
+    },
+];
+
 /// That of one shell, but the compositor crashes when someone presses F12.
 pub const FRAGILE: &[Service] = &[
     NAME_SERVER,

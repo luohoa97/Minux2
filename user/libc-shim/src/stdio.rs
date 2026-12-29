@@ -5,11 +5,11 @@ use crate::{
     descriptors::{self, AT_FDCWD, close, fail, name_at, open_path, write_bytes},
     files::Failure,
     heap::{free, malloc, realloc},
-    posix::{EINVAL, errno, output, set_errno, strerror},
+    posix::{EINVAL, ENOSYS, errno, output, set_errno, strerror},
     stdlib::abort,
 };
 use core::{
-    ffi::{CStr, VaList, c_char},
+    ffi::{CStr, VaList, c_char, c_void},
     ptr::{self, null_mut},
     slice,
 };
@@ -30,11 +30,53 @@ pub struct Stream {
     is_direct: bool,
     ended: bool,
     failed: bool,
-    /// Where the bytes go instead, if `open_memstream` made this.
-    text: Option<Text>,
+    target: Target,
     /// Another open stream, as a list of all that `fopen` made.
     next: *mut Stream,
     buffer: [u8; ROOM],
+}
+
+/// Where the bytes go.
+#[derive(Clone, Copy)]
+enum Target {
+    /// To the file with the stream's number.
+    File,
+    /// From `open_memstream`.
+    Text(Text),
+    /// From `fopencookie`.
+    Functions(*mut c_void, Functions),
+}
+
+impl Target {
+    fn write(self, number: i32, bytes: &[u8]) -> Result<(), Failure> {
+        match self {
+            Self::File => write_bytes(number, bytes),
+            Self::Text(text) => text.add(bytes),
+            Self::Functions(cookie, functions) => {
+                let write = functions.write.ok_or(Failure::NotOpen)?;
+                let mut rest = bytes;
+                while !rest.is_empty() {
+                    // SAFETY: the cookie is for these functions.
+                    let count = unsafe { write(cookie, rest.as_ptr(), rest.len()) };
+                    if count <= 0 {
+                        return Err(Failure::Broken);
+                    }
+                    rest = &rest[(count as usize).min(rest.len())..];
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// `cookie_io_functions_t`.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Functions {
+    read: Option<unsafe extern "C" fn(*mut c_void, *mut u8, usize) -> isize>,
+    write: Option<unsafe extern "C" fn(*mut c_void, *const u8, usize) -> isize>,
+    seek: Option<unsafe extern "C" fn(*mut c_void, *mut i64, i32) -> i32>,
+    close: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
 }
 
 /// Text that grows in memory. The caller has the pointers to it and its length.
@@ -73,7 +115,7 @@ const fn stream(number: i32) -> Stream {
         is_direct: number < 3,
         ended: false,
         failed: false,
-        text: None,
+        target: Target::File,
         next: null_mut(),
         buffer: [0; ROOM],
     }
@@ -117,12 +159,7 @@ impl Stream {
 
     /// Writes a part of the buffer.
     fn write_now(&mut self, start: usize, end: usize) -> bool {
-        let bytes = &self.buffer[start..end];
-        let written = match self.text {
-            Some(text) => text.add(bytes),
-            None => write_bytes(self.number, bytes),
-        };
-        match written {
+        match self.target.write(self.number, &self.buffer[start..end]) {
             Ok(()) => true,
             Err(why) => self.fail(why),
         }
@@ -144,11 +181,7 @@ impl Stream {
             return false;
         }
         if self.is_direct || bytes.len() > ROOM {
-            let written = match self.text {
-                Some(text) => text.add(bytes),
-                None => write_bytes(self.number, bytes),
-            };
-            return match written {
+            return match self.target.write(self.number, bytes) {
                 Ok(()) => true,
                 Err(why) => self.fail(why),
             };
@@ -263,9 +296,45 @@ unsafe extern "C" fn open_memstream(start: *mut *mut u8, length: *mut usize) -> 
         unsafe { free((*start).cast()) };
     } else {
         // SAFETY: it's new.
-        unsafe { (*new).text = Some(text) };
+        unsafe { (*new).target = Target::Text(text) };
     }
     new
+}
+
+/// Only writing works.
+#[unsafe(no_mangle)]
+extern "C" fn fopencookie(
+    cookie: *mut c_void,
+    _mode: *const c_char,
+    functions: Functions,
+) -> *mut Stream {
+    let new = make(-1);
+    if !new.is_null() {
+        // SAFETY: it's new.
+        unsafe { (*new).target = Target::Functions(cookie, functions) };
+    }
+    new
+}
+
+/// There are no streams for the caller's memory.
+#[unsafe(no_mangle)]
+extern "C" fn fmemopen(_: *mut c_void, _: usize, _: *const c_char) -> *mut Stream {
+    set_errno(ENOSYS);
+    null_mut()
+}
+
+/// Every stream has its own buffer, so only turning that off makes a difference.
+///
+/// # Safety
+/// `stream` must be open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn setvbuf(stream: *mut Stream, _: *mut u8, mode: i32, _: usize) -> i32 {
+    const _IONBF: i32 = 2;
+    // SAFETY: the caller guarantees it.
+    let stream = unsafe { &mut *stream };
+    stream.settle();
+    stream.is_direct = mode == _IONBF || stream.number >= 0 && stream.number < 3;
+    0
 }
 
 fn make(number: i32) -> *mut Stream {
@@ -294,8 +363,14 @@ unsafe extern "C" fn fclose(stream: *mut Stream) -> i32 {
     // SAFETY: the caller guarantees that only this uses it now.
     let (settled, number, next) = unsafe { ((*stream).settle(), (*stream).number, (*stream).next) };
     // SAFETY: as above.
-    let is_file = unsafe { (*stream).text.is_none() };
-    let closed = if is_file { close(number) } else { 0 };
+    let closed = match unsafe { (*stream).target } {
+        Target::File => close(number),
+        Target::Functions(cookie, Functions { close: Some(f), .. }) => {
+            // SAFETY: the cookie is for these functions.
+            unsafe { f(cookie) }
+        }
+        _ => 0,
+    };
     let is_listed = STREAMS.with(|first| {
         let mut link: *mut *mut Stream = first;
         // SAFETY: the list has only open streams, and ends with null.

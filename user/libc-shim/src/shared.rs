@@ -2,6 +2,7 @@
 
 use crate::{
     Local,
+    connections::Area,
     descriptors::{What, add_new, get},
     files::Failure,
     heap::{release_pages, zeroed_pages},
@@ -18,7 +19,17 @@ pub struct Memory {
     /// How much there is. More than its size, so that it can grow without moving.
     room: Cell<usize>,
     size: Cell<usize>,
+    /// What can't be done any more, as `F_SEAL_` bits.
+    seals: Cell<i32>,
+    /// If another program shares it, what keeps it there.
+    area: Option<Rc<Area>>,
 }
+
+// `F_SEAL_`.
+const SEAL: i32 = 1;
+const SHRINK: i32 = 2;
+const GROW: i32 = 4;
+const WRITE: i32 = 8;
 
 /// Where memory is mapped, and which. All of its mappings are the same addresses.
 static MAPPINGS: Local<Vec<(usize, Rc<Memory>)>> = Local::new(Vec::new());
@@ -29,6 +40,19 @@ impl Memory {
             start: Cell::new(null_mut()),
             room: Cell::new(0),
             size: Cell::new(0),
+            seals: Cell::new(0),
+            area: None,
+        }
+    }
+
+    /// Memory that is part of what another program shares.
+    pub fn of_program(start: *mut u8, size: usize, area: Rc<Area>) -> Self {
+        Self {
+            start: Cell::new(start),
+            room: Cell::new(size),
+            size: Cell::new(size),
+            seals: Cell::new(0),
+            area: Some(area),
         }
     }
 
@@ -37,7 +61,14 @@ impl Memory {
     }
 
     pub fn resize(&self, size: usize) -> Result<(), Failure> {
+        if self.area.is_some() {
+            return Err(Failure::BadArgument);
+        }
         let old = self.size.get();
+        let seal = if size > old { GROW } else { SHRINK };
+        if size != old && self.seals.get() & seal != 0 {
+            return Err(Failure::NotAllowed);
+        }
         if size > self.room.get() {
             let start = self.start.get();
             if MAPPINGS.with(|all| all.iter().any(|(at, _)| *at == start as usize)) {
@@ -63,8 +94,20 @@ impl Memory {
         Ok(())
     }
 
+    pub fn seals(&self) -> i32 {
+        self.seals.get()
+    }
+
+    pub fn add_seals(&self, seals: i32) -> Result<(), Failure> {
+        if self.seals.get() & SEAL != 0 {
+            return Err(Failure::NotAllowed);
+        }
+        self.seals.update(|old| old | seals);
+        Ok(())
+    }
+
     fn release(&self) {
-        if self.room.get() > 0 {
+        if self.room.get() > 0 && self.area.is_none() {
             release_pages(self.start.get(), self.room.get());
         }
     }
@@ -80,6 +123,9 @@ impl Memory {
     }
 
     pub fn write(&self, at: usize, from: &[u8]) -> Result<usize, Failure> {
+        if self.seals.get() & WRITE != 0 {
+            return Err(Failure::NotAllowed);
+        }
         let end = at.checked_add(from.len()).ok_or(Failure::NoMemory)?;
         if end > self.size.get() {
             self.resize(end)?;

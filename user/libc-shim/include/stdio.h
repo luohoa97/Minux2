@@ -20,6 +20,20 @@ extern FILE *const stderr;
 FILE *fopen(const char *path, const char *mode);
 FILE *fdopen(int file, const char *mode);
 FILE *open_memstream(char **text, size_t *length);
+/* A stream that calls functions. Only writing works. */
+typedef struct {
+    ssize_t (*read)(void *cookie, char *to, size_t size);
+    ssize_t (*write)(void *cookie, const char *from, size_t size);
+    int (*seek)(void *cookie, off_t *offset, int from);
+    int (*close)(void *cookie);
+} cookie_io_functions_t;
+FILE *fopencookie(void *cookie, const char *mode, cookie_io_functions_t functions);
+#define _IOFBF 0
+#define _IOLBF 1
+#define _IONBF 2
+/* The stream keeps its own buffer. */
+int setvbuf(FILE *file, char *buffer, int mode, size_t size);
+FILE *fmemopen(void *memory, size_t size, const char *mode);
 int fileno(FILE *file);
 int fclose(FILE *file);
 int fflush(FILE *file);

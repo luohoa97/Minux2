@@ -21,21 +21,22 @@ use wayland::{
     wire::{HEADER, Header, MAX_MESSAGE, Reader, Writer, from_fixed},
 };
 
-// The ids of all objects.
+// The ids of all objects. A compositor may insist that they come in this order,
+// without gaps.
 const REGISTRY: u32 = 2;
-const COMPOSITOR: u32 = 3;
-const SHM: u32 = 4;
-const SEAT: u32 = 5;
-const WM_BASE: u32 = 6;
-const KEYBOARD: u32 = 7;
-const POINTER: u32 = 8;
-const POOL: u32 = 9;
-const SURFACE: u32 = 10;
-const XDG_SURFACE: u32 = 11;
-const TOPLEVEL: u32 = 12;
-const SYNC: u32 = 13;
+const SYNC: u32 = 3;
+const COMPOSITOR: u32 = 4;
+const SHM: u32 = 5;
+const SEAT: u32 = 6;
+const WM_BASE: u32 = 7;
+const KEYBOARD: u32 = 8;
+const POINTER: u32 = 9;
+const POOL: u32 = 10;
 /// The second one has the next number.
-const BUFFERS: u32 = 14;
+const BUFFERS: u32 = 11;
+const SURFACE: u32 = 13;
+const XDG_SURFACE: u32 = 14;
+const TOPLEVEL: u32 = 15;
 
 /// What it needs from the compositor, with the version and the id.
 const NEEDS: [(&str, u32, u32); 4] = [
@@ -70,8 +71,8 @@ pub struct Window {
     connection: Connection,
     console: Console<Buffers>,
     title: &'static str,
-    /// Which of [`NEEDS`] the compositor has.
-    found: [bool; NEEDS.len()],
+    /// The compositor's numbers for [`NEEDS`].
+    names: [Option<u32>; NEEDS.len()],
     synced: bool,
     configured: bool,
     /// Whether it has the keyboard.
@@ -122,7 +123,7 @@ impl Window {
             connection,
             console: Console::new(buffers, cells),
             title,
-            found: [false; NEEDS.len()],
+            names: [None; NEEDS.len()],
             synced: false,
             configured: false,
             active: false,
@@ -145,8 +146,13 @@ impl Window {
         self.request(DISPLAY, display::GET_REGISTRY, &[REGISTRY])?;
         self.request(DISPLAY, display::SYNC, &[SYNC])?;
         self.wait_until(|window| window.synced)?;
-        if self.found.contains(&false) {
-            return Err(Error::NoDevice);
+        for ((text, version, id), name) in NEEDS.into_iter().zip(self.names) {
+            let bind = Writer::new(REGISTRY, registry::BIND)
+                .uint(name.ok_or(Error::NoDevice)?)
+                .string(text)
+                .uint(version)
+                .uint(id);
+            self.connection.send(bind)?;
         }
         self.request(SEAT, seat::GET_KEYBOARD, &[KEYBOARD])?;
         self.request(SEAT, seat::GET_POINTER, &[POINTER])?;
@@ -332,14 +338,7 @@ impl Window {
                 if let Some(i) = need
                     && version >= NEEDS[i].1
                 {
-                    let (text, version, id) = NEEDS[i];
-                    let bind = Writer::new(REGISTRY, registry::BIND)
-                        .uint(name)
-                        .string(text)
-                        .uint(version)
-                        .uint(id);
-                    self.connection.send(bind)?;
-                    self.found[i] = true;
+                    self.names[i] = Some(name);
                 }
             }
             (SYNC, callback_event::DONE) => self.synced = true,

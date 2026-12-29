@@ -1,14 +1,15 @@
 //! Waiting for many things at once: `epoll` and `poll`, and two things to wait for,
 //! `eventfd` and `timerfd`.
 //!
-//! There is one thread, so nothing here changes while a program does something else.
-//! Waiting means to look at everything, and then to sleep until the first timer.
+//! There is one thread, so nothing in here changes while a program does something else.
+//! Waiting means to look at everything, and then to wait for calls from others, up to
+//! the first timer.
 
 use crate::{
+    connections,
     descriptors::{Open, What, add_new, fail, get},
     files::Failure,
     posix::{EINVAL, Time, set_errno},
-    sockets,
 };
 use alloc::{
     rc::{Rc, Weak},
@@ -48,6 +49,14 @@ fn ready(open: &Open) -> u32 {
             }
         }
         What::Socket(socket) => socket.ready(),
+        What::Program(program) => program.ready(),
+        What::Listener => {
+            if connections::is_anyone_new() {
+                IN
+            } else {
+                0
+            }
+        }
         What::Signals => 0,
         _ => IN | OUT,
     }
@@ -82,7 +91,7 @@ fn wait<R>(
             return None;
         }
         let until = [end, next()].into_iter().flatten().min();
-        sockets::wait_for_others(until.map(|until| until.saturating_sub(now)));
+        connections::wait_for_others(until.map(|until| until.saturating_sub(now)));
     }
 }
 
@@ -383,7 +392,7 @@ unsafe extern "C" fn epoll_wait(poller: i32, events: *mut Event, room: i32, time
     };
     // SAFETY: the caller guarantees it.
     let events = unsafe { slice::from_raw_parts_mut(events, room as usize) };
-    sockets::look_at_others();
+    connections::look_at_others();
     let look = || Some(this.look(events)).filter(|count| *count > 0);
     wait(end(timeout), look, || next(&open)).unwrap_or(0) as i32
 }
@@ -407,7 +416,7 @@ unsafe extern "C" fn poll(polled: *mut Polled, count: u64, timeout: i32) -> i32 
         _ => unsafe { slice::from_raw_parts_mut(polled, count as usize) },
     };
     let open: Vec<_> = polled.iter().map(|p| get(p.number)).collect();
-    sockets::look_at_others();
+    connections::look_at_others();
     let look = || {
         for (polled, open) in polled.iter_mut().zip(&open) {
             polled.found = match open {

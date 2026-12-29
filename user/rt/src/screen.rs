@@ -9,7 +9,7 @@ use crate::{
 use abi::{Error, FRAME_SIZE};
 
 /// Nothing else in this program uses addresses from here on.
-const START: u64 = 0x10_0000_0000;
+const START: u64 = 0x50_0000_0000;
 
 /// Only one may exist, because it writes to fixed addresses.
 pub struct Pixels {

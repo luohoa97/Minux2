@@ -10,6 +10,7 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
+cargo xtask run weston # with the real Weston instead of Easton
 cargo xtask run console # without windows: the shell has the whole screen
 cargo xtask run blood # with the Blood service instead (x86-64 Linux only)
 cargo xtask test   # boot once per test and check the output and exit code (needs Blood too)
@@ -49,10 +50,11 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Regular expressions, UTF-8 and dates come from musl. Sockets only connect a program to itself so far. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
-| `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. The Weston port needs it |
-| `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts. For the Weston port too |
-| `user/libwayland/` | [libwayland](https://wayland.freedesktop.org) 1.26.0, for compositors and windows written in C. For the Weston port too. Easton and the Rust programs use `wayland/` |
+| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Regular expressions, UTF-8 and dates come from musl. A compositor in C can listen for other programs, if init gave it an endpoint. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
+| `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
+| `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
+| `user/libwayland/` | [libwayland](https://wayland.freedesktop.org) 1.26.0, for compositors and windows written in C. For Weston too. Easton and the Rust programs use `wayland/` |
+| `user/weston/` | [Weston](https://gitlab.freedesktop.org/wayland/weston) 16.0.2, the reference compositor for Wayland, which can take the place of Easton. The code in `source/` is unchanged, and `src/` has its backend for the screen, the keyboard and the mouse |
 | `user/build-c/` | Compiles C code for Minux, for build scripts. Needs `cc` and `ar` |
 | `user/ctests/` | Tests the C library, Pixman, libxkbcommon and libwayland, with tests written in C |
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
@@ -98,6 +100,14 @@ Which program is the compositor is up to init's service list, so another one can
 - No popups, subsurfaces, clipboard, or cursors that programs draw themselves.
 - There is no keymap. Programs get Linux key numbers, and `user/rt/src/layout.rs` has the US layout.
 - Linux programs don't run on Minux. They also need a C library, and a `libwayland` that uses this transport.
+
+## Weston
+
+`cargo xtask run weston` starts Weston instead of Easton. Programs don't notice the difference, and init's service list decides which one runs. It's the kiosk shell, which puts every window in the middle, with these limits:
+
+- Windows can't be moved. Weston's desktop shell can do that, but it needs Cairo, which isn't ported yet.
+- There is no `weston.ini`, no Xwayland, and nothing to start programs from except the shell.
+- It draws with Pixman, on the CPU.
 
 ## Doom
 
@@ -160,7 +170,7 @@ Minux has two licenses:
 
 Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 
-- [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses, and so do the [keyboard layouts](user/ctests/data/README.md) for its test. Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
+- [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses, and so do the [keyboard layouts](user/xkbcommon/data/README.md). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
 - The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), and its regular expressions the 2-clause BSD license.
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).
 - For Doom and its data, see [Doom](#doom).
