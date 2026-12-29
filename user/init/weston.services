@@ -21,7 +21,7 @@ keep running
 
 service compositor
 program weston
-argument caller ps2 panel
+argument caller ps2 panel login
 prompts ask-permission
 frames 1600
 use files files
@@ -34,6 +34,7 @@ log
 directory /etc/xdg/weston read
 pool
 calls gpu
+forgets
 keep answering
 
 service panel
@@ -43,6 +44,7 @@ use compositor compositor
 use files files
 use memory memory
 use launcher launcher
+user
 env XDG_RUNTIME_DIR /var/run
 space
 memory 64
@@ -63,6 +65,7 @@ use files files
 use memory memory
 use panel panel
 takes-users-along
+user
 env XDG_RUNTIME_DIR /var/run
 space
 memory 64
@@ -84,6 +87,7 @@ use files files
 use network net
 use sound sound
 use picker picker
+use accounts accounts
 shares
 user
 env PATH /usr/bin
@@ -98,13 +102,14 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/home write
+directory ~ write
 directory /var/tmp write
 network *
 sound
 picker
 gpu gpu
 calls permissions
+accounts
 keep when-asked
 
 service disk
@@ -189,6 +194,7 @@ use files files
 use memory memory
 use panel panel
 takes-users-along
+user
 env XDG_RUNTIME_DIR /var/run
 space
 memory 64
@@ -210,6 +216,7 @@ use files files
 use network net
 use sound sound
 use picker picker
+use accounts accounts
 shares
 user
 env PATH /usr/bin
@@ -224,13 +231,14 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/home write
+directory ~ write
 directory /var/tmp write
 network *
 sound
 picker
 gpu gpu
 calls permissions
+accounts
 keep when-asked
 
 service terminal-3
@@ -241,6 +249,7 @@ use files files
 use memory memory
 use panel panel
 takes-users-along
+user
 env XDG_RUNTIME_DIR /var/run
 space
 memory 64
@@ -262,6 +271,7 @@ use files files
 use network net
 use sound sound
 use picker picker
+use accounts accounts
 shares
 user
 env PATH /usr/bin
@@ -276,13 +286,14 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/home write
+directory ~ write
 directory /var/tmp write
 network *
 sound
 picker
 gpu gpu
 calls permissions
+accounts
 keep when-asked
 
 service terminal-4
@@ -293,6 +304,7 @@ use files files
 use memory memory
 use panel panel
 takes-users-along
+user
 env XDG_RUNTIME_DIR /var/run
 space
 memory 64
@@ -314,6 +326,7 @@ use files files
 use network net
 use sound sound
 use picker picker
+use accounts accounts
 shares
 user
 env PATH /usr/bin
@@ -328,13 +341,14 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/home write
+directory ~ write
 directory /var/tmp write
 network *
 sound
 picker
 gpu gpu
 calls permissions
+accounts
 keep when-asked
 
 service picker
@@ -349,7 +363,7 @@ space
 memory 64
 endpoint
 log
-directory /var/home write
+directory ~ write
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
@@ -360,6 +374,7 @@ program give-permission
 frames 400
 use files files
 use memory memory
+user
 space
 memory 64
 endpoint
@@ -375,6 +390,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+user
 env XDG_RUNTIME_DIR /var/run
 space
 memory 64
@@ -393,6 +409,7 @@ use files files
 use network net
 use sound sound
 use picker picker
+use accounts accounts
 shares
 user
 env PATH /usr/bin
@@ -404,12 +421,13 @@ pool
 endpoint
 directory /usr read
 directory /etc read
-directory /var/home write
+directory ~ write
 directory /var/tmp write
 network *
 sound
 picker
 gpu gpu
+accounts
 keep running
 
 service memory
@@ -435,3 +453,37 @@ log
 endpoint
 pool
 keep answering
+
+service accounts
+program accounts
+frames 400
+use files files
+use memory memory
+log
+directory /var/lib/accounts write
+directory /var/home write
+space
+memory 64
+pool
+endpoint
+sessions
+keep answering-slowly
+
+service login
+program login
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+use accounts accounts
+login-screen
+env XDG_RUNTIME_DIR /var/run
+log
+directory /usr/share/fonts read
+directory /etc/fonts read
+space
+memory 64
+pool
+log-in
+power
+keep running

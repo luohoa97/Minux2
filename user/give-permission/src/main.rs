@@ -65,7 +65,11 @@ fn main(_: usize) -> u64 {
 fn run() -> Result<(), Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(SPACE, MEMORY, |_| {}) }?;
-    let answers = Answers::new(ANSWERS, SPACE, MEMORY).map_err(|_| Error::Disconnected)?;
+    // Init sets it for whoever is logged in.
+    let user = rt::start::page()
+        .variable("USER_ID")
+        .ok_or(Error::BadArgument)?;
+    let answers = Answers::new(ANSWERS, user, SPACE, MEMORY).map_err(|_| Error::Disconnected)?;
     let mut service = Service {
         askers: Askers::default(),
         answers,
