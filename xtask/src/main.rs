@@ -2025,7 +2025,9 @@ const TESTS: &[Test] = &[
             Button(false),
             // As large as the screen.
             Move(-47, -666),
-            // Lit up, so the window has settled after the resize.
+            // The close button is in its last place, so the window has settled after the
+            // resize. Then this one lights up, as white as an empty title bar.
+            Pixel(1014, 97, 0xe1_e1_e1),
             Pixel(984, 97, 0xff_ff_ff),
             Button(true),
             Button(false),
@@ -2122,8 +2124,9 @@ const TESTS: &[Test] = &[
             Keys("w w w dot e x a m p l e dot c o m slash m a n y spc shift-7 spc"),
             Keys("n e t s u r f spc h t t p s shift-semicolon slash slash"),
             Keys("w w w dot e x a m p l e dot c o m slash m a n y ret"),
-            Pixel(100, 270, 0x3c_a0_dc),
-            Pixel(340, 405, 0xe6_79_1e),
+            // Only the second window reaches this far to the left.
+            Pixel(90, 270, 0x3c_a0_dc),
+            Pixel(90, 405, 0xe6_79_1e),
             Move(-3, 35),
             Button(true),
             Button(false),
@@ -2230,7 +2233,8 @@ const TESTS: &[Test] = &[
             Point(121, 388),
             Button(true),
             Button(false),
-            Pixel(79, 701, 0x00_00_00),
+            Pixel(82, 701, 0x0e_0e_0e),
+            Pixel(88, 702, 0x0e_0e_0e),
             Point(864, 97),
             Button(true),
             Button(false),
