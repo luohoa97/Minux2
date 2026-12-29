@@ -390,7 +390,7 @@ Nothing asks when it starts. Once it opens a file in such a directory or connect
 - Three parts work together, and none has more than it needs. The [C library](user/libc/src/processes.rs) in your shell starts the program and leaves exactly what is on its list with the service `permissions`. That one keeps your answers, and after a yes hands over that one thing. It has nothing else to give, and only until the program ends. `ask-permission` draws the question and says what you chose. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
 - A program finds your directories through `USER_HOME`, because `HOME` is its own.
 - Without a desktop, in Easton and at the serial port, nothing can ask, so what is on the list fails too.
-- A list of services needs the services `permissions` and `ask-permission`, a line `prompts ask-permission` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
+- A list of services needs the services `permissions` and `ask-permission`, a line `prompts ask-permission` for the compositor and `calls permissions` for each shell. With accounts, `ask-permission` also needs `use accounts accounts` and `confirm`, or nobody can remove a user. A distro with a list of its own has to add them.
 
 ## Making a distro
 
