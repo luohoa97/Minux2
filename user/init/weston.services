@@ -36,7 +36,7 @@ pool
 calls gpu
 gpu gpu
 forgets
-keep answering
+keep answering-slowly
 
 service panel
 program weston-panel

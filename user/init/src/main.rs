@@ -49,8 +49,8 @@ const CHECK_EVERY: u32 = 1000;
 /// How long a service may take to answer. One that works on a single request
 /// for longer than this looks like it hangs.
 const ANSWER_WITHIN: NonZeroU32 = NonZeroU32::new(3000).unwrap();
-/// How often in a row one that may wait for a disk can miss that. If the computer
-/// that runs the virtual machine is busy, a disk can take many seconds.
+/// How often in a row one that may wait for a disk or a GPU can miss that. If the computer
+/// that runs the virtual machine is busy, they can take many seconds.
 const MAX_MISSED: u32 = 20;
 /// How long a service may take from its start until it's ready.
 const READY_WITHIN: u64 = 10_000;

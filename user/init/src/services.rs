@@ -347,6 +347,8 @@ const WESTON: Service = Service {
         // Without 3D commands, the CPU draws.
         USES_GPU,
     ],
+    // It waits for the card, and that for the computer's GPU, which can be busy.
+    keep: Keep::AnsweringSlowly,
     ..NAME_SERVER
 };
 
