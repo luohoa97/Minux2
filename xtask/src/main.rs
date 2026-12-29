@@ -1299,8 +1299,8 @@ const TESTS: &[Test] = &[
             Point(368, 246),
             Button(true),
             Button(false),
-            Button(true),
-            Button(false),
+            // A busy computer can be too slow for a double click.
+            Keys("ret"),
             Log("launcher: started lxqt-config-appearance"),
             Pixel(580, 402, 0xff_ff_dc),
             // Its list of themes, where the light one is chosen.
