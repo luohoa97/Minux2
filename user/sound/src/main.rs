@@ -18,7 +18,7 @@ use rt::{
     object::{delete, make},
     reply_with,
     service::{self, CALLS, EXTRAS},
-    sound::{AT_ONCE, BUFFER, BUSY, CONNECT, MAY_PLAY, NO_CARD, OK, PLAY, REFUSED},
+    sound::{AT_ONCE, BUFFER, BUSY, CONNECT, MAY_PLAY, NO_CARD, OK, PLAY, REFUSED, TAKE_BACK},
     soundcard::{Card, PERIOD},
 };
 use sound_core::Mixer;
@@ -169,6 +169,12 @@ impl Service {
                         answer.words[0] = count as u64;
                         answer.words[1] = self.mixer.waiting(program) as u64;
                     }
+                }
+                TAKE_BACK => {
+                    let keep = usize::try_from(words[0]).unwrap_or(usize::MAX);
+                    answer.label = OK;
+                    answer.words[0] = self.mixer.take_back(program, keep) as u64;
+                    answer.words[1] = self.mixer.waiting(program) as u64;
                 }
                 _ => {}
             }
