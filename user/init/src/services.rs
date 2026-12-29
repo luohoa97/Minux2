@@ -652,11 +652,12 @@ const CONTROL_WINDOWS: u8 = 2;
 /// See what's on the screen.
 const TAKE_SCREENSHOTS: u8 = 4;
 
-const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 10] {
+const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 11] {
     [
         Extra::Screen,
         Extra::OwnSpace,
-        Extra::Memory(16000),
+        // As for Weston.
+        Extra::Memory(128),
         Extra::OwnEndpoint,
         Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
         Extra::Log,
@@ -664,6 +665,7 @@ const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 10] {
         Extra::Opener(opens),
         FONTS,
         FONT_SETTINGS,
+        Extra::Pool,
     ]
 }
 
@@ -672,8 +674,8 @@ const LABWC: Service = Service {
     loaded: Some("labwc"),
     argument: labwc_argument(1, &[]),
     // Newer compilers make its program larger.
-    frames: 18800,
-    uses: &[FROM_FILES],
+    frames: 2950,
+    uses: &[FROM_FILES, FROM_POOL],
     environment: &[
         ("XDG_RUNTIME_DIR", "/var/run"),
         // There is no graphics card, so it doesn't have to look for one.
@@ -903,6 +905,7 @@ pub const LABWC_RIGHTS: &[Service] = &[
     },
     DISK_DRIVER,
     FILE_SERVICE_ON_DISK,
+    MEMORY_SERVICE,
 ];
 
 /// The argument is 20 and the rights that it should have.
