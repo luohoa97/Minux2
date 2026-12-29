@@ -61,20 +61,44 @@ pub type Output = fn(&[u8]);
 pub unsafe fn init(space: u64, memory: u64, output: Output) -> Result<(), Error> {
     // SAFETY: passed on to the caller.
     unsafe {
+        init_without_constructors(space, memory, output)?;
+        run_constructors();
+    }
+    Ok(())
+}
+
+/// Like [`init`], for a program whose `main` gets a thread of its own. That thread must
+/// call [`run_constructors`]: C++ expects its constructors to run on the thread of `main`.
+///
+/// # Safety
+/// The same as for [`init`].
+pub unsafe fn init_without_constructors(
+    space: u64,
+    memory: u64,
+    output: Output,
+) -> Result<(), Error> {
+    // SAFETY: passed on to the caller.
+    unsafe {
         heap::init(space, memory);
         posix::set_output(output);
         posix::set_environment();
         tls::init()?;
     }
     descriptors::init()?;
-    files::mount_given().map_err(|_| Error::Disconnected)?;
+    files::mount_given().map_err(|_| Error::Disconnected)
+}
+
+/// Calls what has to run before `main`.
+///
+/// # Safety
+/// Call this once, after [`init_without_constructors`].
+pub unsafe fn run_constructors() {
     let functions = (&raw const __init_array_start, &raw const __init_array_end);
     let count = (functions.1 as usize - functions.0 as usize) / size_of::<extern "C" fn()>();
     // SAFETY: the linker put pointers to functions there. The program is ready for them.
     for function in unsafe { core::slice::from_raw_parts(functions.0, count) } {
         function();
     }
-    Ok(())
 }
 
 unsafe extern "C" {

@@ -1,0 +1,23 @@
+// LXQt can also run on X11, and some of its code for that is always compiled. There is no X11
+// on Minux, so that code never runs, and what it needs is only here to compile it.
+#pragma once
+
+#include "minux-x11.h"
+
+#include <QString>
+#include <netwm_def.h>
+#include <QtGui/qwindowdefs.h>
+
+class KX11Extras
+{
+public:
+    static int currentDesktop() { return 0; }
+    static void setCurrentDesktop(int) {}
+    static void setDesktopName(int, const QString &) {}
+    static void activateWindow(WId) {}
+    static void setOnDesktop(WId, int) {}
+    static void setOnAllDesktops(WId, bool) {}
+    static void setType(WId, NET::WindowType) {}
+    static void setExtendedStrut(WId, qreal, qreal, qreal, qreal, qreal, qreal,
+                                 qreal, qreal, qreal, qreal, qreal, qreal) {}
+};

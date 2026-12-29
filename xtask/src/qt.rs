@@ -30,6 +30,9 @@ const SETTINGS: &[&str] = &[
     "-DQT_BUILD_EXAMPLES=OFF",
     "-DQT_BUILD_TESTS=OFF",
     "-DQT_GENERATE_SBOM=OFF",
+    // Looks for the library of D-Bus when a program uses it. Without one, there is no bus.
+    "-DFEATURE_dbus=ON",
+    "-DINPUT_dbus=runtime",
     "-DFEATURE_glib=OFF",
     "-DFEATURE_icu=OFF",
     "-DFEATURE_network=OFF",
@@ -67,9 +70,6 @@ const MINUX_SETTINGS: &[&str] = &[
     "-DFEATURE_system_harfbuzz=ON",
     "-DFEATURE_system_png=ON",
     "-DFEATURE_system_zlib=ON",
-    "-DFEATURE_dbus=OFF",
-    // It starts programs in ways that Minux doesn't have.
-    "-DFEATURE_process=OFF",
     // Programs here share no memory or locks by name.
     "-DFEATURE_sharedmemory=OFF",
     "-DFEATURE_systemsemaphore=OFF",
@@ -91,7 +91,7 @@ const MINUX_SETTINGS: &[&str] = &[
 ];
 
 /// Everything that programs with Qt are built with.
-struct Tools {
+pub struct Tools {
     cmake: PathBuf,
     ninja: PathBuf,
     /// Some systems only have it as `pkgconf`.
@@ -102,7 +102,7 @@ struct Tools {
     /// what needs it.
     sysroot: PathBuf,
     /// Qt for Minux.
-    qt: PathBuf,
+    pub qt: PathBuf,
     host: PathBuf,
 }
 
@@ -112,17 +112,23 @@ pub fn test_program() -> Result<PathBuf> {
     // Beside the Qt that it was built with.
     let build = tools.qt.with_file_name("test");
     let source = root().join("user/qt/test");
-    tools.configure_program(&source, &build)?;
-    tools.build(&build, &[])?;
+    tools.configure_program(&source, &build, &[])?;
     let program = build.join("qt-test");
+    tools.forget_old(&program)?;
+    tools.build(&build, &[])?;
     let stripped = build.join("qt-test-stripped");
+    strip(&program, &stripped)?;
+    Ok(stripped)
+}
+
+/// Copies a program without what only a debugger needs.
+pub fn strip(program: &Path, stripped: &Path) -> Result<()> {
     check(
         Command::new(sysroot::rust_tool("rust-objcopy")?)
             .arg("--strip-all")
-            .arg(&program)
-            .arg(&stripped),
-    )?;
-    Ok(stripped)
+            .arg(program)
+            .arg(stripped),
+    )
 }
 
 /// Whether Qt was built here before, so that it doesn't take long.
@@ -142,7 +148,7 @@ fn find_program(name: &str) -> Option<PathBuf> {
 }
 
 /// Gets or builds what is missing.
-fn tools() -> Result<Tools> {
+pub fn tools() -> Result<Tools> {
     let compilers = ["c++", "g++", "clang++"];
     if !compilers.iter().any(|name| find_program(name).is_some()) {
         return Err("Qt needs a C++ compiler on this computer, such as g++".into());
@@ -185,7 +191,7 @@ fn tools() -> Result<Tools> {
         println!("Building Qt's own tools, which takes a few minutes the first time");
         let mut command = tools.cmake(&source, &tools.host);
         command.args(SETTINGS).args(HOST_SETTINGS);
-        quietly(&mut command, &tools.host)?;
+        quietly(&mut command, &tools.host.join("configure.log"))?;
         tools.build(&tools.host, &["host_tools"])?;
         fs::write(tools.host.join("built"), "")?;
     }
@@ -213,13 +219,21 @@ impl Tools {
     }
 
     /// Prepares a build of a program for Minux, which finds Qt with this toolchain file.
-    fn configure_program(&self, source: &Path, build: &Path) -> Result<()> {
+    pub fn configure_program(
+        &self,
+        source: &Path,
+        build: &Path,
+        settings: &[String],
+    ) -> Result<()> {
         let mut command = self.cmake(source, build);
-        command.arg("-DCMAKE_BUILD_TYPE=Release").arg(format!(
-            "-DCMAKE_TOOLCHAIN_FILE={}/lib/cmake/Qt6/qt.toolchain.cmake",
-            self.qt.display()
-        ));
-        quietly(&mut command, build)
+        command
+            .args(settings)
+            .arg("-DCMAKE_BUILD_TYPE=Release")
+            .arg(format!(
+                "-DCMAKE_TOOLCHAIN_FILE={}/lib/cmake/Qt6/qt.toolchain.cmake",
+                self.qt.display()
+            ));
+        quietly(&mut command, &build.join("configure.log"))
     }
 
     /// Prepares the build of Qt for Minux.
@@ -236,14 +250,34 @@ impl Tools {
                 self.host.display()
             ))
             .args(settings);
-        quietly(&mut command, build)
+        quietly(&mut command, &build.join("configure.log"))
     }
 
-    fn build(&self, build: &Path, targets: &[&str]) -> Result<()> {
+    /// Links a program again if the C library changed since. Ninja doesn't know that it's
+    /// in there.
+    pub fn forget_old(&self, program: &Path) -> Result<()> {
+        let changed = |path: &Path| fs::metadata(path)?.modified();
+        let library = self.sysroot.join("lib/libc.a");
+        if program.exists() && changed(program)? < changed(&library)? {
+            fs::remove_file(program)?;
+        }
+        Ok(())
+    }
+
+    pub fn build(&self, build: &Path, targets: &[&str]) -> Result<()> {
         let mut command = Command::new(&self.ninja);
         command.arg("--quiet").arg("-C").arg(build).args(targets);
         self.with_programs(&mut command);
         check(&mut command)
+    }
+
+    /// Builds a package, and puts what others need of it into `tree`.
+    pub fn install(&self, build: &Path, tree: &Path) -> Result<()> {
+        let mut command = Command::new(&self.ninja);
+        command.arg("--quiet").arg("-C").arg(build).arg("install");
+        self.with_programs(&mut command);
+        command.env("DESTDIR", tree);
+        quietly(&mut command, &build.join("build.log"))
     }
 
     /// Finds our programs first, and only libraries for Minux.
@@ -271,18 +305,19 @@ impl Tools {
     }
 }
 
-/// Runs CMake, which says a lot. That goes to a file, unless something is wrong.
-fn quietly(command: &mut Command, build: &Path) -> Result<()> {
-    fs::create_dir_all(build)?;
+/// Runs something that says a lot. That goes to a file, unless something is wrong.
+fn quietly(command: &mut Command, log: &Path) -> Result<()> {
+    if let Some(directory) = log.parent() {
+        fs::create_dir_all(directory)?;
+    }
     let result = command.output()?;
     let text = [result.stdout, result.stderr].concat();
-    let log = build.join("configure.log");
-    fs::write(&log, &text)?;
+    fs::write(log, &text)?;
     if result.status.success() {
         return Ok(());
     }
     eprintln!("{}", String::from_utf8_lossy(&text));
-    Err(format!("CMake failed, see {}", log.display()).into())
+    Err(format!("the build failed, see {}", log.display()).into())
 }
 
 /// Builds `wayland-scanner` for this computer. It turns descriptions of protocols into C.
@@ -330,16 +365,23 @@ fn source(target: &Path) -> Result<PathBuf> {
         &format!("https://github.com/qt/qtbase/archive/refs/tags/v{VERSION}.tar.gz"),
         SHA256,
     )?;
-    check(
-        Command::new("git")
-            .current_dir(&source)
-            .arg("apply")
-            .arg(&patch)
-            // It would take the paths as those of our repository.
-            .env("GIT_CEILING_DIRECTORIES", &dir),
-    )?;
+    apply(&patch, &source)?;
     fs::write(done, "")?;
     Ok(source)
+}
+
+/// Changes the files in a directory as the patch says.
+pub fn apply(patch: &Path, directory: &Path) -> Result<()> {
+    let mut command = Command::new("git");
+    command
+        .current_dir(directory)
+        .args(["apply", "--whitespace=nowarn"])
+        .arg(patch);
+    if let Some(above) = directory.parent() {
+        // It would take the paths as those of our repository.
+        command.env("GIT_CEILING_DIRECTORIES", above);
+    }
+    check(&mut command)
 }
 
 /// Makes a directory the same as another one, without touching files that already are.

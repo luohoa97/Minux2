@@ -14,7 +14,7 @@ extern "C" {
 #define WEXITED 4
 #define WNOWAIT 0x1000000
 
-typedef enum { P_ALL, P_PID, P_PGID } idtype_t;
+typedef enum { P_ALL, P_PID, P_PGID, P_PIDFD } idtype_t;
 
 #define WIFEXITED(status) (((status) & 0x7f) == 0)
 #define WEXITSTATUS(status) ((status) >> 8 & 0xff)

@@ -14,7 +14,7 @@ use abi::Error;
 use core::ffi::c_char;
 use minux_libc::{files::keep_none, internet::use_network, processes};
 use rt::{
-    Endpoint, Event, Log, Message,
+    Endpoint, Event, Log, Message, Notification,
     launcher::{Answer, Asked},
     names::look_up,
     reply,
@@ -32,6 +32,9 @@ unsafe extern "C" {
 
 /// What init's service list grants first. It finds the rest by name.
 const LOG: Log = Log(EXTRAS);
+/// Asks init for another terminal, and can't do anything else. A shell needs more than
+/// this program has, so init starts those.
+const TERMINAL: Notification = Notification(EXTRAS + 1);
 
 fn main(_: usize) -> u64 {
     match run() {
@@ -87,6 +90,12 @@ fn open(message: Message) -> Answer {
     let Some(name) = asked.as_ref().and_then(Asked::name) else {
         return Answer::Unknown;
     };
+    if name == "weston-terminal" {
+        return match TERMINAL.notify() {
+            Ok(()) => Answer::Started,
+            Err(_) => Answer::Failed,
+        };
+    }
     match processes::start_program(name) {
         Ok(()) => {
             let _ = LOG.line(format_args!("launcher: started {name}"));

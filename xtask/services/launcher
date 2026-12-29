@@ -48,6 +48,7 @@ env PATH /usr/bin
 env PWD /var/users/me
 env LANG C.UTF-8
 log
+opener terminal
 space
 memory 64
 pool

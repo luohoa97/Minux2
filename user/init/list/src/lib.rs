@@ -13,6 +13,7 @@
 //! | `program NAME` | One of [`INSIDE`], or a program that was loaded with the kernel |
 //! | `argument N` | A number for the program. The default is 0 |
 //! | `argument caller NAME [NAME]` | What tells this program that those services call it |
+//! | `allow NAME N` | That service may do more here, by the bits of `N`, up to 7. labwc reads this from the upper half of its argument, with a byte for each of up to four services |
 //! | `frames N` | All its memory, in pages of 4 KB |
 //! | `keep HOW` | See [`Keep`]: `once`, `running`, `answering`, `answering-slowly` or `when-asked` |
 //! | `use ROLE NAME` | It may call that service, and calls it `ROLE` |
