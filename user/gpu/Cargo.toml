@@ -1,0 +1,19 @@
+[package]
+name = "gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "gpu"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+rt = { path = "../rt" }
+virtio = { path = "../virtio" }
+
+[lints]
+workspace = true

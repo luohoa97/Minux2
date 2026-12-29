@@ -552,6 +552,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpu"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "virtio",
+]
+
+[[package]]
 name = "greeter"
 version = "0.1.0"
 dependencies = [

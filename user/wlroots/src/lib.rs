@@ -17,17 +17,16 @@ use core::{cell::RefCell, ffi::c_int, slice};
 use libwayland as _;
 use minux_libc as _;
 use pixman as _;
-use rt::screen::{Flipper, Pixels};
+use rt::{
+    Endpoint,
+    gpu::{Area, News, Screen},
+    pool::Account,
+    shell, start,
+};
 use xkbcommon as _;
 
-const PICTURES: u64 = 2;
-
-struct Screen {
-    pixels: Pixels,
-    flipper: Flipper,
-    width: c_int,
-    height: c_int,
-}
+/// Where pictures for the screen are. Nothing else in a compositor uses addresses from here on.
+const PICTURES: u64 = 0x50_0000_0000;
 
 struct Shared(RefCell<Option<Screen>>);
 
@@ -36,18 +35,17 @@ unsafe impl Sync for Shared {}
 
 static SCREEN: Shared = Shared(RefCell::new(None));
 
-/// Takes the screen, with page tables from `memory`. `ports` is for [`Flipper::PORTS`].
-/// Only the thread that called this may use wlroots.
-pub fn open_screen(screen: u64, space: u64, memory: u64, ports: u64) -> Result<(), Error> {
-    let size = rt::object::screen(screen)?;
-    let number = |n: u64| c_int::try_from(n).map_err(|_| Error::NoDevice);
-    let pixels = Pixels::map_pictures(screen, space, memory, PICTURES)?;
-    SCREEN.0.replace(Some(Screen {
-        flipper: Flipper::new(ports, &pixels)?,
-        pixels,
-        width: number(size.width)?,
-        height: number(size.height)?,
-    }));
+/// Takes the screen from its driver, which is `driver`. Pictures
+/// come from its account in the pool, and page tables from `memory`. Only the thread that
+/// called this may use wlroots.
+pub fn open_screen(driver: Endpoint, space: u64, memory: u64) -> Result<(), Error> {
+    let pool = Account(start::capability(shell::POOL)?);
+    let mut place = SCREEN.0.borrow_mut();
+    if place.is_some() {
+        return Err(Error::InUse);
+    }
+    // SAFETY: nothing else uses these addresses, and this only happens once.
+    *place = Some(unsafe { Screen::open(driver, space, memory, pool, PICTURES) }?);
     Ok(())
 }
 
@@ -57,26 +55,20 @@ fn with_screen<T: Default>(work: impl FnOnce(&mut Screen) -> T) -> T {
 
 #[unsafe(no_mangle)]
 extern "C" fn minux_screen_width() -> c_int {
-    with_screen(|screen| screen.width)
+    with_screen(|screen| screen.size().0 as c_int)
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn minux_screen_height() -> c_int {
-    with_screen(|screen| screen.height)
+    with_screen(|screen| screen.size().1 as c_int)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn minux_screen_pictures() -> c_int {
-    with_screen(|screen| screen.pixels.pictures() as c_int).max(1)
-}
-
-/// Copies a part of a frame to one of the screen's pictures.
+/// Copies a part of a frame to the picture for the screen.
 ///
 /// # Safety
 /// `frame` must have rows of `row` pixels, up to `bottom`, and `right` pixels in each.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn minux_screen_copy(
-    picture: c_int,
     frame: *const u32,
     row: c_int,
     left: c_int,
@@ -90,15 +82,48 @@ unsafe extern "C" fn minux_screen_copy(
             // SAFETY: the caller guarantees that this part of the row is there.
             let part =
                 unsafe { slice::from_raw_parts(frame.add(y * row as usize + left), right - left) };
-            screen.pixels.write_to(picture as usize, left, y, part);
+            screen.write(left, y, part);
         }
     });
 }
 
+/// Shows what changed in the picture. Returns whether that worked.
+///
+/// # Safety
+/// There must be `count` boxes.
 #[unsafe(no_mangle)]
-extern "C" fn minux_screen_show(picture: c_int) {
-    with_screen(|screen| {
-        // It has the ports, so nothing can go wrong.
-        let _ = screen.flipper.show(picture as usize);
+unsafe extern "C" fn minux_screen_show(boxes: *const [i32; 4], count: c_int) -> bool {
+    // SAFETY: as the caller says.
+    let boxes = unsafe { slice::from_raw_parts(boxes, count as usize) };
+    let areas = boxes.iter().map(|area| {
+        // They are in the picture, so they fit.
+        let [left, top, right, bottom] = area.map(|n| n as u16);
+        Area {
+            left,
+            top,
+            right,
+            bottom,
+        }
     });
+    with_screen(|screen| screen.draw(areas))
+}
+
+/// Looks for news about the screen. Returns 1 if the driver needs a new picture, and 2 if it
+/// should also have the size that this writes to `size`.
+#[unsafe(no_mangle)]
+extern "C" fn minux_screen_look(size: &mut [c_int; 2]) -> c_int {
+    with_screen(|screen| match screen.look() {
+        News::Nothing => 0,
+        News::Lost => 1,
+        News::Size(width, height) => {
+            *size = [width as c_int, height as c_int];
+            2
+        }
+    })
+}
+
+/// Makes a new picture, all black. If that fails, the old one stays.
+#[unsafe(no_mangle)]
+extern "C" fn minux_screen_replace(width: c_int, height: c_int) -> bool {
+    with_screen(|screen| screen.replace(width as u32, height as u32).is_ok())
 }
