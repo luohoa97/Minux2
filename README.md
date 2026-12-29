@@ -80,6 +80,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/mesa/`, `user/libdrm/` | [Mesa](https://mesa3d.org) 26.2.8, for OpenGL ES, EGL and GBM on that GPU, with only its virgl driver, and [libdrm](https://dri.freedesktop.org) 2.4.134, which it needs |
 | `user/weston-simple-egl/` | A triangle that turns, which comes with Weston. It draws with OpenGL ES |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
+| `user/commands/` | What someone can type after our own commands. One struct for each makes its `--help`, its errors and its completions in fish |
 | `user/hang/`, `user/printenv/`, `user/ping/`, `user/sudo/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, asks other computers to answer, and asks who you think you are |
 | `user/fish/` | What changes in fish, and what it needs. The build downloads the rest |
 | `user/snake/` | Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
@@ -463,6 +464,8 @@ Init starts every service, gives each only what its list says, and starts it aga
 The computer's power button, or `system_powerdown` in QEMU's monitor, does the same as `poweroff`. Programs get no warning, so save first.
 
 The drivers of the network card and the sound card can crash or restart alone. They are clients of the network and the sound service, which own the memory for packets and sound. A download goes on once the driver is back, and sound has a short gap. If the service itself crashes, the driver and all programs that use it end too. The disk drivers aren't like that yet.
+
+Each of our own commands explains itself with `--help`. To add an option to one, add a field to its struct in `user/commands/src/lib.rs`. They use [getargs-derive](https://crates.io/crates/getargs-derive), which looks like clap. Clap itself needs Rust's standard library, and would make each of these programs five times as large.
 
 Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
 

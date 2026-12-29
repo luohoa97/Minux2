@@ -43,7 +43,7 @@ const ETIMEDOUT: i32 = 110;
 /// running over it ends the program.
 const STACKS: u64 = 0x30_0000_0000;
 const STACK_ROOM: u64 = 64 << 20;
-const MAX_THREADS: usize = 64;
+const MAX_THREADS: usize = 240;
 const DEFAULT_STACK: usize = 256 << 10;
 const SMALLEST_STACK: usize = 16 << 10;
 

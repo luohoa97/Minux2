@@ -130,6 +130,8 @@ impl State {
 /// Tracks what each of `THREADS` threads is blocked on.
 pub struct Router<const THREADS: usize> {
     states: [State; THREADS],
+    /// All threads from this one on are free, so nothing needs to look at them.
+    end: usize,
     /// Per server, the thread it owes a reply.
     callers: [Option<usize>; THREADS],
     /// Blocked threads take a number, and the lowest is served first.
@@ -192,6 +194,7 @@ impl<const THREADS: usize> Router<THREADS> {
     pub const fn new() -> Self {
         Self {
             states: [State::Free; THREADS],
+            end: 0,
             callers: [None; THREADS],
             next_ticket: 0,
         }
@@ -211,11 +214,15 @@ impl<const THREADS: usize> Router<THREADS> {
             self.connect(caller, server);
             return CallOutcome::Deliver { server };
         }
-        self.states[caller] = State::Calling {
-            endpoint: to.endpoint,
-            badge: to.badge,
-            ticket: self.take_ticket(),
-        };
+        let ticket = self.take_ticket();
+        self.block(
+            caller,
+            State::Calling {
+                endpoint: to.endpoint,
+                badge: to.badge,
+                ticket,
+            },
+        );
         CallOutcome::Block
     }
 
@@ -241,11 +248,15 @@ impl<const THREADS: usize> Router<THREADS> {
             self.connect(caller, server);
             return Ok(ReceiveOutcome::Deliver { caller, badge });
         }
-        self.states[server] = State::Receiving {
-            endpoint: from.endpoint,
-            notification: None,
-            ticket: self.take_ticket(),
-        };
+        let ticket = self.take_ticket();
+        self.block(
+            server,
+            State::Receiving {
+                endpoint: from.endpoint,
+                notification: None,
+                ticket,
+            },
+        );
         Ok(ReceiveOutcome::Block)
     }
 
@@ -320,10 +331,14 @@ impl<const THREADS: usize> Router<THREADS> {
             let bits = core::mem::take(pending);
             return WaitOutcome::Ready { bits };
         }
-        self.states[thread] = State::Waiting {
-            notification: on.notification,
-            ticket: self.take_ticket(),
-        };
+        let ticket = self.take_ticket();
+        self.block(
+            thread,
+            State::Waiting {
+                notification: on.notification,
+                ticket,
+            },
+        );
         WaitOutcome::Block
     }
 
@@ -341,7 +356,11 @@ impl<const THREADS: usize> Router<THREADS> {
     /// which must wake up with an error.
     pub fn remove(&mut self, thread: usize) -> Option<usize> {
         self.cancel(thread);
-        self.reply(thread)
+        let caller = self.reply(thread);
+        while self.end > 0 && self.states[self.end - 1] == State::Free {
+            self.end -= 1;
+        }
+        caller
     }
 
     /// Forgets an endpoint or notification that is about to be destroyed. The
@@ -359,14 +378,19 @@ impl<const THREADS: usize> Router<THREADS> {
     }
 
     fn connect(&mut self, caller: usize, server: usize) {
-        self.states[caller] = State::AwaitingReply { server };
+        self.block(caller, State::AwaitingReply { server });
         self.callers[server] = Some(caller);
+    }
+
+    fn block(&mut self, thread: usize, state: State) {
+        self.states[thread] = state;
+        self.end = self.end.max(thread + 1);
     }
 
     /// The thread with the lowest ticket among those that `ticket` picks.
     fn first(&self, ticket: impl Fn(State) -> Option<u64>) -> Option<usize> {
         let mut first = None;
-        for (thread, &state) in self.states.iter().enumerate() {
+        for (thread, &state) in self.states[..self.end].iter().enumerate() {
             if let Some(ticket) = ticket(state)
                 && first.is_none_or(|(_, lowest)| ticket < lowest)
             {
@@ -546,8 +570,9 @@ mod proofs {
 
     impl Router<THREADS> {
         fn valid(&self) -> bool {
-            let mut valid = true;
+            let mut valid = self.end <= THREADS;
             for thread in 0..THREADS {
+                valid &= thread < self.end || self.states[thread] == State::Free;
                 valid &= match self.states[thread] {
                     State::Free | State::Waiting { .. } => true,
                     State::Calling { endpoint, .. } => !self.anyone_receives(endpoint),
@@ -579,6 +604,7 @@ mod proofs {
     fn any_router() -> Router<THREADS> {
         let router = Router {
             states: kani::any(),
+            end: kani::any(),
             callers: kani::any(),
             next_ticket: kani::any(),
         };
