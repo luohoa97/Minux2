@@ -34,7 +34,10 @@ use std::{
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Command, ExitCode, Stdio},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -1633,7 +1636,7 @@ const TESTS: &[Test] = &[
             Type("service > list; echo start; command grep -c files list; echo end\r"),
             Serial("start\r\n1\r\nend\r\n"),
             Type("echo start; ping 2>/dev/null; ping 2>&1 | tr a-z A-Z\r"),
-            Serial("start\r\nUSAGE: PING [-C COUNT] HOST\r\n"),
+            Serial("start\r\nPING: THE FOLLOWING REQUIRED ARGUMENT WAS NOT PROVIDED: <HOST>\r\n"),
             Type("echo start (HOME=/there printenv HOME) end\r"),
             Serial("start /there end\r\n"),
             Type("echo start; service restart nope | cat >/dev/null; sudo ls &| tr w W\r"),
@@ -3500,7 +3503,7 @@ const TESTS: &[Test] = &[
             Type("ping internet\r"),
             Serial("ping: internet: that's no host\r\n"),
             Type("ping\r"),
-            Serial("usage: ping [-c count] host\r\n"),
+            Serial("Usage: ping [OPTIONS] <HOST>\r\n"),
             Type("ping -c 1 10.0.2.2\r"),
             Serial("64 bytes from 10.0.2.2: seq=1 time"),
             Serial("1 sent, 1 answered\r\n"),
@@ -3714,6 +3717,36 @@ const TESTS: &[Test] = &[
             Serial("└── three\r\n"),
             Type("tree nothing\r"),
             Serial("nothing  [error opening dir]\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // What `user/commands/` makes: help, errors and completions.
+    Test {
+        name: "commands",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("service --help\r"),
+            Serial("Usage: service [OPTIONS] [COMMAND]\r\n"),
+            Serial("  restart  End a service and start it again\r\n"),
+            Serial("\x1b]133;D;0"),
+            Type("poweroff --now\r"),
+            Serial("poweroff: unexpected argument '--now' found\r\n"),
+            Serial("\x1b]133;D;2"),
+            Type("ping -c 0 example.com 2>/dev/null; echo code $status\r"),
+            Serial("code 2\r\n"),
+            Type("snake fast\r"),
+            Serial("snake: invalid value 'fast' for '<SEED>'\r\n"),
+            Type("echo is (A=1 B=2 printenv B A)\r"),
+            Serial("is 2 1\r\n"),
+            Type("complete -C 'service '; complete -C 'service restart netc'\r"),
+            Serial("restart\tEnd a service and start it again\r\n"),
+            Serial("netcard\trunning\r\n"),
+            Type("complete -C 'ping -'; complete -C 'printenv HOM'; complete -C 'reboot '\r"),
+            Serial("-c\tHow often to ask\r\n"),
+            Serial("HOME\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -4325,6 +4358,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "service-list",
         "--package",
         "build-c",
+        "--package",
+        "commands",
         "--package",
         "xtask",
     ]))?;
@@ -5672,6 +5707,12 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
             add(format!("share/needs/{name}.needs"), Some(needs.into()));
         }
     }
+    // Fish takes these before its own.
+    add("share/fish/vendor_completions.d".to_owned(), None);
+    for (name, text) in commands::completions::all() {
+        let path = format!("share/fish/vendor_completions.d/{name}.fish");
+        add(path, Some(text.into()));
+    }
     if doom {
         let data = freedoom(&root().join("target"))?;
         let license = fs::read(data.with_file_name("COPYING.txt"))?;
@@ -5808,6 +5849,9 @@ fn blood(target: &Path) -> Result<PathBuf> {
 
 /// Downloads and unpacks an archive into `dir`, unless that's already done.
 fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
+    // Several unit tests may want the same one at once.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let done = dir.join("verified");
     if done.exists() {
         return Ok(dir.into());
