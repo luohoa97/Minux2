@@ -1,0 +1,16 @@
+--- a/src/exec.rs
++++ b/src/exec.rs
+@@ -457,6 +457,13 @@
+ // we use fork(), we can call tcsetpgrp after the fork, before the exec, and avoid the race).
+ #[cfg(have_posix_spawn)]
+ fn can_use_posix_spawn_for_job(job: &Job, dup2s: &Dup2List) -> bool {
++    // Minux has no fork. Its C library gives the terminal to a job in tcsetpgrp(), and until
++    // then a program that reads from it waits. File actions there keep a file that is copied
++    // to its own number.
++    if cfg!(minux) {
++        return true;
++    }
++
+     // Is it globally disabled?
+     if !use_posix_spawn() {
+         return false;

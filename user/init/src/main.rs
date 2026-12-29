@@ -154,6 +154,7 @@ fn main(argument: usize) -> u64 {
         35 => services::C_PROGRAMS,
         36 => services::C_PROGRAMS_WITH_THREADS,
         37 => services::ONLINE_WESTON_ONCE,
+        38 => services::FISH_ONCE,
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
@@ -298,6 +299,12 @@ impl Init {
             programs[i] = match service.loaded {
                 None => service.file,
                 Some(name) => {
+                    // Several can run the same one, and it only has to be there once.
+                    let mut before = services[..i].iter().zip(programs);
+                    if let Some((_, program)) = before.find(|(s, _)| s.loaded == Some(name)) {
+                        programs[i] = program;
+                        continue;
+                    }
                     let Some(file) = files.find(name) else {
                         log!("init: this image was built without {name}");
                         return Err(Error::BadArgument);
@@ -451,6 +458,7 @@ impl Init {
         child.grant(endpoint, rights::RECV, 0)?;
         let mut page = Builder::new();
         let mut fits = page.argument(service.name);
+        fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
             fits = fits.and(page.variable(name, value));
         }
