@@ -1,7 +1,7 @@
 //! Polled 16550 UART driver for COM1, which carries kernel logs and panics.
 //!
-//! There is no lock: the kernel runs on one CPU with interrupts off, and a
-//! lock would deadlock if a panic happened while printing.
+//! It has no lock of its own: the kernel's lock covers it, and another one would
+//! deadlock if a panic happened while printing.
 
 use crate::port::{inb, outb};
 use core::fmt::{self, Write};

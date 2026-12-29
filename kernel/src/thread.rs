@@ -1,18 +1,23 @@
 //! Kernel threads and the round-robin scheduler.
 //!
-//! Every function here must be called with interrupts off, which is how all
-//! kernel code runs. A thread that turns them on can be preempted by the timer.
+//! Every function here must be called with the kernel's lock, which is how nearly all
+//! kernel code runs. A thread that turns interrupts on can be preempted by the timer.
+//!
+//! All CPUs take threads from one queue. Each has an idle thread for when that's empty,
+//! which only runs there and is never in the queue.
 
 use crate::{
     cpu::{self, FpuState},
     ipc,
     memory::Memory,
     paging::{self, Access, AddressSpace, MapError},
-    process, timer,
+    process,
+    smp::{self, MAX_CPUS},
+    timer,
     trap::{self, Fault, TrapFrame},
 };
 use abi::Error;
-use core::arch::{asm, naked_asm};
+use core::arch::naked_asm;
 use kcore::{
     frame::{FRAME_SIZE, Frame},
     ipc::Notifier,
@@ -20,6 +25,8 @@ use kcore::{
 };
 
 pub const MAX_THREADS: usize = 64;
+/// The idle threads come after all others.
+const SLOTS: usize = MAX_THREADS + MAX_CPUS;
 
 /// Stacks sit in their own part of the address space, one slot per thread. The
 /// lowest page of a slot is never mapped, so an overflow faults.
@@ -58,7 +65,12 @@ enum State {
     Empty,
     /// Made from untyped memory, but not started.
     New,
-    Ready,
+    /// Waits for a CPU. The lowest number is next.
+    Ready(u64),
+    /// One CPU runs it.
+    Running,
+    /// Runs if a CPU has nothing else to do.
+    Idle,
     /// Waiting in IPC or sleeping until [`wake`].
     Blocked,
     /// A program that ended. It keeps the slot until its memory is reset.
@@ -98,18 +110,41 @@ impl Thread {
     };
 }
 
+/// What a CPU is doing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cpu {
+    /// Runs a thread.
+    Busy,
+    /// Waits for an interrupt.
+    Halted,
+    /// Woke up, or will soon, and then looks for a thread.
+    Waking,
+}
+
 struct Scheduler {
-    threads: [Thread; MAX_THREADS],
-    current: usize,
-    /// The page tables kernel threads use.
-    kernel_root: u64,
+    threads: [Thread; SLOTS],
+    /// Which one each CPU runs.
+    current: [usize; MAX_CPUS],
+    cpus: [Cpu; MAX_CPUS],
+    /// How many threads wait for a CPU.
+    ready: usize,
+    /// For the next one that does.
+    next_number: u64,
+    /// The program that the main thread waits for.
+    awaited: Option<ObjectId>,
 }
 
 static mut SCHEDULER: Scheduler = Scheduler {
-    threads: [const { Thread::EMPTY }; MAX_THREADS],
-    current: 0,
-    kernel_root: 0,
+    threads: [const { Thread::EMPTY }; SLOTS],
+    current: [MAIN; MAX_CPUS],
+    cpus: [Cpu::Busy; MAX_CPUS],
+    ready: 0,
+    next_number: 0,
+    awaited: None,
 };
+
+/// The slot of the main thread, which is the first.
+const MAIN: usize = 0;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SpawnError {
@@ -130,16 +165,129 @@ const fn stack_top(slot: usize) -> u64 {
 pub fn guard_page_owner(address: u64) -> Option<usize> {
     let offset = address.checked_sub(STACKS)?;
     let slot = (offset / SLOT_SIZE) as usize;
-    (slot < MAX_THREADS && offset % SLOT_SIZE < FRAME_SIZE).then_some(slot)
+    (slot < SLOTS && offset % SLOT_SIZE < FRAME_SIZE).then_some(slot)
 }
 
-/// The threads. The reference must end before anything else uses them.
-fn threads() -> &'static mut [Thread; MAX_THREADS] {
-    assert_interrupts_off();
+/// The reference must end before anything else uses the scheduler.
+fn scheduler() -> &'static mut Scheduler {
+    smp::assert_locked();
     let scheduler = &raw mut SCHEDULER;
-    // SAFETY: with interrupts off on one CPU, nothing else is using this, and
-    // no function here holds on to the reference while it calls another.
-    unsafe { &mut (*scheduler).threads }
+    // SAFETY: with the lock, nothing else is using this, and no function here holds
+    // on to the reference while it calls another.
+    unsafe { &mut *scheduler }
+}
+
+/// As for [`scheduler`].
+fn threads() -> &'static mut [Thread; SLOTS] {
+    &mut scheduler().threads
+}
+
+/// The slot of a CPU's idle thread.
+const fn idle_slot(cpu: usize) -> usize {
+    MAX_THREADS + cpu
+}
+
+/// The top of the stack of a CPU's idle thread.
+pub fn idle_stack(cpu: usize) -> u64 {
+    assert!(cpu < MAX_CPUS);
+    stack_top(idle_slot(cpu))
+}
+
+/// Gives a CPU its idle thread. Call this once for each, before it runs any thread.
+pub fn make_idle(memory: &mut Memory, cpu: usize) -> Result<(), SpawnError> {
+    extern "C" fn entry(_: usize) {
+        idle_loop()
+    }
+    let slot = idle_slot(cpu);
+    map_stack(memory, slot).map_err(|_| SpawnError::OutOfMemory)?;
+    threads()[slot] = Thread {
+        state: State::Idle,
+        stack_pointer: prepare_stack(slot, entry, 0),
+        ..Thread::EMPTY
+    };
+    if cpu != smp::this_cpu() {
+        // It starts out with this thread.
+        scheduler().current[cpu] = slot;
+        scheduler().cpus[cpu] = Cpu::Waking;
+    }
+    Ok(())
+}
+
+/// Runs threads on this CPU forever, and sleeps while there are none.
+pub fn idle_loop() -> ! {
+    loop {
+        if !yield_now() {
+            scheduler().cpus[smp::this_cpu()] = Cpu::Halted;
+            smp::release();
+            trap::wait_for_interrupt();
+            smp::acquire();
+        }
+    }
+}
+
+/// This CPU has the lock now. If it was halted, it's about to look for a thread.
+pub fn cpu_is_awake() {
+    let state = &mut scheduler().cpus[smp::this_cpu()];
+    if *state == Cpu::Halted {
+        *state = Cpu::Waking;
+    }
+}
+
+/// Wakes as many halted CPUs as there are threads for. This is only for when the lock
+/// becomes free, because until then this CPU may still run some itself.
+pub fn wake_cpus() {
+    let scheduler = scheduler();
+    if scheduler.ready == 0 {
+        return;
+    }
+    let cpus = &mut scheduler.cpus[..smp::count()];
+    let waking = cpus.iter().filter(|cpu| **cpu == Cpu::Waking).count();
+    let missing = scheduler.ready.saturating_sub(waking);
+    let halted = cpus.iter_mut().enumerate();
+    for (cpu, state) in halted.filter(|(_, s)| **s == Cpu::Halted).take(missing) {
+        *state = Cpu::Waking;
+        smp::interrupt(cpu, trap::RESCHEDULE);
+    }
+}
+
+/// Makes the other CPUs switch threads, if any are waiting that no idle CPU will take.
+pub fn preempt_others() {
+    let scheduler = scheduler();
+    let cpus = &scheduler.cpus[..smp::count()];
+    let idle = cpus.iter().filter(|cpu| **cpu != Cpu::Busy).count();
+    if scheduler.ready <= idle {
+        return;
+    }
+    let this = smp::this_cpu();
+    for (cpu, state) in cpus.iter().enumerate() {
+        if cpu != this && *state == Cpu::Busy {
+            smp::interrupt(cpu, trap::RESCHEDULE);
+        }
+    }
+}
+
+/// Puts a thread at the end of the queue.
+fn make_ready(slot: usize) {
+    assert!(slot < MAX_THREADS);
+    let scheduler = scheduler();
+    // At a billion a second, this wraps after 584 years.
+    scheduler.threads[slot].state = State::Ready(scheduler.next_number);
+    scheduler.next_number += 1;
+    scheduler.ready += 1;
+}
+
+/// The thread that has waited longest for a CPU.
+fn next_ready() -> Option<usize> {
+    let scheduler = scheduler();
+    if scheduler.ready == 0 {
+        return None;
+    }
+    let ready = scheduler.threads.iter().enumerate();
+    let ready = ready.filter_map(|(slot, thread)| match thread.state {
+        State::Ready(number) => Some((number, slot)),
+        _ => None,
+    });
+    ready.min().map(|(_, slot)| slot)
 }
 
 /// Creates a kernel thread that runs `entry(argument)` and ends when that
@@ -147,16 +295,16 @@ fn threads() -> &'static mut [Thread; MAX_THREADS] {
 /// Only works before [`crate::kernel::take_over`].
 pub fn spawn(memory: &mut Memory, entry: Entry, argument: usize) -> Result<usize, SpawnError> {
     let free = |t: &Thread| matches!(t.state, State::Empty | State::Finished);
-    let slot = threads().iter().position(free);
+    let slot = threads()[..MAX_THREADS].iter().position(free);
     let slot = slot.ok_or(SpawnError::TooManyThreads)?;
     if threads()[slot].state == State::Empty {
         map_stack(memory, slot).map_err(|_| SpawnError::OutOfMemory)?;
     }
     threads()[slot] = Thread {
-        state: State::Ready,
         stack_pointer: prepare_stack(slot, entry, argument),
         ..Thread::EMPTY
     };
+    make_ready(slot);
     Ok(slot)
 }
 
@@ -181,7 +329,8 @@ fn prepare_stack(slot: usize, entry: Entry, argument: usize) -> u64 {
 
 /// A slot for [`create`].
 pub fn free_slot() -> Option<usize> {
-    threads().iter().position(|t| t.state == State::Empty)
+    let mut threads = threads()[..MAX_THREADS].iter();
+    threads.position(|t| t.state == State::Empty)
 }
 
 /// Gives a slot to a new thread object, and maps the object as its stack.
@@ -202,11 +351,16 @@ pub fn create(kernel: &mut AddressSpace, slot: usize, object: ObjectId) {
     };
 }
 
-/// Removes a thread, whatever it is doing. Returns the program, whose objects it
-/// used, if it was started.
+/// Removes a thread, whatever it is doing, also on another CPU. Returns the program,
+/// whose objects it used, if it was started.
 pub fn destroy(kernel: &mut AddressSpace, object: ObjectId) -> Option<Program> {
     let slot = find(object)?;
     assert!(slot != current(), "a thread can't destroy itself");
+    match threads()[slot].state {
+        State::Running => take_away(slot),
+        State::Ready(_) => scheduler().ready -= 1,
+        _ => {}
+    }
     ipc::thread_ended(slot);
     let program = threads()[slot].program;
     threads()[slot] = Thread::EMPTY;
@@ -214,7 +368,31 @@ pub fn destroy(kernel: &mut AddressSpace, object: ObjectId) -> Option<Program> {
         // SAFETY: the thread is gone, and isn't running now.
         unsafe { kernel.unmap(stack_bottom(slot) + page * FRAME_SIZE) };
     }
+    smp::kernel_unmapped();
     program
+}
+
+/// Stops a thread that another CPU runs. The CPU goes on with its idle thread.
+fn take_away(slot: usize) {
+    let current = scheduler().current.iter();
+    let cpu = current.take(smp::count()).position(|s| *s == slot);
+    let cpu = cpu.expect("a running thread has a CPU");
+    smp::make_leave(cpu);
+    // It waits for the lock now, so it hasn't looked at these yet.
+    scheduler().current[cpu] = idle_slot(cpu);
+    scheduler().cpus[cpu] = Cpu::Waking;
+}
+
+/// Makes the other CPUs that run threads in this address space forget what they know
+/// about its pages.
+pub fn flush_space(space: ObjectId) {
+    let this = smp::this_cpu();
+    let scheduler = scheduler();
+    let uses = |cpu: &usize| {
+        let thread = &scheduler.threads[scheduler.current[*cpu]];
+        *cpu != this && thread.program.is_some_and(|program| program.space == space)
+    };
+    smp::flush_others((0..smp::count()).filter(uses));
 }
 
 /// Sets the current thread's `fs` base.
@@ -235,9 +413,9 @@ pub fn start(object: ObjectId, program: Program) -> Result<(), Error> {
     }
     let stack_pointer = prepare_stack(slot, process::enter, 0);
     let thread = &mut threads()[slot];
-    thread.state = State::Ready;
     thread.stack_pointer = stack_pointer;
     thread.program = Some(program);
+    make_ready(slot);
     Ok(())
 }
 
@@ -261,9 +439,22 @@ pub enum Progress {
 pub fn progress(object: ObjectId) -> Option<Progress> {
     Some(match threads()[find(object)?].state {
         State::Ended(status) => Progress::Ended(status),
-        State::Ready | State::Blocked => Progress::Running,
-        State::Empty | State::New | State::Finished => Progress::NotStarted,
+        State::Ready(_) | State::Running | State::Blocked => Progress::Running,
+        State::Empty | State::New | State::Finished | State::Idle => Progress::NotStarted,
     })
+}
+
+/// Blocks the main thread until a program ends.
+pub fn wait_for_end(object: ObjectId) -> ExitStatus {
+    assert!(current() == MAIN);
+    loop {
+        if let Some(Progress::Ended(status)) = progress(object) {
+            return status;
+        }
+        scheduler().awaited = Some(object);
+        // `exit` wakes it. The result means nothing.
+        let _ = block(NEVER);
+    }
 }
 
 /// The slot of a thread object. It has none after a reset that destroyed the
@@ -304,65 +495,61 @@ fn map_stack(memory: &mut Memory, slot: usize) -> Result<(), MapError> {
 ///
 /// # Safety
 /// Call once, after exactly one [`spawn`], with the kernel's page tables active.
-pub unsafe fn run_first(kernel_root: u64) -> ! {
+pub unsafe fn run_first() -> ! {
     let mut boot_stack_pointer = 0;
-    // SAFETY: nothing else uses the scheduler yet.
-    unsafe { SCHEDULER.kernel_root = kernel_root };
-    trap::set_kernel_stack(stack_top(0));
-    // SAFETY: the caller guarantees thread 0 is ready and never ran. The boot
-    // stack's registers are saved but never restored.
-    unsafe {
-        switch(
-            &raw mut boot_stack_pointer,
-            SCHEDULER.threads[0].stack_pointer,
-        )
-    };
+    trap::set_kernel_stack(stack_top(MAIN));
+    assert!(next_ready() == Some(MAIN));
+    scheduler().ready -= 1;
+    threads()[MAIN].state = State::Running;
+    let stack_pointer = threads()[MAIN].stack_pointer;
+    // SAFETY: the caller guarantees that the main thread is ready and never ran. The
+    // boot stack's registers are saved but never restored.
+    unsafe { switch(&raw mut boot_stack_pointer, stack_pointer) };
     unreachable!("nothing switches back to the boot stack");
 }
 
 /// Lets the next ready thread run. Returns when it's this thread's turn again,
 /// with false if no other thread was ready.
 pub fn yield_now() -> bool {
-    assert_interrupts_off();
-    let scheduler = &raw const SCHEDULER;
-    // SAFETY: with interrupts off on one CPU, nothing else is using the
-    // scheduler, and the reference ends before the switch.
-    let (current, next) = unsafe {
-        let current = (*scheduler).current;
-        let threads = &(*scheduler).threads;
-        // Ends with the current thread itself, in case no other is ready.
-        let next = (1..=MAX_THREADS)
-            .map(|step| (current + step) % MAX_THREADS)
-            .find(|&slot| threads[slot].state == State::Ready);
-        (current, next.expect("the main thread never blocks"))
+    let current = current();
+    let next = match (next_ready(), threads()[current].state) {
+        (None, State::Running | State::Idle) => return false,
+        (None, _) => idle_slot(smp::this_cpu()),
+        (Some(next), State::Running) => {
+            make_ready(current);
+            next
+        }
+        (Some(next), _) => next,
     };
-    if next != current {
-        switch_to(next);
-    }
-    next != current
+    switch_to(next);
+    true
 }
 
-/// Lets other threads run, or halts until the next interrupt if there are none.
-pub fn idle() {
-    if !yield_now() {
-        trap::wait_for_interrupt();
-    }
-}
-
-/// Saves the current thread and resumes a ready one.
+/// Saves the current thread, and resumes a ready one or this CPU's idle thread.
 fn switch_to(next: usize) {
+    let cpu = smp::this_cpu();
+    let old = current();
+    let state = match threads()[next].state {
+        State::Ready(_) => {
+            scheduler().ready -= 1;
+            threads()[next].state = State::Running;
+            Cpu::Busy
+        }
+        State::Idle if next == idle_slot(cpu) => Cpu::Waking,
+        _ => unreachable!("switching to a thread that isn't ready"),
+    };
+    scheduler().cpus[cpu] = state;
     let scheduler = &raw mut SCHEDULER;
-    // SAFETY: every caller has checked that interrupts are off, so nothing else
-    // is using the scheduler. The references end before the switch, and a ready
-    // thread's stack pointer always comes from `spawn` or an earlier switch.
+    // SAFETY: this CPU has the lock, as checked above, so nothing else is using the
+    // scheduler. The references end before the switch, and the stack pointer of such a
+    // thread always comes from `prepare_stack` or an earlier switch.
     unsafe {
-        let old = (*scheduler).current;
         let threads = &(*scheduler).threads;
-        assert!(next != old && threads[next].state == State::Ready);
+        assert!(next != old);
         let new_stack_pointer = threads[next].stack_pointer;
         let root = |slot: usize| match &threads[slot].program {
             Some(program) => program.space.frame().address(),
-            None => (*scheduler).kernel_root,
+            None => smp::kernel_root(),
         };
         // Every address space has the same kernel half, so this code and both
         // kernel stacks stay mapped.
@@ -374,7 +561,7 @@ fn switch_to(next: usize) {
         cpu::set_thread_pointer(threads[next].thread_pointer);
         (*scheduler).threads[old].fpu.save();
         (*scheduler).threads[next].fpu.restore();
-        (*scheduler).current = next;
+        (*scheduler).current[cpu] = next;
         switch(
             &raw mut (*scheduler).threads[old].stack_pointer,
             new_stack_pointer,
@@ -383,9 +570,7 @@ fn switch_to(next: usize) {
 }
 
 pub fn current() -> usize {
-    assert_interrupts_off();
-    // SAFETY: with interrupts off on one CPU, nothing changes this meanwhile.
-    unsafe { SCHEDULER.current }
+    scheduler().current[smp::this_cpu()]
 }
 
 /// Stops the current thread until [`wake`], or until the clock reaches the tick
@@ -427,20 +612,15 @@ fn set_blocked(deadline: u64) {
 }
 
 fn wake_result() -> Wake {
-    let current = current();
-    // SAFETY: as above.
-    unsafe { SCHEDULER.threads[current].wake }
+    threads()[current()].wake
 }
 
 /// Makes a blocked thread ready, with the result of the syscall it blocked in.
 pub fn wake(slot: usize, result: Wake) {
-    assert_interrupts_off();
-    let scheduler = &raw mut SCHEDULER;
-    // SAFETY: as in `spawn_thread`.
-    let thread = unsafe { &mut (*scheduler).threads[slot] };
+    let thread = &mut threads()[slot];
     assert!(thread.state == State::Blocked, "waking a running thread");
-    thread.state = State::Ready;
     thread.wake = result;
+    make_ready(slot);
 }
 
 /// Where a program's thread keeps its user registers while it's in a syscall.
@@ -457,6 +637,10 @@ pub fn exit(status: ExitStatus) -> ! {
     if let Some(watcher) = threads()[current].watcher {
         ipc::signal(watcher);
     }
+    if threads()[current].object == scheduler().awaited {
+        scheduler().awaited = None;
+        wake(MAIN, Ok(()));
+    }
     leave(State::Ended(status))
 }
 
@@ -466,7 +650,7 @@ extern "C" fn finish() -> ! {
 }
 
 /// The stack stays mapped, and nothing can reuse it before the switch, because
-/// nothing else runs until then.
+/// this CPU has the lock until then.
 fn leave(state: State) -> ! {
     threads()[current()].state = state;
     yield_now();
@@ -513,15 +697,4 @@ extern "C" fn start_thread() {
         "call {finish}",
         finish = sym finish,
     )
-}
-
-pub fn assert_interrupts_off() {
-    const INTERRUPTS_ON: u64 = 1 << 9;
-    let flags: u64;
-    // SAFETY: reading the flags has no side effects.
-    unsafe { asm!("pushfq", "pop {}", out(reg) flags, options(preserves_flags)) };
-    assert!(
-        flags & INTERRUPTS_ON == 0,
-        "scheduler used with interrupts on"
-    );
 }
