@@ -1381,6 +1381,9 @@ const TESTS: &[Test] = &[
                 "w e s t o n minus t e r m i n a l semicolon e c h o spc e n d minus shift-4 s t a t u s ret",
             ),
             Terminal(312, 189, "> _"),
+            // Its shell can still reach what asks about permissions.
+            Keys("p e r m i s s i o n s ret"),
+            Terminal(312, 189, "no downloaded program asked"),
             Keys("e x i t spc 3 ret"),
             Terminal(280, 157, "\nend-3"),
             // The browser, from its category in the menu.
