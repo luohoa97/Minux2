@@ -31,6 +31,11 @@ pub fn ready() -> Result<(), Error> {
 pub struct Calls(Endpoint);
 
 impl Calls {
+    /// For a program that isn't a service. `endpoint` is a handle with the receive right.
+    pub const fn from(endpoint: u64) -> Self {
+        Self(Endpoint(endpoint))
+    }
+
     pub fn recv(self) -> Result<Received, Error> {
         self.recv_with(false)
     }

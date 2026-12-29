@@ -46,6 +46,7 @@ pub mod text;
 pub mod threads;
 mod tls;
 pub mod vfork;
+mod wants;
 
 use abi::Error;
 

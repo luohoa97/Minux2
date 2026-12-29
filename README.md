@@ -68,7 +68,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
-| `user/ask-permission/` | The [question](#permissions) whether a downloaded program may use the internet or a directory of yours. What it says and how answers are kept is in `core/`, with unit tests. `protocol/` is how it gets in front of everything, and `shared/` the blur for both compositors |
+| `user/ask-permission/` | The [question](#permissions) whether a downloaded program may use the internet or a directory of yours, only the drawing. `protocol/` is how it gets in front of everything, and `shared/` the blur for both compositors |
+| `user/give-permission/` | The service `permissions`, which decides what to ask, keeps the answers and hands over what you allowed. What the question says and how answers are kept is in `core/`, with unit tests that run on your computer |
 | `user/permissions/` | The command `permissions`, which shows the answers and forgets them |
 | `user/picker/` | The file picker, which asks the user where to save something, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
@@ -231,6 +232,7 @@ The test `fish-gpu` checks what the card draws, and `weston-gpu` restarts the dr
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
 - The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, and *File Associations* has the default programs. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
+- The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
 - Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
 - There is only English so far, no file manager and no notifications. LXQt's parts would talk to each other over D-Bus, which is missing too.
@@ -378,25 +380,27 @@ The program goes to `/usr/bin` with a file of needs, as in C. A panic ends the w
 
 ### Permissions
 
-A downloaded program can say what else it needs, in a file beside it: `thing.needs` for `./thing`, in the same format as those in `/usr/share/needs`. There, such a file decides. Here, it's only a question, because whoever made the program wrote it.
+A downloaded program starts with next to nothing, and Minux asks you when it first reaches for more, like Android and macOS do. What it may ask for at all is in a file beside it: `thing.needs` for `./thing`, in the same format as those in `/usr/share/needs`. There, such a file decides. Here, it's only a question, because whoever made the program wrote it.
 
 | Lines | What happens |
 | --- | --- |
 | `window`, `sound`, `picker` | It gets them without a question. A window sees only its own keys, sound can't listen, and with the [picker](#the-file-picker) you choose each file yourself |
-| `network internet`, `network`, `directory ~/Documents` | Minux asks you before the program starts |
+| `network internet`, `network`, `directory ~/Documents`, `directory ~` | Minux asks you when the program first uses that |
 | Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, `~/Programs`, and anything that isn't yours |
 
-The question covers the whole screen, with your blurred desktop behind it. "Allow" gives the program exactly what the question says, and "Don't Allow" starts it without any of that. Minux remembers both. Escape is "not now": it starts without, and asks again the next time.
+Nothing asks when it starts. Once it opens a file in such a directory or connects to something, the question covers the whole screen, with your blurred desktop behind it, and the program waits. "Allow" gives it that one thing, and "Don't Allow" is an ordinary error for it, like a file that it may not open. Minux remembers both. Escape is "not now": it gets the error too, but asks again after the next start.
 
-- An answer is for that exact file and exactly what it wanted. If either changes, Minux asks again.
-- `permissions` lists the answers, and `permissions forget thing` makes Minux ask again. Neither that command nor any other program can allow something.
+- A yes to a directory is one to everything in it. `directory ~` is all of your home, except hidden files and directories and `~/Programs`, which have other programs' private data.
+- An answer is for that exact file, so a new version asks again.
+- What isn't in the list fails without a question. The same goes for a directory that doesn't exist when the program starts.
+- `permissions` lists the answers, and `permissions forget thing` makes Minux ask again when it starts next. Neither that command nor any other program can allow something.
 - Programs in `/usr/bin` never ask. What they get is up to whoever made the system.
-- Only one service can show the question. The compositor knows which one from init's list, hides from all others that this is possible, and gives that one all keys and clicks until you answer. So a program can't cover the question or answer it. It could draw a window that looks similar, but your answer there would give it nothing, and it can't see your desktop to blur it. The service gets only the blurred picture too.
+- Only one program can show the question. The compositor knows which one from init's list, hides from all others that this is possible, and gives that one all keys and clicks until you answer. So a program can't cover the question or answer it. It could draw a window that looks similar, but your answer there would give it nothing, and it can't see your desktop to blur it. It gets only the blurred picture too.
 - The buttons don't work for the first 0.7 seconds, so what you were typing isn't an answer.
-- The service only says yes or no. The [C library](user/libc/src/processes.rs) in your shell, which starts the program, has what the program wants and hands it over. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
+- Three parts work together, and none has more than it needs. The [C library](user/libc/src/processes.rs) in your shell starts the program and leaves exactly what is on its list with the service `permissions`. That one keeps your answers, and after a yes hands over that one thing. It has nothing else to give, and only until the program ends. `ask-permission` draws the question and says what you chose. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
 - A program finds your directories through `USER_HOME`, because `HOME` is its own.
-- It can only ask before it starts, and for everything at once. Without a desktop, in Easton and at the serial port, nothing can ask, so it starts without what it wanted.
-- A list of services needs the service `permissions`, a line `prompts permissions` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
+- Without a desktop, in Easton and at the serial port, nothing can ask, so what is on the list fails too.
+- A list of services needs the services `permissions` and `ask-permission`, a line `prompts ask-permission` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
 
 ## Making a distro
 
@@ -418,6 +422,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
 - `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. With `weston`, a distro can also bring its own list of services as `/usr/lib/minux/services`, to start more, fewer or others, and to decide what each may use. It replaces the whole list, so start from a copy of `/usr/lib/minux/services.default` in the base image. [Services](#services) has the rest. `image` and `run` refuse a list with a mistake, and say in which line it is. The list only knows programs that are part of init or in `/usr/lib/minux/boot/`.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
+- The picture behind the windows is `/usr/share/backgrounds/default.png`, on every desktop. A distro copies its own picture over it, and doesn't need to change anything else. Weston's settings, `WALLPAPER` in LXQt's service list, `/etc/xdg/pcmanfm-qt/lxqt/settings.conf` and a script of Plasma's name that file. The last two are for desktop programs that don't run yet, so they are untested.
 - Wallpapers are PNG files in `/usr/share/backgrounds/`, with up to about 2560x1440 pixels. One that is broken or too large leaves a plain color. Weston, its panel and its terminal can read the settings, and only the panel the wallpapers, but nothing else in `/etc` or `/usr`.
 - Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
 - `/usr/lib/minux/boot/` has the kernel and what the bootloader loads with it. The running system doesn't see `/usr/lib/minux/`.

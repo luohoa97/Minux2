@@ -120,6 +120,17 @@ fn a_list_has_what_the_file_says() {
     );
 }
 
+/// Otherwise a mistake in there only shows when it boots.
+#[test]
+fn reads_the_desktops() {
+    for list in [
+        include_str!("../../weston.services"),
+        include_str!("../../../../xtask/services/lxqt"),
+    ] {
+        assert_eq!(read(list).err(), None);
+    }
+}
+
 #[test]
 fn paths_in_the_home() {
     let full = |path| {
