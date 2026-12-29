@@ -1163,6 +1163,7 @@ const TESTS: &[Test] = &[
     Test {
         // A window from Qt, with its mouse and keyboard.
         name: "qt",
+        slow: true,
         options: WESTON_OPTIONS,
         qt_test: true,
         steps: &[
