@@ -9,3 +9,5 @@ directory /etc/fonts
 # For the size of its window, and its messages.
 directory ~/.config/lxqt
 directory ~/.cache
+# So that it only opens once.
+bus own org.lxqt.lxqt-config

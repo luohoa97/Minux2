@@ -29,7 +29,7 @@
 //!
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
-//! `ask-for-files`, `restart`, `power`, `file NAME`,
+//! `ask-for-files`, `bus RULES`, `restart`, `power`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading; a path can start with `~/`, for
 //! the user's home), `network RULES`,
 //! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`, `gpu SERVICE`,
@@ -86,6 +86,8 @@ pub const COMPOSITOR: &str = "compositor";
 pub const SOUND: &str = "sound";
 /// The role of the one that asks people for files.
 pub const PICKER: &str = "picker";
+/// The role of the one that passes on the messages of a desktop.
+pub const BUS: &str = "bus";
 /// The name, not a role, of the one that asks people what a program may do. A program that
 /// [calls](Extra::Calls) it finds it on its start page.
 pub const PERMISSIONS: &str = "permissions";
@@ -184,6 +186,9 @@ pub enum Extra<'a> {
     /// Lets the program introduce those that it starts to the picker, so that they can ask
     /// the user for a file. It must use the role "picker".
     Picker,
+    /// The names that the program may have and talk to on the bus, by the rules of
+    /// `rt::bus`. It must use the role "bus". What it starts can get some of them from it.
+    Bus(&'a str),
     /// Lets the program itself ask the user for a file, like a line `picker` in a file of
     /// needs. It must use the role "picker".
     AskForFiles,

@@ -108,6 +108,10 @@ pub struct Needs<'a> {
     /// `shell`: what whoever starts it has of directories, windows, the internet, sound and so
     /// on, to hand it on to the commands that people type.
     pub shell: bool,
+    /// `bus own NAME` and `bus talk NAME`: names that it may have on the desktop's bus, for
+    /// D-Bus, and those that it may talk to. At
+    /// the end, `.*` stands for all that start like this, and `*` alone for all. See [`Self::names_on_bus`].
+    pub bus: bool,
     /// `directory`: the current directory of whoever starts it, and what is in it.
     pub directory: bool,
     /// The whole text, for the lines with `arguments`.
@@ -142,6 +146,7 @@ impl<'a> Needs<'a> {
             launcher: false,
             terminal: false,
             shell: false,
+            bus: false,
             directory: false,
             text,
             only: [None; MAX_DIRECTORIES],
@@ -185,6 +190,16 @@ impl<'a> Needs<'a> {
             }
             ("directory", path) if path.starts_with('/') || path.starts_with("~/") => {
                 *self.only.iter_mut().find(|only| only.is_none())? = Some(path);
+            }
+            ("bus", rule) => {
+                let (what, name) = rule.split_once(' ')?;
+                if !matches!(what, "own" | "talk")
+                    || !(name.contains('.') || name == "*")
+                    || name.contains(' ')
+                {
+                    return None;
+                }
+                self.bus = true;
             }
             ("commands", names) if !names.is_empty() => self.commands = names,
             _ => return None,
@@ -261,6 +276,7 @@ impl<'a> Needs<'a> {
             // A shell gets much more than its needs say.
             terminal: false,
             shell: false,
+            bus: false,
             directory: false,
             text: "",
             only,
@@ -283,6 +299,12 @@ impl<'a> Needs<'a> {
             only: [None; MAX_DIRECTORIES],
             ..self
         }
+    }
+
+    /// What it may do on the bus, such as `own org.example.Name`.
+    pub fn names_on_bus(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        let lines = self.text.lines().map(str::trim);
+        lines.filter_map(|line| line.strip_prefix("bus "))
     }
 
     /// The paths of the lines that ask for one directory.

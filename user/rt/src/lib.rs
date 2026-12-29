@@ -3,6 +3,7 @@
 
 #![no_std]
 
+pub mod bus;
 pub mod compositor;
 pub mod console;
 pub mod disk;

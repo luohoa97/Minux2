@@ -63,12 +63,14 @@ program launcher
 frames 800
 use memory memory
 use compositor compositor
+use bus bus
 use files files
 use network net
 use sound sound
 use picker picker
 shares
 user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env PATH /usr/bin
 env SHELL /usr/bin/fish
 env TERM xterm-256color
@@ -99,16 +101,20 @@ sound
 picker
 gpu gpu
 calls permissions
+# The programs that it starts get what their needs files say.
+bus own *, talk *
 keep running
 
 service lxqt-panel
 program lxqt-panel
 frames 9000
 use compositor compositor
+use bus bus
 use files files
 use memory memory
 use launcher launcher
 user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env PATH /usr/bin
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP LXQt:labwc
@@ -128,6 +134,7 @@ directory /etc/xdg read
 directory /etc/fonts read
 directory ~/.config/lxqt write
 directory ~/.cache write
+bus own org.lxqt.lxqt-panel, own org.kde.StatusNotifierWatcher, talk org.lxqt.*, talk org.freedesktop.Notifications, talk org.kde.*
 keep running
 
 service terminal
@@ -364,3 +371,14 @@ directory /usr/share/fonts read
 directory /etc/fonts read
 pool
 keep answering-slowly
+
+service bus
+program bus
+frames 1200
+use memory memory
+space
+memory 64
+endpoint
+log
+pool
+keep answering

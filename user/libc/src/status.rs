@@ -58,11 +58,9 @@ fn stat_of(open: &Open) -> Result<Stat, Failure> {
         }
         What::Terminal | What::Null | What::Random | What::Master(_) => (CHARACTERS, 0),
         What::Pipe(_) => (PIPE, 0),
-        What::Socket(_)
-        | What::Program(_)
-        | What::Listener
-        | What::Stream(_)
-        | What::Compositor(_) => (SOCKET, 0),
+        What::Socket(_) | What::Program(_) | What::Listener | What::Stream(_) | What::Client(_) => {
+            (SOCKET, 0)
+        }
         What::Memory(memory) => (FILE, memory.size() as u64),
         // On Linux, those have no kind.
         What::Counter(_) | What::Timer(_) | What::Poller(_) | What::Signals | What::Process(_) => {

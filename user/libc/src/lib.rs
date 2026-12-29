@@ -11,6 +11,7 @@
 extern crate alloc;
 
 mod barriers;
+mod bus;
 pub mod compositor;
 pub mod connections;
 mod descriptors;
