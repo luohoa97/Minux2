@@ -167,7 +167,7 @@ pub fn second_thread(t: &mut Tests) {
     ok(watch(thread, t.ended));
     let start = |table| {
         let stack = STACK.0.get() as u64 + 4096 - 8;
-        let entry = second as extern "C" fn(u64) -> ! as u64;
+        let entry = second as extern "C" fn(u64) -> ! as usize as u64;
         // SAFETY: the function only uses its own stack and what it may share.
         unsafe { syscall(abi::START, [thread, init::SPACE, table, entry, stack, 41]) }.map(|_| ())
     };

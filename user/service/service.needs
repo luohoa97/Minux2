@@ -1,0 +1,5 @@
+# Without this line, the shell would explain every mistake again.
+program service
+console
+services
+restart

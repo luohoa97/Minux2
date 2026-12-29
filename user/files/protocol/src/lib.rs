@@ -21,6 +21,9 @@ pub const ADOPT: u64 = 2;
 pub const GRANT: u64 = 3;
 /// In the label of a [`GRANT`], beside the rights.
 pub const MAKE: u64 = 1 << 40;
+/// Only for init, too: finishes all changes, so that they stay without power. The
+/// service refuses every call from then on.
+pub const SYNC: u64 = 4;
 
 /// On a connection, like everything from here on: returns one more frame of the
 /// buffer, up to [`BUFFER_FRAMES`]. The other calls need all of them.

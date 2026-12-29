@@ -4,6 +4,7 @@
 #![no_main]
 
 mod files;
+mod memory;
 mod network;
 mod sound;
 
@@ -51,6 +52,7 @@ fn main(what: usize) -> u64 {
         19 => sound::find_no_card(),
         20 => sound::is_not_allowed(),
         21 => files::write_until_the_end(),
+        22 => memory::use_everything(),
         _ => None,
     };
     result.is_none().into()

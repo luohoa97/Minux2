@@ -1,0 +1,4 @@
+# Its own needs, so that restarting a service never comes with turning everything off.
+program service
+console
+power
