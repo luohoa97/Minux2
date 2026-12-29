@@ -2398,7 +2398,6 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "files-core",
         "--package",
-        "--package",
         "start-page",
         "--package",
         "ext2",
@@ -2414,6 +2413,7 @@ fn test(name: &str) -> Result<()> {
         "sound-core",
         "--package",
         "build-c",
+        "--package",
         "xtask",
     ]))?;
     let doom = tests.iter().any(|test| test.doom);
