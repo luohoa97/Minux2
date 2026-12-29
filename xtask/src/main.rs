@@ -1241,6 +1241,29 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // The button for the settings in the menu.
+        name: "lxqt-settings",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(396, 731),
+            Button(true),
+            Button(false),
+            Log("launcher: started lxqt-config"),
+            Pause(100_000),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "lxqt",
         options: WESTON_OPTIONS,
         network: Wire::Fake,
@@ -1254,7 +1277,7 @@ const TESTS: &[Test] = &[
             Point(14, 784),
             Button(true),
             Button(false),
-            Pixel(470, 284, 0x30_8c_c6),
+            Pixel(470, 284, 0x3c_8c_e6),
             Point(80, 284),
             Button(true),
             Button(false),
@@ -1265,11 +1288,11 @@ const TESTS: &[Test] = &[
             Point(14, 784),
             Button(true),
             Button(false),
-            Pixel(470, 284, 0x30_8c_c6),
+            Pixel(470, 284, 0x3c_8c_e6),
             Point(380, 357),
             Button(true),
             Button(false),
-            Pixel(470, 357, 0x30_8c_c6),
+            Pixel(470, 357, 0x3c_8c_e6),
             // Only the favorites have a second line.
             Pixel(55, 320, 0xef_ef_ef),
             Point(80, 284),
@@ -3963,7 +3986,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
         }
-        let lxqt = (test.name == "lxqt").then(lxqt::parts).transpose()?;
+        let lxqt = test.name.starts_with("lxqt").then(lxqt::parts).transpose()?;
         if test.qt_test {
             add_program("qt-test", qt::test_program()?, "user/qt/test/qt-test.needs")?;
         }

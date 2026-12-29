@@ -194,8 +194,12 @@ Easton and the modes without windows still use the bootloader's picture directly
 
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
 - Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The wallpaper may only do the second.
-- `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt.log`.
-- There is only English so far, no file manager, no settings program and no notifications. LXQt's parts would talk to each other over D-Bus, which is missing too.
+- `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
+- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, and *File Associations* has the default programs. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
+- No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
+- A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
+- Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
+- There is only English so far, no file manager and no notifications. LXQt's parts would talk to each other over D-Bus, which is missing too.
 
 ## NetSurf
 

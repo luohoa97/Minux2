@@ -19,7 +19,7 @@ use rt::{
     names::look_up,
     reply,
     service::{self, CALLS, EXTRAS},
-    shell::{MEMORY, NETWORK, SPACE},
+    shell::{ENDPOINT, MEMORY, NETWORK, SPACE},
     start::capability,
 };
 
@@ -52,6 +52,8 @@ fn run() -> Result<(), Error> {
     unsafe { minux_libc::init(capability(SPACE)?, capability(MEMORY)?, |_| {}) }?;
     let compositor = look_up("compositor").map_err(|_| Error::BadArgument)?;
     processes::share_compositor(compositor);
+    // For those that show others, such as the settings.
+    processes::share_launcher(Endpoint(capability(ENDPOINT)?));
     keep_none();
     if let Ok(grant) = capability(NETWORK) {
         use_network(Endpoint(grant));
