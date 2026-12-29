@@ -180,6 +180,7 @@ fn reads_needs() {
     assert_eq!(network("network internet"), Ok(Network::Internet));
     assert_eq!(network("network all"), Ok(Network::All));
     assert_eq!(network("network example.com"), Err(1));
+    assert!(!needs.sound && Needs::parse("sound").unwrap().sound);
     assert!(!needs.directories);
     assert_eq!(needs.commands().count(), 0);
     let needs = Needs::parse("directories\ncommands ls cat").unwrap();

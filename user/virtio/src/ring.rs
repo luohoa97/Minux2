@@ -1,14 +1,17 @@
 //! A queue with many requests at a time, which the device finishes in any order. Each
-//! has two parts, a header and data.
+//! has the same number of parts, such as a header and data.
 
 use crate::{DEVICE_WRITES, Device, NEXT, NO_INTERRUPT, Part, Problem, get, map_for_device, put};
 use abi::FRAME_SIZE;
 use core::sync::atomic::{Ordering, fence};
 
-/// How many requests there can be.
-pub const SLOTS: usize = 32;
-/// Each takes two descriptors.
-const SIZE: usize = 2 * SLOTS;
+/// How many descriptors there are. Each part of a request takes one.
+const SIZE: usize = 64;
+
+/// How many requests with this many parts there can be.
+pub const fn slots(parts: usize) -> usize {
+    SIZE / parts
+}
 
 /// Where the parts are in the page. The descriptors come first.
 const AVAILABLE: usize = 16 * SIZE;
@@ -18,7 +21,7 @@ const _: () = assert!(USED + 6 + 8 * SIZE <= RING_ROOM);
 /// The rest of the page is for the driver, from here on.
 pub const RING_ROOM: usize = 2048;
 
-pub struct Ring {
+pub struct Ring<const PARTS: usize> {
     number: u16,
     notify: u64,
     address: u64,
@@ -35,7 +38,7 @@ impl Device {
     ///
     /// # Safety
     /// As for [`Self::queue`].
-    pub unsafe fn ring(
+    pub unsafe fn ring<const PARTS: usize>(
         &self,
         number: u16,
         interrupts: bool,
@@ -43,7 +46,9 @@ impl Device {
         memory: u64,
         dma: u64,
         address: u64,
-    ) -> Result<Ring, Problem> {
+    ) -> Result<Ring<PARTS>, Problem> {
+        // There is a bit for each slot.
+        const { assert!(PARTS >= 2 && PARTS <= SIZE) };
         let notify = self.check_queue(number, SIZE as u16)?;
         // SAFETY: passed on to the caller.
         let physical = unsafe { map_for_device(space, memory, dma, address) }?.0;
@@ -65,7 +70,7 @@ impl Device {
     }
 }
 
-impl Ring {
+impl<const PARTS: usize> Ring<PARTS> {
     fn put<T>(&self, at: usize, value: T) {
         // SAFETY: the page is mapped and only for this queue.
         unsafe { put(self.address, at, value) }
@@ -82,6 +87,12 @@ impl Ring {
         self.physical + at as u64
     }
 
+    /// Writes to the driver's part of the page.
+    pub fn put_word(&self, at: usize, value: u32) {
+        assert!(at >= RING_ROOM && at.is_multiple_of(4));
+        self.put(at, value);
+    }
+
     /// Which slots the device has, as bits.
     pub fn busy(&self) -> u32 {
         self.busy
@@ -91,23 +102,24 @@ impl Ring {
     /// [`Self::notify`].
     ///
     /// # Safety
-    /// The device will use the memory of both parts. It must be from
+    /// The device will use the memory of all parts. It must be from
     /// [`map_for_device`], or in the driver's part of this page.
-    pub unsafe fn send(&mut self, slot: usize, header: Part, data: Part) {
-        assert!(slot < SLOTS && self.busy & 1 << slot == 0);
-        for (i, part) in [header, data].into_iter().enumerate() {
-            let descriptor = 2 * slot + i;
+    pub unsafe fn send(&mut self, slot: usize, parts: [Part; PARTS]) {
+        assert!(slot < slots(PARTS) && self.busy & 1 << slot == 0);
+        for (i, part) in parts.into_iter().enumerate() {
+            let descriptor = PARTS * slot + i;
             let at = 16 * descriptor;
-            let flags = if i == 0 { NEXT } else { 0 };
+            let is_last = i + 1 == PARTS;
+            let flags = if is_last { 0 } else { NEXT };
             let writes = if part.device_writes { DEVICE_WRITES } else { 0 };
             self.put(at, part.address);
             self.put(at + 8, part.length);
             self.put(at + 12, flags | writes);
-            self.put(at + 14, if i == 0 { descriptor as u16 + 1 } else { 0 });
+            self.put(at + 14, if is_last { 0 } else { descriptor as u16 + 1 });
         }
         self.busy |= 1 << slot;
         let place = usize::from(self.sent) % SIZE;
-        self.put(AVAILABLE + 4 + 2 * place, 2 * slot as u16);
+        self.put(AVAILABLE + 4 + 2 * place, (PARTS * slot) as u16);
         self.sent = self.sent.wrapping_add(1);
         // The device must see all of that before the new count.
         fence(Ordering::SeqCst);
@@ -132,8 +144,8 @@ impl Ring {
         let at = USED + 4 + 8 * (usize::from(self.done) % SIZE);
         let (first, written) = (self.get::<u32>(at), self.get::<u32>(at + 4));
         self.done = self.done.wrapping_add(1);
-        let slot = first as usize / 2;
-        assert!(slot < SLOTS && self.busy & 1 << slot != 0);
+        let slot = first as usize / PARTS;
+        assert!(slot < slots(PARTS) && self.busy & 1 << slot != 0);
         self.busy &= !(1 << slot);
         Some((slot, written as usize))
     }
