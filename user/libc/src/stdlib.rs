@@ -79,6 +79,14 @@ pub extern "C" fn abort() -> ! {
     threads::end_program(134)
 }
 
+/// What code from a compiler with stack protection calls when a function wrote past the end of
+/// one of its arrays.
+#[unsafe(no_mangle)]
+extern "C" fn __stack_chk_fail() -> ! {
+    crate::posix::output(b"a function wrote past the end of an array on its stack\n");
+    abort()
+}
+
 // Sorting and searching.
 
 type Compare = unsafe extern "C" fn(*const c_void, *const c_void) -> i32;

@@ -616,6 +616,20 @@ pub unsafe extern "C" fn free(block: *mut u8) {
     }
 }
 
+/// How much of a block the program may use, which can be more than it asked for.
+///
+/// # Safety
+/// As for [`free`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn malloc_usable_size(block: *mut u8) -> usize {
+    if block.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller guarantees it.
+    let Header { start, length } = unsafe { header(block) };
+    start as usize + length - block as usize
+}
+
 /// # Safety
 /// As for [`free`].
 #[unsafe(no_mangle)]
@@ -624,8 +638,7 @@ pub unsafe extern "C" fn realloc(block: *mut u8, size: usize) -> *mut u8 {
         return malloc(size);
     }
     // SAFETY: the caller guarantees it.
-    let Header { start, length } = unsafe { header(block) };
-    let available = start as usize + length - block as usize;
+    let available = unsafe { malloc_usable_size(block) };
     if size <= available {
         return block;
     }
