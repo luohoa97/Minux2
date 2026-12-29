@@ -10,7 +10,15 @@ links = "curl"
 test = false
 doctest = false
 
+[[bin]]
+name = "curl"
+test = false
+doc = false
+bench = false
+
 [dependencies]
+abi = { path = "../../abi" }
+rt = { path = "../rt" }
 libc-shim = { path = "../libc-shim" }
 mbedtls = { path = "../mbedtls" }
 zlib = { path = "../zlib" }

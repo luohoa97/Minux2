@@ -35,6 +35,7 @@ typedef struct {
     int (*close)(void *cookie);
 } cookie_io_functions_t;
 FILE *fopencookie(void *cookie, const char *mode, cookie_io_functions_t functions);
+#define BUFSIZ 1024
 #define _IOFBF 0
 #define _IOLBF 1
 #define _IONBF 2

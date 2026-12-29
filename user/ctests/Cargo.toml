@@ -13,12 +13,17 @@ bench = false
 [dependencies]
 abi = { path = "../../abi" }
 cairo = { path = "../cairo" }
+fribidi = { path = "../fribidi" }
+glib = { path = "../glib" }
 expat = { path = "../expat" }
 fontconfig = { path = "../fontconfig" }
+harfbuzz = { path = "../harfbuzz" }
 freetype = { path = "../freetype" }
 libwayland = { path = "../libwayland" }
 libc-shim = { path = "../libc-shim" }
+libxml2 = { path = "../libxml2" }
 mbedtls = { path = "../mbedtls" }
+pango = { path = "../pango" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }
 xkbcommon = { path = "../xkbcommon" }
