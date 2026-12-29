@@ -140,7 +140,7 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 `netsurf example.com` opens a web page in a window. It only runs with Weston.
 
 - There is no JavaScript, so it's for simple pages. Pictures can be PNG, GIF or BMP, but not JPEG, WebP or SVG.
-- It has a few built-in fonts made of pixels, and the scroll wheel does nothing yet, because the mouse driver doesn't pass it on. Use the scroll bar or the keys.
+- It has a few built-in fonts made of pixels.
 - Its needs say `network internet`. That is every public address, and none in a private network: a web page can't make it talk to your router. No other program has this.
 - From your files, it can only reach `~/.netsurf`. Cookies are there, and `log` in there says what went wrong if it doesn't start. It can't save pages.
 - NetSurf is under the GPL, version 2 only, so nothing under the GPL 3 or only under the Apache License may be built into it.
@@ -280,7 +280,8 @@ The limits of all that:
 - Fish can only start what is in `/usr/bin`, and scripts for a program there. It doesn't know programs that you add to `/var`.
 - Its manuals and translations aren't built in, and `help` has no browser to open.
 - `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it.
-- The terminal of Easton, the console and the serial port shows only ASCII, and has no scrollback.
+- `pstree` was part of our old shell, so it's not there for now.
+- Our own terminal, in Easton and without windows, shows only ASCII and can't scroll back. Weston's can, with the wheel.
 - At the serial port, Minux can't know the terminal's size and assumes 80 by 24 characters. If nothing reads the port's output, its driver stops, and init restarts it with the shell.
 - US keyboard layout only.
 
