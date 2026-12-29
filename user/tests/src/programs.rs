@@ -85,6 +85,21 @@ pub fn sse(t: &mut Tests) {
     }
 }
 
+pub fn thread_pointers(t: &mut Tests) {
+    let running = [201, 202, 203].map(|argument| t.start(PROBE, argument, &[]));
+    for running in running {
+        check(t.wait(running), Status::Exited(0));
+    }
+    // A new program starts without one, so reading through it faults at zero.
+    let status = t.run(PROBE, 17, &[]);
+    let expected = Status::Killed {
+        vector: 14,
+        error: 4,
+        address: 0,
+    };
+    check(status, expected);
+}
+
 /// Programs that exit, are killed or don't fit must give back everything.
 pub fn reuse(t: &mut Tests) {
     // This region has room for one program at a time.

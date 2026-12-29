@@ -69,6 +69,8 @@ struct Thread {
     /// Where the thread's registers are saved while it isn't running.
     stack_pointer: u64,
     fpu: FpuState,
+    /// The base of the `fs` segment.
+    thread_pointer: u64,
     /// The object that holds the stack, unless this is a kernel thread.
     object: Option<ObjectId>,
     program: Option<Program>,
@@ -82,6 +84,7 @@ impl Thread {
         state: State::Empty,
         stack_pointer: 0,
         fpu: FpuState::new(),
+        thread_pointer: 0,
         object: None,
         program: None,
         watcher: None,
@@ -206,6 +209,16 @@ pub fn destroy(kernel: &mut AddressSpace, object: ObjectId) -> Option<Program> {
         unsafe { kernel.unmap(stack_bottom(slot) + page * FRAME_SIZE) };
     }
     program
+}
+
+/// Sets the current thread's `fs` base.
+pub fn set_thread_pointer(address: u64) -> Result<(), Error> {
+    if !paging::is_user_address(address) {
+        return Err(Error::BadArgument);
+    }
+    threads()[current()].thread_pointer = address;
+    cpu::set_thread_pointer(address);
+    Ok(())
 }
 
 /// Makes a new thread ready to run a program.
@@ -352,6 +365,7 @@ fn switch_to(next: usize) {
         }
         trap::set_kernel_stack(stack_top(next));
         cpu::clear_user_segments();
+        cpu::set_thread_pointer(threads[next].thread_pointer);
         (*scheduler).threads[old].fpu.save();
         (*scheduler).threads[next].fpu.restore();
         (*scheduler).current = next;

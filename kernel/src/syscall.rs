@@ -46,6 +46,7 @@ pub fn handle(frame: *mut TrapFrame) {
             }
         }),
         abi::WATCH => watch(a, b),
+        abi::SET_THREAD_POINTER => thread::set_thread_pointer(a),
         abi::BIND => bind(a, b),
         _ => kernel::with(|kernel| match number {
             abi::RETYPE => retype(kernel, a, b, c).map(Some),

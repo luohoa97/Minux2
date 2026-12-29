@@ -5,7 +5,7 @@
 
 use abi::{Error, kind};
 use rt::{
-    Endpoint, Log, Message,
+    Endpoint, Log, Message, greeter,
     names::{LookupError, look_up},
     object::make,
     serial,
@@ -23,6 +23,8 @@ fn main(what: usize) -> u64 {
     let result = match what {
         0 => use_services(),
         1 => crash_a_service(),
+        3 => use_blood(),
+        4 => find_no_greeter(),
         _ => None,
     };
     result.is_none().into()
@@ -73,4 +75,76 @@ fn crash_a_service() -> Option<()> {
             .ok()?;
     }
     Some(())
+}
+
+/// Calls the service that is written in Blood.
+fn use_blood() -> Option<()> {
+    let greeter = look_up("greeter").ok()?;
+    let call = |label, first| {
+        let request = Message {
+            label,
+            words: [first, 0, 0, 0],
+        };
+        greeter.call(request)
+    };
+    let greet = |name: &str| {
+        let mut bytes = [0; 32];
+        bytes[..name.len()].copy_from_slice(name.as_bytes());
+        let mut request = Message {
+            label: greeter::GREET | (name.len() as u64) << 32,
+            ..Message::default()
+        };
+        for (word, bytes) in request.words.iter_mut().zip(bytes.as_chunks().0) {
+            *word = u64::from_le_bytes(*bytes);
+        }
+        greeter.call(request)
+    };
+    let answer = |label, first| Message {
+        label,
+        words: [first, 0, 0, 0],
+    };
+
+    let first = greet("demo").ok()?;
+    let second = greet("demo").ok()?;
+    // This would clear the terminal.
+    let rude = greet("\x1b[2J").ok()?;
+    let nameless = greet("").ok()?;
+    let refused = answer(greeter::REFUSED, 0);
+    let expected = [
+        (first, answer(greeter::OK, 1)),
+        (second, answer(greeter::OK, 2)),
+        (rude, refused),
+        (nameless, refused),
+    ];
+    if expected.iter().any(|(got, expected)| got != expected) {
+        return None;
+    }
+    LOG.line(format_args!("demo: greeted twice, refused twice"))
+        .ok()?;
+
+    // Over and over, so that it runs out of memory if it keeps any.
+    for _ in 0..50 {
+        let sum = call(greeter::SUM, greeter::MAX_SUM).ok()?;
+        if sum != answer(greeter::OK, 50_005_000) {
+            return None;
+        }
+    }
+    LOG.line(format_args!("demo: Blood adds up")).ok()?;
+
+    let crash = call(greeter::CRASH, 7).err()?;
+    LOG.line(format_args!("demo: Blood crashed: {crash:?}"))
+        .ok()?;
+    // A new copy starts counting again.
+    if greet("demo again").ok()? != answer(greeter::OK, 1) {
+        return None;
+    }
+    LOG.line(format_args!("demo: and it's back")).ok()
+}
+
+/// The greeter runs, but this program isn't allowed to use it.
+fn find_no_greeter() -> Option<()> {
+    let result = look_up("greeter").map(|e| e.0);
+    LOG.line(format_args!("demo: looking up greeter: {result:?}"))
+        .ok()?;
+    (result == Err(LookupError::NotFound)).then_some(())
 }

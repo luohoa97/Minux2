@@ -79,21 +79,52 @@ const DEMO_CLIENT: Service = Service {
     restart: false,
 };
 
-pub const NORMAL: &[Service] = &[
+const GREETER: &[u8] = include_bytes!(env!("PROGRAM_GREETER"));
+
+const SERIAL_DRIVER: Service = Service {
+    name: "serial",
+    file: SERIAL,
+    frames: 96,
+    extras: &[
+        Extra::Ports(0x2f8, 0x2ff),
+        Extra::Interrupt(3),
+        Extra::OwnSpace,
+        Extra::Memory(4),
+    ],
+    ..NAME_SERVER
+};
+
+pub const NORMAL: &[Service] = &[NAME_SERVER, DEMO_CLIENT, ADDER_SERVICE, SERIAL_DRIVER];
+
+/// A service that is written in Blood, and two clients.
+pub const BLOOD: &[Service] = &[
     NAME_SERVER,
-    DEMO_CLIENT,
-    ADDER_SERVICE,
+    SERIAL_DRIVER,
     Service {
-        name: "serial",
-        file: SERIAL,
-        frames: 96,
-        extras: &[
-            Extra::Ports(0x2f8, 0x2ff),
-            Extra::Interrupt(3),
-            Extra::OwnSpace,
-            Extra::Memory(4),
-        ],
+        name: "greeter",
+        file: GREETER,
+        // Blood's runtime wants a few megabytes at once.
+        frames: 1200,
+        uses: &[Use {
+            role: "display",
+            provider: "serial",
+        }],
+        extras: &[Extra::OwnSpace, Extra::Memory(1024)],
         ..NAME_SERVER
+    },
+    Service {
+        argument: 3,
+        uses: &[Use {
+            role: "greeter",
+            provider: "greeter",
+        }],
+        ..DEMO_CLIENT
+    },
+    Service {
+        name: "stranger",
+        argument: 4,
+        uses: &[],
+        ..DEMO_CLIENT
     },
 ];
 
