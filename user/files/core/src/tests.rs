@@ -2,7 +2,7 @@ use crate::{
     archive::Problem,
     content::{Content, MAX_SIZE, Memory, PAGE, Pages},
     mount::LeftOut,
-    server::{Client, Grant, MAX_OPEN, Server},
+    server::{Client, Grant, MAX_OPEN, Server, Status},
     tree::Node,
 };
 use abi::rights;
@@ -180,6 +180,14 @@ impl TestServer {
 
     fn rm(&mut self, path: &str) -> Result<(), Failure> {
         self.remove(0, 0, path.as_bytes(), node::FILE, 8)
+    }
+
+    fn chmod(&mut self, at: u64, path: &str, mode: u16) -> Result<(), Failure> {
+        self.set_mode(0, at, path.as_bytes(), mode, 8)
+    }
+
+    fn mode(&self, at: u64, path: &str) -> u16 {
+        self.status(0, at, path.as_bytes()).unwrap().mode
     }
 
     fn rmdir(&mut self, path: &str) -> Result<(), Failure> {
@@ -944,6 +952,49 @@ fn files_on_a_disk_stay() {
     // Numbers of files that are gone get used again.
     s.make("users/more", "5");
     assert_eq!(s.contents(0, "users/new"), Ok("1".into()));
+}
+
+#[test]
+fn modes_stay_and_decide_nothing() {
+    let disk = new_disk();
+    let mut s = start_settings(&disk, DEFAULTS);
+    s.make("f", "12345");
+    s.dir("d").unwrap();
+    assert_eq!((s.mode(0, "f"), s.mode(0, "d")), (0o644, 0o755));
+    let before = s.status(0, 0, b"f").unwrap();
+    s.chmod(0, "f", 0).unwrap();
+    s.chmod(0, "d", 0).unwrap();
+    // Everything still works, and only the mode is different.
+    assert_eq!(s.status(0, 0, b"f"), Ok(Status { mode: 0, ..before }));
+    assert_eq!(s.contents(0, "f"), Ok("12345".into()));
+    s.make("d/inside", "x");
+    s.mv("f", "d/g").unwrap();
+    s.chmod(0, "d/inside", 0o7755).unwrap();
+
+    // Settings, which are only in the image before that.
+    s.chmod(1, "name", 0o600).unwrap();
+    s.chmod(1, "shell", 0o700).unwrap();
+    assert_eq!(s.contents(1, "name"), Ok("default".into()));
+
+    // It takes the right to write, and whatever the mode is, that's all that counts.
+    s.chmod(0, "d/g", 0o777).unwrap();
+    let grant = s.share(0, 0, READ).unwrap();
+    let only_read = s.adopt(0, grant).unwrap();
+    assert_eq!(s.chmod(only_read, "d/g", 0o666), Err(NotAllowed));
+    assert_eq!(s.o(only_read, "d/g", RW), Err(NotAllowed));
+    let usr = s.grant(b"/usr", BOTH).unwrap();
+    let usr = s.adopt(0, usr).unwrap();
+    assert_eq!(s.chmod(usr, "", 0o777), Err(NotAllowed));
+
+    s.settle(9).unwrap();
+    let s = start_settings(&disk, DEFAULTS);
+    assert_eq!((s.mode(0, "d"), s.mode(0, "d/g")), (0, 0o777));
+    assert_eq!(s.mode(0, "d/inside"), 0o1755);
+    assert_eq!((s.mode(1, "name"), s.mode(1, "shell")), (0o600, 0o700));
+    assert_eq!(
+        (s.mode(1, "other"), s.mode(1, "shell/keys")),
+        (0o644, 0o644)
+    );
 }
 
 #[test]

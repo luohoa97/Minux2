@@ -85,6 +85,10 @@ struct basename_data {
   char *s;
 };
 
+struct chmod_data {
+  char *mode;
+};
+
 struct cmp_data {
   long n;
 
@@ -289,6 +293,7 @@ extern union global_union {
 	struct hexdump_data hexdump;
 	struct tr_data tr;
 	struct basename_data basename;
+	struct chmod_data chmod;
 	struct cmp_data cmp;
 	struct cp_data cp;
 	struct cut_data cut;

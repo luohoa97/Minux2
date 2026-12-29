@@ -1114,6 +1114,9 @@ const TESTS: &[Test] = &[
             Serial("From the shortest to the longest: os minux kernel\r\n"),
             Serial("The square root of 3 is 1.7321.\r\n"),
             Serial(", and home is /var/users/me.\r\n"),
+            // It needs nothing from being installed.
+            Type("cat /usr/bin/hello > download; ./download one\r"),
+            Serial("From the shortest to the longest: one\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1229,6 +1232,44 @@ const TESTS: &[Test] = &[
             Type("\x03"),
             Type("echo it ended\r"),
             Serial("it ended\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    // Programs that didn't come with the system.
+    Test {
+        name: "fish-downloads",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("echo private > list; cat /usr/bin/cat > cat; cat /usr/bin/ls > ls\r"),
+            // It has the name of a program that may read files, and brings its own needs.
+            Type("cat /usr/share/needs/cat.needs > cat.needs; ./cat list; echo it was $status\r"),
+            Serial("cat: list: No such file or directory\r\n"),
+            Serial("it was 1\r\n"),
+            // What someone types into it is no secret.
+            Type("echo typed | ./cat | tr a-z A-Z\r"),
+            Serial("TYPED\r\n"),
+            // The mode stays, and stops nothing.
+            Type("chmod 000 ls; ls -l ls | cut -c 1-10; ./ls /; echo then $status\r"),
+            Serial("----------\r\n"),
+            Serial("then 0\r\n"),
+            Type("chmod -R u=rwx,g+x,o-r ls; stat -c %a-%A ls\r"),
+            Serial("710--rwx--x---\r\n"),
+            Type("printf '#!/usr/bin/rm -f\\n' > script; ./script list; cat list\r"),
+            Serial("private\r\n"),
+            // It can't take more than a quarter of the memory, and the real one can.
+            Type("cat /usr/bin/strings > strings\r"),
+            Type("echo | ./strings -n 4000000; echo little $status\r"),
+            Serial("little 0\r\n"),
+            Type("echo | ./strings -n 24000000; echo copy $status\r"),
+            Serial("copy 1\r\n"),
+            Type("echo | strings -n 24000000; echo real $status\r"),
+            Serial("real 0\r\n"),
             Type("exit\r"),
         ],
         system: true,

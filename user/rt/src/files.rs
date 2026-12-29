@@ -42,6 +42,8 @@ pub struct Status {
     pub number: u64,
     /// In milliseconds since boot, and 0 if nobody changed it since then.
     pub modified: u64,
+    /// The permission bits. They say nothing about what anyone may do.
+    pub mode: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,6 +219,7 @@ impl Files {
             rights: (kind >> 8) as u8,
             number,
             modified,
+            mode: (kind >> 16) as u16,
         })
     }
 
@@ -272,6 +275,13 @@ impl Files {
     /// Cuts a file off, or adds zeros.
     pub fn resize(&mut self, file: Open, size: u64) -> Result<(), Failure> {
         self.call(RESIZE, [file.0, size, 0, 0]).map(|_| ())
+    }
+
+    /// Keeps permission bits, for programs that expect them.
+    pub fn set_mode(&mut self, at: Open, path: &[u8], mode: u16) -> Result<(), Failure> {
+        let length = self.path(path)?;
+        self.call(SET_MODE, [at.0, length, mode.into(), 0])
+            .map(|_| ())
     }
 
     /// Waits until everything written so far stays, even without power. Otherwise that
