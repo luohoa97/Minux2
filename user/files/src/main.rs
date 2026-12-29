@@ -27,7 +27,7 @@ use programs::{MAX_PROGRAMS, Programs, is_connection};
 use rt::{
     Extra, Log, Message, Received, clock, date_at_boot,
     files::{
-        ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, LIST,
+        ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, LIST, MAKE,
         MAKE_DIRECTORY, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT, SAVE, SET_MODE,
         SHARE, STATUS, WRITE,
     },
@@ -240,11 +240,15 @@ impl Service {
         if message.label as u32 as u64 != GRANT {
             return Err(Failure::BadArgument);
         }
+        let makes = message.label & MAKE != 0;
         let mut path = [0; 32];
         for (bytes, word) in path.chunks_mut(8).zip(message.words) {
             bytes.copy_from_slice(&word.to_le_bytes());
         }
         let length = path.iter().position(|b| *b == 0).unwrap_or(path.len());
+        if makes {
+            self.server.make_path(&path[..length], clock())?;
+        }
         send_grant(self.server.grant(&path[..length], rights)?)
     }
 

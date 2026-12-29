@@ -17,8 +17,10 @@ pub const CONNECT: u64 = 1;
 pub const ADOPT: u64 = 2;
 /// Only for init, on the capability with the [`ROOT`] badge: makes a grant. The
 /// words are an absolute path like `/etc`, with zeros at the end. The rights are
-/// in the upper half of the label.
+/// in the upper half of the label. With [`MAKE`] too, missing directories get made.
 pub const GRANT: u64 = 3;
+/// In the label of a [`GRANT`], beside the rights.
+pub const MAKE: u64 = 1 << 40;
 
 /// On a connection, like everything from here on: returns one more frame of the
 /// buffer, up to [`BUFFER_FRAMES`]. The other calls need all of them.

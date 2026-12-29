@@ -129,6 +129,10 @@ fn similarity(a: &[f64], b: &[f64]) -> f64 {
     }
 }
 
+fn steps(samples: &[f64]) -> Vec<f64> {
+    samples.windows(2).map(|pair| pair[1] - pair[0]).collect()
+}
+
 /// A sound from Doom's data, with 6000 samples in a second.
 fn doom_sound(data: &[u8], name: &str) -> Option<Vec<f64>> {
     let number = |at: usize| Some(u32::from_le_bytes(*data.get(at..)?.first_chunk()?) as usize);
@@ -158,7 +162,7 @@ fn doom_sound(data: &[u8], name: &str) -> Option<Vec<f64>> {
     )
 }
 
-/// Checks that a sound from Doom's data is in a recording.
+/// Checks that a sound from Doom's data is in a recording, with music all the time.
 pub fn check_doom(file: &Path, data: &[u8], name: &str) -> Result<()> {
     let sound = doom_sound(data, name).ok_or("Doom's data doesn't have the sound")?;
     // The start is enough to tell sounds apart. On a busy computer, there can be gaps
@@ -168,9 +172,23 @@ pub fn check_doom(file: &Path, data: &[u8], name: &str) -> Result<()> {
     let (parts, _) = samples.as_chunks::<8>();
     let average = |part: &[[f64; 2]; 8]| part.iter().map(|[a, b]| a + b).sum::<f64>();
     let recording: Vec<f64> = parts.iter().map(average).collect();
+    let tenths = recording.as_chunks::<600>().0;
+    let loud = tenths
+        .iter()
+        .filter(|part| part.iter().any(|a| a.abs() > 1000.0));
+    let loud = loud.count();
+    if loud * 10 < tenths.len() * 9 || loud < 5 {
+        return Err(format!(
+            "only {loud} of {} tenths of a second have music",
+            tenths.len()
+        )
+        .into());
+    }
+    // The music has lower tones, so it matters less in how one sample differs from the next.
+    let (recording, sound) = (steps(&recording), steps(sound));
     let places = recording.windows(sound.len());
     let best = places
-        .map(|place| similarity(place, sound))
+        .map(|place| similarity(place, &sound))
         .fold(0.0, f64::max);
     if best < 0.8 {
         return Err(format!(
