@@ -1,0 +1,808 @@
+use crate::{
+    archive::Problem,
+    content::{Content, MAX_SIZE, Memory, PAGE, Pages},
+    server::{Client, Grant, MAX_OPEN, Server},
+    tree::Node,
+};
+use abi::rights;
+use files_protocol::{
+    Failure::{self, *},
+    entry, flags, node,
+};
+use std::{boxed::Box, cell::Cell, format, rc::Rc, string::String, vec, vec::Vec};
+
+const READ: u8 = rights::READ;
+const WRITE: u8 = rights::WRITE;
+const BOTH: u8 = READ | WRITE;
+const R: u64 = flags::READ;
+const RW: u64 = flags::READ | flags::WRITE;
+const NEW: u64 = RW | flags::CREATE;
+
+/// Pages, up to a limit.
+struct Heap {
+    pages: Vec<Box<[u8; PAGE]>>,
+    limit: Rc<Cell<usize>>,
+}
+
+impl Memory for Heap {
+    fn add(&mut self) -> bool {
+        let fits = self.pages.len() < self.limit.get();
+        if fits {
+            // Not zeros, because nothing promises that.
+            self.pages.push(Box::new([0xaa; PAGE]));
+        }
+        fits
+    }
+
+    fn page(&self, number: u32) -> &[u8; PAGE] {
+        &self.pages[number as usize - 1]
+    }
+
+    fn page_mut(&mut self, number: u32) -> &mut [u8; PAGE] {
+        &mut self.pages[number as usize - 1]
+    }
+}
+
+fn heap(limit: usize) -> Heap {
+    Heap {
+        pages: Vec::new(),
+        limit: Rc::new(Cell::new(limit)),
+    }
+}
+
+/// Client 0 has all of `/var` open as 0, and `/etc` as 1.
+type TestServer = Server<'static, Heap>;
+
+fn server_with(image: Vec<u8>, nodes: usize, pages: usize) -> (TestServer, Vec<(String, Problem)>) {
+    let nodes = vec![Node::FREE; nodes].leak();
+    let clients = vec![Client::NEW; 3].leak();
+    let mut server = Server::new(nodes, clients, heap(pages), image.leak(), 1);
+    let mut problems = Vec::new();
+    server.load(|name, problem| {
+        problems.push((String::from_utf8_lossy(name).into_owned(), problem));
+    });
+    for (i, path) in (0..).zip(["/var", "/etc"]) {
+        let grant = server.grant(path.as_bytes(), BOTH).unwrap();
+        assert_eq!(server.adopt(0, grant), Ok(i));
+    }
+    (server, problems)
+}
+
+fn server() -> TestServer {
+    server_with(Vec::new(), 64, 64).0
+}
+
+/// Shorter calls for the tests, all from client 0 unless they say otherwise.
+impl TestServer {
+    fn o(&mut self, at: u64, path: &str, flags: u64) -> Result<u64, Failure> {
+        self.open(0, at, path.as_bytes(), flags, 5)
+    }
+
+    fn put(&mut self, open: u64, offset: u64, bytes: &[u8]) -> Result<(usize, u64), Failure> {
+        self.write(0, open, Some(offset), bytes.len(), 6, |at, to| {
+            to.copy_from_slice(&bytes[at..at + to.len()]);
+        })
+    }
+
+    fn get(
+        &self,
+        client: usize,
+        open: u64,
+        offset: u64,
+        length: usize,
+    ) -> Result<Vec<u8>, Failure> {
+        let mut all = vec![0xbb; length];
+        let count = self.read(client, open, offset, length, |at, from| {
+            all[at..at + from.len()].copy_from_slice(from);
+        })?;
+        all.truncate(count);
+        Ok(all)
+    }
+
+    fn make(&mut self, path: &str, contents: &str) {
+        let file = self.o(0, path, NEW | flags::EXCLUSIVE).unwrap();
+        assert_eq!(
+            self.put(file, 0, contents.as_bytes()).unwrap().0,
+            contents.len()
+        );
+        self.close(0, file).unwrap();
+    }
+
+    fn contents(&mut self, at: u64, path: &str) -> Result<String, Failure> {
+        let file = self.o(at, path, R)?;
+        let bytes = self.get(0, file, 0, 100_000);
+        self.close(0, file).unwrap();
+        bytes.map(|bytes| String::from_utf8(bytes).unwrap())
+    }
+
+    fn dir(&mut self, path: &str) -> Result<(), Failure> {
+        self.make_directory(0, 0, path.as_bytes(), 7)
+    }
+
+    fn rm(&mut self, path: &str) -> Result<(), Failure> {
+        self.remove(0, 0, path.as_bytes(), node::FILE, 8)
+    }
+
+    fn rmdir(&mut self, path: &str) -> Result<(), Failure> {
+        self.remove(0, 0, path.as_bytes(), node::DIRECTORY, 8)
+    }
+
+    fn mv(&mut self, old: &str, new: &str) -> Result<(), Failure> {
+        self.rename(0, (0, old.as_bytes()), (0, new.as_bytes()), 9)
+    }
+
+    /// The names in a directory, with places, from a place on.
+    fn names(&self, open: u64, mut place: u64, room: usize) -> Vec<(String, u64)> {
+        let mut all = Vec::new();
+        loop {
+            let mut bytes = Vec::new();
+            let count = self.list(0, open, place, room, |at, part| {
+                assert_eq!(at, bytes.len());
+                bytes.extend_from_slice(part);
+            });
+            assert_eq!(count, Ok(bytes.len()));
+            assert!(bytes.len() <= room);
+            if bytes.is_empty() {
+                return all;
+            }
+            let mut rest = &bytes[..];
+            while !rest.is_empty() {
+                place = u64::from_le_bytes(rest[entry::PLACE..][..8].try_into().unwrap());
+                let length = usize::from(rest[entry::LENGTH]);
+                let name = rest[entry::NAME..][..length].to_vec();
+                all.push((String::from_utf8(name).unwrap(), place));
+                rest = &rest[entry::size(length)..];
+            }
+        }
+    }
+
+    fn ls(&mut self, at: u64, path: &str) -> Vec<String> {
+        let open = self.o(at, path, R | flags::DIRECTORY).unwrap();
+        let names = self.names(open, 0, 1000);
+        self.close(0, open).unwrap();
+        names.into_iter().map(|(name, _)| name).collect()
+    }
+}
+
+/// One entry of a tar archive.
+fn tar(name: &str, kind: u8, contents: &[u8]) -> Vec<u8> {
+    let mut header = [0; 512];
+    let (prefix, name) = match name.len() {
+        0..=100 => ("", name),
+        _ => name.split_at(name[..name.len() - 1].rfind('/').unwrap()),
+    };
+    let name = name.trim_start_matches('/');
+    header[..name.len()].copy_from_slice(name.as_bytes());
+    header[124..135].copy_from_slice(format!("{:011o}", contents.len()).as_bytes());
+    header[156] = kind;
+    header[257..265].copy_from_slice(b"ustar\x0000");
+    header[345..345 + prefix.len()].copy_from_slice(prefix.as_bytes());
+    header[148..156].fill(b' ');
+    let sum: u64 = header.iter().map(|b| u64::from(*b)).sum();
+    header[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+    let mut all = header.to_vec();
+    all.extend_from_slice(contents);
+    all.resize(all.len().next_multiple_of(512), 0);
+    all
+}
+
+fn archive(entries: &[(&str, u8, &[u8])]) -> Vec<u8> {
+    let mut all: Vec<u8> = Vec::new();
+    for (name, kind, contents) in entries {
+        all.extend(tar(name, *kind, contents));
+    }
+    all.resize(all.len() + 1024, 0);
+    all
+}
+
+#[test]
+fn only_three_directories_at_the_top() {
+    let mut s = server();
+    let top = s.grant(b"/", BOTH).unwrap();
+    let top = s.adopt(0, top).unwrap();
+    assert_eq!(s.ls(top, ""), ["usr", "etc", "var"]);
+    assert_eq!(s.o(top, "bin", NEW), Err(NotAllowed));
+    assert_eq!(s.make_directory(0, top, b"users", 0), Err(NotAllowed));
+    assert_eq!(s.make_directory(0, top, b"var", 0), Err(Exists));
+    for name in [&b"usr"[..], b"etc", b"var"] {
+        let result = s.remove(0, top, name, node::DIRECTORY, 0);
+        assert_eq!(result, Err(NotAllowed));
+        let result = s.rename(0, (top, name), (top, b"etc/x"), 0);
+        assert!(result.is_err());
+    }
+    // Nothing can go into /usr or change there.
+    assert_eq!(s.o(top, "usr/x", NEW), Err(NotAllowed));
+    s.make("x", "");
+    let result = s.rename(0, (top, b"var/x"), (top, b"usr/x"), 0);
+    assert_eq!(result, Err(NotAllowed));
+    let result = s.rename(0, (top, b"var/x"), (top, b"x"), 0);
+    assert_eq!(result, Err(NotAllowed));
+    // It works in the others.
+    s.rename(0, (top, b"var/x"), (top, b"etc/y"), 0).unwrap();
+    assert_eq!(s.ls(1, ""), ["y"]);
+}
+
+#[test]
+fn paths_stay_inside() {
+    let mut s = server();
+    s.dir("a").unwrap();
+    s.dir("a/b").unwrap();
+    s.make("a/b/f", "hi");
+    let b = s.o(0, "a/b", RW | flags::DIRECTORY).unwrap();
+    for good in ["f", "./f", ".//.///f", "../b/f"] {
+        let expected = if good.starts_with("..") {
+            Err(NotAllowed)
+        } else {
+            Ok("hi".into())
+        };
+        assert_eq!(s.contents(b, good), expected);
+    }
+    for good in ["a/b/f", "a/../a/b/../b/f", "a/b/../../a/b/f"] {
+        assert_eq!(s.contents(0, good), Ok("hi".into()));
+    }
+    for outside in [
+        "..",
+        "../etc",
+        "a/../..",
+        "a/../../etc",
+        "./..",
+        "a/b/../../../var/a",
+    ] {
+        assert_eq!(s.o(0, outside, R), Err(NotAllowed), "{outside}");
+        assert!(s.o(0, &format!("{outside}/new"), NEW).is_err());
+        assert!(s.dir(&format!("{outside}/new")).is_err());
+    }
+    for (path, error) in [
+        ("/", BadArgument),
+        ("/var/a", BadArgument),
+        ("no", NotFound),
+        ("no/..", NotFound),
+        ("a/no/f", NotFound),
+        ("a/b/f/", NotDirectory),
+        ("a/b/f/x", NotDirectory),
+        ("a/b/f/..", NotDirectory),
+    ] {
+        assert_eq!(s.o(0, path, R), Err(error), "{path}");
+    }
+    let long = "x".repeat(256);
+    assert_eq!(s.o(0, &long, R), Err(NameTooLong));
+    assert_eq!(s.o(0, &long, NEW), Err(NameTooLong));
+    s.make(&long[1..], "");
+    for bad in ["", ".", "..", "a/.", "a/..", "/x", "a\0b"] {
+        assert_eq!(s.dir(bad), Err(BadArgument), "{bad:?}");
+        assert_eq!(s.rmdir(bad), Err(BadArgument), "{bad:?}");
+        assert_eq!(s.mv(bad, "q"), Err(BadArgument), "{bad:?}");
+        assert_eq!(s.mv("a", bad), Err(BadArgument), "{bad:?}");
+    }
+}
+
+#[test]
+fn rights_only_shrink() {
+    let mut s = server();
+    s.make("f", "secret");
+    let only = |s: &mut TestServer, rights| {
+        let grant = s.share(0, 0, rights).unwrap();
+        s.adopt(1, grant).unwrap()
+    };
+    let reader = only(&mut s, READ);
+    let writer = only(&mut s, WRITE);
+
+    // Whoever may only read.
+    let f = s.open(1, reader, b"f", R, 0).unwrap();
+    assert_eq!(s.get(1, f, 0, 10).unwrap(), b"secret");
+    assert_eq!(
+        s.write(1, f, Some(0), 1, 0, |_, _| panic!()),
+        Err(NotAllowed)
+    );
+    assert_eq!(s.resize(1, f, 0, 0), Err(NotAllowed));
+    for flags in [RW, flags::WRITE, NEW, flags::WRITE | flags::TRUNCATE] {
+        assert_eq!(s.open(1, reader, b"f", flags, 0), Err(NotAllowed));
+    }
+    let make = R | flags::CREATE;
+    assert_eq!(s.open(1, reader, b"new", make, 0), Err(NotAllowed));
+    // That's fine if there is nothing to make.
+    s.open(1, reader, b"f", make, 0).unwrap();
+    assert_eq!(s.make_directory(1, reader, b"d", 0), Err(NotAllowed));
+    assert_eq!(s.remove(1, reader, b"f", node::FILE, 0), Err(NotAllowed));
+    assert_eq!(
+        s.rename(1, (reader, b"f"), (reader, b"g"), 0),
+        Err(NotAllowed)
+    );
+    let again = s.share(1, reader, BOTH).unwrap();
+    let again = s.adopt(2, again).unwrap();
+    assert_eq!(s.status(2, again, b"").unwrap().rights, READ);
+    assert_eq!(s.share(1, reader, WRITE), Err(NotAllowed));
+
+    // Whoever may only write.
+    assert_eq!(s.open(1, writer, b"f", R, 0), Err(NotAllowed));
+    assert_eq!(s.status(1, writer, b"f"), Err(NotAllowed));
+    assert_eq!(s.list(1, writer, 0, 1000, |_, _| panic!()), Err(NotAllowed));
+    let f = s.open(1, writer, b"f", flags::WRITE, 0).unwrap();
+    assert_eq!(s.get(1, f, 0, 10), Err(NotAllowed));
+    assert_eq!(s.status(1, f, b"").unwrap().size, 6);
+    // It can't move the file to where it may read.
+    let etc = s.share(0, 1, BOTH).unwrap();
+    let etc = s.adopt(1, etc).unwrap();
+    assert_eq!(s.rename(1, (writer, b"f"), (etc, b"f"), 0), Err(NotAllowed));
+    s.rename(1, (writer, b"f"), (writer, b"g"), 0).unwrap();
+}
+
+#[test]
+fn numbers_mean_nothing_to_others() {
+    let mut s = server();
+    s.make("f", "x");
+    let f = s.o(0, "f", RW).unwrap();
+    for client in [1, 2] {
+        for open in [0, 1, f, 127, 128, u64::MAX] {
+            assert_eq!(s.get(client, open, 0, 1), Err(BadArgument));
+            assert_eq!(s.close(client, open), Err(BadArgument));
+        }
+    }
+    s.close(0, f).unwrap();
+    assert_eq!(s.get(0, f, 0, 1), Err(BadArgument));
+    assert_eq!(s.close(0, f), Err(BadArgument));
+}
+
+#[test]
+fn grants_fit_in_a_badge_and_run_out() {
+    let mut s = server();
+    s.make("f", "1");
+    let f = s.o(0, "f", RW).unwrap();
+    let grant = s.share(0, f, READ).unwrap();
+    assert!(grant.pack() < 1 << Grant::BITS);
+    assert_eq!(Grant::unpack(grant.pack()), grant);
+    let largest = (1 << Grant::BITS) - 1;
+    assert_eq!(Grant::unpack(largest).pack(), largest);
+
+    // The file is gone, and another gets its place in the table.
+    s.close(0, f).unwrap();
+    s.rm("f").unwrap();
+    assert_eq!(s.adopt(1, grant), Err(NotFound));
+    for i in 0..100 {
+        s.make("g", &format!("{i}"));
+        assert_eq!(s.adopt(1, grant), Err(NotFound));
+        s.rm("g").unwrap();
+    }
+    // Neither do those from before a restart, or made up ones, find anything.
+    assert_eq!(s.adopt(1, Grant::unpack(0)), Err(NotFound));
+    assert_eq!(s.adopt(1, Grant::unpack(largest)), Err(NotFound));
+    let nodes = vec![Node::FREE; 64].leak();
+    let clients = vec![Client::NEW; 1].leak();
+    let old = s.grant(b"/var", READ).unwrap();
+    let mut new = Server::new(nodes, clients, heap(1), &[], 1 << 20);
+    assert_eq!(new.adopt(0, old), Err(NotFound));
+
+    assert_eq!(s.grant(b"/var", 0), Err(NotAllowed));
+    assert_eq!(s.grant(b"/nope", READ), Err(NotFound));
+    assert_eq!(s.grant(b"/var/..", READ).map(|_| ()), Ok(()));
+    assert_eq!(s.grant(b"/..", READ), Err(NotAllowed));
+    assert_eq!(s.grant(b"var", READ), Err(BadArgument));
+}
+
+#[test]
+fn open_flags() {
+    let mut s = server();
+    assert_eq!(s.o(0, "f", RW), Err(NotFound));
+    let f = s.o(0, "f", NEW | flags::EXCLUSIVE).unwrap();
+    s.put(f, 0, b"hello").unwrap();
+    assert_eq!(s.o(0, "f", NEW | flags::EXCLUSIVE), Err(Exists));
+    s.o(0, "f", NEW).unwrap();
+    assert_eq!(s.contents(0, "f"), Ok("hello".into()));
+    s.o(0, "f", RW | flags::TRUNCATE).unwrap();
+    assert_eq!(s.contents(0, "f"), Ok("".into()));
+    assert_eq!(s.o(0, "new/", NEW), Err(IsDirectory));
+    assert_eq!(s.o(0, "f", R | flags::DIRECTORY), Err(NotDirectory));
+    for bad in [
+        0,
+        flags::CREATE,
+        R | flags::TRUNCATE,
+        NEW | flags::DIRECTORY,
+        R | flags::DIRECTORY << 1,
+        R | 1 << 40,
+    ] {
+        assert_eq!(s.o(0, "f", bad), Err(BadArgument), "{bad:#x}");
+    }
+    // Directories.
+    s.dir("d").unwrap();
+    assert_eq!(s.o(0, "d", RW), Err(IsDirectory));
+    assert_eq!(s.o(0, "d", NEW), Err(IsDirectory));
+    let d = s.o(0, "d", RW | flags::DIRECTORY).unwrap();
+    s.o(d, "inside", NEW).unwrap();
+    assert_eq!(s.ls(0, "d"), ["inside"]);
+    let d = s.o(0, "d", R).unwrap();
+    assert_eq!(s.get(0, d, 0, 1), Err(IsDirectory));
+    assert_eq!(s.o(d, "more", NEW), Err(NotAllowed));
+    // An empty path is the file itself.
+    let again = s.o(f, "", R).unwrap();
+    s.put(f, 0, b"x").unwrap();
+    assert_eq!(s.get(0, again, 0, 9).unwrap(), b"x");
+}
+
+#[test]
+fn too_many_open() {
+    let mut s = server();
+    s.make("f", "");
+    for i in 2..MAX_OPEN as u64 {
+        assert_eq!(s.o(0, "f", R), Ok(i));
+    }
+    assert_eq!(s.o(0, "f", R), Err(TooManyOpen));
+    // It also doesn't make a file that it can't open.
+    assert_eq!(s.o(0, "g", NEW), Err(TooManyOpen));
+    s.close(0, 7).unwrap();
+    assert_eq!(s.o(0, "g", R), Err(NotFound));
+    assert_eq!(s.o(0, "f", R), Ok(7));
+}
+
+#[test]
+fn reads_and_writes() {
+    let mut s = server();
+    let f = s.o(0, "f", NEW).unwrap();
+    assert_eq!(s.get(0, f, 0, 10).unwrap(), b"");
+    assert_eq!(s.put(f, 0, b""), Ok((0, 0)));
+    assert_eq!(s.put(f, 2, b"abc"), Ok((3, 5)));
+    assert_eq!(s.get(0, f, 0, 10).unwrap(), b"\0\0abc");
+    assert_eq!(s.get(0, f, 4, 10).unwrap(), b"c");
+    assert_eq!(s.get(0, f, 5, 10).unwrap(), b"");
+    assert_eq!(s.get(0, f, u64::MAX, 10).unwrap(), b"");
+    let end = s.write(0, f, None, 2, 0, |_, to| to.fill(b'!'));
+    assert_eq!(end, Ok((2, 7)));
+    assert_eq!(s.contents(0, "f"), Ok("\0\0abc!!".into()));
+
+    // Across pages, and then smaller and larger again.
+    let long: Vec<u8> = (0..3 * PAGE + 100)
+        .map(|i| i as u8 ^ (i >> 8) as u8)
+        .collect();
+    s.put(f, 50, &long).unwrap();
+    assert_eq!(s.get(0, f, 50, 100_000).unwrap(), long);
+    assert_eq!(s.get(0, f, 4090, 20).unwrap(), long[4040..4060]);
+    s.resize(0, f, 5000, 0).unwrap();
+    s.resize(0, f, 9000, 0).unwrap();
+    let mut expected = long[..4950].to_vec();
+    expected.resize(8950, 0);
+    assert_eq!(s.get(0, f, 50, 100_000).unwrap(), expected);
+
+    assert_eq!(s.resize(0, f, MAX_SIZE + 1, 0), Err(NoSpace));
+    assert_eq!(s.put(f, MAX_SIZE, b"x"), Err(NoSpace));
+    assert_eq!(s.put(f, u64::MAX - 1, b"x"), Err(NoSpace));
+    assert_eq!(s.put(f, u64::MAX - 1, b"xyz"), Err(NoSpace));
+    s.put(f, MAX_SIZE - 1, b"x").unwrap();
+    assert_eq!(s.get(0, f, MAX_SIZE - 2, 10).unwrap(), b"\0x");
+}
+
+#[test]
+fn status_and_times() {
+    let mut s = server();
+    s.make("f", "12345");
+    let f = s.status(0, 0, b"f").unwrap();
+    assert_eq!(
+        (f.size, f.kind, f.rights, f.modified),
+        (5, node::FILE, BOTH, 6)
+    );
+    let top = s.status(0, 0, b"").unwrap();
+    // The directory changed when the file was made, and not when it was written.
+    assert_eq!((top.kind, top.modified), (node::DIRECTORY, 5));
+    s.mv("f", "g").unwrap();
+    assert_eq!(s.status(0, 0, b"g"), Ok(f));
+    assert_eq!(s.status(0, 0, b"").unwrap().modified, 9);
+    s.make("f", "");
+    assert_ne!(s.status(0, 0, b"f").unwrap().number, f.number);
+}
+
+#[test]
+fn removed_files_stay_while_open() {
+    let mut s = server();
+    s.make("f", "still here");
+    let f = s.o(0, "f", RW).unwrap();
+    let grant = s.share(0, f, READ).unwrap();
+    let other = s.adopt(1, grant).unwrap();
+    s.rm("f").unwrap();
+    assert_eq!(s.rm("f"), Err(NotFound));
+    s.make("f", "new");
+    s.put(f, 0, b"S").unwrap();
+    s.close(0, f).unwrap();
+    assert_eq!(s.get(1, other, 0, 20).unwrap(), b"Still here");
+    s.disconnect(1);
+    assert_eq!(s.adopt(1, grant), Err(NotFound));
+    assert_eq!(s.contents(0, "f"), Ok("new".into()));
+
+    // Nothing can be added to a removed directory, since nobody could reach it.
+    s.dir("d").unwrap();
+    let d = s.o(0, "d", RW | flags::DIRECTORY).unwrap();
+    s.rmdir("d").unwrap();
+    assert_eq!(s.o(d, "x", NEW), Err(NotFound));
+    assert_eq!(s.make_directory(0, d, b"x", 0), Err(NotFound));
+    assert_eq!(s.rename(0, (0, b"f"), (d, b"f"), 0), Err(NotFound));
+    assert_eq!(s.contents(0, "f"), Ok("new".into()));
+}
+
+#[test]
+fn removes() {
+    let mut s = server();
+    s.dir("d").unwrap();
+    s.dir("d/e/").unwrap();
+    s.make("d/f", "");
+    assert_eq!(s.dir("d"), Err(Exists));
+    assert_eq!(s.dir("d/f"), Err(Exists));
+    assert_eq!(s.dir("no/e"), Err(NotFound));
+    assert_eq!(s.rm("d"), Err(IsDirectory));
+    assert_eq!(s.rm("d/f/"), Err(NotDirectory));
+    assert_eq!(s.rmdir("d/f"), Err(NotDirectory));
+    assert_eq!(s.rmdir("d"), Err(NotEmpty));
+    assert_eq!(s.remove(0, 0, b"d/f", 3, 0), Err(BadArgument));
+    s.rm("d/f").unwrap();
+    s.rmdir("d/e/").unwrap();
+    s.rmdir("d").unwrap();
+    assert!(s.ls(0, "").is_empty());
+}
+
+#[test]
+fn renames() {
+    let mut s = server();
+    s.make("a", "a");
+    s.make("b", "b");
+    s.mv("a", "a").unwrap();
+    s.mv("a", "b").unwrap();
+    assert_eq!(s.contents(0, "b"), Ok("a".into()));
+    assert_eq!(s.ls(0, ""), ["b"]);
+    s.dir("d").unwrap();
+    s.dir("d/e").unwrap();
+    s.dir("empty").unwrap();
+    assert_eq!(s.mv("b", "d"), Err(IsDirectory));
+    assert_eq!(s.mv("d", "b"), Err(NotDirectory));
+    assert_eq!(s.mv("empty", "d"), Err(NotEmpty));
+    assert_eq!(s.mv("b", "x/"), Err(NotDirectory));
+    assert_eq!(s.mv("no", "x"), Err(NotFound));
+    for inside in ["d/x", "d/e", "d/e/x"] {
+        assert_eq!(s.mv("d", inside), Err(BadArgument));
+    }
+    // What was in the way is still there after all that.
+    assert_eq!(s.ls(0, ""), ["b", "d", "empty"]);
+    assert_eq!(s.mv("d/e", "d"), Err(NotEmpty));
+    s.mv("d", "empty").unwrap();
+    s.mv("empty/", "b2/").unwrap();
+    s.mv("b", "b2/e/b").unwrap();
+    assert_eq!(s.contents(0, "b2/e/b"), Ok("a".into()));
+    assert_eq!(s.contents(0, "b2/e/../e/b"), Ok("a".into()));
+    // Between two directories that were handed over.
+    s.rename(0, (0, b"b2/e"), (1, b"moved"), 0).unwrap();
+    assert_eq!(s.contents(1, "moved/b"), Ok("a".into()));
+    assert!(s.ls(0, "b2").is_empty());
+}
+
+#[test]
+fn lists() {
+    let mut s = server();
+    let names: Vec<_> = (0..40).map(|i| format!("{}{i}", "n".repeat(i))).collect();
+    for name in &names {
+        s.make(name, "");
+    }
+    for room in [280, 300, 64 * 1024] {
+        let found: Vec<_> = s
+            .names(0, 0, room)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(found, names);
+    }
+    assert_eq!(s.list(0, 0, 0, 8, |_, _| ()), Err(BadArgument));
+
+    // Someone removes each file right after it's listed, or before it is.
+    let (mut place, mut seen) = (0, 0);
+    while let Some((name, next)) = s.names(0, place, 1000).first().cloned() {
+        s.rm(&name).unwrap();
+        (place, seen) = (next, seen + 1);
+        if seen == 10 {
+            s.rm(&names[15]).unwrap();
+            s.make("late", "");
+        }
+    }
+    assert_eq!(seen, 40);
+    assert!(s.ls(0, "").is_empty());
+    s.make("f", "");
+    let f = s.o(0, "f", R).unwrap();
+    assert_eq!(s.list(0, f, 0, 1000, |_, _| ()), Err(NotDirectory));
+}
+
+#[test]
+fn running_out() {
+    // Of memory.
+    let (mut s, _) = server_with(Vec::new(), 64, 10);
+    let f = s.o(0, "f", NEW).unwrap();
+    // One of the ten is an index page.
+    assert_eq!(
+        s.put(f, 0, &[1; 20 * PAGE]),
+        Ok((9 * PAGE, 9 * PAGE as u64))
+    );
+    assert_eq!(s.put(f, 9 * PAGE as u64, b"x"), Err(NoSpace));
+    assert_eq!(s.put(f, 0, b"x"), Ok((1, 1)));
+    let g = s.o(0, "g", NEW).unwrap();
+    assert_eq!(s.put(g, 0, b"x"), Err(NoSpace));
+    // Files give it back when they shrink or go, over and over.
+    for _ in 0..50 {
+        s.resize(0, f, PAGE as u64, 0).unwrap();
+        s.put(g, 0, &[2; 8 * PAGE]).unwrap();
+        s.resize(0, g, 0, 0).unwrap();
+        s.make("h", "h");
+        s.rm("h").unwrap();
+    }
+    assert_eq!(s.get(0, f, 0, 9 * PAGE).unwrap()[1..], [1; PAGE - 1]);
+
+    // Of nodes. The top and three directories take four.
+    let (mut s, _) = server_with(Vec::new(), 6, 10);
+    s.make("1", "");
+    for _ in 0..20 {
+        s.make("2", "");
+        assert_eq!(s.o(0, "3", NEW), Err(NoSpace));
+        s.rm("2").unwrap();
+    }
+}
+
+#[test]
+fn files_from_the_image() {
+    let big: Vec<u8> = (0..2 * PAGE + 9).map(|i| i as u8).collect();
+    let long = format!("usr/{}/file", "long/".repeat(25));
+    let image = archive(&[
+        ("./", b'5', b""),
+        ("./usr/", b'5', b""),
+        ("./usr/share/hello", b'0', b"hi there"),
+        ("etc/big", b'0', &big),
+        ("etc/empty", 0, b""),
+        ("var/users/neil/", b'5', b""),
+        ("var/users/", b'5', b""),
+        (&long, b'0', b"deep"),
+    ]);
+    let (mut s, problems) = server_with(image, 64, 4);
+    assert_eq!(problems, []);
+    let top = s.grant(b"/", BOTH).unwrap();
+    let top = s.adopt(0, top).unwrap();
+    assert_eq!(s.contents(top, "usr/share/hello"), Ok("hi there".into()));
+    assert_eq!(s.contents(top, &long), Ok("deep".into()));
+    assert_eq!(s.contents(1, "empty"), Ok("".into()));
+    assert_eq!(s.ls(0, "users"), ["neil"]);
+
+    // The system never changes.
+    assert_eq!(s.o(top, "usr/share/hello", RW), Err(NotAllowed));
+    assert_eq!(
+        s.o(top, "usr/share", RW | flags::DIRECTORY),
+        Err(NotAllowed)
+    );
+    let result = s.remove(0, top, b"usr/share/hello", node::FILE, 0);
+    assert_eq!(result, Err(NotAllowed));
+    let result = s.rename(0, (top, b"usr/share/hello"), (1, b"hello"), 0);
+    assert_eq!(result, Err(NotAllowed));
+    let status = s.status(0, top, b"usr/share/hello").unwrap();
+    assert_eq!((status.rights, status.size, status.modified), (READ, 8, 0));
+
+    // Settings do. The rest of the file stays as it is.
+    let f = s.o(1, "big", RW).unwrap();
+    assert_eq!(s.get(0, f, 0, 100_000).unwrap(), big);
+    assert_eq!(s.get(0, f, 5000, 10).unwrap(), big[5000..5010]);
+    s.put(f, 4095, b"XY").unwrap();
+    let mut expected = big.clone();
+    expected[4095..4097].copy_from_slice(b"XY");
+    assert_eq!(s.get(0, f, 0, 100_000).unwrap(), expected);
+}
+
+#[test]
+fn changing_image_files_without_memory() {
+    let big = [7; 3 * PAGE];
+    let image = archive(&[("etc/big", b'0', &big)]);
+    let (mut s, _) = server_with(image, 64, 3);
+    let f = s.o(1, "big", RW).unwrap();
+    // It needs three pages and an index.
+    assert_eq!(s.put(f, 0, b"x"), Err(NoSpace));
+    assert_eq!(s.get(0, f, 0, 100_000).unwrap(), big);
+    // The failed copy gave its pages back.
+    s.resize(0, f, 10, 0).unwrap();
+    s.put(f, 0, b"x").unwrap();
+    assert_eq!(
+        s.get(0, f, 0, 100).unwrap(),
+        b"x\x07\x07\x07\x07\x07\x07\x07\x07\x07"
+    );
+    s.make("two", &"2".repeat(PAGE));
+    s.make("three", "3");
+}
+
+#[test]
+fn bad_images() {
+    let image = archive(&[
+        ("bin/sh", b'0', b"x"),
+        ("readme", b'0', b"x"),
+        ("etc/a", b'0', b"first"),
+        ("etc/a", b'0', b"second"),
+        ("etc/a/b", b'0', b"x"),
+        ("usr", b'0', b"x"),
+        ("etc/link", b'2', b""),
+        ("etc/../usr/x", b'0', b"x"),
+        ("././@LongLink", b'L', b"etc/a-very-long-name\0"),
+        ("etc/a-very", b'0', b"x"),
+        ("etc/last", b'0', b"ok"),
+    ]);
+    let whole = image.len();
+    let (mut s, problems) = server_with(image.clone(), 64, 4);
+    let problems: Vec<_> = problems.iter().map(|(name, p)| (&name[..], *p)).collect();
+    let expected = [
+        ("bin/sh", Problem::WrongPlace),
+        ("readme", Problem::WrongPlace),
+        ("etc/a", Problem::Twice),
+        ("etc/a/b", Problem::Twice),
+        ("usr", Problem::Twice),
+        ("etc/link", Problem::Unsupported),
+        ("etc/../usr/x", Problem::Unsupported),
+        ("etc/a-very", Problem::Unsupported),
+    ];
+    assert_eq!(problems, expected);
+    assert_eq!(s.ls(1, ""), ["a", "last"]);
+    assert_eq!(s.contents(1, "a"), Ok("first".into()));
+
+    // Whatever is cut off or flipped, it never panics.
+    for length in (0..whole).step_by(97) {
+        server_with(image[..length].to_vec(), 64, 4);
+    }
+    for i in 0..whole {
+        let mut image = image.clone();
+        image[i] ^= 0xff;
+        server_with(image, 64, 4);
+    }
+    let (_, problems) = server_with(image[..700].to_vec(), 64, 4);
+    assert_eq!(problems.last().unwrap().1, Problem::Damaged);
+    let (_, problems) = server_with(image, 5, 4);
+    assert!(problems.iter().any(|(_, p)| *p == Problem::TooMany));
+}
+
+/// Compares the pages with a plain array, for sizes that need up to three levels.
+#[test]
+fn pages_match_an_array() {
+    let mut pages = Pages::new(heap(45));
+    let mut seed = 1u64;
+    let mut random = |below: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % below
+    };
+    // The same in different parts of a file: at the start, and where the second and
+    // third level begin.
+    let bases = [
+        0,
+        1024 * PAGE as u64 - 20_000,
+        1024 * 1024 * PAGE as u64 - 20_000,
+    ];
+    const SIZE: usize = 40_000;
+    for round in 0..4 {
+        let mut content = Content::EMPTY;
+        let mut model = [[0; SIZE]; 3];
+        for step in 0..400 {
+            let which = random(3) as usize;
+            let offset = random(SIZE as u64 - 1) as usize;
+            let length = random((SIZE - offset) as u64) as usize;
+            match random(10) {
+                0 => {
+                    pages.cut(&mut content, bases[which] + offset as u64);
+                    model[which][offset..].fill(0);
+                    model[which + 1..].iter_mut().for_each(|m| m.fill(0));
+                }
+                1..5 => {
+                    let value = step as u8 | 1;
+                    let place = bases[which] + offset as u64;
+                    let done = pages.write(&mut content, place, length, |_, to| to.fill(value));
+                    assert_eq!(done, length);
+                    model[which][offset..offset + length].fill(value);
+                }
+                _ => {
+                    let mut got = vec![0xcc; length];
+                    let place = bases[which] + offset as u64;
+                    pages.read(content, place, length, |at, from| {
+                        got[at..at + from.len()].copy_from_slice(from);
+                    });
+                    assert!(
+                        got == model[which][offset..offset + length],
+                        "round {round}"
+                    );
+                }
+            }
+        }
+        // If anything stayed behind, the later rounds would run out.
+        pages.cut(&mut content, 0);
+    }
+}
