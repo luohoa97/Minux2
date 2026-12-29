@@ -1226,7 +1226,7 @@ const TESTS: &[Test] = &[
             Terminal(140, 120, "sh> _"),
             // Minimizes it, with the second entry of its menu.
             Keys("alt-spc"),
-            Pixel(240, 200, 0xfcfbfa),
+            Pixel(133, 200, 0xfcfbfa),
             Keys("down ret"),
             Pixel(1049, 400, 0x000000),
             // And back.
