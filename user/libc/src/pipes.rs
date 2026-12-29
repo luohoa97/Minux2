@@ -403,6 +403,11 @@ impl End {
         }
     }
 
+    /// How many bytes were written and not read yet.
+    pub fn waiting(&self) -> usize {
+        self.pipe.length()
+    }
+
     /// Whether something wakes this program when [`Self::ready`] changes.
     pub fn wakes(&self) -> bool {
         self.pipe.region.is_some()

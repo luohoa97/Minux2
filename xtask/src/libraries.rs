@@ -92,6 +92,27 @@ const LIBRARIES: &[Library] = &[
         headers: &[("source", &["hb.h", "hb-*.h"])],
     },
     Library {
+        name: "pixman",
+        archive: "pixman",
+        packages: &["pixman-1"],
+        version: "0.46.4",
+        needs: "",
+        directory: "pixman-1",
+        headers: &[("source", &["pixman.h"]), ("config", &["pixman-version.h"])],
+    },
+    Library {
+        name: "cairo",
+        archive: "cairo",
+        packages: &["cairo"],
+        version: "1.18.4",
+        needs: "pixman-1 freetype2 fontconfig libpng",
+        directory: "cairo",
+        headers: &[
+            ("source", &["cairo.h", "cairo-*.h"]),
+            ("config", &["cairo-features.h"]),
+        ],
+    },
+    Library {
         name: "libwayland",
         archive: "wayland",
         packages: &["wayland-client", "wayland-cursor", "wayland-server"],

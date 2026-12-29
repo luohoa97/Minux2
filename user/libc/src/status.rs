@@ -65,7 +65,9 @@ fn stat_of(open: &Open) -> Result<Stat, Failure> {
         | What::Compositor(_) => (SOCKET, 0),
         What::Memory(memory) => (FILE, memory.size() as u64),
         // On Linux, those have no kind.
-        What::Counter(_) | What::Timer(_) | What::Poller(_) | What::Signals => (0, 0),
+        What::Counter(_) | What::Timer(_) | What::Poller(_) | What::Signals | What::Process(_) => {
+            (0, 0)
+        }
     };
     // No two that are open at the same time have the same number.
     let number = &raw const *open as u64;

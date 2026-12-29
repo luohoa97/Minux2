@@ -352,8 +352,18 @@ impl Init {
                 return Err(Error::BadArgument);
             }
         }
-        // The rest is mostly for page tables to read programs, one for every 2 MB.
-        let total = services.iter().map(|s| s.frames + 2).sum::<u64>() + 64;
+        // Reading a program takes a page table for every 2 MB, and there are some above those.
+        // The rest is for init's own objects.
+        let mut total = 32;
+        for (i, service) in services.iter().enumerate() {
+            total += service.frames + 2;
+            let is_new = !services[..i].iter().any(|s| s.loaded == service.loaded);
+            if let Some(file) = service.loaded.and_then(|name| files.find(name))
+                && is_new
+            {
+                total += object::file(file)?.0.div_ceil(2 << 20) + 1;
+            }
+        }
         let Ok(memory) = make_first_region(regions, total) else {
             let size = (total * FRAME_SIZE).div_ceil(1 << 20);
             log!("init: the services need {size} MiB in one piece, and there isn't that much");
@@ -781,7 +791,10 @@ impl Init {
             let provider = self.running(provider.expect("checked before")).endpoint;
             let root = Endpoint(copy(provider, rights::SEND, root)?);
             let granted = match *extra {
-                Extra::Directory(path, rights) => files::grant(root, path, rights, ANSWER_WITHIN),
+                Extra::Directory(path, rights) => {
+                    let path = full_path(path);
+                    files::grant(root, path.as_str(), rights, ANSWER_WITHIN)
+                }
                 Extra::Network(rules) => network::grant(root, rules, ANSWER_WITHIN),
                 Extra::Pool => {
                     let opened = Account(root.0).open_within(pool::NO_LIMIT, Some(ANSWER_WITHIN));
@@ -1010,7 +1023,9 @@ impl Init {
             Extra::Services => shell::SERVICES,
             Extra::Restart => shell::RESTART,
             Extra::Power => shell::POWER,
-            Extra::Directory(path, _) if granted.is_some() => path,
+            Extra::Directory(path, _) if granted.is_some() => {
+                return Ok(page.capability(full_path(path).as_str(), new));
+            }
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
             Extra::Sound => shell::SOUND,
             Extra::Gpu(_) => shell::GPU,
@@ -1281,6 +1296,15 @@ impl Write for Text {
         self.length = end;
         Ok(())
     }
+}
+
+/// Where a directory from the service list is.
+fn full_path(path: &str) -> Text {
+    let mut text = Text::EMPTY;
+    let (start, rest) = service_list::full_path(path);
+    // If it doesn't fit, the part that does is too long for the file service, too.
+    let _ = text.write_str(start).and_then(|()| text.write_str(rest));
+    text
 }
 
 /// The files that were loaded with the kernel.

@@ -44,8 +44,9 @@ fn run(_: usize) -> u64 {
 }
 
 fn start() -> Result<Error, Error> {
+    let (space, memory) = (capability(SPACE)?, capability(MEMORY)?);
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { minux_libc::init(capability(SPACE)?, capability(MEMORY)?, |_| {}) }?;
+    unsafe { minux_libc::init_without_constructors(space, memory, |_| {}) }?;
     let is_service = capability(NAMES).is_ok();
     let find = |role, own| match is_service {
         true => look_up(role).ok(),
@@ -85,6 +86,8 @@ fn go_home() {
 }
 
 extern "C" fn first_thread(_: *mut c_void) -> *mut c_void {
+    // SAFETY: `start` left them for this thread, and nothing else runs yet.
+    unsafe { minux_libc::run_constructors() };
     let count = start::page().arguments().count();
     // SAFETY: the list has room for all arguments and a null pointer, and stays until the
     // program ends. `main` is what the program has to bring.

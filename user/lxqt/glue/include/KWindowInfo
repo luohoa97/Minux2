@@ -1,0 +1,11 @@
+// See KX11Extras.
+#pragma once
+
+#include "KX11Extras"
+
+class KWindowInfo
+{
+public:
+    KWindowInfo(WId, int) {}
+    int desktop() const { return KX11Extras::currentDesktop(); }
+};

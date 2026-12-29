@@ -13,12 +13,14 @@
 //! | `program NAME` | One of [`INSIDE`], or a program that was loaded with the kernel |
 //! | `argument N` | A number for the program. The default is 0 |
 //! | `argument caller NAME [NAME]` | What tells this program that those services call it |
+//! | `allow NAME N` | That service may do more here, by the bits of `N`, up to 7. labwc reads this from the upper half of its argument, with a byte for each of up to four services |
 //! | `frames N` | All its memory, in pages of 4 KB |
 //! | `keep HOW` | See [`Keep`]: `once`, `running`, `answering`, `answering-slowly` or `when-asked` |
 //! | `use ROLE NAME` | It may call that service, and calls it `ROLE` |
 //! | `shares` | It may pass those on to programs that it starts |
 //! | `takes-users-along` | The programs that use it end when it does |
 //! | `env NAME VALUE` | An environment variable. The value is the rest of the line |
+//! | `user` | It works for the [`USER`]. That sets `HOME`, `USER` and `PWD`, and gives it no files |
 //!
 //! `program`, `frames` and `keep` are necessary. All other lines give the service one
 //! [`Extra`] each, and it gets nothing that isn't listed. Their order matters to some
@@ -27,7 +29,8 @@
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
 //! `ask-for-files`, `restart`, `power`, `file NAME`,
-//! `directory PATH read` or `write` (which includes reading), `network RULES`,
+//! `directory PATH read` or `write` (which includes reading; a path can start with `~/`, for
+//! the user's home), `network RULES`,
 //! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`, `gpu SERVICE`,
 //! `drives ROLE`, `endpoint` and `opener NAME...`.
 
@@ -37,6 +40,8 @@ mod check;
 mod parse;
 #[cfg(test)]
 mod tests;
+
+use files_protocol::HOMES;
 
 pub use check::check;
 pub use parse::{MAX_NAME, Problem, Storage, parse};
@@ -83,6 +88,35 @@ pub const PICKER: &str = "picker";
 /// The role of the one that has the memory for programs.
 pub const MEMORY: &str = "memory";
 
+/// Who uses the computer. There is only one so far, and this is the only place that says
+/// who. Everything else knows it from the environment.
+pub const USER: &str = "me";
+/// Where that user's files are.
+pub const HOME: &str = {
+    const LENGTH: usize = HOMES.len() + 1 + USER.len();
+    const BYTES: [u8; LENGTH] = {
+        let mut bytes = [b'/'; LENGTH];
+        let (homes, rest) = bytes.split_at_mut(HOMES.len());
+        homes.copy_from_slice(HOMES.as_bytes());
+        rest.split_at_mut(1).1.copy_from_slice(USER.as_bytes());
+        bytes
+    };
+    match str::from_utf8(&BYTES) {
+        Ok(home) => home,
+        Err(_) => panic!("two texts make a text"),
+    }
+};
+/// What a program that works for the user has in its environment. It starts in the home.
+pub const USER_ENVIRONMENT: [(&str, &str); 3] = [("HOME", HOME), ("USER", USER), ("PWD", HOME)];
+
+/// The two halves of a [`Extra::Directory`]'s path, which can start with `~`.
+pub fn full_path(path: &str) -> (&str, &str) {
+    match path.strip_prefix('~') {
+        Some(rest) => (HOME, rest),
+        None => ("", path),
+    }
+}
+
 /// Tells services and the name server which program calls. Never zero, which
 /// would mean no badge.
 pub const fn client_badge(i: usize) -> u64 {
@@ -115,7 +149,7 @@ pub enum Extra<'a> {
     /// program gets a capability that can't do anything, so that the ones after it
     /// stay in place.
     File(&'a str),
-    /// A directory by its absolute path, or a file, and the [`abi::rights`] to read
+    /// A directory by its absolute path or one from `~/`, or a file, and the [`abi::rights`] to read
     /// or write there. The program must use the role "files". If it doesn't exist,
     /// this is like a missing [`Self::File`], but if the program may write there, the
     /// directory gets made.

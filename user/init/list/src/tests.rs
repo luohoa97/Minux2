@@ -38,7 +38,9 @@ env EMPTY \n\
 shares
 takes-users-along
 directory /usr read
-directory /var/users write
+user
+directory /var/home read
+directory ~/.panel write
 opener shell
 log
 keep running
@@ -93,10 +95,17 @@ fn a_list_has_what_the_file_says() {
                 },
             ],
             shares: true,
-            environment: &[("PROMPT", "a> "), ("EMPTY", "")],
+            environment: &[
+                ("PROMPT", "a> "),
+                ("EMPTY", ""),
+                ("HOME", "/var/home/me"),
+                ("USER", "me"),
+                ("PWD", "/var/home/me"),
+            ],
             extras: &[
                 Extra::Directory("/usr", rights::READ),
-                Extra::Directory("/var/users", rights::READ | rights::WRITE),
+                Extra::Directory("/var/home", rights::READ),
+                Extra::Directory("~/.panel", rights::READ | rights::WRITE),
                 Extra::Opener(&["shell"]),
                 Extra::Log,
             ],
@@ -109,6 +118,16 @@ fn a_list_has_what_the_file_says() {
         (list[5].uses.len(), list[5].extras.len(), list[5].shares),
         (0, 0, false)
     );
+}
+
+#[test]
+fn paths_in_the_home() {
+    let full = |path| {
+        let (start, rest) = full_path(path);
+        format!("{start}{rest}")
+    };
+    assert_eq!(full("~/.panel"), "/var/home/me/.panel");
+    assert_eq!(full("/usr/~"), "/usr/~");
 }
 
 /// Changes one line, and says which line has the problem then.
@@ -130,11 +149,13 @@ fn mistakes_have_line_numbers() {
     fails("ports 0x60 0x60", "port 0x60", 12);
     fails("interrupt 1\n", "interrupt\n", 13);
     fails("interrupt 1\n", "interrupt -1\n", 13);
-    fails("log\n", "log all\n", 36);
-    fails("log\n", "Log\n", 36);
+    fails("log\n", "log all\n", 38);
+    fails("log\n", "Log\n", 38);
     fails("directory /usr read", "directory /usr", 33);
     fails("directory /usr read", "directory /usr all", 33);
     fails("directory /usr read", "directory usr read", 33);
+    fails("directory ~/.panel", "directory ~me/.panel", 36);
+    fails("user\n", "user me\n", 34);
     fails("argument 1\n", "argument 1\nargument 2\n", 10);
     fails("# A small one.", "log", 1);
 }
@@ -166,6 +187,17 @@ fn incomplete_services_are_found_too() {
         "argument caller ps2 nobody",
         17,
     );
+    let allows = "argument caller ps2\nallow panel 3\nallow files 1";
+    let text = LIST.replace("argument caller ps2 panel", allows);
+    let list = read(&text).unwrap();
+    let place = |name| list.iter().position(|s| s.name == name).unwrap();
+    let byte = |name, rights: u64| (client_badge(place(name)) | rights << 5) << 32;
+    assert_eq!(
+        list[place("weston")].argument,
+        client_badge(place("ps2")) | byte("panel", 3) | byte("files", 1) << 8,
+    );
+    fails("argument caller ps2 panel", "allow panel 8", 19);
+    fails("argument caller ps2 panel", "allow nobody 1", 17);
     let twice = "keep when-asked
 
 service names

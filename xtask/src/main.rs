@@ -7,6 +7,7 @@ mod distro;
 mod fish;
 mod keys;
 mod libraries;
+mod lxqt;
 mod network;
 mod oci;
 mod qt;
@@ -224,6 +225,8 @@ struct Test {
     damages_system: bool,
     /// Whether there is a disk. It starts out empty.
     disk: bool,
+    /// Whether that has a home where older versions of Minux had it.
+    old_home: bool,
     /// Whether the test stops something in the middle of a change to the disk.
     crashes_disk: bool,
     network: Wire,
@@ -273,6 +276,7 @@ impl Test {
         system: false,
         damages_system: false,
         disk: false,
+        old_home: false,
         reboots: false,
         crashes_disk: false,
         network: Wire::None,
@@ -312,6 +316,7 @@ impl Test {
             Some("c") => C_TESTS,
             Some("fish") => FISH,
             Some("weston") => WESTON,
+            Some("lxqt") => LXQT,
             _ if self.services.is_some() => FISH,
             Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
             Some("labwc") => LABWC,
@@ -1133,7 +1138,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Window(SHELL.0, SHELL.1, "~> _"),
             Keys("p w d ret"),
-            Window(SHELL.0, SHELL.1, "~> pwd\n/var/users/me\nme@"),
+            Window(SHELL.0, SHELL.1, "~> pwd\n/var/home/me\nme@"),
             Quit,
         ],
         doom: true,
@@ -1158,7 +1163,7 @@ const TESTS: &[Test] = &[
             Attach,
             Serial("~\x1b[m\x1b[m> "),
             Type("pwd\r"),
-            Serial("\x1b[m\r/var/users/me\r\n"),
+            Serial("\x1b[m\r/var/home/me\r\n"),
             Type("cp /etc/hostname 'my notes'\r"),
             Serial("\x1b]133;D;0"),
             Type("cat ~/my\\ notes\r"),
@@ -1223,10 +1228,10 @@ const TESTS: &[Test] = &[
             Serial("is 2 a b f\r\n"),
             Type("touch g; tee h < a > g; sort -o a b h; echo is (cat g a)\r"),
             Serial("is one one two\r\n"),
-            Type("cd /; echo top (command ls) (command ls var) (find /var/users -name h)\r"),
-            Serial("top etc usr var tmp users /var/users/me/h\r\n"),
+            Type("cd /; echo top (command ls) (command ls var) (find /var/home -name h)\r"),
+            Serial("top etc usr var home tmp /var/home/me/h\r\n"),
             Type("cd; pwd; rm -r *; echo none (ls) (command pwd)\r"),
-            Serial("none /var/users/me\r\n"),
+            Serial("none /var/home/me\r\n"),
             Type("cat nothing\r"),
             Serial("cat: nothing: No such file or directory\r\n"),
             Type("rm -f /etc/hostname\r"),
@@ -1257,6 +1262,46 @@ const TESTS: &[Test] = &[
             Pixel(841, 250, 0x40_80_e0),
             Keys("shift-h i spc shift-m i n u x ret"),
             Pixel(841, 250, 0x40_c0_60),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "lxqt",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The panel, and then the terminal among the favorites in its menu.
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x30_8c_c6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 154, "> _"),
+            Keys("e c h o spc minus n spc h i ret"),
+            Terminal(280, 154, "\nhi"),
+            // The browser, from its category in the menu.
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x30_8c_c6),
+            Point(380, 357),
+            Button(true),
+            Button(false),
+            Pixel(470, 357, 0x30_8c_c6),
+            // Only the favorites have a second line.
+            Pixel(55, 320, 0xef_ef_ef),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Log("launcher: started netsurf"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1310,7 +1355,7 @@ const TESTS: &[Test] = &[
             Type("hello kernel os minux\r"),
             Serial("From the shortest to the longest: os minux kernel\r\n"),
             Serial("The square root of 3 is 1.7321.\r\n"),
-            Serial(", and home is /var/users/me.\r\n"),
+            Serial(", and home is /var/home/me.\r\n"),
             // It needs nothing from being installed.
             Type("cat /usr/bin/hello > download; ./download one\r"),
             Serial("From the shortest to the longest: one\r\n"),
@@ -1458,6 +1503,24 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // The files of someone who used Minux before homes were in `/var/home`.
+    Test {
+        name: "old-home",
+        options: HEADLESS_OPTIONS,
+        old_home: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("echo $USER $HOME (pwd) (cat note)\r"),
+            Serial("me /var/home/me /var/home/me from before\r\n"),
+            // Programs in C ask the C library.
+            Type("command ls -l note; echo top (command ls /var)\r"),
+            Serial(" me me "),
+            Serial("top home"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // Our own programs print where the shell says, and problems go somewhere else.
     Test {
         name: "fish-pipes",
@@ -1598,7 +1661,7 @@ const TESTS: &[Test] = &[
             ),
             // What saved nothing leaves nothing.
             Type("./env | grep HOME; echo left (command ls Programs | wc -l)\r"),
-            Serial("=/var/users/me/Programs/env-"),
+            Serial("=/var/home/me/Programs/env-"),
             Serial("left 0\r\n"),
             Type(
                 "set own (./env | string replace -f HOME= '' | string replace env- tee-); echo level 3 | ./tee $own/save\r",
@@ -1625,10 +1688,10 @@ const TESTS: &[Test] = &[
             Serial("less 0\r\n"),
             // A script has one, too, and it isn't the one of the program it names.
             Type("printf '#!/usr/bin/printenv HOME\\n' > script; ./script\r"),
-            Serial("/var/users/me/Programs/script-"),
+            Serial("/var/home/me/Programs/script-"),
             // Programs of the system have none.
             Type("printenv HOME\r"),
-            Serial("/var/users/me\r\n"),
+            Serial("/var/home/me\r\n"),
             Type("rm -r $own; echo gone (command ls Programs | wc -l)\r"),
             Serial("gone 0\r\n"),
             Type("exit\r"),
@@ -3258,7 +3321,7 @@ const TESTS: &[Test] = &[
             Serial("example.com"),
             Type("wget -O /var/tmp/host http://example.com/host\r"),
             Serial("wget: /var/tmp/host: Permission denied\r\n"),
-            Type("wget -O /var/users/me/two http://example.com/\r"),
+            Type("wget -O /var/home/me/two http://example.com/\r"),
             Serial("\x1b]133;D;0"),
             Type("cat two\r"),
             Serial("Hello from a tiny internet!\r\n"),
@@ -3563,6 +3626,7 @@ fn main() -> ExitCode {
             Some("headless") => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
             Some("blood") => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
             Some("qt") => run_qt((cores, gpu)),
+            Some("lxqt") => run_lxqt((cores, gpu)),
             Some(file) if file.ends_with(".tar") => run_distro(Path::new(file), (cores, gpu)),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
         },
@@ -3590,7 +3654,7 @@ fn main() -> ExitCode {
         Some("test") => test(argument(1).unwrap_or(""), cores),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|qt|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N] [--gpu]"
+            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|qt|lxqt|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N] [--gpu]"
                 .into(),
         ),
     };
@@ -3801,6 +3865,24 @@ fn run_qt(hardware: Hardware) -> Result<()> {
         &root().join("disk.img"),
         hardware,
     )
+}
+
+/// LXQt in place of Weston.
+fn run_lxqt(hardware: Hardware) -> Result<()> {
+    build_guest(false, true, LXQT)?;
+    let mut usr = usr(true)?;
+    let lxqt = lxqt::parts()?;
+    lxqt.add_to_usr(&mut usr)?;
+    let title = format!("Minux with LXQt from {}", now()?);
+    let mut system = system(LXQT, usr, None)?;
+    lxqt.add_to_system(&mut system)?;
+    system
+        .boot
+        .push((SERVICES.to_owned(), lxqt::SERVICES.into()));
+    let offer = new_version(WESTON_OPTIONS, system, &title)?;
+    let (system, versions) = install("minux-lxqt", offer, "")?;
+    let disk = root().join("disk.img");
+    start(&system, versions, WESTON_OPTIONS, &disk, hardware)
 }
 
 /// Puts a program in `/usr`, with what it needs.
@@ -4149,6 +4231,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
         }
+        let lxqt = (test.name == "lxqt").then(lxqt::parts).transpose()?;
         if test.qt_test {
             add_program("qt-test", qt::test_program()?, "user/qt/test/qt-test.needs")?;
         }
@@ -4162,6 +4245,9 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
                 "user/cxx/test/cxx-test.needs",
             )?;
         }
+        if let Some(lxqt) = &lxqt {
+            lxqt.add_to_usr(&mut usr)?;
+        }
         for entry in &mut usr {
             if entry.path == "lib/os-release"
                 && let Some(contents) = &mut entry.contents
@@ -4173,6 +4259,9 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         let settings = "serial: yes\n";
         let trusted = test.trusts_fake.then(internet::authority);
         let mut system = system(test.own_programs(), usr, trusted)?;
+        if let Some(lxqt) = &lxqt {
+            lxqt.add_to_system(&mut system)?;
+        }
         if let Some(services) = test.services {
             system.boot.push((SERVICES.to_owned(), services.into()));
         }
@@ -4249,6 +4338,9 @@ fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> R
     let mut disks = Vec::new();
     if test.disk {
         disk::create(&disk)?;
+        if test.old_home {
+            disk::add_old_home(&disk)?;
+        }
         disks.push(Drive::writable(&disk));
     }
     let system = system_disk();
@@ -4317,7 +4409,7 @@ fn boot_test(
     let memory = match test.own_programs() {
         _ if test.as_run => MEMORY,
         _ if [ONE_DESKTOP, FRAGILE_DESKTOP, TWO_FISHES].contains(&test.options) => WESTON_MEMORY,
-        programs if [WESTON, LABWC, LABWC_AND_C_TESTS].contains(&programs) => WESTON_MEMORY,
+        programs if [WESTON, LABWC, LXQT, LABWC_AND_C_TESTS].contains(&programs) => WESTON_MEMORY,
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
@@ -4693,6 +4785,8 @@ const DESKTOPS: &[&str] = &["weston", "labwc"];
 
 /// The other compositor, with the same terminal and shell.
 const LABWC: &[&str] = &["labwc", "weston-terminal", "picker", "fish"];
+/// The same with LXQt, whose panel is built by [`lxqt`].
+const LXQT: &[&str] = &["labwc", "launcher", "picker", "weston-terminal", "fish"];
 const LABWC_AND_C_TESTS: &[&str] = &["labwc", "ctests"];
 /// What distros can choose from.
 const DISTRO: &[&str] = &[
@@ -5153,7 +5247,7 @@ impl Picture {
 const FILES: &str = "files.tar";
 
 /// Directories that start out empty, which Git doesn't keep.
-const EMPTY: [&str; 3] = ["var/log", "var/tmp", "var/users"];
+const EMPTY: [&str; 3] = ["var/log", "var/tmp", "var/home"];
 
 /// Packs files for the file service. Nothing about this computer gets in, such as who built
 /// it.
@@ -5268,6 +5362,15 @@ fn new_version(options: &str, distro: Distro, title: &str) -> Result<versions::O
     files.insert(after, (FILES.to_owned(), files_archive(&distro.rest)?));
     let modules = files.len() - 1;
     versions::Offer::new(title, options, files, modules, distro.usr, distro.key)
+}
+
+/// Adds the files that aren't there yet.
+fn add_missing(all: &mut Vec<Entry>, more: &[Entry]) {
+    for entry in more {
+        if all.iter().all(|other| other.path != entry.path) {
+            all.push(entry.clone());
+        }
+    }
 }
 
 /// Everything that is part of Minux itself.

@@ -84,10 +84,8 @@ use network net
 use sound sound
 use picker picker
 shares
-env HOME /var/users/me
-env USER me
+user
 env PATH /usr/bin
-env PWD /var/users/me
 env LANG C.UTF-8
 env TERM xterm-256color
 env BROWSER netsurf
@@ -99,7 +97,7 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/users write
+directory /var/home write
 directory /var/tmp write
 network *
 sound
@@ -211,10 +209,8 @@ use network net
 use sound sound
 use picker picker
 shares
-env HOME /var/users/me
-env USER me
+user
 env PATH /usr/bin
-env PWD /var/users/me
 env LANG C.UTF-8
 env TERM xterm-256color
 env BROWSER netsurf
@@ -226,7 +222,7 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/users write
+directory /var/home write
 directory /var/tmp write
 network *
 sound
@@ -264,10 +260,8 @@ use network net
 use sound sound
 use picker picker
 shares
-env HOME /var/users/me
-env USER me
+user
 env PATH /usr/bin
-env PWD /var/users/me
 env LANG C.UTF-8
 env TERM xterm-256color
 env BROWSER netsurf
@@ -279,7 +273,7 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/users write
+directory /var/home write
 directory /var/tmp write
 network *
 sound
@@ -317,10 +311,8 @@ use network net
 use sound sound
 use picker picker
 shares
-env HOME /var/users/me
-env USER me
+user
 env PATH /usr/bin
-env PWD /var/users/me
 env LANG C.UTF-8
 env TERM xterm-256color
 env BROWSER netsurf
@@ -332,7 +324,7 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/users write
+directory /var/home write
 directory /var/tmp write
 network *
 sound
@@ -346,13 +338,13 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+user
 env XDG_RUNTIME_DIR /var/run
-env HOME /var/users/me
 space
 memory 64
 endpoint
 log
-directory /var/users write
+directory /var/home write
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
@@ -368,10 +360,8 @@ use network net
 use sound sound
 use picker picker
 shares
-env HOME /var/users/me
-env USER me
+user
 env PATH /usr/bin
-env PWD /var/users/me
 env LANG C.UTF-8
 log
 space
@@ -380,7 +370,7 @@ pool
 endpoint
 directory /usr read
 directory /etc read
-directory /var/users write
+directory /var/home write
 directory /var/tmp write
 network *
 sound

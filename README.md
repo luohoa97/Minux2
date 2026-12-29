@@ -10,8 +10,9 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
-cargo xtask run labwc # with labwc instead of Weston, the start of a bigger desktop
 cargo xtask run --gpu # programs can draw on your GPU, see below
+cargo xtask run lxqt # with LXQt instead of Weston, see below
+cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston
 cargo xtask run console # without windows: the shell has the whole screen
 cargo xtask run headless # without a screen: the shell is in your terminal
@@ -80,6 +81,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
 | `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
+| `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel and the libraries for that, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
+| `user/swaybg/` | [swaybg](https://github.com/swaywm/swaybg) 1.2.2, unchanged, which draws LXQt's wallpaper |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/liblzma/` | [liblzma](https://tukaani.org/xz/) 5.8.5 from XZ Utils, for `.xz` files. What is in `source/` is unchanged, and `import.sh` brings a newer version |
@@ -200,15 +203,24 @@ The test `fish-gpu` checks what the card draws, and `weston-gpu` restarts the dr
 
 ## labwc
 
-`cargo xtask run labwc` starts labwc instead of Weston. LXQt can run on it, which is the plan. Until then there is no panel and no wallpaper. A right click on the desktop opens a menu for a terminal, and so does Super+Enter. Windows can be dragged, resized, maximized and minimized. Alt+Space opens a window's menu, and Alt+Tab goes through the windows and brings back minimized ones. Its settings are `rc.xml` and `menu.xml` in `/etc/xdg/labwc/`, in the format of [labwc-config(5)](https://labwc.github.io/labwc-config.5.html).
+`cargo xtask run labwc` starts labwc instead of Weston. It has no panel and no wallpaper of its own, which is what [LXQt](#lxqt) adds. A right click on the desktop opens a menu for a terminal, and so does Super+Enter. Windows can be dragged, resized, maximized and minimized. Alt+Space opens a window's menu, and Alt+Tab goes through the windows and brings back minimized ones. Its settings are `rc.xml` and `menu.xml` in `/etc/xdg/labwc/`, in the format of [labwc-config(5)](https://labwc.github.io/labwc-config.5.html).
 
 - On Linux, every program can ask labwc for screenshots, or for control of all windows. Here a program sees only its own windows, unless init's service list gives it one of three rights: to place panels and other layers, to see and control all windows, or to take screenshots. Nobody can press keys for someone else, or read what others copied without being pasted into. `user/labwc/src/glue.c` has the list.
 - Menus and keys can only start the programs that init knows, for now the terminal.
 - It draws with Pixman, on the CPU.
 
+## LXQt
+
+`cargo xtask run lxqt` starts LXQt's panel on labwc. The first time, it builds Qt, which takes about 10 minutes, and then LXQt, which takes a few more. What works on labwc works here too, such as Super+Enter for a terminal.
+
+- The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
+- Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The wallpaper may only do the second.
+- `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt.log`.
+- There is only English so far, no file manager, no settings program and no notifications. LXQt's parts would talk to each other over D-Bus, which is missing too.
+
 ## NetSurf
 
-The round button in the panel opens it, or `netsurf example.com` in the shell. It only runs with Weston, where it's also the default browser: `BROWSER` says so, and fish's `help` opens its pages there. `browser example.com` does the same as `netsurf`, but the prompt comes right back.
+The round button in the panel opens it, or `netsurf example.com` in the shell. It only runs with Weston and LXQt, where it's also the default browser: `BROWSER` says so, and fish's `help` opens its pages there. `browser example.com` does the same as `netsurf`, but the prompt comes right back.
 
 - The button opens one window, and terminals can open more. They take memory while they need it, as [Memory](#memory) explains. Those from a terminal close together with it.
 - The button gives it the same as `netsurf.needs`. That's `BROWSER` in `user/init/src/services.rs`.
@@ -252,13 +264,15 @@ A program can play sound if it was handed a capability for that. In the shell, t
 
 ## Files
 
-`/var` is on a disk. `cargo xtask run` makes that once, as `disk.img` in this directory (256 MB, but it only takes up what is used), and never empties it. `/usr` is on another one that nobody can write to, and `/etc` comes from the image, with changes to it on `disk.img`. The shell starts in `/var/users/me`, and has `cd`, `pwd` and commands like `ls` and `cp`. At the top there are only three directories:
+`/var` is on a disk. `cargo xtask run` makes that once, as `disk.img` in this directory (256 MB, but it only takes up what is used), and never empties it. `/usr` is on another one that nobody can write to, and `/etc` comes from the image, with changes to it on `disk.img`. The shell starts in `/var/home/me`, and has `cd`, `pwd` and commands like `ls` and `cp`. At the top there are only three directories:
 
 | Path | Contents |
 | --- | --- |
 | `/usr` | The system. Nobody can change it while Minux runs |
 | `/etc` | Settings. The image has the defaults |
-| `/var` | Everything that changes, such as `/var/users`, `/var/log` and `/var/tmp` |
+| `/var` | Everything that changes, such as `/var/home`, `/var/log` and `/var/tmp` |
+
+Each user has a home in `/var/home`. So far there is one user, who is called `me`. `USER` in `user/init/list/src/lib.rs` is the only place that says so, and everything else gets the name and the home from `USER` and `HOME` in its environment.
 
 No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
 
@@ -281,6 +295,8 @@ A default directory can't be renamed or moved, only copied.
 ### Going back to an older version
 
 When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. With more than one version, the menu shows for 3 seconds. Enter starts the newest at once. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var` and the changes to `/etc`.
+
+Homes were in `/var/users` in older versions, and the first start of a newer one moves them to `/var/home`. If you then start an old version, it makes a new, empty home. Your files are still on the disk, and are back with the newer version. What you save in that empty home ends up in `~/old-home`.
 
 `run weston`, `run console`, `run headless` and `run blood` each have their own disk with their own versions. `run headless` has no screen to show the menu on, so it always starts the newest. `cargo clean` deletes all of these disks, but not `disk.img`.
 
@@ -454,7 +470,7 @@ A program outside `/usr/bin` can save things in one directory, such as `~/Progra
 - A new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
 - For a script, the hash is of the script and of the program after `#!`, if that is a download too.
 - The file service limits each directory to a quarter of the disk and 512 files and directories. What you put there counts too. Several programs together can still fill the disk.
-- This only works in `/var/users/NAME/Programs`. With another `HOME` in the shell, a download gets no directory.
+- This only works in `/var/home/NAME/Programs`. With another `HOME` in the shell, a download gets no directory.
 - If the shell ends before the program does, an empty directory can stay.
 
 ## Limits of the Blood service
@@ -475,6 +491,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Fish](https://github.com/fish-shell/fish-shell/blob/4.10.0/COPYING) is under the GPL 2 only, and so is our change to it in `user/fish/minux.patch`. It's a program of its own, and only the parts of Minux with the MIT license are built into it.
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
+- LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). [swaybg](user/swaybg/source/LICENSE) has the MIT license.
 - [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
 - [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.
