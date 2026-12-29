@@ -12,12 +12,12 @@
 
 extern crate alloc;
 
-mod apps;
 mod barriers;
 pub mod compositor;
 pub mod connections;
 mod descriptors;
 mod directories;
+mod downloads;
 mod events;
 mod ffi;
 pub mod files;

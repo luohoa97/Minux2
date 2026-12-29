@@ -9,7 +9,7 @@ use abi::rights;
 use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, Slot};
 use files_protocol::{
     Failure::{self, *},
-    apps, entry, flags, node,
+    downloads, entry, flags, node,
 };
 use std::{
     boxed::Box,
@@ -1364,20 +1364,22 @@ fn a_power_cut_harms_no_settings() {
 }
 
 /// What one program can have on the disk of the tests.
-const APP_LIMIT: usize = BLOCKS as usize / apps::PART_OF_DISK as usize * BLOCK;
+const OWN_LIMIT: usize = BLOCKS as usize / downloads::PART_OF_DISK as usize * BLOCK;
 
 /// Has the directories of two programs, with the first one open as the result.
-fn start_apps(disk: &Fake, nodes: usize) -> (TestServer, u64) {
+fn start_downloads(disk: &Fake, nodes: usize) -> (TestServer, u64) {
     let (mut s, _) = start_with(image_with_var(), nodes, disk);
     for path in [
         "users/me",
-        "users/me/Apps",
-        "users/me/Apps/a",
-        "users/me/Apps/b",
+        "users/me/Programs",
+        "users/me/Programs/a",
+        "users/me/Programs/b",
     ] {
         assert!(matches!(s.dir(path), Ok(()) | Err(Exists)));
     }
-    let a = s.o(0, "users/me/Apps/a", RW | flags::DIRECTORY).unwrap();
+    let a = s
+        .o(0, "users/me/Programs/a", RW | flags::DIRECTORY)
+        .unwrap();
     (s, a)
 }
 
@@ -1396,8 +1398,8 @@ fn fill(s: &mut TestServer, at: u64, path: &str) -> usize {
 #[test]
 fn programs_cannot_fill_the_disk() {
     let disk = new_disk();
-    let (mut s, a) = start_apps(&disk, 64);
-    assert_eq!(fill(&mut s, a, "big"), APP_LIMIT);
+    let (mut s, a) = start_downloads(&disk, 64);
+    assert_eq!(fill(&mut s, a, "big"), OWN_LIMIT);
     let small = s.o(a, "small", NEW).unwrap();
     assert_eq!(s.put(small, 0, b"x"), Err(NoSpace));
     assert_eq!(s.resize(0, small, 1, 0), Err(NoSpace));
@@ -1412,7 +1414,7 @@ fn programs_cannot_fill_the_disk() {
     s.close(0, big).unwrap();
     assert_eq!(s.put(small, 0, b"x"), Ok((1, 1)));
     // Holes count too, and shrinking gives everything back.
-    let size = APP_LIMIT as u64;
+    let size = OWN_LIMIT as u64;
     assert_eq!(s.resize(0, small, size + 1, 0), Err(NoSpace));
     s.resize(0, small, size, 0).unwrap();
     s.make_directory(0, a, b"d", 0).unwrap_err();
@@ -1420,68 +1422,68 @@ fn programs_cannot_fill_the_disk() {
     s.make_directory(0, a, b"d", 0).unwrap();
 
     // Nobody else notices.
-    assert_eq!(fill(&mut s, 0, "users/me/Apps/b/big"), APP_LIMIT);
-    s.rm("users/me/Apps/b/big").unwrap();
-    assert!(fill(&mut s, 0, "users/me/big") > APP_LIMIT);
+    assert_eq!(fill(&mut s, 0, "users/me/Programs/b/big"), OWN_LIMIT);
+    s.rm("users/me/Programs/b/big").unwrap();
+    assert!(fill(&mut s, 0, "users/me/big") > OWN_LIMIT);
     s.rm("users/me/big").unwrap();
 
     // It's the same after a restart. The small file and the directory take one block each.
     s.settle(9).unwrap();
-    let (mut s, a) = start_apps(&disk, 64);
-    assert_eq!(fill(&mut s, a, "d/big"), APP_LIMIT - 2 * BLOCK);
+    let (mut s, a) = start_downloads(&disk, 64);
+    assert_eq!(fill(&mut s, a, "d/big"), OWN_LIMIT - 2 * BLOCK);
 }
 
 #[test]
 fn programs_cannot_have_all_files() {
     let disk = new_disk();
-    let (mut s, a) = start_apps(&disk, 1000);
+    let (mut s, a) = start_downloads(&disk, 1000);
     let make = |s: &mut TestServer, i| {
         let file = s.open(0, a, format!("{i}").as_bytes(), NEW, 0)?;
         s.close(0, file)
     };
-    for i in 0..apps::MAX_FILES {
+    for i in 0..downloads::MAX_FILES {
         make(&mut s, i).unwrap();
     }
     assert_eq!(make(&mut s, 1000), Err(NoSpace));
     assert_eq!(s.make_directory(0, a, b"d", 0), Err(NoSpace));
     s.remove(0, a, b"7", node::FILE, 0).unwrap();
     make(&mut s, 1000).unwrap();
-    s.make("users/me/Apps/b/one", "1");
+    s.make("users/me/Programs/b/one", "1");
 }
 
 #[test]
 fn moved_files_count_where_they_are() {
     let disk = new_disk();
-    let (mut s, a) = start_apps(&disk, 64);
+    let (mut s, a) = start_downloads(&disk, 64);
     s.dir("users/me/saves").unwrap();
     let big = s.o(0, "users/me/saves/big", NEW).unwrap();
-    s.resize(0, big, APP_LIMIT as u64 + 1, 0).unwrap();
+    s.resize(0, big, OWN_LIMIT as u64 + 1, 0).unwrap();
     // The user may do that, and the program can't add to it.
-    s.mv("users/me/saves", "users/me/Apps/a/saves").unwrap();
+    s.mv("users/me/saves", "users/me/Programs/a/saves").unwrap();
     assert_eq!(s.make_directory(0, a, b"d", 0), Err(NoSpace));
     assert_eq!(s.resize(0, big, 2 << 40, 0), Err(NoSpace));
-    s.resize(0, big, APP_LIMIT as u64, 0).unwrap();
-    s.mv("users/me/Apps/a/saves", "users/me/Apps/b/saves")
+    s.resize(0, big, OWN_LIMIT as u64, 0).unwrap();
+    s.mv("users/me/Programs/a/saves", "users/me/Programs/b/saves")
         .unwrap();
     s.make_directory(0, a, b"d", 0).unwrap();
-    assert_eq!(s.dir("users/me/Apps/b/d"), Err(NoSpace));
+    assert_eq!(s.dir("users/me/Programs/b/d"), Err(NoSpace));
 
     // Other directories with that name are like any other.
-    s.mv("users/me/Apps", "users/Apps").unwrap();
-    s.dir("users/Apps/b/d").unwrap();
-    s.mv("users/Apps", "users/me/Apps").unwrap();
-    assert_eq!(s.dir("users/me/Apps/b/e"), Err(NoSpace));
+    s.mv("users/me/Programs", "users/Programs").unwrap();
+    s.dir("users/Programs/b/d").unwrap();
+    s.mv("users/Programs", "users/me/Programs").unwrap();
+    assert_eq!(s.dir("users/me/Programs/b/e"), Err(NoSpace));
 
     // Removed while something in it is open, which then has nowhere to count.
     let file = s.o(a, "f", NEW).unwrap();
-    s.rm("users/me/Apps/a/f").unwrap();
-    s.rmdir("users/me/Apps/a/d").unwrap();
-    s.rmdir("users/me/Apps/a").unwrap();
+    s.rm("users/me/Programs/a/f").unwrap();
+    s.rmdir("users/me/Programs/a/d").unwrap();
+    s.rmdir("users/me/Programs/a").unwrap();
     s.close(0, a).unwrap();
-    s.dir("users/me/Apps/c").unwrap();
+    s.dir("users/me/Programs/c").unwrap();
     s.put(file, 0, b"still here").unwrap();
     s.close(0, file).unwrap();
-    assert_eq!(fill(&mut s, 0, "users/me/Apps/c/big"), APP_LIMIT);
+    assert_eq!(fill(&mut s, 0, "users/me/Programs/c/big"), OWN_LIMIT);
 }
 
 #[test]

@@ -12,11 +12,11 @@
 //! What is in `/etc` comes from the image, and changes to it can be on the disk. See
 //! [`crate::settings`].
 //!
-//! What downloaded programs keep in directories of their own is limited. See [`apps`].
+//! What downloaded programs keep in directories of their own is limited. See [`downloads`].
 
 use crate::content::{Content, MAX_SIZE, Memory, PAGE, Pages};
 use ext2::{Disk, Ext2, Problem};
-use files_protocol::{Failure, MAX_NAME, apps, entry, node};
+use files_protocol::{Failure, MAX_NAME, downloads, entry, node};
 use store::{Store, list};
 
 /// More than fit in a [`crate::server::Grant`] make no sense.
@@ -77,10 +77,10 @@ pub struct Node {
     pub(crate) pending: bool,
     /// The directory of a downloaded program that this counts for, or [`NONE`]. Such a
     /// directory has itself here. A removed file still counts for it while it's open.
-    app: u32,
+    owner: u32,
     /// How many files and directories count for this one, and how many bytes.
-    app_files: u32,
-    app_bytes: u64,
+    owned_files: u32,
+    owned_bytes: u64,
     name_length: u8,
     name: [u8; MAX_NAME],
 }
@@ -108,9 +108,9 @@ impl Node {
         keeps_changes: false,
         has_default: false,
         pending: false,
-        app: NONE,
-        app_files: 0,
-        app_bytes: 0,
+        owner: NONE,
+        owned_files: 0,
+        owned_bytes: 0,
         name_length: 0,
         name: [0; MAX_NAME],
     };
@@ -363,7 +363,7 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         now: u64,
     ) -> Result<u32, Failure> {
         self.check_changeable(directory)?;
-        self.check_app(directory, is_directory)?;
+        self.check_owner(directory, is_directory)?;
         self.need_directory(directory)?;
         let parent = self.node(directory).inode;
         let mut inode = 0;
@@ -419,15 +419,15 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         };
         let new = place as u32;
         self.link(directory, new, name, now);
-        self.node_mut(new).app = self.find_app(new);
-        self.count_for_app(new);
+        self.node_mut(new).owner = self.find_owner(new);
+        self.count_for_owner(new);
         Ok(new)
     }
 
     // The directories of downloaded programs.
 
     /// The directory of a program that something is in, or that it is itself.
-    fn find_app(&self, i: u32) -> u32 {
+    fn find_owner(&self, i: u32) -> u32 {
         let mut path = [NONE; 5];
         // From the bottom up, so the last ones are those at the top.
         let mut depth = 0;
@@ -438,30 +438,30 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             here = self.node(here).parent;
         }
         let at = |level: usize| path[(depth - level) % 5];
-        let mut users = apps::USERS.split(|byte| *byte == b'/');
-        let is_app = depth >= 5
+        let mut users = downloads::USERS.split(|byte| *byte == b'/');
+        let is_owner = depth >= 5
             && self.node(at(5)).is_directory
-            && self.node(at(4)).name() == apps::NAME
+            && self.node(at(4)).name() == downloads::NAME
             && users.next() == Some(self.node(at(1)).name())
             && users.next() == Some(self.node(at(2)).name());
-        if is_app { at(5) } else { NONE }
+        if is_owner { at(5) } else { NONE }
     }
 
-    fn count_for_app(&mut self, i: u32) {
-        let (app, bytes) = (self.node(i).app, self.node(i).charge());
-        if app != NONE && app != i {
-            let app = self.node_mut(app);
-            app.app_files += 1;
-            app.app_bytes += bytes;
+    fn count_for_owner(&mut self, i: u32) {
+        let (owner, bytes) = (self.node(i).owner, self.node(i).charge());
+        if owner != NONE && owner != i {
+            let owner = self.node_mut(owner);
+            owner.owned_files += 1;
+            owner.owned_bytes += bytes;
         }
     }
 
     /// Counts again what is in the directories of programs, after something moved there
     /// or away, or came from the disk. What the user puts there can be more than a program
     /// may have.
-    pub(crate) fn count_apps(&mut self) {
+    pub(crate) fn count_owned(&mut self) {
         for node in self.nodes.iter_mut() {
-            (node.app_files, node.app_bytes) = (0, 0);
+            (node.owned_files, node.owned_bytes) = (0, 0);
         }
         for i in 1..self.count() {
             let node = self.node(i);
@@ -470,29 +470,31 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             }
             // The parent of a removed one can be gone, or another one by now.
             if !node.removed {
-                self.node_mut(i).app = self.find_app(i);
+                self.node_mut(i).owner = self.find_owner(i);
             }
-            self.count_for_app(i);
+            self.count_for_owner(i);
         }
     }
 
     /// How many bytes the directory of one program can have.
-    fn app_limit(&self) -> u64 {
+    fn owner_limit(&self) -> u64 {
         match &self.disk {
-            Some(disk) => u64::from(disk.blocks()) / apps::PART_OF_DISK * PAGE as u64,
-            None => apps::BYTES_IN_MEMORY,
+            Some(disk) => u64::from(disk.blocks()) / downloads::PART_OF_DISK * PAGE as u64,
+            None => downloads::BYTES_IN_MEMORY,
         }
     }
 
     /// Whether there is room for something new in a directory.
-    fn check_app(&self, directory: u32, is_directory: bool) -> Result<(), Failure> {
-        let app = self.node(directory).app;
-        if app == NONE {
+    fn check_owner(&self, directory: u32, is_directory: bool) -> Result<(), Failure> {
+        let owner = self.node(directory).owner;
+        if owner == NONE {
             return Ok(());
         }
-        let app = self.node(app);
+        let owner = self.node(owner);
         let bytes = if is_directory { PAGE as u64 } else { 0 };
-        match app.app_files < apps::MAX_FILES && app.app_bytes + bytes <= self.app_limit() {
+        match owner.owned_files < downloads::MAX_FILES
+            && owner.owned_bytes + bytes <= self.owner_limit()
+        {
             true => Ok(()),
             false => Err(Failure::NoSpace),
         }
@@ -501,10 +503,12 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
     /// The size that a file can have now.
     fn max_size(&self, i: u32) -> u64 {
         let node = self.node(i);
-        match node.app {
+        match node.owner {
             NONE => MAX_SIZE,
-            app => {
-                let left = self.app_limit().saturating_sub(self.node(app).app_bytes);
+            owner => {
+                let left = self
+                    .owner_limit()
+                    .saturating_sub(self.node(owner).owned_bytes);
                 MAX_SIZE.min(node.charge() + left)
             }
         }
@@ -514,10 +518,10 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
     fn change_size(&mut self, i: u32, size: u64) {
         let old = self.node(i).charge();
         self.node_mut(i).size = size;
-        let (app, new) = (self.node(i).app, self.node(i).charge());
-        if app != NONE {
-            let app = self.node_mut(app);
-            app.app_bytes = app.app_bytes - old + new;
+        let (owner, new) = (self.node(i).owner, self.node(i).charge());
+        if owner != NONE {
+            let owner = self.node_mut(owner);
+            owner.owned_bytes = owner.owned_bytes - old + new;
         }
     }
 
@@ -717,8 +721,8 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         }
         self.unlink(i, now);
         self.link(to.directory, i, to.name, now);
-        if is_directory || self.node(i).app != self.find_app(i) {
-            self.count_apps();
+        if is_directory || self.node(i).owner != self.find_owner(i) {
+            self.count_owned();
         }
         Ok(())
     }
@@ -738,11 +742,11 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             removed: true,
             opens: 0,
             // Or they would count for whatever gets this place next.
-            app_files: 0,
+            owned_files: 0,
             mut content,
             inode,
             modified,
-            app,
+            owner,
             ..
         } = *self.node(i)
         else {
@@ -755,12 +759,12 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         }
         let bytes = self.node(i).charge();
         *self.node_mut(i) = Node::FREE;
-        if app != NONE && app != i {
-            let node = self.node_mut(app);
-            node.app_files -= 1;
-            node.app_bytes -= bytes;
+        if owner != NONE && owner != i {
+            let node = self.node_mut(owner);
+            node.owned_files -= 1;
+            node.owned_bytes -= bytes;
             // It can be waiting only for this.
-            self.free_if_unused(app);
+            self.free_if_unused(owner);
         }
     }
 

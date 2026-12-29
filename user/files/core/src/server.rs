@@ -103,7 +103,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     /// Adds the files of the image. See [`archive::load`].
     pub fn load(&mut self, report: impl FnMut(&[u8], Problem)) {
         archive::load(&mut self.tree, report);
-        self.tree.count_apps();
+        self.tree.count_owned();
     }
 
     /// Has the files of `/usr` in a store from now on. The list says which, and must be

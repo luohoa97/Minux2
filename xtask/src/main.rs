@@ -1286,8 +1286,8 @@ const TESTS: &[Test] = &[
                 "cat /usr/bin/cat > game; cp game env; cp game tee; cp game ls; cp game truncate\r",
             ),
             // What saved nothing leaves nothing.
-            Type("./env | grep HOME; echo left (command ls Apps | wc -l)\r"),
-            Serial("=/var/users/me/Apps/env-"),
+            Type("./env | grep HOME; echo left (command ls Programs | wc -l)\r"),
+            Serial("=/var/users/me/Programs/env-"),
             Serial("left 0\r\n"),
             Type(
                 "set own (./env | string replace -f HOME= '' | string replace env- tee-); echo level 3 | ./tee $own/save\r",
@@ -1298,7 +1298,7 @@ const TESTS: &[Test] = &[
             Type("mv tee cat; ./cat $own/save; ./ls (pwd)/list\r"),
             Serial("level 3\r\n"),
             Serial("ls: "),
-            Type("echo dirs (command ls Apps | cut -c 1-4)\r"),
+            Type("echo dirs (command ls Programs | cut -c 1-4)\r"),
             Serial("dirs tee-\r\n"),
             // Another file with the same name can't see that.
             Type(
@@ -1314,11 +1314,11 @@ const TESTS: &[Test] = &[
             Serial("less 0\r\n"),
             // A script has one, too, and it isn't the one of the program it names.
             Type("printf '#!/usr/bin/printenv HOME\\n' > script; ./script\r"),
-            Serial("/var/users/me/Apps/script-"),
+            Serial("/var/users/me/Programs/script-"),
             // Programs of the system have none.
             Type("printenv HOME\r"),
             Serial("/var/users/me\r\n"),
-            Type("rm -r $own; echo gone (command ls Apps | wc -l)\r"),
+            Type("rm -r $own; echo gone (command ls Programs | wc -l)\r"),
             Serial("gone 0\r\n"),
             Type("exit\r"),
         ],

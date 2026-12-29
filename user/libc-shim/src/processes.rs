@@ -4,7 +4,7 @@
 //! its file of needs asks for, as far as this one has it, and the files 0 to 2 besides.
 //! Of the files in its arguments, it gets those that the needs say it uses, and no others.
 //! One that has no such file, because someone downloaded it for example, gets only the
-//! terminal, some memory, and a directory of its own to save things in. See [`apps`].
+//! terminal, some memory, and a directory of its own to save things in. See [`downloads`].
 //! Nothing else reaches it, so what C code calls "inherited" is only that.
 //!
 //! The other program finds its open files on the start page, among the capabilities. The
@@ -13,8 +13,8 @@
 
 use crate::{
     Local,
-    apps::{self, Identity},
     descriptors::{self, MAX_DESCRIPTORS, Open, ServedFile, What},
+    downloads::{self, Identity},
     events::wait,
     files::{self, Failure, Kind, Name},
     heap,
@@ -440,7 +440,7 @@ fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
     }
     command.unknown = (!is_known).then(|| Unknown {
         scripts,
-        directory: apps::directory_for(&first, identity),
+        directory: downloads::directory_for(&first, identity),
     });
     Ok(file)
 }
@@ -449,7 +449,7 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
     let file = find_program(&mut command)?;
     let result = spawn_file(&command, &file);
     if let (Err(_), Some(directory)) = (&result, command.own_directory()) {
-        apps::tidy(directory);
+        downloads::tidy(directory);
     }
     result
 }
@@ -876,7 +876,7 @@ fn share_file(name: &Name, rights: u8) -> Option<Endpoint> {
 fn share_only(path: &str) -> Option<(String, Endpoint)> {
     let path = match path.strip_prefix("~/") {
         Some(rest) => {
-            let path = alloc::format!("{}/{rest}", apps::home()?.to_str().ok()?);
+            let path = alloc::format!("{}/{rest}", downloads::home()?.to_str().ok()?);
             // It may be there already.
             let _ = paths::make_directory(&Name::new(path.as_bytes()).ok()?);
             path
@@ -972,7 +972,7 @@ fn finish(number: usize, result: i32) {
     end_account(account);
     // Only now, because before that it could still have the directory open.
     if let Some(directory) = directory {
-        apps::tidy(&directory);
+        downloads::tidy(&directory);
     }
     release(&ends);
     if has_terminal {

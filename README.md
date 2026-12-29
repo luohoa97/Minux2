@@ -385,13 +385,13 @@ Any other program can be started too, such as `./thing` in your own directory, a
 
 ### Downloaded programs
 
-A program outside `/usr/bin` can save things in one directory, such as `~/Apps/thing-33d18558…` for `./thing`. It has no other, and it finds this one as its home, in `HOME`. The [C library](user/libc-shim/src/apps.rs) makes it when the program starts, and removes it when the program ends without having saved anything. To see them all, use `ls ~/Apps`, and `rm -r` to delete one.
+A program outside `/usr/bin` can save things in one directory, such as `~/Programs/thing-33d18558…` for `./thing`. It has no other, and it finds this one as its home, in `HOME`. The [C library](user/libc-shim/src/apps.rs) makes it when the program starts, and removes it when the program ends without having saved anything. To see them all, use `ls ~/Programs`, and `rm -r` to delete one.
 
 - The directory belongs to that exact file, by its SHA-256 hash. The name in front is only for you. So another program that is also called `thing` gets another directory, and you can rename or move the program and it still finds its own.
 - A new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
 - For a script, the hash is of the script and of the program after `#!`, if that is a download too.
 - The file service limits each directory to a quarter of the disk and 512 files and directories. What you put there counts too. Several programs together can still fill the disk.
-- This only works in `/var/users/NAME/Apps`. With another `HOME` in the shell, a download gets no directory.
+- This only works in `/var/users/NAME/Programs`. With another `HOME` in the shell, a download gets no directory.
 - If the shell ends before the program does, an empty directory can stay.
 
 `unzip album.zip` and `tar xf album.tar.gz` can only read the archive, and change the current directory or the one after `-d` or `-C`. So whatever names are in an archive, nothing lands anywhere else. To only list one, with `unzip -l` or `tar tf`, takes no directory. `tar czf album.tar.gz album` makes one, and `tar xf` reads zip files too.

@@ -1,5 +1,5 @@
 //! Where programs that didn't come with the system keep what they save. Each has a
-//! directory of its own in the user's `Apps`, and learns about no other.
+//! directory of its own in the user's `Programs`, and learns about no other.
 //!
 //! It belongs to exactly one program file, by its hash. The name is only for people, so a
 //! program can't get at what another one saved by having the same name. It also means that
@@ -14,7 +14,7 @@ use crate::{
 };
 use alloc::string::String;
 use core::ffi::CStr;
-use rt::files::{MAX_NAME, apps, entry};
+use rt::files::{MAX_NAME, downloads, entry};
 use sha2::{Digest, Sha256};
 
 /// How much of the hash is in the name of the directory, in bytes. Finding another file
@@ -53,7 +53,7 @@ fn label(program: &Name) -> String {
     let name = name.skip_while(|letter| matches!(letter, '.' | '-'));
     let label: String = name.take(MAX_LABEL).collect();
     match label.is_empty() {
-        true => "app".into(),
+        true => "program".into(),
         false => label,
     }
 }
@@ -71,10 +71,10 @@ pub fn home() -> Option<&'static CStr> {
 pub fn directory_for(program: &Name, identity: Identity) -> Option<Name> {
     let home = Name::new(home()?.to_bytes()).ok()?;
     // Anywhere else, nothing would limit it.
-    if home.parent().get() != apps::USERS {
+    if home.parent().get() != downloads::USERS {
         return None;
     }
-    let all = home.join(apps::NAME).ok()?;
+    let all = home.join(downloads::NAME).ok()?;
     // It may be there already.
     let _ = paths::make_directory(&all);
     let ending = identity.ending();

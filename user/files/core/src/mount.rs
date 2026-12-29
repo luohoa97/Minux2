@@ -53,7 +53,7 @@ pub fn mount<'a, M: Memory, D: Disk>(
     tree.disk = Some(disk);
     tree.node_mut(var).pending = true;
     read_directories(tree, &mut report);
-    tree.count_apps();
+    tree.count_owned();
     Ok(())
 }
 

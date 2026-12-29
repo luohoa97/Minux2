@@ -108,11 +108,11 @@ pub mod node {
 }
 
 /// The directories of programs that didn't come with the system. Each has one of its own,
-/// in the directory [`NAME`](apps::NAME) of a user, who is one in [`USERS`](apps::USERS).
+/// in the directory [`NAME`](downloads::NAME) of a user, who is one in [`USERS`](downloads::USERS).
 /// The service limits what is in it, so that none of them can fill the disk.
-pub mod apps {
+pub mod downloads {
     pub const USERS: &[u8] = b"var/users";
-    pub const NAME: &[u8] = b"Apps";
+    pub const NAME: &[u8] = b"Programs";
     /// How many files and directories each can have.
     pub const MAX_FILES: u32 = 512;
     /// Which part of the disk each can take: one of this many.
