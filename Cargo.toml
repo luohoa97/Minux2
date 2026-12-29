@@ -32,10 +32,28 @@ opt-level = 3
 [profile.dev.package.fatfs]
 opt-level = 3
 
-[profile.dev.package.blake2]
+[profile.dev.package.aes]
 opt-level = 3
 
-[profile.dev.package.sha2]
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.luks]
+opt-level = 3
+
+[profile.dev.package.xts-mode]
+opt-level = 3
+
+[profile.dev.package."blake2@0.10"]
+opt-level = 3
+
+[profile.dev.package."blake2@0.11"]
+opt-level = 3
+
+[profile.dev.package."sha2@0.10"]
+opt-level = 3
+
+[profile.dev.package."sha2@0.11"]
 opt-level = 3
 
 [profile.release]

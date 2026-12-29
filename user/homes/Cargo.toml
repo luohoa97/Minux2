@@ -1,0 +1,17 @@
+[package]
+name = "homes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ext2 = { path = "../ext2" }
+luks = { path = "../luks" }
+
+[dev-dependencies]
+files-core = { path = "../files/core" }
+files-protocol = { path = "../files/protocol" }
+
+[lints]
+workspace = true
