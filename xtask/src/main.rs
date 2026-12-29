@@ -1269,7 +1269,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started lxqt-config-appearance"),
-            Pixel(358, 231, 0x47_93_e8),
+            Pixel(580, 402, 0xff_ff_dc),
             // Its list of themes, where the light one is chosen.
             Point(397, 325),
             Button(true),
