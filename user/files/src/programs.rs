@@ -104,7 +104,7 @@ impl Programs {
         self.connections += 1;
         let number = self.connections << 8 | client as u64;
         let badge = CONNECTION | number;
-        let connection = match copy(ENDPOINT, rights::SEND, badge) {
+        let connection = match copy(ENDPOINT, rights::SEND | rights::GRANT, badge) {
             Ok(connection) => connection,
             Err(error) => {
                 delete(notification)?;

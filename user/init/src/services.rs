@@ -1,5 +1,6 @@
 //! The service list: which programs run, and what each may use.
 
+use abi::rights;
 use rt::screen::Flipper;
 
 /// Something init gives a program directly.
@@ -21,6 +22,10 @@ pub enum Extra {
     /// program gets a capability that can't do anything, so that the ones after it
     /// stay in place.
     File(&'static str),
+    /// A directory by its absolute path, or a file, and the [`abi::rights`] to read
+    /// or write there. The program must use the role "files". If it doesn't exist,
+    /// this is like a missing [`Self::File`].
+    Directory(&'static str, u8),
     /// The endpoint where others call it. With this it can make copies that tell
     /// callers apart, and hand them out.
     OwnEndpoint,
@@ -349,6 +354,64 @@ pub const CRASHES: &[Service] = &[
         argument: 2,
         uses: &[],
         keep: Keep::Answering,
+        ..DEMO_CLIENT
+    },
+];
+
+const FILES: &[u8] = include_bytes!(env!("PROGRAM_FILES"));
+
+/// Who has files comes from [`Extra::Directory`]. A program can't do anything with
+/// the service itself.
+const FILE_SERVICE: Service = Service {
+    name: "files",
+    file: FILES,
+    // Most of it is for the contents of files, about 16 MB.
+    frames: 5500,
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(4900),
+        Extra::OwnEndpoint,
+        Extra::File("files.tar"),
+    ],
+    ..NAME_SERVER
+};
+
+const USES_FILES: &[Use] = &[Use {
+    role: "files",
+    provider: "files",
+}];
+
+/// Two programs that see different files.
+pub const WITH_FILES: &[Service] = &[
+    NAME_SERVER,
+    FILE_SERVICE,
+    Service {
+        argument: 7,
+        frames: 240,
+        uses: USES_FILES,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(64),
+            Extra::Directory("/usr", rights::READ),
+            Extra::Directory("/etc", rights::READ | rights::WRITE),
+            Extra::Directory("/var/tmp", rights::READ | rights::WRITE),
+            Extra::Directory("/var/nothing", rights::READ),
+        ],
+        ..DEMO_CLIENT
+    },
+    Service {
+        name: "reader",
+        argument: 8,
+        frames: 128,
+        uses: USES_FILES,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(16),
+            Extra::Directory("/etc", rights::READ),
+        ],
         ..DEMO_CLIENT
     },
 ];

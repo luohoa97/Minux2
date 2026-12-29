@@ -781,6 +781,31 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "file-service",
+        options: "exit argument=13",
+        output: &[
+            "init: files is ready",
+            "init: there is no /var/nothing for demo",
+            "demo: read the system",
+            "demo: wrote and moved a file",
+            "demo: shared a file",
+            "demo: came and went",
+            "demo: filled it up",
+            "init: demo finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "file-service-read-only",
+        options: "exit argument=13",
+        output: &[
+            "init: started reader",
+            "demo: only saw the settings",
+            "init: reader finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -882,6 +907,8 @@ fn test(name: &str) -> Result<()> {
         "easton-core",
         "--package",
         "snake-game",
+        "--package",
+        "files-core",
         "-p",
         "libc-core",
     ]))?;
@@ -1098,7 +1125,8 @@ fn root() -> &'static Path {
 
 /// Programs that others contain, so they get built first.
 const EMBEDDED: &[&str] = &[
-    "adder", "demo", "display", "easton", "ipc", "keyboard", "names", "probe", "serial", "shell",
+    "adder", "demo", "display", "easton", "files", "ipc", "keyboard", "names", "probe", "serial",
+    "shell",
 ];
 
 /// Programs that the kernel can start first.
@@ -1371,6 +1399,50 @@ impl Picture {
     }
 }
 
+/// The files that Minux starts with, under the name that init looks for.
+const FILES: &str = "files.tar";
+
+/// Directories that start out empty, which Git doesn't keep.
+const EMPTY: [&str; 3] = ["var/log", "var/tmp", "var/users"];
+
+/// Packs everything in `image/`. Nothing about this computer gets in, such as who
+/// built it.
+fn files_archive(path: &Path) -> Result<()> {
+    let mut archive = tar::Builder::new(fs::File::create(path)?);
+    let mut add = |name: &Path, kind, contents: &[u8]| {
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(kind);
+        header.set_size(contents.len() as u64);
+        header.set_mode(if kind == tar::EntryType::Directory {
+            0o755
+        } else {
+            0o644
+        });
+        archive.append_data(&mut header, name, contents)
+    };
+    for name in EMPTY {
+        add(Path::new(name), tar::EntryType::Directory, &[])?;
+    }
+    let source = root().join("image");
+    let mut directories = vec![source.clone()];
+    while let Some(directory) = directories.pop() {
+        let entries = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
+        let mut paths: Vec<_> = entries.iter().map(fs::DirEntry::path).collect();
+        paths.sort();
+        for path in paths {
+            let name = path.strip_prefix(&source)?;
+            if path.is_dir() {
+                add(name, tar::EntryType::Directory, &[])?;
+                directories.push(path);
+            } else {
+                add(name, tar::EntryType::Regular, &fs::read(&path)?)?;
+            }
+        }
+    }
+    archive.finish()?;
+    Ok(())
+}
+
 /// Packs the built kernel into a bootable ISO.
 fn image(name: &str, options: &str, doom: bool, c_tests: bool) -> Result<PathBuf> {
     let target = root().join("target");
@@ -1383,7 +1455,9 @@ fn image(name: &str, options: &str, doom: bool, c_tests: bool) -> Result<PathBuf
             files.join("boot").join(name),
         )?;
     }
+    files_archive(&files.join("boot").join(FILES))?;
     let mut modules = FIRST_PROGRAMS.to_vec();
+    modules.push(FILES);
     if c_tests {
         let program = target.join(TARGET).join("release").join(C_TESTS);
         fs::copy(program, files.join("boot").join(C_TESTS))?;
