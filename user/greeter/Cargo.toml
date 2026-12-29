@@ -1,0 +1,19 @@
+[package]
+name = "greeter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "greeter"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+libc-shim = { path = "../libc-shim" }
+rt = { path = "../rt" }
+
+[lints]
+workspace = true

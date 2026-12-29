@@ -96,6 +96,9 @@ pub const ACKNOWLEDGE: u64 = 21;
 pub const PORT_READ: u64 = 22;
 /// Writes the byte `rdx` to I/O port `rsi`. Needs the write right.
 pub const PORT_WRITE: u64 = 23;
+/// Sets the calling thread's `fs` base to `rdi`, where compilers expect
+/// thread-local variables. It must be below the kernel's half.
+pub const SET_THREAD_POINTER: u64 = 24;
 
 pub const NO_CAPABILITY: u64 = u64::MAX;
 pub const ACCEPT_CAPABILITY: u64 = 1 << 8;

@@ -62,13 +62,15 @@ struct Init {
     events: u64,
 }
 
-/// The lower half of the argument picks the service list. Every list but the
-/// normal one makes init end when all programs that run once have.
+/// The lower half of the argument picks the service list. Init ends
+/// when all programs that run once have, except with lists 0 and 5, which are for
+/// people to watch.
 fn main(argument: usize) -> u64 {
     let (regions, list) = (argument as u64 >> 32, argument as u32);
     let services = match list {
         0 | 1 => services::NORMAL,
         2 => services::CRASHES,
+        4 | 5 => services::BLOOD,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
@@ -77,7 +79,7 @@ fn main(argument: usize) -> u64 {
     }
     let result = Init::new(services, regions)
         .map_err(LoadError::from)
-        .and_then(|mut init| init.run(list != 0));
+        .and_then(|mut init| init.run(!matches!(list, 0 | 5)));
     match result {
         Ok(()) => 0,
         Err(error) => {

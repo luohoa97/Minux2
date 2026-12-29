@@ -1,6 +1,6 @@
 # Minux
 
-A small x86-64 microkernel in Rust. It's at milestone 7 of 8. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash, a name server connects them, and a driver runs the second serial port.
+A small x86-64 microkernel in Rust. All 8 planned milestones are done. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash, a name server connects them, and a driver runs the second serial port. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
 
@@ -10,14 +10,15 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 
 ```sh
 cargo xtask run    # boot in QEMU, serial output in your terminal (quit: Ctrl-A, X)
-cargo xtask test   # boot once per test and check the output and exit code
+cargo xtask run blood # the same, with the Blood service (x86-64 Linux only)
+cargo xtask test   # boot once per test and check the output and exit code (needs Blood too)
 cargo xtask verify # run the Kani proofs (takes several minutes)
 cargo xtask build  # only build target/images/minux.iso
 ```
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
-The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256.
+The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256. `run blood` and `test` do the same with Blood 0.0.26, a download of about 140 MB. Blood keeps its cache in `~/.cache/blood`.
 
 ## Layout
 
@@ -30,6 +31,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/init/` | The first program. Its service list in `src/services.rs` says what runs and what each program may use |
 | `user/names/`, `user/serial/` | The name server and the serial driver |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
+| `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
+| `user/libc-shim/` | The C functions that Blood's runtime needs, on top of Minux. Not a whole libc |
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
 | `xtask/` | Build, image, run and test commands |
 
@@ -56,6 +59,12 @@ Each proof starts from any valid state and shows that one operation is correct a
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
 The proofs don't cover asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+
+## Limits of the Blood service
+
+- Blood code is compiled for Linux with musl, and `libc-shim` stands in for musl. It has the functions that Blood 0.0.26 links to, and another version may need more.
+- One thread only. There are no files or environment variables, and sleeping returns at once, because programs have no clock yet.
+- Unmodified Linux programs don't run.
 
 ## License
 

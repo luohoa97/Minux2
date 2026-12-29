@@ -1,0 +1,6 @@
+Package {
+    name: "greeter"
+    version: "0.1.0"
+    entry: "greeter.greet"
+    ffi: Ffi { symbols: ["minux_*", "greeter_*"] }
+}

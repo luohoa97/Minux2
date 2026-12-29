@@ -7,6 +7,7 @@ const EFER: u32 = 0xc000_0080;
 const SYSCALL_SEGMENTS: u32 = 0xc000_0081;
 const SYSCALL_ENTRY: u32 = 0xc000_0082;
 const SYSCALL_CLEAR_FLAGS: u32 = 0xc000_0084;
+const FS_BASE: u32 = 0xc000_0100;
 
 const EFER_SYSCALL: u64 = 1 << 0;
 
@@ -122,8 +123,17 @@ impl FpuState {
     }
 }
 
+/// Sets where the `fs` segment starts for userspace. The kernel doesn't use it.
+/// The address must be canonical.
+pub fn set_thread_pointer(address: u64) {
+    // SAFETY: every 64-bit CPU has the register, and the caller made sure that
+    // the CPU accepts the address.
+    unsafe { write_msr(FS_BASE, address) };
+}
+
 /// Clears the segment registers userspace can set, so that one program can't
-/// see what another left there.
+/// see what another left there. This can change the `fs` base, so set that
+/// afterwards.
 pub fn clear_user_segments() {
     // SAFETY: 64-bit code doesn't use these, and null is always valid.
     unsafe {

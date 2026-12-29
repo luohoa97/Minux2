@@ -14,6 +14,12 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 const LIMINE_VERSION: &str = "12.12.0";
 const LIMINE_SHA256: &str = "c79f417dbda8f431c6907f1306da83205fe4200130d7d5011786d290e860ff40";
 
+const BLOOD_VERSION: &str = "0.0.26";
+const BLOOD_SHA256: &str = "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6";
+
+/// Starts the services that show off Blood.
+const BLOOD_OPTIONS: &str = "argument=5";
+
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// QEMU's exit codes for the kernel's `qemu::ExitCode` values.
@@ -255,6 +261,7 @@ const TESTS: &[Test] = &[
     program_test!("sse", 4),
     program_test!("reuse", 5),
     program_test!("bad-elf", 6),
+    program_test!("thread-pointers", 7),
     ipc_test!("ipc-calls", 10),
     ipc_test!("ipc-calls", 10, slow),
     ipc_test!("ipc-death", 11),
@@ -311,6 +318,36 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "blood",
+        options: "exit argument=4",
+        // The demo also logs the crash, before or after init does.
+        output: &[
+            "init: greeter is ready",
+            "demo: greeted twice, refused twice",
+            "demo: Blood adds up",
+            "init: restarting greeter: Exited(2)",
+            "demo: and it's back",
+            "init: demo finished: Exited(0)",
+            "init: all done",
+        ],
+        second_output: &[
+            "hello demo, from Blood on Minux! Visit 1\r\n",
+            "hello demo, from Blood on Minux! Visit 2\r\n",
+            "index 7 out of bounds for len 3",
+            "hello demo again, from Blood on Minux! Visit 1\r\n",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "blood-ungranted",
+        options: "exit argument=4",
+        output: &[
+            "demo: looking up greeter: Err(NotFound)",
+            "init: stranger finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -322,13 +359,15 @@ const TESTS: &[Test] = &[
 fn main() -> ExitCode {
     let command = env::args().nth(1);
     let result = match command.as_deref() {
-        Some("build") => build_guest()
-            .and_then(|()| image(None))
-            .map(|iso| println!("{}", iso.display())),
-        Some("run") => run(),
+        Some("build") => normal_image(false).map(|iso| println!("{}", iso.display())),
+        Some("run") => match env::args().nth(2).as_deref() {
+            None => run(false),
+            Some("blood") => run(true),
+            Some(other) => Err(format!("run doesn't know {other:?}").into()),
+        },
         Some("test") => test(),
         Some("verify") => verify(),
-        _ => Err("usage: cargo xtask <build|run|test|verify>".into()),
+        _ => Err("usage: cargo xtask <build|run [blood]|test|verify>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -339,9 +378,19 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<()> {
-    build_guest()?;
-    let iso = image(None)?;
+/// An image for people. Blood takes a large download, so it's only in there if
+/// they ask.
+fn normal_image(blood: bool) -> Result<PathBuf> {
+    build_guest(blood)?;
+    if blood {
+        image("minux-blood", BLOOD_OPTIONS)
+    } else {
+        image("minux", "")
+    }
+}
+
+fn run(blood: bool) -> Result<()> {
+    let iso = normal_image(blood)?;
     println!("Booting Minux. Press Ctrl-A then X to quit.");
     // Both serial ports and QEMU's own prompt share the terminal.
     check(
@@ -371,10 +420,10 @@ fn test() -> Result<()> {
         "--package",
         "kcore",
     ]))?;
-    build_guest()?;
+    build_guest(true)?;
     let isos = TESTS
         .iter()
-        .map(|test| image(Some(test)))
+        .map(|test| image(&format!("test-{}", test.name), test.options))
         .collect::<Result<Vec<_>>>()?;
     // Each test is its own single-CPU virtual machine, so they run in parallel.
     let results: Vec<Result<()>> = thread::scope(|scope| {
@@ -509,8 +558,12 @@ const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 const TARGET: &str = "x86_64-unknown-none";
 
 /// Builds the kernel and the user programs.
-fn build_guest() -> Result<()> {
+fn build_guest(blood: bool) -> Result<()> {
     build(EMBEDDED)?;
+    if blood {
+        blood_library()?;
+        build(&["greeter"])?;
+    }
     build(&[&["kernel"], FIRST_PROGRAMS].concat())
 }
 
@@ -523,6 +576,7 @@ fn build(packages: &[&str]) -> Result<()> {
             .arg("--target-dir")
             .arg(&target)
             .args(packages.iter().flat_map(|name| ["--package", name]))
+            .env("MINUX_BLOOD_LIBRARY", target.join(BLOOD_LIBRARY))
             .env("MINUX_PROGRAMS", target.join(TARGET).join("release"))
             .env(
                 "CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS",
@@ -531,12 +585,53 @@ fn build(packages: &[&str]) -> Result<()> {
     )
 }
 
-/// Packs the built kernel into a bootable ISO, for a test or for a normal boot.
-fn image(test: Option<&Test>) -> Result<PathBuf> {
+const BLOOD_LIBRARY: &str = "blood/libgreeter.a";
+
+/// Compiles the half of the greeter that is written in Blood.
+fn blood_library() -> Result<()> {
+    let target = root().join("target");
+    let compiler = blood(&target)?;
+    let library = target.join(BLOOD_LIBRARY);
+    let build = target.join("blood");
+    // A copy, so that whatever Blood writes next to its input stays out of the
+    // source tree. It keeps its cache in the home directory, like Cargo.
+    let sources = build.join("greeter");
+    fs::create_dir_all(&sources)?;
+    for file in ["package.blood", "main.blood"] {
+        fs::copy(
+            root().join("user/greeter/blood").join(file),
+            sources.join(file),
+        )?;
+    }
+    let blood = |arguments: &[&str]| {
+        check(
+            Command::new(&compiler)
+                .current_dir(&sources)
+                .args(arguments)
+                // No AVX, which Minux doesn't save when it switches threads.
+                .env("BLOOD_CPU", "generic")
+                .stdout(Stdio::null()),
+        )
+    };
+    let output = library.display().to_string();
+    blood(&[
+        "build",
+        "--release",
+        "--emit",
+        "staticlib",
+        "--target",
+        "x86_64-unknown-linux-musl",
+        "--offline",
+        "-o",
+        &output,
+    ])
+}
+
+/// Packs the built kernel into a bootable ISO.
+fn image(name: &str, options: &str) -> Result<PathBuf> {
     let target = root().join("target");
     let limine = limine(&target)?;
-    let name = test.map_or("minux".into(), |test| format!("test-{}", test.name));
-    let files = target.join("images").join(&name);
+    let files = target.join("images").join(name);
     fs::create_dir_all(files.join("boot"))?;
     for name in ["kernel"].iter().chain(FIRST_PROGRAMS) {
         fs::copy(
@@ -551,9 +646,14 @@ fn image(test: Option<&Test>) -> Result<PathBuf> {
         .iter()
         .map(|name| format!("    module_path: boot():/boot/{name}\n    module_string: {name}\n"))
         .collect();
-    let cmdline = test.map_or(String::new(), |test| {
-        format!("    cmdline: {}\n", test.options)
-    });
+    let cmdline = if options.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "    cmdline: {options}
+"
+        )
+    };
     fs::write(
         files.join("boot/limine.conf"),
         format!(
@@ -587,17 +687,43 @@ fn image(test: Option<&Test>) -> Result<PathBuf> {
 
 /// Downloads the pinned Limine release once and returns its directory.
 fn limine(target: &Path) -> Result<PathBuf> {
-    let dir = target.join(format!("limine-{LIMINE_VERSION}"));
-    let files = dir.join("limine-binary");
+    let dir = download(
+        &target.join(format!("limine-{LIMINE_VERSION}")),
+        &format!(
+            "https://github.com/Limine-Bootloader/Limine/releases/download/v{LIMINE_VERSION}/limine-binary.tar.gz"
+        ),
+        LIMINE_SHA256,
+    )?;
+    Ok(dir.join("limine-binary"))
+}
+
+/// Downloads the pinned Blood release once and returns the compiler's path.
+fn blood(target: &Path) -> Result<PathBuf> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err("building the Blood service needs x86-64 Linux".into());
+    }
+    let dir = target.join(format!("blood-{BLOOD_VERSION}"));
+    if !dir.exists() {
+        println!("Downloading Blood {BLOOD_VERSION}, about 140 MB");
+    }
+    let dir = download(
+        &dir,
+        &format!(
+            "https://github.com/anomalyco/blood/releases/download/v{BLOOD_VERSION}/blood-{BLOOD_VERSION}-linux-x86_64.tar.gz"
+        ),
+        BLOOD_SHA256,
+    )?;
+    Ok(dir.join("blood"))
+}
+
+/// Downloads and unpacks an archive into `dir`, unless that's already done.
+fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     let done = dir.join("verified");
     if done.exists() {
-        return Ok(files);
+        return Ok(dir.into());
     }
-    fs::create_dir_all(&dir)?;
-    let archive = dir.join("limine-binary.tar.gz");
-    let url = format!(
-        "https://github.com/Limine-Bootloader/Limine/releases/download/v{LIMINE_VERSION}/limine-binary.tar.gz"
-    );
+    fs::create_dir_all(dir)?;
+    let archive = dir.join("archive.tar.gz");
     check(
         Command::new("curl")
             .args(["-fsSL", "-o"])
@@ -605,18 +731,19 @@ fn limine(target: &Path) -> Result<PathBuf> {
             .arg(url),
     )?;
     let hash = format!("{:x}", Sha256::digest(fs::read(&archive)?));
-    if hash != LIMINE_SHA256 {
-        return Err(format!("Limine download has SHA-256 {hash}, expected {LIMINE_SHA256}").into());
+    if hash != sha256 {
+        return Err(format!("{url} has SHA-256 {hash}, expected {sha256}").into());
     }
     check(
         Command::new("tar")
             .arg("-xzf")
             .arg(&archive)
             .arg("-C")
-            .arg(&dir),
+            .arg(dir),
     )?;
+    fs::remove_file(archive)?;
     fs::write(done, "")?;
-    Ok(files)
+    Ok(dir.into())
 }
 
 fn check(command: &mut Command) -> Result<()> {

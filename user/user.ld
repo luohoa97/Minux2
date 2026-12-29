@@ -7,6 +7,7 @@ PHDRS
     text   PT_LOAD FLAGS(5); /* R-X */
     rodata PT_LOAD FLAGS(4); /* R-- */
     data   PT_LOAD FLAGS(6); /* RW- */
+    tls    PT_TLS;           /* for the linker, which counts from its end */
 }
 
 SECTIONS
@@ -14,8 +15,15 @@ SECTIONS
     . = 0x400000;
     .text : { *(.text .text.*) } :text
     . = ALIGN(4K);
-    .rodata : { *(.rodata .rodata.*) *(.got .got.*) } :rodata
+    .rodata : { *(.rodata .rodata.*) *(.got .got.*) *(.blood_*) } :rodata
     . = ALIGN(4K);
+    /* The first values of thread-local variables. Only programs with `libc-shim` have any. */
+    .tdata : { *(.tdata .tdata.*) } :data :tls
+    .tbss : { *(.tbss .tbss.*) } :data :tls
+    __tls_start = ADDR(.tdata);
+    __tls_data_size = SIZEOF(.tdata);
+    __tls_end = ADDR(.tbss) + SIZEOF(.tbss);
+    __tls_alignment = MAX(MAX(ALIGNOF(.tdata), ALIGNOF(.tbss)), 1);
     .data : { *(.data .data.*) } :data
     .bss : { *(.bss .bss.*) *(COMMON) } :data
     .symtab : { *(.symtab) }

@@ -77,6 +77,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "greeter"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "libc-shim",
+ "rt",
+]
+
+[[package]]
 name = "init"
 version = "0.1.0"
 dependencies = [
@@ -112,6 +121,14 @@ name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
+
+[[package]]
+name = "libc-shim"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
 
 [[package]]
 name = "names"

@@ -1,0 +1,67 @@
+/// The part of the greeter service that is written in Blood.
+namespace greeter
+
+/// What the Rust half offers, on top of Minux IPC.
+shareable extern service Host {
+    /// Sends text to the display. Returns 0, or -1 if the display is gone.
+    fn write(text: [u8]) -> i32 = "minux_write"
+}
+
+/// Blood's standard streams on Minux.
+layer MinuxStdio: std.sys.Stdio needs { Host } {
+    fn read_in(mut _into: std.bytes.Bytes) -> u64 { 0 }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } {
+        if Host.write(bytes) != 0 { fail std.sys.io_of(std.os.EIO, "<stdout>") }
+    }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } {
+        if Host.write(bytes) != 0 { fail std.sys.io_of(std.os.EIO, "<stderr>") }
+    }
+    fn eprintln(s: str) { let _ = Host.write(std.bytes.of_str("${s}\r\n")) }
+    fn is_tty(_fd: i32) -> bool { false }
+}
+
+/// Clients choose their name, so it must not be able to control the terminal.
+fn is_printable(name: [u8]) -> bool {
+    for byte in name {
+        if byte < 0x20 || byte > 0x7e { return false }
+    }
+    name.len() > 0
+}
+
+/// Ordinary Blood code, which only knows the standard library's service.
+fn print_greeting(name: str, visit: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("hello ${name}, from Blood on Minux! Visit ${visit}\r\n")?
+}
+
+/// Returns 0, 1 if the name is no good, or 2 if the display is gone.
+@export("greeter_greet")
+pub fn greet(name: [u8], visit: u64) -> i32 needs { Host } {
+    if !is_printable(name) { return 1 }
+    let text = try { std.bytes.to_str(name)? } catch { std.Malformed { .. } => return 1 }
+    provide { MinuxStdio } {
+        try { print_greeting(text, visit)?; 0 } catch { std.sys.IoError { .. } => 2 }
+    }
+}
+
+/// Sums up 1 to `count` through a big list, which needs a good amount of memory.
+@export("greeter_sum")
+pub fn sum(count: u64) -> u64 {
+    let numbers: Vec<u64> = []
+    for i in 0..count { numbers.push(i + 1) }
+    let total: u64 = 0
+    for number in numbers { total += number }
+    total
+}
+
+/// Reads past the end of a list, for the tests. Blood catches it.
+@export("greeter_crash")
+pub fn crash(index: u64) -> u32 {
+    let numbers: Vec<u32> = [1, 2, 3]
+    numbers[index]
+}
+
+test "names can't control the terminal" {
+    assert is_printable(std.bytes.of_str("Neil"))
+    assert !is_printable(std.bytes.of_str("\r\n"))
+    assert !is_printable([])
+}

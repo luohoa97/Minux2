@@ -3,6 +3,7 @@
 
 #![no_std]
 
+pub mod greeter;
 pub mod loader;
 pub mod names;
 pub mod object;

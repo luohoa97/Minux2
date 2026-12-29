@@ -15,6 +15,8 @@ const NON_CANONICAL: u64 = 0x8000_0000_0000_0000;
 
 /// Arguments from here up ask for [`keep_sse_state`], with the rest as a seed.
 const SSE: usize = 100;
+/// And from here up for [`keep_thread_pointer`].
+const THREAD_POINTER: usize = 200;
 
 fn main(what: usize) -> u64 {
     // SAFETY: not sound, on purpose. Each of these must end the program, or
@@ -42,6 +44,8 @@ fn main(what: usize) -> u64 {
             14 => return log_without_capability(),
             15 => asm!("rdmsr", in("ecx") 0x1b, out("eax") _, out("edx") _),
             16 => return u64::from(Log(0).write("hello from userspace\n").is_err()),
+            17 => asm!("mov {}, fs:[0]", out(reg) _),
+            THREAD_POINTER.. => return keep_thread_pointer(what as u64),
             SSE.. => return keep_sse_state(what as u64),
             _ => {}
         }
@@ -181,6 +185,43 @@ fn keep_sse_state(seed: u64) -> u64 {
         }
         if wrong != 0 {
             return 1;
+        }
+    }
+    0
+}
+
+/// Reads its own memory through `fs` while other threads do the same.
+fn keep_thread_pointer(seed: u64) -> u64 {
+    let set = |address: u64| {
+        // SAFETY: this program doesn't use `fs` for anything else.
+        unsafe { syscall(abi::SET_THREAD_POINTER, [address, 0, 0, 0, 0, 0]) }.map(|_| ())
+    };
+    let read = || {
+        let value: u64;
+        // SAFETY: `fs` points to `mine` whenever this is called.
+        unsafe { asm!("mov {}, fs:[0]", out(reg) value) };
+        value
+    };
+    for bad in [NON_CANONICAL, KERNEL, 0x8000_0000_0000] {
+        if set(bad) != Err(Error::BadArgument) {
+            return 1;
+        }
+    }
+    let mine = core::hint::black_box([seed]);
+    if set(mine.as_ptr() as u64).is_err() || read() != seed {
+        return 2;
+    }
+    for round in 0..200 {
+        if round % 2 == 0 {
+            rt::yield_now();
+        } else {
+            // Long enough to get interrupted now and then.
+            for _ in 0..100_000 {
+                core::hint::spin_loop();
+            }
+        }
+        if read() != seed {
+            return 3;
         }
     }
     0

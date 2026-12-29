@@ -1,0 +1,17 @@
+[package]
+name = "libc-shim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+abi = { path = "../../abi" }
+rt = { path = "../rt" }
+
+[lints]
+workspace = true

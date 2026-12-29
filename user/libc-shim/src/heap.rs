@@ -1,0 +1,352 @@
+//! Memory: whole pages for `mmap`, and `malloc` on top.
+//!
+//! Pages stay mapped once they are, and freed ones get reused.
+
+use crate::{
+    Local,
+    posix::{EINVAL, ENOMEM, set_errno},
+};
+use abi::{Error, FRAME_SIZE, access, kind};
+use core::ptr::{self, null_mut};
+use rt::{
+    loader::add_tables,
+    object::{delete, make, map},
+};
+
+/// Nothing else in a program uses addresses from here on.
+const START: u64 = 0x10_0000_0000;
+const END: u64 = 0x20_0000_0000;
+
+const PAGE: usize = FRAME_SIZE as usize;
+
+#[derive(Clone, Copy)]
+struct Range {
+    start: usize,
+    length: usize,
+}
+
+struct Pages {
+    space: u64,
+    memory: u64,
+    /// Everything between [`START`] and here is mapped.
+    end: u64,
+    /// Page ranges that are free again. Unused entries have no length.
+    free: [Range; 64],
+}
+
+static PAGES: Local<Pages> = Local::new(Pages {
+    space: 0,
+    memory: 0,
+    end: START,
+    free: [Range {
+        start: 0,
+        length: 0,
+    }; 64],
+});
+
+pub fn init(space: u64, memory: u64) {
+    PAGES.with(|pages| (pages.space, pages.memory) = (space, memory));
+}
+
+impl Pages {
+    /// Returns zeroed pages. `length` must be a multiple of the page size.
+    fn allocate(&mut self, length: usize) -> Result<usize, Error> {
+        if let Some(range) = self.free.iter_mut().find(|r| r.length >= length) {
+            let start = range.start;
+            range.start += length;
+            range.length -= length;
+            // SAFETY: the range is mapped, and nothing uses it any more.
+            unsafe { (start as *mut u8).write_bytes(0, length) };
+            return Ok(start);
+        }
+        let start = self.end;
+        let end = start.checked_add(length as u64);
+        let end = end.filter(|end| *end <= END).ok_or(Error::OutOfMemory)?;
+        while self.end < end {
+            if let Err(error) = self.add_page() {
+                // Keep what it did get for a smaller request.
+                self.release(start as usize, (self.end - start) as usize);
+                return Err(error);
+            }
+        }
+        Ok(start as usize)
+    }
+
+    fn add_page(&mut self) -> Result<(), Error> {
+        let frame = make(self.memory, kind::FRAME)?;
+        // SAFETY: nothing uses this address yet.
+        let map = || unsafe { map(self.space, frame, self.end, access::READ_WRITE) };
+        let result = match map() {
+            Err(Error::NoPageTable) => {
+                add_tables(self.memory, self.space, self.end).and_then(|()| map())
+            }
+            result => result,
+        };
+        delete(frame)?;
+        result?;
+        self.end += FRAME_SIZE;
+        Ok(())
+    }
+
+    fn release(&mut self, mut start: usize, mut length: usize) {
+        // Join it with free neighbours.
+        for range in &mut self.free {
+            if range.length > 0 && range.start + range.length == start {
+                start = range.start;
+            } else if range.length == 0 || range.start != start + length {
+                continue;
+            }
+            length += range.length;
+            range.length = 0;
+        }
+        // With no room to remember it, the memory is lost until the program ends.
+        if let Some(range) = self.free.iter_mut().find(|r| r.length == 0) {
+            *range = Range { start, length };
+        }
+    }
+}
+
+/// Zeroed pages, or null.
+fn pages(length: usize) -> *mut u8 {
+    let Some(length) = length.checked_next_multiple_of(PAGE).filter(|l| *l > 0) else {
+        return null_mut();
+    };
+    let result = PAGES.with(|pages| pages.allocate(length));
+    result.map_or(null_mut(), |start| start as *mut u8)
+}
+
+pub fn zeroed_pages(length: usize) -> Option<*mut u8> {
+    Some(pages(length)).filter(|start| !start.is_null())
+}
+
+const PROT_ALL: i32 = 7;
+const PROT_EXECUTE: i32 = 4;
+const MAP_FIXED: i32 = 0x10;
+const MAP_ANONYMOUS: i32 = 0x20;
+const MAP_FAILED: *mut u8 = usize::MAX as *mut u8;
+
+/// Only for new, anonymous memory, which is always readable and writable.
+#[unsafe(no_mangle)]
+extern "C" fn mmap(
+    _hint: *mut u8,
+    length: usize,
+    protection: i32,
+    flags: i32,
+    _file: i32,
+    _offset: i64,
+) -> *mut u8 {
+    let unsupported = flags & MAP_FIXED != 0 || flags & MAP_ANONYMOUS == 0;
+    if unsupported || protection & PROT_EXECUTE != 0 || length == 0 {
+        set_errno(EINVAL);
+        return MAP_FAILED;
+    }
+    let start = pages(length);
+    if start.is_null() {
+        set_errno(ENOMEM);
+        return MAP_FAILED;
+    }
+    start
+}
+
+/// # Safety
+/// The range must come from [`mmap`], and nothing may use it any more.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn munmap(start: *mut u8, length: usize) -> i32 {
+    let start = start as usize;
+    let length = length.next_multiple_of(PAGE);
+    if !start.is_multiple_of(PAGE) || length == 0 {
+        return set_errno(EINVAL);
+    }
+    PAGES.with(|pages| pages.release(start, length));
+    0
+}
+
+/// Changes nothing. Blood only uses this to make stray accesses fault earlier,
+/// so guard pages don't work here.
+#[unsafe(no_mangle)]
+extern "C" fn mprotect(_start: *mut u8, _length: usize, protection: i32) -> i32 {
+    if protection & !PROT_ALL != 0 || protection & PROT_EXECUTE != 0 {
+        return set_errno(EINVAL);
+    }
+    0
+}
+
+/// `MADV_DONTNEED` must leave zeros behind. Any other advice can be ignored.
+///
+/// # Safety
+/// As for [`munmap`], but the memory stays usable.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn madvise(start: *mut u8, length: usize, advice: i32) -> i32 {
+    const DONT_NEED: i32 = 4;
+    if advice == DONT_NEED {
+        // SAFETY: the caller gives up what is in this memory.
+        unsafe { start.write_bytes(0, length.next_multiple_of(PAGE)) };
+    }
+    0
+}
+
+/// Sits right before every block that `malloc` returns.
+#[derive(Clone, Copy)]
+#[repr(C, align(16))]
+struct Header {
+    /// The memory that this block is in, header included.
+    start: *mut u8,
+    length: usize,
+}
+
+const HEADER: usize = size_of::<Header>();
+/// Smaller memory comes in powers of two from here on, and larger as pages.
+const SMALLEST: usize = 32;
+const CLASSES: usize = 7;
+const LARGEST: usize = SMALLEST << (CLASSES - 1);
+const _: () = assert!(LARGEST == PAGE / 2);
+
+/// Free memory of each size, as linked lists.
+static SMALL: Local<[*mut u8; CLASSES]> = Local::new([null_mut(); CLASSES]);
+
+fn class_of(length: usize) -> usize {
+    (length.trailing_zeros() - SMALLEST.trailing_zeros()) as usize
+}
+
+fn allocate(size: usize, alignment: usize) -> *mut u8 {
+    let alignment = alignment.max(HEADER);
+    // Everything is aligned to 16 bytes anyway.
+    let Some(needed) = size.checked_add(HEADER + alignment - 16) else {
+        return null_mut();
+    };
+    let (start, length) = if needed <= LARGEST {
+        let length = needed.next_power_of_two().max(SMALLEST);
+        (small(length), length)
+    } else {
+        let Some(length) = needed.checked_next_multiple_of(PAGE) else {
+            return null_mut();
+        };
+        (pages(length), length)
+    };
+    if start.is_null() {
+        return start;
+    }
+    let offset = (start as usize + HEADER).next_multiple_of(alignment) - start as usize;
+    let block = start.wrapping_add(offset);
+    // SAFETY: both are inside the new memory, since `needed` left room.
+    unsafe {
+        block
+            .cast::<Header>()
+            .sub(1)
+            .write(Header { start, length })
+    };
+    block
+}
+
+fn small(length: usize) -> *mut u8 {
+    let class = class_of(length);
+    let first = SMALL.with(|lists| lists[class]);
+    if !first.is_null() {
+        // SAFETY: free memory starts with a pointer to the next.
+        SMALL.with(|lists| lists[class] = unsafe { first.cast::<*mut u8>().read() });
+        return first;
+    }
+    let page = pages(PAGE);
+    if page.is_null() {
+        return page;
+    }
+    for offset in (length..PAGE).step_by(length) {
+        free_small(page.wrapping_add(offset), class);
+    }
+    page
+}
+
+fn free_small(start: *mut u8, class: usize) {
+    SMALL.with(|lists| {
+        // SAFETY: nothing uses the memory, and it's large enough.
+        unsafe { start.cast::<*mut u8>().write(lists[class]) };
+        lists[class] = start;
+    });
+}
+
+/// # Safety
+/// `block` must come from [`allocate`].
+unsafe fn header(block: *mut u8) -> Header {
+    // SAFETY: `allocate` wrote it there.
+    unsafe { block.cast::<Header>().sub(1).read() }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn malloc(size: usize) -> *mut u8 {
+    let block = allocate(size, HEADER);
+    if block.is_null() {
+        set_errno(ENOMEM);
+    }
+    block
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn calloc(count: usize, size: usize) -> *mut u8 {
+    let Some(size) = count.checked_mul(size) else {
+        set_errno(ENOMEM);
+        return null_mut();
+    };
+    let block = malloc(size);
+    if !block.is_null() {
+        // SAFETY: the block is new and has this size.
+        unsafe { block.write_bytes(0, size) };
+    }
+    block
+}
+
+/// # Safety
+/// `block` must be null or come from one of these functions, and nothing may
+/// use it any more.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn free(block: *mut u8) {
+    if block.is_null() {
+        return;
+    }
+    // SAFETY: the caller guarantees it.
+    let Header { start, length } = unsafe { header(block) };
+    if length <= LARGEST {
+        free_small(start, class_of(length));
+    } else {
+        PAGES.with(|pages| pages.release(start as usize, length));
+    }
+}
+
+/// # Safety
+/// As for [`free`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn realloc(block: *mut u8, size: usize) -> *mut u8 {
+    if block.is_null() {
+        return malloc(size);
+    }
+    // SAFETY: the caller guarantees it.
+    let Header { start, length } = unsafe { header(block) };
+    let available = start as usize + length - block as usize;
+    if size <= available {
+        return block;
+    }
+    let new = malloc(size);
+    if !new.is_null() {
+        // SAFETY: the new block is larger, and both are separate.
+        unsafe {
+            ptr::copy_nonoverlapping(block, new, available);
+            free(block);
+        }
+    }
+    new
+}
+
+/// # Safety
+/// `result` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_memalign(result: *mut *mut u8, alignment: usize, size: usize) -> i32 {
+    if !alignment.is_power_of_two() || alignment < size_of::<usize>() {
+        return EINVAL;
+    }
+    let block = allocate(size, alignment);
+    if block.is_null() {
+        return ENOMEM;
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe { result.write(block) };
+    0
+}
