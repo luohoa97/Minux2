@@ -31,6 +31,7 @@ keep answering
 service panel
 program weston-panel
 frames 200
+urgency high
 use compositor weston
 use files files
 env PROMPT a> \n\
@@ -67,6 +68,7 @@ fn a_list_has_what_the_file_says() {
     let list = read(LIST).unwrap();
     assert_eq!(list.len(), 6);
     assert_eq!(list[1].argument, 1);
+    assert_eq!(list[1].urgency, abi::urgency::NORMAL);
     assert_eq!(
         list[1].extras,
         [
@@ -84,6 +86,7 @@ fn a_list_has_what_the_file_says() {
             loaded: Some("weston-panel"),
             argument: 0,
             frames: 200,
+            urgency: abi::urgency::HIGH,
             uses: &[
                 Use {
                     role: "compositor",
@@ -136,7 +139,7 @@ fn paths_in_the_home() {
     // Only for services that work for someone.
     fails("user\n", "", 24);
     fails("user\n", "login-screen\n", 24);
-    fails("user\n", "user\nlogin-screen\n", 35);
+    fails("user\n", "user\nlogin-screen\n", 36);
 }
 
 #[test]
@@ -193,13 +196,13 @@ fn mistakes_have_line_numbers() {
     fails("ports 0x60 0x60", "port 0x60", 12);
     fails("interrupt 1\n", "interrupt\n", 13);
     fails("interrupt 1\n", "interrupt -1\n", 13);
-    fails("log\n", "log all\n", 38);
-    fails("log\n", "Log\n", 38);
-    fails("directory /usr read", "directory /usr", 33);
-    fails("directory /usr read", "directory /usr all", 33);
-    fails("directory /usr read", "directory usr read", 33);
-    fails("directory ~/.panel", "directory ~me/.panel", 36);
-    fails("user\n", "user me\n", 34);
+    fails("log\n", "log all\n", 39);
+    fails("log\n", "Log\n", 39);
+    fails("directory /usr read", "directory /usr", 34);
+    fails("directory /usr read", "directory /usr all", 34);
+    fails("directory /usr read", "directory usr read", 34);
+    fails("directory ~/.panel", "directory ~me/.panel", 37);
+    fails("user\n", "user me\n", 35);
     fails("argument 1\n", "argument 1\nargument 2\n", 10);
     fails("# A small one.", "log", 1);
 }

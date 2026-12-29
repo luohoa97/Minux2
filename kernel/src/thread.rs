@@ -1,10 +1,11 @@
-//! Kernel threads and the round-robin scheduler.
+//! Kernel threads, and switching between them. Whose turn it is decides
+//! [`kcore::schedule`].
 //!
 //! Every function here must be called with the kernel's lock, which is how nearly all
 //! kernel code runs. A thread that turns interrupts on can be preempted by the timer.
 //!
-//! All CPUs take threads from one queue. Each has an idle thread for when that's empty,
-//! which only runs there and is never in the queue.
+//! All CPUs take threads from one schedule. Each has an idle thread for when none is
+//! ready, which only runs there and isn't in the schedule.
 
 use crate::{
     cpu::{self, FpuState},
@@ -22,6 +23,7 @@ use kcore::{
     frame::{FRAME_SIZE, Frame},
     ipc::Notifier,
     object::{ObjectId, THREAD_FRAMES},
+    schedule::{Schedule, Urgency},
 };
 
 pub const MAX_THREADS: usize = 512;
@@ -65,7 +67,7 @@ enum State {
     Empty,
     /// Made from untyped memory, but not started.
     New,
-    /// Waits for a CPU, in the queue.
+    /// Waits for a CPU.
     Ready,
     /// One CPU runs it.
     Running,
@@ -81,9 +83,6 @@ enum State {
 
 struct Thread {
     state: State,
-    /// Its neighbours in the queue: the thread before it and the one after.
-    previous: Option<usize>,
-    next: Option<usize>,
     /// Where the thread's registers are saved while it isn't running.
     stack_pointer: u64,
     fpu: FpuState,
@@ -116,8 +115,6 @@ impl Thread {
 
     const EMPTY: Self = Self {
         state: State::Empty,
-        previous: None,
-        next: None,
         stack_pointer: 0,
         fpu: FpuState::new(),
         thread_pointer: 0,
@@ -151,11 +148,9 @@ struct Scheduler {
     /// What the CPU's [`timer::cycles`] were when that started.
     since: [u64; MAX_CPUS],
     cpus: [Cpu; MAX_CPUS],
-    /// How many threads wait for a CPU.
-    ready: usize,
-    /// The one that has waited longest, and the last. In between, each knows the next.
-    first: Option<usize>,
-    last: Option<usize>,
+    schedule: Schedule<MAX_THREADS>,
+    /// Whether a thread became ready that maybe shouldn't wait for the timer.
+    woke: bool,
     /// All slots from this one on are empty, up to the idle threads. So only those before
     /// need a look.
     used: usize,
@@ -170,9 +165,8 @@ static mut SCHEDULER: Scheduler = Scheduler {
     current: [MAIN; MAX_CPUS],
     since: [0; MAX_CPUS],
     cpus: [Cpu::Busy; MAX_CPUS],
-    ready: 0,
-    first: None,
-    last: None,
+    schedule: Schedule::new(),
+    woke: false,
     used: 0,
     earliest: NEVER,
     awaited: None,
@@ -296,75 +290,116 @@ pub fn cpu_is_awake() {
     }
 }
 
-/// Wakes as many halted CPUs as there are threads for. This is only for when the lock
-/// becomes free, because until then this CPU may still run some itself.
+/// Finds CPUs for the threads that are ready: halted ones, or else one that runs a thread
+/// which can wait. This is only for when the lock becomes free, because until then this
+/// CPU may still run some itself.
 pub fn wake_cpus() {
     let scheduler = scheduler();
-    if scheduler.ready == 0 {
+    let ready = scheduler.schedule.ready();
+    if ready == 0 {
+        scheduler.woke = false;
         return;
     }
     let cpus = &mut scheduler.cpus[..smp::count()];
     let waking = cpus.iter().filter(|cpu| **cpu == Cpu::Waking).count();
-    let missing = scheduler.ready.saturating_sub(waking);
+    let mut missing = ready.saturating_sub(waking);
     let halted = cpus.iter_mut().enumerate();
     for (cpu, state) in halted.filter(|(_, s)| **s == Cpu::Halted).take(missing) {
         *state = Cpu::Waking;
         smp::interrupt(cpu, trap::RESCHEDULE);
+        missing -= 1;
+    }
+    if missing > 0 && scheduler.woke {
+        // If there are more, the CPU that switches comes here next.
+        scheduler.woke = preempt_for_next();
     }
 }
 
-/// Makes the other CPUs switch threads, if any are waiting that no idle CPU will take.
-pub fn preempt_others() {
-    let scheduler = scheduler();
-    let cpus = &scheduler.cpus[..smp::count()];
-    let idle = cpus.iter().filter(|cpu| **cpu != Cpu::Busy).count();
-    if scheduler.ready <= idle {
-        return;
+/// Makes the CPU whose thread can wait best switch to the next one, if that one shouldn't
+/// wait. Returns whether it did.
+fn preempt_for_next() -> bool {
+    count_all_cycles();
+    let Some(next) = next_ready() else {
+        return false;
+    };
+    let Scheduler {
+        schedule,
+        current,
+        cpus,
+        ..
+    } = scheduler();
+    let callers = ipc::callers();
+    let busy = (0..smp::count()).filter(|cpu| cpus[*cpu] == Cpu::Busy);
+    let Some(last) = schedule.last(busy.map(|cpu| current[cpu]), callers) else {
+        return false;
+    };
+    if !schedule.preempts(next, last, callers) {
+        return false;
     }
+    let cpu = current.iter().position(|slot| *slot == last);
+    // This can also be the same CPU. It gets the interrupt once it leaves the kernel.
+    smp::interrupt(cpu.expect("a CPU runs it"), trap::RESCHEDULE);
+    true
+}
+
+/// Makes the other CPUs switch threads, where one that waits should go first.
+pub fn preempt_others() {
+    count_all_cycles();
+    let Some(next) = next_ready() else { return };
+    let scheduler = scheduler();
+    let callers = ipc::callers();
     let this = smp::this_cpu();
-    for (cpu, state) in cpus.iter().enumerate() {
-        if cpu != this && *state == Cpu::Busy {
+    for cpu in (0..smp::count()).filter(|cpu| *cpu != this) {
+        let running = scheduler.current[cpu];
+        if scheduler.cpus[cpu] == Cpu::Busy && scheduler.schedule.is_before(next, running, callers)
+        {
             smp::interrupt(cpu, trap::RESCHEDULE);
         }
     }
 }
 
-/// Puts a thread at the end of the queue.
+/// Switches threads if one that waits should go before the current one.
+pub fn reschedule() {
+    let cpu = smp::this_cpu();
+    if scheduler().cpus[cpu] == Cpu::Busy {
+        count_cycles(cpu);
+        let Some(next) = next_ready() else { return };
+        let schedule = &scheduler().schedule;
+        if !schedule.is_before(next, current(), ipc::callers()) {
+            return;
+        }
+    }
+    run_next();
+}
+
+/// Lets a thread wait for a CPU that slept.
 fn make_ready(slot: usize) {
-    assert!(slot < MAX_THREADS);
     let scheduler = scheduler();
-    let last = scheduler.last.replace(slot);
-    let thread = &mut scheduler.threads[slot];
-    assert!(thread.state != State::Ready, "it's in the queue already");
-    thread.state = State::Ready;
-    (thread.previous, thread.next) = (last, None);
-    match last {
-        Some(last) => scheduler.threads[last].next = Some(slot),
-        None => scheduler.first = Some(slot),
-    }
-    scheduler.ready += 1;
+    scheduler.threads[slot].state = State::Ready;
+    scheduler.schedule.wake(slot);
+    scheduler.woke = true;
 }
 
-/// Takes a thread out of the queue, wherever it is there. The caller sets its new state.
-fn leave_queue(slot: usize) {
+/// The same for a new one.
+fn make_ready_first(slot: usize) {
     let scheduler = scheduler();
-    let thread = &mut scheduler.threads[slot];
-    assert!(thread.state == State::Ready);
-    let (previous, next) = (thread.previous.take(), thread.next.take());
-    match previous {
-        Some(previous) => scheduler.threads[previous].next = next,
-        None => scheduler.first = next,
-    }
-    match next {
-        Some(next) => scheduler.threads[next].previous = previous,
-        None => scheduler.last = previous,
-    }
-    scheduler.ready -= 1;
+    scheduler.threads[slot].state = State::Ready;
+    scheduler.schedule.start(slot);
+    scheduler.woke = true;
 }
 
-/// The thread that has waited longest for a CPU.
+/// The thread that should get the next free CPU.
 fn next_ready() -> Option<usize> {
-    scheduler().first
+    scheduler().schedule.next(ipc::callers())
+}
+
+/// Sets how urgent a thread is.
+pub fn set_urgency(slot: usize, urgency: Urgency) {
+    scheduler().schedule.set_urgency(slot, urgency);
+}
+
+pub fn urgency(slot: usize) -> Urgency {
+    scheduler().schedule.urgency(slot)
 }
 
 /// Creates a kernel thread that runs `entry(argument)` and ends when that
@@ -383,7 +418,10 @@ pub fn spawn(memory: &mut Memory, entry: Entry, argument: usize) -> Result<usize
         ..Thread::EMPTY
     };
     fill_slot(slot, new);
-    make_ready(slot);
+    if slot != MAIN {
+        scheduler().schedule.create(slot, MAIN);
+    }
+    make_ready_first(slot);
     Ok(slot)
 }
 
@@ -429,6 +467,7 @@ pub fn create(kernel: &mut AddressSpace, slot: usize, object: ObjectId) {
         ..Thread::EMPTY
     };
     fill_slot(slot, new);
+    scheduler().schedule.create(slot, current());
 }
 
 /// Removes a thread, whatever it is doing, also on another CPU. Returns the program,
@@ -436,11 +475,10 @@ pub fn create(kernel: &mut AddressSpace, slot: usize, object: ObjectId) {
 pub fn destroy(kernel: &mut AddressSpace, object: ObjectId) -> Option<Program> {
     let slot = find(object)?;
     assert!(slot != current(), "a thread can't destroy itself");
-    match threads()[slot].state {
-        State::Running => take_away(slot),
-        State::Ready => leave_queue(slot),
-        _ => {}
+    if threads()[slot].state == State::Running {
+        take_away(slot);
     }
+    scheduler().schedule.leave(slot);
     ipc::thread_ended(slot);
     let program = threads()[slot].program;
     let (cycles, cpu_time) = (threads()[slot].cycles, threads()[slot].cpu_time);
@@ -485,16 +523,30 @@ fn count_cycles(cpu: usize) {
     let scheduler = scheduler();
     // Another CPU's counter can be a little ahead of this one's.
     let ran = now.saturating_sub(scheduler.since[cpu]);
-    scheduler.threads[scheduler.current[cpu]].cycles += ran;
+    let slot = scheduler.current[cpu];
+    scheduler.threads[slot].cycles += ran;
+    if slot < MAX_THREADS {
+        scheduler.schedule.charge(slot, ran, ipc::callers());
+    }
     scheduler.since[cpu] = now;
+}
+
+fn count_all_cycles() {
+    for cpu in 0..smp::count() {
+        count_cycles(cpu);
+    }
+}
+
+/// Call this before the current thread starts or stops working for another one, so that
+/// the right ones pay for the time until now.
+pub fn settle() {
+    count_cycles(smp::this_cpu());
 }
 
 /// How long CPUs worked for the program that the thread belongs to, in microseconds.
 /// This never goes down.
 pub fn cpu_time(slot: usize) -> u64 {
-    for cpu in 0..smp::count() {
-        count_cycles(cpu);
-    }
+    count_all_cycles();
     let space = program_of(slot).space;
     let (mut cycles, mut last) = (0, 0);
     for thread in used_threads().iter().filter(|thread| thread.is_in(space)) {
@@ -581,7 +633,7 @@ pub fn start(object: ObjectId, program: Program) -> Result<(), Error> {
     let thread = &mut threads()[slot];
     thread.stack_pointer = stack_pointer;
     thread.program = Some(program);
-    make_ready(slot);
+    make_ready_first(slot);
     Ok(())
 }
 
@@ -625,7 +677,7 @@ pub fn wait_for_end(object: ObjectId) -> ExitStatus {
 
 /// The slot of a thread object. It has none after a reset that destroyed the
 /// thread but couldn't free the memory.
-fn find(object: ObjectId) -> Option<usize> {
+pub fn find(object: ObjectId) -> Option<usize> {
     let mut threads = used_threads().iter();
     threads.position(|t| t.object == Some(object))
 }
@@ -671,7 +723,8 @@ pub unsafe fn run_first() -> ! {
     let mut boot_stack_pointer = 0;
     trap::set_kernel_stack(stack_top(MAIN));
     assert!(next_ready() == Some(MAIN));
-    leave_queue(MAIN);
+    scheduler().schedule.run(MAIN);
+    scheduler().since[smp::this_cpu()] = timer::cycles();
     threads()[MAIN].state = State::Running;
     let stack_pointer = threads()[MAIN].stack_pointer;
     // SAFETY: the caller guarantees that the main thread is ready and never ran. The
@@ -680,15 +733,29 @@ pub unsafe fn run_first() -> ! {
     unreachable!("nothing switches back to the boot stack");
 }
 
-/// Lets the next ready thread run. Returns when it's this thread's turn again,
-/// with false if no other thread was ready.
+/// Lets the threads that are ready go first, for about one turn. Returns with false if
+/// there were none.
 pub fn yield_now() -> bool {
+    let current = current();
+    if threads()[current].state == State::Running {
+        settle();
+        scheduler().schedule.yield_turn(current, ipc::callers());
+    }
+    run_next()
+}
+
+/// Lets the next ready thread run. Returns when it's this thread's turn again, with false
+/// if no other thread was ready.
+fn run_next() -> bool {
     let current = current();
     let next = match (next_ready(), threads()[current].state) {
         (None, State::Running | State::Idle) => return false,
         (None, _) => idle_slot(smp::this_cpu()),
         (Some(next), State::Running) => {
-            make_ready(current);
+            // Before it waits, because the time until now can change its place.
+            settle();
+            scheduler().threads[current].state = State::Ready;
+            scheduler().schedule.stop(current);
             next
         }
         (Some(next), _) => next,
@@ -704,7 +771,7 @@ fn switch_to(next: usize) {
     count_cycles(cpu);
     let state = match threads()[next].state {
         State::Ready => {
-            leave_queue(next);
+            scheduler().schedule.run(next);
             threads()[next].state = State::Running;
             Cpu::Busy
         }
@@ -750,7 +817,7 @@ pub fn current() -> usize {
 /// `deadline`, which is an error.
 pub fn block(deadline: u64) -> Wake {
     set_blocked(deadline);
-    yield_now();
+    run_next();
     wake_result()
 }
 
@@ -792,6 +859,8 @@ fn set_blocked(deadline: u64) {
     let thread = &mut threads()[current()];
     thread.state = State::Blocked;
     thread.deadline = deadline;
+    settle();
+    scheduler().schedule.leave(current());
     let earliest = &mut scheduler().earliest;
     *earliest = deadline.min(*earliest);
 }
@@ -838,7 +907,8 @@ extern "C" fn finish() -> ! {
 /// this CPU has the lock until then.
 fn leave(state: State) -> ! {
     threads()[current()].state = state;
-    yield_now();
+    scheduler().schedule.leave(current());
+    run_next();
     unreachable!("an ended thread ran again");
 }
 

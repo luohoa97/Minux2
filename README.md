@@ -133,9 +133,13 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 
 `cargo xtask run --cores 2` gives Minux two CPUs. It uses up to 16 and leaves the rest off. `--cores 1` helps to find out whether a bug has to do with several CPUs. Tests have one CPU if they check a single part, and four if they boot what people get. `cargo xtask test --cores 4` gives four to all of them, except for the `stress` tests, which always have one, two and four.
 
-Programs run on all CPUs at once, but the kernel runs on one at a time. A CPU takes the kernel's only lock when a program makes a syscall or an interrupt arrives, and gives it back when it returns to a program or has nothing to do. All CPUs take the next thread from the same queue. When memory is taken from a program, the kernel first makes every CPU that runs the program forget it, and when a program is killed while it runs, its CPU drops it before its memory is used again.
+Programs run on all CPUs at once, but the kernel runs on one at a time. A CPU takes the kernel's only lock when a program makes a syscall or an interrupt arrives, and gives it back when it returns to a program or has nothing to do. When memory is taken from a program, the kernel first makes every CPU that runs the program forget it, and when a program is killed while it runs, its CPU drops it before its memory is used again.
 
 The first CPU handles the interrupts of all devices. A program with a single thread doesn't get faster with more CPUs.
+
+If more threads want a CPU than there are, the one that got the least time so far is next. So programs that use all they can get end up with the same share, as a thread that starts others passes on the time it used. A thread that wakes up takes the CPU of one that has worked for longer, right away. That's what keeps the mouse, typing and windows quick while other programs are busy, and the kernel doesn't need to know which programs those are. If a thread sleeps for long, that doesn't earn it more than about 20 ms of this.
+
+Services can be more urgent than others: `background`, `normal`, `high` or `highest`, by a line `urgency` in init's service list. Each has four times the share of the one before. That only matters when there isn't enough time for everyone, and even then everyone gets some. In Minux's own lists, the drivers for input and sound and the sound service have `highest`, and the compositor and the screen's driver `high`. All else is `normal`. Any program can make its own threads less urgent, for good. Making one more urgent needs a capability, which only init has. A service that answers a call is as urgent as whoever waits for that, and the time counts for both, so programs can't use services to get more. A program with many threads still gets more than one with a single thread.
 
 The kernel counts how long CPUs work for each program, over all its threads. A program can always ask that about itself. For another one it needs a capability to one of its threads, which only the program that started it has. In fish, `time` shows it. The kernel's own work isn't told apart, so all of it counts as "usr" and "sys" is always 0. If a program starts others itself, their time is only known to that program.
 
@@ -161,6 +165,11 @@ Each proof starts from any valid state and shows that one operation is correct a
 | A thread that waits for calls and a notification at once gets one or the other, and only what was there for it | 3 threads |
 | When a call or wait times out, no message, reply or notification can reach that thread any more, and no other thread is affected | 3 threads |
 | When a server ends, its caller is released, and when an endpoint or notification is destroyed, no thread stays blocked on it | 3 threads |
+| The next thread to run is one that waits, and no other that waits is before it | 3 threads |
+| A thread that works for long enough goes behind one that waits, however urgent they are, so nobody starves | 3 threads |
+| Work costs whoever does it and whoever waits for its result, and nobody else | 3 threads |
+| Whoever yields lets one that waits go first, together with those who wait for its answer | 3 threads |
+| Sleeping, waking up and starting threads never gets a thread further ahead than a fixed limit, and a new thread is as urgent as its maker | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
 The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
@@ -225,7 +234,7 @@ The triangle is a real program from Weston, which knows nothing about Minux. Esc
 - All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
 - If the driver crashes while the GPU draws the desktop, Weston or labwc starts again, and all windows close. Without `--gpu`, they stay. Programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
 
-The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` and `labwc-egl` run the triangle on a desktop that the GPU draws. All need a GPU or Xvfb, and are left out otherwise.
+The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` and `labwc-egl` run the triangle on a desktop that the GPU draws. All need a GPU or Xvfb, and are left out otherwise. `fish-gpu` and `weston-gpu` also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
 
 ## labwc
 
