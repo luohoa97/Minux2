@@ -325,7 +325,7 @@ const WESTON: Service = Service {
     // the panel and the background.
     argument: client_badge(1) | client_badge(3) << 32,
     frames: 1600,
-    uses: &[FROM_FILES, FROM_POOL, USES_SCREEN],
+    uses: &[FROM_FILES, FROM_POOL],
     // It makes a path from this, but there is no such directory.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
     extras: &[
@@ -336,6 +336,7 @@ const WESTON: Service = Service {
         Extra::Log,
         WESTON_SETTINGS,
         Extra::Pool,
+        CALLS_SCREEN,
     ],
     ..NAME_SERVER
 };
@@ -363,10 +364,8 @@ const SCREEN_DRIVER: Service = Service {
     ..NAME_SERVER
 };
 
-const USES_SCREEN: Use = Use {
-    role: "gpu",
-    provider: "gpu",
-};
+/// Lets a compositor use the screen, and go on when the driver crashes.
+const CALLS_SCREEN: Extra = Extra::Calls(SCREEN_DRIVER.name);
 
 const USES_WESTON: &[Use] = &[Use {
     role: "compositor",
@@ -568,7 +567,7 @@ const CONTROL_WINDOWS: u8 = 2;
 /// See what's on the screen.
 const TAKE_SCREENSHOTS: u8 = 4;
 
-const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 9] {
+const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 10] {
     [
         Extra::OwnSpace,
         // As for Weston.
@@ -580,6 +579,7 @@ const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 9] {
         FONTS,
         FONT_SETTINGS,
         Extra::Pool,
+        CALLS_SCREEN,
     ]
 }
 
@@ -589,7 +589,7 @@ const LABWC: Service = Service {
     argument: labwc_argument(1, &[]),
     // Newer compilers make its program larger.
     frames: 2950,
-    uses: &[FROM_FILES, FROM_POOL, USES_SCREEN],
+    uses: &[FROM_FILES, FROM_POOL],
     environment: &[
         ("XDG_RUNTIME_DIR", "/var/run"),
         // There is no graphics card, so it doesn't have to look for one.

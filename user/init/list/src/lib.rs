@@ -28,7 +28,7 @@
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
 //! `ask-for-files`, `restart`, `power`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading), `network RULES`,
-//! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `endpoint` and `opener NAME...`.
+//! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`, `endpoint` and `opener NAME...`.
 
 #![no_std]
 
@@ -148,6 +148,10 @@ pub enum Extra<'a> {
     /// Lets the program find out where its memory is, to tell a device. The device can
     /// use any memory, so this program is as trusted as the kernel.
     Dma,
+    /// Lets the program call another service without depending on it. The program starts
+    /// without waiting for that one, goes on when it crashes, and can call it again
+    /// once it's back.
+    Calls(&'a str),
     /// The endpoint where others call it. With this it can make copies that tell
     /// callers apart, and hand them out.
     OwnEndpoint,

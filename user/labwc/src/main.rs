@@ -50,6 +50,8 @@ const TERMINAL: Notification = Notification(EXTRAS + 5);
 /// The fonts, and which of them to use for what, both only to read.
 const FONTS: Endpoint = Endpoint(EXTRAS + 6);
 const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 7);
+/// The driver for the screen. The pool comes before it.
+const SCREEN_DRIVER: Endpoint = Endpoint(EXTRAS + 9);
 
 unsafe extern "C" {
     fn labwc_main(count: c_int, arguments: *mut *mut c_char) -> c_int;
@@ -69,7 +71,7 @@ fn run(argument: u64) -> Result<i32, Error> {
     let (driver, rights) = (argument & 0xffff_ffff, (argument >> 32) as u32);
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
-    wlroots::open_screen(SPACE, MEMORY)?;
+    wlroots::open_screen(SCREEN_DRIVER, SPACE, MEMORY)?;
     connections::allow(ENDPOINT, driver, None)?;
     RIGHTS.store(rights, Relaxed);
     // Without it, there are labwc's own settings.

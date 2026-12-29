@@ -950,6 +950,16 @@ impl Init {
                 copy(endpoint, rights::ALL, 0)?,
                 rights::SEND | rights::GRANT,
             ),
+            Extra::Calls(name) => {
+                let called = self.services.iter().position(|s| s.name == name);
+                let called = self.running[called.expect("checked before")];
+                let endpoint = called.expect("every service has one").endpoint;
+                let badge = client_badge(i);
+                (
+                    copy(endpoint, rights::SEND | rights::GRANT, badge)?,
+                    rights::SEND,
+                )
+            }
             Extra::Opener(names) => {
                 // One with the same names does the same, so it doesn't matter which it is.
                 let opener = self.openers().position(|other| other == names);

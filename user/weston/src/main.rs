@@ -35,7 +35,6 @@ use pixman as _;
 use rt::{
     Endpoint, Log,
     gpu::{Area, News, Screen},
-    names,
     pool::Account,
     service::EXTRAS,
     shell, start,
@@ -51,6 +50,8 @@ const ENDPOINT: u64 = EXTRAS + 2;
 const LOG: Log = Log(EXTRAS + 3);
 /// The directory with the settings, only to read.
 const SETTINGS: Endpoint = Endpoint(EXTRAS + 4);
+/// The driver for the screen. The pool comes before it.
+const SCREEN_DRIVER: Endpoint = Endpoint(EXTRAS + 6);
 
 /// Where pictures for the screen are. Nothing else here uses addresses from here on.
 const PICTURES: u64 = 0x50_0000_0000;
@@ -94,10 +95,9 @@ fn run(argument: u64) -> Result<i32, Error> {
     let (driver, panel) = (argument & 0xffff_ffff, argument >> 32);
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
-    let driver_of_screen = names::look_up("gpu").map_err(|_| Error::NoDevice)?;
     let pool = Account(start::capability(shell::POOL)?);
     // SAFETY: nothing else uses these addresses.
-    let screen = unsafe { Screen::open(driver_of_screen, SPACE, MEMORY, pool, PICTURES) }?;
+    let screen = unsafe { Screen::open(SCREEN_DRIVER, SPACE, MEMORY, pool, PICTURES) }?;
     let (width, height) = screen.size();
     SCREEN.0.replace(Some(screen));
     connections::allow(ENDPOINT, driver, Some(panel))?;

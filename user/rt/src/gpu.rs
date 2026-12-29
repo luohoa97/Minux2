@@ -49,6 +49,9 @@ pub const LEAST: (u32, u32) = (320, 200);
 /// lets a compositor think.
 const PATIENCE: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
+/// How often to ask for the first picture.
+const TRIES: u32 = 8;
+
 /// How many frames a picture has.
 pub fn frames_for(width: u32, height: u32) -> u64 {
     (u64::from(width) * u64::from(height) * size_of::<Color>() as u64).div_ceil(FRAME_SIZE)
@@ -176,7 +179,14 @@ impl Screen {
             number: 0,
             wanted: (0, 0),
         };
-        let [width, height, ..] = screen.ask(SIZE, [0; 4])?;
+        let mut tries = 0;
+        let [width, height, ..] = loop {
+            // The driver may still be starting.
+            match screen.ask(SIZE, [0; 4]) {
+                Err(Error::TimedOut) if tries < TRIES => tries += 1,
+                result => break result?,
+            }
+        };
         screen.wanted = (width as u32, height as u32);
         screen.replace(width as u32, height as u32)?;
         Ok(screen)
@@ -224,10 +234,12 @@ impl Screen {
             return Err(Error::BadArgument);
         }
         let new = 1 - self.place;
-        let result = self.hand_over(new, frames_for(width, height)).and_then(|()| {
-            let size = [width.into(), height.into(), 0, 0];
-            self.ask(PICTURE, size)
-        });
+        let result = self
+            .hand_over(new, frames_for(width, height))
+            .and_then(|()| {
+                let size = [width.into(), height.into(), 0, 0];
+                self.ask(PICTURE, size)
+            });
         let old = match result {
             Ok([number, ..]) => {
                 (self.width, self.height) = (width, height);

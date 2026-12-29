@@ -25,7 +25,6 @@ argument caller ps2 panel
 frames 1600
 use files files
 use memory memory
-use gpu gpu
 env XDG_RUNTIME_DIR /var/run
 space
 memory 128
@@ -33,6 +32,7 @@ endpoint
 log
 directory /etc/xdg/weston read
 pool
+calls gpu
 keep answering
 
 service panel

@@ -18,8 +18,8 @@ use libwayland as _;
 use minux_libc as _;
 use pixman as _;
 use rt::{
+    Endpoint,
     gpu::{Area, News, Screen},
-    names,
     pool::Account,
     shell, start,
 };
@@ -35,11 +35,10 @@ unsafe impl Sync for Shared {}
 
 static SCREEN: Shared = Shared(RefCell::new(None));
 
-/// Takes the screen from its driver, which the program must be able to find as `gpu`. Pictures
+/// Takes the screen from its driver, which is `driver`. Pictures
 /// come from its account in the pool, and page tables from `memory`. Only the thread that
 /// called this may use wlroots.
-pub fn open_screen(space: u64, memory: u64) -> Result<(), Error> {
-    let driver = names::look_up("gpu").map_err(|_| Error::NoDevice)?;
+pub fn open_screen(driver: Endpoint, space: u64, memory: u64) -> Result<(), Error> {
     let pool = Account(start::capability(shell::POOL)?);
     let mut place = SCREEN.0.borrow_mut();
     if place.is_some() {

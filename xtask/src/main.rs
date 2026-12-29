@@ -147,14 +147,19 @@ enum Step {
     Pixel(usize, usize, u32),
     /// Waits for some milliseconds, for what can't be seen.
     Pause(u64),
+    /// Changes the size of the window that shows the screen. [`Point`] goes on
+    /// as if it still had 1280 by 800 pixels.
+    Resize(u16, u16),
+    /// Waits until the screen has this size.
+    Size(usize, usize),
     /// Presses the computer's power button.
     PowerButton,
     /// Stops the virtual machine, like pulling the plug.
     Quit,
 }
 use Step::{
-    Attach, Button, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, RightButton, Screen,
-    Serial, Shake, Terminal, Type, Wheel, Wiggle, Window,
+    Attach, Button, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, Resize, RightButton,
+    Screen, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -1884,6 +1889,103 @@ const TESTS: &[Test] = &[
             "Exited(0)",
             "Exited(0)",
             "init: all done",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // Weston follows the window. When its driver restarts, all programs stay.
+        name: "weston-screen",
+        slow: true,
+        options: "exit argument=18",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &[
+            "gpu: using the graphics card",
+            "init: restarting gpu: someone asked for it",
+            "init: fish finished: ",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Resize(1500, 900),
+            Size(1500, 900),
+            // The panel, the background, and the window where it was.
+            Pixel(1200, 16, 0x2e_2b_2a),
+            Pixel(1450, 850, 0x8a_84_81),
+            Terminal(489, 159, "> _"),
+            Resize(1024, 768),
+            Size(1024, 768),
+            Pixel(600, 16, 0x29_27_26),
+            Terminal(489, 159, "> _"),
+            // A white part of the pointer, which is in the middle.
+            Point(640, 400),
+            Pixel(513, 386, 0xff_ff_ff),
+            Keys("s e t spc k spc y e s ret"),
+            Keys("s e r v i c e spc r e s t a r t spc g p u ret"),
+            Log("init: restarting gpu"),
+            Keys("e c h o spc shift-4 k ret"),
+            Terminal(489, 159, "\nyes\n"),
+            Size(1024, 768),
+            Pixel(600, 16, 0x29_27_26),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // The same without a graphics card, where the size can't change.
+        name: "weston-screen-plain",
+        slow: true,
+        options: "exit argument=18",
+        system: true,
+        disk: true,
+        graphics_card: false,
+        output: &[
+            "gpu: using the picture from the bootloader",
+            "init: restarting gpu: someone asked for it",
+            "init: fish finished: ",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Keys("s e t spc k spc y e s ret"),
+            Keys("s e r v i c e spc r e s t a r t spc g p u ret"),
+            Log("init: restarting gpu"),
+            Keys("e c h o spc shift-4 k ret"),
+            Terminal(489, 159, "\nyes\n"),
+            Pixel(600, 16, 0x29_27_26),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "labwc-screen",
+        options: "exit argument=27",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &[
+            "init: restarting gpu: someone asked for it",
+            "init: fish finished: ",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(280, 170, "> _"),
+            Resize(1500, 900),
+            Size(1500, 900),
+            Terminal(280, 170, "> _"),
+            Resize(1024, 768),
+            Size(1024, 768),
+            Keys("s e t spc k spc y e s ret"),
+            Keys("s e r v i c e spc r e s t a r t spc g p u ret"),
+            Log("init: restarting gpu"),
+            Keys("e c h o spc shift-4 k ret"),
+            Terminal(280, 170, "\nyes\n"),
+            Size(1024, 768),
+            Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
     },
@@ -3782,7 +3884,14 @@ fn boot_test(
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
-    let mut qemu = qemu(cd, memory, cores, test.absolute_mouse, test.graphics_card, disks);
+    let mut qemu = qemu(
+        cd,
+        memory,
+        cores,
+        test.absolute_mouse,
+        test.graphics_card,
+        disks,
+    );
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
@@ -3795,6 +3904,8 @@ fn boot_test(
         .arg("-qmp")
         .arg(format!("unix:{},server=on,wait=off", socket.display()))
         .args(["-display", "none"])
+        .arg("-vnc")
+        .arg(format!("unix:{}", viewer_socket(iso).display()))
         .arg("-serial")
         .arg(format!("file:{}", log.display()))
         .arg("-serial")
@@ -3843,6 +3954,7 @@ fn boot_test(
     // QEMU removes it too, unless it was killed.
     let _ = fs::remove_file(&socket);
     let _ = fs::remove_file(serial_socket(iso));
+    let _ = fs::remove_file(viewer_socket(iso));
     let output = String::from_utf8_lossy(&fs::read(&log)?).into_owned();
     steps.map_err(|error| format!("{error}, serial output:\n{output}"))?;
     let Some(status) = status else {
@@ -3931,6 +4043,45 @@ fn point(iso: &Path, x: u32, y: u32) -> Result<()> {
     Ok(())
 }
 
+/// Changes the size of the window that shows the screen, like dragging its corner. Tests
+/// have no window, but QEMU treats someone who watches over VNC in the same way.
+fn resize(iso: &Path, width: u16, height: u16) -> Result<()> {
+    let socket = UnixStream::connect(viewer_socket(iso))?;
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let read = |count: usize| -> Result<Vec<u8>> {
+        let mut bytes = vec![0; count];
+        (&socket).read_exact(&mut bytes)?;
+        Ok(bytes)
+    };
+    let write = |bytes: &[u8]| (&socket).write_all(bytes);
+    // The version, no password, and that others may watch too.
+    let version = read(12)?;
+    write(&version)?;
+    let kinds = read(1)?[0];
+    read(kinds.into())?;
+    write(&[1])?;
+    if read(4)? != [0; 4] {
+        return Err("QEMU lets nobody watch".into());
+    }
+    write(&[1])?;
+    let screen = read(24)?;
+    let name = u32::from_be_bytes(screen[20..].try_into()?);
+    read(name as usize)?;
+    // SetDesktopSize, with one screen that is as large.
+    let [[a, b], [c, d]] = [width, height].map(u16::to_be_bytes);
+    let mut message = vec![251, 0, a, b, c, d, 1, 0];
+    message.extend([0; 8]);
+    message.extend([a, b, c, d, 0, 0, 0, 0]);
+    write(&message)?;
+    // QEMU forgets what it didn't read when this hangs up.
+    thread::sleep(Duration::from_millis(200));
+    Ok(())
+}
+
+fn viewer_socket(iso: &Path) -> PathBuf {
+    control_socket(iso).with_extension("vnc")
+}
+
 /// A disk for the virtual machine.
 struct Drive<'a> {
     path: &'a Path,
@@ -3971,9 +4122,8 @@ fn has_graphics_card() -> bool {
         let output = Command::new("qemu-system-x86_64")
             .args(["-device", "help"])
             .output();
-        output.is_ok_and(|output| {
-            String::from_utf8_lossy(&output.stdout).contains("\"virtio-vga\"")
-        })
+        output
+            .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("\"virtio-vga\""))
     });
     *ANSWER
 }
@@ -4309,6 +4459,15 @@ impl Step {
                     thread::sleep(Duration::from_millis(milliseconds));
                     true
                 }
+                Resize(width, height) => {
+                    resize(iso, width, height)?;
+                    true
+                }
+                Size(width, height) => {
+                    let picture = Picture::take(monitor, iso)?;
+                    last = format!("{} by {}", picture.width, picture.height);
+                    (picture.width, picture.height) == (width, height)
+                }
                 PowerButton => {
                     writeln!(monitor, "system_powerdown")?;
                     true
@@ -4336,6 +4495,8 @@ impl Step {
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
             Pause(_) => "ended during a pause".into(),
+            Resize(..) => "ended before the window got another size".into(),
+            Size(width, height) => format!("the screen never was {width} by {height}, but {last}"),
             PowerButton => "ended before someone pressed the power button".into(),
             Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | RightButton(_) | Shake(_) | Wheel(_) | Wiggle(_) => {

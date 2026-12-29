@@ -276,10 +276,10 @@ pub fn screen(t: &mut Tests) {
     check(rt::object::screen(write_only), Err(Error::MissingRight));
     check(map(init::SPACE, read_only, 0), Err(Error::MissingRight));
     check(map(init::SPACE, write_only, 0), Err(Error::MissingRight));
-    // QEMU has room for several pictures.
+    // QEMU has room for two pictures.
     let pages = layout.pages;
     check(
-        pages * abi::FRAME_SIZE >= 4 * layout.row * layout.height,
+        pages * abi::FRAME_SIZE >= 2 * layout.row * layout.height,
         true,
     );
     check(

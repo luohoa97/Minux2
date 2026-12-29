@@ -24,14 +24,13 @@ frames 1600
 use files files
 use memory memory
 env XDG_RUNTIME_DIR /var/run
-screen
 space
 memory 128
 endpoint
-ports 0x1ce 0x1d0
 log
 directory /etc/xdg/weston read
 pool
+calls gpu
 keep answering
 
 service launcher
@@ -229,4 +228,17 @@ takes-users-along
 log
 endpoint
 all-memory
+keep answering
+
+service gpu
+program gpu
+frames 256
+use memory memory
+virtio 16 0
+dma
+screen
+ports 0x1ce 0x1d0
+space
+memory 96
+log
 keep answering

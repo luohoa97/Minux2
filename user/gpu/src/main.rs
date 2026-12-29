@@ -155,7 +155,9 @@ fn find_output() -> Result<(Output, (u32, u32)), Error> {
                 return Ok((Output::Card(card), size.unwrap_or((1280, 800))));
             }
             Err(problem) => {
-                let _ = LOG.line(format_args!("gpu: can't use the graphics card: {problem:?}"));
+                let _ = LOG.line(format_args!(
+                    "gpu: can't use the graphics card: {problem:?}"
+                ));
             }
         }
     }
