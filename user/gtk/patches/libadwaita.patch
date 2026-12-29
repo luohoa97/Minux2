@@ -1,0 +1,57 @@
+diff --git a/src/adw-gtkbuilder-utils-private.h b/src/adw-gtkbuilder-utils-private.h
+index f49c91e..bbfe942 100644
+--- a/src/adw-gtkbuilder-utils-private.h
++++ b/src/adw-gtkbuilder-utils-private.h
+@@ -26,6 +26,13 @@
+ 
+ #include <gtk/gtk.h>
+ 
++/* GTK has these too, and in a static program they meet. */
++#define _gtk_builder_check_parent _adw_gtk_builder_check_parent
++#define _gtk_builder_prefix_error _adw_gtk_builder_prefix_error
++#define _gtk_builder_error_unhandled_tag _adw_gtk_builder_error_unhandled_tag
++#define _gtk_builder_parser_translate _adw_gtk_builder_parser_translate
++#define gtk_buildable_child_deprecation_warning _adw_gtk_buildable_child_deprecation_warning
++
+ G_BEGIN_DECLS
+ 
+ gboolean _gtk_builder_check_parent (GtkBuilder                *builder,
+diff --git a/src/adw-main.c b/src/adw-main.c
+index 0acd82c..bcbcfed 100644
+--- a/src/adw-main.c
++++ b/src/adw-main.c
+@@ -60,6 +60,11 @@ init_debug (void)
+     g_warning ("Invalid value for ADW_DEBUG_ADAPTIVE_PREVIEW: %s (Expected 0 or 1)", env);
+ }
+ 
++/* In a static program, only what something asks for is there. The demo has an
++ * `adw_get_resource` of its own. */
++extern GResource *adw_library_get_resource (void);
++extern GResource *adw_stylesheet_get_resource (void);
++
+ /**
+  * adw_init:
+  *
+@@ -83,6 +88,9 @@ adw_init (void)
+ 
+   gtk_init ();
+ 
++  g_resources_register (adw_library_get_resource ());
++  g_resources_register (adw_stylesheet_get_resource ());
++
+   bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
+ #ifdef G_OS_WIN32
+   bindtextdomain (GETTEXT_PACKAGE, adw_get_localedir ());
+diff --git a/src/meson.build b/src/meson.build
+index 6139def..ac28213 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -7,7 +7,7 @@ libadwaita_resources = gnome.compile_resources(
+   'adw-resources',
+   'adwaita.gresources.xml',
+   source_dir: meson.current_source_dir(),
+-  c_name: 'adw',
++  c_name: 'adw_library',
+ )
+ 
+ adw_public_enum_headers = [

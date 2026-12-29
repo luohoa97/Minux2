@@ -1,0 +1,2 @@
+option('libsass', type: 'string', description: 'Where the source of the library is')
+option('sassc', type: 'string', description: 'Where the source of the program is')

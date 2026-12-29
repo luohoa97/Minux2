@@ -1,0 +1,79 @@
+diff --git a/demos/meson.build b/demos/meson.build
+index d6034e2..5936769 100644
+--- a/demos/meson.build
++++ b/demos/meson.build
+@@ -10,7 +10,6 @@ if meson.version().version_compare('>= 1.8.0')
+   demo_kwargs += { 'android_exe_type': 'application' }
+ endif
+ 
+-subdir('gtk-demo')
+ subdir('node-editor')
+ subdir('widget-factory')
+ subdir('print-editor')
+diff --git a/gtk/gtkbuilder.c b/gtk/gtkbuilder.c
+index 101c78d..19b4d48 100644
+--- a/gtk/gtkbuilder.c
++++ b/gtk/gtkbuilder.c
+@@ -385,6 +385,7 @@
+ #include <stdlib.h>
+ #include <string.h> /* strlen */
+ 
++#include "svg/gtksvg.h"
+ #include "gtkbuilderprivate.h"
+ 
+ #include "gtkbuildableprivate.h"
+@@ -2642,6 +2643,14 @@ gtk_builder_value_from_string_type (GtkBuilder   *builder,
+             }
+ 
+           filename = _gtk_builder_get_resource_path (builder, string);
++          /* Textures from SVG need a loader from librsvg. GTK can draw these itself. */
++          if (filename != NULL && g_str_has_suffix (filename, ".svg") &&
++              G_VALUE_HOLDS (value, GDK_TYPE_PAINTABLE))
++            {
++              g_value_take_object (value, gtk_svg_new_from_resource (filename));
++              g_free (filename);
++              return TRUE;
++            }
+           if (filename != NULL)
+             {
+               texture = gdk_texture_new_from_resource (filename);
+diff --git a/gtk/gtkbuilderscope.c b/gtk/gtkbuilderscope.c
+index 0fb578e..91ab9ce 100644
+--- a/gtk/gtkbuilderscope.c
++++ b/gtk/gtkbuilderscope.c
+@@ -274,6 +274,22 @@ gtk_builder_cscope_get_type_from_name (GtkBuilderScope *scope,
+     return type;
+ 
+   gtk_test_register_all_types ();
++
++  /* A static program can't look for GLib's types by name, so these have to be known. */
++  g_type_ensure (G_TYPE_BINDING_GROUP);
++  g_type_ensure (G_TYPE_SIGNAL_GROUP);
++  g_type_ensure (G_TYPE_BYTES_ICON);
++  g_type_ensure (G_TYPE_EMBLEM);
++  g_type_ensure (G_TYPE_EMBLEMED_ICON);
++  g_type_ensure (G_TYPE_FILE_ICON);
++  g_type_ensure (G_TYPE_LIST_MODEL);
++  g_type_ensure (G_TYPE_LIST_STORE);
++  g_type_ensure (G_TYPE_MENU);
++  g_type_ensure (G_TYPE_PROPERTY_ACTION);
++  g_type_ensure (G_TYPE_SIMPLE_ACTION);
++  g_type_ensure (G_TYPE_SIMPLE_ACTION_GROUP);
++  g_type_ensure (G_TYPE_THEMED_ICON);
++
+   type = g_type_from_name (type_name);
+ 
+   return type;
+diff --git a/gtk/meson.build b/gtk/meson.build
+index ab718b0..1fb0f30 100644
+--- a/gtk/meson.build
++++ b/gtk/meson.build
+@@ -1072,7 +1072,7 @@ libgtk_static = static_library('gtk',
+   gnu_symbol_visibility: symbol_visibility,
+ )
+ 
+-libgtk = shared_library('gtk-4',
++libgtk = library('gtk-4',
+   c_args: gtk_cargs + common_cflags,
+   include_directories: [confinc, gdkinc, gskinc, gtkinc],
+   dependencies: gtk_deps + [libgtk_css_dep, libgtk_svg_dep, libgdk_dep, libgsk_dep],
