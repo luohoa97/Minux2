@@ -115,6 +115,15 @@ output_test(struct wlr_output *output, const struct wlr_output_state *state)
 	return true;
 }
 
+/* The last frame, which has all of the screen. */
+static struct wlr_buffer *last_frame;
+
+struct wlr_buffer *
+minux_last_frame(void)
+{
+	return last_frame;
+}
+
 static bool
 draw(struct backend *backend, const struct wlr_output_state *state)
 {
@@ -158,6 +167,8 @@ draw(struct backend *backend, const struct wlr_output_state *state)
 		backend->is_new = false;
 	}
 	wlr_buffer_end_data_ptr_access(state->buffer);
+	wlr_buffer_unlock(last_frame);
+	last_frame = wlr_buffer_lock(state->buffer);
 	return true;
 }
 
@@ -200,6 +211,8 @@ output_destroy(struct wlr_output *output)
 {
 	struct backend *backend = of_output(output);
 
+	wlr_buffer_unlock(last_frame);
+	last_frame = NULL;
 	wlr_output_finish(output);
 	wl_event_source_remove(backend->timer);
 	wl_event_source_remove(backend->look_timer);
@@ -296,12 +309,17 @@ now(void)
 	return time.tv_sec * 1000 + time.tv_nsec / 1000000;
 }
 
+/* A compositor can set this, and hears of each key, click and motion before anything else. */
+void (*minux_before_input)(void);
+
 static void
 handle_input(struct backend *backend, const uint64_t event[4])
 {
 	struct wlr_pointer *pointer = &backend->pointer;
 	bool is_down = event[2] != 0;
 
+	if (minux_before_input)
+		minux_before_input();
 	switch (event[0]) {
 	case KEY: {
 		struct wlr_keyboard_key_event key = {

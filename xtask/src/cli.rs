@@ -33,6 +33,9 @@ pub enum Task {
         #[arg(default_value = "weston", value_parser = Names(modes, What::parse))]
         #[arg(value_hint = ValueHint::FilePath)]
         what: What,
+        /// Let programs draw on this computer's GPU, for Weston's and labwc's desktops
+        #[arg(long)]
+        gpu: bool,
     },
     /// Make the container images that distros start from
     Base,
@@ -226,6 +229,7 @@ mod tests {
     fn understands_what_people_type() {
         let run = |mode| Task::Run {
             what: What::Mode(mode),
+            gpu: false,
         };
         let test = |name: &str| Task::Test { name: name.into() };
         for (line, task, cores) in [
@@ -243,7 +247,9 @@ mod tests {
             assert_eq!((read.task, read.cores), (task, cores), "{line}");
         }
         let image = What::Image("a/b.tar".into());
-        assert_eq!(read("run a/b.tar").unwrap().task, Task::Run { what: image });
+        let gpu = true;
+        let task = Task::Run { what: image, gpu };
+        assert_eq!(read("run a/b.tar --gpu").unwrap().task, task);
     }
 
     #[test]
