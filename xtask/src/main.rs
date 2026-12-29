@@ -1238,6 +1238,40 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // What a program could do to the shell through their terminal.
+    Test {
+        name: "fish-terminal-rights",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("cat /usr/bin/cat > cat\r"),
+            Serial("\x1b]133;D;0"),
+            // It wants everything that someone types, and gets nothing before its turn.
+            Type("./cat /dev/tty &\r"),
+            Serial("click_events=1\x1b\\\x1b[92mme"),
+            Pause(500),
+            Type("echo one-(uname)\r"),
+            Serial("one-Minux\r\n"),
+            Type("echo two-(uname) | cat\r"),
+            Serial("two-Minux\r\n"),
+            Type("jobs; fg\r"),
+            Serial("running\t./cat /dev/tty &"),
+            Serial("Send job 1 (./cat /dev/tty &) to foreground"),
+            Pause(500),
+            Type("its turn\r"),
+            Serial("its turn\r\nits turn\r\n"),
+            Type("\x03"),
+            Pause(500),
+            Type("echo three-(uname)\r"),
+            Serial("three-Minux\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
     // Programs that didn't come with the system.
     Test {
         name: "fish-downloads",
@@ -1643,6 +1677,30 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("init: fish-2 finished: it used terminal-2"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // The terminal doesn't type what a program put into the window's title.
+        name: "weston-title",
+        options: "exit argument=18",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(139, 159, "> _"),
+            // The title is "typed" and Enter.
+            Keys("p r i n t f spc apostrophe backslash e bracket_right 2 semicolon"),
+            Keys("t y p e d backslash r backslash a backslash e bracket_left 2 1 t apostrophe"),
+            Keys("semicolon spc c a t ret"),
+            // Only the answer around it.
+            Pause(1000),
+            Keys("o k ret"),
+            Terminal(139, 159, "]l\\ok\n"),
+            Keys("ctrl-d"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT

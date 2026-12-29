@@ -27,6 +27,8 @@ const CURRENT: &str = ".";
 
 /// Set when the program ended.
 const ENDED: u64 = FIRST_FREE_BIT;
+/// The group of the program that runs, for the terminal.
+const PROGRAM: u32 = 1;
 
 /// Undoes what a program may have done to the terminal: colors and a hidden cursor.
 const TIDY: &str = "\x1b[0m\x1b[?25h";
@@ -246,7 +248,8 @@ impl Programs {
                 give(&mut page, COMPOSITOR, compositor.0, rights::SEND)?;
             }
             _ if needs.console => {
-                let shared = terminal.share()?;
+                let shared = terminal.share(PROGRAM)?;
+                terminal.pass_to(PROGRAM)?;
                 give(&mut page, CONSOLE, shared, rights::SEND)?;
                 delete(shared)?;
             }

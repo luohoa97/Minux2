@@ -20,9 +20,11 @@ fn main() {
                 "-Dmain=terminal_main",
                 "-Dwindow_set_minimized=minux_keep_window",
                 "-Dwindow_show_menu=minux_show_menu",
+                "-Dwindow_get_title=minux_no_title",
             ],
         )
         .file("src/colors.c")
         .file("src/menu.c")
+        .file("src/title.c")
         .compile("weston-terminal");
 }

@@ -440,23 +440,24 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
     // Everything that it has comes from there, and goes back when it ends.
     let supply = Supply::new(opened.account);
     let mut ends = Vec::new();
-    let started = start_in(&supply, &file, &needs, &command, &mut ends);
+    let process = NEXT.with(|next| {
+        *next = next.checked_add(1).unwrap_or(OWN_GROUP + 2);
+        *next - 1
+    });
+    let group = match command.group {
+        None => OWN_GROUP,
+        Some(0) => process,
+        Some(group) => group,
+    };
+    let started = start_in(&supply, &file, &needs, &command, group, &mut ends);
     drop(supply);
     let _ = delete(opened.account.0);
     match started {
         Ok((thread, has_terminal)) => Ok(CHILDREN.with(|children| {
-            let process = NEXT.with(|next| {
-                *next = next.checked_add(1).unwrap_or(OWN_GROUP + 2);
-                *next - 1
-            });
             children.push(Child {
                 name: name_of(&command).into(),
                 process,
-                group: match command.group {
-                    None => OWN_GROUP,
-                    Some(0) => process,
-                    Some(group) => group,
-                },
+                group,
                 thread,
                 account: opened.number,
                 ends,
@@ -543,6 +544,7 @@ fn start_in(
     file: &[u8],
     needs: &Needs,
     command: &Command,
+    group: i32,
     ends: &mut Vec<(Rc<Pipe>, Side, u8)>,
 ) -> Result<(u64, bool), i32> {
     let (space, _) = heap::source();
@@ -574,7 +576,7 @@ fn start_in(
     match compositor() {
         Some(compositor) if needs.window => give(COMPOSITOR, compositor, rights::SEND)?,
         _ if needs.console => {
-            if let Some(shared) = terminal::share() {
+            if let Some(shared) = terminal::share(group) {
                 let result = give(CONSOLE, shared, rights::SEND);
                 let _ = delete(shared);
                 result?;
@@ -1059,12 +1061,16 @@ extern "C" fn setpgid(process: i32, group: i32) -> i32 {
             _ => set_errno(EPERM),
         };
     }
-    let change = |children: &mut Vec<Child>| {
-        let child = children.iter_mut().find(|child| child.process == process)?;
-        child.group = if group == 0 { process } else { group };
-        Some(0)
+    let check = |children: &mut Vec<Child>| {
+        let child = children.iter().find(|child| child.process == process)?;
+        let group = if group == 0 { process } else { group };
+        // It started already, with a terminal that knows its group.
+        Some(match child.group == group {
+            true => 0,
+            false => set_errno(EACCES),
+        })
     };
-    CHILDREN.with(change).unwrap_or_else(|| set_errno(ESRCH))
+    CHILDREN.with(check).unwrap_or_else(|| set_errno(ESRCH))
 }
 
 // `spawn.h`.
