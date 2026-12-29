@@ -12,7 +12,9 @@ pub const MAX_DIRECTORIES: usize = 8;
 pub enum Want<'a> {
     /// Never [`Network::Nothing`] or [`Network::All`].
     Network(Network),
-    /// One of the user's own directories, by its path in there.
+    /// One of the user's own directories, by its path in there. An empty one is all of the
+    /// user's files, but nothing private, like settings and what programs keep for
+    /// themselves.
     Directory(&'a str),
 }
 
@@ -22,6 +24,7 @@ impl fmt::Display for Want<'_> {
             Self::Network(Network::Internet) => f.write_str("network internet"),
             Self::Network(Network::NamedWithWww) => f.write_str("network www"),
             Self::Network(_) => f.write_str("network"),
+            Self::Directory("") => f.write_str("directory ~"),
             Self::Directory(path) => write!(f, "directory ~/{path}"),
         }
     }
@@ -183,7 +186,9 @@ impl<'a> Needs<'a> {
             ("arguments", rules) => {
                 Arguments::parse(rules)?;
             }
-            ("directory", path) if path.starts_with('/') || path.starts_with("~/") => {
+            ("directory", path)
+                if path.starts_with('/') || path.starts_with("~/") || path == "~" =>
+            {
                 *self.only.iter_mut().find(|only| only.is_none())? = Some(path);
             }
             ("commands", names) if !names.is_empty() => self.commands = names,
@@ -234,7 +239,7 @@ impl<'a> Needs<'a> {
         let mut only = [None; MAX_DIRECTORIES];
         let mut places = only.iter_mut();
         for path in self.only() {
-            let wanted = path.strip_prefix("~/").is_some_and(can_want);
+            let wanted = path == "~" || path.strip_prefix("~/").is_some_and(can_want);
             if wanted && let Some(place) = places.next() {
                 *place = Some(path);
             }
@@ -272,7 +277,10 @@ impl<'a> Needs<'a> {
     pub fn wants(&self) -> impl Iterator<Item = Want<'a>> {
         let network = (self.network != Network::Nothing).then_some(Want::Network(self.network));
         let paths = self.only.into_iter().flatten();
-        let paths = paths.filter_map(|path| path.strip_prefix("~/"));
+        let paths = paths.filter_map(|path| match path {
+            "~" => Some(""),
+            path => path.strip_prefix("~/"),
+        });
         network.into_iter().chain(paths.map(Want::Directory))
     }
 
