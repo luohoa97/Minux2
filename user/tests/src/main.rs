@@ -43,6 +43,7 @@ fn main(argument: usize) -> u64 {
         5 => programs::reuse(&mut t),
         6 => programs::bad_files(&mut t),
         7 => programs::thread_pointers(&mut t),
+        8 => programs::second_thread(&mut t),
         10 => calls::replies(&mut t),
         11 => calls::death(&mut t),
         12 => calls::rules(&mut t),

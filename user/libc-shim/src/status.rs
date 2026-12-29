@@ -3,6 +3,7 @@
 use crate::{
     descriptors::{AT_FDCWD, Open, What, close, fail, get, name_at, open_path},
     files::{self, Failure, Kind, Name},
+    lock::hold,
     posix::Time,
     service,
 };
@@ -117,6 +118,7 @@ fn new_stat(mode: u32, number: u64, size: u64, modified: u64) -> Stat {
 /// `result` must be valid for a write.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fstat(number: i32, result: *mut Stat) -> i32 {
+    let _lock = hold();
     match get(number).and_then(|open| stat_of(&open)) {
         Ok(about) => {
             // SAFETY: the caller guarantees it.
@@ -150,6 +152,7 @@ unsafe extern "C" fn fstatat(
     result: *mut Stat,
     flags: i32,
 ) -> i32 {
+    let _lock = hold();
     const AT_EMPTY_PATH: i32 = 0x1000;
     // SAFETY: the caller guarantees it.
     unsafe {
@@ -170,6 +173,7 @@ unsafe extern "C" fn fstatat(
 /// As for [`fstatat`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn stat(name: *const c_char, result: *mut Stat) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { fstatat(AT_FDCWD, name, result, 0) }
 }
@@ -178,6 +182,7 @@ unsafe extern "C" fn stat(name: *const c_char, result: *mut Stat) -> i32 {
 /// As for [`fstatat`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lstat(name: *const c_char, result: *mut Stat) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { fstatat(AT_FDCWD, name, result, 0) }
 }
@@ -186,6 +191,7 @@ unsafe extern "C" fn lstat(name: *const c_char, result: *mut Stat) -> i32 {
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn faccessat(directory: i32, name: *const c_char, mode: i32, _flags: i32) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { name_at(directory, name) };
     match name.and_then(|name| status_of(&name)) {
@@ -200,6 +206,7 @@ unsafe extern "C" fn faccessat(directory: i32, name: *const c_char, mode: i32, _
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn access(name: *const c_char, mode: i32) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { faccessat(AT_FDCWD, name, mode, 0) }
 }
@@ -208,6 +215,7 @@ unsafe extern "C" fn access(name: *const c_char, mode: i32) -> i32 {
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn eaccess(name: *const c_char, mode: i32) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { faccessat(AT_FDCWD, name, mode, 0) }
 }
@@ -237,6 +245,7 @@ unsafe fn asks_for_now(times: *const Time) -> Result<bool, Failure> {
 /// `times` must be null or point to two.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn futimens(number: i32, times: *const Time) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let result = unsafe { asks_for_now(times) }.and_then(|is_now| {
         let open = get(number)?;
@@ -264,6 +273,7 @@ unsafe extern "C" fn utimensat(
     times: *const Time,
     _flags: i32,
 ) -> i32 {
+    let _lock = hold();
     const O_WRONLY: i32 = 1;
     // SAFETY: the caller guarantees it.
     unsafe {
@@ -284,26 +294,31 @@ unsafe extern "C" fn utimensat(
 
 #[unsafe(no_mangle)]
 extern "C" fn umask(_mode: u32) -> u32 {
+    let _lock = hold();
     0
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn chmod(_name: *const c_char, _mode: u32) -> i32 {
+    let _lock = hold();
     fail(Failure::NotPermitted)
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn fchmod(_number: i32, _mode: u32) -> i32 {
+    let _lock = hold();
     fail(Failure::NotPermitted)
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn fchmodat(_directory: i32, _name: *const c_char, _mode: u32, _flags: i32) -> i32 {
+    let _lock = hold();
     fail(Failure::NotPermitted)
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn fchown(_number: i32, _user: u32, _group: u32) -> i32 {
+    let _lock = hold();
     fail(Failure::NotPermitted)
 }
 
@@ -315,5 +330,6 @@ extern "C" fn fchownat(
     _group: u32,
     _flags: i32,
 ) -> i32 {
+    let _lock = hold();
     fail(Failure::NotPermitted)
 }

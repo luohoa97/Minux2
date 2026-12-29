@@ -1,8 +1,7 @@
 //! A small C library on top of Minux, with its headers in `include/`.
 //!
-//! It has what Blood 0.0.26, Doom, Pixman and libxkbcommon link to, for programs with
-//! one thread. There are no signals, so asking for one fails
-//! the way it would on Linux. [`files`] says which files there are.
+//! It has what Blood 0.0.26, Doom, Pixman and libxkbcommon link to. [`files`] says which
+//! files there are, and [`threads`] how a program can have more than one thread.
 //!
 //! Everything here works with the calling program's own capabilities.
 
@@ -23,18 +22,21 @@ mod float;
 mod heap;
 pub mod internet;
 mod jump;
+mod lock;
 pub mod modules;
+mod news;
 mod paths;
 mod posix;
 mod service;
 mod shared;
+mod signals;
 mod sockets;
 mod status;
 mod stdio;
 mod stdlib;
 mod string;
 pub mod terminal;
-mod threads;
+pub mod threads;
 mod tls;
 
 use abi::Error;
@@ -60,10 +62,10 @@ pub unsafe fn init(space: u64, memory: u64, output: Output) -> Result<(), Error>
     files::mount_given().map_err(|_| Error::Disconnected)
 }
 
-/// Mutable state of a program that has only one thread.
+/// Mutable state that all threads share.
 struct Local<T>(core::cell::UnsafeCell<T>);
 
-// SAFETY: `init` requires that there is only one thread.
+// SAFETY: only the thread that holds the lock uses it.
 unsafe impl<T> Sync for Local<T> {}
 
 /// Rust code in here gets its memory from `malloc`, too. If there is none left where
@@ -92,7 +94,8 @@ impl<T> Local<T> {
 
     /// Runs `f` on the value. `f` must not use the same value again.
     fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        // SAFETY: there is one thread, and no caller nests this.
+        let _lock = lock::hold();
+        // SAFETY: only this thread has the lock, and no caller nests this.
         f(unsafe { &mut *self.0.get() })
     }
 }

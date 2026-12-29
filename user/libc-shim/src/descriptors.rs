@@ -8,11 +8,12 @@ use crate::{
     files::{self, Failure, Kind, Name},
     heap,
     internet::Stream,
+    lock::hold,
     posix::{EBADF, EINVAL, output, set_errno},
     service,
     shared::Memory,
     sockets::Socket,
-    terminal,
+    terminal, threads,
 };
 use alloc::rc::Rc;
 use core::{
@@ -90,6 +91,15 @@ impl Open {
             is_impatient: Cell::new(false),
             name: None,
         }
+    }
+}
+
+/// Other threads look again at what they wait for when this is gone.
+struct Changed;
+
+impl Drop for Changed {
+    fn drop(&mut self) {
+        threads::changed();
     }
 }
 
@@ -227,6 +237,7 @@ pub unsafe fn name_at(directory: i32, name: *const c_char) -> Result<Name, Failu
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn open(name: *const c_char, flags: i32) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { openat(AT_FDCWD, name, flags) }
 }
@@ -235,6 +246,7 @@ unsafe extern "C" fn open(name: *const c_char, flags: i32) -> i32 {
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn openat(directory: i32, name: *const c_char, flags: i32) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { name_at(directory, name) };
     name.and_then(|name| open_path(name, flags))
@@ -247,6 +259,7 @@ unsafe extern "C" fn openat(directory: i32, name: *const c_char, flags: i32) -> 
 /// `name` must be a C string that nothing else uses.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mkstemp(name: *mut c_char) -> i32 {
+    let _lock = hold();
     static NEXT: Local<u64> = Local::new(0);
     // SAFETY: the caller guarantees it.
     let length = unsafe { CStr::from_ptr(name) }.count_bytes();
@@ -279,6 +292,8 @@ unsafe extern "C" fn mkstemp(name: *mut c_char) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn close(number: i32) -> i32 {
+    let _lock = hold();
+    let _changed = Changed;
     let old = TABLE.with(|table| table.get_mut(number as usize).and_then(Option::take));
     // What it stood for may close here, outside of the table.
     old.map_or_else(|| fail(Failure::NotOpen), |_| 0)
@@ -332,6 +347,8 @@ unsafe fn read_at(
 /// As for [`read_at`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn read(number: i32, to: *mut u8, length: usize) -> isize {
+    let _lock = hold();
+    let _changed = Changed;
     // SAFETY: the caller guarantees it.
     let result = unsafe { read_at(number, to, length, None) };
     result.map_or_else(|why| fail(why) as isize, |count| count as isize)
@@ -341,6 +358,7 @@ pub unsafe extern "C" fn read(number: i32, to: *mut u8, length: usize) -> isize 
 /// As for [`read_at`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pread(number: i32, to: *mut u8, length: usize, offset: i64) -> isize {
+    let _lock = hold();
     let Ok(offset) = usize::try_from(offset) else {
         return set_errno(EINVAL) as isize;
     };
@@ -409,6 +427,8 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
 /// `from` must have `length` bytes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn write(number: i32, from: *const u8, length: usize) -> isize {
+    let _lock = hold();
+    let _changed = Changed;
     let bytes = match length {
         0 => &[],
         // SAFETY: the caller guarantees it.
@@ -431,6 +451,7 @@ struct Piece {
 /// There must be `count` pieces, and each must be valid.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn writev(number: i32, pieces: *const Piece, count: i32) -> isize {
+    let _lock = hold();
     let mut total = 0;
     for i in 0..count.max(0) as usize {
         // SAFETY: the caller guarantees it.
@@ -463,6 +484,7 @@ fn size(open: &Open) -> Result<usize, Failure> {
 /// Cuts the file off, or adds zeros.
 #[unsafe(no_mangle)]
 extern "C" fn ftruncate(number: i32, size: i64) -> i32 {
+    let _lock = hold();
     let Ok(size) = usize::try_from(size) else {
         return set_errno(EINVAL);
     };
@@ -479,6 +501,7 @@ extern "C" fn ftruncate(number: i32, size: i64) -> i32 {
 /// Makes a file at least this long. Returns the error instead of setting `errno`.
 #[unsafe(no_mangle)]
 extern "C" fn posix_fallocate(number: i32, offset: i64, length: i64) -> i32 {
+    let _lock = hold();
     let Some(end) = offset
         .checked_add(length)
         .filter(|_| offset >= 0 && length > 0)
@@ -496,6 +519,7 @@ extern "C" fn posix_fallocate(number: i32, offset: i64, length: i64) -> i32 {
 /// The service has everything as soon as a write is done.
 #[unsafe(no_mangle)]
 extern "C" fn fsync(number: i32) -> i32 {
+    let _lock = hold();
     get(number).map_or_else(fail, |_| 0)
 }
 
@@ -503,11 +527,13 @@ extern "C" fn fsync(number: i32) -> i32 {
 /// memory, and the file service has no locks yet.
 #[unsafe(no_mangle)]
 extern "C" fn flock(number: i32, _operation: i32) -> i32 {
+    let _lock = hold();
     get(number).map_or_else(fail, |_| 0)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lseek(number: i32, offset: i64, from: i32) -> i64 {
+    let _lock = hold();
     let place = || {
         let open = get(number)?;
         let end = size(&open)?;
@@ -527,12 +553,15 @@ pub extern "C" fn lseek(number: i32, offset: i64, from: i32) -> i64 {
 
 #[unsafe(no_mangle)]
 extern "C" fn dup(number: i32) -> i32 {
+    let _lock = hold();
     copy_number(number, 0)
 }
 
 /// Makes `new` stand for the same as `number`, and closes what it was before.
 #[unsafe(no_mangle)]
 extern "C" fn dup2(number: i32, new: i32) -> i32 {
+    let _lock = hold();
+    let _changed = Changed;
     let open = match get(number) {
         Ok(_) if !(0..MAX_DESCRIPTORS as i32).contains(&new) => return fail(Failure::NotOpen),
         Ok(open) => open,
@@ -552,6 +581,7 @@ fn copy_number(number: i32, from: usize) -> i32 {
 /// "close on exec" is always on.
 #[unsafe(no_mangle)]
 extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
+    let _lock = hold();
     const F_DUPFD: i32 = 0;
     const F_GETFD: i32 = 1;
     const F_SETFD: i32 = 2;
@@ -602,6 +632,7 @@ fn is_terminal(open: &Open) -> bool {
 
 #[unsafe(no_mangle)]
 extern "C" fn isatty(number: i32) -> i32 {
+    let _lock = hold();
     match get(number) {
         Ok(open) if is_terminal(&open) => return 1,
         Ok(_) => fail(Failure::NotTerminal),
@@ -631,6 +662,7 @@ pub fn copy_to_pages(number: i32, offset: i64, length: usize) -> Result<*mut u8,
 /// `argument` must be valid for what the request writes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn ioctl(number: i32, request: u64, argument: *mut c_void) -> i32 {
+    let _lock = hold();
     match get(number) {
         // SAFETY: the caller guarantees it.
         Ok(open) if is_terminal(&open) => unsafe { terminal::control(request, argument) },

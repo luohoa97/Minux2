@@ -432,6 +432,7 @@ const TESTS: &[Test] = &[
     program_test!("reuse", 5),
     program_test!("bad-elf", 6),
     program_test!("thread-pointers", 7),
+    program_test!("second-thread", 8),
     ipc_test!("ipc-calls", 10),
     ipc_test!("ipc-calls", 10, slow),
     ipc_test!("ipc-death", 11),
@@ -473,6 +474,7 @@ const TESTS: &[Test] = &[
     c_test!("c-waiting", 6),
     c_test!("c-wayland", 7),
     c_test!("c-text", 8),
+    c_test!("c-threads", 11),
     // And for Cairo 1.18.4.
     c_test!(
         "c-cairo",

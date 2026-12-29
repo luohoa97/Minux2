@@ -10,8 +10,9 @@
 //! Linux's `futex` does, needs nothing from the kernel.
 
 use crate::{
-    Local, events, heap,
+    Local, heap,
     lock::{self, hold, pause},
+    news,
     posix::{EINVAL, Time, set_errno},
     tls,
 };
@@ -26,8 +27,8 @@ use core::{
     sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering},
 };
 use rt::{
-    Notification, clock,
-    object::{Status, copy, make, make_region, reset, status, watch},
+    Notification, clock, date_at_boot,
+    object::{Status, copy, delete, make, make_region, reset, status, watch},
     syscall, yield_now,
 };
 
@@ -51,8 +52,10 @@ pub struct Thread {
     errno: Cell<i32>,
     /// Counts from 1.
     number: usize,
-    /// Wakes the thread.
+    /// What it waits for.
     news: Notification,
+    /// The same with a bit, which wakes it.
+    bell: Notification,
     /// Set while it waits for anything that [`changed`] is about.
     looks: Cell<bool>,
     /// The word that it waits for, or null.
@@ -80,6 +83,7 @@ impl Thread {
             errno: Cell::new(0),
             number,
             news: Notification(0),
+            bell: Notification(0),
             looks: Cell::new(false),
             word: Cell::new(null()),
             values: UnsafeCell::new(Vec::new()),
@@ -96,7 +100,15 @@ impl Thread {
 }
 
 /// The first thread.
-static FIRST: Thread = Thread::new(1);
+pub static FIRST: Thread = Thread::new(1);
+
+/// What the kernel has for a thread: its notification, a copy that wakes it, and the
+/// thread itself.
+type Handles = [u64; 3];
+const NEWS: usize = 0;
+const BELL: usize = 1;
+const THREAD: usize = 2;
+const NONE: u64 = u64::MAX;
 
 /// The memory for one thread, which the next one uses again.
 struct Slot {
@@ -105,14 +117,19 @@ struct Slot {
     mapped: u64,
     /// The thread that has it.
     thread: *const Thread,
-    /// The kernel's thread.
-    handle: u64,
+    handles: Handles,
 }
 
 static SLOTS: Local<Vec<Slot>> = Local::new(Vec::new());
-static NEXT_NUMBER: Local<usize> = Local::new(2);
+/// The thread that runs `main`.
+const MAIN: usize = 2;
+static NEXT_NUMBER: Local<usize> = Local::new(MAIN);
 /// Those that clean up what a thread has for a key. None if the key is free.
 static KEYS: Local<Vec<Option<Destructor>>> = Local::new(Vec::new());
+
+/// The notification of the first thread, once for each reason.
+static THREAD_ENDED: Local<u64> = Local::new(0);
+static FIRST_NEEDED: Local<u64> = Local::new(0);
 
 type Destructor = Option<unsafe extern "C" fn(*mut c_void)>;
 
@@ -137,6 +154,22 @@ pub fn number() -> usize {
     current().number
 }
 
+/// The signals that the thread which runs `main` holds back. That's the one that gets
+/// them.
+pub fn main_mask() -> u64 {
+    if !lock::is_on() {
+        return FIRST.mask.get();
+    }
+    // It's the first in the list, as long as it's there.
+    let mut mask = None;
+    for_all(|thread| {
+        if thread.number == MAIN {
+            mask = Some(thread.mask.get());
+        }
+    });
+    mask.unwrap_or(0)
+}
+
 pub fn errno() -> *mut i32 {
     current().errno.as_ptr()
 }
@@ -158,7 +191,7 @@ pub fn changed() {
         let _lock = hold();
         for_all(|thread| {
             if thread.looks.replace(false) {
-                let _ = thread.news.notify();
+                let _ = thread.bell.notify();
             }
         });
     }
@@ -180,7 +213,8 @@ fn sleep(this: &Thread, limit: Option<u64>) {
         None => this.news.wait(),
         Some(limit) => {
             let limit = u32::try_from(limit.max(1)).unwrap_or(u32::MAX);
-            this.news.wait_for(NonZeroU32::new(limit).expect("it's at least 1"))
+            this.news
+                .wait_for(NonZeroU32::new(limit).expect("it's at least 1"))
         }
     };
 }
@@ -235,7 +269,7 @@ pub fn wake(word: *const u32, most: u32) -> u32 {
     for_all(|thread| {
         if count < most && thread.word.get() == word {
             thread.word.set(null());
-            let _ = thread.news.notify();
+            let _ = thread.bell.notify();
             count += 1;
         }
     });
@@ -270,7 +304,7 @@ fn take_slot(stack: u64) -> Result<usize, Error> {
                     region,
                     mapped: 0,
                     thread: null(),
-                    handle: 0,
+                    handles: [NONE; 3],
                 });
                 slots.len() - 1
             })
@@ -304,14 +338,22 @@ fn clean_up() {
 
 /// The thread must be done, which means that it's about to end.
 fn free_slot(number: usize) {
-    let (region, handle) = SLOTS.with(|slots| (slots[number].region, slots[number].handle));
-    while status(handle) == Ok(Status::Running) {
+    let (region, handles) = SLOTS.with(|slots| (slots[number].region, slots[number].handles));
+    while status(handles[THREAD]) == Ok(Status::Running) {
         let _paused = pause();
         yield_now();
     }
+    free(region, handles);
+    SLOTS.with(|slots| slots[number].thread = null());
+}
+
+/// Gives back what the kernel has for a thread that doesn't run.
+fn free(region: u64, handles: Handles) {
+    for handle in handles.into_iter().filter(|handle| *handle != NONE) {
+        let _ = delete(handle);
+    }
     // Nothing outside of the program ever gets a capability to it.
     let _ = reset(region);
-    SLOTS.with(|slots| slots[number].thread = null());
 }
 
 type Start = extern "C" fn(*mut c_void) -> *mut c_void;
@@ -325,22 +367,23 @@ fn start(
 ) -> Result<*const Thread, Error> {
     let _lock = hold();
     let size = tls::size() + size_of::<Thread>() + 256;
-    let stack = stack.max(SMALLEST_STACK).next_multiple_of(FRAME_SIZE as usize);
+    let stack = stack
+        .max(SMALLEST_STACK)
+        .next_multiple_of(FRAME_SIZE as usize);
     let all = (stack + size).next_multiple_of(FRAME_SIZE as usize) as u64;
     if all >= STACK_ROOM {
         return Err(Error::OutOfMemory);
     }
     let slot = take_slot(all)?;
     let region = SLOTS.with(|slots| slots[slot].region);
+    let mut handles = [NONE; 3];
     let result = (|| {
-        let news = Notification(make(region, kind::NOTIFICATION)?);
-        let handle = make(region, kind::THREAD)?;
-        watch(handle, events::thread_ended()?)?;
-        Ok((news, handle))
+        handles[NEWS] = make(region, kind::NOTIFICATION)?;
+        handles[BELL] = copy(handles[NEWS], rights::SEND, 1)?;
+        handles[THREAD] = make(region, kind::THREAD)?;
+        watch(handles[THREAD], THREAD_ENDED.with(|ended| *ended))
     })();
-    let (news, handle) = result.inspect_err(|_| {
-        let _ = reset(region);
-    })?;
+    result.inspect_err(|_| free(region, handles))?;
     let number = NEXT_NUMBER.with(|next| {
         *next += 1;
         *next - 1
@@ -351,7 +394,8 @@ fn start(
     // SAFETY: that memory is mapped, and only for this thread. The variables go below.
     let pointer = unsafe {
         this.write(Thread {
-            news,
+            news: Notification(handles[NEWS]),
+            bell: Notification(handles[BELL]),
             start: Some(function),
             argument,
             is_detached: Cell::new(is_detached),
@@ -365,11 +409,11 @@ fn start(
     let stack_top = tls::start(pointer) & !15;
     SLOTS.with(|slots| {
         slots[slot].thread = this;
-        slots[slot].handle = handle;
+        slots[slot].handles = handles;
     });
     let (space, _) = heap::source();
     let arguments = [
-        handle,
+        handles[THREAD],
         space,
         abi::OWN_TABLE,
         begin as *const () as u64,
@@ -379,7 +423,7 @@ fn start(
     ];
     // SAFETY: the thread runs `begin` on a stack of its own.
     if let Err(error) = unsafe { syscall(abi::START, arguments) } {
-        let _ = reset(region);
+        free(region, handles);
         SLOTS.with(|slots| slots[slot].thread = null());
         return Err(error);
     }
@@ -398,30 +442,34 @@ extern "C" fn begin(pointer: u64) -> ! {
 /// Starts the program's real first thread, which runs `main`, and looks after the
 /// program until it ends. Call this once, from the only thread.
 pub fn run(main: Start, argument: *mut c_void, stack: usize) -> Error {
-    let (_, memory) = heap::source();
-    if let Err(error) = events::prepare() {
-        return error;
-    }
-    // SAFETY: nothing else sets the pointer, and there is one thread.
-    unsafe { tls::describe(&raw const FIRST) };
+    let result = (|| {
+        let news = news::notification()?;
+        let ended = copy(news.0, rights::SEND, news::THREAD_ENDED)?;
+        THREAD_ENDED.with(|this| *this = ended);
+        let needed = copy(news.0, rights::SEND, news::FIRST_NEEDED)?;
+        FIRST_NEEDED.with(|this| *this = needed);
+        Ok(news)
+    })();
+    let news = match result {
+        Ok(news) => news,
+        Err(error) => return error,
+    };
     lock::turn_on();
-    let _ = memory;
     if let Err(error) = start(main, argument, stack, true) {
         return error;
     }
     loop {
-        let news = events::wait_outside();
+        let what = news.wait().unwrap_or(0);
         match EXIT.load(Ordering::Acquire) {
             0 => {}
             code => rt::exit(code - 1),
         }
         let _lock = hold();
-        if news.has_thread_ended
+        if what & news::THREAD_ENDED != 0
             && let Some(code) = crash()
         {
             rt::exit(code);
         }
-        events::handle_outside(news);
         changed();
     }
 }
@@ -431,7 +479,8 @@ fn crash() -> Option<u64> {
     const SEGMENTATION_FAULT: u64 = 128 + 11;
     SLOTS.with(|slots| {
         let mut slots = slots.iter().filter(|slot| !slot.thread.is_null());
-        let is_killed = |slot: &Slot| matches!(status(slot.handle), Ok(Status::Killed { .. }));
+        let is_killed =
+            |slot: &Slot| matches!(status(slot.handles[THREAD]), Ok(Status::Killed { .. }));
         slots.any(is_killed).then_some(SEGMENTATION_FAULT)
     })
 }
@@ -442,7 +491,7 @@ pub fn end_program(code: u64) -> ! {
         rt::exit(code);
     }
     EXIT.store(code + 1, Ordering::Release);
-    events::tell_first_thread();
+    let _ = Notification(FIRST_NEEDED.with(|news| *news)).notify();
     loop {
         rt::sleep(1000);
     }
@@ -677,10 +726,7 @@ unsafe extern "C" fn pthread_attr_getstack(
 /// # Safety
 /// `thread` must be a thread, and `attributes` valid for a write.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pthread_getattr_np(
-    thread: *const Thread,
-    attributes: *mut Attributes,
-) -> i32 {
+unsafe extern "C" fn pthread_getattr_np(thread: *const Thread, attributes: *mut Attributes) -> i32 {
     // SAFETY: the caller guarantees it.
     unsafe {
         let thread = &*thread;
@@ -880,7 +926,13 @@ impl Mutex {
     }
 }
 
-/// When a time of any clock is, on ours. They all start at boot.
+/// When a time of any clock is, on ours. The others start in 1970, so theirs are much
+/// larger.
+pub fn since_boot(time: u64) -> u64 {
+    time.checked_sub(date_at_boot() * 1000).unwrap_or(time)
+}
+
+/// The same for what C code has.
 ///
 /// # Safety
 /// `time` must be null or valid.
@@ -888,7 +940,7 @@ unsafe fn end_at(time: *const Time) -> Result<Option<u64>, i32> {
     // SAFETY: the caller guarantees it.
     match unsafe { time.as_ref() } {
         None => Ok(None),
-        Some(time) => time.milliseconds().map(Some).ok_or(EINVAL),
+        Some(time) => time.milliseconds().map(since_boot).map(Some).ok_or(EINVAL),
     }
 }
 
@@ -1163,7 +1215,7 @@ unsafe extern "C" fn sem_post(semaphore: *const AtomicU32) -> i32 {
 fn take_one(count: &AtomicU32) -> bool {
     let less = |count: u32| count.checked_sub(1);
     count
-        .fetch_update(Ordering::Acquire, Ordering::Relaxed, less)
+        .try_update(Ordering::Acquire, Ordering::Relaxed, less)
         .is_ok()
 }
 
@@ -1203,9 +1255,4 @@ unsafe extern "C" fn sem_timedwait(semaphore: *const AtomicU32, end: *const Time
         }
     }
     0
-}
-
-/// What [`events::thread_ended`] sends: a copy of the notification with one bit.
-pub fn copy_with_bit(notification: Notification, bit: u64) -> Result<u64, Error> {
-    copy(notification.0, rights::SEND | rights::GRANT, bit)
 }
