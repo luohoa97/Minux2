@@ -75,6 +75,14 @@ const FILES: &str = r#"<!DOCTYPE html>
 <p><a class="big" href="/large.zip">Large</a></p>
 </body></html>
 "#;
+/// A page that wants to show files of whoever looks at it: one of the browser's own, with no
+/// ending in its name, and a directory.
+const LOCAL: &str = r#"<!DOCTYPE html>
+<html><head><title>Local</title></head><body style="background: #203050">
+<iframe src="file:///var/users/me/.netsurf/a" width="300" height="200"></iframe>
+<iframe src="file:///usr/share/fonts" width="300" height="200"></iframe>
+</body></html>
+"#;
 /// One red pixel.
 const PICTURE: &[u8] =
     b"GIF89a\x01\0\x01\0\x80\0\0\xe0\x20\x30\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
@@ -492,6 +500,7 @@ impl Visitor {
             "/page" => ("200 OK", PAGE.into()),
             "/next" | "/next?A_b" => ("200 OK", NEXT.into()),
             "/long" => ("200 OK", LONG.into()),
+            "/local" => ("200 OK", LOCAL.into()),
             _ if is_help => ("200 OK", NEXT.into()),
             "/style.css" => ("200 OK", STYLE.into()),
             "/picture.gif" => ("200 OK", PICTURE.into()),
@@ -532,7 +541,7 @@ impl Visitor {
         self.curt = matches!(path, "/www" | "/curt");
         let kind = match path {
             _ if is_help => "text/html",
-            "/page" | "/busy" | "/long" | "/next" | "/next?A_b" => "text/html",
+            "/page" | "/busy" | "/long" | "/local" | "/next" | "/next?A_b" => "text/html",
             "/many" | "/files" => "text/html",
             path if path.ends_with(".zip") => "application/zip",
             path if path.ends_with(".css") => "text/css",

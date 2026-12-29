@@ -369,6 +369,8 @@ Init starts every service, gives each only what its list says, and starts it aga
 
 The computer's power button, or `system_powerdown` in QEMU's monitor, does the same as `poweroff`. Programs get no warning, so save first.
 
+The drivers of the network card and the sound card can crash or restart alone. They are clients of the network and the sound service, which own the memory for packets and sound. A download goes on once the driver is back, and sound has a short gap. If the service itself crashes, the driver and all programs that use it end too. The disk drivers aren't like that yet.
+
 Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
 
 A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
@@ -389,6 +391,8 @@ Commands such as `cat` get only the files in their arguments, so `cat file.txt` 
 To end programs that run in the background, use `kill %1` with the number that `jobs` shows, `kill` with a process number, or `kill (jobs -p)` for all of them. `kill` can end only the programs in its arguments, and only if the same shell started them. Fish hands it a capability for each of those, and each can do nothing but end that one. So a program in another terminal, or a service, is out of its reach. That's what the line `end` in `kill.needs` asks for.
 
 Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal, at most a quarter of the memory, and a [directory of its own](#downloaded-programs): no other files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. A `.needs` file beside it means nothing either. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
+
+What you type goes only to the shell, or to the program that the shell put in front. A program that you started with `&` can write in the terminal, but if it reads, it waits until `fg` gives it its turn. No program can type for you: there is no request for that, and terminals don't repeat what a program told them, such as the title of their window.
 
 `unzip album.zip` and `tar xf album.tar.gz` can only read the archive, and change the current directory or the one after `-d` or `-C`. So whatever names are in an archive, nothing lands anywhere else. To only list one, with `unzip -l` or `tar tf`, takes no directory. `tar czf album.tar.gz album` makes one, and `tar xf` reads zip files too.
 

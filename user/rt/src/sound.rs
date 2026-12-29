@@ -11,6 +11,7 @@ use crate::{
     Endpoint, Extra, Message, Notification,
     loader::add_tables,
     object::{Source, copy, delete, map},
+    sleep,
 };
 use abi::{Error, FRAME_SIZE, access, rights};
 
@@ -34,6 +35,8 @@ pub const REFUSED: u64 = 1;
 /// Many programs play already.
 pub const BUSY: u64 = 2;
 pub const NO_CARD: u64 = 3;
+/// Nobody knows yet whether there is a card, because its driver is starting. Ask again.
+pub const NOT_YET: u64 = 4;
 
 /// The left and the right speaker, at one moment.
 pub type Sample = [i16; 2];
@@ -96,7 +99,13 @@ impl Sound {
                 label,
                 ..Message::default()
             };
-            let reply = endpoint.call_with(request, Extra { send, accept: true })?;
+            let extra = Extra { send, accept: true };
+            let mut reply = endpoint.call_with(request, extra)?;
+            // The service gives up after a while.
+            while reply.message.label == NOT_YET {
+                sleep(1);
+                reply = endpoint.call_with(request, extra)?;
+            }
             check(reply.message)?;
             reply.capability.ok_or(Failure::Refused)
         };

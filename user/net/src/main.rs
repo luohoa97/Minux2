@@ -1,6 +1,7 @@
 //! The network service. It speaks the protocols of the internet, and decides who may
 //! reach what. The driver of the network card only moves packets, and the kernel
-//! knows nothing about any of this.
+//! knows nothing about any of this. The driver calls this service and never the other
+//! way round, so this goes on while init restarts it.
 //!
 //! The decisions are in `net-core`. This half moves data between that, the driver and
 //! the programs, as [`rt::network`] describes.
@@ -14,23 +15,22 @@
 mod link;
 mod programs;
 
-use abi::{Error, FRAME_SIZE, kind, rights};
+use abi::{Error, FRAME_SIZE, rights};
 use core::num::NonZeroU32;
 use link::Link;
 use net_core::stack::{Buffers, MAX_STREAMS, Stack, Storage, StreamBuffers};
 use programs::{Programs, is_connection};
 use rt::{
-    Event, Extra, Log, Message, Notification, Received, clock,
+    Extra, Log, Message, Notification, Received, clock,
     loader::{WINDOW, add_tables, read_shared},
-    names::look_up,
-    netcard::Card,
+    netcard::{self, Card},
     network::{
         ADDRESS, BUFFER_SIZE, CLOSE, CONNECT, FINISH, FRAME, Failure, GRANT, MAX_RULES, OK, OPEN,
         PING, PONG, RECEIVE, RESOLVE, ROOT, SEND, SHARE, STATE,
     },
-    object::{copy, delete, make},
+    object::{copy, delete},
     random, reply_with,
-    service::{self, CALLS, EXTRAS},
+    service::{self, CALLS, DRIVER, EXTRAS},
 };
 
 rt::entry!(main);
@@ -42,7 +42,7 @@ const MEMORY: u64 = EXTRAS + 2;
 /// This program's own endpoint, to make grants and connections from.
 const ENDPOINT: u64 = EXTRAS + 3;
 
-/// Where the packets that the driver shares go. Nothing else uses addresses like that.
+/// Where the packets that the driver gets to see go. Nothing else uses addresses like that.
 const PACKETS_START: u64 = 0x20_0000_0000;
 
 /// How often it looks for programs that are gone, in milliseconds.
@@ -90,6 +90,9 @@ impl From<()> for Answer {
 
 struct Service {
     stack: Stack<'static>,
+    link: Link,
+    /// Whether a driver ever said what card there is.
+    had_driver: bool,
     programs: Programs,
     /// Copies of what programs share.
     data: &'static mut [u8; BUFFER_SIZE],
@@ -97,7 +100,7 @@ struct Service {
 
 /// A number that others can't guess, if the CPU can make one. Otherwise it's only
 /// different each time.
-fn seed(address: [u8; 6]) -> u64 {
+fn seed() -> u64 {
     let mut seed = [0; 8];
     if random::fill(&mut seed).is_ok() {
         return u64::from_le_bytes(seed);
@@ -105,11 +108,10 @@ fn seed(address: [u8; 6]) -> u64 {
     let _ = LOG.line(format_args!(
         "net: this CPU has no random numbers, so others could guess ours"
     ));
-    let [a, b, c, d, e, f] = address;
     // SAFETY: every x86-64 CPU has the instruction.
     let time = unsafe { core::arch::x86_64::_rdtsc() };
     // Spreads what differs over all bits, as in SplitMix64.
-    let mut mixed = time ^ u64::from_le_bytes([a, b, c, d, e, f, 0, 0]).rotate_left(16) ^ clock();
+    let mut mixed = time ^ clock().rotate_left(32);
     mixed = (mixed ^ mixed >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     mixed = (mixed ^ mixed >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
     mixed ^ mixed >> 31
@@ -126,21 +128,16 @@ fn run() -> Result<(), Error> {
 
     // For `read_shared`.
     add_tables(MEMORY, SPACE, WINDOW)?;
-    let arrivals = Notification(make(MEMORY, kind::NOTIFICATION)?);
-    let driver = look_up("card").map_err(|_| Error::Disconnected)?;
     // SAFETY: nothing else uses these addresses.
-    let card = unsafe { Card::connect(driver, SPACE, MEMORY, PACKETS_START, arrivals) }?;
+    let card = unsafe { Card::new(SPACE, MEMORY, PACKETS_START) }?;
     let mut link = Link::new(card);
-    let address = link.address();
-    if address.is_none() {
-        let _ = LOG.line(format_args!("net: there is no network card"));
-    }
     let now = clock();
     // Numbers from before a crash must not come back, because grants outlive it.
     let first_grant = now * NUMBERS_PER_MILLISECOND;
-    let seed = seed(address.unwrap_or_default());
     let mut service = Service {
-        stack: Stack::new(storage, buffers, &mut link, address, seed, first_grant, now),
+        stack: Stack::new(storage, buffers, &mut link, seed(), first_grant, now),
+        link,
+        had_driver: false,
         programs: Programs::new()?,
         data,
     };
@@ -155,11 +152,12 @@ fn run() -> Result<(), Error> {
         }
         let mut delay = None;
         for _ in 0..ROUNDS {
-            delay = service.stack.poll(&mut link, clock());
+            delay = service.stack.poll(&mut service.link, clock());
             if delay != Some(0) {
                 break;
             }
         }
+        service.link.card.wake_driver()?;
         service.programs.pass_on_news(&mut service.stack);
         if settings != service.stack.settings() {
             settings = service.stack.settings();
@@ -169,17 +167,11 @@ fn run() -> Result<(), Error> {
             };
         }
         let left = next_check.saturating_sub(clock());
-        let limit = NonZeroU32::new(delay.map_or(left, |delay| delay.min(left)) as u32);
-        let limit = limit.unwrap_or(NonZeroU32::MIN);
-        let next = if delay == Some(0) || link.was_full() {
-            // There is more to do. Bits would come before calls, over and over.
-            CALLS.recv_for(true, NonZeroU32::MIN).map(Event::Call)
-        } else {
-            CALLS.recv_or_wait(true, arrivals, Some(limit))
-        };
-        match next {
-            Ok(Event::Call(request)) => service.answer(&request)?,
-            Ok(Event::Bits(_)) | Err(Error::TimedOut) => {}
+        let limit = delay.map_or(left, |delay| delay.min(left)) as u32;
+        let limit = NonZeroU32::new(limit).unwrap_or(NonZeroU32::MIN);
+        match CALLS.recv_for(true, limit) {
+            Ok(request) => service.answer(&request)?,
+            Err(Error::TimedOut) => {}
             Err(error) => return Err(error),
         }
     }
@@ -195,6 +187,8 @@ impl Service {
         self.stack.set_time(clock());
         let result = if badge == ROOT {
             self.grant(message)
+        } else if badge == DRIVER {
+            self.on_driver(message, &mut unused)
         } else if is_connection(badge) {
             self.on_connection(badge, message)
         } else if badge & IS_GRANT != 0 {
@@ -216,8 +210,46 @@ impl Service {
         // The caller may be gone.
         let _ = reply_with(Message { label, words }, extra);
         match send {
-            Some((handle, _)) => delete(handle),
-            None => Ok(()),
+            // The card's frames stay.
+            Some((handle, _)) if badge != DRIVER => delete(handle),
+            _ => Ok(()),
+        }
+    }
+
+    /// Only init says who the driver is. It can write anywhere anyway, so this trusts it.
+    fn on_driver(
+        &mut self,
+        message: Message,
+        capability: &mut Option<u64>,
+    ) -> Result<Answer, Failure> {
+        let Message { label, words } = message;
+        match label {
+            netcard::FRAME => Ok(Answer {
+                send: Some(self.link.card.frame(words[0]).ok_or(Failure::BadArgument)?),
+                ..Answer::default()
+            }),
+            netcard::CONNECT => {
+                let [a, b, c, d, e, f, ..] = words[0].to_le_bytes();
+                let is_there = words[0] & netcard::PRESENT != 0;
+                let address = is_there.then_some([a, b, c, d, e, f]);
+                let driver = capability.take_if(|_| is_there).map(Notification);
+                self.link.card.connect(driver)?;
+                self.stack.set_card(address, clock());
+                let _ = match address {
+                    None => LOG.line(format_args!("net: there is no network card")),
+                    Some(_) if self.had_driver => LOG.line(format_args!("net: the card is back")),
+                    Some(_) => Ok(()),
+                };
+                self.had_driver = true;
+                Ok(().into())
+            }
+            netcard::EXCHANGE => {
+                self.link.card.take(words);
+                // This often makes answers, which the driver can have at once.
+                self.stack.poll(&mut self.link, clock());
+                Ok(self.link.card.give().into())
+            }
+            _ => Err(Failure::BadArgument),
         }
     }
 
@@ -293,6 +325,7 @@ impl Service {
             stack,
             programs,
             data,
+            ..
         } = self;
         let mut buffer = programs.buffer(client).ok_or(Failure::BadArgument)?;
         // How much of the buffer to use.

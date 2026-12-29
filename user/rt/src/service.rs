@@ -14,6 +14,10 @@ pub const CALLS: Calls = Calls(Endpoint(2));
 /// follow in order.
 pub const EXTRAS: u64 = 3;
 
+/// The badge of a capability that init gives the driver of a service's device, to call that
+/// service. The badges of other programs are small numbers.
+pub const DRIVER: u64 = 1 << 61;
+
 /// Init sends this now and then, and restarts a service that doesn't answer.
 /// [`CALLS`] answers it, so services never see it.
 pub const PING: u64 = u64::MAX;

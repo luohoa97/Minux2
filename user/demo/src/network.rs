@@ -229,28 +229,29 @@ pub fn use_one_host() -> Option<()> {
     LOG.line(format_args!("demo: only reached one host")).ok()
 }
 
-/// The fake web server knows whether this is the second time.
+/// Crashes the driver in the middle of a download, which goes on once there is a new one.
 pub fn crash_driver() -> Option<()> {
     let mut client = Client::connect(GRANT, MEMORY, FIRST).ok()?;
-    let mut visits = 0;
-    client
-        .get("/visits", |part| {
-            for digit in part {
-                visits = visits * 10 + usize::from(digit - b'0');
-            }
-        })
-        .ok()?;
-    if visits > 1 {
-        return LOG.line(format_args!("demo: back online")).ok();
-    }
-    LOG.line(format_args!("demo: crashing the driver")).ok()?;
+    let mut other = Client::connect(GRANT, MEMORY, SECOND).ok()?;
     let crash = rt::netcard::CRASH;
-    client
-        .wait(|network| network.ping(EXAMPLE, 1, crash))
+    let (mut fine, mut length) = (true, 0);
+    let result = client.get("/large", |part| {
+        if length == 0 {
+            let _ = LOG.line(format_args!("demo: crashing the driver"));
+            fine &= other
+                .wait(|network| network.ping(EXAMPLE, 1, crash))
+                .is_ok();
+        }
+        for byte in part {
+            fine &= usize::from(*byte) == length % 251;
+            length += 1;
+        }
+    });
+    expect("the rest", result == Ok(()) && fine && length == LARGE)?;
+    LOG.line(format_args!("demo: got the rest of the download"))
         .ok()?;
-    // Init ends this program too, because the service it uses is gone.
-    let result = client.wait(Network::pong);
-    expect("a crash", result.is_err())
+    expect("another page", other.get_hello() == Ok(true))?;
+    LOG.line(format_args!("demo: back online")).ok()
 }
 
 /// Pings the router of QEMU's own network, which isn't the fake one.

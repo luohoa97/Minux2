@@ -250,7 +250,8 @@ impl World {
         let buffers = vec![StreamBuffers::NEW; MAX_STREAMS].leak();
         let buffers: &mut Buffers = buffers.try_into().expect("there are as many");
         let seed = 0x1234_5678_9abc_def0;
-        let stack = Stack::new(storage, buffers, &mut cable, card, seed, 100, 0);
+        let mut stack = Stack::new(storage, buffers, &mut cable, seed, 100, 0);
+        stack.set_card(card, 0);
         Self {
             stack,
             cable,
@@ -555,6 +556,34 @@ fn notices_that_there_is_no_network() {
     world.connect(0, "*");
     assert_eq!(world.open(EXAMPLE, 80), Err(Failure::Offline));
     assert!(world.now >= 10_000 && world.now < 11_000);
+    // One that shows up later.
+    world.internet = Internet::new(Trouble::default());
+    world.stack.set_card(Some([2, 0, 0, 0, 0, 2]), world.now);
+    assert_eq!(world.resolve("example.com"), Ok(vec![EXAMPLE]));
+    // And one that somebody takes out.
+    world.stack.set_card(None, world.now);
+    assert_eq!(world.open(EXAMPLE, 80), Err(Failure::Offline));
+}
+
+#[test]
+fn goes_on_after_the_driver_restarts() {
+    let mut world = World::new(Trouble::default());
+    world.connect(0, "*");
+    let stream = world.open(EXAMPLE, 80).unwrap();
+    let settings = world.stack.settings();
+    // All packets on their way are lost, and it takes a moment.
+    for _ in 0..50 {
+        world.step();
+        world.cable.arrived.clear();
+    }
+    world.stack.set_card(Some([2, 0, 0, 0, 0, 1]), world.now);
+    assert_eq!(world.stack.settings(), settings);
+    let request = b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
+    let sent = world.wait(|stack| stack.send(0, stream, request));
+    assert_eq!(sent, Ok(request.len()));
+    let mut data = [0; 1000];
+    let count = world.wait(|stack| stack.receive(0, stream, &mut data));
+    assert!(count.is_ok_and(|count| count > 0));
 }
 
 #[test]
