@@ -144,7 +144,7 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 
 The round button in the panel opens it, or `netsurf example.com` in the shell. It only runs with Weston, where it's also the default browser: `BROWSER` says so, and fish's `help` opens its pages there. `browser example.com` does the same as `netsurf`, but the prompt comes right back.
 
-- The button opens one, and each terminal can have one more, because every NetSurf takes 128 MB. Those from a terminal close together with it.
+- The button opens one window, and terminals can open more. They take memory while they need it, as [Memory](#memory) explains. Those from a terminal close together with it.
 - The button gives it the same as `netsurf.needs`. That's `BROWSER` in `user/init/src/services.rs`.
 
 - There is no JavaScript, so it's for simple pages. Pictures can be JPEG, PNG, GIF or BMP, but not WebP or SVG.
