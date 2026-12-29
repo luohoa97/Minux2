@@ -854,10 +854,10 @@ pub const WESTON_CRAMPED: &[Service] = &[
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
     Service {
-        // Enough for the program, but not for its extra memory.
+        // Enough for the program or for its extra memory, but not for both.
         frames: 3000,
         uses: USES_WESTON,
-        extras: &[Extra::Window, Extra::OwnSpace, Extra::Memory(32768)],
+        extras: &[Extra::Window, Extra::OwnSpace, Extra::Memory(2900)],
         ..BROWSER
     },
     MEMORY_SERVICE,
