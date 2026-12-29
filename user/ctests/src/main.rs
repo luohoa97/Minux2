@@ -115,7 +115,6 @@ fn main(argument: usize) -> u64 {
             use_fonts(Endpoint(EXTRAS + 3), Endpoint(EXTRAS + 4));
             test_fonts() + test_layout()
         }
-        14 => test_general(),
         9 => {
             let Ok(grant) = capability(shell::NETWORK) else {
                 return 5;

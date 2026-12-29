@@ -1967,7 +1967,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "disk-cuts",
-        options: "exit argument=26",
+        options: "exit argument=29",
         exit: 0,
         output: &["files: /var is on the disk", "demo: found", "demo: saved"],
         steps: &[Log("demo: saved"), Quit],
