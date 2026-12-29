@@ -366,6 +366,15 @@ unsafe extern "C" fn utimes(name: *const c_char, times: *const c_void) -> i32 {
     unsafe { utimensat(AT_FDCWD, name, null(), 0) }
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn futimes(number: i32, times: *const c_void) -> i32 {
+    if !times.is_null() {
+        return fail(Failure::NotSupported);
+    }
+    // SAFETY: null is fine.
+    unsafe { futimens(number, null()) }
+}
+
 /// # Safety
 /// `name` must be a C string, and `times` null or two times in seconds.
 #[unsafe(no_mangle)]

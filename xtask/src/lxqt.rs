@@ -145,14 +145,14 @@ const SHARED: &[&str] = &[
     "pcmanfm-qt",
 ];
 
-/// Everything that LXQt adds to an image.
+/// Everything that a desktop adds to an image.
 pub struct Parts {
     pub usr: Vec<Entry>,
     pub etc: Vec<Entry>,
     /// The programs that init starts, with their files.
-    programs: Vec<(&'static str, PathBuf)>,
+    pub programs: Vec<(&'static str, PathBuf)>,
     /// Those that the launcher starts.
-    others: Vec<(&'static str, PathBuf)>,
+    pub others: Vec<(&'static str, PathBuf)>,
 }
 
 impl Parts {
@@ -320,14 +320,14 @@ fn opened_by(usr: &[Entry]) -> Entry {
     }
 }
 
-fn below(directory: &str, mut entries: Vec<Entry>) -> Vec<Entry> {
+pub fn below(directory: &str, mut entries: Vec<Entry>) -> Vec<Entry> {
     for entry in &mut entries {
         entry.path.insert_str(0, directory);
     }
     entries
 }
 
-fn replace(all: &mut Vec<Entry>, new: Vec<Entry>) {
+pub fn replace(all: &mut Vec<Entry>, new: Vec<Entry>) {
     all.retain(|old| new.iter().all(|new| new.path != old.path));
     all.extend(new);
     // Directories before what's in them.

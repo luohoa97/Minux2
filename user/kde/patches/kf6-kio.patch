@@ -1,0 +1,102 @@
+diff --git a/src/core/worker.cpp b/src/core/worker.cpp
+index 88d14a8..2253bd0 100644
+--- a/src/core/worker.cpp
++++ b/src/core/worker.cpp
+@@ -15,6 +15,7 @@
+ #include <QDataStream>
+ #include <QDir>
+ #include <QFile>
++#include <QJsonObject>
+ #include <QLibraryInfo>
+ #include <QMutex>
+ #include <QPluginLoader>
+@@ -442,6 +443,22 @@ Worker *Worker::createWorker(const QString &protocol, const QUrl &url, int &erro
+         return nullptr;
+     }
+ 
++    // On Minux, all of them are built in and run as threads.
++    const auto plugins = QPluginLoader::staticPlugins();
++    for (const QStaticPlugin &plugin : plugins) {
++        const QJsonObject metaData = plugin.metaData().value("MetaData"_L1).toObject();
++        if (!metaData.value("KDE-KIO-Protocols"_L1).toObject().contains(protocol)) {
++            continue;
++        }
++        if (auto *factory = qobject_cast<WorkerFactory *>(plugin.instance())) {
++            auto *worker = new Worker(protocol);
++            auto *thread = new WorkerThread(worker, factory, wireThreadConnection(worker));
++            thread->start();
++            worker->setWorkerThread(thread);
++            return worker;
++        }
++    }
++
+     // find the KIO worker using QPluginLoader; kioworker would do this
+     // anyway, but if it doesn't exist, we want to be able to return
+     // a useful error message immediately
+diff --git a/src/gui/filepreviewjob.cpp b/src/gui/filepreviewjob.cpp
+index 6b6bf9c..2b14984 100644
+--- a/src/gui/filepreviewjob.cpp
++++ b/src/gui/filepreviewjob.cpp
+@@ -17,7 +17,7 @@
+ #include "thumbnailcache_p.h"
+ #include "transferjob.h"
+ 
+-#if defined(Q_OS_UNIX) && !defined(Q_OS_ANDROID) && !defined(Q_OS_HAIKU)
++#if defined(Q_OS_UNIX) && !defined(Q_OS_ANDROID) && !defined(Q_OS_HAIKU) && !defined(__minux__)
+ #define WITH_SHM 1
+ #else
+ #define WITH_SHM 0
+diff --git a/src/gui/kprocessrunner.cpp b/src/gui/kprocessrunner.cpp
+index 97b6f0d..449c77e 100644
+--- a/src/gui/kprocessrunner.cpp
++++ b/src/gui/kprocessrunner.cpp
+@@ -30,6 +30,9 @@
+ #endif
+ 
+ #ifdef WITH_QTDBUS
++#ifdef __minux__
++#include <minux/launcher.h>
++#endif
+ #include <QDBusConnection>
+ #include <QDBusInterface>
+ #include <QDBusReply>
+@@ -342,6 +345,29 @@ void KProcessRunner::init(const KService::Ptr &service, const QString &serviceEn
+ 
+ void ForkingProcessRunner::startProcess()
+ {
++#ifdef __minux__
++    // The launcher starts it, with what it may have. This hands over one file with it, so there is
++    // one window for each.
++    const QStringList words = m_process->program();
++    const QByteArray program = QFileInfo(words.value(0)).fileName().toUtf8();
++    bool hasFile = false;
++    bool started = true;
++    for (const QString &word : words.mid(1)) {
++        if (started && word.startsWith(QLatin1Char('/'))) {
++            hasFile = true;
++            started = launch_with_file(program.constData(), QFile::encodeName(word).constData()) == 0;
++        }
++    }
++    if (hasFile ? started : launch(program.constData()) == 0) {
++        QTimer::singleShot(0, this, [this] {
++            Q_EMIT processStarted(0);
++            deleteLater();
++        });
++    } else {
++        emitDelayedError(i18n("Could not start %1: %2", name(), qt_error_string(errno)));
++    }
++    return;
++#endif
+     connect(m_process.get(), &QProcess::finished, this, &ForkingProcessRunner::slotProcessExited);
+     connect(m_process.get(), &QProcess::started, this, &ForkingProcessRunner::slotProcessStarted, Qt::QueuedConnection);
+     connect(m_process.get(), &QProcess::errorOccurred, this, &ForkingProcessRunner::slotProcessError);
+@@ -350,6 +376,9 @@ void ForkingProcessRunner::startProcess()
+ 
+ bool ForkingProcessRunner::waitForStarted(int timeout)
+ {
++#ifdef __minux__
++    return true;
++#endif
+     if (m_process->state() == QProcess::NotRunning && m_waitingForXdgToken) {
+         QEventLoop loop;
+         QObject::connect(m_process.get(), &QProcess::stateChanged, &loop, &QEventLoop::quit);

@@ -222,6 +222,17 @@ const LIBRARIES: &[Library] = &[
             ("source/src/gbm/main", &["gbm.h"]),
         ],
     },
+    // For Qt, which would only make its programs larger with Mesa: it draws in memory. Its
+    // headers are Mesa's.
+    Library {
+        name: "nogl",
+        archive: "nogl",
+        packages: &["nogl"],
+        version: "3.2",
+        needs: "",
+        directory: "",
+        headers: &[],
+    },
 ];
 
 /// Other names that programs look for, and the archive that has it all.

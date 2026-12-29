@@ -117,6 +117,8 @@ pub enum Mode {
     Weston,
     /// LXQt instead of Weston
     Lxqt,
+    /// KDE instead of Weston
+    Kde,
     /// LXQt with programs from GNOME, which use GTK 4
     Gtk,
     /// Only the compositor of LXQt

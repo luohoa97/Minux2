@@ -79,6 +79,8 @@ typedef struct {
     };
 } siginfo_t;
 
+#define SI_USER 0
+#define SI_QUEUE (-1)
 #define CLD_EXITED 1
 #define CLD_KILLED 2
 #define CLD_DUMPED 3

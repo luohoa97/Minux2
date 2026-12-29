@@ -1,0 +1,62 @@
+diff --git a/KF6CoreAddonsMacros.cmake b/KF6CoreAddonsMacros.cmake
+index 7b38272..6dd8991 100644
+--- a/KF6CoreAddonsMacros.cmake
++++ b/KF6CoreAddonsMacros.cmake
+@@ -53,8 +53,11 @@ function(kcoreaddons_add_plugin plugin)
+     string(REPLACE "-" "_" PLUGIN_FACTORY_NAME ${PLUGIN_FACTORY_NAME})
+     target_compile_definitions(${plugin} PRIVATE KPLUGINFACTORY_PLUGIN_CLASS_INTERNAL_NAME=${PLUGIN_FACTORY_NAME})
+ 
+-    # If we have static plugins there are no plugins to install
++    # Whoever links a program picks what it needs of them.
+     if (ARGS_STATIC)
++        if (NOT KCOREADDONS_INTERNAL_SKIP_PLUGIN_INSTALLATION)
++            install(TARGETS ${plugin} ARCHIVE DESTINATION "${KDE_INSTALL_PLUGINDIR}/${ARGS_INSTALL_NAMESPACE}")
++        endif()
+         return()
+     endif()
+ 
+diff --git a/src/lib/io/kfilesystemtype.cpp b/src/lib/io/kfilesystemtype.cpp
+index 1e1f22a..752a495 100644
+--- a/src/lib/io/kfilesystemtype.cpp
++++ b/src/lib/io/kfilesystemtype.cpp
+@@ -22,7 +22,7 @@ struct FsInfo {
+     const char *name = nullptr;
+ };
+ 
+-#ifndef Q_OS_WIN
++#if !defined(Q_OS_WIN) && !defined(__minux__)
+ // clang-format off
+ static constexpr FsInfo s_fsMap[] = {
+     {KFileSystemType::Nfs, "nfs"},
+diff --git a/src/lib/plugin/kpluginmetadata.cpp b/src/lib/plugin/kpluginmetadata.cpp
+index 83ebf24..eb56967 100644
+--- a/src/lib/plugin/kpluginmetadata.cpp
++++ b/src/lib/plugin/kpluginmetadata.cpp
+@@ -163,6 +163,13 @@ KPluginMetaData::~KPluginMetaData() = default;
+ KPluginMetaData::KPluginMetaData(const QString &pluginFile, KPluginMetaDataOptions options)
+     : d(KPluginMetaDataPrivate::ofPath(pluginFile, options))
+ {
++    // It can also be built in, under the same name.
++    const qsizetype slash = pluginFile.lastIndexOf(QLatin1Char('/'));
++    if (const auto plugin = KStaticPluginHelpers::findById(pluginFile.left(slash), pluginFile.mid(slash + 1)); slash > 0 && plugin) {
++        *this = KPluginMetaDataPrivate::ofStaticPlugin(pluginFile.left(slash), pluginFile.mid(slash + 1), options, *plugin);
++        return;
++    }
++
+     // passing QFileInfo an empty string gives the CWD, which is not what we want
+     if (!d->m_fileName.isEmpty()) {
+         d->m_pluginId = QFileInfo(d->m_fileName).completeBaseName();
+diff --git a/src/lib/plugin/kstaticpluginhelpers.cpp b/src/lib/plugin/kstaticpluginhelpers.cpp
+index ced3f8b..4c256d9 100644
+--- a/src/lib/plugin/kstaticpluginhelpers.cpp
++++ b/src/lib/plugin/kstaticpluginhelpers.cpp
+@@ -11,7 +11,8 @@ Q_GLOBAL_STATIC(StaticPluginMap, s_staticPlugins)
+ 
+ QMap<QString, QStaticPlugin> KStaticPluginHelpers::staticPlugins(const QString &directory)
+ {
+-    return s_staticPlugins->value(directory);
++    // Some callers have a slash at the end.
++    return s_staticPlugins->value(directory.endsWith(QLatin1Char('/')) ? directory.chopped(1) : directory);
+ }
+ 
+ std::optional<QStaticPlugin> KStaticPluginHelpers::findById(const QString &directory, const QString &pluginId)

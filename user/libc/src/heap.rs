@@ -444,6 +444,17 @@ unsafe extern "C" fn munmap(start: *mut u8, length: usize) -> i32 {
     0
 }
 
+/// Memory never goes to a disk, so it's always locked.
+#[unsafe(no_mangle)]
+extern "C" fn mlock(_start: *const u8, _length: usize) -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn munlock(_start: *const u8, _length: usize) -> i32 {
+    0
+}
+
 /// This only changes something for memory in [`lazy`]. All other memory stays readable
 /// and writable, so guard pages don't work there.
 #[unsafe(no_mangle)]

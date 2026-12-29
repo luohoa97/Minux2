@@ -1,0 +1,59 @@
+diff --git a/src/plasma/private/blureffectwatcher_p.h b/src/plasma/private/blureffectwatcher_p.h
+index 1ebedd0..c22a50c 100644
+--- a/src/plasma/private/blureffectwatcher_p.h
++++ b/src/plasma/private/blureffectwatcher_p.h
+@@ -12,10 +12,12 @@
+ 
+ #include <QAbstractNativeEventFilter>
+ 
+-#include <xcb/xcb.h>
+-
+ #include <config-plasma.h>
+ 
++#if HAVE_X11
++#include <xcb/xcb.h>
++#endif
++
+ namespace Plasma
+ {
+ class BackgroundEffectManager;
+@@ -32,6 +34,11 @@ public:
+ protected:
+ #if HAVE_X11
+     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *) override;
++#else
++    bool nativeEventFilter(const QByteArray &, void *, qintptr *) override
++    {
++        return false;
++    }
+ #endif
+ 
+ Q_SIGNALS:
+diff --git a/src/plasmaquick/dialog.cpp b/src/plasmaquick/dialog.cpp
+index 1fd137d..0935745 100644
+--- a/src/plasmaquick/dialog.cpp
++++ b/src/plasmaquick/dialog.cpp
+@@ -24,7 +24,9 @@
+ #include <QQuickItem>
+ #include <QScreen>
+ 
++#if HAVE_X11
+ #include <KWindowInfo>
++#endif
+ #include <KWindowSystem>
+ #include <KX11Extras>
+ 
+@@ -1081,11 +1083,13 @@ QPoint Dialog::popupPosition(QQuickItem *item, const QSize &size)
+     // if the item is in a window that ignores WM we want to position the popups outside
+     bool outsideParentWindow = (item->window()->flags() & Qt::X11BypassWindowManagerHint) && item->window()->mask().isNull();
+ 
++#if HAVE_X11
+     if (KWindowSystem::isPlatformX11()) {
+         // on X11 we also consider windows with the type Dock
+         const KWindowInfo winInfo(item->window()->winId(), NET::WMWindowType);
+         outsideParentWindow = outsideParentWindow || (winInfo.windowType(NET::AllTypesMask) == NET::Dock && item->window()->mask().isNull());
+     }
++#endif
+ 
+     QRect parentGeometryBounds;
+     if (outsideParentWindow) {

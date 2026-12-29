@@ -1,0 +1,90 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index af2e87c..5676973 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -74,6 +74,8 @@ if (KWINDOWSYSTEM_X11)
+    # if we don't add the include path here code that includes kkeyserver.h will fail
+    # to compile unless X11 is installed in /usr/include
+    target_include_directories(KF6WindowSystem PUBLIC ${XCB_XCB_INCLUDE_DIR})
++else ()
++   target_sources(KF6WindowSystem PRIVATE kx11extras_none.cpp)
+ endif ()
+ 
+ if (KWINDOWSYSTEM_WAYLAND)
+@@ -116,6 +118,13 @@ if (KWINDOWSYSTEM_X11)
+ 
+     REQUIRED_HEADERS KWindowSystem_HEADERS
+     )
++else()
++    ecm_generate_headers(KWindowSystem_HEADERS
++        HEADER_NAMES
++        KX11Extras
++
++        REQUIRED_HEADERS KWindowSystem_HEADERS
++    )
+ endif()
+ 
+ if (KWINDOWSYSTEM_WAYLAND)
+diff --git a/src/kx11extras_none.cpp b/src/kx11extras_none.cpp
+new file mode 100644
+index 0000000..4a081ec
+--- /dev/null
++++ b/src/kx11extras_none.cpp
+@@ -0,0 +1,57 @@
++/*
++    SPDX-License-Identifier: MIT
++
++    Minux has no X11, but Plasma always asks this class before it knows that. Nothing in here
++    does anything.
++*/
++
++#include "kx11extras.h"
++
++#include <QPixmap>
++#include <QRect>
++
++class NETEventFilter
++{
++};
++
++KX11Extras *KX11Extras::self()
++{
++    static KX11Extras instance;
++    return &instance;
++}
++
++QList<WId> KX11Extras::windows() { return {}; }
++bool KX11Extras::hasWId(WId) { return false; }
++QList<WId> KX11Extras::stackingOrder() { return {}; }
++WId KX11Extras::activeWindow() { return 0; }
++void KX11Extras::activateWindow(WId, long) { }
++void KX11Extras::forceActiveWindow(WId, long) { }
++void KX11Extras::forceActiveWindow(QWindow *, long) { }
++bool KX11Extras::compositingActive() { return true; }
++int KX11Extras::currentDesktop() { return 1; }
++int KX11Extras::numberOfDesktops() { return 1; }
++void KX11Extras::setCurrentDesktop(int) { }
++void KX11Extras::setOnAllDesktops(WId, bool) { }
++void KX11Extras::setOnDesktop(WId, int) { }
++void KX11Extras::setOnActivities(WId, const QStringList &) { }
++QPixmap KX11Extras::icon(WId, int, int, bool) { return {}; }
++QPixmap KX11Extras::icon(WId, int, int, bool, int) { return {}; }
++QPixmap KX11Extras::icon(WId, int, int, bool, int, NETWinInfo *) { return {}; }
++void KX11Extras::minimizeWindow(WId) { }
++void KX11Extras::unminimizeWindow(WId) { }
++QRect KX11Extras::workArea(int) { return {}; }
++QRect KX11Extras::workArea(const QList<WId> &, int) { return {}; }
++QString KX11Extras::desktopName(int) { return {}; }
++void KX11Extras::setDesktopName(int, const QString &) { }
++QString KX11Extras::readNameProperty(WId, unsigned long) { return {}; }
++bool KX11Extras::mapViewport() { return false; }
++void KX11Extras::setExtendedStrut(WId, qreal, qreal, qreal, qreal, qreal, qreal, qreal, qreal, qreal, qreal, qreal, qreal) { }
++void KX11Extras::setStrut(WId, qreal, qreal, qreal, qreal) { }
++void KX11Extras::setType(WId, NET::WindowType) { }
++void KX11Extras::clearState(WId, NET::States) { }
++void KX11Extras::setState(WId, NET::States) { }
++bool KX11Extras::showingDesktop() { return false; }
++void KX11Extras::setShowingDesktop(bool) { }
++void KX11Extras::connectNotify(const QMetaMethod &signal) { QObject::connectNotify(signal); }
++
++#include "moc_kx11extras.cpp"

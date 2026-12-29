@@ -168,7 +168,7 @@ const MAX_FILES: usize = 48;
 /// Where init reads some of the files, and how much room there is for each.
 /// Nothing else uses addresses like that.
 const FILES_START: u64 = 0x40_0000_0000;
-const FILE_ROOM: u64 = 1 << 26;
+const FILE_ROOM: u64 = 1 << 28;
 
 const fn place(i: usize) -> u64 {
     FILES_START + i as u64 * FILE_ROOM

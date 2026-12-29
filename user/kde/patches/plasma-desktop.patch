@@ -1,0 +1,81 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index bd3ecd5..2205ecb 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -183,8 +183,8 @@ set_package_properties(SDL2 PROPERTIES
+ 
+ find_package(LibKLookAndFeel ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
+ find_package(LibKWorkspace ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
+-find_package(LibNotificationManager ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
+ find_package(LibTaskManager ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
++find_package(LibNotificationManager ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
+ find_package(KWinDBusInterface CONFIG REQUIRED)
+ find_package(ScreenSaverDBusInterface CONFIG REQUIRED)
+ find_package(KRunnerAppDBusInterface CONFIG REQUIRED)
+@@ -205,7 +205,7 @@ set_package_properties(X11 PROPERTIES
+     DESCRIPTION "X11 libraries"
+     URL "https://www.x.org"
+     PURPOSE "Required for building the X11 based workspace"
+-    TYPE REQUIRED
++    TYPE OPTIONAL
+ )
+ 
+ if(X11_FOUND)
+@@ -221,7 +221,7 @@ set_package_properties(UDev PROPERTIES
+ )
+ 
+ find_package(XCB
+-    REQUIRED COMPONENTS
++    COMPONENTS
+         XCB SHM IMAGE
+     OPTIONAL_COMPONENTS
+         XKB XINPUT ATOM RECORD
+@@ -236,12 +236,12 @@ if (BUILD_KCM_TOUCHPAD_X11)
+ endif()
+ 
+ 
+-set_package_properties(XCB PROPERTIES TYPE REQUIRED)
++set_package_properties(XCB PROPERTIES TYPE OPTIONAL)
+ add_feature_info("XCB-XKB" XCB_XKB_FOUND "Required for building kcm/keyboard")
+ 
+ pkg_check_modules(XORGLIBINPUT xorg-libinput IMPORTED_TARGET)
+ pkg_check_modules(XORGSERVER xorg-server IMPORTED_TARGET)
+-pkg_check_modules(XKBREGISTRY xkbregistry REQUIRED IMPORTED_TARGET)
++pkg_check_modules(XKBREGISTRY xkbregistry IMPORTED_TARGET)
+ 
+ ecm_find_qmlmodule(org.kde.pipewire 0.1)
+ 
+diff --git a/ConfigureChecks.cmake b/ConfigureChecks.cmake
+index 568274d..471e85c 100644
+--- a/ConfigureChecks.cmake
++++ b/ConfigureChecks.cmake
+@@ -1,8 +1,9 @@
++include(CheckFunctionExists)
+ set(CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake/modules ${CMAKE_MODULE_PATH} )
+ 
+ pkg_get_variable(XKBDIR xkeyboard-config xkb_base)
+ if (NOT XKBDIR)
+-    message(FATAL_ERROR "Couldn't find xkb_base using pkg-config: is xkeyboard-config installed?")
++    message(STATUS "Couldn't find xkb_base using pkg-config: is xkeyboard-config installed?")
+ elseif (CMAKE_CROSSCOMPILING)
+     if (NOT EXISTS "${CMAKE_SYSROOT}/${XKBDIR}")
+       message(FATAL_ERROR "Couldn't find XKB location in CMAKE_SYSROOT: \"${CMAKE_SYSROOT}/${XKBDIR}\"")
+diff --git a/containments/desktop/plugins/folder/foldermodel.cpp b/containments/desktop/plugins/folder/foldermodel.cpp
+index 98d6f81..12a93e0 100644
+--- a/containments/desktop/plugins/folder/foldermodel.cpp
++++ b/containments/desktop/plugins/folder/foldermodel.cpp
+@@ -510,6 +510,14 @@ QUrl FolderModel::resolve(const QString &url)
+     } else {
+         resolvedUrl = QUrl::fromUserInput(url);
+     }
++#ifdef __minux__
++    // The worker for this is a program of its own, and also makes the folder.
++    if (resolvedUrl.scheme() == QLatin1String("desktop")) {
++        const QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
++        QDir().mkpath(desktop);
++        resolvedUrl = QUrl::fromLocalFile(desktop + resolvedUrl.path());
++    }
++#endif
+ 
+     return resolvedUrl;
+ }
