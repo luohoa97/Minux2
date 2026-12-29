@@ -1,0 +1,29 @@
+[package]
+name = "picker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "picker"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+cairo = { path = "../cairo" }
+fontconfig = { path = "../fontconfig" }
+libc-shim = { path = "../libc-shim" }
+libwayland = { path = "../libwayland" }
+picker-core = { path = "core" }
+pixman = { path = "../pixman" }
+rt = { path = "../rt" }
+weston-toolkit = { path = "../weston-toolkit" }
+xkbcommon = { path = "../xkbcommon" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

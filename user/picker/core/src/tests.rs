@@ -1,0 +1,168 @@
+extern crate std;
+
+use crate::{Dialog, Entry, Item, MAX_NAME, check, clean};
+use alloc::{string::String, vec::Vec};
+
+#[test]
+fn cleans_names() {
+    for (from, to) in [
+        ("hello.zip", "hello.zip"),
+        ("two words.txt", "two words.txt"),
+        ("größe 你好.pdf", "größe 你好.pdf"),
+        // Out of the directory.
+        ("../../.config/fish/config.fish", "config.fish"),
+        ("/etc/hostname", "hostname"),
+        ("C:\\Windows\\a.exe", "a.exe"),
+        ("..\\..\\b", "b"),
+        ("a/", "download"),
+        ("..", "download"),
+        (".", "download"),
+        ("", "download"),
+        (" \t\n", "download"),
+        // Hidden, or an option of a command.
+        (".bashrc", "bashrc"),
+        ("-rf", "rf"),
+        (" . -- .x ", "x"),
+        ("a-b.c", "a-b.c"),
+        // Not what it looks like.
+        ("song\u{202e}3pm.elf", "song3pm.elf"),
+        ("a\u{200b}b\u{7}c\0d\n.txt", "abcd.txt"),
+        ("a\u{a0}b", "a b"),
+    ] {
+        assert_eq!(clean(from.as_bytes()), to, "{from:?}");
+    }
+    assert_eq!(clean(b"a\xff.txt"), "a\u{fffd}.txt");
+}
+
+#[test]
+fn shortens_names() {
+    let long = "ä".repeat(500);
+    let name = clean(&[long.as_bytes(), b".tar.gz"].concat());
+    assert!(name.len() <= 120 && name.ends_with("ä.gz"), "{name}");
+    let name = clean(&[b"a.", long.as_bytes()].concat());
+    assert!(name.len() <= 120 && name.starts_with("a.ä"), "{name}");
+}
+
+#[test]
+fn whatever_it_cleans_is_fine() {
+    // Every mix of a few bad pieces.
+    let pieces = [
+        "/", "\\", "..", ".", "-", " ", "\0", "\u{202e}", "a", "\u{feff}",
+    ];
+    for i in 0..pieces.len().pow(4) {
+        let at = |n: u32| pieces[i / pieces.len().pow(n) % pieces.len()];
+        let name = clean([at(0), at(1), at(2), at(3)].concat().as_bytes());
+        assert_eq!(check(&name), Ok(()));
+        assert!(!name.starts_with(['.', '-', ' ']), "{name:?}");
+        assert_eq!(clean(name.as_bytes()), name);
+    }
+}
+
+#[test]
+fn checks_names() {
+    for name in ["a", ".hidden", "...", &"x".repeat(MAX_NAME)] {
+        assert_eq!(check(name), Ok(()));
+    }
+    for name in ["", ".", "..", "a/b", "/", "a\0", &"x".repeat(MAX_NAME + 1)] {
+        assert!(check(name).is_err(), "{name:?}");
+    }
+}
+
+fn state(entry: &Entry) -> (&str, usize, usize) {
+    (entry.text(), entry.cursor(), entry.selected())
+}
+
+#[test]
+fn edits_text() {
+    let mut entry = Entry::new("a.tar".into());
+    assert_eq!(state(&entry), ("a.tar", 1, 1));
+    entry.insert("ü");
+    entry.insert("b\n");
+    assert_eq!(state(&entry), ("üb.tar", 3, 0));
+    entry.backspace();
+    entry.backspace();
+    entry.backspace();
+    assert_eq!(state(&entry), (".tar", 0, 0));
+    entry.delete();
+    entry.end();
+    entry.right();
+    entry.delete();
+    assert_eq!(state(&entry), ("tar", 3, 0));
+    entry.left();
+    entry.insert("ö");
+    entry.left();
+    entry.right();
+    assert_eq!(state(&entry), ("taör", 4, 0));
+    entry.home();
+    entry.left();
+    assert_eq!(state(&entry), ("taör", 0, 0));
+
+    // Selected text goes at once, unless someone moves first.
+    let mut entry = Entry::new("name.txt".into());
+    entry.backspace();
+    assert_eq!(state(&entry), (".txt", 0, 0));
+    let mut entry = Entry::new("name".into());
+    entry.left();
+    entry.delete();
+    assert_eq!(state(&entry), ("nam", 3, 0));
+    let mut entry = Entry::new("name".into());
+    entry.delete();
+    assert_eq!(state(&entry), ("", 0, 0));
+    assert_eq!(state(&Entry::new(".hidden".into())), (".hidden", 7, 7));
+}
+
+fn item(name: &str, is_directory: bool) -> Item {
+    Item {
+        name: name.into(),
+        is_directory,
+    }
+}
+
+#[test]
+fn walks_through_directories() {
+    let mut dialog = Dialog::new("netsurf".into(), b"../x.zip", "Downloads");
+    assert_eq!(dialog.directory(), "Downloads");
+    assert_eq!(dialog.file().unwrap(), "Downloads/x.zip");
+    let all = [
+        ("b", false),
+        (".git", true),
+        ("Z", true),
+        ("A", false),
+        ("c", true),
+    ];
+    dialog.show(all.map(|(name, is)| item(name, is)).into());
+    let names: Vec<_> = dialog.items().iter().map(|item| &*item.name).collect();
+    assert_eq!(names, ["c", "Z", "A", "b"]);
+
+    // Files only give their name.
+    assert!(!dialog.choose(2) && !dialog.choose(9));
+    assert_eq!(dialog.file().unwrap(), "Downloads/A");
+    assert!(dialog.choose(0));
+    assert_eq!(dialog.file().unwrap(), "Downloads/c/A");
+    for _ in 0..5 {
+        dialog.go_up();
+    }
+    assert!(dialog.is_at_top());
+    assert_eq!(dialog.directory(), "");
+    assert_eq!(dialog.file().unwrap(), "A");
+}
+
+#[test]
+fn asks_again_for_another_file() {
+    let mut dialog = Dialog::new("netsurf".into(), b"x", "Downloads");
+    dialog.show([item("d", true)].into());
+    for change in [
+        |dialog: &mut Dialog| dialog.go_up(),
+        |dialog: &mut Dialog| assert!(dialog.choose(0)),
+        |dialog: &mut Dialog| dialog.changed(),
+    ] {
+        dialog.ask_to_replace();
+        assert!(dialog.asks_to_replace() && dialog.message().contains("x"));
+        change(&mut dialog);
+        assert!(!dialog.asks_to_replace() && dialog.message().is_empty());
+    }
+    dialog.ask_to_replace();
+    dialog.name = Entry::new(String::new());
+    assert_eq!(dialog.file(), None);
+    assert!(!dialog.asks_to_replace() && !dialog.message().is_empty());
+}

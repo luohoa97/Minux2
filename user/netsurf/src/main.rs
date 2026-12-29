@@ -12,7 +12,10 @@ extern crate alloc;
 use abi::Error;
 use alloc::{ffi::CString, format, vec::Vec};
 use cairo as _;
-use core::ffi::{CStr, c_char, c_int};
+use core::{
+    ffi::{CStr, c_char, c_int},
+    sync::atomic::{AtomicPtr, Ordering},
+};
 use curl as _;
 use freetype as _;
 use libc_shim::{compositor::use_compositor, files, internet::use_network};
@@ -40,6 +43,11 @@ const CERTIFICATES: &str = "/etc/certificates";
 
 /// These pick the window in `glue/window.c`, and its size. What the user types follows.
 const WINDOW: [&CStr; 6] = [c"-f", c"window", c"-w", c"800", c"-h", c"600"];
+
+/// Where `glue/download.c` keeps what arrives before the user picked a file. It takes the
+/// name away at once, so nobody else sees that.
+#[unsafe(export_name = "netsurf_early_path")]
+static EARLY_PATH: AtomicPtr<c_char> = AtomicPtr::new(core::ptr::null_mut());
 
 /// `O_WRONLY`, `O_CREAT` and `O_TRUNC`.
 const WRITE: c_int = 1;
@@ -100,6 +108,8 @@ fn start() -> Result<u64, Error> {
             more.push(format!("--ca_path={name}"));
         } else if name.ends_with("/.netsurf") {
             log(name);
+            let early = CString::new(format!("{name}/download")).map_err(|_| Error::BadArgument)?;
+            EARLY_PATH.store(early.into_raw(), Ordering::Relaxed);
             more.push(format!("--cookie_file={name}/Cookies"));
             more.push(format!("--cookie_jar={name}/Cookies"));
         }
