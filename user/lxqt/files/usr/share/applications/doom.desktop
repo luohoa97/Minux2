@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Doom
+GenericName=Game
+Comment=Hell, but in 1993
+TryExec=/usr/bin/doom
+Exec=doom
+Icon=applications-games
+Categories=Game;ActionGame;

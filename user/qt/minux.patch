@@ -94,3 +94,169 @@ index 79106a94..679cfc77 100644
  #endif
  
      std::unique_ptr<QFile> filePointer;
+diff --git a/src/corelib/io/forkfd_qt.c b/src/corelib/io/forkfd_qt.c
+index 9669af8..0e54c90 100644
+--- a/src/corelib/io/forkfd_qt.c
++++ b/src/corelib/io/forkfd_qt.c
+@@ -12,5 +12,37 @@
+ #  define NDEBUG
+ #endif
+ 
++#ifdef Q_OS_MINUX
++struct rusage;
++#endif
+ #include <forkfd.h>
++#ifdef Q_OS_MINUX
++// There is no fork(). QProcess starts programs with posix_spawn() and gets a file from
++// pidfd_open(), so only what waits for that is here.
++#include <sys/wait.h>
++
++int forkfd_wait4(int ffd, struct forkfd_info *info, int options, struct rusage *rusage)
++{
++    siginfo_t about;
++    int flags = WEXITED;
++    (void)rusage;
++    if (options & FFDW_NOHANG)
++        flags |= WNOHANG;
++    if (options & FFDW_NOWAIT)
++        flags |= WNOWAIT;
++    if (waitid(P_PIDFD, ffd, &about, flags) != 0)
++        return -1;
++    if (info) {
++        info->code = about.si_code;
++        info->status = about.si_status;
++    }
++    return 0;
++}
++
++int forkfd_close(int ffd)
++{
++    return close(ffd);
++}
++#else
+ #include "../../3rdparty/forkfd/forkfd.c"
++#endif
+diff --git a/src/corelib/io/qprocess_unix.cpp b/src/corelib/io/qprocess_unix.cpp
+index 67eba63..1b8a968 100644
+--- a/src/corelib/io/qprocess_unix.cpp
++++ b/src/corelib/io/qprocess_unix.cpp
+@@ -47,6 +47,11 @@
+ 
+ #if QT_CONFIG(process)
+ #include <forkfd.h>
++#ifdef Q_OS_MINUX
++#  include <minux/launcher.h>
++#  include <spawn.h>
++#  include <sys/pidfd.h>
++#endif
+ #endif
+ 
+ #ifndef O_PATH
+@@ -346,6 +351,41 @@ struct QChildProcess
+ 
+     bool usingVfork() const noexcept;
+ 
++#ifdef Q_OS_MINUX
++    // There is no fork(), so nothing of this program can run in the new process.
++    int startChild(pid_t *pid)
++    {
++        if (d->unixExtras && d->unixExtras->childProcessModifier) {
++            errno = ENOSYS;
++            return -1;
++        }
++        posix_spawn_file_actions_t actions;
++        posix_spawn_file_actions_init(&actions);
++        const auto use = [&](Q_PIPE from, int to) {
++            if (from != INVALID_Q_PIPE)
++                posix_spawn_file_actions_adddup2(&actions, from, to);
++        };
++        use(d->stdinChannel.pipe[0], STDIN_FILENO);
++        use(d->stdoutChannel.pipe[1], STDOUT_FILENO);
++        use(d->stderrChannel.pipe[1], STDERR_FILENO);
++        if (d->stderrChannel.pipe[1] == INVALID_Q_PIPE
++                && d->processChannelMode == QProcess::MergedChannels)
++            use(STDOUT_FILENO, STDERR_FILENO);
++        if (!d->workingDirectory.isEmpty()) {
++            posix_spawn_file_actions_addchdir_np(
++                    &actions, QFile::encodeName(d->workingDirectory).constData());
++        }
++        char *const *environment = envp.pointers ? envp.pointers.get() : environ;
++        const int error = posix_spawn(pid, argv.pointers[0], &actions, nullptr,
++                                      argv.pointers.get(), environment);
++        posix_spawn_file_actions_destroy(&actions);
++        if (error != 0) {
++            errno = error;
++            return -1;
++        }
++        return pidfd_open(*pid, 0);
++    }
++#else
+     template <typename Lambda> int doFork(Lambda &&childLambda)
+     {
+         pid_t pid;
+@@ -364,6 +404,7 @@ struct QChildProcess
+         int ffdflags = FFD_CLOEXEC | (isUsingVfork ? 0 : FFD_USE_FORK);
+         return ::vforkfd(ffdflags, pid, &QChildProcess::startProcess, this);
+     }
++#endif
+ 
+ private:
+     Q_NORETURN void startProcess() const noexcept;
+@@ -1326,6 +1367,49 @@ void QProcessPrivate::waitForDeadChild()
+ #endif
+ }
+ 
++#ifdef Q_OS_MINUX
++bool QProcessPrivate::startDetached(qint64 *pid)
++{
++    if (pid)
++        *pid = -1;
++    // The launcher's programs don't end with this one, and can have more rights than it. But
++    // it only takes the name of an installed program.
++    if (arguments.isEmpty()) {
++        const QFileInfo file(program);
++        if ((!program.contains(u'/') || file.path() == "/usr/bin"_L1)
++                && launch(QFile::encodeName(file.fileName()).constData()) == 0) {
++            if (pid)
++                *pid = 0;
++            return true;
++        }
++    }
++
++    if (!openChannelsForDetached()) {
++        // openChannel sets the error string
++        closeChannels();
++        return false;
++    }
++    QChildProcess childProcess(this);
++    if (!childProcess.ok()) {
++        Q_ASSERT(processError != QProcess::UnknownError);
++        return false;
++    }
++    pid_t childPid = 0;
++    const int file = childProcess.startChild(&childPid);
++    const int savedErrno = errno;
++    closeChannels();
++    if (file == -1) {
++        childProcess.cleanup();
++        setErrorAndEmit(QProcess::FailedToStart,
++                        errorMessageForSyscall("posix_spawn", savedErrno));
++        return false;
++    }
++    qt_safe_close(file);
++    if (pid)
++        *pid = childPid;
++    return true;
++}
++#else
+ bool QProcessPrivate::startDetached(qint64 *pid)
+ {
+     AutoPipe startedPipe, pidPipe;
+@@ -1405,6 +1489,7 @@ bool QProcessPrivate::startDetached(qint64 *pid)
+     }
+     return success;
+ }
++#endif // Q_OS_MINUX
+ 
+ #endif // QT_CONFIG(process)
+ 

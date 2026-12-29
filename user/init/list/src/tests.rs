@@ -164,6 +164,17 @@ fn incomplete_services_are_found_too() {
         "argument caller ps2 nobody",
         17,
     );
+    let allows = "argument caller ps2\nallow panel 3\nallow files 1";
+    let text = LIST.replace("argument caller ps2 panel", allows);
+    let list = read(&text).unwrap();
+    let place = |name| list.iter().position(|s| s.name == name).unwrap();
+    let byte = |name, rights: u64| (client_badge(place(name)) | rights << 5) << 32;
+    assert_eq!(
+        list[place("weston")].argument,
+        client_badge(place("ps2")) | byte("panel", 3) | byte("files", 1) << 8,
+    );
+    fails("argument caller ps2 panel", "allow panel 8", 19);
+    fails("argument caller ps2 panel", "allow nobody 1", 17);
     let twice = "keep when-asked
 
 service names
