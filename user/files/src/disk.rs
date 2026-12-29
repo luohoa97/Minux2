@@ -84,7 +84,7 @@ pub fn open() -> Disks {
     if var.is_none() {
         let _ = LOG.line(format_args!("files: there is no disk, so /var won't last"));
     }
-    let var = var.and_then(|disk| match disk.disk.is_read_only() {
+    let mut var = var.and_then(|disk| match disk.disk.is_read_only() {
         true => {
             let _ = LOG.line(format_args!(
                 "files: nobody can write to the disk, so /var won't last"
@@ -97,6 +97,21 @@ pub fn open() -> Disks {
         let _ = LOG.line(format_args!(
             "files: the disk was in use when Minux stopped. e2fsck can tidy it up"
         ));
+    }
+    if let Some(var) = &mut var {
+        if var.was_repeated() {
+            let _ = LOG.line(format_args!(
+                "files: finished what was in the disk's journal"
+            ));
+        }
+        if !var.has_journal() {
+            let _ = match var.add_journal() {
+                Ok(()) => LOG.line(format_args!("files: the disk has a journal now")),
+                Err(problem) => LOG.line(format_args!(
+                    "files: the disk has no journal, so a crash can harm it: {problem:?}"
+                )),
+            };
+        }
     }
     let usr = usr.and_then(|disk| open_ext2(disk, slots.1, "/usr is empty"));
     Disks {
