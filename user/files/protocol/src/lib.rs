@@ -123,7 +123,7 @@ pub enum Failure {
     NotEmpty = 5,
     /// A right is missing, or it's a part of the system that never changes.
     NotAllowed = 6,
-    /// The service ran out of memory, or of room for more files.
+    /// The service ran out of memory or the disk is full, or there are too many files.
     NoSpace = 7,
     NameTooLong = 8,
     /// Too many open files, or too many connections.
@@ -132,6 +132,10 @@ pub enum Failure {
     BadArgument = 10,
     /// The service is gone, or something else is wrong with the capability.
     Unreachable = 11,
+    /// The disk doesn't work, or what is on it makes no sense.
+    Broken = 12,
+    /// Files can't move between the disk and memory.
+    Elsewhere = 13,
 }
 
 pub const OK: u64 = 0;
@@ -149,6 +153,8 @@ impl Failure {
             8 => Self::NameTooLong,
             9 => Self::TooManyOpen,
             10 => Self::BadArgument,
+            12 => Self::Broken,
+            13 => Self::Elsewhere,
             _ => Self::Unreachable,
         }
     }

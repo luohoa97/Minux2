@@ -1,5 +1,5 @@
-//! The file service. It keeps files in memory, so they are gone after a restart.
-//! The first ones come from an archive in the image. What programs may do with
+//! The file service. It keeps files in memory, and `/var` on the disk if there is one.
+//! The first files come from an archive in the image. What programs may do with
 //! them is decided in `files-core`. This half moves names and contents between
 //! that and the programs, as [`rt::files`] describes.
 //!
@@ -9,11 +9,13 @@
 #![no_std]
 #![no_main]
 
+mod disk;
 mod memory;
 mod programs;
 
 use abi::{Error, rights};
 use core::num::NonZeroU32;
+use disk::DiskDriver;
 use files_core::{
     server::{Client, Grant, Server},
     tree::{MAX_NODES, Node},
@@ -46,7 +48,8 @@ const IMAGE: u64 = EXTRAS + 4;
 /// Where the image's files go. Nothing else here uses addresses like that.
 const IMAGE_START: u64 = 0x40_0000_0000;
 
-/// How often it looks for programs that are gone, in milliseconds.
+/// How often it looks for programs that are gone, and makes sure that changes stay on
+/// the disk, in milliseconds.
 const CHECK_EVERY: NonZeroU32 = NonZeroU32::new(500).unwrap();
 
 /// Marks the badge of a grant. Init's own badges are small numbers.
@@ -81,7 +84,7 @@ impl From<[u64; 2]> for Answer {
 }
 
 struct Service {
-    server: Server<'static, Heap>,
+    server: Server<'static, Heap, DiskDriver>,
     programs: Programs,
     /// Copies of paths, because programs can change what they share at any time.
     paths: &'static mut [u8; 2 * MAX_PATH],
@@ -111,6 +114,21 @@ fn run() -> Result<(), Error> {
         let name = name.utf8_chunks().next().map_or("", |chunk| chunk.valid());
         let _ = LOG.line(format_args!("files: left out {name:?}: {problem:?}"));
     });
+    if let Some(disk) = disk::open() {
+        let mounted = server.mount(disk, |name, why| {
+            let name = name.utf8_chunks().next().map_or("", |chunk| chunk.valid());
+            let _ = LOG.line(format_args!(
+                "files: left out {name:?} on the disk: {why:?}"
+            ));
+        });
+        let _ = match mounted {
+            Ok(()) => LOG.line(format_args!("files: /var is on the disk")),
+            Err(problem) => LOG.line(format_args!(
+                "files: can't use the disk, so /var won't last: {problem:?}"
+            )),
+        };
+    }
+    let mut disk_works = true;
     let mut service = Service {
         server,
         programs,
@@ -122,6 +140,11 @@ fn run() -> Result<(), Error> {
     loop {
         if clock() >= next_check {
             service.programs.free_dead(&mut service.server)?;
+            if let Err(problem) = service.server.settle(clock())
+                && core::mem::take(&mut disk_works)
+            {
+                let _ = LOG.line(format_args!("files: the disk failed: {problem:?}"));
+            }
             next_check = clock() + u64::from(CHECK_EVERY.get());
         }
         match CALLS.recv_for(true, CHECK_EVERY) {

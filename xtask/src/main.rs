@@ -1,5 +1,7 @@
 //! Host-side build, image, run and test commands. See the README.
 
+mod disk;
+
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -81,6 +83,13 @@ struct Test {
     absolute_mouse: bool,
     /// Whether the image has Doom.
     doom: bool,
+    /// Whether there is a disk. It starts out empty.
+    disk: bool,
+    /// Whether the test stops something in the middle of a change to the disk.
+    crashes_disk: bool,
+    /// If there is any, it runs a second time with the same disk, and the output must
+    /// contain these.
+    second_run: &'static [&'static str],
 }
 
 impl Test {
@@ -94,6 +103,9 @@ impl Test {
         steps: &[],
         absolute_mouse: false,
         doom: false,
+        disk: false,
+        crashes_disk: false,
+        second_run: &[],
     };
 
     fn has_c_tests(&self) -> bool {
@@ -854,6 +866,49 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "disk",
+        options: "exit argument=16",
+        output: &[
+            "init: disk is ready",
+            "files: /var is on the disk",
+            "demo: left a note",
+            "init: demo finished: Exited(0)",
+        ],
+        disk: true,
+        second_run: &[
+            "files: /var is on the disk",
+            "demo: the note is still here",
+            "init: demo finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "disk-driver-crash",
+        options: "exit argument=17",
+        output: &[
+            "demo: crashing the driver",
+            "init: restarting demo: it used files",
+            "init: restarting files: it used disk",
+            "init: restarting disk: Exited(666)",
+            "files: /var is on the disk",
+            "demo: nothing is lost",
+            "init: demo finished: Exited(0)",
+        ],
+        disk: true,
+        crashes_disk: true,
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "disk-missing",
+        options: "exit argument=16",
+        output: &[
+            "files: there is no disk, so /var won't last",
+            "demo: there is only memory",
+            "init: demo finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -908,7 +963,12 @@ fn can_open_windows() -> bool {
 
 fn run(name: &str, options: &str) -> Result<()> {
     let iso = normal_image(name, options)?;
-    let mut qemu = qemu(&iso, true);
+    let disk = root().join("disk.img");
+    if !disk.exists() {
+        disk::create(&disk)?;
+        println!("Made an empty disk for Minux: {}", disk.display());
+    }
+    let mut qemu = qemu(&iso, true, Some(&disk));
     if can_use_kvm() {
         // Tried in this order.
         qemu.args(["-accel", "kvm", "-accel", "tcg"]);
@@ -961,6 +1021,8 @@ fn test(name: &str) -> Result<()> {
         "libc-core",
         "--package",
         "start-page",
+        "--package",
+        "ext2",
     ]))?;
     build_guest(true, tests.iter().any(|test| test.doom))?;
     if tests.iter().any(|test| test.has_c_tests()) {
@@ -1021,6 +1083,23 @@ fn test(name: &str) -> Result<()> {
 }
 
 fn run_test(test: &Test, iso: &Path) -> Result<()> {
+    if !test.disk {
+        return boot_test(test, iso, None, test.output);
+    }
+    let disk = iso.with_extension("disk");
+    let _ = fs::remove_file(&disk);
+    disk::create(&disk)?;
+    boot_test(test, iso, Some(&disk), test.output)?;
+    disk::check(&disk, test.crashes_disk)?;
+    if !test.second_run.is_empty() {
+        boot_test(test, iso, Some(&disk), test.second_run)?;
+        disk::check(&disk, test.crashes_disk)?;
+    }
+    fs::remove_file(&disk)?;
+    Ok(())
+}
+
+fn boot_test(test: &Test, iso: &Path, disk: Option<&Path>, expected: &[&str]) -> Result<()> {
     let log = iso.with_extension("log");
     let second_log = iso.with_extension("second.log");
     // QEMU empties them too, but `Log` could read the last run's before that.
@@ -1028,7 +1107,7 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
         fs::write(log, "")?;
     }
     let socket = control_socket(iso);
-    let mut qemu = qemu(iso, test.absolute_mouse)
+    let mut qemu = qemu(iso, test.absolute_mouse, disk)
         .arg("-qmp")
         .arg(format!("unix:{},server=on,wait=off", socket.display()))
         .args(["-display", "none"])
@@ -1078,7 +1157,7 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
     if status.code() != Some(test.exit) {
         return Err(format!("{status}, expected {}, serial output:\n{output}", test.exit).into());
     }
-    contains_in_order(&output, test.output)?;
+    contains_in_order(&output, expected)?;
     let second = String::from_utf8_lossy(&fs::read(&second_log)?).into_owned();
     contains_in_order(&second, test.second_output)
 }
@@ -1146,7 +1225,7 @@ fn point(iso: &Path, x: u32, y: u32) -> Result<()> {
     Ok(())
 }
 
-fn qemu(iso: &Path, absolute_mouse: bool) -> Command {
+fn qemu(iso: &Path, absolute_mouse: bool, disk: Option<&Path>) -> Command {
     let mut command = Command::new("qemu-system-x86_64");
     command
         .args([
@@ -1166,6 +1245,14 @@ fn qemu(iso: &Path, absolute_mouse: bool) -> Command {
         ])
         .args(["-no-reboot", "-net", "none", "-cdrom"])
         .arg(iso);
+    if let Some(disk) = disk {
+        // A comma in the path would end it otherwise.
+        let path = disk.display().to_string().replace(',', ",,");
+        command
+            .arg("-drive")
+            .arg(format!("file={path},if=none,id=disk,format=raw"))
+            .args(["-device", "virtio-blk-pci,drive=disk,disable-legacy=on"]);
+    }
     command
 }
 
@@ -1175,8 +1262,8 @@ fn root() -> &'static Path {
 
 /// Programs that others contain, so they get built first.
 const EMBEDDED: &[&str] = &[
-    "adder", "demo", "display", "easton", "files", "ipc", "keyboard", "names", "probe", "serial",
-    "shell",
+    "adder", "demo", "disk", "display", "easton", "files", "ipc", "keyboard", "names", "probe",
+    "serial", "shell",
 ];
 
 /// Programs that the kernel can start first.

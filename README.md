@@ -38,6 +38,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/easton/` | The compositor. Its rules for windows, input and drawing are in `core/`, with unit tests that run on your computer |
 | `user/window/` | A library for programs that run in a window, or on the whole screen |
 | `user/files/` | The file service. Its rules are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
+| `user/ext2/` | The ext2 file system, with unit tests that run on your computer. The build uses it too, to make disks |
+| `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `image/` | The files that Minux starts with |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
@@ -107,7 +109,7 @@ The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7
 
 ## Files
 
-The file service keeps files in memory, so changes are gone after a restart. At the top there are only three directories:
+`/var` is on a disk. `cargo xtask run` makes that once, as `disk.img` in this directory (256 MB, but it only takes up what is used), and never empties it. Everything else is in memory, so changes there are gone after a restart. At the top there are only three directories:
 
 | Path | Contents |
 | --- | --- |
@@ -117,11 +119,24 @@ The file service keeps files in memory, so changes are gone after a restart. At 
 
 No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
 
-The first files come from `boot/files.tar` in the image, which the build makes from `image/`. Any other archive with `usr`, `etc` and `var` works too, for example from `tar --format=ustar -cf files.tar usr etc var`. Whatever doesn't fit in is left out, and the log says so.
+The first files come from `boot/files.tar` in the image, which the build makes from `image/`. Any other archive with `usr`, `etc` and `var` works too, for example from `tar --format=ustar -cf files.tar usr etc var`. Whatever doesn't fit in is left out, and the log says so. An empty disk gets a copy of the image's `/var`. After that only directories that are missing come from the image.
 
-- About 16 MB for changes, 4096 files and directories, and 32 programs at a time. One program can use all of that up.
-- No links, owners or permission bits. Times are since boot.
-- Only the tests use it so far.
+The disk has an ext2 file system, so Linux can open it while Minux isn't running:
+
+```sh
+debugfs -R 'ls -l /users' disk.img      # look inside
+sudo mount -o loop disk.img /mnt        # or mount it
+```
+
+To start over, delete `disk.img`. A change reaches the disk before the program that made it goes on, and about half a second later it's also safe from a power cut. There is no journal: if Minux stops in the middle of a change, files stay whole, but some space can stay taken until `e2fsck -f disk.img` frees it.
+
+The driver in `user/disk/` only moves blocks. The disk reads and writes memory by itself, and there is no IOMMU to limit it, so that driver is as trusted as the kernel. Init resets the disk before it frees the memory of a driver that crashed.
+
+
+- About 16 MB for changes in memory, 4096 files and directories, and 32 programs at a time. One program can use all of that up.
+- Nothing can move between `/var` and `/etc`, only be copied.
+- No links, owners or permission bits. Times are since boot, and Linux sees wrong dates on the disk.
+- It runs, but only the tests use it so far. The shell has no commands for files yet.
 
 ## Limits of the shell
 

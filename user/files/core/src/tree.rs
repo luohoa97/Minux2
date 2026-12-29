@@ -3,8 +3,12 @@
 //! At the top are only `/usr`, `/etc` and `/var`. Nobody can change what is in
 //! `/usr`, or add to the top. Files from the image stay where the bootloader put
 //! them until someone writes to them.
+//!
+//! What is in `/var` can be on a disk. The tree then still knows every name, and only
+//! reads contents from there. Each change goes to the disk first.
 
 use crate::content::{Content, MAX_SIZE, Memory, Pages};
+use ext2::{Disk, Ext2, Problem};
 use files_protocol::{Failure, MAX_NAME, entry, node};
 
 /// More than fit in a [`crate::server::Grant`] make no sense.
@@ -39,6 +43,8 @@ pub struct Node {
     /// The first and the last entry of a directory.
     first: u32,
     last: u32,
+    /// Its number on the disk, or 0 if it's in memory.
+    pub(crate) inode: u32,
     /// How often it's open. A removed node stays until that's 0.
     opens: u32,
     is_directory: bool,
@@ -46,6 +52,8 @@ pub struct Node {
     /// Whether nobody may change it, or add to it.
     fixed: bool,
     removed: bool,
+    /// Only while the disk is being read: whether this has yet to be done.
+    pub(crate) pending: bool,
     name_length: u8,
     name: [u8; MAX_NAME],
 }
@@ -62,16 +70,18 @@ impl Node {
         next: NONE,
         first: NONE,
         last: NONE,
+        inode: 0,
         opens: 0,
         is_directory: false,
         in_image: false,
         fixed: false,
         removed: false,
+        pending: false,
         name_length: 0,
         name: [0; MAX_NAME],
     };
 
-    fn name(&self) -> &[u8] {
+    pub(crate) fn name(&self) -> &[u8] {
         &self.name[..usize::from(self.name_length)]
     }
 
@@ -95,6 +105,19 @@ impl Node {
         self.fixed
     }
 
+    pub(crate) fn parent(&self) -> u32 {
+        self.parent
+    }
+
+    pub(crate) fn set_size(&mut self, size: u64) {
+        self.size = size;
+    }
+
+    /// Where a file from the image is in there.
+    pub(crate) fn image_range(&self) -> core::ops::Range<usize> {
+        self.image_start..self.image_start + self.size as usize
+    }
+
     pub fn is_removed(&self) -> bool {
         self.removed
     }
@@ -107,16 +130,18 @@ impl Node {
     }
 }
 
-pub struct Tree<'a, M> {
+pub struct Tree<'a, M, D> {
     nodes: &'a mut [Node],
     pages: Pages<M>,
+    /// Has the nodes with an inode.
+    pub(crate) disk: Option<Ext2<'a, D>>,
     image: &'a [u8],
     next_number: u64,
     /// Where to look for a free node first.
     look_at: usize,
 }
 
-impl<'a, M: Memory> Tree<'a, M> {
+impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
     /// Makes one with only the three directories. `nodes` must all be free, with
     /// room for at least those. Numbers of nodes count up from `first_number`.
     pub fn new(nodes: &'a mut [Node], memory: M, image: &'a [u8], first_number: u64) -> Self {
@@ -124,6 +149,7 @@ impl<'a, M: Memory> Tree<'a, M> {
         let mut tree = Self {
             nodes,
             pages: Pages::new(memory),
+            disk: None,
             image,
             next_number: first_number.max(1),
             look_at: 0,
@@ -147,7 +173,7 @@ impl<'a, M: Memory> Tree<'a, M> {
         &self.nodes[i as usize]
     }
 
-    fn node_mut(&mut self, i: u32) -> &mut Node {
+    pub(crate) fn node_mut(&mut self, i: u32) -> &mut Node {
         &mut self.nodes[i as usize]
     }
 
@@ -155,6 +181,14 @@ impl<'a, M: Memory> Tree<'a, M> {
         let number = (self.next_number & ((1 << NUMBER_BITS) - 1)).max(1);
         self.next_number += 1;
         number
+    }
+
+    pub(crate) fn count(&self) -> u32 {
+        self.nodes.len() as u32
+    }
+
+    fn disk(&mut self) -> &mut Ext2<'a, D> {
+        self.disk.as_mut().expect("only a disk's nodes have inodes")
     }
 
     /// The node with a place in the table, if it still has that number.
@@ -254,22 +288,45 @@ impl<'a, M: Memory> Tree<'a, M> {
         now: u64,
     ) -> Result<u32, Failure> {
         self.check_changeable(directory)?;
-        self.make(directory, name, is_directory, now)
+        let parent = self.node(directory).inode;
+        let mut inode = 0;
+        if parent != 0 {
+            self.free_place()?;
+            self.check_unused(parent, name)?;
+            let disk = self.disk();
+            inode = disk
+                .create(parent, name, is_directory, seconds(now))
+                .map_err(failure)?;
+        }
+        let made = self.make(directory, name, is_directory, now)?;
+        self.node_mut(made).inode = inode;
+        Ok(made)
+    }
+
+    /// Makes sure that the disk has nothing with this name that was left out here.
+    fn check_unused(&mut self, directory: u32, name: &[u8]) -> Result<(), Failure> {
+        match self.disk().find(directory, name).map_err(failure)? {
+            Some(_) => Err(Failure::Exists),
+            None => Ok(()),
+        }
+    }
+
+    fn free_place(&self) -> Result<usize, Failure> {
+        let mut places = (self.look_at..self.nodes.len()).chain(0..self.look_at);
+        let place = places.find(|i| self.nodes[*i].number == 0);
+        place.ok_or(Failure::NoSpace)
     }
 
     /// The same, but also in directories that are fixed.
-    fn make(
+    pub(crate) fn make(
         &mut self,
         directory: u32,
         name: &[u8],
         is_directory: bool,
         now: u64,
     ) -> Result<u32, Failure> {
-        let count = self.nodes.len();
-        let mut places = (self.look_at..count).chain(0..self.look_at);
-        let place = places.find(|i| self.nodes[*i].number == 0);
-        let place = place.ok_or(Failure::NoSpace)?;
-        self.look_at = (place + 1) % count;
+        let place = self.free_place()?;
+        self.look_at = (place + 1) % self.nodes.len();
         let number = self.number();
         self.nodes[place] = Node {
             number,
@@ -303,6 +360,23 @@ impl<'a, M: Memory> Tree<'a, M> {
 
     pub(crate) fn image(&self) -> &'a [u8] {
         self.image
+    }
+
+    /// Forgets everything in a directory. Only for one that is still as it was in the
+    /// image, with nothing open.
+    pub(crate) fn clear(&mut self, directory: u32) {
+        for i in 0..self.count() {
+            let mut above = self.node(i).parent;
+            while above != TOP && above != directory {
+                above = self.node(above).parent;
+            }
+            self.node_mut(i).pending = above == directory;
+        }
+        for node in self.nodes.iter_mut().filter(|node| node.pending) {
+            *node = Node::FREE;
+        }
+        let directory = self.node_mut(directory);
+        (directory.first, directory.last) = (NONE, NONE);
     }
 
     /// Puts a node at the end of a directory.
@@ -341,10 +415,21 @@ impl<'a, M: Memory> Tree<'a, M> {
         if self.node(i).first != NONE {
             return Err(Failure::NotEmpty);
         }
+        let node = *self.node(i);
+        if node.inode != 0 {
+            let parent = self.node(node.parent).inode;
+            let removed = self.disk().remove(parent, node.name(), seconds(now));
+            removed.map_err(failure)?;
+        }
+        self.drop_name(i, now);
+        Ok(())
+    }
+
+    /// What the disk knows about this is already done.
+    fn drop_name(&mut self, i: u32, now: u64) {
         self.unlink(i, now);
         self.node_mut(i).removed = true;
         self.free_if_unused(i);
-        Ok(())
     }
 
     /// Moves something, and replaces what has the new name.
@@ -360,17 +445,34 @@ impl<'a, M: Memory> Tree<'a, M> {
             }
             above = self.node(above).parent;
         }
-        match self.child(to.directory, to.name) {
+        let replaced = self.child(to.directory, to.name);
+        match replaced {
             Some(same) if same == i => return Ok(()),
-            Some(old) => {
-                match (is_directory, self.node(old).is_directory) {
-                    (true, false) => return Err(Failure::NotDirectory),
-                    (false, true) => return Err(Failure::IsDirectory),
-                    _ => {}
-                }
-                self.remove(old, now)?;
-            }
+            Some(old) => match (is_directory, self.node(old).is_directory) {
+                (true, false) => return Err(Failure::NotDirectory),
+                (false, true) => return Err(Failure::IsDirectory),
+                _ if self.node(old).first != NONE => return Err(Failure::NotEmpty),
+                _ => {}
+            },
             None => {}
+        }
+        let node = *self.node(i);
+        let from = self.node(node.parent).inode;
+        let into = self.node(to.directory).inode;
+        match (from, into) {
+            (0, 0) => {}
+            (0, _) | (_, 0) => return Err(Failure::Elsewhere),
+            _ => {
+                if replaced.is_none() {
+                    self.check_unused(into, to.name)?;
+                }
+                let (from, into) = ((from, node.name()), (into, to.name));
+                let moved = self.disk().rename(from, into, seconds(now));
+                moved.map_err(failure)?;
+            }
+        }
+        if let Some(old) = replaced {
+            self.drop_name(old, now);
         }
         self.unlink(i, now);
         self.link(to.directory, i, to.name, now);
@@ -392,28 +494,41 @@ impl<'a, M: Memory> Tree<'a, M> {
             removed: true,
             opens: 0,
             mut content,
+            inode,
+            modified,
             ..
         } = *self.node(i)
         else {
             return;
         };
         self.pages.cut(&mut content, 0);
+        if inode != 0 {
+            // If that fails, the room stays taken until someone checks the disk.
+            let _ = self.disk().free(inode, seconds(modified));
+        }
         *self.node_mut(i) = Node::FREE;
     }
 
     /// Gives a part of a file to `out`, as [`Pages::read`] does. Returns how many
     /// bytes there were.
     pub fn read(
-        &self,
+        &mut self,
         i: u32,
         offset: u64,
         length: usize,
         mut out: impl FnMut(usize, &[u8]),
-    ) -> usize {
-        let file = self.node(i);
+    ) -> Result<usize, Failure> {
+        let file = &self.nodes[i as usize];
         let length = file.size.saturating_sub(offset).min(length as u64) as usize;
         if length == 0 {
-            return 0;
+            return Ok(0);
+        }
+        if file.inode != 0 {
+            let inode = file.inode;
+            return self
+                .disk()
+                .read(inode, offset, length, out)
+                .map_err(failure);
         }
         if file.in_image {
             let start = file.image_start + offset as usize;
@@ -421,7 +536,7 @@ impl<'a, M: Memory> Tree<'a, M> {
         } else {
             self.pages.read(file.content, offset, length, out);
         }
-        length
+        Ok(length)
     }
 
     /// Copies the first `keep` bytes of a file from the image, so that it can
@@ -463,8 +578,16 @@ impl<'a, M: Memory> Tree<'a, M> {
             return Err(Failure::NoSpace);
         }
         self.leave_image(i, u64::MAX)?;
-        let mut content = self.node(i).content;
-        let done = self.pages.write(&mut content, offset, length, input);
+        let Node {
+            mut content, inode, ..
+        } = *self.node(i);
+        let done = if inode != 0 {
+            let disk = self.disk();
+            let written = disk.write(inode, offset, length, seconds(now), input);
+            written.map_err(failure)?
+        } else {
+            self.pages.write(&mut content, offset, length, input)
+        };
         let file = self.node_mut(i);
         file.content = content;
         if done == 0 {
@@ -480,7 +603,13 @@ impl<'a, M: Memory> Tree<'a, M> {
             return Err(Failure::NoSpace);
         }
         self.leave_image(i, size)?;
-        let mut content = self.node(i).content;
+        let Node {
+            mut content, inode, ..
+        } = *self.node(i);
+        if inode != 0 {
+            let resized = self.disk().resize(inode, size, seconds(now));
+            resized.map_err(failure)?;
+        }
         self.pages.cut(&mut content, size);
         let file = self.node_mut(i);
         (file.content, file.size, file.modified) = (content, size, now);
@@ -518,6 +647,19 @@ impl<'a, M: Memory> Tree<'a, M> {
             used += size;
         }
         Ok(used)
+    }
+}
+
+/// The disk counts in seconds.
+pub(crate) fn seconds(milliseconds: u64) -> u32 {
+    (milliseconds / 1000).try_into().unwrap_or(u32::MAX)
+}
+
+fn failure(problem: Problem) -> Failure {
+    match problem {
+        Problem::Full => Failure::NoSpace,
+        Problem::NotEmpty => Failure::NotEmpty,
+        Problem::Damaged | Problem::Broken | Problem::Unsupported => Failure::Broken,
     }
 }
 
