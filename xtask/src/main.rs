@@ -1033,6 +1033,8 @@ const TESTS: &[Test] = &[
             Serial("running\tsleep 60 &"),
             Serial("minux\r\n"),
             Serial("Send job 1 (sleep 60 &) to foreground"),
+            // Fish says that first, and then hands over the terminal.
+            Settle,
             Type("\x03"),
             Serial("133;D;130\x1b\\\x1b[?25h\x1b[2m⏎\x1b[m"),
             Type("exit\r"),
