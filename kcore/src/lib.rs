@@ -7,7 +7,6 @@
 #![forbid(unsafe_code)]
 
 pub mod capability;
-pub mod elf;
 pub mod frame;
 pub mod ipc;
 pub mod object;

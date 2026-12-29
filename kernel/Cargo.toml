@@ -12,6 +12,7 @@ bench = false
 
 [dependencies]
 abi = { path = "../abi" }
+elf = { path = "../elf" }
 kcore = { path = "../kcore" }
 
 [lints]

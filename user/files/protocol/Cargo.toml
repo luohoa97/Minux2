@@ -2,7 +2,7 @@
 name = "files-protocol"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "MIT"
 publish.workspace = true
 
 [dependencies]

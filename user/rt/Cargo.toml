@@ -2,14 +2,14 @@
 name = "rt"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "MIT AND OFL-1.1"
 publish.workspace = true
 
 [dependencies]
 start-page = { path = "start" }
 abi = { path = "../../abi" }
 files-protocol = { path = "../files/protocol" }
-kcore = { path = "../../kcore" }
+elf = { path = "../../elf" }
 wayland = { path = "../../wayland" }
 
 [lints]

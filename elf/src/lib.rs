@@ -3,7 +3,10 @@
 //! A program file is untrusted input. [`Elf::parse`] checks everything the
 //! loader relies on, so a loader can use the result without more checks.
 
-use crate::frame::FRAME_SIZE;
+#![no_std]
+#![forbid(unsafe_code)]
+
+use abi::FRAME_SIZE;
 use core::ops::Range;
 
 /// Where a program may be loaded. The first pages stay unmapped to catch null
