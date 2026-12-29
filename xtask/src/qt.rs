@@ -94,6 +94,8 @@ const MINUX_SETTINGS: &[&str] = &[
 struct Tools {
     cmake: PathBuf,
     ninja: PathBuf,
+    /// Some systems only have it as `pkgconf`.
+    pkg_config: PathBuf,
     /// Has `wayland-scanner`.
     programs: PathBuf,
     /// A sysroot in which only what changed gets a new time, so that Ninja builds only
@@ -132,16 +134,21 @@ fn directory() -> PathBuf {
     root().join("target/qt")
 }
 
+/// Looks for a program of this computer.
+fn find_program(name: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    let mut places = std::env::split_paths(&paths).map(|directory| directory.join(name));
+    places.find(|path| path.is_file())
+}
+
 /// Gets or builds what is missing.
 fn tools() -> Result<Tools> {
-    for (program, package) in [("c++", "gcc-c++"), ("pkg-config", "pkgconf-pkg-config")] {
-        if output(Command::new(program).arg("--version")).is_err() {
-            return Err(format!(
-                "Qt needs `{program}` on this computer. On Fedora: sudo dnf install {package}"
-            )
-            .into());
-        }
+    let compilers = ["c++", "g++", "clang++"];
+    if !compilers.iter().any(|name| find_program(name).is_some()) {
+        return Err("Qt needs a C++ compiler on this computer, such as g++".into());
     }
+    let pkg_config = find_program("pkg-config").or_else(|| find_program("pkgconf"));
+    let pkg_config = pkg_config.ok_or("Qt needs pkgconf or pkg-config on this computer")?;
     let target = root().join("target");
     let cmake = download(&target.join("cmake-4.5.2"), CMAKE, CMAKE_SHA256)?;
     let ninja = download(&target.join("ninja-1.13.2"), NINJA, NINJA_SHA256)?;
@@ -166,6 +173,7 @@ fn tools() -> Result<Tools> {
     let tools = Tools {
         cmake: cmake.join("cmake/data/bin/cmake"),
         ninja: ninja.join("ninja-1.13.2.data/scripts/ninja"),
+        pkg_config,
         programs: directory().join("programs"),
         sysroot,
         qt: place.join("minux"),
@@ -253,6 +261,7 @@ impl Tools {
             .env("PATH", path)
             // Qt's tools complain about others.
             .env("LC_ALL", "C.UTF-8")
+            .env("PKG_CONFIG", &self.pkg_config)
             .env("PKG_CONFIG_LIBDIR", self.sysroot.join("lib/pkgconfig"))
             .env_remove("PKG_CONFIG_PATH")
             // The flags of whoever builds this are for something else.
