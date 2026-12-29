@@ -3,7 +3,7 @@
 //! Each package gets installed into a directory that looks like the root of a system, where
 //! the next one finds it. An image gets what its programs read from there.
 
-use crate::{Distro, Entry, Result, add_missing, built, entries, qt, root};
+use crate::{Distro, Entry, Result, add_missing, built, entries, gtk, qt, root};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -76,7 +76,19 @@ const PACKAGES: &[(&str, &[&str])] = &[
         "lxqt-notificationd",
         &["-DMINUX_FIND=GuiPrivate;WaylandClientPrivate;Svg"],
     ),
+    ("libexif", &[]),
+    ("libfm-qt", &["-DMINUX_FIND=GuiPrivate"]),
+    (
+        "pcmanfm-qt",
+        &[
+            "-DMINUX_FIND=GuiPrivate;WaylandClientPrivate;Svg",
+            "-DMINUX_STATIC=gio-unix-2.0;gthread-2.0",
+        ],
+    ),
 ];
+
+/// Those that use GLib.
+const WITH_GLIB: &[&str] = &["libfm-qt", "pcmanfm-qt"];
 
 /// The programs, each with its package and where that builds it. They get LXQt's plugin for
 /// Qt.
@@ -95,17 +107,25 @@ const PROGRAMS: &[(&str, &str, &str)] = &[
         "lxqt-config-file-associations",
     ),
     ("lxqt-config-notificationd", "lxqt-notificationd", "config"),
+    ("pcmanfm-qt", "pcmanfm-qt", "pcmanfm"),
 ];
 
 /// Those that init starts, because they may place themselves on the screen. The launcher
 /// starts the others.
-const FROM_INIT: &[&str] = &["lxqt-panel", "lxqt-notificationd"];
+const FROM_INIT: &[&str] = &["lxqt-panel", "lxqt-notificationd", "pcmanfm-qt"];
 
 /// What init starts, in place of its own list.
 pub const SERVICES: &str = include_str!("../services/lxqt");
 
 /// What programs read from `/usr/share`. The rest is for building other programs.
-const SHARED: &[&str] = &["applications", "desktop-directories", "icons", "lxqt"];
+const SHARED: &[&str] = &[
+    "applications",
+    "desktop-directories",
+    "icons",
+    "libfm-qt6",
+    "lxqt",
+    "pcmanfm-qt",
+];
 
 /// Everything that LXQt adds to an image.
 pub struct Parts {
@@ -167,10 +187,15 @@ pub fn parts() -> Result<Parts> {
     let prefix = tree.join("usr");
     // The second one has a stand-in for a package that we don't build.
     let packages = format!("{};{}", prefix.display(), ours.join("glue").display());
+    let glib = gtk::glib()?.join("usr");
     for (package, settings) in PACKAGES {
         let build = place.join(package);
         if !build.join("configured").exists() {
             println!("Building {package}");
+            let mut packages = packages.clone();
+            if WITH_GLIB.contains(package) {
+                packages = format!("{packages};{}", glib.display());
+            }
             let mut all = vec![
                 "-DBUILD_SHARED_LIBS=OFF".to_owned(),
                 "-DCMAKE_INSTALL_PREFIX=/usr".to_owned(),
@@ -203,19 +228,7 @@ pub fn parts() -> Result<Parts> {
         tools.install(&build, &tree)?;
     }
 
-    let build = place.join("swaybg");
-    if !build.join("configured").exists() {
-        let protocols = source.join("wayland-protocols");
-        let setting = format!("-DWaylandProtocols_DATADIR={}", protocols.display());
-        tools.configure_program(&root().join("user/swaybg"), &build, &[setting])?;
-        fs::write(build.join("configured"), "")?;
-    }
-    tools.forget_old(&build.join("swaybg"))?;
-    tools.build(&build, &[])?;
-
-    let stripped = place.join("swaybg.stripped");
-    qt::strip(&build.join("swaybg"), &stripped)?;
-    let mut programs = vec![("swaybg", stripped)];
+    let mut programs = Vec::new();
     let mut others = Vec::new();
     for &(name, _, _) in PROGRAMS {
         let stripped = place.join(name).with_extension("stripped");

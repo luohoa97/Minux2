@@ -9,8 +9,13 @@ rm -rf breeze
 mkdir breeze
 cp "$from/COPYING-ICONS" "$from/COPYING.LIB" breeze/
 names="application-x-executable applications-all applications-development applications-engineering
-    applications-games applications-graphics applications-internet applications-multimedia
+    applications-accessories applications-games applications-graphics applications-internet applications-multimedia
     applications-office applications-other applications-science applications-system
+    application-octet-stream application-pdf application-x-archive audio-x-generic
+    emblem-symbolic-link folder-documents folder-download folder-pictures folder-music
+    font-x-generic image-x-generic package-x-generic tab-new text-x-script
+    video-x-generic view-hidden view-list-details view-list-icons view-list-text
+    view-list-tree view-preview view-sort-ascending window-new
     applications-utilities bookmark-new bookmark-remove bookmarks computer configure
     configure-toolbars dialog-cancel dialog-close dialog-error dialog-information dialog-ok
     dialog-warning document-open document-save drive-harddisk edit-clear edit-clear-all
