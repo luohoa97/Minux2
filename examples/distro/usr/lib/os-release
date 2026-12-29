@@ -1,0 +1,5 @@
+NAME="Example Distro"
+ID=example
+ID_LIKE=minux
+PRETTY_NAME="Example Distro 1"
+VERSION_ID=1
