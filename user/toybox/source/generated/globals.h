@@ -175,6 +175,11 @@ struct head_data {
   int file_no;
 };
 
+struct kill_data {
+  char *s;
+  struct arg_list *o;
+};
+
 struct ls_data {
   long w, l, block_size;
   char *color, *sort;
@@ -304,6 +309,7 @@ extern union global_union {
 	struct find_data find;
 	struct grep_data grep;
 	struct head_data head;
+	struct kill_data kill;
 	struct ls_data ls;
 	struct mkdir_data mkdir;
 	struct nl_data nl;

@@ -41,6 +41,9 @@ pub const END: u64 = 4;
 pub const SETTLE: u64 = 6;
 /// Says how much memory there is. See [`Usage`].
 pub const USAGE: u64 = 5;
+/// Asks for a capability that can end the account with the number in the first word, and
+/// nothing else. See [`Ender`].
+pub const ENDER_OF: u64 = 7;
 
 pub const NO_LIMIT: u64 = u64::MAX;
 
@@ -55,6 +58,8 @@ pub const REFUSED: u64 = 3;
 pub const ROOT: u64 = u64::MAX;
 /// All badges of accounts have this bit. Init's badges for clients are small numbers.
 pub const ACCOUNT: u64 = 1 << 62;
+/// The same for those that can only end an account. No badge has both.
+pub const ENDER: u64 = 1 << 61;
 
 /// The mark of what a program keeps until it ends.
 pub const FOREVER: u64 = 0;
@@ -81,6 +86,22 @@ pub struct Opened {
     pub account: Account,
     /// Only whoever opened it can use this.
     pub number: u64,
+}
+
+/// Ends one account, and with it the programs that have it. That's all it can do, so an
+/// account's opener can hand it to a program that should end only this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ender(pub u64);
+
+impl Ender {
+    /// Fails with [`Error::BadArgument`] if the account has ended before.
+    pub fn end(self) -> Result<(), Error> {
+        match Account(self.0).ask(END, 0, None) {
+            // What others still use comes back later, but the programs are gone.
+            Ok(_) | Err(Error::InUse) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 impl Account {
@@ -143,6 +164,12 @@ impl Account {
 
     pub fn end_within(self, number: u64, within: Option<NonZeroU32>) -> Result<(), Error> {
         self.ask(END, number, within).map(|_| ())
+    }
+
+    /// Makes a capability that can only end an account which this one opened.
+    pub fn ender_of(self, number: u64) -> Result<Ender, Error> {
+        let (_, ender) = self.ask(ENDER_OF, number, None)?;
+        ender.map(Ender).ok_or(Error::TableFull)
     }
 
     /// See [`SETTLE`].

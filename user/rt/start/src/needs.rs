@@ -38,6 +38,9 @@ pub struct Needs<'a> {
     /// `programs`: the names of the programs that whoever starts it has started and that
     /// still run. It can't do anything to them.
     pub programs: bool,
+    /// `end`: ending those programs whose numbers are in its arguments, if whoever starts
+    /// it has started them. It can't reach any other.
+    pub end: bool,
     /// `restart`: restarting services.
     pub restart: bool,
     /// `power`: turning the computer off.
@@ -73,6 +76,7 @@ impl<'a> Needs<'a> {
             console: false,
             services: false,
             programs: false,
+            end: false,
             restart: false,
             power: false,
             memory: None,
@@ -102,6 +106,7 @@ impl<'a> Needs<'a> {
             ("picker", "") => self.picker = true,
             ("services", "") => self.services = true,
             ("programs", "") => self.programs = true,
+            ("end", "") => self.end = true,
             ("restart", "") => self.restart = true,
             ("power", "") => self.power = true,
             ("network", "") => self.network = Network::Named,
