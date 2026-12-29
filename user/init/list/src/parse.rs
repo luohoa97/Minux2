@@ -1,5 +1,6 @@
 use crate::{
-    Extra, INSIDE, Keep, MAX_OPENERS, MAX_SERVICES, MAX_USES, Service, Use, check, client_badge,
+    Extra, INSIDE, Keep, MAX_OPENERS, MAX_SERVICES, MAX_USES, Service, USER_ENVIRONMENT, Use,
+    check, client_badge,
 };
 use abi::rights;
 use core::{fmt, ops::Range};
@@ -302,6 +303,13 @@ fn read_line<'a>(
             draft.uses.end = storage.uses.length;
             return Ok(());
         }
+        "user" => {
+            for variable in USER_ENVIRONMENT {
+                storage.environment.push(variable)?;
+            }
+            draft.environment.end = storage.environment.length;
+            return none(rest);
+        }
         "shares" => {
             draft.shares = true;
             return none(rest);
@@ -333,8 +341,8 @@ fn read_line<'a>(
         "drives" => Extra::Drives(one(rest)?),
         "directory" => {
             let path = next()?;
-            if !path.starts_with('/') {
-                return Err("a path starts with /");
+            if !path.starts_with('/') && !path.starts_with("~/") {
+                return Err("a path starts with / or ~/");
             }
             Extra::Directory(
                 path,

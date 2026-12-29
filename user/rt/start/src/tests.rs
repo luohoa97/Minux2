@@ -92,7 +92,7 @@ fn splits_words() {
     environment.set("NAME", "Minux").unwrap();
     environment.set("TRICKY", "a 'b $NAME").unwrap();
     environment.set("EMPTY", "").unwrap();
-    environment.set("HOME", "/var/users/me").unwrap();
+    environment.set("HOME", "/var/home/me").unwrap();
     let mut room = [0; 40];
     for (text, expected) in [
         ("", &[][..]),
@@ -111,7 +111,7 @@ fn splits_words() {
         (r#""\$NAME \" \\ \n""#, &[r#"$NAME " \ \n"#]),
         (
             "~ ~/a ~b a~",
-            &["/var/users/me", "/var/users/me/a", "~b", "a~"],
+            &["/var/home/me", "/var/home/me/a", "~b", "a~"],
         ),
         ("'~' \\~ \"~\"", &["~", "~", "~"]),
         ("ä\\ö", &["äö"]),
@@ -133,11 +133,11 @@ fn splits_words() {
 
 #[test]
 fn follows_paths() {
-    let start = Path::TOP.join("var/users").unwrap();
+    let start = Path::TOP.join("var/home").unwrap();
     for (path, expected) in [
-        ("", "/var/users"),
-        (".", "/var/users"),
-        ("me//", "/var/users/me"),
+        ("", "/var/home"),
+        (".", "/var/home"),
+        ("me//", "/var/home/me"),
         ("..", "/var"),
         ("../..", "/"),
         ("../../../..", "/"),
@@ -149,11 +149,11 @@ fn follows_paths() {
     }
     assert!(start.join(&"x".repeat(300)).is_err());
 
-    assert_eq!(start.inside("/var"), Some("users"));
-    assert_eq!(start.inside("/var/users"), Some(""));
-    assert_eq!(start.inside("/"), Some("var/users"));
+    assert_eq!(start.inside("/var"), Some("home"));
+    assert_eq!(start.inside("/var/home"), Some(""));
+    assert_eq!(start.inside("/"), Some("var/home"));
     assert_eq!(start.inside("/va"), None);
-    assert_eq!(start.inside("/var/users/me"), None);
+    assert_eq!(start.inside("/var/home/me"), None);
     assert_eq!(Path::TOP.inside("/"), Some(""));
 }
 
@@ -176,6 +176,7 @@ fn reads_needs() {
     assert!(!needs.sound && Needs::parse("sound").unwrap().sound);
     assert!(!needs.picker && Needs::parse("picker").unwrap().picker);
     assert_eq!(Needs::parse("picker all"), Err(1));
+    assert!(!needs.launcher && Needs::parse("launcher").unwrap().launcher);
     assert_eq!(needs.commands().count(), 0);
     let needs = Needs::parse("commands ls cat").unwrap();
     assert_eq!(needs.commands().collect::<Vec<_>>(), ["ls", "cat"]);

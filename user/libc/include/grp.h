@@ -1,5 +1,5 @@
-/* Part of Minux's C library. There is one user, called "me", and one group. Neither gives
- * any rights. */
+/* Part of Minux's C library. There is one user, called what USER says, and one group.
+ * Neither gives any rights. */
 #pragma once
 
 #include <sys/types.h>
