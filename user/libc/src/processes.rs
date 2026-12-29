@@ -36,7 +36,9 @@ use core::{
 use rt::{
     Endpoint, Notification,
     files::flags,
+    launcher::{self, Answer},
     loader::{self, LoadError},
+    names::look_up,
     network::{self, MAX_RULES, host_in, www_form},
     object::{Status, copy, cpu_time, delete, make, status, watch},
     picker,
@@ -378,7 +380,8 @@ fn needs_of(name: &Name) -> Result<Rc<Vec<u8>>, i32> {
 
 /// Whether this program can start others at all.
 pub fn can_start() -> bool {
-    let programs = Name::new(PROGRAMS);
+    // From the top, since the current directory can be anywhere.
+    let programs = Name::TOP.join(PROGRAMS);
     heap::pool().is_some() && programs.is_ok_and(|name| matches!(files::find(&name), Ok(Some(_))))
 }
 
@@ -1263,6 +1266,44 @@ unsafe extern "C" fn wait_for_any(result: *mut i32) -> i32 {
     unsafe { waitpid(-1, result, 0) }
 }
 
+/// Whether there is no need to wait for this program.
+pub(crate) fn has_ended(process: i32) -> bool {
+    CHILDREN.with(|children| {
+        let child = children.iter().find(|child| child.process == process);
+        child.is_none_or(|child| child.result.is_some())
+    })
+}
+
+/// A file that can be read once the program ended.
+#[unsafe(no_mangle)]
+extern "C" fn pidfd_open(process: i32, flags: u32) -> i32 {
+    let _lock = hold();
+    let is_there = |children: &mut Vec<Child>| children.iter().any(|c| c.process == process);
+    if !CHILDREN.with(is_there) {
+        return set_errno(ESRCH);
+    }
+    descriptors::add_new(What::Process(process), flags as i32)
+}
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn launch(name: *const c_char) -> i32 {
+    let _lock = hold();
+    let Ok(launcher) = look_up("launcher") else {
+        return set_errno(ENOSYS);
+    };
+    // SAFETY: the caller guarantees it.
+    let Ok(name) = unsafe { CStr::from_ptr(name) }.to_str() else {
+        return set_errno(EILSEQ);
+    };
+    match launcher::open(launcher, name) {
+        Ok(Answer::Started) => 0,
+        Ok(Answer::Unknown) => set_errno(Failure::NotFound as i32),
+        _ => set_errno(Failure::TryAgain as i32),
+    }
+}
+
 /// # Safety
 /// `about` must be valid for a write.
 #[unsafe(no_mangle)]
@@ -1270,16 +1311,24 @@ unsafe extern "C" fn waitid(kind: i32, which: i32, about: *mut [i32; 32], option
     const P_ALL: i32 = 0;
     const P_PID: i32 = 1;
     const P_PGID: i32 = 2;
+    const P_PIDFD: i32 = 3;
     const WNOWAIT: i32 = 0x100_0000;
     const CLD_EXITED: i32 = 1;
     const CLD_KILLED: i32 = 2;
+    let _lock = hold();
     let which = match kind {
         P_ALL => -1,
         P_PID => which,
         P_PGID => -which,
+        P_PIDFD => match descriptors::get(which) {
+            Ok(open) => match open.what {
+                What::Process(process) => process,
+                _ => return set_errno(EINVAL),
+            },
+            Err(_) => return set_errno(EBADF),
+        },
         _ => return set_errno(EINVAL),
     };
-    let _lock = hold();
     let mut all = [0; 32];
     match wait_for(which, options, options & WNOWAIT != 0) {
         Ok(Some((process, how, _))) => {

@@ -58,6 +58,7 @@ pub fn create(path: &Path) -> Result<()> {
 }
 
 /// A file for `/usr`, or a directory if it has no contents.
+#[derive(Clone)]
 pub struct Entry {
     pub path: String,
     pub contents: Option<Vec<u8>>,

@@ -12,7 +12,7 @@ use crate::{
     lock::{self, hold},
     pipes::LOOK_EVERY,
     posix::{EINVAL, Time, has_date, set_errno},
-    terminal,
+    processes, terminal,
     threads::{self, changed},
 };
 use alloc::{
@@ -65,6 +65,13 @@ pub fn ready(open: &Open) -> u32 {
             }
         }
         What::Signals => 0,
+        What::Process(process) => {
+            if processes::has_ended(*process) {
+                IN
+            } else {
+                0
+            }
+        }
         What::Pipe(end) => end.ready(),
         What::Terminal => {
             if open.can_read && terminal::has_input() {
