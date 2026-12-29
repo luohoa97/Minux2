@@ -457,7 +457,7 @@ fn makes_paths() {
     assert_eq!(s.make_path(b"/..", 0), Err(NotAllowed));
     assert_eq!(s.make_path(b"var", 0), Err(BadArgument));
     s.make("f", "1");
-    assert_eq!(s.make_path(b"/f/g", 0), Err(NotDirectory));
+    assert_eq!(s.make_path(b"/var/f/g", 0), Err(NotDirectory));
 }
 
 #[test]
@@ -478,7 +478,9 @@ fn open_flags() {
         flags::CREATE,
         R | flags::TRUNCATE,
         NEW | flags::DIRECTORY,
-        R | flags::DIRECTORY << 1,
+        R | flags::NAME << 1,
+        R | flags::NAME | flags::CREATE,
+        R | flags::NAME | flags::DIRECTORY,
         R | 1 << 40,
     ] {
         assert_eq!(s.o(0, "f", bad), Err(BadArgument), "{bad:#x}");
@@ -548,6 +550,97 @@ fn reads_and_writes() {
     assert_eq!(s.put(f, u64::MAX - 1, b"xyz"), Err(NoSpace));
     s.put(f, MAX_SIZE - 1, b"x").unwrap();
     assert_eq!(s.get(0, f, MAX_SIZE - 2, 10).unwrap(), b"\0x");
+}
+
+#[test]
+fn a_name_is_only_for_that_file() {
+    const NAME: u64 = RW | flags::NAME;
+    let mut server = server();
+    server.dir("home").unwrap();
+    server.make("home/other", "secret");
+    // Client 1 gets the name of a file that isn't there yet, and nothing else.
+    let name = server.o(0, "home/new", NAME).unwrap();
+    let grant = server.share(0, name, BOTH).unwrap();
+    let theirs = server.adopt(1, Grant::unpack(grant.pack())).unwrap();
+    assert_eq!(server.status(1, theirs, b""), Err(NotFound));
+    assert_eq!(server.open(1, theirs, b"", R, 5), Err(NotFound));
+    assert_eq!(server.ls(0, "home"), ["other"]);
+    for path in ["other", "../other", "new", "."] {
+        let path = path.as_bytes();
+        assert_eq!(server.open(1, theirs, path, NEW, 5), Err(NotDirectory));
+        assert_eq!(server.status(1, theirs, path), Err(NotDirectory));
+        assert!(server.make_directory(1, theirs, path, 5).is_err());
+        assert!(server.remove(1, theirs, path, node::FILE, 5).is_err());
+        assert!(server.open(1, theirs, path, NAME, 5).is_err());
+    }
+    assert!(server.list(1, theirs, 0, 1000, |_, _| {}).is_err());
+    assert_eq!(server.read(1, theirs, 0, 9, |_, _| {}), Err(BadArgument));
+    assert_eq!(server.resize(1, theirs, 9, 5), Err(BadArgument));
+
+    // It makes the file, and can open it again.
+    let file = server.open(1, theirs, b"", NEW | flags::EXCLUSIVE, 5).unwrap();
+    let write = |_: usize, to: &mut [u8]| to.copy_from_slice(b"hi");
+    server.write(1, file, Some(0), 2, 5, write).unwrap();
+    server.close(1, file).unwrap();
+    assert_eq!(server.contents(0, "home/new"), Ok("hi".into()));
+    assert_eq!(server.status(1, theirs, b"").unwrap().size, 2);
+    let again = server.open(1, theirs, b"", NEW | flags::EXCLUSIVE, 5);
+    assert_eq!(again, Err(Exists));
+    let file = server.open(1, theirs, b"", NEW | flags::TRUNCATE, 5).unwrap();
+    server.close(1, file).unwrap();
+    assert_eq!(server.contents(0, "home/new"), Ok("".into()));
+
+    // It's still about the name if that's another file now, but never a directory.
+    server.mv("home/new", "home/old").unwrap();
+    assert_eq!(server.status(1, theirs, b""), Err(NotFound));
+    server.dir("home/new").unwrap();
+    assert_eq!(server.open(1, theirs, b"", NEW, 5), Err(NotAllowed));
+    assert_eq!(server.status(1, theirs, b""), Err(NotAllowed));
+    server.rmdir("home/new").unwrap();
+
+    // Without its directory, there is no such file, and the last one to close it frees
+    // both.
+    server.rm("home/old").unwrap();
+    server.rm("home/other").unwrap();
+    server.rmdir("home").unwrap();
+    assert_eq!(server.open(1, theirs, b"", NEW, 5), Err(NotFound));
+    server.close(0, name).unwrap();
+    assert_eq!(server.status(1, theirs, b""), Err(NotFound));
+    server.close(1, theirs).unwrap();
+    assert_eq!(server.adopt(1, grant), Err(NotFound));
+    // 64 nodes, less those of the top and its directories.
+    (0..60).for_each(|i| server.make(&format!("{i}"), ""));
+    assert_eq!(server.o(0, "more", NAME), Err(NoSpace));
+}
+
+#[test]
+fn a_name_takes_the_right_to_write() {
+    const NAME: u64 = flags::NAME;
+    let mut server = server();
+    server.dir("home").unwrap();
+    let grant = server.grant(b"/var/home", READ).unwrap();
+    let reads = server.adopt(1, grant).unwrap();
+    assert_eq!(server.open(1, reads, b"new", R | NAME, 5), Err(NotAllowed));
+    assert_eq!(server.open(1, reads, b"new", RW | NAME, 5), Err(NotAllowed));
+    let grant = server.grant(b"/var/home", WRITE).unwrap();
+    let writes = server.adopt(1, grant).unwrap();
+    assert_eq!(server.open(1, writes, b"new", RW | NAME, 5), Err(NotAllowed));
+    let name = server.open(1, writes, b"new", flags::WRITE | NAME, 5).unwrap();
+    assert_eq!(server.open(1, name, b"", NEW, 5), Err(NotAllowed));
+    let create = flags::WRITE | flags::CREATE;
+    assert!(server.open(1, name, b"", create, 5).is_ok());
+    // One that may only read can't make it.
+    let name = server.o(0, "home/more", R | NAME).unwrap();
+    assert_eq!(server.o(name, "", R | flags::CREATE), Err(NotAllowed));
+
+    assert_eq!(server.o(0, "home", RW | NAME), Err(IsDirectory));
+    assert_eq!(server.o(0, "home/new/", RW | NAME), Err(IsDirectory));
+    assert_eq!(server.o(0, "none/new", RW | NAME), Err(NotFound));
+    assert_eq!(server.o(0, "x", NEW | NAME), Err(BadArgument));
+    assert_eq!(server.o(0, "x", NAME), Err(BadArgument));
+    let usr = server.grant(b"/usr", BOTH).unwrap();
+    let usr = server.adopt(0, usr).unwrap();
+    assert_eq!(server.o(usr, "x", RW | NAME), Err(NotAllowed));
 }
 
 #[test]

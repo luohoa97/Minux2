@@ -20,6 +20,8 @@ pub const NETWORK: u64 = 1 << 5;
 pub const COMPOSITOR: u64 = 1 << 6;
 /// A thread of this program wants the first one to do something.
 pub const FIRST_NEEDED: u64 = 1 << 7;
+/// The terminal has another size.
+pub const RESIZED: u64 = 1 << 8;
 
 static NEWS: Local<Option<Notification>> = Local::new(None);
 
@@ -60,6 +62,9 @@ pub fn wait(limit: u64) -> u64 {
 pub fn handle(bits: u64) {
     if bits & INTERRUPTED != 0 {
         terminal::interrupted();
+    }
+    if bits & RESIZED != 0 {
+        terminal::resized();
     }
     if bits & CHILD_ENDED != 0 {
         processes::look();

@@ -145,6 +145,8 @@ static FILES: Local<[Option<Entry>; MAX_FILES]> = Local::new([None; MAX_FILES]);
 pub enum Failure {
     NotPermitted = 1,
     NotFound = 2,
+    /// The program handled a signal in the meantime.
+    Interrupted = 4,
     /// The file service is gone.
     Broken = 5,
     NotOpen = 9,

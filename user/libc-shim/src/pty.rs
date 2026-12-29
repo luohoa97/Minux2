@@ -42,7 +42,7 @@ struct Grant {
 
 /// `struct winsize`.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Size {
     rows: u16,
     columns: u16,
@@ -118,7 +118,13 @@ impl Master {
         with(|pty| {
             match (request, pty.size) {
                 // SAFETY: the caller guarantees it.
-                (TIOCSWINSZ, _) => pty.size = Some(unsafe { argument.read() }),
+                (TIOCSWINSZ, old) => {
+                    let new = unsafe { argument.read() };
+                    pty.size = Some(new);
+                    if old != Some(new) {
+                        pty.input.resized();
+                    }
+                }
                 // SAFETY: as above.
                 (TIOCGWINSZ, Some(size)) => unsafe { argument.write(size) },
                 _ => return set_errno(EINVAL),
