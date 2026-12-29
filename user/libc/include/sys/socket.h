@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 #define AF_UNSPEC 0
+#define PF_UNSPEC AF_UNSPEC
 #define AF_UNIX 1
 #define AF_LOCAL AF_UNIX
 #define PF_UNIX AF_UNIX
@@ -18,7 +19,6 @@ extern "C" {
 #define PF_INET AF_INET
 /* Only so that programs can say that they don't want it. */
 #define AF_INET6 10
-#define PF_UNSPEC AF_UNSPEC
 #define PF_INET6 AF_INET6
 
 #define SOCK_STREAM 1
@@ -28,14 +28,23 @@ extern "C" {
 
 #define SOL_SOCKET 1
 #define SO_REUSEADDR 2
+#define SO_TYPE 3
 #define SO_ERROR 4
+#define SO_BROADCAST 6
+#define SO_SNDBUF 7
+#define SO_RCVBUF 8
 #define SO_KEEPALIVE 9
+#define SO_OOBINLINE 10
 #define SO_PEERCRED 17
 #define SO_ACCEPTCONN 30
 #define SCM_RIGHTS 1
 
+/* Receiving fails with this one. */
+#define MSG_PEEK 2
+#define MSG_TRUNC 0x20
 #define MSG_CTRUNC 8
 #define MSG_DONTWAIT 0x40
+#define MSG_EOR 0x80
 #define MSG_NOSIGNAL 0x4000
 #define MSG_CMSG_CLOEXEC 0x40000000
 
