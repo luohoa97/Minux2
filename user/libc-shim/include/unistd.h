@@ -82,6 +82,8 @@ int getpagesize(void);
 int pipe(int ends[2]);
 int pipe2(int ends[2], int flags);
 
+/* Goes on as the child, until that calls execve or _exit. See src/vfork.rs. */
+pid_t vfork(void) __attribute__((returns_twice));
 /* Like the functions in <spawn.h>, only for a program that has memory for others. This one
  * stays until the other ends, and ends with it. */
 int execve(const char *path, char *const arguments[], char *const environment[]);

@@ -7,7 +7,7 @@ use core::arch::naked_asm;
 /// return address. Returns 0 now, and later whatever `_longjmp` says.
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
-extern "C" fn _setjmp(_buffer: *mut u64) -> i32 {
+pub extern "C" fn _setjmp(_buffer: *mut u64) -> i32 {
     naked_asm!(
         "mov [rdi], rbx",
         "mov [rdi + 8], rbp",
@@ -28,7 +28,7 @@ extern "C" fn _setjmp(_buffer: *mut u64) -> i32 {
 /// The function that called `_setjmp` must not have returned.
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
-unsafe extern "C" fn _longjmp(_buffer: *const u64, _value: i32) -> ! {
+pub unsafe extern "C" fn _longjmp(_buffer: *const u64, _value: i32) -> ! {
     naked_asm!(
         "mov eax, esi",
         "cmp eax, 1",

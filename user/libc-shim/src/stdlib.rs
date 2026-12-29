@@ -32,6 +32,8 @@ extern "C" fn atexit(function: AtExit) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn exit(code: i32) -> ! {
+    // That one must not run what the parent wants to do at its end.
+    crate::vfork::end_child(crate::vfork::SOMEONE);
     // The last one goes first, and may add more.
     while let Some(function) =
         AT_EXIT.with(|all| all.iter_mut().rev().find_map(|function| function.take()))

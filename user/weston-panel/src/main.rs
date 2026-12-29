@@ -14,11 +14,11 @@
 use abi::Error;
 use cairo as _;
 use core::ffi::{c_char, c_int};
-use libc_shim::{compositor::use_compositor, files};
+use libc_shim::{compositor::use_compositor, files, vfork::use_starter};
 use libwayland as _;
 use pixman as _;
 use rt::{
-    Endpoint, Log,
+    Endpoint, Log, Notification,
     names::look_up,
     service::{self, EXTRAS},
 };
@@ -32,6 +32,8 @@ const LOG: Log = Log(EXTRAS + 2);
 /// The directories with the settings and with pictures for the background, only to read.
 const SETTINGS: Endpoint = Endpoint(EXTRAS + 3);
 const BACKGROUNDS: Endpoint = Endpoint(EXTRAS + 4);
+/// Asks init for another terminal, and can't do anything else.
+const TERMINAL: Notification = Notification(EXTRAS + 5);
 
 unsafe extern "C" {
     fn desktop_shell_main(count: c_int, arguments: *mut *mut c_char) -> c_int;
@@ -71,12 +73,18 @@ fn run() -> Result<i32, Error> {
     // Without it, the background is a pattern or a color.
     let _ = files::mount("/usr/share/backgrounds", BACKGROUNDS);
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
+    use_starter(start);
     service::ready()?;
     let mut name = *b"weston-desktop-shell\0";
     let mut arguments = [name.as_mut_ptr().cast(), core::ptr::null_mut()];
     // SAFETY: the argument is a C string, with a null after it, and both stay until
     // this returns.
     Ok(unsafe { desktop_shell_main(1, arguments.as_mut_ptr()) })
+}
+
+/// Runs when someone clicks a button. The settings say which program it's for.
+fn start(path: &str) -> bool {
+    path == "/usr/bin/weston-terminal" && TERMINAL.notify().is_ok()
 }
 
 /// Logs text without the end of its line.
