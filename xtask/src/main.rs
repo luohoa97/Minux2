@@ -1164,8 +1164,8 @@ const TESTS: &[Test] = &[
             )),
             Serial("start\r\nall 2\r\n"),
             // Its own errors still show.
-            Type("kill 1\r"),
-            Serial("Unknown command: kill"),
+            Type("nosuch 1\r"),
+            Serial("Unknown command: nosuch"),
             Serial("me\x1b[m@"),
             Type("exit\r"),
         ],
