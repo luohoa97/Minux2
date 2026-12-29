@@ -1,0 +1,20 @@
+[package]
+name = "bus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "bus"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+minux-libc = { path = "../libc" }
+bus-core = { path = "core" }
+rt = { path = "../rt" }
+
+[lints]
+workspace = true

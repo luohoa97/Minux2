@@ -126,6 +126,39 @@ const LIBRARIES: &[Library] = &[
         ],
     },
     Library {
+        name: "dbus",
+        archive: "dbus-1",
+        packages: &["dbus-1"],
+        version: "1.16.4",
+        needs: "",
+        directory: "dbus-1.0",
+        headers: &[
+            (
+                "source/dbus",
+                &[
+                    "dbus.h",
+                    "dbus-address.h",
+                    "dbus-bus.h",
+                    "dbus-connection.h",
+                    "dbus-errors.h",
+                    "dbus-macros.h",
+                    "dbus-memory.h",
+                    "dbus-message.h",
+                    "dbus-misc.h",
+                    "dbus-pending-call.h",
+                    "dbus-protocol.h",
+                    "dbus-server.h",
+                    "dbus-shared.h",
+                    "dbus-signature.h",
+                    "dbus-syntax.h",
+                    "dbus-threads.h",
+                    "dbus-types.h",
+                ],
+            ),
+            ("config/dbus", &["dbus-arch-deps.h"]),
+        ],
+    },
+    Library {
         name: "xkbcommon",
         archive: "xkbcommon",
         packages: &["xkbcommon"],
@@ -178,6 +211,10 @@ pub fn add(sysroot: &Path) -> Result<()> {
             .ok_or("headers are in source or config")?;
             let from = root().join("user").join(this.name).join(directory);
             copy_headers(&from, &headers.join(inside), patterns)?;
+        }
+        let for_cmake = root().join("user").join(this.name).join("cmake");
+        if for_cmake.exists() {
+            sysroot::copy(&for_cmake, &library.join("cmake"))?;
         }
         for package in this.packages {
             if *package != this.packages[0] || package.starts_with("wayland") {

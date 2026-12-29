@@ -10,7 +10,7 @@
 //! here until the program asks for a copy.
 
 use crate::{
-    Local,
+    Local, bus,
     compositor::{self, Client},
     descriptors::{Open, What, add, add_new, fail, get},
     events::{ERROR, HANG_UP, IN, OUT},
@@ -815,8 +815,8 @@ extern "C" fn socket(family: i32, kind: i32, protocol: i32) -> i32 {
     }
     if LISTENING.with(|this| this.is_some()) {
         add_new(What::Listener, kind)
-    } else if compositor::is_granted() {
-        add_new(What::Compositor(Client::default()), kind)
+    } else if compositor::is_granted() || bus::is_granted() {
+        add_new(What::Client(Client::default()), kind)
     } else {
         fail(Failure::WrongFamily)
     }

@@ -30,7 +30,7 @@ use rt::{
     start::{Builder, Full},
 };
 use service_list::{
-    ACCOUNTS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
+    ACCOUNTS, BUS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
     NETWORK, PERMISSIONS, PICKER, SOUND, Service, Storage, When, check, client_badge, in_home,
 };
 use virtio::LOCATION;
@@ -1098,6 +1098,22 @@ impl Init {
                 copy(self.provider(i, role), rights::SEND | rights::GRANT, DRIVER)?,
                 rights::SEND,
             ),
+            Extra::Bus(rules) => {
+                let keep = rights::SEND | rights::GRANT;
+                let bus = copy(self.provider(i, BUS), keep, rt::bus::ROOT)?;
+                let connection = rt::bus::introduce(Endpoint(bus), Some(rules), region);
+                delete(bus)?;
+                match connection {
+                    Ok(connection) => {
+                        introduced = true;
+                        (connection, keep)
+                    }
+                    Err(_) => {
+                        log!("init: {} isn't on the bus", self.services[i].name);
+                        (copy(init::LOG, rights::GRANT, 0)?, 0)
+                    }
+                }
+            }
             Extra::AskForFiles => match self.introduce(i, region)? {
                 Some(connection) => {
                     introduced = true;
@@ -1160,6 +1176,7 @@ impl Init {
             Extra::Gpu(_) => shell::GPU,
             Extra::Picker => shell::PICKER,
             Extra::AskForFiles if introduced => shell::PICKER,
+            Extra::Bus(_) if introduced => shell::BUS,
             Extra::Window => shell::COMPOSITOR,
             Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
             Extra::Virtio(..) => {

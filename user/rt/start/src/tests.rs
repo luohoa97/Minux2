@@ -181,6 +181,13 @@ fn reads_needs() {
     assert!(!needs.launcher && Needs::parse("launcher").unwrap().launcher);
     assert!(!needs.terminal && Needs::parse("terminal").unwrap().terminal);
     assert!(!needs.shell && Needs::parse("shell").unwrap().shell);
+    let bus = Needs::parse("bus own org.example.A\nbus talk org.example.*").unwrap();
+    let names: Vec<_> = bus.names_on_bus().collect();
+    assert!(!needs.bus && bus.bus);
+    assert_eq!(names, ["own org.example.A", "talk org.example.*"]);
+    for wrong in ["bus", "bus own", "bus own name", "bus see org.example.A"] {
+        assert_eq!(Needs::parse(wrong), Err(1));
+    }
     assert_eq!(needs.commands().count(), 0);
     let needs = Needs::parse("commands ls cat").unwrap();
     assert_eq!(needs.commands().collect::<Vec<_>>(), ["ls", "cat"]);
@@ -347,7 +354,7 @@ fn finds_directories_for_tree() {
 #[test]
 fn limits_downloads() {
     let all = "window\nservices\nprograms\nend\nrestart\npower\naccounts\npermissions\nlauncher\ngpu\nsound\n\
-        terminal\nshell\npicker\nnetwork internet\ndirectory\narguments cat: read\ndirectory ~/Documents\n\
+        terminal\nshell\nbus own org.minux.A\npicker\nnetwork internet\ndirectory\narguments cat: read\ndirectory ~/Documents\n\
         directory /etc\ndirectory ~/Pictures/Two words";
     let needs = Needs::parse(all).unwrap().for_download();
     assert!(needs.window && needs.console && needs.sound && needs.picker);
@@ -361,7 +368,8 @@ fn limits_downloads() {
             && !needs.gpu
             && !needs.directory
     );
-    assert!(!needs.terminal && !needs.shell);
+    assert!(!needs.terminal && !needs.shell && !needs.bus);
+    assert_eq!(needs.names_on_bus().count(), 0);
     let wants: Vec<_> = needs.wants().map(|want| want.to_string()).collect();
     let expected = [
         "network internet",
