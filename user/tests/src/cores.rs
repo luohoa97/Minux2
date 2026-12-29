@@ -2,7 +2,7 @@
 //! depends on what happens at the same moment. It all works on one CPU too.
 
 use crate::{Grant, IPC, PROBE, Running, Tests, calls, check, fail, log, ok};
-use abi::{Error, access, init, kind};
+use abi::{Error, access, init, kind, rights};
 use core::{
     cell::UnsafeCell,
     hint,
@@ -11,7 +11,7 @@ use core::{
 use rt::{
     clock,
     loader::{WINDOW, write_shared},
-    object::{Status, delete, make, make_region, map, reset, status, unmap},
+    object::{Status, copy, cpu_time, delete, make, make_region, map, reset, status, unmap},
     syscall, yield_now,
 };
 
@@ -27,6 +27,41 @@ pub fn stress(t: &mut Tests) {
     messages(t);
     unmapping(t);
     killing(t);
+    counting(t);
+}
+
+/// How long CPUs work for a program is right for all its threads, also when they are gone.
+fn counting(t: &mut Tests) {
+    static END: AtomicU64 = AtomicU64::new(0);
+    extern "C" fn helper(_: u64) -> ! {
+        while clock() < END.load(SeqCst) {
+            hint::spin_loop();
+        }
+        rt::exit(0)
+    }
+    let used = || ok(cpu_time(abi::OWN_THREAD));
+
+    let start = used();
+    rt::sleep(500);
+    check(used() - start < 250_000, true);
+
+    let region = ok(make_region(t.memory, 64));
+    let start = used();
+    END.store(clock() + 500, SeqCst);
+    let helpers = help::<2>(region, helper);
+    let first = helpers.threads[0];
+    check(helpers.wait(), [Status::Exited(0); 2]);
+    let all = used();
+    // One CPU has time for one of them at once, and more may still do other things.
+    check(all - start > 250_000, true);
+    check(ok(cpu_time(first)) >= all, true);
+    let blind = ok(copy(first, rights::WRITE, 0));
+    check(cpu_time(blind), Err(Error::MissingRight));
+    ok(delete(blind));
+    helpers.destroy();
+    check(used() >= all, true);
+    check(cpu_time(first), Err(Error::BadHandle));
+    ok(delete(region));
 }
 
 /// Threads of this program, with the same memory and capabilities.
