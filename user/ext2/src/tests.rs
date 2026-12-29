@@ -439,6 +439,7 @@ fn stopping_at_any_moment_breaks_no_files() {
     steps(&mut whole).unwrap();
     assert_clean(&whole, "whole");
     assert!(whole.writes > 100);
+    let mut finished = 0;
     for limit in 0..whole.writes {
         let mut disk = start.clone();
         disk.limit = limit;
@@ -454,11 +455,24 @@ fn stopping_at_any_moment_breaks_no_files() {
         let mut fs = Ext2::open(&mut disk, 1024, &mut slots).unwrap();
         let file = find(&mut fs, ROOT, b"kept").unwrap();
         assert!(read_all(&mut fs, file) == kept);
+        // What moved can have both names. Then the rest of that can still happen.
+        let [from, to] = [&b"from"[..], b"to"].map(|name| find(&mut fs, ROOT, name).unwrap());
+        let inner = [(from, &b"inner"[..]), (to, b"moved")];
+        if let [Some(first), Some(second)] = inner.map(|(at, name)| find(&mut fs, at, name)) {
+            assert_eq!(first, second);
+            assert_eq!(fs.rename(inner[0], inner[1], 0), Ok(None));
+            assert_eq!(fs.rename(inner[1], inner[1], 0), Ok(None));
+            assert_eq!(find(&mut fs, from, b"inner"), None);
+            assert_eq!(find(&mut fs, to, b"moved"), Some(first));
+            assert_eq!(fs.find(first, b".."), Ok(Some(to)));
+            finished += 1;
+        }
         // New files don't take blocks of old ones.
         let new = fs.create(ROOT, b"new", false, 0).unwrap();
         write_all(&mut fs, new, 0, &pattern(400_000, 9)).unwrap();
         assert!(read_all(&mut fs, file) == kept);
     }
+    assert!(finished > 0);
 }
 
 /// Uses a disk that Linux made, with 1.5 GiB to have several groups.

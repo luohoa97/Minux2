@@ -243,13 +243,15 @@ A program can play sound if it was handed a capability for that. In the shell, t
 
 ## Files
 
-`/var` is on a disk. `cargo xtask run` makes that once, as `disk.img` in this directory (256 MB, but it only takes up what is used), and never empties it. `/usr` is on another one that nobody can write to, and `/etc` comes from the image, with changes to it on `disk.img`. The shell starts in `/var/users/me`, and has `cd`, `pwd` and commands like `ls` and `cp`. At the top there are only three directories:
+`/var` is on a disk. `cargo xtask run` makes that once, as `disk.img` in this directory (256 MB, but it only takes up what is used), and never empties it. `/usr` is on another one that nobody can write to, and `/etc` comes from the image, with changes to it on `disk.img`. The shell starts in `/var/home/me`, and has `cd`, `pwd` and commands like `ls` and `cp`. At the top there are only three directories:
 
 | Path | Contents |
 | --- | --- |
 | `/usr` | The system. Nobody can change it while Minux runs |
 | `/etc` | Settings. The image has the defaults |
-| `/var` | Everything that changes, such as `/var/users`, `/var/log` and `/var/tmp` |
+| `/var` | Everything that changes, such as `/var/home`, `/var/log` and `/var/tmp` |
+
+Each user has a home in `/var/home`. So far there is one user, who is called `me`. `USER` in `user/init/list/src/lib.rs` is the only place that says so, and everything else gets the name and the home from `USER` and `HOME` in its environment.
 
 No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
 
@@ -272,6 +274,8 @@ A default directory can't be renamed or moved, only copied.
 ### Going back to an older version
 
 When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. With more than one version, the menu shows for 3 seconds. Enter starts the newest at once. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var` and the changes to `/etc`.
+
+Homes were in `/var/users` in older versions, and the first start of a newer one moves them to `/var/home`. If you then start an old version, it makes a new, empty home. Your files are still on the disk, and are back with the newer version. What you save in that empty home ends up in `~/old-home`.
 
 `run weston`, `run console`, `run headless` and `run blood` each have their own disk with their own versions. `run headless` has no screen to show the menu on, so it always starts the newest. `cargo clean` deletes all of these disks, but not `disk.img`.
 
@@ -445,7 +449,7 @@ A program outside `/usr/bin` can save things in one directory, such as `~/Progra
 - A new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
 - For a script, the hash is of the script and of the program after `#!`, if that is a download too.
 - The file service limits each directory to a quarter of the disk and 512 files and directories. What you put there counts too. Several programs together can still fill the disk.
-- This only works in `/var/users/NAME/Programs`. With another `HOME` in the shell, a download gets no directory.
+- This only works in `/var/home/NAME/Programs`. With another `HOME` in the shell, a download gets no directory.
 - If the shell ends before the program does, an empty directory can stay.
 
 ## Limits of the Blood service
