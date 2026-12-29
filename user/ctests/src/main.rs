@@ -56,7 +56,7 @@ unsafe extern "C" {
     safe fn test_threads() -> i32;
     safe fn test_programs() -> i32;
     safe fn test_desktop() -> i32;
-    safe fn test_rights(rights: u32) -> i32;
+    safe fn test_rights(rights: u32, hidden: u32) -> i32;
 }
 
 fn main(argument: usize) -> u64 {
@@ -92,12 +92,16 @@ fn main(argument: usize) -> u64 {
         12 => test_programs(),
         15 => test_desktop(),
         // What it should be able to do in labwc is on top.
-        rights @ 20..=27 => {
+        // In Weston, there is only the question about permissions to hide.
+        rights @ 20..=28 => {
             let Ok(compositor) = look_up("compositor") else {
                 return 7;
             };
             use_compositor(compositor);
-            test_rights(rights - 20)
+            match rights {
+                28 => test_rights(0, 1),
+                _ => test_rights(rights - 20, 5),
+            }
         }
         // The same with threads.
         11 | 13 => {

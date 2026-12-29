@@ -67,6 +67,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
+| `user/ask-permission/` | The [question](#permissions) whether a downloaded program may use the internet or a directory of yours. What it says and how answers are kept is in `core/`, with unit tests. `protocol/` is how it gets in front of everything, and `shared/` the blur for both compositors |
+| `user/permissions/` | The command `permissions`, which shows the answers and forgets them |
 | `user/picker/` | The file picker, which asks the user what to open or where to save, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
@@ -269,7 +271,7 @@ A program that wants to open or save something doesn't get your directories. It 
 
 - A program can only ask if its `.needs` file has a line `picker`. With `picker read`, it can't change what it opens.
 - Every program with Qt uses it for its usual dialogs, without a change in the program. The files show up for it in `/picked`, until it ends. Dialogs that ask for a directory are still Qt's own, and show only what the program may see anyway.
-- The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program.
+- The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program. Behind the name of a downloaded one it says "(download)".
 - For a new file, the program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
 - It never replaces a file unless you click on "Replace". Then the old one is gone at once, even if the new one never arrives.
 - It shows one window at a time, and others wait. When the program ends, its window closes.
@@ -380,6 +382,28 @@ Run `cargo xtask toolchain` again after a change in the C library or to another 
 
 The program goes to `/usr/bin` with a file of needs, as in C. A panic ends the whole program, since nothing here can unwind.
 
+### Permissions
+
+A downloaded program can say what else it needs, in a file beside it: `thing.needs` for `./thing`, in the same format as those in `/usr/share/needs`. There, such a file decides. Here, it's only a question, because whoever made the program wrote it.
+
+| Lines | What happens |
+| --- | --- |
+| `window`, `sound`, `picker` | It gets them without a question. A window sees only its own keys, sound can't listen, and with the [picker](#the-file-picker) you choose each file yourself |
+| `network internet`, `network`, `directory ~/Documents` | Minux asks you before the program starts |
+| Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, `~/Programs`, and anything that isn't yours |
+
+The question covers the whole screen, with your blurred desktop behind it. "Allow" gives the program exactly what the question says, and "Don't Allow" starts it without any of that. Minux remembers both. Escape is "not now": it starts without, and asks again the next time.
+
+- An answer is for that exact file and exactly what it wanted. If either changes, Minux asks again.
+- `permissions` lists the answers, and `permissions forget thing` makes Minux ask again. Neither that command nor any other program can allow something.
+- Programs in `/usr/bin` never ask. What they get is up to whoever made the system.
+- Only one service can show the question. The compositor knows which one from init's list, hides from all others that this is possible, and gives that one all keys and clicks until you answer. So a program can't cover the question or answer it. It could draw a window that looks similar, but your answer there would give it nothing, and it can't see your desktop to blur it. The service gets only the blurred picture too.
+- The buttons don't work for the first 0.7 seconds, so what you were typing isn't an answer.
+- The service only says yes or no. The [C library](user/libc/src/processes.rs) in your shell, which starts the program, has what the program wants and hands it over. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
+- A program finds your directories through `USER_HOME`, because `HOME` is its own.
+- It can only ask before it starts, and for everything at once. Without a desktop, in Easton and at the serial port, nothing can ask, so it starts without what it wanted.
+- A list of services needs the service `permissions`, a line `prompts permissions` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
+
 ## Making a distro
 
 A distro of Minux is a container image, made with Podman or Docker outside of this repository. Two commands here do the rest: one makes the images to start from, the other turns yours into a disk that boots.
@@ -473,7 +497,7 @@ Commands such as `cat` get only the files in their arguments, so `cat file.txt` 
 
 To end programs that run in the background, use `kill %1` with the number that `jobs` shows, `kill` with a process number, or `kill (jobs -p)` for all of them. `kill` can end only the programs in its arguments, and only if the same shell started them. Fish hands it a capability for each of those, and each can do nothing but end that one. So a program in another terminal, or a service, is out of its reach. That's what the line `end` in `kill.needs` asks for.
 
-Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal, at most a quarter of the memory, and a [directory of its own](#downloaded-programs): no other files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. A `.needs` file beside it means nothing either. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
+Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal, at most a quarter of the memory, and a [directory of its own](#downloaded-programs): no other files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. With a `.needs` file beside it, it can [ask for more](#permissions), and you decide. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
 
 What you type goes only to the shell, or to the program that the shell put in front. A program that you started with `&` can write in the terminal, but if it reads, it waits until `fg` gives it its turn. No program can type for you: there is no request for that, and terminals don't repeat what a program told them, such as the title of their window.
 
@@ -481,7 +505,6 @@ What you type goes only to the shell, or to the program that the shell put in fr
 
 The limits of all that:
 
-- There is no way yet to give a downloaded program other files, the network or a window.
 - `tar` and `unzip` know gzip, xz and what most zip files use, but not bzip2 or zstd. Links in archives can't be unpacked, and files get the present as their date. If the directory after `-d` isn't there yet, `unzip` can change the one that it will be in. `tar` needs its action as a letter: `x`, not `--extract`.
 - `tree` needs a value right after its letter or as the next argument, so `tree -aL 2` works and `tree -La 2` doesn't. `--gitignore` only sees the `.gitignore` files in the directories that `tree` shows, not those above.
 - `wget` and `curl` get the whole current directory, to save files there.

@@ -22,6 +22,7 @@ keep running
 service compositor
 program weston
 argument caller ps2 panel
+prompts permissions
 frames 1600
 use files files
 use memory memory
@@ -103,6 +104,7 @@ network *
 sound
 picker
 gpu gpu
+calls permissions
 keep when-asked
 
 service disk
@@ -228,6 +230,7 @@ network *
 sound
 picker
 gpu gpu
+calls permissions
 keep when-asked
 
 service terminal-3
@@ -279,6 +282,7 @@ network *
 sound
 picker
 gpu gpu
+calls permissions
 keep when-asked
 
 service terminal-4
@@ -330,6 +334,7 @@ network *
 sound
 picker
 gpu gpu
+calls permissions
 keep when-asked
 
 service picker
@@ -345,6 +350,23 @@ memory 64
 endpoint
 log
 directory /var/home write
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+keep answering-slowly
+
+service permissions
+program ask-permission
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+env XDG_RUNTIME_DIR /var/run
+space
+memory 64
+endpoint
+log
+directory /var/lib/permissions write
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
