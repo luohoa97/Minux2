@@ -7,6 +7,7 @@
 mod pci;
 mod power;
 mod services;
+mod zone;
 
 use abi::{Error, FRAME_SIZE, access, init, kind, rights};
 use core::{
@@ -121,6 +122,9 @@ struct Init {
     list: &'static List,
     /// The frame with that.
     list_frame: u64,
+    /// Where [`zone::find`] puts what it finds.
+    zone: zone::Buffer,
+    zone_length: usize,
 }
 
 /// The kernel accepts no more.
@@ -353,6 +357,8 @@ impl Init {
                 }
             };
         }
+        let mut zone = [0; _];
+        let zone_length = zone::find(&mut zone).map_or(0, str::len);
         Ok(Self {
             services,
             programs,
@@ -365,6 +371,8 @@ impl Init {
             devices,
             list,
             list_frame,
+            zone,
+            zone_length,
         })
     }
 
@@ -626,6 +634,12 @@ impl Init {
         fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
             fits = fits.and(page.variable(name, value));
+        }
+        // Drivers have no use for it.
+        let zone = str::from_utf8(&self.zone[..self.zone_length]).unwrap_or_default();
+        let sets_zone = service.environment.iter().any(|(name, _)| *name == "TZ");
+        if !zone.is_empty() && !service.environment.is_empty() && !sets_zone {
+            fits = fits.and(page.variable("TZ", zone));
         }
         for (extra, granted) in service.extras.iter().zip(grants) {
             let result = self.grant_extra(i, child, granted, *extra, &mut page);
