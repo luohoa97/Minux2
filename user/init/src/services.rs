@@ -669,12 +669,21 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
 ];
 
-/// The same, but it ends with the shell.
+/// The same, but it ends with the shell, and has only one.
 pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     WESTON,
-    WESTON_PANEL,
+    Service {
+        extras: &[
+            Extra::OwnSpace,
+            Extra::Memory(6000),
+            Extra::Log,
+            WESTON_SETTINGS,
+            Extra::Directory("/usr/share/backgrounds", rights::READ),
+        ],
+        ..WESTON_PANEL
+    },
     WESTON_TERMINAL,
     Service {
         keep: Keep::Once,
@@ -687,7 +696,7 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NETWORK_SERVICE,
 ];
 
-/// That without internet.
+/// That without internet, and with more terminals.
 pub const WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,

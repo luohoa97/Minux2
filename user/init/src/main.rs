@@ -229,7 +229,8 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
 
 impl Init {
     fn new(services: &'static [Service], regions: u64, files: u64) -> Result<Self, Error> {
-        let total = services.iter().map(|s| s.frames + 2).sum::<u64>() + 48;
+        // The rest is mostly for page tables to read programs, one for every 2 MB.
+        let total = services.iter().map(|s| s.frames + 2).sum::<u64>() + 64;
         let memory = (init::FIRST_REGION..init::FIRST_REGION + regions)
             .find_map(|region| make_region(region, total).ok());
         let Some(memory) = memory else {
