@@ -75,7 +75,7 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
             }
             Extra::Opener(names) => {
                 // Init skips those that run already.
-                if names.iter().any(|name| find(services, name).is_none()) {
+                if names.is_empty() || names.iter().any(|name| find(services, name).is_none()) {
                     return Err("a service opens one that doesn't exist");
                 }
             }

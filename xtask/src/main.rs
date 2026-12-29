@@ -167,7 +167,7 @@ struct Test {
     reboots: bool,
     /// Whether the image has Doom.
     doom: bool,
-    /// Whether it may take as long as Doom, because it starts the desktop twice.
+    /// Whether it may take as long as Doom. Starting Weston's desktop is slow without KVM.
     slow: bool,
     /// Whether there is the disk with `/usr`. Nobody can write to it.
     system: bool,
@@ -1412,6 +1412,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston",
+        slow: true,
         options: "exit argument=18",
         system: true,
         disk: true,
@@ -1531,6 +1532,7 @@ const TESTS: &[Test] = &[
     Test {
         // The button in the panel opens another terminal.
         name: "weston-button",
+        slow: true,
         options: "exit argument=18",
         system: true,
         disk: true,
@@ -1561,6 +1563,7 @@ const TESTS: &[Test] = &[
     Test {
         // What someone copied goes to another program, even once the first one is gone.
         name: "weston-paste",
+        slow: true,
         options: "exit argument=18",
         system: true,
         disk: true,
@@ -1621,6 +1624,7 @@ const TESTS: &[Test] = &[
     Test {
         // Each size takes new memory for the picture, and the text must stay.
         name: "weston-sizes",
+        slow: true,
         options: "exit argument=18",
         system: true,
         disk: true,
@@ -1727,6 +1731,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston-doom",
+        slow: true,
         options: "exit argument=18",
         doom: true,
         system: true,
@@ -1780,6 +1785,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston-wheel",
+        slow: true,
         options: "exit argument=18",
         absolute_mouse: true,
         system: true,
@@ -1803,6 +1809,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston-netsurf",
+        slow: true,
         options: "exit argument=37",
         network: Wire::Fake,
         trusts_fake: true,
@@ -1881,6 +1888,7 @@ const TESTS: &[Test] = &[
     Test {
         // The browser's button in the panel, and fish's help, which opens it too.
         name: "weston-browser",
+        slow: true,
         options: "exit argument=37",
         network: Wire::Fake,
         trusts_fake: true,
@@ -1914,6 +1922,8 @@ const TESTS: &[Test] = &[
             Point(878, 121),
             Button(true),
             Button(false),
+            // The terminal gets the keys once that window is gone.
+            Pixel(600, 500, 0),
             // Its memory is free again, and fish said nothing about the end.
             Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
             Pixel(600, 500, 0x20_30_50),
@@ -1927,6 +1937,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston-netsurf-large",
+        slow: true,
         options: "exit argument=37",
         network: Wire::Fake,
         trusts_fake: true,
