@@ -5,7 +5,7 @@ use crate::{
     content::Memory,
     mount::{self, LeftOut},
     settings,
-    tree::{NUMBER_BITS, Node, TOP, Tree, seconds},
+    tree::{NUMBER_BITS, Node, TOP, Tree, failure, seconds},
 };
 use abi::rights::{READ, WRITE};
 use ext2::{Disk, Ext2};
@@ -139,7 +139,25 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     }
 
     /// Makes changes so far safe, even if the computer loses its power. Call this now
-    /// and then.
+    /// and then. When nothing changed since the last time, the disk also says that it's
+    /// in order.
+    pub fn keep_safe(&mut self, now: u64) -> Result<(), ext2::Problem> {
+        match &mut self.tree.disk {
+            Some(disk) if disk.has_journal() && disk.has_changes() => disk.commit(),
+            _ => self.settle(now),
+        }
+    }
+
+    /// The same, for a program that waits for it. Any open file will do.
+    pub fn save(&mut self, client: usize, open: u64) -> Result<(), Failure> {
+        self.handle(client, open)?;
+        match &mut self.tree.disk {
+            Some(disk) if disk.has_changes() => disk.commit().map_err(failure),
+            _ => Ok(()),
+        }
+    }
+
+    /// Finishes everything, and has the disk say that it's in order.
     pub fn settle(&mut self, now: u64) -> Result<(), ext2::Problem> {
         match &mut self.tree.disk {
             Some(disk) => disk.settle(seconds(now)),
@@ -152,6 +170,22 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         let path = path.strip_prefix(b"/").ok_or(Failure::BadArgument)?;
         let node = self.tree.walk(TOP, path)?;
         self.make_grant(node, rights)
+    }
+
+    /// Makes the directories of an absolute path that are missing.
+    pub fn make_path(&mut self, path: &[u8], now: u64) -> Result<(), Failure> {
+        let path = path.strip_prefix(b"/").ok_or(Failure::BadArgument)?;
+        let mut at = TOP;
+        for name in path.split(|byte| *byte == b'/').filter(|n| !n.is_empty()) {
+            at = match self.tree.walk(at, name) {
+                Err(Failure::NotFound) => {
+                    let last = self.tree.walk_to_last(at, name)?;
+                    self.tree.create(last.directory, last.name, true, now)?
+                }
+                result => result?,
+            };
+        }
+        Ok(())
     }
 
     fn make_grant(&self, node: u32, rights: u8) -> Result<Grant, Failure> {

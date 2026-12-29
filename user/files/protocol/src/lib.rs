@@ -17,8 +17,10 @@ pub const CONNECT: u64 = 1;
 pub const ADOPT: u64 = 2;
 /// Only for init, on the capability with the [`ROOT`] badge: makes a grant. The
 /// words are an absolute path like `/etc`, with zeros at the end. The rights are
-/// in the upper half of the label.
+/// in the upper half of the label. With [`MAKE`] too, missing directories get made.
 pub const GRANT: u64 = 3;
+/// In the label of a [`GRANT`], beside the rights.
+pub const MAKE: u64 = 1 << 40;
 
 /// On a connection, like everything from here on: returns one more frame of the
 /// buffer, up to [`BUFFER_FRAMES`]. The other calls need all of them.
@@ -55,6 +57,9 @@ pub const RENAME: u64 = 26;
 pub const RESIZE: u64 = 27;
 /// Words: what is open, and the rights to pass on. Returns a grant.
 pub const SHARE: u64 = 28;
+/// Words: what is open. Returns once all changes so far, from anyone, stay even without
+/// power.
+pub const SAVE: u64 = 29;
 
 /// The badge of the capability that may use [`GRANT`]. Only init has it.
 pub const ROOT: u64 = u64::MAX;

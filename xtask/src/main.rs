@@ -175,6 +175,9 @@ struct Test {
     /// If there is any, it runs a second time with the same disk, and the output must
     /// contain these.
     second_run: &'static [&'static str],
+    /// How often it runs again with the same disk after it stopped while a program wrote
+    /// to that.
+    cuts: usize,
 }
 
 impl Test {
@@ -199,6 +202,7 @@ impl Test {
         distro: false,
         versions: false,
         second_run: &[],
+        cuts: 0,
     };
 
     /// These go on until someone turns the computer off.
@@ -745,6 +749,11 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(139, 159, "> _"),
+            // The browser, which needs no terminal.
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            Log("init: started browser"),
             Quit,
         ],
         doom: true,
@@ -1559,6 +1568,53 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // The browser's button in the panel, and fish's help, which opens it too.
+        name: "weston-browser",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(139, 159, "> _"),
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            // The page that it starts with.
+            Pixel(300, 300, 0xff_ff_ff),
+            Point(864, 97),
+            Button(true),
+            Button(false),
+            Log("init: browser finished: Exited(0)"),
+            // It could make its own directory, though no shell started it.
+            Keys("l s spc dot n e t s u r f ret"),
+            Terminal(139, 159, "\nCookies  log\n"),
+            Keys("h e l p ret"),
+            Pixel(600, 500, 0x20_50_30),
+            // The prompt is back, and works while the page is still open.
+            Point(920, 400),
+            Button(true),
+            Button(false),
+            Keys("e c h o spc shift-h i ret"),
+            Terminal(139, 159, "\nHi\n"),
+            Point(878, 121),
+            Button(true),
+            Button(false),
+            // Its memory is free again, and fish said nothing about the end.
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
+            Pixel(600, 500, 0x20_30_50),
+            Point(862, 132),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "minux  > _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "weston-netsurf-large",
         options: "exit argument=37",
         network: Wire::Fake,
@@ -1773,6 +1829,7 @@ const TESTS: &[Test] = &[
         options: "exit argument=16",
         output: &[
             "init: disk is ready",
+            "files: the disk has a journal now",
             "files: /var is on the disk",
             "files: changes to /etc go there too",
             "demo: left a note",
@@ -1787,6 +1844,17 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "disk-cuts",
+        options: "exit argument=26",
+        exit: 0,
+        output: &["files: /var is on the disk", "demo: found", "demo: saved"],
+        steps: &[Log("demo: saved"), Quit],
+        disk: true,
+        crashes_disk: true,
+        cuts: 8,
+        ..Test::DEFAULT
+    },
+    Test {
         name: "disk-driver-crash",
         options: "exit argument=17",
         output: &[
@@ -1794,6 +1862,7 @@ const TESTS: &[Test] = &[
             "init: restarting demo: it used files",
             "init: restarting files: it used disk",
             "init: restarting disk: Exited(666)",
+            "files: finished what was in the disk's journal",
             "files: /var is on the disk",
             "demo: nothing is lost",
             "init: demo finished: Exited(0)",
@@ -2510,6 +2579,24 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
     run(test.output)?;
     if !test.second_run.is_empty() {
         run(test.second_run)?;
+    }
+    let numbers = |before: &str| -> Result<Vec<u32>> {
+        let log = fs::read(iso.with_extension("log"))?;
+        let log = String::from_utf8_lossy(&log).into_owned();
+        // The last line can be incomplete.
+        let lines = log
+            .split_inclusive('\n')
+            .filter(|line| line.ends_with('\n'));
+        let numbers = lines.filter_map(|line| line.split_once(before)?.1.trim().parse().ok());
+        Ok(numbers.collect())
+    };
+    for _ in 0..test.cuts {
+        let saved = numbers("demo: saved ")?.pop();
+        run(test.output)?;
+        let found = numbers("demo: found ")?.pop();
+        if found < saved {
+            return Err(format!("{saved:?} was saved, but only {found:?} was there").into());
+        }
     }
     if test.disk {
         fs::remove_file(&disk)?;

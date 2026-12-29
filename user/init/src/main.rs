@@ -39,6 +39,8 @@ const FILES: &str = "files";
 /// The role of the one that has the internet.
 const NETWORK: &str = "network";
 const SOUND: &str = "sound";
+/// The role of the one that shows windows.
+const COMPOSITOR: &str = "compositor";
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
 
@@ -54,7 +56,8 @@ const MAX_MISSED: u32 = 20;
 const READY_WITHIN: u64 = 10_000;
 
 /// Bits of init's notification. Service `i` ended if bit `i` is set, and is
-/// ready if bit `READY + i` is. It wants another program started if bit `ASKS + i` is.
+/// ready if bit `READY + i` is. Someone wants one of the services started that an
+/// [`Extra::Opener`] names if bit `ASKS + i` is, where `i` is the first of them.
 const READY: usize = 20;
 const ASKS: usize = 40;
 const _: () = assert!(MAX_SERVICES <= READY && ASKS + MAX_SERVICES <= 64);
@@ -159,6 +162,7 @@ fn main(argument: usize) -> u64 {
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
+        26 => services::WITH_BUSY_DISK,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
@@ -204,7 +208,7 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
             let Extra::Opener(names) = extra else {
                 continue;
             };
-            if !names.iter().all(|name| find(name).is_some()) {
+            if names.is_empty() || !names.iter().all(|name| find(name).is_some()) {
                 return Err("a service opens one that doesn't exist");
             }
         }
@@ -219,6 +223,9 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
         }
         if !has(SOUND) && service.extras.contains(&Extra::Sound) {
             return Err("a service may play sound, but doesn't use the sound service");
+        }
+        if !has(COMPOSITOR) && service.extras.contains(&Extra::Window) {
+            return Err("a service has windows, but doesn't use a compositor");
         }
     }
     // Start them in theory, until nothing changes.
@@ -374,18 +381,19 @@ impl Init {
                     self.has_ended(i)?;
                 }
                 if events & 1 << (ASKS + i) != 0 {
-                    self.open_for(i);
+                    self.open(i);
                 }
             }
         }
     }
 
-    /// Starts a program because service `i` asked. It can't choose more than that.
-    fn open_for(&mut self, i: usize) {
+    /// Starts a program because a service asked with an opener for `first` and those after
+    /// it. It can't choose more than that.
+    fn open(&mut self, first: usize) {
         let services = self.services;
-        let mut extras = services[i].extras.iter();
+        let mut extras = services.iter().flat_map(|service| service.extras);
         let openable = extras.find_map(|extra| match extra {
-            Extra::Opener(names) => Some(*names),
+            Extra::Opener(names) if names.first() == Some(&services[first].name) => Some(*names),
             _ => None,
         });
         let mut openable = openable.unwrap_or_default().iter();
@@ -402,7 +410,7 @@ impl Init {
                 }
             }
             None => {
-                log!("init: {} can't open any more", services[i].name);
+                log!("init: can't open any more like {}", services[first].name);
             }
         }
     }
@@ -480,7 +488,12 @@ impl Init {
         running.thread = child.thread;
         running.started = clock();
         running.missed = 0;
-        running.state = State::Starting;
+        // Programs that get their window like this are made for a shell, and don't say when
+        // they're ready.
+        running.state = match service.extras.contains(&Extra::Window) {
+            true => State::Ready,
+            false => State::Starting,
+        };
         Ok(())
     }
 
@@ -539,6 +552,15 @@ impl Init {
         }
     }
 
+    /// The endpoint of the one that plays a role for service `i`.
+    fn provider(&self, i: usize, role: &str) -> u64 {
+        let mut uses = self.services[i].uses.iter();
+        let used = uses.find(|used| used.role == role).expect("checked before");
+        let provider = self.services.iter().position(|s| s.name == used.provider);
+        let provider = self.running[provider.expect("checked before")];
+        provider.expect("every service has one").endpoint
+    }
+
     /// Also writes down what the program's new handle is called, where its number
     /// isn't enough. That can fail to fit.
     fn grant_extra(
@@ -593,25 +615,25 @@ impl Init {
             Extra::Dma => (copy(init::DMA, rights::ALL, 0)?, rights::READ),
             Extra::Services => (copy(self.list_frame, rights::ALL, 0)?, rights::READ),
             Extra::Sound => {
-                let service = &self.services[i];
-                let mut uses = service.uses.iter();
-                let used = uses
-                    .find(|used| used.role == SOUND)
-                    .expect("checked before");
-                let provider = self.services.iter().position(|s| s.name == used.provider);
-                let provider = self.running[provider.expect("checked before")];
-                let provider = provider.expect("every service has one").endpoint;
                 let keep = rights::SEND | rights::GRANT;
-                (copy(provider, keep, rt::sound::MAY_PLAY)?, keep)
+                (
+                    copy(self.provider(i, SOUND), keep, rt::sound::MAY_PLAY)?,
+                    keep,
+                )
             }
+            Extra::Window => (
+                copy(self.provider(i, COMPOSITOR), rights::ALL, client_badge(i))?,
+                rights::SEND,
+            ),
             Extra::OwnEndpoint => (
                 copy(endpoint, rights::ALL, 0)?,
                 rights::SEND | rights::GRANT,
             ),
-            Extra::Opener(_) => (
-                copy(self.events, rights::ALL, 1 << (ASKS + i))?,
-                rights::SEND,
-            ),
+            Extra::Opener(names) => {
+                let first = self.services.iter().position(|s| s.name == names[0]);
+                let badge = 1 << (ASKS + first.expect("checked before"));
+                (copy(self.events, rights::ALL, badge)?, rights::SEND)
+            }
             Extra::Programs => {
                 let mut fits = Ok(());
                 for (file, name) in self.files.for_programs() {
@@ -631,6 +653,7 @@ impl Init {
             Extra::Directory(path, _) if granted.is_some() => path,
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
             Extra::Sound => shell::SOUND,
+            Extra::Window => shell::COMPOSITOR,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));

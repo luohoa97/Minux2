@@ -22,8 +22,8 @@ pub enum Network {
     All,
 }
 
-/// How many frames a shell on the desktop has for the programs that it starts. The largest
-/// is the browser, which has to fit with some to spare: other compilers make it larger, and
+/// How many frames a shell on the desktop has for the programs that it starts, and the
+/// button of the browser for that. The largest program is the browser, which has to fit with some to spare: other compilers make it larger, and
 /// other programs may run at the same time. `cargo xtask build` checks that.
 pub const DESKTOP_MEMORY: u64 = 38_000;
 
