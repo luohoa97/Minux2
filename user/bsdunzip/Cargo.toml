@@ -1,0 +1,24 @@
+[package]
+name = "bsdunzip"
+version.workspace = true
+edition.workspace = true
+license = "BSD-2-Clause AND MIT"
+publish.workspace = true
+
+[[bin]]
+name = "bsdunzip"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+rt = { path = "../rt" }
+libc-shim = { path = "../libc-shim" }
+libarchive = { path = "../libarchive" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true
