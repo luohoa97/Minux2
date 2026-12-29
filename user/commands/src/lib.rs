@@ -231,7 +231,6 @@ commands! {
     Ping<'a>, &[("true", "(__fish_print_hostnames)")];
     Printenv<'a>, &[("true", "(set -nx)")];
     Snake, &[];
-<<<<<<< HEAD
     Hatpak<'a>, &[
         (
             "__fish_seen_subcommand_from install",
@@ -242,13 +241,11 @@ commands! {
             r"(command hatpak list | string split -m 1 -f 1 \t)",
         ),
     ];
-=======
     User<'a>, &[(
         "__fish_seen_subcommand_from remove; and __fish_is_nth_token 2",
         r"(command user 2>/dev/null | string match -rg '^[ *] (\S+)')",
     )];
     Logout, &[];
->>>>>>> origin/main
     Permissions<'a>, &[(
         "__fish_seen_subcommand_from forget; and __fish_is_nth_token 2",
         r"(command permissions 2>/dev/null | string match -r '.*\t.*')",
