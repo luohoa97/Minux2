@@ -67,6 +67,7 @@ int fsync(int file);
 
 /* Every program is number 1 for itself, and its own children count from 2. */
 int getpid(void);
+int gettid(void);
 int getppid(void);
 pid_t getpgrp(void);
 pid_t getpgid(pid_t process);
