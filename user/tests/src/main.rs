@@ -5,6 +5,7 @@
 #![no_main]
 
 mod calls;
+mod cores;
 mod memory;
 mod programs;
 
@@ -57,6 +58,7 @@ fn main(argument: usize) -> u64 {
         24 => memory::screen(&mut t),
         25 => memory::files(&mut t, init::FIRST_REGION + regions, files),
         26 => memory::registers(&mut t),
+        30 => cores::stress(&mut t),
         _ => return 1,
     }
     log!("all as expected");

@@ -2,7 +2,10 @@
 //!
 //! Long mode mostly ignores segmentation. The kernel needs a code segment it
 //! owns, because Limine's GDT is in memory that will be reclaimed, and a TSS to
-//! give double faults a stack of their own.
+//! give double faults a stack of their own. Each CPU has its own TSS, and the GDT has
+//! an entry for each. Which one a CPU loaded also says which CPU it is.
+
+use crate::smp::MAX_CPUS;
 
 use core::{arch::asm, mem::size_of};
 
@@ -11,7 +14,9 @@ const KERNEL_DATA: u16 = 0x10;
 /// User selectors ask for ring 3.
 pub const USER_DATA: u16 = 0x18 | 3;
 pub const USER_CODE: u16 = 0x20 | 3;
+/// The first CPU's. The others follow.
 const TSS_SELECTOR: u16 = 0x28;
+const TSS_ENTRY_SIZE: u16 = 16;
 
 /// IST slot (1-based, as the IDT encodes it) of the stack for traps that can
 /// strike when the current stack is unusable.
@@ -40,9 +45,9 @@ pub struct TablePointer {
     pub base: u64,
 }
 
-static mut EMERGENCY_STACK: Stack = Stack([0; STACK_SIZE]);
+static mut EMERGENCY_STACKS: [Stack; MAX_CPUS] = [const { Stack([0; STACK_SIZE]) }; MAX_CPUS];
 
-static mut TSS: Tss = Tss {
+const EMPTY_TSS: Tss = Tss {
     reserved0: 0,
     rsp: [0; 3],
     reserved1: 0,
@@ -53,33 +58,39 @@ static mut TSS: Tss = Tss {
     io_map_base: size_of::<Tss>() as u16,
 };
 
-static mut GDT: [u64; 7] = [
-    0,
-    0x00af_9b00_0000_ffff, // kernel code, 64-bit
-    0x00cf_9300_0000_ffff, // kernel data
-    0x00cf_f300_0000_ffff, // user data
-    0x00af_fb00_0000_ffff, // user code, 64-bit
-    0,                     // TSS, filled in by init
-    0,
-];
+static mut TSS: [Tss; MAX_CPUS] = [EMPTY_TSS; MAX_CPUS];
 
-/// Loads the GDT and TSS.
+const SEGMENTS: usize = 5;
+const ENTRIES: usize = SEGMENTS + 2 * MAX_CPUS;
+
+static mut GDT: [u64; ENTRIES] = {
+    let mut gdt = [0; ENTRIES];
+    gdt[1] = 0x00af_9b00_0000_ffff; // kernel code, 64-bit
+    gdt[2] = 0x00cf_9300_0000_ffff; // kernel data
+    gdt[3] = 0x00cf_f300_0000_ffff; // user data
+    gdt[4] = 0x00af_fb00_0000_ffff; // user code, 64-bit
+    gdt // `init` fills in the TSSs.
+};
+
+/// Loads the GDT and the TSS of this CPU, which gets this number.
 ///
 /// # Safety
-/// Call once, with interrupts off, before anything else uses the GDT or TSS.
-pub unsafe fn init() {
-    let tss = &raw mut TSS;
+/// Call once on each CPU, with a number of its own below [`MAX_CPUS`], with interrupts
+/// off, before anything else uses the GDT or TSS there.
+pub unsafe fn init(cpu: usize) {
+    let tss = (&raw mut TSS).cast::<Tss>().wrapping_add(cpu);
     let gdt = &raw mut GDT;
-    let stack_top = &raw const EMERGENCY_STACK as u64 + STACK_SIZE as u64;
+    let stack_top = &raw const EMERGENCY_STACKS as u64 + ((cpu + 1) * STACK_SIZE) as u64;
+    let entry = SEGMENTS + 2 * cpu;
 
-    // SAFETY: the caller guarantees nothing else uses these statics yet. The
-    // selectors match the GDT entries written here.
+    // SAFETY: the caller guarantees nothing else uses this CPU's parts yet, and
+    // the CPUs that already loaded the GDT don't use this entry. The selectors match the GDT entries written here.
     unsafe {
         (*tss).ist[EMERGENCY_IST as usize - 1] = stack_top;
-        [(*gdt)[5], (*gdt)[6]] = tss_descriptor(tss as u64);
+        [(*gdt)[entry], (*gdt)[entry + 1]] = tss_descriptor(tss as u64);
 
         let pointer = TablePointer {
-            limit: (size_of::<[u64; 7]>() - 1) as u16,
+            limit: (size_of::<[u64; ENTRIES]>() - 1) as u16,
             base: gdt as u64,
         };
         asm!(
@@ -100,17 +111,29 @@ pub unsafe fn init() {
             code = const KERNEL_CODE,
             data = in(reg) u32::from(KERNEL_DATA),
             null = in(reg) 0u32,
-            tss = in(reg) u32::from(TSS_SELECTOR),
+            tss = in(reg) u32::from(TSS_SELECTOR) + cpu as u32 * u32::from(TSS_ENTRY_SIZE),
             scratch = out(reg) _,
         );
     }
 }
 
-/// Sets the stack the CPU switches to when a trap interrupts userspace.
+/// The number of this CPU.
+pub fn cpu() -> usize {
+    let selector: u16;
+    // SAFETY: this only reads the selector of the TSS.
+    unsafe {
+        asm!("str {:x}", out(reg) selector, options(nomem, nostack, preserves_flags));
+    }
+    usize::from(selector.wrapping_sub(TSS_SELECTOR) / TSS_ENTRY_SIZE)
+}
+
+/// Sets the stack this CPU switches to when a trap interrupts userspace.
 pub fn set_trap_stack(top: u64) {
-    let tss = &raw mut TSS;
+    let cpu = cpu();
+    assert!(cpu < MAX_CPUS);
+    let tss = (&raw mut TSS).cast::<Tss>().wrapping_add(cpu);
     // SAFETY: the kernel runs with interrupts off, so the CPU isn't reading
-    // this. The write goes through a place, since the field isn't aligned.
+    // this, and no other CPU uses it. The write goes through a place, since the field isn't aligned.
     unsafe { (*tss).rsp[0] = top };
 }
 
@@ -121,8 +144,8 @@ fn tss_descriptor(base: u64) -> [u64; 2] {
     [low, base >> 32]
 }
 
-/// Whether an address is on the emergency stack.
+/// Whether an address is on an emergency stack.
 pub fn on_emergency_stack(address: u64) -> bool {
-    let start = &raw const EMERGENCY_STACK as u64;
-    (start..start + STACK_SIZE as u64).contains(&address)
+    let start = &raw const EMERGENCY_STACKS as u64;
+    (start..start + (MAX_CPUS * STACK_SIZE) as u64).contains(&address)
 }

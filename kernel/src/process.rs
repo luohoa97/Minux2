@@ -6,7 +6,7 @@ use crate::{
     kernel::{self, Files, Kernel, Screen},
     memory::Memory,
     paging::{Access, MapError},
-    println,
+    println, smp,
     thread::{self, Program},
     trap::{self, TrapFrame},
 };
@@ -161,6 +161,7 @@ pub extern "C" fn enter(_: usize) {
         ss: u64::from(gdt::USER_DATA),
         ..TrapFrame::default()
     };
+    smp::release();
     // SAFETY: the scheduler made the program's address space active before it
     // switched here. If the entry point is no good, only the program faults.
     unsafe { trap::enter_user(&frame) }
