@@ -2565,6 +2565,55 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "archives",
+        options: HEADLESS_OPTIONS,
+        trusts_fake: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("curl -sO https://example.com/example.zip; unzip example.zip\r"),
+            Serial("album/songs/one.txt"),
+            Serial("\x1b]133;D;0"),
+            Type("echo is (cat album/songs/one.txt) (wc -l album/numbers.txt)\r"),
+            Serial("is la la la 2000 album/numbers.txt\r\n"),
+            Type("unzip -l example.zip\r"),
+            Serial("8893"),
+            Serial("album/numbers.txt"),
+            // Only one file, to another directory.
+            Type(
+                "mkdir d; unzip -q example.zip album/numbers.txt -d d; echo in (find d -type f)\r",
+            ),
+            Serial("in d/album/numbers.txt\r\n"),
+            Type("cmp d/album/numbers.txt album/numbers.txt; echo same $status\r"),
+            Serial("same 0\r\n"),
+            // Tar, with what it makes itself, and with a directory elsewhere.
+            Type("tar czf a.tar.gz album; rm -r album; tar tf a.tar.gz\r"),
+            Serial("album/songs/one.txt\r\n"),
+            Type(
+                "tar xf a.tar.gz; tar -xzf a.tar.gz -C d album/songs; echo is (cat d/album/songs/one.txt) (wc -l album/numbers.txt)\r",
+            ),
+            Serial("is la la la 2000 album/numbers.txt\r\n"),
+            // It reads zip files, too.
+            Type("rm -r album; tar xf example.zip; echo is (cat album/songs/one.txt)\r"),
+            Serial("is la la la\r\n"),
+            // Nothing lands outside.
+            Type("mkdir e; curl -sO https://example.com/evil.zip; unzip evil.zip -d e\r"),
+            Serial("\x1b]133;D;"),
+            Type("echo found (find . -name outside -o -name absolute -o -name good)\r"),
+            Serial("found ./e/good\r\n"),
+            // Not even if tar is told not to care.
+            Type("rm e/good; tar xPf evil.zip -C e\r"),
+            Serial("\x1b]133;D;1"),
+            Type("echo found (find . -name outside -o -name absolute -o -name good)\r"),
+            Serial("found ./e/good\r\n"),
+            // To look into an archive takes no more than that. It can't be changed.
+            Type("unzip nothing.zip\r"),
+            Serial("nothing.zip"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -3428,6 +3477,10 @@ const PROGRAMS: &[&str] = &[
     "snake", "hang", "printenv", "toybox", "ping", "sudo", "service", "curl",
 ];
 
+/// The same, but only in `/usr/bin`, where fish finds them. The bootloader doesn't load them
+/// for our old shell, because each file it loads takes some of init's memory.
+const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip"];
+
 /// The same, but the shell only has these where Weston runs.
 const DESKTOP: &[&str] = &["netsurf"];
 
@@ -3444,7 +3497,7 @@ const TARGET: &str = "x86_64-unknown-none";
 /// Builds the kernel, the user programs, and `more` of them. Each call of Cargo takes a
 /// moment, so there are only two.
 fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
-    let mut programs = [PROGRAMS, DESKTOP, EMBEDDED, more].concat();
+    let mut programs = [PROGRAMS, ONLY_IN_USR, DESKTOP, EMBEDDED, more].concat();
     if blood {
         blood_library()?;
         programs.push("greeter");
@@ -4032,7 +4085,8 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
     }
     let user = root().join("user");
     let doom_program = doom.then_some("doom");
-    for name in [PROGRAMS, DESKTOP].concat().into_iter().chain(doom_program) {
+    let programs = [PROGRAMS, ONLY_IN_USR, DESKTOP].concat();
+    for name in programs.into_iter().chain(doom_program) {
         let program = fs::read(built(name))?;
         let needs = fs::read_to_string(user.join(name).join(format!("{name}.needs")))?;
         let parsed = Needs::parse(&needs);

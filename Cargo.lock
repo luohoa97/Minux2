@@ -109,6 +109,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsdtar"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "libarchive",
+ "libc-shim",
+ "rt",
+]
+
+[[package]]
+name = "bsdunzip"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "libarchive",
+ "libc-shim",
+ "rt",
+]
+
+[[package]]
 name = "build-c"
 version = "0.1.0"
 
@@ -688,6 +710,15 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "libarchive"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+ "zlib",
+]
 
 [[package]]
 name = "libc"

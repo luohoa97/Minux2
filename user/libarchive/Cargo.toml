@@ -1,0 +1,21 @@
+[package]
+name = "libarchive"
+version.workspace = true
+edition.workspace = true
+license = "BSD-2-Clause AND MIT"
+publish.workspace = true
+links = "archive"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+libc-shim = { path = "../libc-shim" }
+zlib = { path = "../zlib" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true
