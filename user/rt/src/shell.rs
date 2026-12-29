@@ -17,10 +17,17 @@ pub const SOUND: &str = "sound";
 /// Comes after the name of a program, and makes that the file of its needs.
 pub const NEEDS: &str = ".needs";
 
-/// Only shells get these. The first is memory for the programs that they start.
+/// Restarts services. See [`crate::services::restart`].
+pub const RESTART: &str = "restart";
+/// Turns the computer off. See [`crate::services::power`].
+pub const POWER: &str = "power";
+
 /// The name server, if init started the program. Then it finds the console, the compositor
 /// and so on there, and says when it's ready.
 pub const NAMES: &str = "names";
+/// Memory for the programs that a shell starts. Only shells get this.
 pub const PROGRAM_MEMORY: &str = "program-memory";
-/// See [`crate::services`].
+/// The list of [`crate::services`]. Programs can get it from a shell, too.
 pub const SERVICES: &str = "services";
+/// The names of the programs that a shell started. See [`crate::services::Programs`].
+pub const PROGRAMS: &str = "programs";

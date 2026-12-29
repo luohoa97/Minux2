@@ -178,7 +178,7 @@ fn map_with_tables(
 }
 
 /// Writes to a new frame through the window.
-fn fill(own_space: u64, frame: u64, offset: usize, data: &[u8]) -> Result<(), Error> {
+pub fn fill(own_space: u64, frame: u64, offset: usize, data: &[u8]) -> Result<(), Error> {
     // SAFETY: only this function and `read_shared` use the window, one at a
     // time. No other program has the frame yet, and it's one page long.
     unsafe {

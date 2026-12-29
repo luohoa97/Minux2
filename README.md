@@ -40,7 +40,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `kernel/` | The kernel, for `x86_64-unknown-none` |
 | `wayland/` | The Wayland message format and numbers, for any compositor or client |
 | `user/rt/` | Runtime library for programs: syscalls, the program loader, and how to talk to the services |
-| `user/init/` | The first program. Its service list in `src/services.rs` says what runs and what each program may use |
+| `user/init/` | The first program. Its service list in `src/services.rs` says what runs and what each program may use. `list/` reads one from a file, and `acpi/` finds out how to turn the computer off |
 | `user/names/`, `user/serial/` | The name server and the serial driver, which can be the shell's terminal too |
 | `user/easton/` | The compositor. Its rules for windows, input and drawing are in `core/`, with unit tests that run on your computer |
 | `user/terminal/` | The terminal: draws text in a window or on the whole screen, and takes the keys for the shell and its programs. What escape codes do is in `user/rt/vt/`, with unit tests that run on your computer |
@@ -284,6 +284,23 @@ cargo xtask run example.tar
 - This is about updates. Someone who can write to the disk directly can still change everything, the trusted key too, because nothing checks the bootloader.
 - Minux itself, with a plain `cargo xtask run`, isn't signed.
 
+## Services
+
+Init starts every service, gives each only what its list says, and starts it again if it crashes. In a shell:
+
+| Command | What it does |
+| --- | --- |
+| `service` | Shows all services and how they are |
+| `pstree` | The services that run, and the programs that you started from this shell |
+| `service restart NAME` | Ends one and starts it again. After `service restart weston`, the panel and the terminals come back, but all open windows are gone. The file service and the disk drivers refuse, because files could get lost |
+| `poweroff`, `reboot` | End all programs, write everything to the disk, and only then turn the computer off or restart it |
+
+The computer's power button, or `system_powerdown` in QEMU's monitor, does the same as `poweroff`. Programs get no warning, so save first.
+
+Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
+
+An image can bring its own list, as a file called `services` that's loaded with the kernel. `user/init/list/src/lib.rs` describes the format. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only a shell on the whole screen, without files.
+
 ## The shell and its limits
 
 Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/share/needs` says what it needs, and it gets that and nothing more, out of what fish itself was handed by init. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which is made if it's missing. A program can have four of those. A program also gets the open files of its redirections and pipes, whatever its needs say, because you typed those. Environment variables are only settings. They never let a program do anything.
@@ -305,7 +322,7 @@ The limits of all that:
 - Fish can only start what is in `/usr/bin`, and scripts for a program there. It doesn't know programs that you add to `/var`.
 - Its manuals and translations aren't built in, and `help` has no browser to open.
 - `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it.
-- `pstree` was part of our old shell, so it's not there for now.
+- `pstree` shows what you started in the same terminal, but not what runs in others.
 - Our own terminal, in Easton and without windows, shows only ASCII and can't scroll back. Weston's can, with the wheel.
 - At the serial port, Minux can't know the terminal's size and assumes 80 by 24 characters. If nothing reads the port's output, its driver stops, and init restarts it with the shell.
 - US keyboard layout only.

@@ -1,0 +1,29 @@
+# A list for a test, with a program that adds two numbers and one that asks it to.
+service names
+program names
+frames 64
+keep answering
+
+service adder
+programm adder
+frames 64
+keep answering
+
+service serial
+program serial
+frames 96
+ports 0x2f8 0x2ff
+interrupt 3
+space
+memory 4
+keep answering
+
+service demo
+program demo
+frames 96
+use adder adder
+use display serial
+log
+space
+memory 8
+keep once

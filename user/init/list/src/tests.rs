@@ -1,0 +1,183 @@
+extern crate std;
+
+use super::*;
+use abi::rights;
+use std::{boxed::Box, format, string::String};
+
+const LIST: &str = "\
+# A small one.
+service names
+program names
+frames 64
+keep answering
+
+service ps2
+program keyboard
+argument 1
+frames 64
+use compositor weston
+ports 0x60 0x60
+interrupt 1
+memory 4
+keep running
+
+service weston
+program weston
+argument caller ps2 panel
+frames 100
+endpoint
+keep answering
+
+service panel
+program weston-panel
+frames 200
+use compositor weston
+use files files
+env PROMPT sh> \n\
+env EMPTY \n\
+shares
+takes-users-along
+directory /usr read
+directory /var/users write
+opener shell
+log
+keep running
+
+service files
+program files
+frames 64
+virtio 2 1
+keep answering-slowly
+
+service shell
+program shell
+frames 64
+keep when-asked
+";
+
+fn read(text: &str) -> Result<&'static [Service<'static>], Problem> {
+    let text = Box::leak(Box::<str>::from(text));
+    parse(text, Box::leak(Box::new(Storage::new())))
+}
+
+#[test]
+fn a_list_has_what_the_file_says() {
+    let list = read(LIST).unwrap();
+    assert_eq!(list.len(), 6);
+    assert_eq!(list[1].argument, 1);
+    assert_eq!(
+        list[1].extras,
+        [
+            Extra::Ports(0x60, 0x60),
+            Extra::Interrupt(1),
+            Extra::Memory(4)
+        ]
+    );
+    assert_eq!(list[2].argument, client_badge(1) | client_badge(3) << 32);
+    assert_eq!(
+        list[3],
+        Service {
+            name: "panel",
+            file: &[],
+            loaded: Some("weston-panel"),
+            argument: 0,
+            frames: 200,
+            uses: &[
+                Use {
+                    role: "compositor",
+                    provider: "weston"
+                },
+                Use {
+                    role: "files",
+                    provider: "files"
+                },
+            ],
+            shares: true,
+            environment: &[("PROMPT", "sh> "), ("EMPTY", "")],
+            extras: &[
+                Extra::Directory("/usr", rights::READ),
+                Extra::Directory("/var/users", rights::READ | rights::WRITE),
+                Extra::Opener(&["shell"]),
+                Extra::Log,
+            ],
+            keep: Keep::Running,
+            takes_users_along: true,
+        }
+    );
+    // Nothing comes from the services around it.
+    assert_eq!(
+        (list[5].uses.len(), list[5].extras.len(), list[5].shares),
+        (0, 0, false)
+    );
+}
+
+/// Changes one line, and says which line has the problem then.
+#[track_caller]
+fn fails(line: &str, with: &str, at: usize) {
+    assert_eq!(LIST.matches(line).count(), 1, "{line:?}");
+    let text = LIST.replace(line, with);
+    match read(&text) {
+        Err(problem) => assert_eq!(problem.line, at, "{problem}"),
+        Ok(_) => panic!("{with:?} was fine"),
+    }
+}
+
+#[test]
+fn mistakes_have_line_numbers() {
+    fails("ports 0x60 0x60", "ports 0x60 0x60 1", 12);
+    fails("ports 0x60 0x60", "ports 0x61 0x60", 12);
+    fails("ports 0x60 0x60", "ports 0x60 0x10000", 12);
+    fails("ports 0x60 0x60", "port 0x60", 12);
+    fails("interrupt 1\n", "interrupt\n", 13);
+    fails("interrupt 1\n", "interrupt -1\n", 13);
+    fails("log\n", "log all\n", 36);
+    fails("log\n", "Log\n", 36);
+    fails("directory /usr read", "directory /usr", 33);
+    fails("directory /usr read", "directory /usr all", 33);
+    fails("directory /usr read", "directory usr read", 33);
+    fails("argument 1\n", "argument 1\nargument 2\n", 10);
+    fails("# A small one.", "log", 1);
+}
+
+#[test]
+fn incomplete_services_are_found_too() {
+    fails("program keyboard\n", "", 7);
+    fails("interrupt 1\nmemory 4\nkeep running", "", 7);
+    fails("use files files\n", "", 24);
+    fails("use files files\n", "use files disk\n", 24);
+    fails("use files files\n", "use compositor files\n", 24);
+    fails("opener shell", "opener weston", 24);
+    fails("opener shell", "opener nobody", 24);
+    fails("memory 4", "memory 64", 7);
+    fails(
+        "argument caller ps2 panel",
+        "argument caller ps2 nobody",
+        17,
+    );
+    let twice = "keep when-asked
+
+service names
+program names
+frames 64
+keep once";
+    fails("keep when-asked", twice, LIST.lines().count() + 2);
+    fails("program weston\n", "program weston\nuse panel panel\n", 7);
+    assert!(read("").is_err());
+}
+
+#[test]
+fn too_much_is_an_error() {
+    let mut text = String::from("service names\nprogram names\nframes 64\nkeep answering\n");
+    for i in 1..MAX_SERVICES {
+        text += &format!("service s{i}\nprogram demo\nframes 64\nkeep once\n");
+    }
+    assert_eq!(read(&text).unwrap().len(), MAX_SERVICES);
+    assert!(
+        read(&format!(
+            "{text}service more\nprogram demo\nframes 64\nkeep once\n"
+        ))
+        .is_err()
+    );
+    assert!(read(&format!("{text}{}", "log\n".repeat(MAX_EXTRAS + 1))).is_err());
+    assert!(read(&format!("{text}{}", "log\n".repeat(1000))).is_err());
+}

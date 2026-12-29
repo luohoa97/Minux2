@@ -163,6 +163,15 @@ pub const FRAME_ADDRESS: u64 = 36;
 /// at once. If there are bits, before a call or while it waits for one, this fails
 /// with [`Error::Notified`] and returns them in `rdi`.
 pub const RECV_OR_WAIT: u64 = 37;
+/// Reads the 16 bits at I/O port `rsi` into `rdi`. The capability in `rdi` must
+/// cover the next port too. Needs the read right.
+pub const PORT_READ_16: u64 = 38;
+/// Returns the physical address of the firmware's ACPI tables in `rdi`. The capability
+/// in `rdi` must be one for registers that covers it. Needs the read right.
+pub const FIRMWARE_TABLES: u64 = 39;
+/// Like [`MAP_REGISTERS`], but only to read, and only for memory that the firmware
+/// keeps for itself, such as those tables.
+pub const MAP_FIRMWARE: u64 = 40;
 
 pub const FILE_NAME: usize = 16;
 

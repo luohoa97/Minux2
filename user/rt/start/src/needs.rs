@@ -34,6 +34,15 @@ pub struct Needs<'a> {
     /// `console`: the terminal of whoever starts it. Together with `window`, it's
     /// only for when there are no windows.
     pub console: bool,
+    /// `services`: the list of services, only to read.
+    pub services: bool,
+    /// `programs`: the names of the programs that whoever starts it has started and that
+    /// still run. It can't do anything to them.
+    pub programs: bool,
+    /// `restart`: restarting services.
+    pub restart: bool,
+    /// `power`: turning the computer off.
+    pub power: bool,
     /// `memory` and a number: untyped memory, in frames.
     pub memory: u64,
     pub network: Network,
@@ -61,6 +70,10 @@ impl<'a> Needs<'a> {
             program: None,
             window: false,
             console: false,
+            services: false,
+            programs: false,
+            restart: false,
+            power: false,
             memory: 0,
             network: Network::Nothing,
             sound: false,
@@ -85,6 +98,10 @@ impl<'a> Needs<'a> {
             ("window", "") => self.window = true,
             ("console", "") => self.console = true,
             ("sound", "") => self.sound = true,
+            ("services", "") => self.services = true,
+            ("programs", "") => self.programs = true,
+            ("restart", "") => self.restart = true,
+            ("power", "") => self.power = true,
             ("network", "") => self.network = Network::Named,
             ("network", "www") => self.network = Network::NamedWithWww,
             ("network", "internet") => self.network = Network::Internet,

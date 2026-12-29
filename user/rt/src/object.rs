@@ -145,6 +145,10 @@ pub fn port_write_16(ports: u64, port: u16, value: u16) -> Result<(), Error> {
     simple(abi::PORT_WRITE_16, [ports, port.into(), value.into()])
 }
 
+pub fn port_read_16(ports: u64, port: u16) -> Result<u16, Error> {
+    value(abi::PORT_READ_16, [ports, port.into(), 0, 0]).map(|value| value as u16)
+}
+
 pub fn port_read_32(ports: u64, port: u16) -> Result<u32, Error> {
     value(abi::PORT_READ_32, [ports, port.into(), 0, 0]).map(|value| value as u32)
 }
@@ -164,6 +168,24 @@ pub unsafe fn map_registers(
     frame: u64,
 ) -> Result<(), Error> {
     value(abi::MAP_REGISTERS, [space, registers, address, frame]).map(|_| ())
+}
+
+/// Says where the firmware's tables are. See [`abi::FIRMWARE_TABLES`].
+pub fn firmware_tables(registers: u64) -> Result<u64, Error> {
+    value(abi::FIRMWARE_TABLES, [registers, 0, 0, 0])
+}
+
+/// Maps one page of the firmware's memory. See [`abi::MAP_FIRMWARE`].
+///
+/// # Safety
+/// As for [`map`].
+pub unsafe fn map_firmware(
+    space: u64,
+    registers: u64,
+    address: u64,
+    frame: u64,
+) -> Result<(), Error> {
+    value(abi::MAP_FIRMWARE, [space, registers, address, frame]).map(|_| ())
 }
 
 /// Says where a frame is in physical memory. See [`abi::FRAME_ADDRESS`].

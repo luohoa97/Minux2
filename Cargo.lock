@@ -7,6 +7,10 @@ name = "abi"
 version = "0.1.0"
 
 [[package]]
+name = "acpi"
+version = "0.1.0"
+
+[[package]]
 name = "adder"
 version = "0.1.0"
 dependencies = [
@@ -559,7 +563,9 @@ name = "init"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "acpi",
  "rt",
+ "service-list",
  "virtio",
 ]
 
@@ -1068,6 +1074,21 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "rt",
+]
+
+[[package]]
+name = "service"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
+
+[[package]]
+name = "service-list"
+version = "0.1.0"
+dependencies = [
+ "abi",
 ]
 
 [[package]]

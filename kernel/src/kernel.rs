@@ -52,6 +52,9 @@ pub struct Kernel {
     screen: Option<Screen>,
     files: Files,
     occupied: Occupied,
+    firmware: Occupied,
+    /// Where the firmware's tables start.
+    tables: Option<u64>,
 }
 
 static mut KERNEL: Option<Kernel> = None;
@@ -75,6 +78,7 @@ pub fn take_over(
     /// Smaller pieces aren't worth a handle. They stay unused.
     const WORTH_IT: usize = 64;
     let occupied = memory.occupied;
+    let firmware = memory.firmware;
     let mut objects = Objects::new(memory.records);
     memory.frames.finish(|frames| {
         let size = frames.len();
@@ -91,6 +95,8 @@ pub fn take_over(
         screen,
         files,
         occupied,
+        firmware,
+        tables: crate::limine::firmware_tables(),
     };
     // SAFETY: as in `with`.
     unsafe { (&raw mut KERNEL).write(Some(kernel)) };
@@ -328,6 +334,40 @@ impl Kernel {
                 .map_with_tables(page, frame, Access::Registers)
         }
         .map_err(map_error)
+    }
+
+    pub fn firmware_tables(&self, registers: u64) -> Result<u64, Error> {
+        let address = self.tables.ok_or(Error::BadArgument)?;
+        let number = u32::try_from(address / FRAME_SIZE).map_err(|_| Error::BadArgument)?;
+        self.check_device(
+            registers,
+            Rights::READ,
+            |object| matches!(object, Object::Registers(span) if span.contains(number)),
+        )?;
+        Ok(address)
+    }
+
+    pub fn map_firmware(
+        &mut self,
+        space: ObjectId,
+        registers: u64,
+        page: u64,
+        number: u64,
+    ) -> Result<(), Error> {
+        let number = u32::try_from(number).map_err(|_| Error::BadArgument)?;
+        self.check_device(
+            registers,
+            Rights::READ,
+            |object| matches!(object, Object::Registers(span) if span.contains(number)),
+        )?;
+        let known = number != u32::MAX && self.firmware.contains(number);
+        if !known || !paging::is_user_page(page) {
+            return Err(Error::BadArgument);
+        }
+        let frame = Frame::number(number as usize);
+        // SAFETY: the firmware keeps this memory for itself, so the kernel never uses
+        // it, and the program can only read it.
+        unsafe { self.space(space).map_with_tables(page, frame, Access::File) }.map_err(map_error)
     }
 
     pub fn map_table(

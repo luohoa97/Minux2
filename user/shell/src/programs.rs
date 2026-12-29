@@ -7,7 +7,10 @@ use rt::{
     loader::{Child, LoadError, map_whole_file},
     network::{self, Failure, MAX_RULES, host_in, www_form},
     object::{Status, copy, delete, make_region, reset, status, watch},
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, PROGRAM_MEMORY, SOUND, SPACE},
+    shell::{
+        COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, POWER, PROGRAM_MEMORY, RESTART, SERVICES,
+        SOUND, SPACE,
+    },
     start::{self, Builder, Environment, Full, Needs, Network, Page, Words, capability},
     terminal::{FIRST_FREE_BIT, Terminal},
 };
@@ -232,6 +235,16 @@ impl Programs {
             _ => {}
         }
         give(&mut page, SPACE, child.space, rights::WRITE)?;
+        for (name, needed, rights) in [
+            (SERVICES, needs.services, rights::READ),
+            (RESTART, needs.restart, rights::SEND),
+            (POWER, needs.power, rights::SEND),
+        ] {
+            // Without it, the program can say best what it misses.
+            if needed && let Ok(handle) = capability(name) {
+                give(&mut page, name, handle, rights)?;
+            }
+        }
         if needs.memory > 0 {
             let memory = make_region(self.region, needs.memory)?;
             give(&mut page, MEMORY, memory, rights::WRITE)?;

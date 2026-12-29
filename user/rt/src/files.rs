@@ -355,6 +355,17 @@ pub fn grant(
     Ok(reply.capability.filter(|_| reply.message.label == OK))
 }
 
+/// Makes sure that everything written so far stays on the disk, with the [`ROOT`]
+/// capability. Nobody can change anything afterwards, so it's for the very end. Returns
+/// whether it worked.
+pub fn sync(root: Endpoint, limit: NonZeroU32) -> Result<bool, Error> {
+    let request = Message {
+        label: SYNC,
+        ..Message::default()
+    };
+    Ok(root.call_for(request, limit)?.label == OK)
+}
+
 /// Memory that the service and a program share. The other side can change it at any
 /// time, so nothing here makes a reference to it.
 pub struct Buffer(u64);

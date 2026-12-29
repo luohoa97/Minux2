@@ -5,42 +5,37 @@
 #![no_main]
 
 mod pci;
+mod power;
 mod services;
 
 use abi::{Error, FRAME_SIZE, access, init, kind, rights};
 use core::{
     fmt::{self, Write},
     num::NonZeroU32,
-    ops::Range,
 };
 use pci::Found;
 use rt::{
-    Endpoint, Log, Message, Notification, clock, files,
+    Endpoint, Event, Log, Message, Notification, clock, files,
     loader::{Child, LoadError, WINDOW, add_tables, map_whole_file},
     names, network,
     object::{self, Status, copy, delete, make, make_region, narrow, reset, status, watch},
+    reply,
     service::PING,
-    services::{self as list, List, State},
+    services::{self as list, Answer, List, POWER_OFF, REBOOT, RESTART, State},
     shell,
     start::{Builder, Full, Needs},
 };
-use services::{Extra, Keep, Service};
+use service_list::{
+    COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, NETWORK, SOUND, Service,
+    Storage, check, client_badge,
+};
 use virtio::LOCATION;
 
 rt::entry!(main);
 
 const LOG: Log = Log(init::LOG);
 
-const MAX_SERVICES: usize = list::MAX;
-/// How many extras a service can have.
-const MAX_EXTRAS: usize = 16;
-/// The role of the service that has the directories.
-const FILES: &str = "files";
-/// The role of the one that has the internet.
-const NETWORK: &str = "network";
-const SOUND: &str = "sound";
-/// The role of the one that shows windows.
-const COMPOSITOR: &str = "compositor";
+const _: () = assert!(MAX_SERVICES == list::MAX && service_list::MAX_NAME == list::NAME);
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
 
@@ -56,11 +51,26 @@ const MAX_MISSED: u32 = 20;
 const READY_WITHIN: u64 = 10_000;
 
 /// Bits of init's notification. Service `i` ended if bit `i` is set, and is
-/// ready if bit `READY + i` is. Someone wants one of the services started that an
-/// [`Extra::Opener`] names if bit `ASKS + i` is, where `i` is the first of them.
-const READY: usize = 20;
-const ASKS: usize = 40;
-const _: () = assert!(MAX_SERVICES <= READY && ASKS + MAX_SERVICES <= 64);
+/// ready if bit `READY + i` is. Someone wants a program from opener `i` started if bit
+/// `ASKS + i` is, see [`Init::openers`].
+const READY: usize = MAX_SERVICES;
+const ASKS: usize = 2 * MAX_SERVICES;
+const _: () = assert!(ASKS + MAX_OPENERS <= 64);
+
+/// Badges of the capabilities that let a program ask init for something. Each allows one
+/// kind of thing.
+const MAY_RESTART: u64 = 1;
+const MAY_TURN_OFF: u64 = 2;
+
+/// How long the files may take to get to the disk before the computer turns off.
+const SAVED_WITHIN: NonZeroU32 = NonZeroU32::new(30_000).unwrap();
+
+/// What a program asked init for.
+enum Asked {
+    Restart(usize),
+    PowerOff,
+    Reboot,
+}
 
 macro_rules! log {
     ($($arg:tt)*) => {
@@ -94,11 +104,15 @@ struct Running {
 }
 
 struct Init {
-    services: &'static [Service],
+    services: &'static [Service<'static>],
     /// The program file of each.
     programs: [&'static [u8]; MAX_SERVICES],
     running: [Option<Running>; MAX_SERVICES],
     events: u64,
+    /// Where programs ask for something.
+    calls: u64,
+    /// How the computer turns off, if it says so.
+    power: Option<acpi::Power>,
     /// The files loaded with the kernel.
     files: Files,
     /// The device of each service that drives one.
@@ -122,13 +136,15 @@ const fn place(i: usize) -> u64 {
 }
 
 /// The lower half of the argument picks the service list. Init ends
-/// when all programs that run once have, except with lists 0, 5, 9, 19 and 21, which are for
-/// people to watch.
+/// when all programs that run once have, except with lists 0, 5, 9, 19, 21 and 38, which are for
+/// people to watch. List 0 comes from a file of the image.
 fn main(argument: usize) -> u64 {
     let argument = argument as u64;
     let (files, regions, list) = (argument >> 48, argument >> 32 & 0xffff, argument as u32);
-    let services = match list {
-        0 => services::DESKTOP,
+    let chosen = match list {
+        // Chosen below.
+        0 => &[],
+        40 => services::DESKTOP,
         9 => services::CONSOLE,
         21 => services::HEADLESS,
         22 => services::HEADLESS_ONCE,
@@ -165,13 +181,11 @@ fn main(argument: usize) -> u64 {
         26 => services::WITH_BUSY_DISK,
         _ => services::CIRCLE,
     };
-    if let Err(problem) = check(services) {
-        log!("init: not starting anything: {problem}");
-        return 1;
-    }
-    let result = Init::new(services, regions, files)
-        .map_err(LoadError::from)
-        .and_then(|mut init| init.run(!matches!(list, 0 | 5 | 9 | 19 | 21)));
+    let watched = matches!(list, 0 | 5 | 9 | 19 | 21 | 40);
+    let result = match list {
+        0 => run_own_list(regions, files),
+        _ => start(chosen, regions, files, !watched),
+    };
     match result {
         Ok(()) => 0,
         Err(error) => {
@@ -181,74 +195,89 @@ fn main(argument: usize) -> u64 {
     }
 }
 
-/// Looks for mistakes in a service list.
-fn check(services: &[Service]) -> Result<(), &'static str> {
-    if services.len() > MAX_SERVICES {
-        return Err("too many services");
-    }
-    if services.iter().any(|s| s.extras.len() > MAX_EXTRAS) {
-        return Err("too many extras");
-    }
-    let find = |name| services.iter().position(|s| s.name == name);
-    for (i, service) in services.iter().enumerate() {
-        if find(service.name) != Some(i) {
-            return Err("two services have the same name");
-        }
-        for (j, used) in service.uses.iter().enumerate() {
-            if find(used.provider).is_none() {
-                return Err("a service uses one that doesn't exist");
-            }
-            if service.uses[..j].iter().any(|u| u.role == used.role) {
-                return Err("a role has two providers");
+/// Starts one of the lists that are part of init.
+fn start(services: &'static [Service], regions: u64, files: u64, end: bool) -> Result<(), Error> {
+    let files = Files::new(regions, files)?;
+    Init::new(services, regions, files)?.run(end)
+}
+
+/// Starts the list of this image. If that can't work, people still get a shell to look
+/// around.
+fn run_own_list(regions: u64, files: u64) -> Result<(), Error> {
+    let files = Files::new(regions, files)?;
+    if let Some(services) = read_list(&files, files.memory)? {
+        match Init::new(services, regions, files) {
+            Ok(mut init) => return init.run(false),
+            Err(error) => {
+                log!("init: this service list can't start: {error:?}");
             }
         }
     }
-    for service in services {
-        for extra in service.extras {
-            let Extra::Opener(names) = extra else {
-                continue;
-            };
-            if names.is_empty() || !names.iter().all(|name| find(name).is_some()) {
-                return Err("a service opens one that doesn't exist");
-            }
+    log!("init: starting only a shell");
+    Init::new(services::RESCUE, regions, files)?.run(false)
+}
+
+/// Where an image has its own service list, among the files that were loaded with the
+/// kernel.
+const LIST_FILE: &str = "services";
+
+/// The image's own list. Nothing if there is none, or if it has a mistake, which goes to
+/// the log.
+fn read_list(files: &Files, memory: u64) -> Result<Option<&'static [Service<'static>]>, Error> {
+    let Some(i) = files.position(LIST_FILE) else {
+        return Ok(Some(services::WESTON_DESKTOP));
+    };
+    let file = files.first + i as u64;
+    // SAFETY: nothing else is there.
+    let bytes = unsafe { map_whole_file(file, init::SPACE, memory, place(i)) }?;
+    let Ok(text) = str::from_utf8(bytes) else {
+        log!("init: the service list isn't text");
+        return Ok(None);
+    };
+    static mut STORAGE: Storage = Storage::new();
+    let storage = &raw mut STORAGE;
+    // SAFETY: init has one thread, and only calls this once.
+    let storage = unsafe { &mut *storage };
+    match service_list::parse(text, storage) {
+        Ok(services) => {
+            log!("init: using the service list of this image");
+            Ok(Some(services))
         }
-        let has = |role| service.uses.iter().any(|used| used.role == role);
-        let wants_files = |extra: &Extra| matches!(extra, Extra::Directory(..));
-        if !has(FILES) && service.extras.iter().any(wants_files) {
-            return Err("a service has a directory, but doesn't use files");
-        }
-        let wants_network = |extra: &Extra| matches!(extra, Extra::Network(_));
-        if !has(NETWORK) && service.extras.iter().any(wants_network) {
-            return Err("a service has internet, but doesn't use the network");
-        }
-        if !has(SOUND) && service.extras.contains(&Extra::Sound) {
-            return Err("a service may play sound, but doesn't use the sound service");
-        }
-        if !has(COMPOSITOR) && service.extras.contains(&Extra::Window) {
-            return Err("a service has windows, but doesn't use a compositor");
+        Err(problem) => {
+            log!("init: the service list has a mistake in {problem}");
+            Ok(None)
         }
     }
-    // Start them in theory, until nothing changes.
-    let mut started = [false; MAX_SERVICES];
-    for _ in services {
-        for (i, service) in services.iter().enumerate() {
-            let ready = |provider| find(provider).is_some_and(|p| started[p]);
-            started[i] = service.uses.iter().all(|u| ready(u.provider));
-        }
-    }
-    if started[..services.len()].contains(&false) {
-        return Err("services wait for each other in a circle");
-    }
-    Ok(())
+}
+
+/// Room for the page tables of all [`Files`] that init reads itself, which are small.
+const FILE_TABLES: u64 = 3 * MAX_FILES as u64;
+
+/// Takes memory from the first of the kernel's regions that has enough in one piece.
+fn make_first_region(regions: u64, frames: u64) -> Result<u64, Error> {
+    let mut regions = init::FIRST_REGION..init::FIRST_REGION + regions;
+    let made = regions.find_map(|region| make_region(region, frames).ok());
+    made.ok_or(Error::OutOfMemory)
 }
 
 impl Init {
-    fn new(services: &'static [Service], regions: u64, files: u64) -> Result<Self, Error> {
+    fn new(services: &'static [Service], regions: u64, files: Files) -> Result<Self, Error> {
+        if let Err((i, problem)) = check(services) {
+            let name = services.get(i).map_or("the list", |service| service.name);
+            log!("init: not starting anything: {name}: {problem}");
+            return Err(Error::BadArgument);
+        }
+        // Before anything else, so that another list can still have all the memory.
+        for service in services {
+            if !service.has_program(|name| files.position(name).is_some()) {
+                let name = service.loaded.unwrap_or_default();
+                log!("init: this image was built without {name}");
+                return Err(Error::BadArgument);
+            }
+        }
         // The rest is mostly for page tables to read programs, one for every 2 MB.
         let total = services.iter().map(|s| s.frames + 2).sum::<u64>() + 64;
-        let memory = (init::FIRST_REGION..init::FIRST_REGION + regions)
-            .find_map(|region| make_region(region, total).ok());
-        let Some(memory) = memory else {
+        let Ok(memory) = make_first_region(regions, total) else {
             let size = (total * FRAME_SIZE).div_ceil(1 << 20);
             log!("init: the services need {size} MiB in one piece, and there isn't that much");
             return Err(Error::OutOfMemory);
@@ -277,8 +306,6 @@ impl Init {
             object::map(init::SPACE, list_frame, list::ADDRESS, access::READ_WRITE)?;
             List::create(list::ADDRESS, services.iter().map(|s| s.name))
         };
-        let first = init::FIRST_REGION + regions;
-        let files = Files::new(first..first + files, memory)?;
         let mut devices = [None; MAX_SERVICES];
         for (service, device) in services.iter().zip(&mut devices) {
             let kinds = service.extras.iter().filter_map(|extra| match extra {
@@ -313,12 +340,16 @@ impl Init {
                         programs[i] = program;
                         continue;
                     }
-                    let Some(file) = files.find(name) else {
-                        log!("init: this image was built without {name}");
-                        return Err(Error::BadArgument);
-                    };
-                    // SAFETY: nothing else is there.
-                    unsafe { map_whole_file(file, init::SPACE, memory, place(MAX_FILES + i)) }?
+                    match services::inside(name) {
+                        Some(file) => file,
+                        None => {
+                            let file = files.find(name).expect("checked above");
+                            // SAFETY: nothing else is there.
+                            unsafe {
+                                map_whole_file(file, init::SPACE, memory, place(MAX_FILES + i))
+                            }?
+                        }
+                    }
                 }
             };
         }
@@ -327,6 +358,9 @@ impl Init {
             programs,
             running,
             events: make(memory, kind::NOTIFICATION)?,
+            calls: make(memory, kind::ENDPOINT)?,
+            // Before any program gets loaded.
+            power: power::find(),
             files,
             devices,
             list,
@@ -345,7 +379,7 @@ impl Init {
             .state
     }
 
-    fn run(&mut self, end: bool) -> Result<(), LoadError> {
+    fn run(&mut self, end: bool) -> Result<(), Error> {
         let mut next_check = clock() + u64::from(CHECK_EVERY);
         loop {
             self.start_what_can()?;
@@ -364,14 +398,40 @@ impl Init {
             }
             let now = clock();
             if now >= next_check {
+                if let Some(power) = &self.power
+                    && power::was_pressed(power)?
+                {
+                    log!("init: someone pressed the power button");
+                    self.turn_off(false)?;
+                }
                 self.check_services()?;
                 next_check = clock() + u64::from(CHECK_EVERY);
                 continue;
             }
             let left = NonZeroU32::new((next_check - now) as u32).expect("it's later than now");
-            let events = match Notification(self.events).wait_for(left) {
+            let events = Notification(self.events);
+            let events = match Endpoint(self.calls).recv_or_wait(false, events, Some(left)) {
                 Err(Error::TimedOut) => continue,
-                events => events?,
+                Ok(Event::Bits(events)) => events,
+                Ok(Event::Call(request)) => {
+                    let (answer, asked) = self.decide(request.badge, request.message);
+                    // First, because the caller could end with what it asked for. It may be
+                    // gone already.
+                    let _ = reply(Message {
+                        label: answer as u64,
+                        ..Message::default()
+                    });
+                    match asked {
+                        Some(Asked::Restart(i)) => {
+                            self.end(i, Next::Restart, format_args!("someone asked for it"))?;
+                        }
+                        Some(Asked::PowerOff) => self.turn_off(false)?,
+                        Some(Asked::Reboot) => self.turn_off(true)?,
+                        None => {}
+                    }
+                    continue;
+                }
+                Err(error) => return Err(error),
             };
             for i in 0..self.services.len() {
                 if events & 1 << (READY + i) != 0 {
@@ -380,24 +440,115 @@ impl Init {
                 if events & 1 << i != 0 {
                     self.has_ended(i)?;
                 }
-                if events & 1 << (ASKS + i) != 0 {
-                    self.open(i);
+            }
+            for opener in 0..MAX_OPENERS {
+                if events & 1 << (ASKS + opener) != 0 {
+                    self.open(opener);
                 }
             }
         }
     }
 
-    /// Starts a program because a service asked with an opener for `first` and those after
-    /// it. It can't choose more than that.
-    fn open(&mut self, first: usize) {
-        let services = self.services;
-        let mut extras = services.iter().flat_map(|service| service.extras);
-        let openable = extras.find_map(|extra| match extra {
-            Extra::Opener(names) if names.first() == Some(&services[first].name) => Some(*names),
+    /// What to do about a call. The badge says what the caller may ask for.
+    fn decide(&mut self, badge: u64, message: Message) -> (Answer, Option<Asked>) {
+        match (badge, message.label) {
+            (MAY_RESTART, RESTART) => {
+                let [a, b, ..] = message.words.map(u64::to_le_bytes);
+                let mut services = self.services.iter();
+                let wanted =
+                    services.position(|s| list::short(s.name)[..] == *[a, b].as_flattened());
+                let Some(i) = wanted else {
+                    return (Answer::Unknown, None);
+                };
+                if self.keeps_files(i) {
+                    return (Answer::Needed, None);
+                }
+                match self.running(i).state {
+                    State::Starting | State::Ready => (Answer::Done, Some(Asked::Restart(i))),
+                    State::Waiting | State::Stopped => (Answer::NotRunning, None),
+                }
+            }
+            (MAY_TURN_OFF, POWER_OFF) => match self.power {
+                Some(_) => (Answer::Done, Some(Asked::PowerOff)),
+                None => (Answer::Impossible, None),
+            },
+            (MAY_TURN_OFF, REBOOT) => (Answer::Done, Some(Asked::Reboot)),
+            _ => (Answer::NotAllowed, None),
+        }
+    }
+
+    /// Whether files could get lost if this service ended: the file service, and the
+    /// drivers of its disks.
+    fn keeps_files(&self, i: usize) -> bool {
+        self.services[i].keep == Keep::AnsweringSlowly
+    }
+
+    /// Ends all programs, waits until the disk has everything, and turns the computer off or
+    /// restarts it. Only returns after an error.
+    fn turn_off(&mut self, restart: bool) -> Result<(), Error> {
+        log!("init: turning off");
+        let runs =
+            |init: &mut Self, i| matches!(init.running(i).state, State::Starting | State::Ready);
+        // Those that use others mostly come after them.
+        let all = || (1..self.services.len()).rev();
+        for i in all() {
+            if runs(self, i) && !self.keeps_files(i) {
+                self.end(i, Next::Stop, format_args!("the computer turns off"))?;
+            }
+        }
+        let mut uses = self.services.iter().flat_map(|service| service.uses);
+        let files = uses.find(|used| used.role == FILES);
+        let files = files.and_then(|f| self.services.iter().position(|s| s.name == f.provider));
+        if let Some(i) = files
+            && self.running(i).state == State::Ready
+        {
+            let root = Endpoint(copy(self.running(i).endpoint, rights::SEND, files::ROOT)?);
+            match files::sync(root, SAVED_WITHIN) {
+                Ok(true) => {
+                    log!("init: all files are on the disk");
+                }
+                Ok(false) => {
+                    log!("init: the disk failed, so the last changes could be lost");
+                }
+                Err(error) => {
+                    log!("init: the last changes could be lost: {error:?}");
+                }
+            }
+        }
+        for i in all() {
+            if runs(self, i) {
+                self.end(i, Next::Stop, format_args!("the computer turns off"))?;
+            }
+        }
+        if restart {
+            log!("init: restarting the computer");
+        }
+        match &self.power {
+            Some(power) if !restart => power::turn_off(power)?,
+            power => power::restart(power.as_ref())?,
+        }
+        log!("init: it doesn't work, but it's safe to turn the computer off now");
+        loop {
+            rt::sleep(u64::from(CHECK_EVERY));
+        }
+    }
+
+    /// What every [`Extra::Opener`] opens. The place of one here is its number.
+    fn openers(&self) -> impl Iterator<Item = &'static [&'static str]> + use<> {
+        let extras = self.services.iter().flat_map(|service| service.extras);
+        extras.filter_map(|extra| match extra {
+            Extra::Opener(names) => Some(*names),
             _ => None,
-        });
-        let mut openable = openable.unwrap_or_default().iter();
-        let stopped = openable.find_map(|name| {
+        })
+    }
+
+    /// Starts a program because a service asked with this opener. It can't choose more
+    /// than that.
+    fn open(&mut self, opener: usize) {
+        let services = self.services;
+        let openable = self.openers().nth(opener).unwrap_or_default();
+        let mut names = openable.iter();
+        let stopped = names.find_map(|name| {
             let i = services.iter().position(|s| s.name == *name)?;
             let can_open = services[i].keep == Keep::WhenAsked;
             (can_open && self.running(i).state == State::Stopped).then_some(i)
@@ -410,7 +561,8 @@ impl Init {
                 }
             }
             None => {
-                log!("init: can't open any more like {}", services[first].name);
+                let first = openable.first().unwrap_or(&"nothing");
+                log!("init: can't open any more like {first}");
             }
         }
     }
@@ -429,13 +581,17 @@ impl Init {
     }
 
     /// Starts every service that waits for nothing any more.
-    fn start_what_can(&mut self) -> Result<(), LoadError> {
+    fn start_what_can(&mut self) -> Result<(), Error> {
         for (i, service) in self.services.iter().enumerate() {
             let names_ready = i == 0 || self.state(self.services[0].name) == State::Ready;
             let mut uses = service.uses.iter();
             let uses_ready = uses.all(|u| self.state(u.provider) == State::Ready);
-            if self.running(i).state == State::Waiting && names_ready && uses_ready {
-                self.start(i)?;
+            let ready = self.running(i).state == State::Waiting && names_ready && uses_ready;
+            if ready && let Err(error) = self.start(i) {
+                // The others may still be of use.
+                log!("init: {} can't start: {error:?}", service.name);
+                reset(self.running(i).region)?;
+                self.running(i).state = State::Stopped;
             }
         }
         Ok(())
@@ -613,7 +769,18 @@ impl Init {
                 None => (copy(init::LOG, rights::GRANT, 0)?, 0),
             },
             Extra::Dma => (copy(init::DMA, rights::ALL, 0)?, rights::READ),
-            Extra::Services => (copy(self.list_frame, rights::ALL, 0)?, rights::READ),
+            Extra::Services => (
+                copy(self.list_frame, rights::ALL, 0)?,
+                rights::READ | rights::GRANT,
+            ),
+            Extra::Restart => (
+                copy(self.calls, rights::ALL, MAY_RESTART)?,
+                rights::SEND | rights::GRANT,
+            ),
+            Extra::Power => (
+                copy(self.calls, rights::ALL, MAY_TURN_OFF)?,
+                rights::SEND | rights::GRANT,
+            ),
             Extra::Sound => {
                 let keep = rights::SEND | rights::GRANT;
                 (
@@ -630,8 +797,9 @@ impl Init {
                 rights::SEND | rights::GRANT,
             ),
             Extra::Opener(names) => {
-                let first = self.services.iter().position(|s| s.name == names[0]);
-                let badge = 1 << (ASKS + first.expect("checked before"));
+                // One with the same names does the same, so it doesn't matter which it is.
+                let opener = self.openers().position(|other| other == names);
+                let badge = 1 << (ASKS + opener.expect("it's in the list"));
                 (copy(self.events, rights::ALL, badge)?, rights::SEND)
             }
             Extra::Programs => {
@@ -650,6 +818,8 @@ impl Init {
             Extra::Memory(_) => shell::MEMORY,
             Extra::ProgramMemory(_) => shell::PROGRAM_MEMORY,
             Extra::Services => shell::SERVICES,
+            Extra::Restart => shell::RESTART,
+            Extra::Power => shell::POWER,
             Extra::Directory(path, _) if granted.is_some() => path,
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
             Extra::Sound => shell::SOUND,
@@ -890,27 +1060,29 @@ impl Write for Text {
     }
 }
 
-/// Tells services and the name server which program calls. Never zero, which
-/// would mean no badge.
-const fn client_badge(i: usize) -> u64 {
-    i as u64 + 1
-}
-
 /// The files that were loaded with the kernel.
+#[derive(Clone, Copy)]
 struct Files {
     names: [[u8; abi::FILE_NAME]; MAX_FILES],
     first: u64,
     /// Which of them a shell needs: programs, what those need, and the files that
     /// say so. The others, like init itself, are nobody's business.
     for_programs: [bool; MAX_FILES],
+    /// For the page tables that init needs to read some of them.
+    memory: u64,
 }
 
 impl Files {
-    fn new(handles: Range<u64>, memory: u64) -> Result<Self, Error> {
+    /// The files come after the regions.
+    fn new(regions: u64, count: u64) -> Result<Self, Error> {
+        let first = init::FIRST_REGION + regions;
+        let handles = first..first + count;
+        let memory = make_first_region(regions, FILE_TABLES)?;
         let mut files = Self {
             names: [[0; abi::FILE_NAME]; MAX_FILES],
             first: handles.start,
             for_programs: [false; MAX_FILES],
+            memory,
         };
         for (name, handle) in files.names.iter_mut().zip(handles) {
             *name = object::file(handle)?.1;
@@ -947,9 +1119,12 @@ impl Files {
         Ok(files)
     }
 
+    fn position(&self, wanted: &str) -> Option<usize> {
+        self.names.iter().position(|text| name(text) == wanted)
+    }
+
     fn find(&self, wanted: &str) -> Option<u64> {
-        let mut all = (self.first..).zip(&self.names);
-        all.find_map(|(handle, text)| (name(text) == wanted).then_some(handle))
+        self.position(wanted).map(|i| self.first + i as u64)
     }
 
     /// Handles and names.

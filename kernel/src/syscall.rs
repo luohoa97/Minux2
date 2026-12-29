@@ -4,7 +4,7 @@ use crate::{
     interrupts, ipc,
     kernel::{self, Kernel},
     paging::Access,
-    port::{inb, inl, outb, outl, outw},
+    port::{inb, inl, inw, outb, outl, outw},
     serial,
     thread::{self, ExitStatus, Program, Progress},
     timer,
@@ -127,6 +127,11 @@ pub fn handle(frame: *mut TrapFrame) {
                 let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
                 kernel.map_registers(space, b, c, d).map(|()| None)
             }
+            abi::FIRMWARE_TABLES => kernel.firmware_tables(a).map(Some),
+            abi::MAP_FIRMWARE => {
+                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                kernel.map_firmware(space, b, c, d).map(|()| None)
+            }
             abi::FRAME_ADDRESS => {
                 kernel.check_device(a, Rights::READ, |object| object == Object::Dma)?;
                 let both = Rights::READ.union(Rights::WRITE);
@@ -173,6 +178,12 @@ pub fn handle(frame: *mut TrapFrame) {
                 // SAFETY: as above.
                 unsafe { outw(port, value) };
                 Ok(None)
+            }
+            abi::PORT_READ_16 => {
+                let port = port(kernel, a, b, Rights::READ)?;
+                self::port(kernel, a, u64::from(port) + 1, Rights::READ)?;
+                // SAFETY: as above.
+                Ok(Some(u64::from(unsafe { inw(port) })))
             }
             abi::PORT_READ_32 => {
                 let port = four_ports(kernel, a, b, Rights::READ)?;

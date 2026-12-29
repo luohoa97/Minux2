@@ -1,119 +1,43 @@
-//! The service list: which programs run, and what each may use.
+//! The service lists that are part of init. Images can bring their own, see
+//! [`service_list`]. These are for the tests, for the other ways to start Minux, and for
+//! images without one.
 
 use abi::rights;
 use rt::screen::Flipper;
 
-/// Something init gives a program directly.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Extra {
-    /// The kernel's log.
-    Log,
-    /// I/O ports, first and last.
-    Ports(u16, u16),
-    /// An interrupt line.
-    Interrupt(u16),
-    /// The screen.
-    Screen,
-    /// Its own address space, to map memory.
-    OwnSpace,
-    /// Untyped memory of its own, in frames.
-    Memory(u64),
-    /// The same, for the programs that it starts.
-    ProgramMemory(u64),
-    /// A file that was loaded with the kernel, only to read. Without that file, the
-    /// program gets a capability that can't do anything, so that the ones after it
-    /// stay in place.
-    File(&'static str),
-    /// A directory by its absolute path, or a file, and the [`abi::rights`] to read
-    /// or write there. The program must use the role "files". If it doesn't exist,
-    /// this is like a missing [`Self::File`], but if the program may write there, the
-    /// directory gets made.
-    Directory(&'static str, u8),
-    /// Every program that was loaded with the kernel, with the files that those
-    /// need, only to read.
-    Programs,
-    /// The list of services and how they are, only to read.
-    Services,
-    /// The registers of a virtio device of a [`virtio::kind`]. The number says how many
-    /// of that kind come before it. The start page says where they are. Without that device, this is like a missing
-    /// [`Self::File`]. Only one program may have it.
-    Virtio(u16, u8),
-    /// The interrupt line of that device. If there is none, or another service's device
-    /// shares it, this is like a missing [`Self::File`].
-    VirtioInterrupt,
-    /// Some of the internet, by the [rules](rt::network#rules) for that. The program
-    /// must use the role "network".
-    Network(&'static str),
-    /// Lets the program play sound. It must use the role "sound".
-    Sound,
-    /// Lets the program open windows, as if a shell had started it: it finds the compositor
-    /// on its start page, and never says that it's ready. It must use the role
-    /// "compositor".
-    Window,
-    /// Lets the program find out where its memory is, to tell a device. The device can
-    /// use any memory, so this program is as trusted as the kernel.
-    Dma,
-    /// The endpoint where others call it. With this it can make copies that tell
-    /// callers apart, and hand them out.
-    OwnEndpoint,
-    /// A notification that makes init start the first of these services that doesn't run.
-    /// A program can have several, but no two may begin with the same service.
-    Opener(&'static [&'static str]),
-}
-
-/// Lets a program find another one.
-#[derive(Clone, Copy)]
-pub struct Use {
-    /// What the program calls it. This is a role such as "display".
-    pub role: &'static str,
-    /// The service that plays the role. Only this list decides which.
-    pub provider: &'static str,
-}
-
-pub struct Service {
-    pub name: &'static str,
-    pub file: &'static [u8],
-    /// If the program was loaded with the kernel, what it's called there. Then
-    /// `file` doesn't count.
-    pub loaded: Option<&'static str>,
-    pub argument: u64,
-    /// Everything it has comes from this many frames, its extra memory included.
-    pub frames: u64,
-    /// It starts once all of these are ready.
-    pub uses: &'static [Use],
-    /// Whether it may pass those on to programs that it starts itself.
-    pub shares: bool,
-    /// Environment variables. They are only settings.
-    pub environment: &'static [(&'static str, &'static str)],
-    /// Handles from [`rt::service::EXTRAS`] on, in this order.
-    pub extras: &'static [Extra],
-    pub keep: Keep,
-    /// Whether the programs that use it end when it does, because the next one knows
-    /// nothing about them. If it ends on purpose, those that run once have finished.
-    pub takes_users_along: bool,
-}
-
-/// What init does when a program ends.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Keep {
-    /// Nothing. It runs once.
-    Once,
-    /// Starts it again.
-    Running,
-    /// Starts it again, and also if it stops answering calls.
-    Answering,
-    /// The same, but it may take longer, because it waits for a disk.
-    AnsweringSlowly,
-    /// For what someone opens and closes. It starts when a program with [`Extra::Opener`]
-    /// asks, together with those like it that use it. Once one of them ends, the others
-    /// do too, and all stay stopped.
-    WhenAsked,
-}
+pub use service_list::{Extra, Keep, Service, Use, client_badge};
 
 const NAMES: &[u8] = include_bytes!(env!("PROGRAM_NAMES"));
 const SERIAL: &[u8] = include_bytes!(env!("PROGRAM_SERIAL"));
 const ADDER: &[u8] = include_bytes!(env!("PROGRAM_ADDER"));
 const DEMO: &[u8] = include_bytes!(env!("PROGRAM_DEMO"));
+
+/// The programs that are part of init, by the names that a list from a file has for them.
+pub fn inside(name: &str) -> Option<&'static [u8]> {
+    Some(match name {
+        "names" => NAMES,
+        "serial" => SERIAL,
+        "adder" => ADDER,
+        "demo" => DEMO,
+        "greeter" => GREETER,
+        "display" => DISPLAY,
+        "keyboard" => KEYBOARD,
+        "shell" => SHELL,
+        "easton" => EASTON,
+        "files" => FILES,
+        "disk" => DISK,
+        "terminal" => TERMINAL,
+        "netcard" => NETCARD,
+        "net" => NET,
+        "soundcard" => SOUNDCARD,
+        "sound" => SOUND,
+        _ => return None,
+    })
+}
+
+/// What starts if an image's own list doesn't work: a shell on the whole screen. It has
+/// no files, because those could be the problem.
+pub const RESCUE: &[Service] = &[NAME_SERVER, KEYBOARD_DRIVER, TERMINAL_SCREEN, SHELL_PROGRAM];
 
 /// The first must be the name server, since every other program uses it.
 const NAME_SERVER: Service = Service {
@@ -203,38 +127,42 @@ const KEYBOARD_DRIVER: Service = Service {
 const SHELL: &[u8] = include_bytes!(env!("PROGRAM_SHELL"));
 
 /// People type the hosts that programs may reach, so the shell itself has all.
-const fn online_shell_extras(program_frames: u64) -> [Extra; 10] {
-    let [a, b, c, d, e, f, g, h, i] = shell_extras_with_files(program_frames);
-    [a, b, c, d, e, f, g, h, i, Extra::Network("*")]
+const fn online_shell_extras(program_frames: u64) -> [Extra<'static>; 12] {
+    let [a, b, c, d, e, f, g, h, i, j, k] = shell_extras_with_files(program_frames);
+    [a, b, c, d, e, f, g, h, i, j, k, Extra::Network("*")]
 }
 
-const fn shell_extras(program_frames: u64) -> [Extra; 5] {
+const fn shell_extras(program_frames: u64) -> [Extra<'static>; 7] {
     [
         Extra::OwnSpace,
         Extra::Memory(64),
         Extra::ProgramMemory(program_frames),
         Extra::Services,
+        Extra::Restart,
+        Extra::Power,
         Extra::Programs,
     ]
 }
 
 /// The same with sound, for a desktop.
-const fn desktop_shell_extras(program_frames: u64) -> [Extra; 11] {
-    let [a, b, c, d, e, f, g, h, i, j] = online_shell_extras(program_frames);
-    [a, b, c, d, e, f, g, h, i, j, Extra::Sound]
+const fn desktop_shell_extras(program_frames: u64) -> [Extra<'static>; 13] {
+    let [a, b, c, d, e, f, g, h, i, j, k, l] = online_shell_extras(program_frames);
+    [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Sound]
 }
 
 const READ_WRITE: u8 = rights::READ | rights::WRITE;
 
 /// Everything but `/var` belongs to the system. Settings change with another image.
-const fn shell_extras_with_files(program_frames: u64) -> [Extra; 9] {
-    let [a, b, c, d, e] = shell_extras(program_frames);
+const fn shell_extras_with_files(program_frames: u64) -> [Extra<'static>; 11] {
+    let [a, b, c, d, e, f, g] = shell_extras(program_frames);
     [
         a,
         b,
         c,
         d,
         e,
+        f,
+        g,
         Extra::Directory("/usr", rights::READ),
         Extra::Directory("/etc", rights::READ),
         Extra::Directory("/var/users", READ_WRITE),
@@ -317,7 +245,7 @@ const COMPOSITOR: Service = Service {
     name: "easton",
     file: EASTON,
     // The second service calls with this badge, and is the input driver.
-    argument: crate::client_badge(1),
+    argument: client_badge(1),
     // Room for the windows of eight programs, 1024 frames each.
     frames: 8510,
     extras: &[
@@ -508,7 +436,7 @@ const WESTON: Service = Service {
     loaded: Some("weston"),
     // As for Easton, and in the upper half the badge of the fourth service, which draws
     // the panel and the background.
-    argument: crate::client_badge(1) | crate::client_badge(3) << 32,
+    argument: client_badge(1) | client_badge(3) << 32,
     frames: 14700,
     uses: &[FROM_FILES],
     // It makes a path from this, but there is no such directory.
@@ -574,7 +502,7 @@ const WESTON_PANEL: Service = Service {
 };
 
 /// That with a button for the browser. Without this, the button does nothing.
-const fn online_panel_extras(terminals: &'static [&'static str]) -> [Extra; 9] {
+const fn online_panel_extras(terminals: &'static [&'static str]) -> [Extra<'static>; 9] {
     [
         Extra::OwnSpace,
         Extra::Memory(6000),
@@ -880,23 +808,27 @@ const ONLINE_SERIAL_SHELL: Service = Service {
     ..SHELL_PROGRAM
 };
 
-const fn fish_extras(memory: u64, program_frames: u64) -> [Extra; 8] {
-    let [a, b, c, d, e, f, g] = fish_extras_offline(memory, program_frames);
-    [a, b, c, d, e, f, g, Extra::Network("*")]
+const fn fish_extras(memory: u64, program_frames: u64) -> [Extra<'static>; 11] {
+    let [a, b, c, d, e, f, g, h, i, j] = fish_extras_offline(memory, program_frames);
+    [a, b, c, d, e, f, g, h, i, j, Extra::Network("*")]
 }
 
 /// The same with sound, for a desktop.
-const fn desktop_fish_extras(memory: u64, program_frames: u64) -> [Extra; 9] {
-    let [a, b, c, d, e, f, g, h] = fish_extras(memory, program_frames);
-    [a, b, c, d, e, f, g, h, Extra::Sound]
+const fn desktop_fish_extras(memory: u64, program_frames: u64) -> [Extra<'static>; 12] {
+    let [a, b, c, d, e, f, g, h, i, j, k] = fish_extras(memory, program_frames);
+    [a, b, c, d, e, f, g, h, i, j, k, Extra::Sound]
 }
 
 /// The commands of the system, and a place for files.
-const fn fish_extras_offline(memory: u64, program_frames: u64) -> [Extra; 7] {
+const fn fish_extras_offline(memory: u64, program_frames: u64) -> [Extra<'static>; 10] {
     [
         Extra::OwnSpace,
         Extra::Memory(memory),
         Extra::ProgramMemory(program_frames),
+        // For `service`, `pstree`, `poweroff` and `reboot`.
+        Extra::Services,
+        Extra::Restart,
+        Extra::Power,
         Extra::Directory("/usr", rights::READ),
         Extra::Directory("/etc", rights::READ),
         Extra::Directory("/var/users", READ_WRITE),

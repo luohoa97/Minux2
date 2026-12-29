@@ -21,7 +21,7 @@ use crate::{
     posix::{EBADF, EINVAL, ENOSYS, getenv, set_errno},
     service, signals, terminal, threads,
 };
-use abi::{Error, rights};
+use abi::{Error, kind, rights};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{
     ffi::{CStr, c_char, c_void},
@@ -32,8 +32,11 @@ use rt::{
     files::flags,
     loader::{self, LoadError},
     network::{self, MAX_RULES, host_in, www_form},
-    object::{Status, copy, delete, make_region, reset, status, watch},
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SOUND, SPACE},
+    object::{Status, copy, delete, make, make_region, reset, status, watch},
+    shell::{
+        self, COMPOSITOR, CONSOLE, MEMORY, NETWORK, POWER, PROGRAM_MEMORY, RESTART, SERVICES,
+        SOUND, SPACE,
+    },
     start::{self, Builder, Full, Mode, Needs, Network},
 };
 
@@ -58,6 +61,7 @@ const FILE: &str = "fd:";
 const MORE: &str = "fd+";
 
 struct Child {
+    name: String,
     process: i32,
     group: i32,
     thread: u64,
@@ -450,6 +454,7 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
                 *next - 1
             });
             children.push(Child {
+                name: name_of(&command).into(),
                 process,
                 group: match command.group {
                     None => OWN_GROUP,
@@ -503,6 +508,39 @@ fn compositor() -> Option<u64> {
     shared.or_else(|| start::capability(COMPOSITOR).ok())
 }
 
+/// What `pstree` calls a program.
+fn name_of<'a>(command: &'a Command) -> &'a str {
+    let name = command.arguments.first().map_or("", String::as_str);
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// A page for [`Programs`](rt::services::Programs), in the memory of the new program. That
+/// one is the last on it.
+fn names_of_programs(command: &Command, region: u64) -> Result<u64, Error> {
+    let own = start::page().arguments().next();
+    let own = own.and_then(|name| name.to_str().ok()).unwrap_or("");
+    let mut names = Vec::from([String::from(own)]);
+    CHILDREN.with(|children| {
+        let running = children.iter().filter(|child| child.result.is_none());
+        names.extend(running.map(|child| child.name.clone()));
+    });
+    names.push(name_of(command).into());
+    let mut text = String::new();
+    for name in &names {
+        // A line has only one name, whatever is in that.
+        let line: String = name.chars().filter(|c| !c.is_control()).take(32).collect();
+        // The page has to end with a zero.
+        if text.len() + line.len() + 2 > abi::FRAME_SIZE as usize {
+            break;
+        }
+        text += &line;
+        text.push('\n');
+    }
+    let page = make(region, kind::FRAME)?;
+    loader::fill(heap::source().0, page, 0, text.as_bytes())?;
+    Ok(page)
+}
+
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
 fn start_in(
     region: u64,
@@ -550,6 +588,22 @@ fn start_in(
         _ => {}
     }
     give(SPACE, child.space, rights::WRITE)?;
+    for (name, needed, rights) in [
+        (SERVICES, needs.services, rights::READ),
+        (RESTART, needs.restart, rights::SEND),
+        (POWER, needs.power, rights::SEND),
+    ] {
+        // Without it, the program can say best what it misses.
+        if needed && let Ok(handle) = start::capability(name) {
+            give(name, handle, rights)?;
+        }
+    }
+    if needs.programs {
+        let page = names_of_programs(command, region).map_err(number_of)?;
+        let result = give(shell::PROGRAMS, page, rights::READ);
+        let _ = delete(page);
+        result?;
+    }
     if needs.memory > 0 {
         let memory = make_region(region, needs.memory).map_err(number_of)?;
         let result = give(MEMORY, memory, rights::WRITE);
