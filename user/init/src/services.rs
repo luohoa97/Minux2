@@ -676,12 +676,13 @@ const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 11] {
         Extra::OwnEndpoint,
         Extra::Log,
         Extra::Directory("/etc/xdg/labwc", rights::READ),
-        Extra::Opener(opens),
         FONTS,
         FONT_SETTINGS,
         Extra::Pool,
         CALLS_SCREEN,
         USES_GPU,
+        // LXQt has the launcher in its place.
+        Extra::Opener(opens),
     ]
 }
 
