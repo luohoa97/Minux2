@@ -64,7 +64,7 @@ pub fn ready(open: &Open) -> u32 {
                 0
             }
         }
-        What::Signals => 0,
+        What::Signals | What::Card(_) => 0,
         What::Process(process) => {
             if processes::has_ended(*process) {
                 IN
