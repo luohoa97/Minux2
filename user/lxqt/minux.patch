@@ -517,6 +517,19 @@ index f13b3f3..ed6cd85 100644
 -add_subdirectory(autostart)
 -add_subdirectory(xdg)
  
+diff --git a/lxqt-notificationd/src/CMakeLists.txt b/lxqt-notificationd/src/CMakeLists.txt
+index 10d48c5..ac392d3 100644
+--- a/lxqt-notificationd/src/CMakeLists.txt
++++ b/lxqt-notificationd/src/CMakeLists.txt
+@@ -42,7 +42,7 @@ target_link_libraries(lxqt-notificationd
+     Qt6::DBus
+     lxqt
+     KF6::WindowSystem
+-    LayerShellQtInterface
++    LayerShellQt::Interface
+ )
+ 
+ install(TARGETS
 diff --git a/lxqt-notificationd/src/notification.cpp b/lxqt-notificationd/src/notification.cpp
 index 82318ff..99c1894 100644
 --- a/lxqt-notificationd/src/notification.cpp
