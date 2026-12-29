@@ -1204,7 +1204,7 @@ const TESTS: &[Test] = &[
             Type("touch g; tee h < a > g; sort -o a b h; echo is (cat g a)\r"),
             Serial("is one one two\r\n"),
             Type("cd /; echo top (command ls) (command ls var) (find /var/home -name h)\r"),
-            Serial("top etc usr var tmp home /var/home/me/h\r\n"),
+            Serial("top etc usr var home tmp /var/home/me/h\r\n"),
             Type("cd; pwd; rm -r *; echo none (ls) (command pwd)\r"),
             Serial("none /var/home/me\r\n"),
             Type("cat nothing\r"),
