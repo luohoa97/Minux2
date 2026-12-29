@@ -39,6 +39,23 @@ impl Screen {
     }
 }
 
+/// How many pages [`Kernel::unmap`] takes away before it tells the other CPUs. This is on the
+/// kernel's stack.
+const UNMAP_AT_ONCE: usize = 64;
+
+/// The addresses of some pages that a program names, if programs can have all of them.
+fn pages(start: u64, count: u64) -> Result<impl Iterator<Item = u64>, Error> {
+    if count == 0 || count > abi::MOST_PAGES {
+        return Err(Error::BadArgument);
+    }
+    let last = start.checked_add((count - 1) * FRAME_SIZE);
+    let last = last.ok_or(Error::BadArgument)?;
+    if !paging::is_user_page(start) || !paging::is_user_page(last) {
+        return Err(Error::BadArgument);
+    }
+    Ok((start..=last).step_by(FRAME_SIZE as usize))
+}
+
 /// The files loaded with the kernel, as names and contents. Each contents start on
 /// a page of their own.
 pub type Files = [Option<([u8; abi::FILE_NAME], &'static [u8])>; 48];
@@ -212,42 +229,111 @@ impl Kernel {
         unsafe { AddressSpace::user(id.frame(), self.memory) }
     }
 
-    /// Maps a frame for programs, which keeps the frame from being destroyed.
+    /// Maps a frame for programs, which keeps the frame from being destroyed. `may_write`
+    /// says whether the program could also have mapped it to write.
     pub fn map(
         &mut self,
         space: ObjectId,
         frame: ObjectId,
         page: u64,
         access: Access,
+        may_write: bool,
     ) -> Result<(), MapError> {
         if !paging::is_user_page(page) {
             return Err(MapError::BadAddress);
         }
+        let mut space = self.space(space);
         // SAFETY: programs can only reach frames that hold nothing of the
         // kernel's, and the kernel only touches those through raw pointers.
-        unsafe {
-            self.space(space)
-                .map_with_tables(page, frame.frame(), access)
-        }?;
+        unsafe { space.map_with_tables(page, frame.frame(), access) }?;
+        if may_write {
+            space.allow_writing(page);
+        }
         self.objects.retain(frame);
         Ok(())
     }
 
-    pub fn unmap(&mut self, space: ObjectId, page: u64) -> Result<(), Error> {
-        if !paging::is_user_page(page) {
-            return Err(Error::BadArgument);
+    /// Unmaps some pages, up to the first that isn't mapped.
+    pub fn unmap(&mut self, id: ObjectId, start: u64, count: u64) -> Result<(), Error> {
+        let mut result = Ok(());
+        let mut frames = [None; UNMAP_AT_ONCE];
+        let mut pages = pages(start, count)?.peekable();
+        while result.is_ok() && pages.peek().is_some() {
+            let mut space = self.space(id);
+            for (frame, page) in frames.iter_mut().zip(&mut pages) {
+                let foreign = space.is_foreign(page);
+                // SAFETY: it's a program's page, so the kernel doesn't use it.
+                match unsafe { space.unmap(page) } {
+                    Some(old) => *frame = (!foreign).then_some(old),
+                    None => {
+                        result = Err(Error::BadArgument);
+                        break;
+                    }
+                }
+            }
+            // Before anything else can get the frames.
+            thread::flush_space(id);
+            for frame in frames.iter_mut().filter_map(Option::take) {
+                self.release_frame(frame);
+            }
         }
-        let id = space;
+        result
+    }
+
+    /// Changes what a program may do with some of its pages.
+    pub fn protect(
+        &mut self,
+        id: ObjectId,
+        start: u64,
+        count: u64,
+        access: Access,
+    ) -> Result<(), Error> {
         let mut space = self.space(id);
-        let foreign = space.is_foreign(page);
-        // SAFETY: it's a program's page, so the kernel doesn't use it.
-        let frame = unsafe { space.unmap(page) }.ok_or(Error::BadArgument)?;
-        // Before anything else can get the frame.
-        thread::flush_space(id);
-        if !foreign {
-            self.release_frame(frame);
+        for page in pages(start, count)? {
+            if space.allows(page, access) == Some(false) {
+                return Err(Error::MissingRight);
+            }
         }
+        for page in pages(start, count)? {
+            if space.allows(page, access).is_some() {
+                // SAFETY: just checked.
+                unsafe { space.protect(page, access) };
+            }
+        }
+        self.flush(id);
         Ok(())
+    }
+
+    /// Moves some of a program's pages.
+    pub fn move_pages(
+        &mut self,
+        id: ObjectId,
+        from: u64,
+        to: u64,
+        count: u64,
+        access: Access,
+    ) -> Result<(), Error> {
+        let mut space = self.space(id);
+        for (from, to) in pages(from, count)?.zip(pages(to, count)?) {
+            match space.allows(from, access) {
+                None => return Err(Error::BadArgument),
+                Some(false) => return Err(Error::MissingRight),
+                Some(true) => space.is_free(to).map_err(map_error)?,
+            }
+        }
+        for (from, to) in pages(from, count)?.zip(pages(to, count)?) {
+            // SAFETY: just checked. The two ranges don't overlap, since all of one is
+            // mapped and nothing of the other.
+            unsafe { space.move_page(from, to, access) };
+        }
+        self.flush(id);
+        Ok(())
+    }
+
+    /// Makes all CPUs forget what they know about a program's pages.
+    fn flush(&self, space: ObjectId) {
+        smp::flush();
+        thread::flush_space(space);
     }
 
     /// The screen that the current program's capability is for.
