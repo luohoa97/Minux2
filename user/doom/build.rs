@@ -7,6 +7,8 @@ fn main() {
     // A section the script leaves out would end up outside the ranges it marks.
     println!("cargo:rustc-link-arg-bins=--orphan-handling=error");
     println!("cargo:rerun-if-changed=../user.ld");
+    // The glue has its own around Doom's.
+    println!("cargo:rustc-link-arg-bins=--wrap=G_BuildTiccmd");
 
     // `glue` comes first: it replaces some headers.
     let mut library = Library::new()

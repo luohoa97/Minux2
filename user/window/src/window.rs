@@ -119,6 +119,8 @@ pub struct Window {
     /// Which buffers the compositor uses.
     busy: [bool; 2],
     pointer: (i32, i32),
+    /// How far to the right that went, until the program asks.
+    moved: i32,
     /// The serial from when the mouse came, if it's over the window.
     entered: Option<u32>,
     has_cursor: bool,
@@ -189,6 +191,7 @@ impl Window {
             old_frame: true,
             busy: [false; 2],
             pointer: (0, 0),
+            moved: 0,
             entered: None,
             has_cursor: false,
             button: false,
@@ -356,6 +359,12 @@ impl Window {
         let x = self.pointer.0 - picture.left as i32;
         let width = picture.width as i32;
         Some((x.clamp(0, width - 1), width))
+    }
+
+    /// How far to the right the mouse moved over the window since the last call. Unlike the
+    /// places from [`Self::pointer`], this has everything since the mouse came.
+    pub fn take_moved(&mut self) -> i32 {
+        core::mem::take(&mut self.moved)
     }
 
     fn look(&self) -> Look {
@@ -633,7 +642,9 @@ impl Window {
             (POINTER, pointer_event::LEAVE) => self.entered = None,
             (POINTER, pointer_event::MOTION) => {
                 let _time = next!(uint);
+                let before = self.pointer.0;
                 self.pointer = (from_fixed(next!(int)), from_fixed(next!(int)));
+                self.moved += self.pointer.0 - before;
             }
             (POINTER, pointer_event::BUTTON) => {
                 let (serial, time) = (next!(uint), next!(uint));
