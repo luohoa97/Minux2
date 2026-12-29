@@ -1,6 +1,8 @@
 //! What a program needs, from the small text file beside it. The program that
 //! starts it decides whether it gets that.
 
+use crate::{Arguments, Mode};
+
 pub const MAX_FILES: usize = 4;
 pub const MAX_DIRECTORIES: usize = 4;
 
@@ -34,8 +36,8 @@ pub struct Needs<'a> {
     pub network: Network,
     /// `directory`: the current directory of whoever starts it, and what is in it.
     pub directory: bool,
-    /// `directories`: every directory that whoever starts it has, under its own path.
-    pub directories: bool,
+    /// The whole text, for the lines with `arguments`.
+    text: &'a str,
     /// `directory` and a path: only that directory, with the rights of whoever starts
     /// it. `~/` at the start stands for the user's own directory, and what is in there
     /// is made if it's missing.
@@ -57,7 +59,7 @@ impl<'a> Needs<'a> {
             memory: 0,
             network: Network::Nothing,
             directory: false,
-            directories: false,
+            text,
             only: [None; MAX_DIRECTORIES],
             commands: "",
             files: [None; MAX_FILES],
@@ -81,7 +83,9 @@ impl<'a> Needs<'a> {
             ("network", "all") => self.network = Network::All,
             ("memory", frames) => self.memory = frames.parse().ok()?,
             ("directory", "") => self.directory = true,
-            ("directories", "") => self.directories = true,
+            ("arguments", rules) => {
+                Arguments::parse(rules)?;
+            }
             ("directory", path) if path.starts_with('/') || path.starts_with("~/") => {
                 *self.only.iter_mut().find(|only| only.is_none())? = Some(path);
             }
@@ -101,6 +105,38 @@ impl<'a> Needs<'a> {
     /// Whether this is for commands, which say themselves what goes wrong.
     pub fn is_for_commands(&self) -> bool {
         self.program.is_some() || !self.commands.is_empty()
+    }
+
+    /// `arguments`, names and rules: which of the arguments of these commands are files.
+    /// They get those and no others.
+    fn arguments(&self) -> impl Iterator<Item = (&'a str, Arguments<'a>)> + use<'a> {
+        let lines = self.text.lines().map(str::trim);
+        lines.filter_map(|line| Arguments::parse(line.strip_prefix("arguments ")?))
+    }
+
+    /// Whether any command here gets files because of its arguments.
+    pub fn has_arguments(&self) -> bool {
+        self.arguments().next().is_some()
+    }
+
+    /// Calls `f` with each file that a command needs because of its arguments, and what
+    /// it does with that. The first argument is the command's name.
+    pub fn files_in<'w>(&self, mut arguments: &[&'w str], f: impl FnMut(&'w str, Mode))
+    where
+        'a: 'w,
+    {
+        while let Some((name, rest)) = arguments.split_first() {
+            let name = name.rsplit('/').next().unwrap_or(name);
+            let mut all = self.arguments();
+            let rules = all.find(|(names, _)| names.split_whitespace().any(|other| other == name));
+            let Some((_, rules)) = rules else {
+                return;
+            };
+            arguments = rest;
+            if !rules.is_other_command() {
+                return rules.files(arguments, f);
+            }
+        }
     }
 
     /// The paths of the lines that ask for one directory.

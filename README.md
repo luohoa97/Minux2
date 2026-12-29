@@ -239,8 +239,20 @@ cargo xtask run example.tar
 
 ## The shell and its limits
 
-Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/share/needs` says what it needs, and it gets that and nothing more, out of what fish itself was handed by init. With `directories`, that's every directory that fish has: `/var/users` and `/var/tmp`, and `/usr` and `/etc` only to read. Few should ask for that. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which is made if it's missing. A program can have four of those. A program also gets the open files of its redirections and pipes, whatever its needs say, because you typed those. Environment variables are only settings. They never let a program do anything.
+Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/share/needs` says what it needs, and it gets that and nothing more, out of what fish itself was handed by init. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which is made if it's missing. A program can have four of those. A program also gets the open files of its redirections and pipes, whatever its needs say, because you typed those. Environment variables are only settings. They never let a program do anything.
 
+Commands such as `cat` get only the files in their arguments, so `cat file.txt` can read that file, and can't even find the one beside it. Lines with `arguments` in `user/toybox/toybox.needs` say which arguments are files and what the command does with them, and [`arguments.rs`](user/rt/start/src/arguments.rs) explains how to write those. A command without such a line gets no files. The C library does this when a program starts another one, so it's the same for every shell, and fish knows nothing about it.
+
+- A file is only to read, unless the line says that the command changes it. For a directory, that includes what is in it.
+- To make, remove or rename a file is to change its directory. So `rm a`, `mv a b`, `sed -i` and `cp a b`, if there's no `b` yet, get the directory that the file is in.
+- `ls`, `find`, `du` and `grep -r` without files get the current directory, only to read. `md5sum -c` gets it too, because the files to check are only named in another file.
+- Fish replaces `*.txt` with the names before that, so those are files like any others. 96 are the most for one command.
+- What a script for `sed` names with `r` or `w` isn't in the arguments, so that doesn't work. `find -delete` empties a directory, but can't remove that directory itself.
+- `ls -l` shows what `ls` may do with a file, which is only to read it.
+
+The limits of all that:
+
+- `wget` gets the whole current directory, to save its file there.
 - Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.
 - There is no `kill` command, because a program can't reach others that it didn't start. Use `fg` and then Ctrl-C.
 - Fish can only start what is in `/usr/bin`, and scripts for a program there. It doesn't know programs that you add to `/var`.

@@ -1,7 +1,7 @@
 extern crate std;
 
 use crate::{Builder, Environment, Full, Needs, Network, Page, Path, SIZE, Unclear, Words};
-use std::{string::String, vec::Vec};
+use std::{format, string::String, vec::Vec};
 
 fn texts<'a>(all: impl Iterator<Item = &'a core::ffi::CStr>) -> Vec<&'a str> {
     all.map(|text| text.to_str().unwrap()).collect()
@@ -172,20 +172,17 @@ fn reads_needs() {
     assert_eq!(Needs::parse("program box").unwrap().program, Some("box"));
     assert_eq!(Needs::parse("program"), Err(1));
     let one = Needs::parse("directory").unwrap();
-    assert!(one.directory && !one.directories && !one.is_for_commands());
+    assert!(one.directory && !one.is_for_commands());
     assert!(Needs::parse("program box").unwrap().is_for_commands());
     let network = |text| Needs::parse(text).map(|needs| needs.network);
     assert_eq!(network("network"), Ok(Network::Named));
     assert_eq!(network("network www"), Ok(Network::NamedWithWww));
     assert_eq!(network("network all"), Ok(Network::All));
     assert_eq!(network("network example.com"), Err(1));
-    assert!(!needs.directories);
     assert_eq!(needs.commands().count(), 0);
-    let needs = Needs::parse("directories\ncommands ls cat").unwrap();
-    assert!(needs.directories);
+    let needs = Needs::parse("commands ls cat").unwrap();
     assert_eq!(needs.commands().collect::<Vec<_>>(), ["ls", "cat"]);
     let needs = Needs::parse("directory /usr/share/doom\ndirectory ~/.doom").unwrap();
-    assert!(!needs.directories);
     let only: Vec<_> = needs.only().collect();
     assert_eq!(only, ["/usr/share/doom", "~/.doom"]);
     assert_eq!(Needs::parse("directory doom"), Err(1));
@@ -197,4 +194,87 @@ fn reads_needs() {
         Needs::parse("file 1\nfile 2\nfile 3\nfile 4\nfile 5"),
         Err(5)
     );
+}
+
+/// What toybox really asks for, for a command line without quotes.
+fn files(line: &str) -> String {
+    let needs = Needs::parse(include_str!("../../../toybox/toybox.needs")).unwrap();
+    let words: Vec<_> = line.split(' ').collect();
+    let mut files = Vec::new();
+    needs.files_in(&words, |file, mode| files.push(format!("{file} {mode:?}")));
+    files.join(", ")
+}
+
+#[test]
+fn finds_files_in_arguments() {
+    for (line, expected) in [
+        ("cat file.txt", "file.txt Read"),
+        ("/usr/bin/cat -n a - b", "a Read, b Read"),
+        ("cat", ""),
+        ("cat -- -v", "-v Read"),
+        ("toybox cat a", "a Read"),
+        ("toybox", ""),
+        ("nothing a", ""),
+        ("echo a", ""),
+        ("printf a b", ""),
+        ("seq 3", ""),
+        ("ls", ". Read"),
+        ("ls -la", ". Read"),
+        ("ls --color=auto -w 80 b", "b Read"),
+        ("head -n 5 a", "a Read"),
+        ("head -qn5 a", "a Read"),
+        ("head --lines 5 a", "a Read"),
+        ("tail -5 a", "a Read"),
+        ("grep x", ""),
+        ("grep -r x", ". Read"),
+        ("grep -r x a", "a Read"),
+        ("grep x a b", "a Read, b Read"),
+        ("grep -e x a", "a Read"),
+        ("grep -ie x a", "a Read"),
+        ("grep -f list a", "list Read, a Read"),
+        ("grep -A 3 x a", "a Read"),
+        ("sed s/a/b/ a", "a Read"),
+        ("sed -i s/a/b/ a b", "a Folder, b Folder"),
+        ("sed -i.old -e s/a/b/ a", "a Folder"),
+        ("sed -n -f script a", "script Read, a Read"),
+        ("cp a b", "a Read, b Write"),
+        ("cp -r a b c", "a Read, b Read, c Write"),
+        ("cp -t c a b", "c Write, a Read, b Read"),
+        ("cp -F a b", "a Read, b Into"),
+        ("mv a b", "a Folder, b Into"),
+        ("mv a b c", "a Folder, b Folder, c Into"),
+        ("rm -rf a b", "a Folder, b Folder"),
+        ("mkdir -p a/b", "a/b Make"),
+        ("mkdir -m 700 a", "a Make"),
+        ("touch -d 2026-01-01 a", "a Write"),
+        ("touch -r a b", "a Read, b Write"),
+        ("tee -a a", "a Write"),
+        ("sort -k 2 -o a b", "a Write, b Read"),
+        ("uniq a b", "a Read, b Write"),
+        ("cmp a b 10 20", "a Read, b Read"),
+        ("find", ". Read"),
+        ("find -name a", ". Read"),
+        ("find -L a b -name c -newer d", "a Read, b Read, d Read"),
+        ("find a -type f -delete", "a Write"),
+        ("md5sum a", "a Read"),
+        ("md5sum -c a", "a Read, . Read"),
+        ("split a", "a Read, x Folder"),
+        ("split -l 2 a b", "a Read, b Folder"),
+        ("find -delete", ". Write"),
+        ("test -f a", "-f Read, a Read"),
+    ] {
+        assert_eq!(files(line), expected, "{line}");
+    }
+    for wrong in [
+        "arguments cat",
+        "arguments cat:",
+        "arguments : read",
+        "arguments cat: reads",
+        "arguments cat: -",
+        "arguments cat: -n!read",
+        "arguments cat: last",
+        "arguments cat: textual",
+    ] {
+        assert_eq!(Needs::parse(wrong), Err(1), "{wrong}");
+    }
 }

@@ -751,12 +751,55 @@ const TESTS: &[Test] = &[
             Serial("etc"),
             // Each command is a file, and says what it needs in another one.
             Type("cat /usr/share/needs/ls.needs\r"),
-            Serial("\r\ndirectories\r\n"),
-            Type("cmp /usr/bin/ls /usr/bin/wget\r"),
-            Serial("/usr/bin/wget\r\n"),
-            Serial("\x1b]133;D;1"),
+            Serial("\r\nmemory 1024\r\n"),
+            // Those two are the same program.
+            Type("cmp /usr/bin/ls /usr/bin/wget; echo it was $status\r"),
+            Serial("it was 0\r\n"),
             Type("false\r"),
             Serial("\x1b]133;D;1"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // Commands get the files in their arguments, and no others.
+        name: "only-files",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("echo one > a; echo two > b; echo at (cat a b)\r"),
+            Serial("at one two\r\n"),
+            // Sed can open files that only its script names. Not here: not another one in
+            // the same directory, not one that everybody may read, and none to write.
+            Type("echo got (sed 'r b' a) (sed 'r /etc/hostname' a).\r"),
+            Serial("got one one.\r\n"),
+            Type("sed 'w c' a\r"),
+            Serial("sed: "),
+            Type("echo left (ls)\r"),
+            Serial("left a b\r\n"),
+            // This one names files in another file. The current directory is fine then.
+            Type("md5sum a /etc/hostname > sums; md5sum -c sums\r"),
+            Serial("a: OK\r\n"),
+            Serial("/etc/hostname"),
+            Serial("\x1b]133;D;1"),
+            // Those that change something still can.
+            Type("cp a c; cp b c; mkdir -p d/e; mv c d/e; echo is (cat d/e/c)\r"),
+            Serial("is two\r\n"),
+            Type(
+                "cp -r d f; rm -r d sums; sed -i s/two/2/ f/e/c; echo is (cat f/e/*) (command ls)\r",
+            ),
+            Serial("is 2 a b f\r\n"),
+            Type("touch g; tee h < a > g; sort -o a b h; echo is (cat g a)\r"),
+            Serial("is one one two\r\n"),
+            Type("cd /; echo top (command ls) (command ls var) (find /var/users -name h)\r"),
+            Serial("top etc usr var tmp users /var/users/me/h\r\n"),
+            Type("cd; pwd; rm -r *; echo none (ls) (command pwd)\r"),
+            Serial("none /var/users/me\r\n"),
+            Type("cat nothing\r"),
+            Serial("cat: nothing: No such file or directory\r\n"),
+            Type("rm -f /etc/hostname\r"),
+            Serial("rm: "),
             Quit,
         ],
         ..Test::AS_RUN

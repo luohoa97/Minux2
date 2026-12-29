@@ -245,7 +245,9 @@ impl Programs {
             let handle = child.grant(start::file(name)?, rights::READ, 0)?;
             fits = fits.and(page.file(name, handle));
         }
-        if needs.directories {
+        // Fish hands over only the files in the arguments. This shell is only for tests,
+        // and doesn't look at them.
+        if needs.has_arguments() {
             for (path, handle) in directories::given() {
                 let handle = child.grant(handle, rights::SEND, 0)?;
                 fits = fits.and(page.capability(path, handle));
