@@ -15,6 +15,7 @@ abi = { path = "../../abi" }
 ext2 = { path = "../ext2" }
 files-core = { path = "core" }
 rt = { path = "../rt" }
+store = { path = "../store" }
 
 [lints]
 workspace = true

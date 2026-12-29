@@ -2,6 +2,8 @@
 
 mod disk;
 
+use disk::Entry;
+
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -93,6 +95,10 @@ struct Test {
     absolute_mouse: bool,
     /// Whether the image has Doom.
     doom: bool,
+    /// Whether there is the disk with `/usr`. Nobody can write to it.
+    system: bool,
+    /// Whether a file on that is damaged.
+    damages_system: bool,
     /// Whether there is a disk. It starts out empty.
     disk: bool,
     /// Whether the test stops something in the middle of a change to the disk.
@@ -113,6 +119,8 @@ impl Test {
         steps: &[],
         absolute_mouse: false,
         doom: false,
+        system: false,
+        damages_system: false,
         disk: false,
         crashes_disk: false,
         second_run: &[],
@@ -425,6 +433,7 @@ const TESTS: &[Test] = &[
         name: "c-file-service",
         options: "exit argument=15",
         output: &["all as expected", "init: ctests finished: Exited(0)"],
+        system: true,
         ..Test::DEFAULT
     },
     Test {
@@ -964,6 +973,20 @@ const TESTS: &[Test] = &[
             "demo: filled it up",
             "init: demo finished: Exited(0)",
         ],
+        system: true,
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "file-service-damage",
+        options: "exit argument=20",
+        output: &[
+            "files: \"os-release\" in /usr is damaged",
+            "demo: the damage didn't get through",
+            "init: demo finished: Exited(0)",
+        ],
+        // The other disk makes no difference.
+        disk: true,
+        damages_system: true,
         ..Test::DEFAULT
     },
     Test {
@@ -1088,7 +1111,11 @@ fn run(name: &str, options: &str) -> Result<()> {
         disk::create(&disk)?;
         println!("Made an empty disk for Minux: {}", disk.display());
     }
-    let mut qemu = qemu(&iso, true, Some(&disk));
+    let mut qemu = qemu(
+        &iso,
+        true,
+        &[Drive::writable(&disk), Drive::read_only(&system_disk())],
+    );
     if can_use_kvm() {
         // Tried in this order.
         qemu.args(["-accel", "kvm", "-accel", "tcg"]);
@@ -1161,6 +1188,8 @@ fn test(name: &str) -> Result<()> {
         "ext2",
         "--package",
         "vt",
+        "--package",
+        "store",
     ]))?;
     build_guest(true, tests.iter().any(|test| test.doom))?;
     for program in [C_TESTS, WESTON] {
@@ -1223,23 +1252,43 @@ fn test(name: &str) -> Result<()> {
 }
 
 fn run_test(test: &Test, iso: &Path) -> Result<()> {
-    if !test.disk {
-        return boot_test(test, iso, None, test.output);
-    }
     let disk = iso.with_extension("disk");
     let _ = fs::remove_file(&disk);
-    disk::create(&disk)?;
-    boot_test(test, iso, Some(&disk), test.output)?;
-    disk::check(&disk, test.crashes_disk)?;
-    if !test.second_run.is_empty() {
-        boot_test(test, iso, Some(&disk), test.second_run)?;
-        disk::check(&disk, test.crashes_disk)?;
+    let damaged = iso.with_extension("system");
+    let mut disks = Vec::new();
+    if test.disk {
+        disk::create(&disk)?;
+        disks.push(Drive::writable(&disk));
     }
-    fs::remove_file(&disk)?;
+    let system = system_disk();
+    if test.damages_system {
+        let release = fs::read(root().join("image/usr/lib/os-release"))?;
+        disk::copy_with_damage(&system, &damaged, &release)?;
+        disks.push(Drive::read_only(&damaged));
+    } else if test.system {
+        disks.push(Drive::read_only(&system));
+    }
+    let run = |expected| {
+        boot_test(test, iso, &disks, expected)?;
+        match test.disk {
+            true => disk::check(&disk, test.crashes_disk),
+            false => Ok(()),
+        }
+    };
+    run(test.output)?;
+    if !test.second_run.is_empty() {
+        run(test.second_run)?;
+    }
+    if test.disk {
+        fs::remove_file(&disk)?;
+    }
+    if test.damages_system {
+        fs::remove_file(&damaged)?;
+    }
     Ok(())
 }
 
-fn boot_test(test: &Test, iso: &Path, disk: Option<&Path>, expected: &[&str]) -> Result<()> {
+fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Result<()> {
     let log = iso.with_extension("log");
     let second_log = iso.with_extension("second.log");
     // QEMU empties them too, but `Log` could read the last run's before that.
@@ -1247,7 +1296,7 @@ fn boot_test(test: &Test, iso: &Path, disk: Option<&Path>, expected: &[&str]) ->
         fs::write(log, "")?;
     }
     let socket = control_socket(iso);
-    let mut qemu = qemu(iso, test.absolute_mouse, disk)
+    let mut qemu = qemu(iso, test.absolute_mouse, disks)
         .arg("-qmp")
         .arg(format!("unix:{},server=on,wait=off", socket.display()))
         .args(["-display", "none"])
@@ -1378,7 +1427,30 @@ fn point(iso: &Path, x: u32, y: u32) -> Result<()> {
     Ok(())
 }
 
-fn qemu(iso: &Path, absolute_mouse: bool, disk: Option<&Path>) -> Command {
+/// A disk for the virtual machine.
+struct Drive<'a> {
+    path: &'a Path,
+    read_only: bool,
+}
+
+impl<'a> Drive<'a> {
+    fn writable(path: &'a Path) -> Self {
+        Self {
+            path,
+            read_only: false,
+        }
+    }
+
+    /// QEMU makes sure that nothing changes it.
+    fn read_only(path: &'a Path) -> Self {
+        Self {
+            path,
+            read_only: true,
+        }
+    }
+}
+
+fn qemu(iso: &Path, absolute_mouse: bool, disks: &[Drive]) -> Command {
     let mut command = Command::new("qemu-system-x86_64");
     command
         .args([
@@ -1398,13 +1470,17 @@ fn qemu(iso: &Path, absolute_mouse: bool, disk: Option<&Path>) -> Command {
         ])
         .args(["-no-reboot", "-net", "none", "-cdrom"])
         .arg(iso);
-    if let Some(disk) = disk {
+    for (i, Drive { path, read_only }) in disks.iter().enumerate() {
         // A comma in the path would end it otherwise.
-        let path = disk.display().to_string().replace(',', ",,");
+        let path = path.display().to_string().replace(',', ",,");
+        let read_only = if *read_only { "on" } else { "off" };
         command
             .arg("-drive")
-            .arg(format!("file={path},if=none,id=disk,format=raw"))
-            .args(["-device", "virtio-blk-pci,drive=disk,disable-legacy=on"]);
+            .arg(format!(
+                "file={path},if=none,id=disk{i},format=raw,readonly={read_only}"
+            ))
+            .arg("-device")
+            .arg(format!("virtio-blk-pci,drive=disk{i},disable-legacy=on"));
     }
     command
 }
@@ -1434,6 +1510,7 @@ const TARGET: &str = "x86_64-unknown-none";
 
 /// Builds the kernel and the user programs.
 fn build_guest(blood: bool, doom: bool) -> Result<()> {
+    make_system_disk()?;
     build(PROGRAMS)?;
     build(EMBEDDED)?;
     if blood {
@@ -1722,42 +1799,76 @@ const FILES: &str = "files.tar";
 /// Directories that start out empty, which Git doesn't keep.
 const EMPTY: [&str; 3] = ["var/log", "var/tmp", "var/users"];
 
-/// Packs everything in `image/`. Nothing about this computer gets in, such as who
+/// Packs everything in `image/` except for `usr`. Nothing about this computer gets in, such as who
 /// built it.
 fn files_archive(path: &Path) -> Result<()> {
     let mut archive = tar::Builder::new(fs::File::create(path)?);
-    let mut add = |name: &Path, kind, contents: &[u8]| {
+    let mut add = |name: &str, contents: Option<&[u8]>| {
+        let (kind, mode) = match contents {
+            None => (tar::EntryType::Directory, 0o755),
+            Some(_) => (tar::EntryType::Regular, 0o644),
+        };
+        let contents = contents.unwrap_or_default();
         let mut header = tar::Header::new_ustar();
         header.set_entry_type(kind);
         header.set_size(contents.len() as u64);
-        header.set_mode(if kind == tar::EntryType::Directory {
-            0o755
-        } else {
-            0o644
-        });
+        header.set_mode(mode);
         archive.append_data(&mut header, name, contents)
     };
     for name in EMPTY {
-        add(Path::new(name), tar::EntryType::Directory, &[])?;
+        add(name, None)?;
     }
-    let source = root().join("image");
-    let mut directories = vec![source.clone()];
+    for entry in entries(&root().join("image"))? {
+        if entry.path != "usr" && !entry.path.starts_with("usr/") {
+            add(&entry.path, entry.contents.as_deref())?;
+        }
+    }
+    archive.finish()?;
+    Ok(())
+}
+
+/// The disk with `/usr`, and the list of what is in there. Both are the same for all
+/// images.
+fn system_disk() -> PathBuf {
+    root().join("target/images/system.img")
+}
+
+/// The list of what is in `/usr`, under the name that init looks for.
+const USR_LIST: &str = "usr.list";
+
+fn make_system_disk() -> Result<()> {
+    let disk = system_disk();
+    fs::create_dir_all(disk.parent().expect("it's in a directory"))?;
+    let list = disk::create_system(&disk, &entries(&root().join("image/usr"))?)?;
+    fs::write(disk.with_file_name(USR_LIST), list)?;
+    Ok(())
+}
+
+/// Everything in a directory, in an order that is always the same.
+fn entries(source: &Path) -> Result<Vec<Entry>> {
+    let mut all = Vec::new();
+    let mut directories = vec![source.to_owned()];
     while let Some(directory) = directories.pop() {
         let entries = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
         let mut paths: Vec<_> = entries.iter().map(fs::DirEntry::path).collect();
         paths.sort();
         for path in paths {
-            let name = path.strip_prefix(&source)?;
-            if path.is_dir() {
-                add(name, tar::EntryType::Directory, &[])?;
-                directories.push(path);
-            } else {
-                add(name, tar::EntryType::Regular, &fs::read(&path)?)?;
-            }
+            let name = path.strip_prefix(source)?.to_str();
+            let name = name.ok_or("a file's name isn't UTF-8")?.to_owned();
+            let contents = match path.is_dir() {
+                true => {
+                    directories.push(path);
+                    None
+                }
+                false => Some(fs::read(&path)?),
+            };
+            all.push(Entry {
+                path: name,
+                contents,
+            });
         }
     }
-    archive.finish()?;
-    Ok(())
+    Ok(all)
 }
 
 /// Packs the built kernel into a bootable ISO.
@@ -1775,6 +1886,11 @@ fn image(name: &str, options: &str, doom: bool, own: Option<&str>) -> Result<Pat
     files_archive(&files.join("boot").join(FILES))?;
     let mut modules: Vec<_> = FIRST_PROGRAMS.iter().map(|name| name.to_string()).collect();
     modules.push(FILES.to_owned());
+    fs::copy(
+        system_disk().with_file_name(USR_LIST),
+        files.join("boot").join(USR_LIST),
+    )?;
+    modules.push(USR_LIST.to_owned());
     let mut programs = PROGRAMS.to_vec();
     if doom {
         programs.push("doom");

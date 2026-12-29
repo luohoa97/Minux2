@@ -59,6 +59,7 @@ const GIVE_UP_AFTER: u64 = 60_000;
 struct Disk {
     queue: Queue,
     blocks: u64,
+    read_only: bool,
     can_flush: bool,
     /// The shared page.
     data: u64,
@@ -76,7 +77,7 @@ fn main(argument: usize) -> u64 {
 
 fn run(crashes: bool) -> Result<core::convert::Infallible, Problem> {
     let mut disk = match start::variable(LOCATION).and_then(Location::parse) {
-        Some(location) => Disk::set_up(location, crashes)?,
+        Some(location) => Some(Disk::set_up(location, crashes)?),
         None => None,
     };
     service::ready()?;
@@ -90,16 +91,18 @@ fn run(crashes: bool) -> Result<core::convert::Infallible, Problem> {
         match (request.message.label, &mut disk) {
             (INFO, disk) => {
                 answer.label = OK;
-                answer.words[0] = disk.as_ref().map_or(0, |disk| disk.blocks);
+                if let Some(disk) = disk {
+                    answer.words = [disk.blocks, disk.read_only.into(), 0, 0];
+                }
             }
             (BUFFER, Some(disk)) => {
                 answer.label = OK;
                 extra.send = Some((disk.data_frame, rights::READ | rights::WRITE));
             }
             (label @ (READ | WRITE), Some(disk)) => {
-                let block = request.message.words[0];
-                if block < disk.blocks {
-                    answer.label = disk.transfer(block, label == WRITE)?;
+                let (block, write) = (request.message.words[0], label == WRITE);
+                if block < disk.blocks && !(write && disk.read_only) {
+                    answer.label = disk.transfer(block, write)?;
                 }
             }
             (FLUSH, Some(disk)) => answer.label = disk.flush()?,
@@ -111,8 +114,7 @@ fn run(crashes: bool) -> Result<core::convert::Infallible, Problem> {
 }
 
 impl Disk {
-    /// Returns nothing for one that nobody can write to.
-    fn set_up(location: Location, crashes: bool) -> Result<Option<Self>, Problem> {
+    fn set_up(location: Location, crashes: bool) -> Result<Self, Problem> {
         // SAFETY: nothing else uses these addresses. Init resets the device before this
         // program starts, and before it frees the memory.
         let (device, queue, data, data_frame, features) = unsafe {
@@ -124,14 +126,15 @@ impl Disk {
         };
         device.start();
         let sectors = u64::from(device.read_own(0)) | u64::from(device.read_own(4)) << 32;
-        Ok((features & READ_ONLY == 0).then_some(Self {
+        Ok(Self {
             queue,
             blocks: sectors / SECTORS,
+            read_only: features & READ_ONLY != 0,
             can_flush: features & CAN_FLUSH != 0,
             data,
             data_frame,
             crashes,
-        }))
+        })
     }
 
     fn transfer(&mut self, block: u64, write: bool) -> Result<u64, Problem> {

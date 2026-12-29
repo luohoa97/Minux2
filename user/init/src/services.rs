@@ -33,10 +33,10 @@ pub enum Extra {
     Programs,
     /// The list of services and how they are, only to read.
     Services,
-    /// The registers of the first virtio device of a [`virtio::kind`]. The start page
-    /// says where they are. Without that device, this is like a missing
+    /// The registers of a virtio device of a [`virtio::kind`]. The number says how many
+    /// of that kind come before it. The start page says where they are. Without that device, this is like a missing
     /// [`Self::File`]. Only one program may have it.
-    Virtio(u16),
+    Virtio(u16, u8),
     /// Lets the program find out where its memory is, to tell a device. The device can
     /// use any memory, so this program is as trusted as the kernel.
     Dma,
@@ -327,7 +327,8 @@ pub const DESKTOP: &[Service] = &[
     TERMINAL_WINDOW,
     SHELL_WITH_DOOM,
     DISK_DRIVER,
-    FILE_SERVICE_ON_DISK,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
 ];
 
 /// The same, but it ends with the shell.
@@ -453,7 +454,8 @@ pub const WESTON_DESKTOP: &[Service] = &[
     WESTON_TERMINAL,
     WESTON_SHELL,
     DISK_DRIVER,
-    FILE_SERVICE_ON_DISK,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
 ];
 
 /// The same, but it ends with the shell.
@@ -604,13 +606,14 @@ const FILE_SERVICE: Service = Service {
     name: "files",
     file: FILES,
     // Most of it is for the contents of files, about 16 MB.
-    frames: 5800,
+    frames: 6000,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
         Extra::Memory(4900),
         Extra::OwnEndpoint,
         Extra::File("files.tar"),
+        Extra::File("usr.list"),
     ],
     ..NAME_SERVER
 };
@@ -624,7 +627,7 @@ const DISK_DRIVER: Service = Service {
     file: DISK,
     frames: 96,
     extras: &[
-        Extra::Virtio(virtio::kind::DISK),
+        Extra::Virtio(virtio::kind::DISK, 0),
         Extra::Dma,
         Extra::OwnSpace,
         Extra::Memory(16),
@@ -633,7 +636,35 @@ const DISK_DRIVER: Service = Service {
     ..NAME_SERVER
 };
 
-/// The file service with `/var` on that disk, if there is one.
+/// That of the second disk.
+const SECOND_DISK_DRIVER: Service = Service {
+    name: "disk-2",
+    extras: &[
+        Extra::Virtio(virtio::kind::DISK, 1),
+        Extra::Dma,
+        Extra::OwnSpace,
+        Extra::Memory(16),
+    ],
+    ..DISK_DRIVER
+};
+
+/// The file service with `/var` on one disk and `/usr` on the other, as far as there are
+/// any. It finds out by itself which is which.
+const FILE_SERVICE_ON_DISKS: Service = Service {
+    uses: &[
+        Use {
+            role: "disk",
+            provider: "disk",
+        },
+        Use {
+            role: "disk-2",
+            provider: "disk-2",
+        },
+    ],
+    ..FILE_SERVICE_ON_DISK
+};
+
+/// The same with only one disk.
 const FILE_SERVICE_ON_DISK: Service = Service {
     uses: &[Use {
         role: "disk",
@@ -651,7 +682,8 @@ const USES_FILES: &[Use] = &[Use {
 /// Two programs that see different files.
 pub const WITH_FILES: &[Service] = &[
     NAME_SERVER,
-    FILE_SERVICE,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
     Service {
         argument: 7,
         frames: 240,
@@ -716,7 +748,8 @@ const DISK_USER: Service = Service {
 /// C code that uses files. Its program is only in the images of its own tests.
 pub const C_FILES: &[Service] = &[
     NAME_SERVER,
-    FILE_SERVICE,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
     Service {
         name: "ctests",
         loaded: Some("ctests"),
@@ -729,6 +762,26 @@ pub const C_FILES: &[Service] = &[
             Extra::Memory(1024),
             Extra::Directory("/usr", rights::READ),
             Extra::Directory("/var/tmp", rights::READ | rights::WRITE),
+        ],
+        ..DEMO_CLIENT
+    },
+];
+
+/// Something on the disk with `/usr` is damaged.
+pub const WITH_DAMAGE: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    Service {
+        argument: 11,
+        frames: 240,
+        uses: USES_FILES,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(64),
+            Extra::Directory("/usr", rights::READ),
         ],
         ..DEMO_CLIENT
     },

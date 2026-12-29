@@ -37,6 +37,7 @@ fn main(what: usize) -> u64 {
         8 => files::only_read_settings(),
         9 => files::use_disk(),
         10 => files::crash_disk(),
+        11 => files::read_damaged(),
         _ => None,
     };
     result.is_none().into()

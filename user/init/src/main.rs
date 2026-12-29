@@ -140,6 +140,7 @@ fn main(argument: usize) -> u64 {
         17 => services::WITH_FRAGILE_DISK,
         18 => services::WESTON_ONCE,
         19 => services::WESTON_DESKTOP,
+        20 => services::WITH_DAMAGE,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
@@ -233,11 +234,11 @@ impl Init {
         let mut devices = [None; MAX_SERVICES];
         for (service, device) in services.iter().zip(&mut devices) {
             let kinds = service.extras.iter().filter_map(|extra| match extra {
-                Extra::Virtio(kind) => Some(*kind),
+                Extra::Virtio(kind, skip) => Some((*kind, *skip)),
                 _ => None,
             });
-            for kind in kinds {
-                *device = pci::find(kind)?;
+            for (kind, skip) in kinds {
+                *device = pci::find(kind, skip)?;
             }
         }
         let mut programs = [&[][..]; MAX_SERVICES];
@@ -454,7 +455,7 @@ impl Init {
                 Some(directory) => (directory, rights::SEND | rights::GRANT),
                 None => (copy(init::LOG, rights::GRANT, 0)?, 0),
             },
-            Extra::Virtio(_) => match self.devices[i] {
+            Extra::Virtio(..) => match self.devices[i] {
                 Some(Found { location, .. }) => {
                     let first = location.start / FRAME_SIZE;
                     let last = first + location.pages - 1;
@@ -485,7 +486,7 @@ impl Init {
             Extra::ProgramMemory(_) => shell::PROGRAM_MEMORY,
             Extra::Services => shell::SERVICES,
             Extra::Directory(path, _) if directory.is_some() => path,
-            Extra::Virtio(_) => {
+            Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));
                 };
