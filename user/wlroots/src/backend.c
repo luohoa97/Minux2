@@ -22,7 +22,8 @@
 
 /* In mHz. */
 #define REFRESH 60000
-#define MOST_PICTURES 2
+/* How often to look for news about the screen, in milliseconds. */
+#define LOOK_EVERY 100
 
 /* What the input driver says, as in user/rt/src/compositor.rs. */
 enum { KEY, MOTION, BUTTON, POSITION, WHEEL };
@@ -33,11 +34,15 @@ enum { KEY, MOTION, BUTTON, POSITION, WHEEL };
 int minux_open_input(void);
 int minux_screen_width(void);
 int minux_screen_height(void);
-int minux_screen_pictures(void);
-/* Copies a part of a frame to one of the screen's pictures. `row` counts pixels. */
-void minux_screen_copy(int picture, const uint32_t *pixels, int row, int left, int top,
-		       int right, int bottom);
-void minux_screen_show(int picture);
+/* Copies a part of a frame to the picture for the screen. `row` counts pixels. */
+void minux_screen_copy(const uint32_t *pixels, int row, int left, int top, int right,
+		       int bottom);
+/* Shows what changed in that picture, and returns whether that worked. */
+bool minux_screen_show(const pixman_box32_t *boxes, int count);
+/* Finds out whether the screen needs a new picture, or even one of another size. */
+enum { NOTHING, LOST, RESIZED };
+int minux_screen_look(int size[2]);
+bool minux_screen_replace(int width, int height);
 
 struct backend {
 	struct wlr_backend base;
@@ -46,10 +51,13 @@ struct backend {
 
 	struct wlr_output output;
 	struct wlr_output_mode mode;
-	struct wl_event_source *timer;
-	/* What has changed since each of the screen's pictures was drawn. */
-	pixman_region32_t changed[MOST_PICTURES];
-	int pictures, next;
+	/* What the picture for the screen has. The output's own size only changes after a
+	 * frame of the new one. */
+	int width, height;
+	bool is_new;
+	struct wl_event_source *timer, *look_timer;
+	/* What the screen doesn't show yet. */
+	pixman_region32_t changed;
 
 	struct wlr_keyboard keyboard;
 	struct wlr_pointer pointer;
@@ -65,33 +73,42 @@ of_output(struct wlr_output *output)
 	return backend;
 }
 
+/* The size that the output has after this change. */
+static void
+wanted_size(struct backend *backend, const struct wlr_output_state *state, int *width,
+	    int *height)
+{
+	*width = backend->output.width;
+	*height = backend->output.height;
+	if (!(state->committed & WLR_OUTPUT_STATE_MODE))
+		return;
+	if (state->mode_type == WLR_OUTPUT_STATE_MODE_FIXED) {
+		*width = state->mode->width;
+		*height = state->mode->height;
+	} else {
+		*width = state->custom_mode.width;
+		*height = state->custom_mode.height;
+	}
+}
+
 static bool
 output_test(struct wlr_output *output, const struct wlr_output_state *state)
 {
 	struct backend *backend = of_output(output);
 	const uint32_t known = WLR_OUTPUT_STATE_BACKEND_OPTIONAL | WLR_OUTPUT_STATE_BUFFER |
 			       WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_MODE;
+	int width, height;
 
 	if (state->committed & ~known)
 		return false;
-	/* The screen can't change its size. */
-	if (state->committed & WLR_OUTPUT_STATE_MODE) {
-		int width, height;
-
-		if (state->mode_type == WLR_OUTPUT_STATE_MODE_FIXED) {
-			width = state->mode->width;
-			height = state->mode->height;
-		} else {
-			width = state->custom_mode.width;
-			height = state->custom_mode.height;
-		}
-		if (width != backend->mode.width || height != backend->mode.height)
-			return false;
-	}
-	/* Nor can it scale a picture, or show a part of it. */
+	wanted_size(backend, state, &width, &height);
+	/* Any size that a picture can have, but only if the window has it. */
+	if ((width != backend->mode.width || height != backend->mode.height) &&
+	    (width != output->width || height != output->height))
+		return false;
+	/* It can't scale a picture, or show a part of it. */
 	if ((state->committed & WLR_OUTPUT_STATE_BUFFER) &&
-	    (state->buffer->width != backend->mode.width ||
-	     state->buffer->height != backend->mode.height ||
+	    (state->buffer->width != width || state->buffer->height != height ||
 	     state->buffer_src_box.x != 0 || state->buffer_src_box.y != 0 ||
 	     state->buffer_dst_box.x != 0 || state->buffer_dst_box.y != 0))
 		return false;
@@ -101,21 +118,25 @@ output_test(struct wlr_output *output, const struct wlr_output_state *state)
 static bool
 draw(struct backend *backend, const struct wlr_output_state *state)
 {
-	int width = backend->mode.width, height = backend->mode.height, count;
-	pixman_region32_t *changed = &backend->changed[backend->next];
+	int width = state->buffer->width, height = state->buffer->height, count;
+	pixman_region32_t *changed = &backend->changed;
 	const pixman_box32_t *boxes;
 	uint32_t format;
 	size_t stride;
 	void *pixels;
 
-	for (int i = 0; i < backend->pictures; i++) {
-		pixman_region32_t *all = &backend->changed[i];
-
-		if (state->committed & WLR_OUTPUT_STATE_DAMAGE)
-			pixman_region32_union(all, all, &state->damage);
-		else
-			pixman_region32_union_rect(all, all, 0, 0, width, height);
+	if (width != backend->width || height != backend->height) {
+		if (!minux_screen_replace(width, height))
+			return false;
+		backend->width = width;
+		backend->height = height;
+		backend->is_new = true;
 	}
+	/* The new picture is black, and only this has the whole frame. */
+	if (backend->is_new || !(state->committed & WLR_OUTPUT_STATE_DAMAGE))
+		pixman_region32_union_rect(changed, changed, 0, 0, width, height);
+	else
+		pixman_region32_union(changed, changed, &state->damage);
 	pixman_region32_intersect_rect(changed, changed, 0, 0, width, height);
 	boxes = pixman_region32_rectangles(changed, &count);
 	if (count == 0)
@@ -129,11 +150,12 @@ draw(struct backend *backend, const struct wlr_output_state *state)
 	/* They have the same colors in the same places. */
 	if (format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_ARGB8888) {
 		for (int i = 0; i < count; i++)
-			minux_screen_copy(backend->next, pixels, stride / 4, boxes[i].x1,
-					  boxes[i].y1, boxes[i].x2, boxes[i].y2);
-		minux_screen_show(backend->next);
-		pixman_region32_clear(changed);
-		backend->next = (backend->next + 1) % backend->pictures;
+			minux_screen_copy(pixels, stride / 4, boxes[i].x1, boxes[i].y1,
+					  boxes[i].x2, boxes[i].y2);
+		/* Otherwise `look` asks for another frame. */
+		if (minux_screen_show(boxes, count))
+			pixman_region32_clear(changed);
+		backend->is_new = false;
 	}
 	wlr_buffer_end_data_ptr_access(state->buffer);
 	return true;
@@ -180,8 +202,8 @@ output_destroy(struct wlr_output *output)
 
 	wlr_output_finish(output);
 	wl_event_source_remove(backend->timer);
-	for (int i = 0; i < backend->pictures; i++)
-		pixman_region32_fini(&backend->changed[i]);
+	wl_event_source_remove(backend->look_timer);
+	pixman_region32_fini(&backend->changed);
 }
 
 static const struct wlr_output_impl output_impl = {
@@ -200,6 +222,39 @@ send_frame(void *data)
 	return 0;
 }
 
+/* Runs all the time, because the driver can restart and the screen can change while nothing
+ * else happens. */
+static int
+look(void *data)
+{
+	struct backend *backend = data;
+	struct wlr_output *output = &backend->output;
+	int size[2];
+
+	switch (minux_screen_look(size)) {
+	case LOST:
+		if (minux_screen_replace(backend->width, backend->height))
+			backend->is_new = true;
+		break;
+	case RESIZED: {
+		struct wlr_output_state state;
+
+		/* The compositor draws a frame of that size when it likes. */
+		backend->mode.width = size[0];
+		backend->mode.height = size[1];
+		wlr_output_state_init(&state);
+		wlr_output_state_set_custom_mode(&state, size[0], size[1], REFRESH);
+		wlr_output_send_request_state(output, &state);
+		wlr_output_state_finish(&state);
+		break;
+	}
+	}
+	if (backend->is_new || pixman_region32_not_empty(&backend->changed))
+		wlr_output_update_needs_frame(output);
+	wl_event_source_timer_update(backend->look_timer, LOOK_EVERY);
+	return 0;
+}
+
 static bool
 add_output(struct backend *backend)
 {
@@ -207,11 +262,15 @@ add_output(struct backend *backend)
 	struct wlr_output_state state;
 
 	backend->timer = wl_event_loop_add_timer(backend->loop, send_frame, backend);
-	if (!backend->timer)
+	backend->look_timer = wl_event_loop_add_timer(backend->loop, look, backend);
+	if (!backend->timer || !backend->look_timer)
 		return false;
+	backend->width = minux_screen_width();
+	backend->height = minux_screen_height();
+	backend->is_new = true;
 	backend->mode = (struct wlr_output_mode){
-		.width = minux_screen_width(),
-		.height = minux_screen_height(),
+		.width = backend->width,
+		.height = backend->height,
 		.refresh = REFRESH,
 		.preferred = true,
 	};
@@ -223,13 +282,8 @@ add_output(struct backend *backend)
 	wlr_output_set_name(output, "screen");
 	wlr_output_set_description(output, "The screen");
 
-	backend->pictures = minux_screen_pictures();
-	if (backend->pictures > MOST_PICTURES)
-		backend->pictures = MOST_PICTURES;
-	/* The first one is on the screen already. */
-	backend->next = backend->pictures - 1;
-	for (int i = 0; i < backend->pictures; i++)
-		pixman_region32_init(&backend->changed[i]);
+	pixman_region32_init(&backend->changed);
+	wl_event_source_timer_update(backend->look_timer, LOOK_EVERY);
 	return true;
 }
 

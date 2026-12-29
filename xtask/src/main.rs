@@ -182,6 +182,9 @@ struct Test {
     /// Whether QEMU says where the mouse is, as it does for people. Otherwise it
     /// says how far it moved, as a real PS/2 mouse does.
     absolute_mouse: bool,
+    /// Whether it has a graphics card for virtual machines, as it does for people. Otherwise
+    /// there is only the picture that the bootloader sets up.
+    graphics_card: bool,
     /// How many CPUs it has.
     cores: usize,
     /// Whether `--cores` doesn't change that.
@@ -239,6 +242,7 @@ impl Test {
         second_output: &[],
         steps: &[],
         absolute_mouse: false,
+        graphics_card: true,
         cores: 1,
         fixed_cores: false,
         as_run: false,
@@ -1866,6 +1870,7 @@ const TESTS: &[Test] = &[
             Pixel(300, 100, 0xffffff),
             Keys("e x i t ret"),
         ],
+        graphics_card: false,
         ..Test::DEFAULT
     },
     Test {
@@ -1910,6 +1915,7 @@ const TESTS: &[Test] = &[
             Log("init: fish-2 finished: it used terminal-2"),
             Keys("e x i t ret"),
         ],
+        graphics_card: false,
         ..Test::DEFAULT
     },
     Test {
@@ -3373,6 +3379,7 @@ fn start(
         MEMORY,
         cores.unwrap_or_else(usual_cores),
         true,
+        true,
         &[Drive::writable(disk), Drive::bootable(system)],
     );
     network::add_real(&mut qemu);
@@ -3735,7 +3742,7 @@ fn boot_test(
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
-    let mut qemu = qemu(cd, memory, cores, test.absolute_mouse, disks);
+    let mut qemu = qemu(cd, memory, cores, test.absolute_mouse, test.graphics_card, disks);
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
@@ -3917,15 +3924,33 @@ impl<'a> Drive<'a> {
     }
 }
 
+/// Whether this QEMU has the graphics card for virtual machines. Some systems have it in a
+/// package of its own.
+fn has_graphics_card() -> bool {
+    static ANSWER: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let output = Command::new("qemu-system-x86_64")
+            .args(["-device", "help"])
+            .output();
+        output.is_ok_and(|output| {
+            String::from_utf8_lossy(&output.stdout).contains("\"virtio-vga\"")
+        })
+    });
+    *ANSWER
+}
+
 /// Starts from the CD if there is one, and otherwise from the disk that is bootable.
 fn qemu(
     iso: Option<&Path>,
     memory: &str,
     cores: usize,
     absolute_mouse: bool,
+    graphics_card: bool,
     disks: &[Drive],
 ) -> Command {
     let mut command = Command::new("qemu-system-x86_64");
+    if graphics_card && has_graphics_card() {
+        command.args(["-vga", "virtio"]);
+    }
     command
         .args([
             "-machine",
@@ -3981,6 +4006,7 @@ const EMBEDDED: &[&str] = &[
     "display",
     "easton",
     "files",
+    "gpu",
     "ipc",
     "keyboard",
     "memory",

@@ -25,6 +25,7 @@ use rt::{
 pub mod kind {
     pub const NETWORK: u16 = 1;
     pub const DISK: u16 = 2;
+    pub const GRAPHICS: u16 = 16;
     pub const SOUND: u16 = 25;
 }
 
@@ -320,6 +321,12 @@ impl Device {
     pub fn read_own(&self, register: u64) -> u32 {
         assert!(register.is_multiple_of(4) && register <= 4);
         self.read(self.location.device + register)
+    }
+
+    /// Writes to such a register.
+    pub fn write_own(&self, register: u64, value: u32) {
+        assert!(register.is_multiple_of(4) && register <= 4);
+        self.write(self.location.device + register, value);
     }
 }
 

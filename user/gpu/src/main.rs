@@ -1,0 +1,320 @@
+//! The driver for the screen. It shows the pictures of the compositor, as [`rt::gpu`] says,
+//! and nobody else can call it.
+//!
+//! With the graphics card of a virtual machine, it uses [that](card), and the picture gets as
+//! large as the window that someone looks at it in. Otherwise it uses the
+//! [picture that the bootloader set up](plain), which also works on other computers.
+//!
+//! Since the card reads memory by itself, this driver is as trusted as the kernel. That's why
+//! the compositor isn't the driver.
+
+#![no_std]
+#![no_main]
+
+mod card;
+mod plain;
+
+use abi::{Error, FRAME_SIZE, access};
+use card::{Card, Late, Pieces};
+use plain::Plain;
+use rt::{
+    Extra, Log, Message, Received,
+    display::Color,
+    gpu::{
+        Area, BUSY, DRAW, FRAME, MOST_FRAMES, OK, PICTURE, REFUSED, SIZE, frames_for, possible_size,
+    },
+    loader::add_tables,
+    object::{delete, frame_address, map, unmap},
+    service::{self, CALLS, EXTRAS},
+    start,
+};
+use virtio::{LOCATION, Location, Problem};
+
+rt::entry!(main);
+
+/// What init's service list grants.
+const REGISTERS: u64 = EXTRAS;
+const DMA: u64 = EXTRAS + 1;
+const SCREEN: u64 = EXTRAS + 2;
+const FLIP_PORTS: u64 = EXTRAS + 3;
+const SPACE: u64 = EXTRAS + 4;
+const MEMORY: u64 = EXTRAS + 5;
+const LOG: Log = Log(EXTRAS + 6);
+
+/// Where pictures are mapped, one after another. Nothing else here uses addresses from here
+/// on.
+const PICTURES: u64 = 0x11_0000_0000;
+
+const fn address(place: u64, page: u64) -> u64 {
+    PICTURES + (place * MOST_FRAMES + page) * FRAME_SIZE
+}
+
+enum Output {
+    Card(Card),
+    Plain(Plain),
+}
+
+struct Picture {
+    number: u32,
+    size: (u32, u32),
+    /// Whether the card knows it, and whether it shows it.
+    is_made: bool,
+    is_shown: bool,
+}
+
+struct Driver {
+    output: Output,
+    /// How large a picture should be.
+    size: (u32, u32),
+    picture: Option<Picture>,
+    /// An older picture that the card still shows.
+    old: Option<u32>,
+    last_number: u32,
+    /// Which of the two places has the picture. Frames for a new one go to the other.
+    place: u64,
+    /// How many frames are mapped in each.
+    mapped: [u64; 2],
+    /// Where they are, for the card.
+    pieces: &'static mut [Pieces; 2],
+}
+
+/// Why a call doesn't get what it wants.
+enum Failure {
+    Refused,
+    Busy,
+}
+
+impl From<Error> for Failure {
+    fn from(_: Error) -> Self {
+        Self::Refused
+    }
+}
+
+impl From<Late> for Failure {
+    fn from(_: Late) -> Self {
+        Self::Busy
+    }
+}
+
+fn main(_: usize) -> u64 {
+    let Err(error) = run();
+    1 + error as u64
+}
+
+fn run() -> Result<core::convert::Infallible, Error> {
+    static mut PIECES: [Pieces; 2] = [Pieces::EMPTY; 2];
+    let pieces = &raw mut PIECES;
+    // SAFETY: this function runs once, and nothing else uses them.
+    let pieces = unsafe { &mut *pieces };
+    let (output, size) = find_output()?;
+    let mut driver = Driver {
+        output,
+        size: possible_size(size.0, size.1),
+        picture: None,
+        old: None,
+        last_number: 0,
+        place: 0,
+        mapped: [0; 2],
+        pieces,
+    };
+    service::ready()?;
+    let mut next = CALLS.recv_with(true)?;
+    loop {
+        let (label, [a, b, c]) = match driver.answer(&next) {
+            Ok(words) => (OK, words),
+            Err(Failure::Refused) => (REFUSED, [0; 3]),
+            Err(Failure::Busy) => (BUSY, [0; 3]),
+        };
+        if let Some(handle) = next.capability {
+            // Frames are mapped by now.
+            delete(handle)?;
+        }
+        let reply = Message {
+            label,
+            words: [a, b, c, 0],
+        };
+        let extra = Extra {
+            send: None,
+            accept: true,
+        };
+        next = CALLS.reply_recv_with(reply, extra)?;
+    }
+}
+
+/// Uses the card if there is one that works, and otherwise what the bootloader set up.
+fn find_output() -> Result<(Output, (u32, u32)), Error> {
+    if let Some(location) = start::variable(LOCATION).and_then(Location::parse) {
+        let card = Card::set_up(location).and_then(|mut card| {
+            let size = card.size().map_err(|Late| Problem::Unsupported)?;
+            Ok((card, size))
+        });
+        match card {
+            Ok((card, size)) => {
+                let _ = LOG.line(format_args!("gpu: using the graphics card"));
+                // Nobody looks yet.
+                return Ok((Output::Card(card), size.unwrap_or((1280, 800))));
+            }
+            Err(problem) => {
+                let _ = LOG.line(format_args!("gpu: can't use the graphics card: {problem:?}"));
+            }
+        }
+    }
+    let plain = Plain::set_up()?;
+    let _ = LOG.line(format_args!("gpu: using the picture from the bootloader"));
+    let size = plain.size();
+    Ok((Output::Plain(plain), size))
+}
+
+impl Driver {
+    fn answer(&mut self, request: &Received) -> Result<[u64; 3], Failure> {
+        let Message { label, words } = request.message;
+        match (label, request.capability) {
+            (SIZE, None) => {
+                self.look_at_size()?;
+                let number = self.picture.as_ref().map_or(0, |picture| picture.number);
+                Ok([self.size.0.into(), self.size.1.into(), number.into()])
+            }
+            (FRAME, Some(frame)) => self.add_frame(words[0], frame),
+            (PICTURE, None) => {
+                let side = |word| u32::try_from(word).map_err(|_| Failure::Refused);
+                self.replace((side(words[0])?, side(words[1])?))
+            }
+            (DRAW, None) => self.draw(words.map(Area::from_word)),
+            _ => Err(Failure::Refused),
+        }
+    }
+
+    fn look_at_size(&mut self) -> Result<(), Failure> {
+        if let Output::Card(card) = &mut self.output
+            && card.size_changed()
+            // Without a size, nobody looks at the moment.
+            && let Some((width, height)) = card.size()?
+        {
+            self.size = possible_size(width, height);
+        }
+        Ok(())
+    }
+
+    /// Lets go of the frames in a place. The card must not use them any more.
+    fn free(&mut self, place: u64) -> Result<(), Error> {
+        for page in 0..self.mapped[place as usize] {
+            // SAFETY: only `draw` uses it, for a picture that is there.
+            unsafe { unmap(SPACE, address(place, page)) }?;
+        }
+        self.mapped[place as usize] = 0;
+        self.pieces[place as usize].clear();
+        Ok(())
+    }
+
+    fn add_frame(&mut self, page: u64, frame: u64) -> Result<[u64; 3], Failure> {
+        let place = 1 - self.place;
+        if page == 0 {
+            // The last one may not have been finished.
+            self.free(place)?;
+        }
+        if page != self.mapped[place as usize] || page == MOST_FRAMES {
+            return Err(Failure::Refused);
+        }
+        if matches!(self.output, Output::Card(_)) {
+            let physical = frame_address(DMA, frame)?;
+            if !self.pieces[place as usize].add(physical) {
+                return Err(Failure::Refused);
+            }
+        }
+        let to = address(place, page);
+        // Also with a card, because nobody can use the memory for anything else as long as
+        // it's mapped here.
+        // SAFETY: nothing uses the address, and there are never references to it.
+        let map = || unsafe { map(SPACE, frame, to, access::READ) };
+        match map() {
+            Err(Error::NoPageTable) => {
+                add_tables(MEMORY, SPACE, to)?;
+                map()?;
+            }
+            result => result?,
+        }
+        self.mapped[place as usize] += 1;
+        Ok([0; 3])
+    }
+
+    /// Uses the frames that came last for a new picture, and lets go of the old ones.
+    fn replace(&mut self, size: (u32, u32)) -> Result<[u64; 3], Failure> {
+        let place = 1 - self.place;
+        if possible_size(size.0, size.1) != size
+            || self.mapped[place as usize] != frames_for(size.0, size.1)
+        {
+            return Err(Failure::Refused);
+        }
+        if let (Output::Card(card), Some(picture)) = (&mut self.output, &self.picture) {
+            // Until this is done, the card could still read the old frames.
+            card.detach(picture.number)?;
+            if picture.is_shown {
+                self.old = Some(picture.number);
+            } else {
+                card.destroy(picture.number)?;
+            }
+        }
+        self.picture = None;
+        self.free(self.place)?;
+        self.place = place;
+        // Never 0, which means that there is none.
+        self.last_number = self.last_number.wrapping_add(1).max(1);
+        self.picture = Some(Picture {
+            number: self.last_number,
+            size,
+            is_made: false,
+            is_shown: false,
+        });
+        Ok([self.last_number.into(), 0, 0])
+    }
+
+    fn draw(&mut self, mut areas: [Area; 4]) -> Result<[u64; 3], Failure> {
+        let picture = self.picture.as_mut().ok_or(Failure::Refused)?;
+        let (width, height) = picture.size;
+        let all = Area {
+            left: 0,
+            top: 0,
+            right: width as u16,
+            bottom: height as u16,
+        };
+        let is_inside =
+            |area: &Area| area.is_empty() || area.right <= all.right && area.bottom <= all.bottom;
+        if !areas.iter().all(is_inside) {
+            return Err(Failure::Refused);
+        }
+        if !picture.is_shown {
+            areas = [all, Area::default(), Area::default(), Area::default()];
+        }
+        if areas.iter().all(|area| area.is_empty()) {
+            return Ok([0; 3]);
+        }
+        match &mut self.output {
+            Output::Card(card) => {
+                if !picture.is_made {
+                    let pieces = &self.pieces[self.place as usize];
+                    if !card.create(picture.number, picture.size, pieces)? {
+                        return Err(Failure::Refused);
+                    }
+                    picture.is_made = true;
+                }
+                if !card.draw(picture.number, picture.size, areas, !picture.is_shown)? {
+                    // The next try starts over.
+                    (picture.is_made, picture.is_shown) = (false, false);
+                    return Err(Failure::Refused);
+                }
+                picture.is_shown = true;
+                if let Some(old) = self.old {
+                    card.destroy(old)?;
+                    self.old = None;
+                }
+            }
+            Output::Plain(plain) => {
+                let start = address(self.place, 0) as *const Color;
+                // SAFETY: the areas are in the picture, and all of that is mapped.
+                unsafe { plain.draw(start, width, areas) };
+                picture.is_shown = true;
+            }
+        }
+        Ok([0; 3])
+    }
+}

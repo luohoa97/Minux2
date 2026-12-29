@@ -8,6 +8,7 @@ pub mod console;
 pub mod disk;
 pub mod display;
 pub mod files;
+pub mod gpu;
 pub mod greeter;
 pub mod keyboard;
 pub mod layout;

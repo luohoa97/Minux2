@@ -34,25 +34,26 @@ use libwayland as _;
 use pixman as _;
 use rt::{
     Endpoint, Log,
-    object::screen,
-    screen::{Flipper, Pixels},
+    gpu::{Area, News, Screen},
+    names,
+    pool::Account,
     service::EXTRAS,
+    shell, start,
 };
 
 rt::entry!(main);
 
 /// What init's service list grants.
-const SCREEN: u64 = EXTRAS;
-const SPACE: u64 = EXTRAS + 1;
-const MEMORY: u64 = EXTRAS + 2;
+const SPACE: u64 = EXTRAS;
+const MEMORY: u64 = EXTRAS + 1;
 /// This program's own endpoint, to make connections from.
-const ENDPOINT: u64 = EXTRAS + 3;
-const FLIP_PORTS: u64 = EXTRAS + 4;
-const LOG: Log = Log(EXTRAS + 5);
+const ENDPOINT: u64 = EXTRAS + 2;
+const LOG: Log = Log(EXTRAS + 3);
 /// The directory with the settings, only to read.
-const SETTINGS: Endpoint = Endpoint(EXTRAS + 6);
+const SETTINGS: Endpoint = Endpoint(EXTRAS + 4);
 
-const PICTURES: u64 = 2;
+/// Where pictures for the screen are. Nothing else here uses addresses from here on.
+const PICTURES: u64 = 0x50_0000_0000;
 
 unsafe extern "C" {
     fn wet_main(count: c_int, arguments: *mut *mut c_char, test: *const c_void) -> c_int;
@@ -93,10 +94,12 @@ fn run(argument: u64) -> Result<i32, Error> {
     let (driver, panel) = (argument & 0xffff_ffff, argument >> 32);
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
-    let size = screen(SCREEN)?;
-    let pixels = Pixels::map_pictures(SCREEN, SPACE, MEMORY, PICTURES)?;
-    let flipper = Flipper::new(FLIP_PORTS, &pixels)?;
-    DISPLAY.0.replace(Some((pixels, flipper)));
+    let driver_of_screen = names::look_up("gpu").map_err(|_| Error::NoDevice)?;
+    let pool = Account(start::capability(shell::POOL)?);
+    // SAFETY: nothing else uses these addresses.
+    let screen = unsafe { Screen::open(driver_of_screen, SPACE, MEMORY, pool, PICTURES) }?;
+    let (width, height) = screen.size();
+    SCREEN.0.replace(Some(screen));
     connections::allow(ENDPOINT, driver, Some(panel))?;
     modules::set(MODULES);
     // SAFETY: it's ready, and there is one thread.
@@ -110,8 +113,8 @@ fn run(argument: u64) -> Result<i32, Error> {
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
 
     let config = format!("--config={}", settings.to_str().unwrap_or_default());
-    let width = format!("--width={}", size.width);
-    let height = format!("--height={}", size.height);
+    let width = format!("--width={width}");
+    let height = format!("--height={height}");
     let arguments = [
         "weston",
         "--backend=headless",
@@ -137,21 +140,14 @@ struct Shared<T>(RefCell<T>);
 // SAFETY: there is only one thread.
 unsafe impl<T> Sync for Shared<T> {}
 
-static DISPLAY: Shared<Option<(Pixels, Flipper)>> = Shared(RefCell::new(None));
+static SCREEN: Shared<Option<Screen>> = Shared(RefCell::new(None));
 
-#[unsafe(no_mangle)]
-extern "C" fn minux_pictures() -> c_int {
-    let display = DISPLAY.0.borrow();
-    display.as_ref().map_or(1, |(pixels, _)| pixels.pictures()) as c_int
-}
-
-/// Copies a part of a frame to one of the screen's pictures, with the cursor on top.
+/// Copies a part of a frame to the picture for the screen, with the cursor on top.
 ///
 /// # Safety
 /// `frame` must have rows of `width` pixels, up to `bottom`.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn minux_copy(
-    picture: c_int,
     frame: *const u32,
     width: c_int,
     left: c_int,
@@ -162,8 +158,8 @@ unsafe extern "C" fn minux_copy(
     cursor_x: c_int,
     cursor_y: c_int,
 ) {
-    let mut display = DISPLAY.0.borrow_mut();
-    let Some((pixels, _)) = &mut *display else {
+    let mut screen = SCREEN.0.borrow_mut();
+    let Some(screen) = &mut *screen else {
         return;
     };
     for y in top..bottom {
@@ -172,24 +168,63 @@ unsafe extern "C" fn minux_copy(
             core::slice::from_raw_parts(frame.add(y as usize * width as usize), width as usize)
         };
         let part = &row[left as usize..right as usize];
-        pixels.write_to(picture as usize, left as usize, y as usize, part);
+        screen.write(left as usize, y as usize, part);
         if !has_cursor || !(cursor_y..cursor_y + cursor::HEIGHT).contains(&y) {
             continue;
         }
         for x in left.max(cursor_x)..right.min(cursor_x + cursor::WIDTH) {
             if let Some(color) = cursor::pixel(x - cursor_x, y - cursor_y) {
-                pixels.write_to(picture as usize, x as usize, y as usize, &[color]);
+                screen.write(x as usize, y as usize, &[color]);
             }
         }
     }
 }
 
+/// Shows what changed in the picture. Returns whether that worked.
+///
+/// # Safety
+/// There must be `count` boxes.
 #[unsafe(no_mangle)]
-extern "C" fn minux_show(picture: c_int) {
-    if let Some((_, flipper)) = &mut *DISPLAY.0.borrow_mut() {
-        // It has the ports, so nothing can go wrong.
-        let _ = flipper.show(picture as usize);
+unsafe extern "C" fn minux_show(boxes: *const [i32; 4], count: c_int) -> bool {
+    // SAFETY: as the caller says.
+    let boxes = unsafe { core::slice::from_raw_parts(boxes, count as usize) };
+    let areas = boxes.iter().map(|area| {
+        // They are in the picture, so they fit.
+        let [left, top, right, bottom] = area.map(|n| n as u16);
+        Area {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    });
+    let mut screen = SCREEN.0.borrow_mut();
+    screen.as_mut().is_some_and(|screen| screen.draw(areas))
+}
+
+/// Looks for news about the screen. Returns 1 if the driver needs a new picture, and 2 if it
+/// should also have the size that this writes to `size`.
+#[unsafe(no_mangle)]
+extern "C" fn minux_look(size: &mut [c_int; 2]) -> c_int {
+    let mut screen = SCREEN.0.borrow_mut();
+    match screen.as_mut().map_or(News::Nothing, Screen::look) {
+        News::Nothing => 0,
+        News::Lost => 1,
+        News::Size(width, height) => {
+            *size = [width as c_int, height as c_int];
+            2
+        }
     }
+}
+
+/// Makes a new picture, all black. If that fails, the old one stays.
+#[unsafe(no_mangle)]
+extern "C" fn minux_replace(width: c_int, height: c_int) -> bool {
+    let mut screen = SCREEN.0.borrow_mut();
+    let result = screen
+        .as_mut()
+        .map(|screen| screen.replace(width as u32, height as u32));
+    matches!(result, Some(Ok(())))
 }
 
 /// See [`connections::expect`].

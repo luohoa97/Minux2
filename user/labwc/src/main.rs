@@ -38,20 +38,18 @@ use rt::{Endpoint, Log, Notification, service::EXTRAS};
 rt::entry!(main);
 
 /// What init's service list grants.
-const SCREEN: u64 = EXTRAS;
-const SPACE: u64 = EXTRAS + 1;
-const MEMORY: u64 = EXTRAS + 2;
+const SPACE: u64 = EXTRAS;
+const MEMORY: u64 = EXTRAS + 1;
 /// This program's own endpoint, to make connections from.
-const ENDPOINT: u64 = EXTRAS + 3;
-const FLIP_PORTS: u64 = EXTRAS + 4;
-const LOG: Log = Log(EXTRAS + 5);
+const ENDPOINT: u64 = EXTRAS + 2;
+const LOG: Log = Log(EXTRAS + 3);
 /// The directory with the settings, only to read.
-const SETTINGS: Endpoint = Endpoint(EXTRAS + 6);
+const SETTINGS: Endpoint = Endpoint(EXTRAS + 4);
 /// Asks init for another terminal, and can't do anything else.
-const TERMINAL: Notification = Notification(EXTRAS + 7);
+const TERMINAL: Notification = Notification(EXTRAS + 5);
 /// The fonts, and which of them to use for what, both only to read.
-const FONTS: Endpoint = Endpoint(EXTRAS + 8);
-const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 9);
+const FONTS: Endpoint = Endpoint(EXTRAS + 6);
+const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 7);
 
 unsafe extern "C" {
     fn labwc_main(count: c_int, arguments: *mut *mut c_char) -> c_int;
@@ -71,7 +69,7 @@ fn run(argument: u64) -> Result<i32, Error> {
     let (driver, rights) = (argument & 0xffff_ffff, (argument >> 32) as u32);
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
-    wlroots::open_screen(SCREEN, SPACE, MEMORY, FLIP_PORTS)?;
+    wlroots::open_screen(SPACE, MEMORY)?;
     connections::allow(ENDPOINT, driver, None)?;
     RIGHTS.store(rights, Relaxed);
     // Without it, there are labwc's own settings.

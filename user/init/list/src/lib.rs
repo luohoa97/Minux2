@@ -41,7 +41,7 @@ pub use check::check;
 pub use parse::{MAX_NAME, Problem, Storage, parse};
 
 /// The programs that are part of init, so an image always has them.
-pub const INSIDE: [&str; 17] = [
+pub const INSIDE: [&str; 18] = [
     "names",
     "memory",
     "serial",
@@ -58,6 +58,7 @@ pub const INSIDE: [&str; 17] = [
     "netcard",
     "net",
     "soundcard",
+    "gpu",
     "sound",
 ];
 
