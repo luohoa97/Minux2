@@ -1,7 +1,7 @@
 //! Disks for the virtual machine.
 
 use crate::Result;
-use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, Slot};
+use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, ROOT, Slot};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
@@ -92,6 +92,25 @@ pub fn list(entries: &[Entry]) -> Result<String> {
         };
     }
     Ok(list)
+}
+
+/// Has a file in the user's home on a disk, where older versions of Minux had that.
+pub fn add_old_home(path: &Path) -> Result<()> {
+    let failed = |problem| format!("can't add an old home: {problem:?}");
+    let mut slots = vec![Slot::EMPTY; 256];
+    let file = File::options().read(true).write(true).open(path)?;
+    let mut disk = Ext2::open(Image::new(file, 0), BLOCKS, &mut slots).map_err(failed)?;
+    let mut directory = ROOT;
+    for name in ["users", "me"] {
+        let made = disk.create(directory, name.as_bytes(), true, 0);
+        directory = made.map_err(failed)?;
+    }
+    let note = disk.create(directory, b"note", false, 0).map_err(failed)?;
+    let text = b"from before\n";
+    let copy = |at: usize, to: &mut [u8]| to.copy_from_slice(&text[at..][..to.len()]);
+    disk.write(note, 0, text.len(), 0, copy).map_err(failed)?;
+    disk.settle(0).map_err(failed)?;
+    Ok(())
 }
 
 /// Makes a store with the contents of all these.

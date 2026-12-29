@@ -5,6 +5,8 @@
 use abi::rights;
 use rt::screen::Flipper;
 
+use rt::files::HOMES;
+use service_list::USER_ENVIRONMENT;
 pub use service_list::{Extra, Keep, Service, Use, client_badge};
 
 const NAMES: &[u8] = include_bytes!(env!("PROGRAM_NAMES"));
@@ -426,7 +428,7 @@ const BROWSER: Service = Service {
             provider: "picker",
         },
     ],
-    environment: &[("HOME", "/var/users/me"), ("LANG", "C.UTF-8")],
+    environment: &for_user::<_, 4>([("LANG", "C.UTF-8")]),
     extras: &[
         Extra::Window,
         Extra::AskForFiles,
@@ -438,7 +440,7 @@ const BROWSER: Service = Service {
         FONT_SETTINGS,
         Extra::Directory("/usr/share/certificates", rights::READ),
         Extra::Directory("/etc/certificates", rights::READ),
-        Extra::Directory("/var/users/me/.netsurf", READ_WRITE),
+        Extra::Directory("~/.netsurf", READ_WRITE),
         Extra::Pool,
     ],
     keep: Keep::WhenAsked,
@@ -478,13 +480,13 @@ const PICKER: Service = Service {
     // Newer compilers make its program larger.
     frames: 1600,
     uses: &[USES_WESTON[0], FROM_FILES, FROM_POOL],
-    environment: &[("XDG_RUNTIME_DIR", "/var/run"), ("HOME", "/var/users/me")],
+    environment: &for_user::<_, 4>([("XDG_RUNTIME_DIR", "/var/run")]),
     extras: &[
         Extra::OwnSpace,
         Extra::Memory(64),
         Extra::OwnEndpoint,
         Extra::Log,
-        Extra::Directory("/var/users", READ_WRITE),
+        Extra::Directory(HOMES, READ_WRITE),
         FONTS,
         FONT_SETTINGS,
         Extra::Pool,
@@ -980,19 +982,27 @@ const fn fish_extras_offline() -> [Extra<'static>; 10] {
         Extra::Power,
         Extra::Directory("/usr", rights::READ),
         Extra::Directory("/etc", rights::READ),
-        Extra::Directory("/var/users", READ_WRITE),
+        Extra::Directory(HOMES, READ_WRITE),
         Extra::Directory("/var/tmp", READ_WRITE),
     ]
 }
 
-const FISH_ENVIRONMENT: &[(&str, &str)] = &[
-    ("HOME", "/var/users/me"),
-    ("USER", "me"),
+/// What a program that works for the user has in its environment, and more.
+const fn for_user<const MORE: usize, const ALL: usize>(
+    more: [(&'static str, &'static str); MORE],
+) -> [(&'static str, &'static str); ALL] {
+    let mut all = [("", ""); ALL];
+    let (first, rest) = all.split_at_mut(USER_ENVIRONMENT.len());
+    first.copy_from_slice(&USER_ENVIRONMENT);
+    rest.copy_from_slice(&more);
+    all
+}
+
+const FISH_ENVIRONMENT: &[(&str, &str)] = &for_user::<_, 6>([
     ("PATH", "/usr/bin"),
-    ("PWD", "/var/users/me"),
     ("LANG", "C.UTF-8"),
     ("TERM", "xterm-256color"),
-];
+]);
 
 /// That and one more.
 const fn fish_environment_with(
@@ -1605,7 +1615,7 @@ const DISK_USER: Service = Service {
         Extra::Log,
         Extra::OwnSpace,
         Extra::Memory(64),
-        Extra::Directory("/var/users", rights::READ | rights::WRITE),
+        Extra::Directory(HOMES, rights::READ | rights::WRITE),
         Extra::Directory("/etc", rights::READ | rights::WRITE),
     ],
     ..DEMO_CLIENT

@@ -43,10 +43,8 @@ use files files
 use network net
 use sound sound
 shares
-env HOME /var/users/me
-env USER me
+user
 env PATH /usr/bin
-env PWD /var/users/me
 env LANG C.UTF-8
 log
 space
@@ -55,7 +53,7 @@ pool
 endpoint
 directory /usr read
 directory /etc read
-directory /var/users write
+directory /var/home write
 directory /var/tmp write
 network *
 sound
@@ -109,10 +107,8 @@ use files files
 use network net
 use sound sound
 shares
-env HOME /var/users/me
-env USER me
+user
 env PATH /usr/bin
-env PWD /var/users/me
 env LANG C.UTF-8
 env TERM xterm-256color
 env BROWSER netsurf
@@ -124,7 +120,7 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/users write
+directory /var/home write
 directory /var/tmp write
 network *
 sound
@@ -211,7 +207,7 @@ use compositor compositor
 use files files
 use memory memory
 use network net
-env HOME /var/users/me
+user
 env LANG C.UTF-8
 window
 space
@@ -220,7 +216,7 @@ network internet
 directory /usr/share/netsurf read
 directory /usr/share/certificates read
 directory /etc/certificates read
-directory /var/users/me/.netsurf write
+directory ~/.netsurf write
 pool
 keep when-asked
 

@@ -24,7 +24,6 @@ const ENOTTY: i32 = 25;
 const ERANGE: i32 = 34;
 
 const HOST: &CStr = c"minux";
-const USER: &CStr = c"me";
 pub const USER_NUMBER: u32 = 1000;
 
 #[unsafe(no_mangle)]
@@ -45,6 +44,18 @@ extern "C" fn getgid() -> u32 {
 #[unsafe(no_mangle)]
 extern "C" fn getegid() -> u32 {
     USER_NUMBER
+}
+
+/// What the user is called. Init says that when it starts the user's programs, and they pass
+/// it on. It's only a name, and gives no rights.
+fn user_name() -> &'static CStr {
+    // SAFETY: the name is a C string.
+    let name = unsafe { crate::posix::getenv(c"USER".as_ptr()) };
+    match name.is_null() {
+        true => c"user",
+        // SAFETY: so is the value. Callers use it right away, as with any variable.
+        false => unsafe { CStr::from_ptr(name) },
+    }
 }
 
 /// Only works for the one that it already is.
@@ -92,7 +103,7 @@ fn the_user() -> User {
     // SAFETY: it's a C string.
     let home = unsafe { crate::posix::getenv(c"HOME".as_ptr()) };
     User {
-        name: USER.as_ptr(),
+        name: user_name().as_ptr(),
         password: c"".as_ptr(),
         user: USER_NUMBER,
         group: USER_NUMBER,
@@ -142,7 +153,7 @@ unsafe extern "C" fn getpwnam_r(
     result: *mut *mut User,
 ) -> i32 {
     // SAFETY: the caller guarantees it.
-    unsafe { give_user(CStr::from_ptr(name) == USER, to, result) }
+    unsafe { give_user(CStr::from_ptr(name) == user_name(), to, result) }
 }
 
 /// For those that want it to stay, until the next call.
@@ -175,7 +186,7 @@ extern "C" fn getpwuid(number: u32) -> *const User {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn getpwnam(name: *const c_char) -> *const User {
     // SAFETY: the caller guarantees it.
-    keep_user(unsafe { CStr::from_ptr(name) } == USER)
+    keep_user(unsafe { CStr::from_ptr(name) } == user_name())
 }
 
 /// `struct group`.
@@ -188,19 +199,16 @@ struct Group {
     members: *const *const c_char,
 }
 
-// SAFETY: it never changes.
-unsafe impl Sync for Group {}
-
 /// The user's own, with the same name and number.
-static GROUP: Group = {
+fn the_group() -> Group {
     static NOBODY: usize = 0;
     Group {
-        name: USER.as_ptr(),
+        name: user_name().as_ptr(),
         password: c"".as_ptr(),
         number: USER_NUMBER,
         members: (&raw const NOBODY).cast(),
     }
-};
+}
 
 /// # Safety
 /// Both must be valid for a write.
@@ -208,7 +216,7 @@ unsafe fn give_group(is_it: bool, to: *mut Group, result: *mut *mut Group) -> i3
     // SAFETY: the caller guarantees it.
     unsafe {
         if is_it {
-            to.write(GROUP);
+            to.write(the_group());
         }
         result.write(if is_it { to } else { null_mut() });
     }
@@ -240,16 +248,16 @@ unsafe extern "C" fn getgrnam_r(
     result: *mut *mut Group,
 ) -> i32 {
     // SAFETY: the caller guarantees it.
-    unsafe { give_group(CStr::from_ptr(name) == USER, to, result) }
+    unsafe { give_group(CStr::from_ptr(name) == user_name(), to, result) }
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn getgrgid(number: u32) -> *const Group {
-    if number == USER_NUMBER {
-        &raw const GROUP
-    } else {
-        null()
+    static LAST: Local<Option<Group>> = Local::new(None);
+    if number != USER_NUMBER {
+        return null();
     }
+    LAST.with(|last| &raw const *last.insert(the_group()))
 }
 
 /// # Safety
@@ -257,7 +265,7 @@ extern "C" fn getgrgid(number: u32) -> *const Group {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn getgrnam(name: *const c_char) -> *const Group {
     // SAFETY: the caller guarantees it.
-    getgrgid(if unsafe { CStr::from_ptr(name) } == USER {
+    getgrgid(if unsafe { CStr::from_ptr(name) } == user_name() {
         USER_NUMBER
     } else {
         0
