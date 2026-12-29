@@ -59,6 +59,21 @@ pub fn on_interrupt() {
     interrupts::end(TIMER_LINE);
 }
 
+const MS_PER_TICK: u64 = 1000 / TICKS_PER_SECOND;
+const _: () = assert!(MS_PER_TICK == abi::CLOCK_STEP);
+
+/// Milliseconds since boot.
+pub fn clock() -> u64 {
+    ticks() * MS_PER_TICK
+}
+
+/// The tick by which at least this many milliseconds have passed.
+pub fn after(milliseconds: u64) -> u64 {
+    // The current tick is already partly over.
+    let ticks = milliseconds.div_ceil(MS_PER_TICK) + 1;
+    TICKS.load(Ordering::Relaxed).saturating_add(ticks)
+}
+
 pub fn ticks() -> u64 {
     TICKS.load(Ordering::Relaxed)
 }

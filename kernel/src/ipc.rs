@@ -7,6 +7,7 @@
 use crate::{
     kernel,
     thread::{self, MAX_THREADS, Wake},
+    timer,
     trap::TrapFrame,
 };
 use abi::Error;
@@ -54,13 +55,13 @@ pub fn call(handle: u64) -> Result<(), Error> {
             set_value(server, to.badge());
             hand_over(server)
         }
-        CallOutcome::Block => thread::block(),
+        CallOutcome::Block => thread::block(deadline()),
     }
 }
 
 pub fn receive(handle: u64) -> Result<(), Error> {
     let from = find_receiver(handle)?;
-    take_call(from).unwrap_or_else(|Blocked| thread::block())
+    take_call(from).unwrap_or_else(|Blocked| thread::block(deadline()))
 }
 
 pub fn reply() -> Result<(), Error> {
@@ -83,7 +84,7 @@ pub fn reply_receive(handle: u64) -> Result<(), Error> {
     }
     match (take_call(from), caller) {
         (Err(Blocked), Some(caller)) => hand_over(caller),
-        (Err(Blocked), None) => thread::block(),
+        (Err(Blocked), None) => thread::block(deadline()),
         (Ok(result), caller) => {
             if let Some(caller) = caller {
                 thread::wake(caller, Ok(()));
@@ -124,7 +125,7 @@ pub fn wait(handle: u64) -> Result<(), Error> {
             set_value(thread, bits);
             Ok(())
         }
-        WaitOutcome::Block => thread::block(),
+        WaitOutcome::Block => thread::block(deadline()),
     }
 }
 
@@ -140,6 +141,20 @@ pub fn object_destroyed(id: ObjectId) {
     let released = with_router(|router| router.release(id));
     for (thread, _) in released.iter().enumerate().filter(|(_, r)| **r) {
         thread::wake(thread, Err(Error::Disconnected));
+    }
+}
+
+/// Makes a blocked thread stop waiting. The caller must wake it.
+pub fn cancel(thread: usize) {
+    with_router(|router| router.cancel(thread));
+}
+
+/// When the current thread's syscall gives up.
+fn deadline() -> u64 {
+    // SAFETY: the thread is in an IPC syscall, so its frame is in place.
+    match unsafe { (*thread::user_frame(thread::current())).r13 } >> 32 {
+        0 => thread::NEVER,
+        milliseconds => timer::after(milliseconds),
     }
 }
 
@@ -165,9 +180,9 @@ fn hand_over(next: usize) -> Wake {
     thread::wake(next, Ok(()));
     if FAST_PATH.load(Ordering::Relaxed) {
         FAST_SWITCHES.fetch_add(1, Ordering::Relaxed);
-        thread::block_and_run(next)
+        thread::block_and_run(next, deadline())
     } else {
-        thread::block()
+        thread::block(deadline())
     }
 }
 

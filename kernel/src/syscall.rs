@@ -7,6 +7,7 @@ use crate::{
     port::{inb, outb},
     serial,
     thread::{self, ExitStatus, Program, Progress},
+    timer,
     trap::TrapFrame,
 };
 use abi::Error;
@@ -48,6 +49,15 @@ pub fn handle(frame: *mut TrapFrame) {
         abi::WATCH => watch(a, b),
         abi::SET_THREAD_POINTER => thread::set_thread_pointer(a),
         abi::BIND => bind(a, b),
+        abi::CLOCK => {
+            // SAFETY: as above.
+            unsafe { (*frame).rdi = timer::clock() };
+            Ok(())
+        }
+        abi::SLEEP => {
+            thread::sleep(a);
+            Ok(())
+        }
         _ => kernel::with(|kernel| match number {
             abi::RETYPE => retype(kernel, a, b, c).map(Some),
             abi::RESET => {

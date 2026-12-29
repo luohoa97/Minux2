@@ -11,7 +11,7 @@ pub mod serial;
 pub mod service;
 
 use abi::Error;
-use core::{arch::asm, fmt, panic::PanicInfo};
+use core::{arch::asm, fmt, num::NonZeroU32, panic::PanicInfo};
 
 /// Exit code of a program that panicked.
 pub const PANIC_EXIT_CODE: u64 = 101;
@@ -73,6 +73,19 @@ pub fn yield_now() {
     // SAFETY: changes nothing in this program. It can't fail.
     let _ = unsafe { syscall(abi::YIELD, [0; 6]) };
 }
+
+/// Milliseconds since boot, in steps of [`abi::CLOCK_STEP`].
+pub fn clock() -> u64 {
+    object::value(abi::CLOCK, [0; 4]).expect("reading the clock can't fail")
+}
+
+/// Does nothing for at least this many milliseconds.
+pub fn sleep(milliseconds: u64) {
+    object::simple(abi::SLEEP, [milliseconds, 0, 0]).expect("sleeping can't fail");
+}
+
+/// The time limit of IPC that has none.
+const FOREVER: u32 = 0;
 
 /// A handle to the kernel log.
 #[derive(Clone, Copy)]
@@ -148,8 +161,14 @@ pub struct Received {
     pub capability: Option<u64>,
 }
 
-/// Makes an IPC syscall.
-fn ipc(number: u64, handle: u64, message: Message, extra: Extra) -> Result<Received, Error> {
+/// Makes an IPC syscall. The time limit is in milliseconds, or [`FOREVER`].
+fn ipc(
+    number: u64,
+    handle: u64,
+    message: Message,
+    extra: Extra,
+    limit: u32,
+) -> Result<Received, Error> {
     let Message { mut label, words } = message;
     let [mut a, mut b, mut c, mut d] = words;
     let mut badge = handle;
@@ -172,7 +191,7 @@ fn ipc(number: u64, handle: u64, message: Message, extra: Extra) -> Result<Recei
             inlateout("r8") c,
             inlateout("r9") d,
             inlateout("r12") capability,
-            in("r13") accept | u64::from(keep),
+            in("r13") u64::from(limit) << 32 | accept | u64::from(keep),
             out("rcx") _,
             out("r11") _,
             options(nostack),
@@ -198,7 +217,13 @@ impl Endpoint {
     }
 
     pub fn call_with(self, message: Message, extra: Extra) -> Result<Received, Error> {
-        ipc(abi::CALL, self.0, message, extra)
+        ipc(abi::CALL, self.0, message, extra, FOREVER)
+    }
+
+    /// Gives up with [`Error::TimedOut`] after a number of milliseconds, which
+    /// can't be zero. The server may have done what the message asks even then.
+    pub fn call_for(self, message: Message, limit: NonZeroU32) -> Result<Message, Error> {
+        ipc(abi::CALL, self.0, message, Extra::default(), limit.get()).map(|reply| reply.message)
     }
 
     /// Waits for a call.
@@ -208,7 +233,13 @@ impl Endpoint {
 
     pub fn recv_with(self, accept: bool) -> Result<Received, Error> {
         let extra = Extra { send: None, accept };
-        ipc(abi::RECV, self.0, Message::default(), extra)
+        ipc(abi::RECV, self.0, Message::default(), extra, FOREVER)
+    }
+
+    /// Like [`Self::recv`], but gives up like [`Self::call_for`].
+    pub fn recv_for(self, limit: NonZeroU32) -> Result<Received, Error> {
+        let nothing = Message::default();
+        ipc(abi::RECV, self.0, nothing, Extra::default(), limit.get())
     }
 
     /// Answers the current caller, if any, and waits for the next.
@@ -217,13 +248,13 @@ impl Endpoint {
     }
 
     pub fn reply_recv_with(self, reply: Message, extra: Extra) -> Result<Received, Error> {
-        ipc(abi::REPLY_RECV, self.0, reply, extra)
+        ipc(abi::REPLY_RECV, self.0, reply, extra, FOREVER)
     }
 }
 
 /// Answers the current caller.
 pub fn reply(message: Message) -> Result<(), Error> {
-    ipc(abi::REPLY, 0, message, Extra::default()).map(|_| ())
+    ipc(abi::REPLY, 0, message, Extra::default(), FOREVER).map(|_| ())
 }
 
 /// A handle to a notification.
@@ -237,7 +268,17 @@ impl Notification {
 
     /// Waits until some bits are set, and takes them.
     pub fn wait(self) -> Result<u64, Error> {
-        object::value(abi::WAIT, [self.0, 0, 0, 0])
+        self.wait_with(FOREVER)
+    }
+
+    /// Like [`Self::wait`], but gives up like [`Endpoint::call_for`].
+    pub fn wait_for(self, limit: NonZeroU32) -> Result<u64, Error> {
+        self.wait_with(limit.get())
+    }
+
+    fn wait_with(self, limit: u32) -> Result<u64, Error> {
+        let nothing = Message::default();
+        ipc(abi::WAIT, self.0, nothing, Extra::default(), limit).map(|received| received.badge)
     }
 }
 

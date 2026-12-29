@@ -271,6 +271,8 @@ const TESTS: &[Test] = &[
     program_test!("ipc-notify", 13),
     ipc_test!("ipc-capabilities", 14),
     ipc_test!("ipc-capabilities", 14, slow),
+    ipc_test!("ipc-timeouts", 15),
+    ipc_test!("ipc-timeouts", 15, slow),
     program_test!("capabilities", 20),
     program_test!("regions", 21),
     program_test!("mappings", 22),
@@ -344,6 +346,18 @@ const TESTS: &[Test] = &[
         output: &[
             "demo: looking up greeter: Err(NotFound)",
             "init: stranger finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "hanging-service",
+        options: "exit argument=6",
+        output: &[
+            "demo: gave up on the adder",
+            "init: restarting adder: it stopped answering",
+            "demo: it's back: 40 + 2 = 42",
+            "init: demo finished: Exited(0)",
+            "init: all done",
         ],
         ..Test::DEFAULT
     },

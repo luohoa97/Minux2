@@ -1,6 +1,6 @@
 //! What init gives every program it starts.
 
-use crate::{Endpoint, Notification};
+use crate::{Endpoint, Extra, Message, Notification, Received, object::delete};
 use abi::Error;
 
 /// Finds the services this program may use. See [`crate::names`].
@@ -8,11 +8,55 @@ pub const NAMES: Endpoint = Endpoint(0);
 /// Tells init that this program is ready for calls.
 pub const READY: Notification = Notification(1);
 /// Where this program receives calls, if it is a service.
-pub const CALLS: Endpoint = Endpoint(2);
+pub const CALLS: Calls = Calls(Endpoint(2));
 /// The handle of the first extra that init's service list grants. The others
 /// follow in order.
 pub const EXTRAS: u64 = 3;
 
+/// Init sends this now and then, and restarts a service that doesn't answer.
+/// [`CALLS`] answers it, so services never see it.
+pub const PING: u64 = u64::MAX;
+
 pub fn ready() -> Result<(), Error> {
     READY.notify()
+}
+
+/// The endpoint of a service. Works like [`Endpoint`], but also answers init.
+#[derive(Clone, Copy)]
+pub struct Calls(Endpoint);
+
+impl Calls {
+    pub fn recv(self) -> Result<Received, Error> {
+        self.recv_with(false)
+    }
+
+    pub fn recv_with(self, accept: bool) -> Result<Received, Error> {
+        self.answer_pings(self.0.recv_with(accept), accept)
+    }
+
+    pub fn reply_recv(self, reply: Message) -> Result<Received, Error> {
+        self.reply_recv_with(reply, Extra::default())
+    }
+
+    pub fn reply_recv_with(self, reply: Message, extra: Extra) -> Result<Received, Error> {
+        self.answer_pings(self.0.reply_recv_with(reply, extra), extra.accept)
+    }
+
+    fn answer_pings(
+        self,
+        mut next: Result<Received, Error>,
+        accept: bool,
+    ) -> Result<Received, Error> {
+        while let Ok(request) = next
+            && request.message.label == PING
+        {
+            // Anyone can send this, with a capability that nobody wants.
+            if let Some(handle) = request.capability {
+                delete(handle)?;
+            }
+            let extra = Extra { send: None, accept };
+            next = self.0.reply_recv_with(Message::default(), extra);
+        }
+        next
+    }
 }

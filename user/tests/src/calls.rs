@@ -3,9 +3,11 @@
 
 use crate::{Grant, IPC, Tests, check, let_others_run, log, ok};
 use abi::{Error, kind, rights};
+use core::num::NonZeroU32;
 use rt::{
-    Endpoint, Extra, Message, Notification,
+    Endpoint, Extra, Message, Notification, clock,
     object::{Status, copy, make, make_region, reset, status},
+    sleep,
 };
 
 /// Roles of the `ipc` program.
@@ -22,6 +24,8 @@ const FORWARD: u64 = 9;
 const CALL_ONCE: u64 = 10;
 const REPLY_LATE: u64 = 11;
 const BORROW: u64 = 12;
+const REPLY_TOO_LATE: u64 = 13;
+const SLEEP_AND_NOTIFY: u64 = 14;
 
 fn send(endpoint: u64, badge: u64) -> Grant {
     (endpoint, rights::SEND, badge)
@@ -192,4 +196,75 @@ pub fn send_capabilities(t: &mut Tests) {
     }
     log!("result: {sent} more fit");
     t.destroy(borrower);
+}
+
+/// Checks that something takes at least a number of milliseconds.
+#[track_caller]
+fn takes<T>(milliseconds: u64, f: impl FnOnce() -> T) -> T {
+    let start = clock();
+    let result = f();
+    let time = clock() - start;
+    if time < milliseconds {
+        crate::fail(format_args!("took {time} ms, expected {milliseconds} ms"));
+    }
+    result
+}
+
+pub fn time_limits(t: &mut Tests) {
+    const SHORT: NonZeroU32 = NonZeroU32::new(50).unwrap();
+    const LONG: NonZeroU32 = NonZeroU32::new(20_000).unwrap();
+    let nothing = Message::default();
+
+    takes(0, || sleep(0));
+    takes(50, || sleep(50));
+
+    let raw = ok(make(t.memory, kind::NOTIFICATION));
+    let notification = Notification(raw);
+    let result = takes(50, || notification.wait_for(SHORT));
+    check(result, Err(Error::TimedOut));
+    // Bits that come later aren't lost.
+    ok(Notification(ok(copy(raw, rights::ALL, 4))).notify());
+    check(notification.wait_for(SHORT), Ok(4));
+
+    // Nobody receives, and the call leaves nothing behind for this thread to
+    // receive from itself.
+    let raw_endpoint = ok(make(t.memory, kind::ENDPOINT));
+    let endpoint = Endpoint(raw_endpoint);
+    let result = takes(50, || endpoint.call_for(nothing, SHORT));
+    check(result, Err(Error::TimedOut));
+    let result = takes(50, || endpoint.recv_for(SHORT));
+    check(result, Err(Error::TimedOut));
+
+    // Now a server takes the call, and answers much later. That answer must not
+    // end the next call.
+    let server = t.start(IPC, REPLY_TOO_LATE, &[receive(raw_endpoint)]);
+    let_others_run();
+    let result = takes(50, || endpoint.call_for(nothing, SHORT));
+    check(result, Err(Error::TimedOut));
+    let request = Message {
+        label: 5,
+        words: [1, 2, 3, 4],
+    };
+    let reply = Message {
+        label: 0,
+        words: [2 ^ 5, 3, 4, 1],
+    };
+    check(endpoint.call_for(request, LONG), Ok(reply));
+    check(t.wait(server), Status::Exited(0));
+
+    // An old limit doesn't end a wait that has none.
+    ok(Notification(ok(copy(raw, rights::ALL, 8))).notify());
+    check(notification.wait_for(SHORT), Ok(8));
+    let grants = [send(raw, 2)];
+    let sleeper = t.start(IPC, SLEEP_AND_NOTIFY, &grants);
+    check(notification.wait(), Ok(2));
+    check(t.wait(sleeper), Status::Exited(0));
+
+    // Threads can be destroyed while they sleep.
+    let sleeper = t.start(IPC, SLEEP_AND_NOTIFY, &grants);
+    let_others_run();
+    t.destroy(sleeper);
+    sleep(400);
+    check(notification.wait_for(SHORT), Err(Error::TimedOut));
+    log!("result: done");
 }

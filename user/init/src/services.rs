@@ -170,3 +170,26 @@ pub const CIRCLE: &[Service] = &[
         ..ADDER_SERVICE
     },
 ];
+
+/// The adder hangs when asked to, and "front" then waits for it.
+pub const HANGS: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        name: "front",
+        argument: 1,
+        uses: &[Use {
+            role: "adder",
+            provider: "adder",
+        }],
+        ..ADDER_SERVICE
+    },
+    ADDER_SERVICE,
+    Service {
+        argument: 5,
+        uses: &[Use {
+            role: "adder",
+            provider: "front",
+        }],
+        ..DEMO_CLIENT
+    },
+];

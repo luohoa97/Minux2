@@ -3,7 +3,7 @@
 //! It knows each client by its badge, and only shows it the names that init
 //! registered for that client.
 
-use crate::{Endpoint, Extra, Message, service, yield_now};
+use crate::{Endpoint, Extra, Message, service, sleep};
 use abi::Error;
 
 pub const LOOKUP: u64 = 1;
@@ -60,7 +60,7 @@ pub fn look_up(name: &str) -> Result<Endpoint, LookupError> {
             .map_err(LookupError::Ipc)?;
         match (reply.message.label, reply.capability) {
             (OK, Some(handle)) => return Ok(Endpoint(handle)),
-            (NOT_YET, _) => yield_now(),
+            (NOT_YET, _) => sleep(1),
             _ => return Err(LookupError::NotFound),
         }
     }

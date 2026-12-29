@@ -248,6 +248,7 @@ extern "C" fn handle(frame: *mut TrapFrame) {
         BREAKPOINT if !from_user => println!("breakpoint at {:#x}", frame.rip),
         TIMER => {
             timer::on_interrupt();
+            thread::wake_late(timer::ticks());
             // The interrupted thread resumes here, with its registers in
             // `frame`, once every other ready thread has had a turn.
             thread::yield_now();

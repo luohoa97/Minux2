@@ -4,8 +4,9 @@
 #![no_main]
 
 use abi::{Error, kind};
+use core::num::NonZeroU32;
 use rt::{
-    Endpoint, Log, Message, greeter,
+    Endpoint, Log, Message, clock, greeter,
     names::{LookupError, look_up},
     object::make,
     serial,
@@ -25,6 +26,7 @@ fn main(what: usize) -> u64 {
         1 => crash_a_service(),
         3 => use_blood(),
         4 => find_no_greeter(),
+        5 => outlast_a_hang(),
         _ => None,
     };
     result.is_none().into()
@@ -75,6 +77,27 @@ fn crash_a_service() -> Option<()> {
             .ok()?;
     }
     Some(())
+}
+
+/// "adder" is a service that passes requests on to the real adder, which hangs.
+fn outlast_a_hang() -> Option<()> {
+    let adder = look_up("adder").ok()?;
+    let hang = Message {
+        label: 667,
+        ..Message::default()
+    };
+    let start = clock();
+    let result = adder.call_for(hang, NonZeroU32::new(200)?);
+    if result != Err(Error::TimedOut) || clock() - start < 200 {
+        return None;
+    }
+    LOG.line(format_args!("demo: gave up on the adder")).ok()?;
+    // Without a time limit, this waits until init has replaced the real adder.
+    // The one in the middle must survive that, so this isn't an error.
+    let sum = add(adder, 40, 2).ok()?;
+    LOG.line(format_args!("demo: it's back: 40 + 2 = {sum}"))
+        .ok()?;
+    (sum == 42).then_some(())
 }
 
 /// Calls the service that is written in Blood.

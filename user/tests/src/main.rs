@@ -47,6 +47,7 @@ fn main(argument: usize) -> u64 {
         12 => calls::rules(&mut t),
         13 => calls::notify(&mut t),
         14 => calls::send_capabilities(&mut t),
+        15 => calls::time_limits(&mut t),
         20 => memory::capabilities(&mut t),
         21 => memory::regions(&mut t),
         22 => memory::mappings(&mut t),

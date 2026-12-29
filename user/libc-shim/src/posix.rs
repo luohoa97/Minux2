@@ -10,7 +10,7 @@ use core::{
     ptr::{null, null_mut},
     slice,
 };
-use rt::yield_now;
+use rt::{clock, sleep, yield_now};
 
 const ENOENT: i32 = 2;
 const EBADF: i32 = 9;
@@ -247,10 +247,46 @@ extern "C" fn sched_yield() -> i32 {
     0
 }
 
-/// Minux has no clock for programs yet, so this returns far too early.
+#[repr(C)]
+struct Time {
+    seconds: i64,
+    nanoseconds: i64,
+}
+
+/// Every clock starts at boot, because Minux doesn't know the date.
+///
+/// # Safety
+/// `result` must be valid for a write.
 #[unsafe(no_mangle)]
-extern "C" fn nanosleep(_time: *const c_void, _left: *mut c_void) -> i32 {
-    yield_now();
+unsafe extern "C" fn clock_gettime(_clock: i32, result: *mut Time) -> i32 {
+    let now = clock() as i64;
+    let time = Time {
+        seconds: now / 1000,
+        nanoseconds: now % 1000 * 1_000_000,
+    };
+    // SAFETY: the caller guarantees it.
+    unsafe { result.write(time) };
+    0
+}
+
+/// Nothing interrupts this, so no time is ever left.
+///
+/// # Safety
+/// `time` must be valid for a read.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn nanosleep(time: *const Time, _left: *mut Time) -> i32 {
+    // SAFETY: the caller guarantees it.
+    let Time {
+        seconds,
+        nanoseconds,
+    } = unsafe { time.read() };
+    let (Ok(seconds), Ok(nanoseconds @ 0..1_000_000_000)) =
+        (u64::try_from(seconds), u64::try_from(nanoseconds))
+    else {
+        return set_errno(EINVAL);
+    };
+    let milliseconds = seconds.saturating_mul(1000);
+    sleep(milliseconds.saturating_add(nanoseconds.div_ceil(1_000_000)));
     0
 }
 
