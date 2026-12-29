@@ -50,6 +50,25 @@ pthread_t pthread_self(void);
 /* Threads can't be cancelled here, so this fails. */
 int pthread_cancel(pthread_t thread);
 int pthread_setcancelstate(int state, int *old);
+void pthread_testcancel(void);
+
+/* What to do if the thread ends between these two, which must be in the same block. */
+struct minux_cleanup {
+    void (*function)(void *);
+    void *argument;
+    struct minux_cleanup *next;
+};
+void _pthread_cleanup_push(struct minux_cleanup *cleanup);
+void _pthread_cleanup_pop(struct minux_cleanup *cleanup, int run);
+#define pthread_cleanup_push(wanted, with)            \
+    do {                                              \
+        struct minux_cleanup minux_this_cleanup;      \
+        minux_this_cleanup.function = (wanted);       \
+        minux_this_cleanup.argument = (with);         \
+        _pthread_cleanup_push(&minux_this_cleanup)
+#define pthread_cleanup_pop(run)                      \
+        _pthread_cleanup_pop(&minux_this_cleanup, (run)); \
+    } while (0)
 int pthread_equal(pthread_t a, pthread_t b);
 int pthread_setname_np(pthread_t thread, const char *name);
 int pthread_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void));

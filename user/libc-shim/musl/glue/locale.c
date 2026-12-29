@@ -2,6 +2,8 @@
 
 #include "locale_impl.h"
 #include <ctype.h>
+#include <errno.h>
+#include <nl_types.h>
 #include <string.h>
 #include <strings.h>
 #include <wctype.h>
@@ -34,3 +36,12 @@ size_t strxfrm_l(char *__restrict to, const char *__restrict from, size_t size,
                  locale_t locale) {
     return strxfrm(to, from, size);
 }
+
+nl_catd catopen(const char *name, int flags) {
+    errno = ENOENT;
+    return (nl_catd)-1;
+}
+char *catgets(nl_catd catalog, int set, int message, const char *otherwise) {
+    return (char *)otherwise;
+}
+int catclose(nl_catd catalog) { return 0; }

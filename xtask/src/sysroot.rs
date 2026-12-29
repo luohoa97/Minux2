@@ -1,7 +1,7 @@
 //! Everything that a compiler needs to build ordinary C programs for Minux: headers, the
 //! C library and settings, in one directory. It can be copied to anywhere.
 
-use crate::{Result, TARGET, built, check, clang, fish::output, root};
+use crate::{Result, TARGET, built, check, clang, cxx, fish::output, root};
 use build_c::clang::tool;
 use sha2::{Digest, Sha256};
 use std::{
@@ -59,17 +59,44 @@ pub fn make() -> Result<PathBuf> {
     fs::create_dir_all(&library)?;
     fs::copy(self::library()?.join("libc.a"), library.join("libc.a"))?;
     fs::copy(compiler_builtins()?, library.join("libclang_rt.builtins.a"))?;
-    fs::copy(root().join("user/user.ld"), library.join("minux.ld"))?;
+    fs::write(library.join("minux.ld"), linker_script()?)?;
     for part in PARTS {
         // An archive without files.
         fs::write(library.join(format!("lib{part}.a")), "!<arch>\n")?;
     }
+    cxx::add(&sysroot)?;
     // Meson has no way to say "next to this file".
     let meson = sysroot.join("share/meson/minux.ini");
     let settings = fs::read_to_string(&meson)?;
     let path = sysroot.to_str().ok_or("the path isn't UTF-8")?;
     fs::write(&meson, settings.replace("@SYSROOT@", path))?;
     Ok(sysroot)
+}
+
+/// The one of our own programs, and the tables that exceptions in C++ need. Rust programs
+/// here never unwind, so theirs would only take space.
+fn linker_script() -> Result<String> {
+    const LAST: &str = "        __init_array_end = .;\n    } :rodata\n";
+    const LEFT_OUT: &str = "*(.eh_frame*) ";
+    const TABLES: &str = "\
+    .eh_frame_hdr : { *(.eh_frame_hdr) } :rodata
+    __eh_frame_hdr_start = SIZEOF(.eh_frame_hdr) > 0 ? ADDR(.eh_frame_hdr) : 0;
+    __eh_frame_hdr_end = SIZEOF(.eh_frame_hdr) > 0 ? . : 0;
+    .eh_frame : {
+        __eh_frame_start = .;
+        KEEP(*(.eh_frame))
+        __eh_frame_end = .;
+    } :rodata
+    /* Exceptions pass through functions in Rust as if those had nothing to clean up. */
+    PROVIDE(rust_eh_personality = 0);
+";
+    let script = fs::read_to_string(root().join("user/user.ld"))?;
+    if !script.contains(LAST) || !script.contains(LEFT_OUT) {
+        return Err("user.ld has no place for the tables of exceptions".into());
+    }
+    Ok(script
+        .replace(LAST, &format!("{LAST}{TABLES}"))
+        .replace(LEFT_OUT, ""))
 }
 
 /// What compilers call on their own, for example to divide numbers of 128 bits. Rust comes
@@ -108,6 +135,21 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Builds the C++ test, and returns where it is.
+pub fn cxx_test() -> Result<PathBuf> {
+    let settings = make()?.join("etc/x86_64-unknown-minux.cfg");
+    let program = root().join("target/cxx-test");
+    check(
+        Command::new(tool("clang++"))
+            .arg(format!("--config={}", settings.display()))
+            .args(["-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror"])
+            .arg(root().join("user/cxx/test/test.cc"))
+            .arg("-o")
+            .arg(&program),
+    )?;
+    Ok(program)
 }
 
 /// Builds the program in `examples/c/` as people would, in a directory of its own, and

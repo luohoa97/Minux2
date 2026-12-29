@@ -1,6 +1,7 @@
 //! Host-side build, image, run and test commands. See the README.
 
 mod clang;
+mod cxx;
 mod disk;
 mod distro;
 mod fish;
@@ -181,6 +182,8 @@ struct Test {
     c_example: bool,
     /// Whether it also has the one in `examples/rust/`, built with the toolchain for that.
     rust_example: bool,
+    /// Whether it also has the C++ test.
+    cxx_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -214,6 +217,7 @@ impl Test {
         trusts_fake: false,
         c_example: false,
         rust_example: false,
+        cxx_test: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -932,6 +936,19 @@ const TESTS: &[Test] = &[
             Serial("cat: nothing: No such file or directory\r\n"),
             Type("rm -f /etc/hostname\r"),
             Serial("rm: "),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "cxx",
+        options: HEADLESS_OPTIONS,
+        cxx_test: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("cxx-test\r"),
+            Serial("the end\r\n-global\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1743,6 +1760,8 @@ const TESTS: &[Test] = &[
             Point(878, 121),
             Button(true),
             Button(false),
+            // The terminal gets the keys once that window is gone.
+            Pixel(600, 500, 0x00_00_00),
             // Its memory is free again, and fish said nothing about the end.
             Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
             Pixel(600, 500, 0x20_30_50),
@@ -2650,23 +2669,28 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
-        let mut examples = Vec::new();
-        if test.c_example {
-            examples.push(("hello", sysroot::example()?, "examples/c/hello.needs"));
-        }
-        if test.rust_example {
-            examples.push(("words", toolchain::example()?, "examples/rust/words.needs"));
-        }
-        for (name, program, needs) in examples {
+        let mut add_program = |name: &str, program: PathBuf, needs: &str| -> Result<()> {
             for (path, file) in [
                 (format!("bin/{name}"), program),
                 (format!("share/needs/{name}.needs"), root().join(needs)),
             ] {
-                usr.push(Entry {
-                    path,
-                    contents: Some(fs::read(file)?),
-                });
+                let contents = Some(fs::read(file)?);
+                usr.push(Entry { path, contents });
             }
+            Ok(())
+        };
+        if test.c_example {
+            add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
+        }
+        if test.rust_example {
+            add_program("words", toolchain::example()?, "examples/rust/words.needs")?;
+        }
+        if test.cxx_test {
+            add_program(
+                "cxx-test",
+                sysroot::cxx_test()?,
+                "user/cxx/test/cxx-test.needs",
+            )?;
         }
         for entry in &mut usr {
             if entry.path == "lib/os-release"
