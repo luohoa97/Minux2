@@ -5,9 +5,10 @@ use crate::{
     Result, built, check, download, root, sysroot,
     toolchain::{self, TARGET},
 };
+use build_c::clang::tool;
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -28,7 +29,7 @@ pub fn build() -> Result<()> {
     hash.update(fs::read(&script)?);
     let hash = format!("{:x}", hash.finalize());
 
-    let compiler = env::var("CC").unwrap_or_else(|_| "cc".into());
+    let compiler = tool("clang");
     let own = output(Command::new(&compiler).arg("-print-file-name=include"))?;
     let headers = root().join("user/libc-shim/include");
     let flags = format!(
@@ -47,6 +48,7 @@ pub fn build() -> Result<()> {
             // Its build script looks for this, and not for the option.
             .env("CARGO_TARGET_DIR", target.join("fish"))
             .env("CC_x86_64_unknown_minux", compiler)
+            .env("AR_x86_64_unknown_minux", tool("llvm-ar"))
             .env("CFLAGS_x86_64_unknown_minux", flags)
             .env("CARGO_PROFILE_RELEASE_LTO", "false")
             .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "2")

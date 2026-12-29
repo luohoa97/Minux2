@@ -14,7 +14,7 @@ fn main() {
         // It has one of these on purpose.
         // Its own build does that too. Without it, `cksum` reads outside of its table.
         .flag("-funsigned-char")
-        .flag("-Wno-discarded-qualifiers")
+        .flag("-Wno-incompatible-pointer-types-discards-qualifiers")
         .flag("-include")
         .flag(&format!("{dir}/glue/linux.h"))
         .flag("-ffunction-sections")

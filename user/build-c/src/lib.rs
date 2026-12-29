@@ -1,6 +1,7 @@
 //! Compiles C code for Minux, against the headers in `libc-shim`. For build
 //! scripts.
 
+pub mod clang;
 mod record;
 
 use record::Record;
@@ -19,6 +20,8 @@ use std::{
 /// No AVX, which Minux doesn't save when it switches threads, and none of the
 /// extras that need more from a C library.
 const FLAGS: &[&str] = &[
+    // What the headers and the ports expect, wherever this gets built.
+    "--target=x86_64-unknown-linux-gnu",
     "-c",
     "-O2",
     "-march=x86-64",
@@ -41,22 +44,16 @@ const C_FLAGS: &[&str] = &[
     "-ffreestanding",
     // Freestanding turns these off, but the C library has the real ones.
     "-fbuiltin",
-    // GCC 14 and later refuse these anyway. Older ones only warn, which nobody sees.
+    // Clang refuses most of these anyway, but a `-Wno-` could turn them off.
     "-Werror=implicit-function-declaration",
     "-Werror=implicit-int",
     "-Werror=int-conversion",
     "-Werror=incompatible-pointer-types",
+    // Clang counts a missing `const` as one of those.
+    "-Wno-error=incompatible-pointer-types-discards-qualifiers",
 ];
 
-/// The compiler brings the headers of its C++ library along.
-const CPP_FLAGS: &[&str] = &[
-    "-std=gnu++17",
-    "-nostdinc++",
-    // On most computers, those headers expect glibc. Minux is like version 2.23 in one way: it
-    // has no functions called isinf and isnan, which some compilers look for otherwise.
-    "-D__GLIBC_PREREQ(major,minor)=((minor)==23)",
-    "-D__locale_t=locale_t",
-];
+const CPP_FLAGS: &[&str] = &["-std=gnu++17", "-nostdinc++"];
 
 /// C and C++ files that become one static library. Those that end in `.cc` or `.cpp` are C++.
 pub struct Library {
@@ -120,7 +117,7 @@ impl Library {
     /// Compiles everything, and links it into whatever uses this crate. Files that
     /// come out the same as last time aren't compiled again, see [`record`].
     pub fn compile(self, name: &str) {
-        println!("cargo:rerun-if-env-changed=AR");
+        println!("cargo:rerun-if-env-changed={}", clang::VARIABLE);
         let out = PathBuf::from(variable("OUT_DIR"));
         let includes = self.includes;
         for dir in includes.iter().chain([&headers()]) {
@@ -152,7 +149,7 @@ impl Library {
         }
         let headers = Mutex::new(BTreeSet::new());
         let compile =
-            |(object, compiler, record, arguments): &(PathBuf, &String, Record, Vec<_>)| {
+            |(object, compiler, record, arguments): &(PathBuf, &PathBuf, Record, Vec<_>)| {
                 let used = record.up_to_date(object).unwrap_or_else(|| {
                     record.compile(object, |list| {
                         let mut command = Command::new(compiler);
@@ -184,21 +181,21 @@ impl Library {
         let library = out.join(format!("lib{name}.a"));
         // It would keep files that are gone.
         let _ = fs::remove_file(&library);
-        let archiver = env::var("AR").unwrap_or_else(|_| "ar".into());
+        let archiver = clang::tool("llvm-ar");
         let status = Command::new(&archiver)
             .arg("crs")
             .arg(&library)
             .args(objects.iter().map(|(object, ..)| object))
             .status()
-            .unwrap_or_else(|e| panic!("{name} needs {archiver}: {e}"));
-        assert!(status.success(), "{archiver} can't make {name}");
+            .unwrap_or_else(|e| panic!("can't run {}: {e}", archiver.display()));
+        assert!(status.success(), "llvm-ar can't make {name}");
         println!("cargo:rustc-link-search=native={}", out.display());
         println!("cargo:rustc-link-lib=static={name}");
     }
 }
 
 struct Compiler {
-    command: String,
+    command: PathBuf,
     flags: &'static [&'static str],
     /// Where it finds headers, its own last.
     includes: Vec<PathBuf>,
@@ -208,29 +205,26 @@ struct Compiler {
 
 impl Compiler {
     fn c(name: &str, includes: &[PathBuf]) -> Self {
-        println!("cargo:rerun-if-env-changed=CC");
-        let command = env::var("CC").unwrap_or_else(|_| "cc".into());
         let mut includes = includes.to_vec();
         includes.push(headers());
-        Self::new(name, command, C_FLAGS, includes)
+        Self::new(name, clang::tool("clang"), C_FLAGS, includes)
     }
 
     fn cpp(name: &str, includes: &[PathBuf]) -> Self {
-        println!("cargo:rerun-if-env-changed=CXX");
-        let command = env::var("CXX").unwrap_or_else(|_| "c++".into());
         // They come before the C library's, because some wrap those with the same name.
         let mut includes = includes.to_vec();
-        includes.extend(cpp_headers(name, &command));
+        includes.extend(cpp_headers());
         includes.push(headers());
-        Self::new(name, command, CPP_FLAGS, includes)
+        Self::new(name, clang::tool("clang++"), CPP_FLAGS, includes)
     }
 
     fn new(
         name: &str,
-        command: String,
+        command: PathBuf,
         flags: &'static [&'static str],
         mut includes: Vec<PathBuf>,
     ) -> Self {
+        println!("cargo:rerun-if-changed={}", command.display());
         let own = output(name, &command, &["-print-file-name=include"]).stdout;
         let own = String::from_utf8(own).unwrap();
         let version = output(name, &command, &["--version"]).stdout;
@@ -250,22 +244,19 @@ fn headers() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../libc-shim/include")
 }
 
-/// The directories with the headers of the compiler's own C++ library. It only says where it
-/// looks for all headers, and the others there are for this computer's C library.
-fn cpp_headers(name: &str, compiler: &str) -> Vec<PathBuf> {
-    let search = output(name, compiler, &["-E", "-v", "-x", "c++", "/dev/null"]).stderr;
-    let search = String::from_utf8_lossy(&search);
-    let lines = search.lines().filter_map(|line| line.strip_prefix(' '));
-    let dirs = lines.map(|line| PathBuf::from(line.trim()));
-    let is_cpp = |dir: &PathBuf| dir.is_dir() && dir.components().any(|c| c.as_os_str() == "c++");
-    let dirs: Vec<_> = dirs.filter(is_cpp).collect();
-    assert!(!dirs.is_empty(), "{compiler} has no C++ library");
-    dirs
+/// Those of the C++ library, and before them its settings for Minux. Nothing here links that
+/// library, so it's only good for code that needs no more than headers.
+fn cpp_headers() -> [PathBuf; 2] {
+    let settings = Path::new(env!("CARGO_MANIFEST_DIR")).join("libc++");
+    [settings, clang::cpp_headers()]
 }
 
-fn output(name: &str, compiler: &str, arguments: &[&str]) -> Output {
+fn output(name: &str, compiler: &Path, arguments: &[&str]) -> Output {
     let output = Command::new(compiler).args(arguments).output();
-    output.unwrap_or_else(|e| panic!("{name} needs a compiler, but {compiler} fails: {e}"))
+    output.unwrap_or_else(|e| {
+        let compiler = compiler.display();
+        panic!("{name} can't run {compiler}: {e}. `cargo xtask build` downloads it")
+    })
 }
 
 /// Tells crates that depend on this one where its headers are. `links` in
@@ -276,8 +267,7 @@ pub fn export_headers(dirs: &[&str]) {
     println!("cargo:include={}", dirs.to_str().unwrap());
 }
 
-/// Before GCC 14, `-w` also turns off the errors in `FLAGS`. So code could compile here
-/// and nowhere else.
+/// It hides everything, also what turns out to be a bug.
 fn refuse_silence(flag: &str) {
     assert!(
         flag != "-w",
