@@ -31,7 +31,7 @@ struct Lines {
     ready: VecDeque<u8>,
     /// Whether the input ends after that. More can follow, if the program asks again.
     ends: bool,
-    /// Whether new input wakes this program, and not one that it started.
+    /// Whether new input is for this program, and not for one that it started.
     listens: bool,
     /// The same for a new size.
     watches_size: bool,
@@ -243,6 +243,21 @@ impl Lines {
         }
     }
 
+    fn hand_to(&mut self, group: i32) {
+        self.foreground = group;
+        // The others may have listened.
+        (self.listens, self.watches_size) = (false, false);
+        if group != processes::OWN_GROUP {
+            self.pass_to(group);
+        }
+    }
+
+    /// It's refused if this program didn't get to say that.
+    fn pass_to(&mut self, group: i32) {
+        self.listens = false;
+        let _ = self.terminal.pass_to(group as u32);
+    }
+
     /// Asks to hear about a new size, if the program does something about that.
     fn watch_size(&mut self) -> Result<(), Error> {
         if self.watches_size || signals::is_ignored(signals::SIGWINCH) {
@@ -345,12 +360,19 @@ pub fn resized() {
 
 /// Has a group of programs take over the terminal.
 pub fn hand_to(group: i32) {
-    with(|lines| lines.foreground = group);
+    with(|lines| lines.hand_to(group));
 }
 
-/// A capability for a program that also uses this terminal.
-pub fn share() -> Option<u64> {
-    with(|lines| lines.terminal.share().ok()).flatten()
+/// A capability for a program that also uses this terminal, in one of the groups. If this
+/// program has the terminal, so do the others in its group, until it reads again.
+pub fn share(group: i32) -> Option<u64> {
+    with(|lines| {
+        if group == processes::OWN_GROUP && lines.foreground == group {
+            lines.pass_to(group);
+        }
+        lines.terminal.share(group as u32).ok()
+    })
+    .flatten()
 }
 
 /// Call this when such a program ended. It may have left the terminal in any state.
@@ -400,11 +422,7 @@ pub unsafe fn control(request: u64, argument: *mut c_void) -> i32 {
                     });
                 }
                 TIOCGPGRP => argument.cast::<i32>().write(lines.foreground),
-                TIOCSPGRP => {
-                    lines.foreground = argument.cast::<i32>().read();
-                    // The others may have listened.
-                    (lines.listens, lines.watches_size) = (false, false);
-                }
+                TIOCSPGRP => lines.hand_to(argument.cast::<i32>().read()),
                 _ => return Err(Failure::BadArgument),
             }
         }
@@ -454,7 +472,7 @@ unsafe extern "C" fn tcsetattr(number: i32, when: i32, modes: *const Modes) -> i
         return set_errno(EINVAL);
     }
     with(|lines| {
-        if when == TCSAFLUSH {
+        if when == TCSAFLUSH && lines.foreground == processes::OWN_GROUP {
             let _ = lines.pull();
             lines.line.clear();
             lines.ready.clear();
