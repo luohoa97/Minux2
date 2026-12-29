@@ -1,8 +1,7 @@
 //! Reads a line from the keyboard, with a history.
 
 use abi::Error;
-use rt::keyboard::Key;
-use window::Terminal;
+use rt::{keyboard::Key, line, terminal::Terminal};
 
 const MAX_LINE: usize = 256;
 const MAX_HISTORY: usize = 16;
@@ -50,6 +49,9 @@ pub struct Editor {
     /// Older lines first.
     history: [Line; MAX_HISTORY],
     count: usize,
+    /// How many columns the prompt takes, and how many there are.
+    start: usize,
+    columns: usize,
 }
 
 impl Editor {
@@ -59,12 +61,17 @@ impl Editor {
             cursor: 0,
             history: [Line::EMPTY; MAX_HISTORY],
             count: 0,
+            start: 0,
+            columns: 1,
         }
     }
 
-    /// Lets the user edit a line until enter. After control and C, it's empty.
-    /// Returns nothing if someone closed the window.
-    pub fn read_line(&mut self, terminal: &mut Terminal) -> Result<Option<&str>, Error> {
+    /// Prints the prompt, and lets the user edit a line until enter. After control
+    /// and C, it's empty.
+    pub fn read_line(&mut self, terminal: &mut Terminal, prompt: &str) -> Result<&str, Error> {
+        terminal.print(prompt)?;
+        self.start = prompt.chars().count();
+        (self.columns, _) = terminal.size()?;
         self.line = Line::EMPTY;
         self.cursor = 0;
         // Which line of the history is shown. The new one comes after them, and
@@ -74,7 +81,6 @@ impl Editor {
         loop {
             let key = terminal.read()?;
             match key {
-                Key::CLOSE => return Ok(None),
                 Key::ENTER => break,
                 Key::INTERRUPT => {
                     self.move_to(terminal, self.line.length)?;
@@ -118,7 +124,7 @@ impl Editor {
         terminal.print("\n")?;
         self.remember();
         let line = str::from_utf8(self.line.text()).expect("it's ASCII");
-        Ok(Some(line))
+        Ok(line)
     }
 
     fn remember(&mut self) {
@@ -157,23 +163,37 @@ impl Editor {
     ) -> Result<(), Error> {
         terminal.write(&self.line.text()[self.cursor..])?;
         terminal.write(&[b' '; MAX_LINE][..spaces])?;
-        go_back(terminal, self.line.length + spaces - cursor)?;
-        self.cursor = cursor;
-        Ok(())
+        self.cursor = self.line.length + spaces;
+        if self.place(self.cursor).0 == 0 {
+            // After a full line, terminals only go to the next one for another
+            // character.
+            terminal.print(" \r")?;
+        }
+        self.move_to(terminal, cursor)
     }
 
     fn move_to(&mut self, terminal: &mut Terminal, cursor: usize) -> Result<(), Error> {
-        if cursor > self.cursor {
-            // Printing the characters again moves past them.
-            terminal.write(&self.line.text()[self.cursor..cursor])?;
-        } else {
-            go_back(terminal, self.cursor - cursor)?;
-        }
+        let (old, new) = (self.place(self.cursor), self.place(cursor));
+        let go = |from: usize, to: usize, back, forth| {
+            let (count, letter) = if to > from {
+                (to - from, forth)
+            } else {
+                (from - to, back)
+            };
+            match count {
+                0 => Ok(()),
+                _ => terminal.print(line!("\x1b[{count}{letter}").as_str()),
+            }
+        };
+        go(old.1, new.1, 'A', 'B')?;
+        go(old.0, new.0, 'D', 'C')?;
         self.cursor = cursor;
         Ok(())
     }
-}
 
-fn go_back(terminal: &mut Terminal, count: usize) -> Result<(), Error> {
-    terminal.write(&[0x08; MAX_LINE][..count])
+    /// The column of a place in the line, and how many rows it is below the prompt.
+    fn place(&self, cursor: usize) -> (usize, usize) {
+        let place = self.start + cursor;
+        (place % self.columns, place / self.columns)
+    }
 }

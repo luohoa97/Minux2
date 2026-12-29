@@ -178,8 +178,6 @@ pub struct Server {
     clients: [Option<Client>; MAX_CLIENTS],
     /// The topmost is the last.
     windows: List<Window, MAX_WINDOWS>,
-    /// Decides where the next window goes.
-    placed: i32,
     serial: u32,
     input: Input,
     /// What to draw again in each picture. Only the first `pictures` count.
@@ -207,7 +205,6 @@ impl Server {
             height,
             clients: [const { None }; MAX_CLIENTS],
             windows: List::EMPTY,
-            placed: 0,
             serial: 0,
             input: Input::new(width / 2, height / 2),
             damage: [List::EMPTY; MAX_PICTURES],

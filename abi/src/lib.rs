@@ -16,8 +16,8 @@
 //! [`ACCEPT_CAPABILITY`] in `r13` and has a free handle, which then arrives in
 //! `r12`. In every other case it gets [`NO_CAPABILITY`].
 //!
-//! The upper half of `r13` limits how long [`CALL`], [`RECV`], [`REPLY_RECV`]
-//! and [`WAIT`] block, in milliseconds. After that they fail with
+//! The upper half of `r13` limits how long [`CALL`], [`RECV`], [`REPLY_RECV`],
+//! [`WAIT`] and [`RECV_OR_WAIT`] block, in milliseconds. After that they fail with
 //! [`Error::TimedOut`]. Zero means no limit. A server may still be working on a
 //! call that timed out, but its reply goes nowhere.
 
@@ -158,6 +158,10 @@ pub const MAP_REGISTERS: u64 = 35;
 /// A device can reach all memory, so whoever controls one is trusted with
 /// everything. It must also stop before the frame is used for something else.
 pub const FRAME_ADDRESS: u64 = 36;
+/// Does [`RECV`] on the endpoint in `rdi` and [`WAIT`] on the notification in `rsi`
+/// at once. If there are bits, before a call or while it waits for one, this fails
+/// with [`Error::Notified`] and returns them in `rdi`.
+pub const RECV_OR_WAIT: u64 = 37;
 
 pub const FILE_NAME: usize = 16;
 
@@ -222,6 +226,8 @@ pub enum Error {
     TimedOut = 17,
     /// This computer has none, or the kernel can't use it.
     NoDevice = 18,
+    /// Not a mistake: [`RECV_OR_WAIT`] got bits instead of a call.
+    Notified = 19,
 }
 
 impl Error {
@@ -245,6 +251,7 @@ impl Error {
             16 => Self::TooManyThreads,
             17 => Self::TimedOut,
             18 => Self::NoDevice,
+            19 => Self::Notified,
             _ => return None,
         })
     }

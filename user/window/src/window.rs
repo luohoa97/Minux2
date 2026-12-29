@@ -10,7 +10,8 @@ use rt::{
     Endpoint, clock,
     console::{Cells, Console, NO_CELLS},
     keyboard::Key,
-    layout,
+    layout, shell,
+    start::capability,
 };
 use wayland::{
     protocol::{
@@ -97,7 +98,22 @@ pub struct Window {
 }
 
 impl Window {
-    /// Opens a window for content of this size in pixels.
+    /// Opens a window with what the shell gave this program. Returns nothing if
+    /// there are no windows.
+    ///
+    /// # Safety
+    /// A program may only ever open one.
+    pub unsafe fn from_shell(title: &'static str, size: (u32, u32)) -> Result<Option<Self>, Error> {
+        let Ok(compositor) = capability(shell::COMPOSITOR) else {
+            return Ok(None);
+        };
+        let (space, memory) = (capability(shell::SPACE)?, capability(shell::MEMORY)?);
+        // SAFETY: the caller promises that there is only one.
+        unsafe { Self::open(Endpoint(compositor), space, memory, title, size) }.map(Some)
+    }
+
+    /// Opens a window for content of this size in pixels. `space` is the program's
+    /// own address space, and `memory` is untyped memory, about 16 frames.
     ///
     /// # Safety
     /// A program may only ever open one.
@@ -177,12 +193,20 @@ impl Window {
         self.connection.send(request)
     }
 
+    /// Everything works like in [`rt::display`]. What was drawn may only show up in
+    /// [`Self::read`].
     pub fn console(&mut self) -> &mut Console<Buffers> {
         &mut self.console
     }
 
     pub fn notification(&self) -> rt::Notification {
         self.connection.notification()
+    }
+
+    /// When a key that is held down counts as pressed again. [`Self::read`] must
+    /// run then.
+    pub fn next_repeat(&self) -> Option<u64> {
+        self.held.map(|held| held.next)
     }
 
     /// Takes the bits of the notification that aren't for the window.
@@ -252,8 +276,7 @@ impl Window {
             if self.other != 0 || end.is_some_and(|end| now >= end) {
                 return Ok(None);
             }
-            let repeats = self.held.map(|held| held.next);
-            self.wait([end, repeats].into_iter().flatten().min())?;
+            self.wait([end, self.next_repeat()].into_iter().flatten().min())?;
         }
     }
 

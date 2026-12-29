@@ -412,6 +412,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "printenv"
+version = "0.1.0"
+dependencies = [
+ "rt",
+]
+
+[[package]]
 name = "probe"
 version = "0.1.0"
 dependencies = [
@@ -451,6 +458,7 @@ dependencies = [
  "elf",
  "files-protocol",
  "start-page",
+ "vt",
  "wayland",
 ]
 
@@ -485,7 +493,6 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "rt",
- "window",
 ]
 
 [[package]]
@@ -539,6 +546,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "terminal"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "vt",
+ "window",
+]
+
+[[package]]
 name = "tests"
 version = "0.1.0"
 dependencies = [
@@ -586,6 +603,10 @@ dependencies = [
  "abi",
  "rt",
 ]
+
+[[package]]
+name = "vt"
+version = "0.1.0"
 
 [[package]]
 name = "wasm-bindgen"

@@ -13,7 +13,6 @@ bench = false
 [dependencies]
 abi = { path = "../../abi" }
 rt = { path = "../rt" }
-window = { path = "../window" }
 
 [lints]
 workspace = true

@@ -9,8 +9,9 @@ pub const MAX_FILES: usize = 4;
 pub struct Needs<'a> {
     /// `window`: a way to open windows.
     pub window: bool,
-    /// `screen`: without windows, it can use the whole screen and the keyboard.
-    pub screen: bool,
+    /// `console`: the terminal of whoever starts it. Together with `window`, it's
+    /// only for when there are no windows.
+    pub console: bool,
     /// `memory` and a number: untyped memory, in frames.
     pub memory: u64,
     /// `file` and a name: a file, only to read.
@@ -22,7 +23,7 @@ impl<'a> Needs<'a> {
     pub fn parse(text: &'a str) -> Result<Self, usize> {
         let mut needs = Self {
             window: false,
-            screen: false,
+            console: false,
             memory: 0,
             files: [None; MAX_FILES],
         };
@@ -38,7 +39,7 @@ impl<'a> Needs<'a> {
     fn add(&mut self, line: &'a str) -> Option<()> {
         match line.split_once(' ').unwrap_or((line, "")) {
             ("window", "") => self.window = true,
-            ("screen", "") => self.screen = true,
+            ("console", "") => self.console = true,
             ("memory", frames) => self.memory = frames.parse().ok()?,
             ("file", name) if !name.is_empty() => {
                 *self.files.iter_mut().find(|file| file.is_none())? = Some(name);

@@ -99,8 +99,10 @@ enum State {
     AwaitingReply {
         server: usize,
     },
+    /// Takes a call, or the bits of the notification if there is one.
     Receiving {
         endpoint: ObjectId,
+        notification: Option<ObjectId>,
         ticket: u64,
     },
     Waiting {
@@ -110,12 +112,17 @@ enum State {
 }
 
 impl State {
-    /// The endpoint or notification that a blocked thread waits on.
-    fn waits_on(self) -> Option<ObjectId> {
+    /// Whether a blocked thread waits on this endpoint or notification.
+    fn waits_on(self, object: ObjectId) -> bool {
         match self {
-            Self::Free | Self::AwaitingReply { .. } => None,
-            Self::Calling { endpoint, .. } | Self::Receiving { endpoint, .. } => Some(endpoint),
-            Self::Waiting { notification, .. } => Some(notification),
+            Self::Free | Self::AwaitingReply { .. } => false,
+            Self::Calling { endpoint, .. } => endpoint == object,
+            Self::Receiving {
+                endpoint,
+                notification,
+                ..
+            } => endpoint == object || notification == Some(object),
+            Self::Waiting { notification, .. } => notification == object,
         }
     }
 }
@@ -156,6 +163,27 @@ pub enum WaitOutcome {
     Block,
 }
 
+/// What [`Router::receive_or_wait`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum EitherOutcome {
+    /// As in [`ReceiveOutcome`].
+    Deliver { caller: usize, badge: u64 },
+    /// As in [`WaitOutcome`].
+    Ready { bits: u64 },
+    /// The thread blocks until there is one of these.
+    Block,
+}
+
+/// A thread that a notification woke up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Woken {
+    pub thread: usize,
+    /// What it must get.
+    pub bits: u64,
+    /// Whether it would also have taken a call.
+    pub received: bool,
+}
+
 /// The server must answer its current caller first.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ReplyPending;
@@ -173,7 +201,9 @@ impl<const THREADS: usize> Router<THREADS> {
     pub fn call(&mut self, caller: usize, to: Sender) -> CallOutcome {
         self.assert_free(caller);
         let receiving = |state| match state {
-            State::Receiving { endpoint, ticket } if endpoint == to.endpoint => Some(ticket),
+            State::Receiving {
+                endpoint, ticket, ..
+            } if endpoint == to.endpoint => Some(ticket),
             _ => None,
         };
         if let Some(server) = self.first(receiving) {
@@ -213,9 +243,37 @@ impl<const THREADS: usize> Router<THREADS> {
         }
         self.states[server] = State::Receiving {
             endpoint: from.endpoint,
+            notification: None,
             ticket: self.take_ticket(),
         };
         Ok(ReceiveOutcome::Block)
+    }
+
+    /// Like [`Self::receive`] and [`Self::wait`] at once. Bits come before calls.
+    pub fn receive_or_wait(
+        &mut self,
+        server: usize,
+        from: Receiver,
+        on: Waiter,
+        pending: &mut u64,
+    ) -> Result<EitherOutcome, ReplyPending> {
+        self.assert_free(server);
+        if self.callers[server].is_some() {
+            return Err(ReplyPending);
+        }
+        if *pending != 0 {
+            let bits = core::mem::take(pending);
+            return Ok(EitherOutcome::Ready { bits });
+        }
+        Ok(match self.receive(server, from)? {
+            ReceiveOutcome::Deliver { caller, badge } => EitherOutcome::Deliver { caller, badge },
+            ReceiveOutcome::Block => {
+                if let State::Receiving { notification, .. } = &mut self.states[server] {
+                    *notification = Some(on.notification);
+                }
+                EitherOutcome::Block
+            }
+        })
     }
 
     /// Ends the call that `server` is handling. Returns the caller, which must
@@ -229,7 +287,7 @@ impl<const THREADS: usize> Router<THREADS> {
 
     /// Adds the badge to the `pending` bits of the notification it is for. If a
     /// thread was waiting, returns it with the bits it must get when it wakes.
-    pub fn notify(&mut self, to: Notifier, pending: &mut u64) -> Option<(usize, u64)> {
+    pub fn notify(&mut self, to: Notifier, pending: &mut u64) -> Option<Woken> {
         *pending |= to.badge;
         if *pending == 0 {
             return None;
@@ -239,10 +297,20 @@ impl<const THREADS: usize> Router<THREADS> {
                 notification,
                 ticket,
             } if notification == to.notification => Some(ticket),
+            State::Receiving {
+                notification,
+                ticket,
+                ..
+            } if notification == Some(to.notification) => Some(ticket),
             _ => None,
         })?;
+        let received = matches!(self.states[thread], State::Receiving { .. });
         self.states[thread] = State::Free;
-        Some((thread, core::mem::take(pending)))
+        Some(Woken {
+            thread,
+            bits: core::mem::take(pending),
+            received,
+        })
     }
 
     /// Takes all the `pending` bits of a notification, or waits for some.
@@ -282,7 +350,7 @@ impl<const THREADS: usize> Router<THREADS> {
     pub fn release(&mut self, object: ObjectId) -> [bool; THREADS] {
         let mut released = [false; THREADS];
         for (state, released) in self.states.iter_mut().zip(&mut released) {
-            if state.waits_on() == Some(object) {
+            if state.waits_on(object) {
                 *state = State::Free;
                 *released = true;
             }
@@ -422,8 +490,48 @@ mod tests {
         );
         assert_eq!(router.wait(0, on, &mut pending), WaitOutcome::Block);
         assert_eq!(router.notify(notifier(0), &mut pending), None);
-        assert_eq!(router.notify(notifier(2), &mut pending), Some((0, 2)));
+        let woken = Woken {
+            thread: 0,
+            bits: 2,
+            received: false,
+        };
+        assert_eq!(router.notify(notifier(2), &mut pending), Some(woken));
         assert_eq!(pending, 0);
+    }
+
+    #[test]
+    fn a_server_takes_calls_or_bits() {
+        let notification = ObjectId::new(2, 0);
+        let (notifier, on) = (Notifier::new(notification, 4), Waiter::new(notification));
+        let mut router = Router::<2>::new();
+        let mut pending = 0;
+        let receive = |router: &mut Router<2>, pending: &mut u64| {
+            router.receive_or_wait(1, FROM, on, pending)
+        };
+        assert_eq!(receive(&mut router, &mut pending), Ok(EitherOutcome::Block));
+        let woken = Woken {
+            thread: 1,
+            bits: 4,
+            received: true,
+        };
+        assert_eq!(router.notify(notifier, &mut pending), Some(woken));
+
+        // It doesn't wait for a call any more, so this one waits, after the bits.
+        assert_eq!(router.call(0, TO), CallOutcome::Block);
+        assert_eq!(router.notify(notifier, &mut pending), None);
+        let bits = Ok(EitherOutcome::Ready { bits: 4 });
+        assert_eq!(receive(&mut router, &mut pending), bits);
+        let call = Ok(EitherOutcome::Deliver {
+            caller: 0,
+            badge: 7,
+        });
+        assert_eq!(receive(&mut router, &mut pending), call);
+        assert_eq!(receive(&mut router, &mut pending), Err(ReplyPending));
+        assert_eq!(router.reply(1), Some(0));
+
+        // Without one of the two, there is nothing to wait for.
+        assert_eq!(receive(&mut router, &mut pending), Ok(EitherOutcome::Block));
+        assert_eq!(router.release(notification), [false, true]);
     }
 }
 
@@ -569,6 +677,54 @@ mod proofs {
         assert!(router.valid());
     }
 
+    /// The same goes for a server that also takes bits, and those are the ones
+    /// that were set.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn receive_or_wait_takes_only_what_is_there() {
+        let mut router = any_router();
+        let before = router.states;
+        let server = any_free_thread(&router);
+        let (from, on) = (Receiver::new(kani::any()), Waiter::new(kani::any()));
+        let old: u64 = kani::any();
+        let mut pending = old;
+        let outcome = router.receive_or_wait(server, from, on, &mut pending);
+        kani::cover!(matches!(outcome, Ok(EitherOutcome::Deliver { .. })));
+        kani::cover!(matches!(outcome, Ok(EitherOutcome::Ready { .. })));
+
+        let other = any_thread();
+        kani::assume(other != server);
+        let mut same = router.states[other] == before[other];
+        match outcome {
+            Ok(EitherOutcome::Deliver { caller, badge }) => {
+                assert!(matches!(
+                    before[caller],
+                    State::Calling { endpoint, badge: b, .. }
+                        if endpoint == from.endpoint && b == badge
+                ));
+                assert!(router.states[caller] == State::AwaitingReply { server });
+                assert!(router.states[server] == State::Free && old == 0);
+                same |= other == caller;
+            }
+            Ok(EitherOutcome::Ready { bits }) => {
+                assert!(bits == old && old != 0);
+                assert!(router.states[server] == State::Free);
+            }
+            Ok(EitherOutcome::Block) => {
+                assert!(old == 0);
+                assert!(matches!(
+                    router.states[server],
+                    State::Receiving { endpoint, notification, .. }
+                        if endpoint == from.endpoint && notification == Some(on.notification)
+                ));
+            }
+            Err(ReplyPending) => assert!(router.states[server] == State::Free),
+        }
+        assert!(same);
+        assert!(pending == if outcome.is_err() { old } else { 0 });
+        assert!(router.valid());
+    }
+
     /// A reply only reaches the thread that waits for this server, and works once.
     #[kani::proof]
     #[kani::unwind(4)]
@@ -604,11 +760,20 @@ mod proofs {
 
         let other = any_thread();
         match result {
-            Some((thread, bits)) => {
-                assert!(matches!(
-                    before[thread],
-                    State::Waiting { notification, .. } if notification == to.notification
-                ));
+            Some(Woken {
+                thread,
+                bits,
+                received,
+            }) => {
+                assert!(match before[thread] {
+                    State::Waiting { notification, .. } => {
+                        notification == to.notification && !received
+                    }
+                    State::Receiving { notification, .. } => {
+                        notification == Some(to.notification) && received
+                    }
+                    _ => false,
+                });
                 assert!(bits == old | to.badge && bits != 0 && pending == 0);
                 assert!(router.states[thread] == State::Free);
                 assert!(other == thread || router.states[other] == before[other]);
@@ -686,9 +851,12 @@ mod proofs {
         let released = router.release(object);
         let thread = any_thread();
         let waited = match before[thread] {
-            State::Calling { endpoint, .. } | State::Receiving { endpoint, .. } => {
-                endpoint == object
-            }
+            State::Calling { endpoint, .. } => endpoint == object,
+            State::Receiving {
+                endpoint,
+                notification,
+                ..
+            } => endpoint == object || notification == Some(object),
             State::Waiting { notification, .. } => notification == object,
             State::Free | State::AwaitingReply { .. } => false,
         };

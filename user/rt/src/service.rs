@@ -1,6 +1,6 @@
 //! What init gives every program it starts.
 
-use crate::{Endpoint, Extra, Message, Notification, Received, object::delete, reply};
+use crate::{Endpoint, Event, Extra, Message, Notification, Received, object::delete, reply};
 use abi::Error;
 use core::num::NonZeroU32;
 
@@ -47,6 +47,26 @@ impl Calls {
                 delete(handle)?;
             }
             reply(Message::default())?;
+        }
+    }
+
+    /// Like [`Endpoint::recv_or_wait`]. Answer callers with [`crate::reply`] first.
+    pub fn recv_or_wait(
+        self,
+        accept: bool,
+        notification: Notification,
+        limit: Option<NonZeroU32>,
+    ) -> Result<Event, Error> {
+        loop {
+            match self.0.recv_or_wait(accept, notification, limit)? {
+                Event::Call(request) if request.message.label == PING => {
+                    if let Some(handle) = request.capability {
+                        delete(handle)?;
+                    }
+                    reply(Message::default())?;
+                }
+                event => return Ok(event),
+            }
         }
     }
 

@@ -12,6 +12,7 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
 cargo xtask run weston # with the real Weston instead of Easton
 cargo xtask run console # without windows: the shell has the whole screen
+cargo xtask run headless # without a screen: the shell is in your terminal
 cargo xtask run blood # with the Blood service instead (x86-64 Linux only)
 cargo xtask test   # boot once per test and check the output and exit code (needs Blood too)
 cargo xtask verify # run the Kani proofs (takes several minutes)
@@ -19,7 +20,7 @@ cargo xtask build  # only build target/images/minux.iso
 cargo xtask test snake # only the tests with this in their name
 ```
 
-`run` boots into a shell in a window. Type `help` for its commands, or `snake` or `doom` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
+`run` boots into a shell in a window. Type `help` for its commands, or `snake` or `doom` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -36,17 +37,18 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `wayland/` | The Wayland message format and numbers, for any compositor or client |
 | `user/rt/` | Runtime library for programs: syscalls, the program loader, and how to talk to the services |
 | `user/init/` | The first program. Its service list in `src/services.rs` says what runs and what each program may use |
-| `user/names/`, `user/serial/` | The name server and the serial driver |
+| `user/names/`, `user/serial/` | The name server and the serial driver, which can be the shell's terminal too |
 | `user/easton/` | The compositor. Its rules for windows, input and drawing are in `core/`, with unit tests that run on your computer |
-| `user/window/` | A library for programs that run in a window, or on the whole screen |
+| `user/terminal/` | The terminal: draws text in a window or on the whole screen, and takes the keys for the shell and its programs. What escape codes do is in `user/rt/vt/`, with unit tests that run on your computer |
+| `user/window/` | A library for programs that run in a window |
 | `user/files/` | The file service. Its rules are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
 | `user/ext2/` | The ext2 file system, with unit tests that run on your computer. The build uses it too, to make disks |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `image/` | The files that Minux starts with |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
-| `user/hang/` | Opens a window and hangs, to try the shell's `stop` on |
-| `user/shell/`, `user/snake/` | The shell, and Snake, which gets only a way to open windows, or the screen and the keyboard. Its rules are in `game/`, with unit tests that run on your computer |
+| `user/hang/`, `user/printenv/` | Hangs, to try Ctrl-C in the shell on, and prints the environment variables |
+| `user/shell/`, `user/snake/` | The shell, which only reads and writes text, and Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
@@ -79,6 +81,7 @@ Each proof starts from any valid state and shows that one operation is correct a
 | A call only reaches a thread receiving on that endpoint, with the badge from the caller's capability | 3 threads |
 | A reply only reaches the thread that called this server, and only once | 3 threads |
 | Notification bits only reach a thread waiting for that notification, and none are lost | 3 threads |
+| A thread that waits for calls and a notification at once gets one or the other, and only what was there for it | 3 threads |
 | When a call or wait times out, no message, reply or notification can reach that thread any more, and no other thread is affected | 3 threads |
 | When a server ends, its caller is released, and when an endpoint or notification is destroyed, no thread stays blocked on it | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
@@ -115,7 +118,7 @@ The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7
 
 - There is no sound, and the mouse does nothing in the game.
 - Saved games are gone when Doom ends, because the shell hands it no directory yet.
-- The program and its data are files that the bootloader loads with the kernel. The kernel makes one read-only capability for each, init gives both to the shell, and Doom only gets the one for its data.
+- The program and its data are files that the bootloader loads with the kernel. The kernel makes one read-only capability for each, init gives them to the shell, and Doom only gets the one for its data.
 - Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is in the image too.
 
 ## Files
@@ -151,8 +154,13 @@ The driver in `user/disk/` only moves blocks. The disk reads and writes memory b
 
 ## Limits of the shell
 
-- It doesn't use the file service yet. It contains the programs it can start, except Doom, and it forgets its history when you leave it.
-- In a window, it runs up to three programs at a time, and `stop` ends one that hangs. Without windows, it waits for a program to end, and nothing can stop one that hangs, short of restarting Minux.
+- It doesn't use the file service yet. It finds programs by name among the files that the bootloader loads with the kernel. A small file beside each program, such as `user/doom/doom.needs`, says what it needs, and it gets nothing else.
+- Environment variables are only settings. They never let a program do anything.
+- It forgets its history when you leave it.
+- It runs one program at a time and waits for it. Ctrl-C in the shell's terminal ends the program, even if that hangs, and closing the terminal ends both. What you type while a program with its own window runs is for the shell, which reads it afterwards.
+- `pstree` shows what init runs. The shell's own program is never there, because the shell waits while it runs.
+- The terminal shows only ASCII, and has no scrollback.
+- At the serial port, Minux can't know the terminal's size and assumes 80 by 24 characters. If nothing reads the port's output, its driver stops, and init restarts it with the shell.
 - US keyboard layout only.
 
 ## Limits of the Blood service

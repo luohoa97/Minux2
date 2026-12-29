@@ -528,6 +528,20 @@ fn windows_can_be_moved() {
 }
 
 #[test]
+fn a_new_window_takes_the_first_free_place() {
+    let mut test = Test::new();
+    let first = test.window((10, 10), 0);
+    let second = test.window((10, 10), 0);
+    let (place, next) = (test.position(first), test.position(second));
+    assert_ne!(place, next);
+    test.server.disconnect(&mut test.host, first);
+    let third = test.window((10, 10), 0);
+    assert_eq!(test.position(third), place);
+    let fourth = test.window((10, 10), 0);
+    assert!(![place, next].contains(&test.position(fourth)));
+}
+
+#[test]
 fn drops_clients_that_break_the_rules() {
     // Before the first configure event is acknowledged, there is no buffer.
     let mut test = Test::new();

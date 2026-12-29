@@ -1,7 +1,7 @@
 //! A small C library on top of Minux, with its headers in `include/`.
 //!
 //! It has what Blood 0.0.26, Doom, Pixman and libxkbcommon link to, for programs with
-//! one thread. There are no environment variables or signals, so asking for one fails
+//! one thread. There are no signals, so asking for one fails
 //! the way it would on Linux. [`files`] says which files there are.
 //!
 //! Everything here works with the calling program's own capabilities.

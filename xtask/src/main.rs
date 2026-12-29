@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     env, fs,
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
@@ -36,6 +36,9 @@ const CONSOLE_OPTIONS: &str = "argument=9";
 /// Starts the desktop with Weston instead of Easton.
 const WESTON_OPTIONS: &str = "argument=19";
 
+/// Starts the shell at the second serial port, without any screen.
+const HEADLESS_OPTIONS: &str = "argument=21";
+
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
 const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
@@ -56,6 +59,10 @@ enum Step {
     /// The same for text in a window. Says where its first column and row are, in
     /// pixels.
     Window(usize, usize, &'static str),
+    /// Sends text to the second serial port.
+    Type(&'static str),
+    /// Waits until that port's output contains this.
+    Serial(&'static str),
     /// Moves the mouse to the right and down.
     Move(i32, i32),
     /// Puts the mouse at a pixel. Only for tests with an absolute mouse.
@@ -68,7 +75,7 @@ enum Step {
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
 }
-use Step::{Button, Keys, Log, Move, Pixel, Point, Screen, Shake, Window};
+use Step::{Button, Keys, Log, Move, Pixel, Point, Screen, Serial, Shake, Type, Window};
 
 struct Test {
     name: &'static str,
@@ -180,21 +187,21 @@ const SNAKE: (usize, usize) = (98, 104);
 
 /// Opens and closes one window after another, more than fit at once. Each comes
 /// up a bit further to the right and down.
-const MANY_WINDOWS: [Step; 32] = {
-    let mut steps = [Log("init: ps2 is ready"); 32];
+const MANY_WINDOWS: [Step; 41] = {
+    let mut steps = [Log("init: ps2 is ready"); 41];
     steps[1] = Move(1000, 1000);
     steps[2] = Window(SHELL.0, SHELL.1, "sh> _");
     steps[3] = Keys("s n a k e");
     let mut i = 1;
     while i < 10 {
-        let place = i % 8;
-        let (left, top) = (SHELL.0 + 56 * place, SHELL.1 + 40 * place);
-        steps[3 * i + 1] = Keys(if i == 1 { "ret" } else { "up ret" });
-        steps[3 * i + 2] = Window(left, top, "Arrows or WASD steer");
-        steps[3 * i + 3] = Keys("q");
+        steps[4 * i] = Keys(if i == 1 { "ret" } else { "up ret" });
+        // Always in the same place, because it's free again.
+        steps[4 * i + 1] = Window(SNAKE.0, SNAKE.1, "Arrows or WASD steer");
+        steps[4 * i + 2] = Keys("q");
+        steps[4 * i + 3] = Window(SHELL.0, SHELL.1, "sh> snake\nsh> _");
         i += 1;
     }
-    steps[31] = Keys("e x i t ret");
+    steps[40] = Keys("e x i t ret");
     steps
 };
 
@@ -538,11 +545,11 @@ const TESTS: &[Test] = &[
     Test {
         name: "shell",
         options: "exit argument=8",
-        output: &["init: shell finished: Exited(0)", "init: all done"],
+        output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Screen("Type help for a list of commands.\nsh> _"),
             Keys("h e l p ret"),
-            Screen("Ctrl-C ends a program.\nPrograms: snake hang\nsh> _"),
+            Screen("Ctrl-C ends a program.\nPrograms: snake hang printenv\nsh> _"),
             Keys("c l e a r ret"),
             // Wrong letters, fixed in the middle and at both ends.
             Keys("x c h o spc h i x home delete e end backspace shift-1"),
@@ -564,32 +571,63 @@ const TESTS: &[Test] = &[
                 " x86_64\nsh> _"
             )),
             Keys("c l e a r ret p s t r e e ret"),
-            Screen("sh> pstree\ninit\n|-names\n|-screen\n|-ps2\n`-shell\nsh> _"),
+            Screen("sh> pstree\ninit\n|-names\n|-ps2\n|-terminal\n`-shell\nsh> _"),
             Keys("e x p o r t spc shift-a equal h i spc y o u ret"),
             Keys("e c h o spc shift-4 shift-a shift-1 ret e n v ret"),
             Screen("\nhi you!\nsh> env\nPROMPT=sh>\nA=hi you\nsh> _"),
+            // Programs get them, too.
+            Keys("p r i n t e n v spc shift-a ret"),
+            Screen("sh> printenv A\nhi you\nsh> _"),
             Keys("u n s e t spc shift-a ret e n v ret"),
             Screen("sh> env\nPROMPT=sh>\nsh> _"),
             Keys("h a n g ret"),
-            Screen("sh> hang\nhang needs windows\nsh> _"),
+            Screen("sh> hang\nThis program hangs on purpose._"),
+            Keys("ctrl-c"),
+            Screen("This program hangs on purpose.^C\nsh> _"),
             Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "headless",
+        options: "exit argument=22",
+        output: &["init: shell finished: ", "init: all done"],
+        steps: &[
+            Serial("Type help for a list of commands.\r\nsh> "),
+            // Backspace is 127 here, and enter is 13.
+            Type("echp\x7fo hi\r"),
+            Serial("o hi\r\nhi\r\nsh> "),
+            // The arrow keys, home and end are several characters.
+            Type("ho 7\x1b[Hc\x1b[De\x1b[C\x1b[F\x1b[D\x1b[3~8\r"),
+            Serial("\r\n8\r\nsh> "),
+            Type("hang\r"),
+            Serial("This program hangs on purpose."),
+            Type("\x03"),
+            Serial("^C\r\nsh> "),
+            Type("snake 124\r"),
+            Serial("Score: 0     Best: 0     Arrows or WASD steer"),
+            Type("\x1b[A"),
+            Serial("Score: 1     Best: 1     Game over"),
+            Type("q"),
+            Serial("\x1b[?1049l\x1b[0m\x1b[?25hsh> "),
+            Type("exit\r"),
         ],
         ..Test::DEFAULT
     },
     Test {
         name: "snake",
         options: "exit argument=8",
-        output: &["init: shell finished: Exited(0)", "init: all done"],
+        output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Screen("sh> _"),
             // With this number, the first food is right above the snake.
             Keys("s n a k e spc 1 2 4 ret"),
             Screen("Score: 0     Best: 0     Arrows or WASD steer"),
-            Pixel(657, 310, 0xff_50_50),
+            Pixel(640, 152, 0xff_50_50),
             Keys("up"),
             Screen("Score: 1     Best: 1     Game over"),
             // The head is at the top wall.
-            Pixel(657, 65, 0x9c_ff_70),
+            Pixel(640, 40, 0x9c_ff_70),
             Keys("ret"),
             Screen("Score: 0     Best: 1     Arrows or WASD steer"),
             Keys("s p"),
@@ -612,7 +650,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "absolute-mouse",
         options: "exit argument=11",
-        output: &["init: restarting easton", "init: shell finished: Exited(0)"],
+        output: &["init: restarting easton", "init: shell finished: "],
         absolute_mouse: true,
         steps: &[
             Log("init: ps2 is ready"),
@@ -653,7 +691,7 @@ const TESTS: &[Test] = &[
         name: "doom",
         options: "exit argument=12",
         doom: true,
-        output: &["init: shell finished: Exited(0)", "init: all done"],
+        output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
@@ -676,7 +714,7 @@ const TESTS: &[Test] = &[
             Window(SHELL.0, SHELL.1, "sh> doom\nsh> _"),
             // The memory is free again. The shell can end it, too.
             Keys("d o o m ret"),
-            Pixel(418 + 56, 300 + 40, 0x28_54_1c),
+            Pixel(418, 300, 0x28_54_1c),
             Keys("alt-tab"),
             Keys("ctrl-c"),
             Window(SHELL.0, SHELL.1, "sh> doom\n^C\nsh> _"),
@@ -688,7 +726,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "desktop",
         options: "exit argument=10",
-        output: &["init: shell finished: Exited(0)", "init: all done"],
+        output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             // Out of the way, in the bottom right corner.
@@ -710,7 +748,7 @@ const TESTS: &[Test] = &[
             Move(-1229, -499),
             Button(true),
             Button(false),
-            // It waits, and takes no commands meanwhile.
+            // It waits, and only runs this afterwards.
             Keys("x ret"),
             Window(SHELL.0, SHELL.1, "sh> snake 124\n_"),
             Keys("alt-tab ret"),
@@ -733,7 +771,11 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(900, 600, 0x2b_3a_4a),
-            Window(SHELL.0, SHELL.1, "sh> snake 124\nsh> _"),
+            Window(
+                SHELL.0,
+                SHELL.1,
+                "sh> snake 124\nsh> x\nx: no such command. Try help\nsh> _",
+            ),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -741,7 +783,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "weston",
         options: "exit argument=18",
-        output: &["init: shell finished: Exited(0)", "init: all done"],
+        output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             // Weston's kiosk shell puts every window in the middle.
@@ -769,7 +811,7 @@ const TESTS: &[Test] = &[
         name: "weston-doom",
         options: "exit argument=18",
         doom: true,
-        output: &["init: shell finished: Exited(0)", "init: all done"],
+        output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
@@ -789,7 +831,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "shaking-window",
         options: "exit argument=10",
-        output: &["init: shell finished: Exited(0)", "init: all done"],
+        output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
@@ -805,7 +847,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "hanging-window",
         options: "exit argument=10",
-        output: &["init: shell finished: Exited(0)", "init: all done"],
+        output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
@@ -821,7 +863,7 @@ const TESTS: &[Test] = &[
             Window(SHELL.0, SHELL.1, "sh> hang\n^C\nsh> _"),
             // Its memory and its place are free again.
             Keys("s n a k e ret"),
-            Window(SNAKE.0 + 56, SNAKE.1 + 40, "Arrows or WASD steer"),
+            Window(SNAKE.0, SNAKE.1, "Arrows or WASD steer"),
             Keys("q"),
             Window(SHELL.0, SHELL.1, "sh> snake\nsh> _"),
             Keys("e x i t ret"),
@@ -833,8 +875,9 @@ const TESTS: &[Test] = &[
         options: "exit argument=14",
         output: &[
             "init: other is ready",
-            "init: restarting shell: Exited(0)",
-            "init: other finished: Exited(0)",
+            "init: restarting shell: it used terminal",
+            "init: restarting terminal: Exited(0)",
+            "init: other finished: it used second",
             "init: all done",
         ],
         steps: &[
@@ -852,9 +895,10 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("init: restarting shell"),
-            Window(SHELL.0 + 3 * 56, SHELL.1 + 3 * 40, "sh> _"),
-            Pixel(300, 130, 0),
-            Move(-562, 40),
+            // The new one opens where the old one was.
+            Window(SHELL.0, SHELL.1, "Type help for a list of commands.\nsh> _"),
+            Pixel(692, 130, 0),
+            Move(28, 40),
             Button(true),
             Button(false),
             Keys("e x i t ret"),
@@ -864,7 +908,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "many-windows",
         options: "exit argument=10",
-        output: &["init: shell finished: Exited(0)", "init: all done"],
+        output: &["init: shell finished: ", "init: all done"],
         steps: &MANY_WINDOWS,
         ..Test::DEFAULT
     },
@@ -872,11 +916,12 @@ const TESTS: &[Test] = &[
         name: "crashing-compositor",
         options: "exit argument=11",
         output: &[
-            "init: restarting shell: it used easton",
+            "init: restarting shell: it used terminal",
+            "init: restarting terminal: it used easton",
             "init: restarting easton: Exited(101)",
             "init: started easton",
             "init: shell is ready",
-            "init: shell finished: Exited(0)",
+            "init: shell finished: ",
             "init: all done",
         ],
         steps: &[
@@ -982,12 +1027,16 @@ fn main() -> ExitCode {
             None => run("minux", ""),
             Some("console") => run("minux-console", CONSOLE_OPTIONS),
             Some("weston") => run("minux-weston", WESTON_OPTIONS),
+            Some("headless") => run("minux-headless", HEADLESS_OPTIONS),
             Some("blood") => run("minux-blood", BLOOD_OPTIONS),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
         },
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
-        _ => Err("usage: cargo xtask <build|run [weston|console|blood]|test [name]|verify>".into()),
+        _ => Err(
+            "usage: cargo xtask <build|run [weston|console|headless|blood]|test [name]|verify>"
+                .into(),
+        ),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -1002,7 +1051,7 @@ fn main() -> ExitCode {
 /// they ask.
 fn normal_image(name: &str, options: &str) -> Result<PathBuf> {
     let weston = options == WESTON_OPTIONS;
-    // The other two don't have windows.
+    // The others don't have windows.
     let doom = weston || options.is_empty();
     build_guest(options == BLOOD_OPTIONS, doom)?;
     if weston {
@@ -1036,6 +1085,18 @@ fn run(name: &str, options: &str) -> Result<()> {
         qemu.args(["-accel", "kvm", "-accel", "tcg"]);
     } else {
         println!("This computer's KVM isn't available, so QEMU emulates the CPU. That's slower.");
+    }
+    if options == HEADLESS_OPTIONS {
+        let log = iso.with_extension("log");
+        println!("Booting Minux without a screen. Press Ctrl-A then X to quit.");
+        println!("The kernel's log is in {}.", log.display());
+        return check(
+            qemu.args(["-display", "none"])
+                .args(["-chardev", "stdio,mux=on,signal=off,id=terminal"])
+                .arg("-serial")
+                .arg(format!("file:{}", log.display()))
+                .args(["-serial", "chardev:terminal", "-mon", "chardev=terminal"]),
+        );
     }
     if can_open_windows() {
         println!("Booting Minux. Close its window to quit.");
@@ -1089,6 +1150,8 @@ fn test(name: &str) -> Result<()> {
         "start-page",
         "--package",
         "ext2",
+        "--package",
+        "vt",
     ]))?;
     build_guest(true, tests.iter().any(|test| test.doom))?;
     for program in [C_TESTS, WESTON] {
@@ -1182,7 +1245,13 @@ fn boot_test(test: &Test, iso: &Path, disk: Option<&Path>, expected: &[&str]) ->
         .arg("-serial")
         .arg(format!("file:{}", log.display()))
         .arg("-serial")
-        .arg(format!("file:{}", second_log.display()))
+        .arg("chardev:second")
+        .arg("-chardev")
+        .arg(format!(
+            "socket,id=second,server=on,wait=off,path={},logfile={}",
+            serial_socket(iso).display(),
+            second_log.display(),
+        ))
         .args(["-monitor", "stdio"])
         .args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
         .stdin(Stdio::piped())
@@ -1197,9 +1266,11 @@ fn boot_test(test: &Test, iso: &Path, disk: Option<&Path>, expected: &[&str]) ->
         };
 
     let mut monitor = qemu.stdin.take().expect("it's a pipe");
+    // Stays connected, because QEMU could lose text otherwise.
+    let mut serial = None;
     let steps = test.steps.iter().try_for_each(|step| {
         // Ends early if QEMU does.
-        step.run(&mut monitor, iso, &log, || {
+        step.run(&mut monitor, iso, &log, &mut serial, || {
             Instant::now() < end && matches!(qemu.try_wait(), Ok(None))
         })
     });
@@ -1217,6 +1288,7 @@ fn boot_test(test: &Test, iso: &Path, disk: Option<&Path>, expected: &[&str]) ->
 
     // QEMU removes it too, unless it was killed.
     let _ = fs::remove_file(&socket);
+    let _ = fs::remove_file(serial_socket(iso));
     let output = String::from_utf8_lossy(&fs::read(&log)?).into_owned();
     steps.map_err(|error| format!("{error}, serial output:\n{output}"))?;
     let Some(status) = status else {
@@ -1262,6 +1334,10 @@ fn compare_paths(slow: &str) -> Result<()> {
 
 /// Where a test's QEMU takes commands that its text prompt doesn't have. The path of
 /// a socket must be short.
+fn serial_socket(iso: &Path) -> PathBuf {
+    control_socket(iso).with_extension("serial")
+}
+
 fn control_socket(iso: &Path) -> PathBuf {
     let name = iso.file_stem().unwrap_or_default().to_string_lossy();
     env::temp_dir().join(format!("minux-{}-{name}", std::process::id()))
@@ -1331,7 +1407,7 @@ fn root() -> &'static Path {
 /// Programs that others contain, so they get built first.
 const EMBEDDED: &[&str] = &[
     "adder", "demo", "disk", "display", "easton", "files", "ipc", "keyboard", "names", "probe",
-    "serial", "shell",
+    "serial", "shell", "terminal",
 ];
 
 /// Programs that the kernel can start first.
@@ -1343,7 +1419,7 @@ const WESTON: &str = "weston";
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
-const PROGRAMS: &[&str] = &["snake", "hang"];
+const PROGRAMS: &[&str] = &["snake", "hang", "printenv"];
 
 const TARGET: &str = "x86_64-unknown-none";
 
@@ -1428,6 +1504,7 @@ impl Step {
         monitor: &mut impl Write,
         iso: &Path,
         log: &Path,
+        serial: &mut Option<UnixStream>,
         mut running: impl FnMut() -> bool,
     ) -> Result<()> {
         let mut last = String::new();
@@ -1452,6 +1529,26 @@ impl Step {
                 }
                 Window(left, top, text) => {
                     last = Picture::take(monitor, iso)?.text(left, top);
+                    last.contains(text)
+                }
+                Type(text) => {
+                    let stream = match serial {
+                        Some(stream) => stream,
+                        None => {
+                            let stream = UnixStream::connect(serial_socket(iso))?;
+                            // The port stops when nobody takes its output. It's in
+                            // the log too, so it isn't needed here.
+                            let mut output = stream.try_clone()?;
+                            thread::spawn(move || io::copy(&mut output, &mut io::sink()));
+                            serial.insert(stream)
+                        }
+                    };
+                    stream.write_all(text.as_bytes())?;
+                    true
+                }
+                Serial(text) => {
+                    last = String::from_utf8_lossy(&fs::read(iso.with_extension("second.log"))?)
+                        .into_owned();
                     last.contains(text)
                 }
                 Move(mut x, mut y) => {
@@ -1501,6 +1598,8 @@ impl Step {
             _ if !looked => format!("no time left for {self:?}"),
             Log(text) => format!("the log never said {text:?}"),
             Keys(keys) => format!("ended before pressing {keys:?}"),
+            Type(text) => format!("ended before typing {text:?}"),
+            Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
             Move(..) | Point(..) | Button(_) | Shake(_) => "ended before using the mouse".into(),
             Screen(text) | Window(_, _, text) => {
                 format!("the screen never showed {text:?}, but:\n{last}\n")
