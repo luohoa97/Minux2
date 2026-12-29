@@ -154,6 +154,7 @@ fn explain(answer: Result<Answer, abi::Error>) -> Result<(), &'static str> {
         Ok(Answer::Unknown) => "there is no such service",
         Ok(Answer::NotRunning) => "it isn't running",
         Ok(Answer::Needed) => "files could get lost without it, so it has to keep running",
+        Ok(Answer::InUse) => "every program has its memory from it, so all of them would end",
         Ok(Answer::Impossible) => "this computer doesn't say how",
         Err(_) => "init doesn't answer",
     })
