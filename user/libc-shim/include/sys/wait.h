@@ -11,6 +11,10 @@ extern "C" {
 
 #define WNOHANG 1
 #define WUNTRACED 2
+#define WEXITED 4
+#define WNOWAIT 0x1000000
+
+typedef enum { P_ALL, P_PID, P_PGID } idtype_t;
 
 #define WIFEXITED(status) (((status) & 0x7f) == 0)
 #define WEXITSTATUS(status) ((status) >> 8 & 0xff)
@@ -23,6 +27,7 @@ extern "C" {
 /* For programs from <spawn.h>. */
 pid_t wait(int *status);
 pid_t waitpid(pid_t which, int *status, int options);
+int waitid(idtype_t kind, id_t which, siginfo_t *about, int options);
 #define WCONTINUED 8
 #define WCOREDUMP(status) 0
 #define WIFCONTINUED(status) 0
