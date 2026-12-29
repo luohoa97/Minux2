@@ -65,6 +65,8 @@ pub struct Thread {
     start: Option<extern "C" fn(*mut c_void) -> *mut c_void>,
     argument: *mut c_void,
     result: Cell<*mut c_void>,
+    /// What to do first when it ends.
+    cleanups: Cell<*mut Cleanup>,
     /// Counts up to 1 when the thread is done. Others can wait for this.
     is_done: AtomicU32,
     is_detached: Cell<bool>,
@@ -90,6 +92,7 @@ impl Thread {
             start: None,
             argument: null_mut(),
             result: Cell::new(null_mut()),
+            cleanups: Cell::new(null_mut()),
             is_done: AtomicU32::new(0),
             is_detached: Cell::new(false),
             mask: Cell::new(0),
@@ -551,9 +554,49 @@ unsafe extern "C" fn pthread_create(
     }
 }
 
+/// `struct minux_cleanup`, on the stack of its thread.
+#[repr(C)]
+struct Cleanup {
+    function: unsafe extern "C" fn(*mut c_void),
+    argument: *mut c_void,
+    next: *mut Cleanup,
+}
+
+/// # Safety
+/// `cleanup` must stay valid until [`_pthread_cleanup_pop`] takes it back.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn _pthread_cleanup_push(cleanup: *mut Cleanup) {
+    let last = &current().cleanups;
+    // SAFETY: the caller guarantees it.
+    unsafe { (*cleanup).next = last.get() };
+    last.set(cleanup);
+}
+
+/// # Safety
+/// `cleanup` must be the last one that was pushed. If it runs, its function must take its
+/// argument.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn _pthread_cleanup_pop(cleanup: *mut Cleanup, run: i32) {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        current().cleanups.set((*cleanup).next);
+        if run != 0 {
+            ((*cleanup).function)((*cleanup).argument);
+        }
+    }
+}
+
+/// Nothing can cancel a thread.
+#[unsafe(no_mangle)]
+extern "C" fn pthread_testcancel() {}
+
 #[unsafe(no_mangle)]
 extern "C" fn pthread_exit(result: *mut c_void) -> ! {
     let this = current();
+    while !this.cleanups.get().is_null() {
+        // SAFETY: the stack that it's on is still there.
+        unsafe { _pthread_cleanup_pop(this.cleanups.get(), 1) };
+    }
     // A function that cleans up may set new values.
     for _ in 0..4 {
         let mut key = 0;

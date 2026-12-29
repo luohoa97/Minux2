@@ -117,6 +117,7 @@ fn lend(open: &Open) -> Result<Lent, i32> {
     match &open.what {
         What::Terminal => lent.kind.push('t'),
         What::Null => lent.kind.push('n'),
+        What::Random => lent.kind.push('u'),
         What::Pipe(end) => {
             let (handles, bit) = end.share().map_err(|why| why as i32)?;
             let side = match end.side {
@@ -175,6 +176,7 @@ pub fn take_files() -> Result<bool, Error> {
         let open = match kind {
             "t" => Open::new(What::Terminal, true, true),
             "n" => Open::new(What::Null, true, true),
+            "u" => Open::new(What::Random, true, true),
             "r" => Open::new(
                 What::Pipe(End::adopt(Side::Read, bit, handles)?),
                 true,

@@ -201,6 +201,7 @@ dependencies = [
  "expat",
  "fontconfig",
  "freetype",
+ "harfbuzz",
  "libc-shim",
  "libwayland",
  "mbedtls",
@@ -517,6 +518,15 @@ version = "0.1.0"
 dependencies = [
  "rt",
  "window",
+]
+
+[[package]]
+name = "harfbuzz"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "freetype",
+ "libc-shim",
 ]
 
 [[package]]

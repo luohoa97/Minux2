@@ -1,0 +1,7 @@
+// What the checks in the headers do when they fail.
+#pragma once
+
+#include <__config>
+#include <__verbose_abort>
+
+#define _LIBCPP_ASSERTION_HANDLER(message) _LIBCPP_VERBOSE_ABORT("%s", message)

@@ -67,10 +67,22 @@ typedef struct {
     int si_signo;
     int si_errno;
     int si_code;
-    pid_t si_pid;
-    void *si_addr;
-    int unused[24];
+    int unused;
+    union {
+        struct {
+            pid_t si_pid;
+            uid_t si_uid;
+            int si_status;
+        };
+        void *si_addr;
+        int all[28];
+    };
 } siginfo_t;
+
+/* What si_code says for SIGCHLD. */
+#define CLD_EXITED 1
+#define CLD_KILLED 2
+#define CLD_DUMPED 3
 
 struct sigaction {
     union {

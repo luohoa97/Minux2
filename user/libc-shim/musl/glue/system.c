@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
@@ -450,6 +451,14 @@ int getnameinfo(const struct sockaddr *address, socklen_t length, char *host, so
 
 struct servent *getservbyname(const char *name, const char *protocol) { return 0; }
 struct servent *getservbyport(int port, const char *protocol) { return 0; }
+
+int eventfd_read(int file, eventfd_t *value) {
+    return read(file, value, sizeof *value) == sizeof *value ? 0 : -1;
+}
+
+int eventfd_write(int file, eventfd_t value) {
+    return write(file, &value, sizeof value) == sizeof value ? 0 : -1;
+}
 
 /* For `err.h`. */
 char *__progname = "program";

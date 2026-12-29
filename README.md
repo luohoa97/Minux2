@@ -6,7 +6,7 @@ Programs can only use what they hold a capability for. That includes memory, I/O
 
 ## Run it
 
-You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `curl`, `tar` with `xz`, `git` and a C compiler (`cc`, or the one in `CC`).
+You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `curl`, `tar` with `xz`, `git` and compilers for C and C++ (`cc` and `c++`, or those in `CC` and `CXX`). Tests also need Clang 18 or newer with `lld`.
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
@@ -68,6 +68,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys, sound and a clock |
 | `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they have memory for programs, and connect them with pipes. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
+| `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only the library and only for `http://` and `https://`. NetSurf needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/netsurf/` | [NetSurf](https://www.netsurf-browser.org), the browser, with the libraries it comes with. What is in `source/` is unchanged, `generated/` has what their build makes, and `import.sh` brings a newer version. `glue/` gives it a window |
@@ -76,6 +77,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/zlib/`, `user/libpng/` | [zlib](https://zlib.net) 1.3.1 and [libpng](http://www.libpng.org/pub/png/libpng.html) 1.6.57, for PNG pictures. Cairo and NetSurf need them |
 | `user/libjpeg/` | [libjpeg-turbo](https://libjpeg-turbo.org) 3.2.2, for JPEG pictures, without its assembly. NetSurf needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/freetype/`, `user/fontconfig/`, `user/expat/` | [FreeType](https://freetype.org) 2.15.0, which draws the characters of font files, and [fontconfig](https://www.freedesktop.org/wiki/Software/fontconfig/) 2.17.1, which finds the file for a name such as `monospace`. It reads its settings with [Expat](https://libexpat.github.io) 2.11.0. Cairo needs them |
+| `user/harfbuzz/` | [HarfBuzz](https://harfbuzz.github.io) 12.3.2, which picks and places the letters of a text. Pango and Qt need it. It's written in C++, but needs no C++ library |
 | `user/weston-settings/` | Finds Weston's settings, or the first ones if those are bad |
 | `user/weston-toolkit/`, `user/weston-panel/`, `user/weston-terminal/` | What Weston's own programs share, the one that draws the panel and the background, and the terminal. Their code is in `user/weston/source/` |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
@@ -325,7 +327,8 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Fish](https://github.com/fish-shell/fish-shell/blob/4.10.0/COPYING) is under the GPL 2 only, and so is our change to it in `user/fish/minux.patch`. It's a program of its own, and only the parts of Minux with the MIT license are built into it.
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
-- [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it.
+- [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.
+- LLVM's C++ library, in `user/cxx/source/`, has the [Apache License 2.0 with exceptions](user/cxx/source/libcxx/LICENSE.TXT) that also allow programs under the GPL 2.
 - JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses, and so do the [keyboard layouts](user/xkbcommon/data/README.md). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
 - The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), its regular expressions the 2-clause BSD license, and some of its mathematics a similar one from Sun.

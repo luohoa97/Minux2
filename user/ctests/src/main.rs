@@ -17,6 +17,7 @@ use core::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 use fontconfig::use_fonts;
+use harfbuzz as _;
 use libc_shim::{internet::use_network, threads};
 use libwayland as _;
 use mbedtls as _;

@@ -16,6 +16,7 @@ fn main() {
         .uses("cairo")
         .uses("expat")
         .uses("fontconfig")
+        .uses("harfbuzz")
         .uses("freetype")
         .uses("mbedtls")
         .uses("pixman")
