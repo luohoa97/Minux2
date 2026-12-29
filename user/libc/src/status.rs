@@ -3,6 +3,7 @@
 use crate::{
     descriptors::{AT_FDCWD, Open, What, close, fail, get, name_at, open_path, special},
     files::{self, Failure, Kind, Name},
+    gpu,
     lock::hold,
     posix::Time,
     processes, service,
@@ -62,6 +63,7 @@ fn stat_of(open: &Open) -> Result<Stat, Failure> {
             (SOCKET, 0)
         }
         What::Memory(memory) => (FILE, memory.size() as u64),
+        What::Card(_) => return Ok(stat_of_card()),
         // On Linux, those have no kind.
         What::Counter(_) | What::Timer(_) | What::Poller(_) | What::Signals | What::Process(_) => {
             (0, 0)
@@ -84,6 +86,14 @@ fn stat_of_directory(name: &Name) -> Stat {
     });
     let writable = if files::keeps_new() { 0o200 } else { 0 };
     new_stat(DIRECTORY | 0o555 | writable, (2 * OWN) | hash, 0, 0)
+}
+
+fn stat_of_card() -> Stat {
+    let status = new_stat(CHARACTERS | 0o666, OWN - 2, 0, 0);
+    Stat {
+        special_device: gpu::DEVICE,
+        ..status
+    }
 }
 
 fn stat_of_own(file: usize) -> Stat {
@@ -152,6 +162,9 @@ unsafe extern "C" fn fstat(number: i32, result: *mut Stat) -> i32 {
 }
 
 pub fn status_of(name: &Name) -> Result<Stat, Failure> {
+    if gpu::is_card(name) {
+        return Ok(stat_of_card());
+    }
     if special(name).is_some() {
         return Ok(new_stat(CHARACTERS | 0o666, OWN - 1, 0, 0));
     }
@@ -173,7 +186,7 @@ fn allowed(name: &Name) -> Result<i32, Failure> {
     const R_OK: i32 = 4;
     const W_OK: i32 = 2;
     const X_OK: i32 = 1;
-    if special(name).is_some() {
+    if special(name).is_some() || gpu::is_card(name) {
         return Ok(R_OK | W_OK);
     }
     let write = |may| if may { W_OK } else { 0 };

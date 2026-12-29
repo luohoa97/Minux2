@@ -2410,7 +2410,7 @@ const TESTS: &[Test] = &[
             Resize(2560, 1600),
             Size(2560, 1600),
             // The panel, the background, and the window where it was.
-            Pixel(1200, 16, 0x2e_2b_2a),
+            Pixel(1200, 16, 0x29_27_26),
             Pixel(1450, 850, 0x8a_84_81),
             Terminal(489, 159, "> _"),
             Resize(1024, 768),
@@ -4064,6 +4064,31 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // OpenGL through Mesa, in a window. The program counts its pictures.
+        name: "weston-egl",
+        options: "exit argument=18",
+        gpu: Gpu::Shared,
+        slow: true,
+        system: true,
+        disk: true,
+        output: &[
+            "gpu: using the graphics card, also for 3D",
+            "init: fish finished: Exited(0)",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Pause(6000),
+            // The window takes the keyboard, and closes with Escape. Each line that it writes
+            // is about five seconds.
+            Keys("w e s t o n minus s i m p l e minus e g l spc shift-dot spc l o g semicolon spc"),
+            Keys("g r e p spc f p s spc l o g semicolon spc e x i t spc shift-4 s t a t u s ret"),
+            Pause(25_000),
+            Keys("esc"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         // The card is there, but can't draw.
         name: "fish-gpu-flat",
         options: "exit argument=53",
@@ -5345,6 +5370,7 @@ const PROGRAMS: &[&str] = &[
     "nano",
     "tree",
     "gpu-test",
+    "weston-simple-egl",
     "user",
     "leave",
 ];

@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/inotify.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -45,8 +44,4 @@ struct mntent *getmntent(FILE *file) {
 
 int endmntent(FILE *file) {
     return 0;
-}
-
-int inotify_init(void) {
-    return unknown();
 }
