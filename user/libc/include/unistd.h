@@ -21,6 +21,7 @@ extern "C" {
 #define _SC_GETPW_R_SIZE_MAX 70
 #define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84
+#define _SC_PHYS_PAGES 85
 
 #define F_OK 0
 #define X_OK 1

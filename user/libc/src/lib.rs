@@ -11,6 +11,7 @@
 extern crate alloc;
 
 mod barriers;
+mod bus;
 pub mod compositor;
 pub mod connections;
 mod descriptors;
@@ -19,6 +20,7 @@ mod downloads;
 mod events;
 mod ffi;
 pub mod files;
+mod gpu;
 mod heap;
 pub mod internet;
 mod jump;

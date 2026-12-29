@@ -12,6 +12,7 @@ bench = false
 
 [dependencies]
 abi = { path = "../../abi" }
+commands = { path = "../commands" }
 minux-libc = { path = "../libc" }
 rt = { path = "../rt" }
 zeroize = { version = "1.9.2", default-features = false }

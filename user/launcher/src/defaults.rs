@@ -1,7 +1,7 @@
 //! The programs that people chose for something, such as the browser, from the usual files for
 //! that: `mimeapps.list` and the `.desktop` files.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{string::String, vec};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
 unsafe extern "C" {
@@ -59,8 +59,7 @@ fn value<'a>(text: &'a str, group: &str, key: &str) -> Option<&'a str> {
 
 fn contents(path: &str) -> Option<String> {
     let path = [path, "\0"].concat();
-    let mut bytes = Vec::new();
-    bytes.resize(MOST, 0);
+    let mut bytes = vec![0; MOST];
     let mut length = 0;
     // SAFETY: the path is a C string, and there is room for what this reads.
     unsafe {

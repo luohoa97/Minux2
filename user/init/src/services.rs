@@ -69,7 +69,7 @@ const MEMORY_SERVICE: Service = Service {
     name: "memory",
     file: MEMORY,
     // Mostly for the list of who has what.
-    frames: 160,
+    frames: 170,
     extras: &[Extra::Log, Extra::OwnEndpoint, Extra::AllMemory],
     takes_users_along: true,
     ..NAME_SERVER
@@ -1561,11 +1561,11 @@ const FILE_SERVICE: Service = Service {
     name: "files",
     file: FILES,
     // Most of it is for the contents of files, about 16 MB.
-    frames: 6000,
+    frames: 7200,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(4900),
+        Extra::Memory(6000),
         Extra::OwnEndpoint,
         Extra::File("files.tar"),
         Extra::File("usr.list"),
