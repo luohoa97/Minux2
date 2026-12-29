@@ -13,6 +13,7 @@
 //! | `program NAME` | One of [`INSIDE`], or a program that was loaded with the kernel |
 //! | `argument N` | A number for the program. The default is 0 |
 //! | `argument caller NAME [NAME]` | What tells this program that those services call it |
+//! | `prompts NAME` | That service asks the user about permissions, in front of everything else on this compositor. It's in bits 16 to 31 of the argument |
 //! | `allow NAME N` | That service may do more here, by the bits of `N`, up to 7. labwc reads this from the upper half of its argument, with a byte for each of up to four services |
 //! | `frames N` | All its memory, in pages of 4 KB |
 //! | `keep HOW` | See [`Keep`]: `once`, `running`, `answering`, `answering-slowly` or `when-asked` |
@@ -31,7 +32,7 @@
 //! `ask-for-files`, `restart`, `power`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading; a path can start with `~/`, for
 //! the user's home), `network RULES`,
-//! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`,
+//! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`, `gpu SERVICE`,
 //! `drives ROLE`, `endpoint` and `opener NAME...`.
 
 #![no_std]
@@ -85,6 +86,9 @@ pub const COMPOSITOR: &str = "compositor";
 pub const SOUND: &str = "sound";
 /// The role of the one that asks people for files.
 pub const PICKER: &str = "picker";
+/// The name, not a role, of the one that asks people what a program may do. A program that
+/// [calls](Extra::Calls) it finds it on its start page.
+pub const PERMISSIONS: &str = "permissions";
 /// The role of the one that has the memory for programs.
 pub const MEMORY: &str = "memory";
 
@@ -121,6 +125,11 @@ pub fn full_path(path: &str) -> (&str, &str) {
 /// would mean no badge.
 pub const fn client_badge(i: usize) -> u64 {
     i as u64 + 1
+}
+
+/// Where a compositor's argument says which program asks the user about permissions.
+pub const fn prompt_badge(badge: u64) -> u64 {
+    badge << 16
 }
 
 /// Something init gives a program directly.
@@ -187,8 +196,11 @@ pub enum Extra<'a> {
     Dma,
     /// Lets the program call another service without depending on it. The program starts
     /// without waiting for that one, goes on when it crashes, and can call it again
-    /// once it's back.
+    /// once it's back. With [`PERMISSIONS`], it can ask the user what a program may do.
     Calls(&'a str),
+    /// Lets the program use the 3D commands of the graphics card that this service drives,
+    /// and hand that on. As with [`Self::Calls`], it doesn't depend on that service.
+    Gpu(&'a str),
     /// Lets the program call the service with this role as the driver of its device. The
     /// program must use that role. So the driver depends on the service, and the service goes
     /// on when the driver crashes.

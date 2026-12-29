@@ -16,6 +16,8 @@ fn main() {
         .flag("-DWLR_USE_UNSTABLE")
         .include("config")
         .include("other")
+        .include("../ask-permission")
+        .include("../ask-permission/protocol")
         .include("source/include");
     for name in [
         "cairo",
@@ -44,7 +46,12 @@ fn main() {
         };
         library = library.file_with(file, flags);
     }
-    library.file("src/glue.c").compile("labwc");
+    library
+        .file("src/glue.c")
+        .file("src/prompt.c")
+        .file("../ask-permission/shared/blur.c")
+        .file("../ask-permission/protocol/minux-prompt-v1-protocol.c")
+        .compile("labwc");
 }
 
 /// Every C file in there, always in the same order.

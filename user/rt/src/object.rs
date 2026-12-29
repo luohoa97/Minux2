@@ -130,7 +130,46 @@ pub unsafe fn map(space: u64, frame: u64, address: u64, access: u64) -> Result<(
 /// # Safety
 /// In this program, nothing may use the memory any more.
 pub unsafe fn unmap(space: u64, address: u64) -> Result<(), Error> {
-    simple(abi::UNMAP, [space, address, 0])
+    // SAFETY: passed on to the caller.
+    unsafe { unmap_pages(space, address, 1) }
+}
+
+/// Unmaps several pages, however many. This stops at the first that isn't mapped.
+///
+/// # Safety
+/// As for [`unmap`].
+pub unsafe fn unmap_pages(space: u64, address: u64, count: u64) -> Result<(), Error> {
+    for done in (0..count).step_by(abi::MOST_PAGES as usize) {
+        let part = (count - done).min(abi::MOST_PAGES);
+        simple(abi::UNMAP, [space, address + done * abi::FRAME_SIZE, part])?;
+    }
+    Ok(())
+}
+
+/// Changes what programs may do with at most [`abi::MOST_PAGES`] pages. See
+/// [`abi::PROTECT`].
+///
+/// # Safety
+/// In this program, nothing may use the pages in a way that they don't allow any more, and
+/// code may only run if it was meant to.
+pub unsafe fn protect(space: u64, address: u64, count: u64, access: u64) -> Result<(), Error> {
+    value(abi::PROTECT, [space, address, count, access]).map(|_| ())
+}
+
+/// Moves at most [`abi::MOST_PAGES`] pages. See [`abi::MOVE`].
+///
+/// # Safety
+/// In this program, nothing may use the pages at their old addresses any more, and nothing
+/// may use the new ones yet.
+pub unsafe fn move_pages(
+    space: u64,
+    from: u64,
+    to: u64,
+    count: u64,
+    access: u64,
+) -> Result<(), Error> {
+    // SAFETY: passed on to the caller.
+    unsafe { syscall(abi::MOVE, [space, from, to, count, access, 0]) }.map(|_| ())
 }
 
 pub fn map_table(space: u64, table: u64, address: u64) -> Result<(), Error> {

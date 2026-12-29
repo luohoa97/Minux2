@@ -1,7 +1,9 @@
 //! A queue with many requests at a time, which the device finishes in any order. Each
 //! has the same number of parts, such as a header and data.
 
-use crate::{DEVICE_WRITES, Device, NEXT, NO_INTERRUPT, Part, Problem, get, map_for_device, put};
+use crate::{
+    DEVICE_WRITES, Device, INDIRECT, NEXT, NO_INTERRUPT, Part, Problem, get, map_for_device, put,
+};
 use abi::FRAME_SIZE;
 use core::sync::atomic::{Ordering, fence};
 
@@ -117,6 +119,41 @@ impl<const PARTS: usize> Ring<PARTS> {
             self.put(at + 12, flags | writes);
             self.put(at + 14, if is_last { 0 } else { descriptor as u16 + 1 });
         }
+        self.add(slot);
+    }
+
+    /// The same for a request with any number of parts. They are in a table of
+    /// [`Self::table_entry`]s at this physical address, one after another. The device must
+    /// have the feature [`TABLES`](crate::TABLES).
+    ///
+    /// # Safety
+    /// As for [`Self::send`]. The table must be in such memory too, and stay as it is until
+    /// the device is done.
+    pub unsafe fn send_table(&mut self, slot: usize, table: u64, parts: usize) {
+        assert!(slot < slots(PARTS) && self.busy & 1 << slot == 0 && parts > 0);
+        let at = 16 * PARTS * slot;
+        self.put(at, table);
+        self.put(at + 8, 16 * parts as u32);
+        self.put(at + 12, INDIRECT);
+        self.put(at + 14, 0u16);
+        self.add(slot);
+    }
+
+    /// Entry `i` of a table, as 32-bit words.
+    pub fn table_entry(i: usize, part: Part, is_last: bool) -> [u32; 4] {
+        let next = if is_last { 0 } else { i as u32 + 1 };
+        let flags = if is_last { 0 } else { NEXT };
+        let writes = if part.device_writes { DEVICE_WRITES } else { 0 };
+        [
+            part.address as u32,
+            (part.address >> 32) as u32,
+            part.length,
+            u32::from(flags | writes) | next << 16,
+        ]
+    }
+
+    /// Tells the device about the request in a slot.
+    fn add(&mut self, slot: usize) {
         self.busy |= 1 << slot;
         let place = usize::from(self.sent) % SIZE;
         self.put(AVAILABLE + 4 + 2 * place, (PARTS * slot) as u16);
