@@ -175,6 +175,9 @@ fn reads_needs() {
     assert_eq!(network("network example.com"), Err(1));
     assert!(!needs.sound && Needs::parse("sound").unwrap().sound);
     assert!(!needs.picker && Needs::parse("picker").unwrap().picker);
+    assert!(!Needs::parse("picker").unwrap().picker_only_reads);
+    let reads = Needs::parse("picker read").unwrap();
+    assert!(reads.picker && reads.picker_only_reads);
     assert_eq!(Needs::parse("picker all"), Err(1));
     assert!(!needs.gpu && Needs::parse("gpu").unwrap().gpu);
     assert_eq!(Needs::parse("gpu all"), Err(1));
@@ -191,9 +194,12 @@ fn reads_needs() {
     assert_eq!(needs.commands().count(), 0);
     let needs = Needs::parse("commands ls cat").unwrap();
     assert_eq!(needs.commands().collect::<Vec<_>>(), ["ls", "cat"]);
-    let needs = Needs::parse("directory /usr/share/doom\ndirectory ~/.doom").unwrap();
-    let only: Vec<_> = needs.only().collect();
-    assert_eq!(only, ["/usr/share/doom", "~/.doom"]);
+    let needs = Needs::parse("directory /usr/share/doom read\ndirectory ~/.doom").unwrap();
+    let only: Vec<_> = needs
+        .only()
+        .map(|only| (only.path, only.only_read))
+        .collect();
+    assert_eq!(only, [("/usr/share/doom", true), ("~/.doom", false)]);
     assert_eq!(Needs::parse("directory doom"), Err(1));
     assert_eq!(Needs::parse("commands"), Err(1));
     assert_eq!(Needs::parse("window\ndisk\n"), Err(2));
@@ -382,7 +388,7 @@ fn limits_downloads() {
     let less = needs.without_wants();
     assert_eq!(less.wants().count(), 0);
     // Everybody can read those.
-    assert!(less.only().eq(["/usr/share/fonts"]));
+    assert!(less.only().map(|only| only.path).eq(["/usr/share/fonts"]));
     assert!(less.window && less.network == Network::Nothing);
 
     // What it asks for reads the same again.

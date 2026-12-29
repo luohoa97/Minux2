@@ -49,7 +49,7 @@ use rt::{
         self, ACCOUNTS, BUS, CALLS, COMPOSITOR, CONFIRM, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY,
         NETWORK, PERMISSIONS, PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
     },
-    start::{self, Builder, Full, Mode, Needs, Network, Want},
+    start::{self, Builder, Directory, Full, Mode, Needs, Network, Want},
 };
 
 const ENOENT: i32 = 2;
@@ -559,7 +559,7 @@ fn offer_wants(
                 let grant = grant_network(network, &command.arguments, supply);
                 (None, grant.unwrap_or(None))
             }
-            Want::Directory(path) => match share_own(path) {
+            Want::Directory(path) => match share_own(path, false) {
                 Some((path, grant)) => (Some(path), Some(grant.0)),
                 None => (None, None),
             },
@@ -920,7 +920,7 @@ fn start_in(
     }
     fits = fits.and(page.variable("PWD", current));
     if command.unknown.is_some()
-        && needs.only().any(|path| path.starts_with('~'))
+        && needs.only().any(|only| only.path.starts_with('~'))
         && let Some(home) = downloads::home().and_then(|home| home.to_str().ok())
     {
         fits = fits.and(page.variable(USER_HOME, home));
@@ -1048,7 +1048,12 @@ fn start_in(
     if needs.picker
         && let Ok(picker) = start::capability(PICKER)
         // Without one, the program can say best what it misses.
-        && let Ok(connection) = picker::introduce(Endpoint(picker), &program_in(command), supply)
+        && let Ok(connection) = picker::introduce(
+            Endpoint(picker),
+            &program_in(command),
+            needs.picker_only_reads,
+            supply,
+        )
     {
         let result = give(PICKER, connection, rights::SEND);
         let _ = delete(connection);
@@ -1103,9 +1108,9 @@ fn start_in(
         let _ = delete(grant.0);
         result?;
     }
-    for path in needs.only() {
+    for only in needs.only() {
         // Without one, the program can say best what it misses.
-        if let Some((path, grant)) = share_only(path) {
+        if let Some((path, grant)) = share_only(only) {
             let result = give(&path, grant.0, rights::SEND);
             let _ = delete(grant.0);
             result?;
@@ -1325,8 +1330,8 @@ fn share_name(name: &Name, rights: u8, names: &mut Vec<ServedFile>) -> Option<En
 
 /// The same for a path that a file of needs names. If it's one of the user's own, this
 /// makes it.
-fn share_only(path: &str) -> Option<(String, Endpoint)> {
-    let path = match path.strip_prefix("~/") {
+fn share_only(only: Directory) -> Option<(String, Endpoint)> {
+    let path = match only.path.strip_prefix("~/") {
         Some(rest) => {
             let path = alloc::format!("{}/{rest}", downloads::home()?.to_str().ok()?);
             // Some of these may be there already.
@@ -1337,20 +1342,24 @@ fn share_only(path: &str) -> Option<(String, Endpoint)> {
             }
             path
         }
-        None if path == "~" => return share_own(""),
-        None => String::from(path),
+        None if only.path == "~" => {
+            return share_own("", only.only_read);
+        }
+        None => String::from(only.path),
     };
-    let grant = share_directory(&Name::new(path.as_bytes()).ok()?)?;
+    let rights = if only.only_read { rights::READ } else { CHANGE };
+    let grant = share_file(&Name::new(path.as_bytes()).ok()?, rights)?;
     Some((path, grant))
 }
 
 /// Shares one of the user's own directories by its path in there, if it's there. All of it is
 /// everything but what is private.
-fn share_own(path: &str) -> Option<(String, Endpoint)> {
+fn share_own(path: &str, only_read: bool) -> Option<(String, Endpoint)> {
     let home = downloads::home()?.to_str().ok()?;
+    let change = if only_read { rights::READ } else { CHANGE };
     let (path, rights) = match path {
-        "" => (String::from(home), CHANGE | WITHOUT_PRIVATE),
-        path => (alloc::format!("{home}/{path}"), CHANGE),
+        "" => (String::from(home), change | WITHOUT_PRIVATE),
+        path => (alloc::format!("{home}/{path}"), change),
     };
     let grant = share_file(&Name::new(path.as_bytes()).ok()?, rights)?;
     Some((path, grant))

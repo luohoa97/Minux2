@@ -1,0 +1,14 @@
+diff --git a/featherpad/CMakeLists.txt b/featherpad/CMakeLists.txt
+index 4ac9795..52898e1 100644
+--- a/featherpad/CMakeLists.txt
++++ b/featherpad/CMakeLists.txt
+@@ -6,7 +6,8 @@ set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake/Modules/")
+ find_package(Qt6 "${QT6_MINIMUM_VERSION}" REQUIRED COMPONENTS Core Gui Widgets Svg PrintSupport DBus)
+ 
+ # for spell checking (see FindHUNSPELL.cmake)
+-find_package(HUNSPELL "${HUNSPELL_MINIMUM_VERSION}" REQUIRED)
++# Ours comes without the file that says its version.
++find_package(HUNSPELL REQUIRED)
+ 
+ # optional localization
+ find_package(Qt6 QUIET COMPONENTS LinguistTools)

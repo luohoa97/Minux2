@@ -1,0 +1,15 @@
+window
+memory
+directory /usr/share/fonts
+directory /etc/fonts
+# The look from the settings.
+directory /etc/xdg
+directory ~/.config/lxqt read
+directory /usr/share/icons
+# Its help.
+directory /usr/share/featherpad
+directory ~/.config/featherpad
+# Opens and saves what you pick, and sees nothing else of yours.
+picker
+# Or the files that you name in a shell.
+arguments featherpad: write
