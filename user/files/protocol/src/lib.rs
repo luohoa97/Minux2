@@ -13,7 +13,8 @@ use abi::{Error, FRAME_SIZE, rights};
 pub const CONNECT: u64 = 1;
 /// On a grant: opens it in the connection with the number in the first word, if
 /// that expects one. Returns the open file. The connection can use the grant from
-/// then on, and the caller learns nothing about the connection.
+/// then on, and the caller learns nothing about the connection. If that connection is with
+/// another file service, this fails with [`Failure::Elsewhere`].
 pub const ADOPT: u64 = 2;
 /// Only for init, on the capability with the [`ROOT`] badge: makes a grant. The
 /// words are an absolute path like `/etc`, with zeros at the end. The rights are
@@ -126,6 +127,10 @@ pub mod node {
 /// The directory with the homes of all users. Each is called like its user.
 pub const HOMES: &str = "/var/home";
 
+/// The numbers of connections have that of the service from this bit on. It's 0 for the one
+/// that has the files of the system.
+pub const SERVICE_SHIFT: u32 = 48;
+
 /// The directories of programs that didn't come with the system. Each has one of its own,
 /// in the directory [`NAME`](downloads::NAME) of a user, who is one in [`HOMES`].
 /// The service limits what is in it, so that none of them can fill the disk.
@@ -180,7 +185,7 @@ pub enum Failure {
     Unreachable = 11,
     /// The disk doesn't work, or what is on it makes no sense.
     Broken = 12,
-    /// Files can't move between the disk and memory.
+    /// Files can't move between the disk and memory, or from one file service to another.
     Elsewhere = 13,
 }
 

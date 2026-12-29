@@ -260,6 +260,11 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         &mut self.nodes[i as usize]
     }
 
+    /// Nobody can add anything to this directory from now on, or remove something.
+    pub(crate) fn fix(&mut self, directory: u32) {
+        self.node_mut(directory).fixed = true;
+    }
+
     fn number(&mut self) -> u64 {
         let number = (self.next_number & ((1 << NUMBER_BITS) - 1)).max(1);
         self.next_number += 1;

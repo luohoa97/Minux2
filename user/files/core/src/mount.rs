@@ -12,7 +12,7 @@ use crate::{
     tree::{TOP, Tree},
 };
 use ext2::{Disk, Ext2, Problem, ROOT, Type};
-use files_protocol::MAX_NAME;
+use files_protocol::{HOMES, MAX_NAME};
 
 /// Why something is missing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +54,37 @@ pub fn mount<'a, M: Memory, D: Disk>(
     tree.clear(var);
     tree.disk = Some(disk);
     tree.node_mut(var).pending = true;
+    read_directories(tree, &mut report);
+    tree.count_owned();
+    Ok(())
+}
+
+/// Has the home of one user on a disk of its own, at the usual place. Nothing else is on
+/// that disk, and nobody can add anything beside it. Use this on a new tree.
+pub fn mount_home<'a, M: Memory, D: Disk>(
+    tree: &mut Tree<'a, M, D>,
+    name: &[u8],
+    mut disk: Ext2<'a, D>,
+    mut report: impl FnMut(&[u8], LeftOut),
+) -> Result<(), Problem> {
+    let mode = disk.inode(ROOT)?.permissions();
+    let mut at = TOP;
+    for part in HOMES.as_bytes().split(|byte| *byte == b'/').skip(1) {
+        at = match tree.child(at, part) {
+            Some(there) => there,
+            None => tree.add_directory(at, part).map_err(|_| Problem::Full)?,
+        };
+    }
+    let home = tree.add_directory(at, name).map_err(|_| Problem::Full)?;
+    while at != TOP {
+        tree.fix(at);
+        at = tree.node(at).parent();
+    }
+    tree.disk = Some(disk);
+    let node = tree.node_mut(home);
+    node.inode = ROOT;
+    node.set_mode(mode);
+    node.pending = true;
     read_directories(tree, &mut report);
     tree.count_owned();
     Ok(())
@@ -149,6 +180,12 @@ fn read_directory<M: Memory, D: Disk>(
     report: &mut impl FnMut(&[u8], LeftOut),
 ) -> bool {
     let number = tree.node(directory).inode;
+    // What programs shouldn't see at the top of the disk: the changes to `/etc`, or in a home
+    // the directory that `e2fsck` needs.
+    let hidden = match tree.node(directory).parent() {
+        TOP => HOME,
+        _ => b"lost+found",
+    };
     let (mut place, mut name) = (0, [0; MAX_NAME]);
     loop {
         let disk = tree.disk.as_mut().expect("it was just mounted");
@@ -162,7 +199,7 @@ fn read_directory<M: Memory, D: Disk>(
             }
         };
         let name = &name[..length];
-        if number == ROOT && name == HOME {
+        if number == ROOT && name == hidden {
             continue;
         }
         let found = match disk.inode(inode) {

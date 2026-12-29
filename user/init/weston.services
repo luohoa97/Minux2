@@ -24,7 +24,7 @@ service compositor
 program weston
 argument caller ps2 panel login
 prompts ask-permission
-frames 1600
+frames 5800
 urgency high
 use files files
 use memory memory
@@ -36,8 +36,9 @@ log
 directory /etc/xdg/weston read
 pool
 calls gpu
+gpu gpu
 forgets
-keep answering
+keep answering-slowly
 
 service panel
 program weston-panel
@@ -134,7 +135,7 @@ keep answering-slowly
 
 service files
 program files
-frames 7200
+frames 7300
 use disk disk
 use disk-2 disk-2
 log
@@ -469,6 +470,7 @@ use memory memory
 log
 directory /var/lib/accounts write
 directory /var/home write
+directory /var/lib/homes write
 space
 memory 64
 pool
@@ -494,3 +496,18 @@ pool
 log-in
 power
 keep running
+
+service home
+program files
+argument 1
+frames 7300
+use files files
+use accounts accounts
+user
+log
+space
+memory 6000
+endpoint
+directory /var/lib/homes write
+home-key
+keep answering-slowly

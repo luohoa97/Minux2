@@ -112,6 +112,31 @@ impl Accounts {
     }
 }
 
+/// Asks for the user's name and the key for the encrypted home, which goes to `key`. The
+/// service forgets the key after that, so this works once for each login.
+pub fn home_key(accounts: Endpoint, key: &mut [u8; KEY]) -> Result<Name, Error> {
+    const { assert!(KEY.is_multiple_of(PART)) };
+    let part = |i: usize| {
+        let request = Message {
+            label: HOME_KEY,
+            words: [i as u64, 0, 0, 0],
+        };
+        let reply = accounts.call(request)?;
+        match Answer::new(reply.label) {
+            Answer::Done => Ok(reply.words),
+            _ => Err(Error::MissingRight),
+        }
+    };
+    let name = Name::from_words(part(0)?);
+    for (i, part_of_key) in key.chunks_mut(PART).enumerate() {
+        let words = part(1 + i)?;
+        for (bytes, word) in part_of_key.chunks_mut(8).zip(words) {
+            bytes.copy_from_slice(&word.to_le_bytes());
+        }
+    }
+    Ok(name)
+}
+
 /// The bytes of a [`PIECE`]. Nothing if there can't be so many.
 pub fn piece(message: &Message, to: &mut [u8; 32]) -> Option<usize> {
     for (bytes, word) in to.as_chunks_mut().0.iter_mut().zip(message.words) {

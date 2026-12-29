@@ -26,6 +26,8 @@ pub const FOR_USER: u64 = 1 << 62;
 pub const LOGIN_SCREEN: u64 = 1 << 62 | 1;
 /// That of the program that asks the user about [`Action`]s.
 pub const PROMPT: u64 = 1 << 62 | 2;
+/// That of the service with the encrypted home of the user who is logged in.
+pub const HOME: u64 = 1 << 62 | 3;
 
 /// Adds to a password. The words are up to 32 bytes, the label's upper half says how many,
 /// and [`NEW`] may be set too.
@@ -45,6 +47,15 @@ pub const ENTER: u64 = 5;
 /// this [`Action`]. Today that means their password, or nothing if they have none.
 pub const CONFIRM: u64 = 6;
 
+/// Only for the service with the encrypted home: returns one [`PART`] of the user's name and
+/// the key. The first word says which, from 0 on. After the last one, nobody can ask again
+/// until the next login.
+pub const HOME_KEY: u64 = 7;
+/// How many bytes a [`HOME_KEY`] returns. The first part is the name with zeros behind it.
+pub const PART: usize = 32;
+/// The key for a home.
+pub const KEY: usize = 64;
+
 /// The others are for the user who is logged in. This ends their programs.
 pub const LOG_OUT: u64 = 16;
 /// Changes their own password. An empty one means none.
@@ -63,6 +74,8 @@ pub mod flags {
     pub const IS_HERE: u64 = 1 << 2;
     /// For [`ADD`]: takes over a home that is there already. For [`REMOVE`]: removes it too.
     pub const WITH_HOME: u64 = 1 << 3;
+    /// The home is encrypted with the password.
+    pub const ENCRYPTED: u64 = 1 << 4;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,10 +103,12 @@ pub enum Answer {
     NotConfirmed,
     /// Too many wrong passwords. The next try only counts after a while.
     TooOften,
+    /// The home is encrypted, so there must be a password.
+    NeedsPassword,
 }
 
 impl Answer {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::Done,
         Self::WrongPassword,
         Self::NotAllowed,
@@ -108,6 +123,7 @@ impl Answer {
         Self::HomeStays,
         Self::NotConfirmed,
         Self::TooOften,
+        Self::NeedsPassword,
     ];
 
     pub fn new(label: u64) -> Self {
@@ -194,6 +210,8 @@ impl Action {
 pub struct User {
     pub name: Name,
     pub number: u32,
+    /// Whether the home is encrypted.
+    pub is_encrypted: bool,
 }
 
 impl User {
@@ -203,18 +221,25 @@ impl User {
         Self {
             name: Name::new("me"),
             number: FIRST_NUMBER,
+            is_encrypted: false,
         }
     }
 
     pub fn words(self) -> [u64; 4] {
         let [a, b] = self.name.words();
-        [a, b, self.number.into(), 0]
+        [
+            a,
+            b,
+            u64::from(self.number) | u64::from(self.is_encrypted) << 32,
+            0,
+        ]
     }
 
     pub fn from_words(words: [u64; 4]) -> Self {
         Self {
             name: Name::from_words(words),
             number: words[2] as u32,
+            is_encrypted: words[2] >> 32 & 1 != 0,
         }
     }
 }

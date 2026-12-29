@@ -1,7 +1,7 @@
 use build_c::{Library, export_headers};
 use std::fs;
 
-/// The same files as in `meson.build` of wlroots, without what needs a graphics card,
+/// The same files as in `meson.build` of wlroots, without what needs Vulkan,
 /// Linux or X11.
 const FILES: &[(&str, &[&str])] = &[
     (
@@ -23,6 +23,7 @@ const FILES: &[(&str, &[&str])] = &[
             "drm_format_set",
             "drm_syncobj_merger",
             "drm_syncobj",
+            "egl",
             "pass",
             "pixel_format",
             "swapchain",
@@ -30,7 +31,11 @@ const FILES: &[(&str, &[&str])] = &[
             "wlr_texture",
         ],
     ),
-    ("render/allocator", &["allocator", "shm", "drm_dumb"]),
+    ("render/allocator", &["allocator", "drm_dumb", "gbm", "shm"]),
+    (
+        "render/gles2",
+        &["pass", "pixel_format", "renderer", "texture"],
+    ),
     ("render/pixman", &["pass", "pixel_format", "renderer"]),
     (
         "types",
@@ -180,11 +185,14 @@ fn main() {
         .flag("-DWLR_LITTLE_ENDIAN=1")
         .flag("-DWLR_BIG_ENDIAN=0")
         .flag("-D_WLR_REL_SRC_DIR=\"\"")
-        .include("config/private");
+        .include("config/private")
+        .include("config/generated/gles2");
     for dir in headers {
         library = library.include(dir);
     }
     library = library
+        .uses("drm")
+        .uses("mesa")
         .uses("pixman")
         .uses("wayland")
         .uses("xkbcommon")

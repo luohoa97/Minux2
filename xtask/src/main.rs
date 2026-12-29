@@ -13,6 +13,7 @@ mod libraries;
 mod lxqt;
 mod network;
 mod oci;
+mod programs;
 mod qt;
 mod sound;
 mod sysroot;
@@ -113,6 +114,8 @@ const MAX_CORES: usize = 16;
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
 const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
+/// The same for programs with Qt. Several desktops at once share this computer.
+const QT_TIMEOUT: Duration = Duration::from_secs(240);
 
 /// QEMU's exit codes for the kernel's `qemu::ExitCode` values.
 const SUCCESS: i32 = 33;
@@ -167,6 +170,9 @@ enum Step {
     Resize(u16, u16),
     /// Waits until the screen has this size.
     Size(usize, usize),
+    /// Looks for the key of this user's encrypted home in all of the computer's memory, and for
+    /// the password, which is the second. Says whether they must be there.
+    Secrets(&'static str, &'static str, bool),
     /// Presses the computer's power button.
     PowerButton,
     /// Stops the virtual machine, like pulling the plug.
@@ -174,7 +180,7 @@ enum Step {
 }
 use Step::{
     Attach, Button, Follow, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, Resize,
-    RightButton, Screen, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
+    RightButton, Screen, Secrets, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -236,6 +242,8 @@ struct Test {
     damages_system: bool,
     /// Whether there is a disk. It starts out empty.
     disk: bool,
+    /// What can't be anywhere on that afterwards.
+    hidden: &'static [&'static str],
     /// Whether that has a home where older versions of Minux had it.
     old_home: bool,
     /// Whether the test stops something in the middle of a change to the disk.
@@ -293,6 +301,7 @@ impl Test {
         system: false,
         damages_system: false,
         disk: false,
+        hidden: &[],
         old_home: false,
         reboots: false,
         crashes_disk: false,
@@ -338,6 +347,7 @@ impl Test {
             Some("weston") if self.name == "weston-rights" => WESTON_AND_C_TESTS,
             Some("weston") => WESTON,
             Some("lxqt") => LXQT,
+            Some("home") => HOME_TESTS,
             _ if self.services.is_some() => FISH,
             Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
             Some("labwc") => LABWC,
@@ -1051,9 +1061,9 @@ const TESTS: &[Test] = &[
             // Not the old window, which has more in it.
             Terminal(489, 159, "> _"),
             Pixel(20, 20, 0x55_55_55),
-            Keys("s e r v i c e ret"),
-            // The first lines are gone already.
-            Terminal(489, 159, "\npicker           running\n"),
+            // All of them don't fit in the window.
+            Keys("s e r v i c e spc shift-backslash spc h e a d ret"),
+            Terminal(489, 159, "\ncompositor       running\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1167,7 +1177,11 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Terminal(489, 159, "The same again:\n  @minux  > _"),
             Keys("u s e r ret"),
-            Terminal(489, 159, "\n  bob              has a password\n"),
+            Terminal(
+                489,
+                159,
+                "\n  bob              has a password, encrypted home\n",
+            ),
             Keys("l o g o u t ret"),
             // The blue button, once it stopped moving. The other user is the second one.
             Pixel(520, 460, 0x40_78_e8),
@@ -1564,8 +1578,8 @@ const TESTS: &[Test] = &[
             Point(368, 246),
             Button(true),
             Button(false),
-            Button(true),
-            Button(false),
+            // A busy computer can be too slow for a double click.
+            Keys("ret"),
             Log("launcher: started lxqt-config-appearance"),
             Pixel(580, 402, 0xff_ff_dc),
             // Its list of themes, where the light one is chosen.
@@ -1582,6 +1596,75 @@ const TESTS: &[Test] = &[
             Button(false),
             // The panel is another program, and follows at once.
             Pixel(900, 790, 0x41_3e_3d),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "lxqt-files",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The text editor, from the list of all programs.
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(398, 320),
+            Button(true),
+            Button(false),
+            Pixel(470, 320, 0x3c_8c_e6),
+            Pixel(52, 321, 0x49_76_a8),
+            Point(108, 321),
+            Button(true),
+            Button(false),
+            Log("launcher: started featherpad"),
+            Pixel(800, 400, 0xff_ff_ff),
+            Keys("s a v e d ctrl-s"),
+            // Qt's dialog is the file picker. The button at the end is its own.
+            Pixel(825, 575, 0x30_61_bf),
+            Keys("o n e dot t x t ret"),
+            // A shell sees what it saved, and makes a file to open.
+            Pixel(825, 575, 0xff_ff_ff),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            // The first favorite is chosen once they're there.
+            Pixel(250, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "c a t spc o n e dot t x t semicolon e c h o spc o l d shift-dot t w o dot t x t ret",
+            ),
+            Terminal(280, 157, "\nsaved\n"),
+            Keys("e x i t ret"),
+            Pixel(800, 400, 0xff_ff_ff),
+            Keys("ctrl-o"),
+            Pixel(825, 575, 0x30_61_bf),
+            Keys("t w o dot t x t ret"),
+            Pixel(825, 575, 0xff_ff_ff),
+            // This one has a place already, so nobody is asked again.
+            Keys("n o t spc ctrl-s"),
+            Pause(2000),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            // The first favorite is chosen once they're there.
+            Pixel(250, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys("c a t spc t w o dot t x t ret"),
+            Terminal(280, 157, "\nnot old\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1640,6 +1723,8 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
+            // Its icon.
+            Pixel(50, 294, 0x3a_40_42),
             Point(80, 284),
             Button(true),
             Button(false),
@@ -1666,16 +1751,105 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            Point(380, 357),
+            Point(380, 466),
             Button(true),
             Button(false),
-            Pixel(470, 357, 0x3c_8c_e6),
+            Pixel(470, 466, 0x3c_8c_e6),
             // Only the favorites have a second line.
             Pixel(55, 320, 0xef_ef_ef),
             Point(80, 284),
             Button(true),
             Button(false),
             Log("launcher: started netsurf"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // The file manager draws the desktop, and sees new files without being told.
+    Test {
+        name: "lxqt-desktop",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            // The home folder.
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "c p spc slash u s r slash s h a r e slash a p p l i c a t i o n s slash n e t s u r f dot d e s k t o p spc shift-d e s k t o p ret",
+            ),
+            Pixel(62, 140, 0x1e_98_d8),
+            Point(69, 140),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            // It asks first, and Enter means yes.
+            Pixel(700, 400, 0xef_ef_ef),
+            Keys("ret"),
+            Log("launcher: started netsurf"),
+            // A second one asks the first for a window, and ends.
+            Point(69, 45),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started pcmanfm-qt"),
+            Pixel(450, 276, 0x3c_8c_e6),
+            Log("launcher: pcmanfm-qt ended"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // The file manager hands over a document to the program for it, and nothing else.
+    Test {
+        name: "lxqt-open",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "e c h o spc o l d spc shift-dot spc shift-d e s k t o p slash n o t e s dot t x t ret",
+            ),
+            Pixel(62, 160, 0xef_ef_ef),
+            Point(69, 150),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started featherpad"),
+            Pixel(800, 400, 0xff_ff_ff),
+            // Its button to load the file again, once it has one.
+            Pixel(474, 182, 0x00_00_00),
+            Keys("n o t spc ctrl-s"),
+            Pause(2000),
+            Keys("ctrl-q"),
+            Log("launcher: featherpad ended"),
+            Keys("c a t spc shift-d e s k t o p slash n o t e s dot t x t ret"),
+            Terminal(280, 157, "\nnot old\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1731,13 +1905,13 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            // There were no games before.
-            Point(386, 358),
+            // Among the games, it's between two that were there before.
+            Point(386, 394),
             Button(true),
             Button(false),
-            Pixel(470, 358, 0x3c_8c_e6),
-            Pixel(55, 320, 0xef_ef_ef),
-            Point(80, 284),
+            Pixel(470, 394, 0x3c_8c_e6),
+            Pixel(55, 349, 0x43_43_43),
+            Point(80, 317),
             Button(true),
             Button(false),
             // It asks for the internet only when it uses that.
@@ -3844,6 +4018,59 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "home-cuts",
+        options: "exit argument=71",
+        exit: 0,
+        output: &[
+            "home: opened the one of eve",
+            "home-demo: found",
+            "home-demo: saved",
+        ],
+        steps: &[Log("demo: saved"), Quit],
+        slow: true,
+        disk: true,
+        crashes_disk: true,
+        cuts: 8,
+        ..Test::DEFAULT
+    },
+    Test {
+        // Nothing of it can be read on the disk, and no key stays after logging out.
+        name: "home-encrypted",
+        options: "exit argument=70",
+        exit: 0,
+        output: &[
+            "init: me is logged in",
+            "home-demo: added a user in ",
+            "init: me logs out",
+            "accounts: wrong password for eve",
+            "home-demo: unlocked in ",
+            "init: eve is logged in",
+            "home: opened the one of eve",
+            "home-demo: wrote a secret",
+            "home-demo: encrypted: ",
+            "home-demo: plain: ",
+            "init: eve logs out",
+            "init: the files in the encrypted home are on the disk",
+            "init: home finished: nobody is logged in",
+        ],
+        second_run: &[
+            "home: opened the one of eve",
+            "home-demo: the secret is still here",
+            "init: home finished: nobody is logged in",
+        ],
+        steps: &[
+            Log("home-demo: ready to log out"),
+            Secrets("eve", "correct horse", true),
+            Log("home-demo: nobody logs in again"),
+            Secrets("eve", "correct horse", false),
+            Quit,
+        ],
+        slow: true,
+        disk: true,
+        hidden: &["nobody else reads this", "a-secret-name", "correct horse"],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "disk-driver-crash",
         options: "exit argument=17",
         output: &[
@@ -4306,8 +4533,8 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
-        // The driver restarts while a window shows what the card draws. The window goes on,
-        // and so does the desktop.
+        // The driver restarts while the card draws the desktop and a window. The card forgot
+        // all of it, so the desktop starts again, and the card draws that one too.
         name: "weston-gpu",
         options: "exit argument=18",
         gpu: Gpu::Shared,
@@ -4316,26 +4543,23 @@ const TESTS: &[Test] = &[
         disk: true,
         output: &[
             "gpu: using the graphics card, also for 3D",
+            "gpu: the screen shows pictures of the card",
             "init: restarting gpu: someone asked for it",
             "gpu: using the graphics card, also for 3D",
-            "init: fish finished: Exited(0)",
+            "init: restarting compositor: Exited(1)",
+            "gpu: the screen shows pictures of the card",
+            "init: fish finished: Exited(7)",
             "init: all done",
         ],
         steps: &[
-            Log("init: ps2 is ready"),
+            Log("gpu: the screen shows pictures of the card"),
             Pause(6000),
-            // All in one line, because the window takes the keyboard. Fish ends with 0 if
-            // the program still runs after that.
+            // All in one line, because the window takes the keyboard.
             Keys("g p u minus t e s t spc shift-7 spc s l e e p spc 5 semicolon spc"),
-            Keys(
-                "s e r v i c e spc r e s t a r t spc g p u semicolon spc s l e e p spc 5 semicolon spc",
-            ),
-            Keys(
-                "j o b s spc minus q semicolon spc s e t spc k spc shift-4 s t a t u s semicolon spc",
-            ),
-            Keys(
-                "k i l l spc shift-4 l a s t shift-minus p i d semicolon spc e x i t spc shift-4 k ret",
-            ),
+            Keys("s e r v i c e spc r e s t a r t spc g p u ret"),
+            Log("init: restarting compositor"),
+            Pause(15_000),
+            Keys("e x i t spc 7 ret"),
         ],
         ..Test::DEFAULT
     },
@@ -4349,12 +4573,40 @@ const TESTS: &[Test] = &[
         disk: true,
         output: &[
             "gpu: using the graphics card, also for 3D",
+            // The compositor draws with it as well.
+            "gpu: the screen shows pictures of the card",
             "init: fish finished: Exited(0)",
             "init: all done",
         ],
         steps: &[
             Log("init: ps2 is ready"),
             Pause(6000),
+            // The window takes the keyboard, and closes with Escape. Each line that it writes
+            // is about five seconds.
+            Keys("w e s t o n minus s i m p l e minus e g l spc shift-dot spc l o g semicolon spc"),
+            Keys("g r e p spc f p s spc l o g semicolon spc e x i t spc shift-4 s t a t u s ret"),
+            Pause(25_000),
+            Keys("esc"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "labwc-egl",
+        options: "exit argument=27",
+        gpu: Gpu::Shared,
+        slow: true,
+        system: true,
+        disk: true,
+        output: &[
+            "gpu: using the graphics card, also for 3D",
+            // The compositor draws with it as well.
+            "gpu: the screen shows pictures of the card",
+            "init: fish finished: Exited(0)",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Pause(8000),
             // The window takes the keyboard, and closes with Escape. Each line that it writes
             // is about five seconds.
             Keys("w e s t o n minus s i m p l e minus e g l spc shift-dot spc l o g semicolon spc"),
@@ -4911,6 +5163,16 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "ext2",
         "--package",
+        "luks",
+        "--package",
+        "homes",
+        "--package",
+        "aesni",
+        "--package",
+        "accounts-core",
+        "--package",
+        "service-list",
+        "--package",
         "vt",
         "--package",
         "store",
@@ -5202,6 +5464,7 @@ fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> R
         }
     }
     if test.disk {
+        disk::check_hidden(&disk, test.hidden)?;
         fs::remove_file(&disk)?;
     }
     if test.damages_system {
@@ -5232,7 +5495,15 @@ fn boot_test(
         _ if test.hatpaks => WESTON_MEMORY,
         _ if [ONE_DESKTOP, FRAGILE_DESKTOP, TWO_FISHES].contains(&test.options) => WESTON_MEMORY,
         programs
-            if [WESTON, LABWC, LXQT, LABWC_AND_C_TESTS, WESTON_AND_C_TESTS].contains(&programs) =>
+            if [
+                WESTON,
+                LABWC,
+                LXQT,
+                LABWC_AND_C_TESTS,
+                WESTON_AND_C_TESTS,
+                HOME_TESTS,
+            ]
+            .contains(&programs) =>
         {
             WESTON_MEMORY
         }
@@ -5293,9 +5564,12 @@ fn boot_test(
         .stderr(fs::File::create(&complaints)?)
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
-    let once = match test.doom || test.slow {
-        true => DOOM_TIMEOUT,
-        false => TEST_TIMEOUT,
+    let once = if test.qt_test || test.services == Some(lxqt::SERVICES) {
+        QT_TIMEOUT
+    } else if test.doom || test.slow {
+        DOOM_TIMEOUT
+    } else {
+        TEST_TIMEOUT
     };
     let end = Instant::now() + if test.reboots { once * 2 } else { once };
 
@@ -5573,7 +5847,7 @@ fn qemu(
                 "q35,vmport=off"
             },
             "-cpu",
-            "qemu64,+smep,+smap,+rdrand",
+            "qemu64,+smep,+smap,+rdrand,+aes",
             "-smp",
             &cores.to_string(),
             "-m",
@@ -5614,6 +5888,7 @@ fn root() -> &'static Path {
 const EMBEDDED: &[&str] = &[
     "adder",
     "demo",
+    "home-demo",
     "disk",
     "display",
     "easton",
@@ -5681,6 +5956,8 @@ const LXQT: &[&str] = &[
     "accounts",
     "login",
 ];
+/// Without a desktop.
+const HOME_TESTS: &[&str] = &["accounts"];
 const LABWC_AND_C_TESTS: &[&str] = &["labwc", "ctests"];
 const WESTON_AND_C_TESTS: &[&str] = &["weston", "ctests"];
 /// What distros can choose from.
@@ -5831,6 +6108,43 @@ fn blood_library() -> Result<()> {
     ])
 }
 
+/// See [`Step::Secrets`].
+fn look_for_secrets(
+    monitor: &mut impl Write,
+    iso: &Path,
+    user: &str,
+    password: &str,
+    expected: bool,
+) -> Result<()> {
+    let key = disk::home_key(&iso.with_extension("disk"), user, password)?;
+    let path = iso.with_extension("memory");
+    let size: u64 = 1 << 30;
+    fs::write(&path, "")?;
+    writeln!(monitor, "pmemsave 0 {size} \"{}\"", path.display())?;
+    let mut tries = 0;
+    while fs::metadata(&path)?.len() < size {
+        tries += 1;
+        if tries == 1000 {
+            return Err("QEMU didn't save the computer's memory".into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let memory = fs::read(&path)?;
+    fs::remove_file(path)?;
+    let key = disk::find_parts(&memory, &*key);
+    let words: Vec<_> = memchr::memmem::find_iter(&memory, password.as_bytes()).collect();
+    match expected {
+        true if key.is_empty() => Err("the key isn't in the memory, so this looks wrong".into()),
+        false if !key.is_empty() => {
+            Err(format!("the key is still in the memory, at {key:#x?}").into())
+        }
+        false if !words.is_empty() => {
+            Err(format!("the password is still in the memory, at {words:#x?}").into())
+        }
+        _ => Ok(()),
+    }
+}
+
 impl Step {
     /// `running` says whether there is still time.
     fn run(
@@ -5951,6 +6265,10 @@ impl Step {
                     last = format!("{} by {}", picture.width, picture.height);
                     (picture.width, picture.height) == (width, height)
                 }
+                Secrets(user, password, expected) => {
+                    look_for_secrets(monitor, iso, user, password, expected)?;
+                    true
+                }
                 PowerButton => {
                     writeln!(monitor, "system_powerdown")?;
                     true
@@ -5980,6 +6298,7 @@ impl Step {
             Pause(_) => "ended during a pause".into(),
             Resize(..) => "ended before the window got another size".into(),
             Size(width, height) => format!("the screen never was {width} by {height}, but {last}"),
+            Secrets(..) => "ended before looking at the memory".into(),
             PowerButton => "ended before someone pressed the power button".into(),
             Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | RightButton(_) | Follow(_) | Shake(_) | Wheel(_)
@@ -6178,7 +6497,7 @@ impl Picture {
 const FILES: &str = "files.tar";
 
 /// Directories that start out empty, which Git doesn't keep.
-const EMPTY: [&str; 3] = ["var/log", "var/tmp", "var/home"];
+const EMPTY: [&str; 5] = ["var/log", "var/tmp", "var/home", "var/lib", "var/lib/homes"];
 
 /// Packs files for the file service. Nothing about this computer gets in, such as who built
 /// it.

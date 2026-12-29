@@ -230,6 +230,47 @@ pub fn mount(path: &str, grant: Endpoint) -> Result<(), Failure> {
     mount_at(Name::new(path.as_bytes())?, grant)
 }
 
+/// The same, but in place of what was mounted under exactly this path before.
+pub(crate) fn mount_again(path: &str, grant: Endpoint) -> Result<(), Failure> {
+    let name = Name::new(path.as_bytes())?;
+    let open = service::open_grant(grant)?;
+    let old = FILES.with(|files| {
+        files.iter_mut().flatten().find_map(|entry| match entry {
+            Entry::Mount(place, old) if place.get() == name.get() => {
+                Some(core::mem::replace(old, open))
+            }
+            _ => None,
+        })
+    });
+    if let Some(old) = old {
+        service::close(old);
+        return Ok(());
+    }
+    let result = new(Entry::Mount(name, open));
+    if result.is_err() {
+        service::close(open);
+    }
+    result.map(|_| ())
+}
+
+/// Takes back what [`mount_again`] did.
+pub(crate) fn unmount(path: &str) {
+    let Ok(name) = Name::new(path.as_bytes()) else {
+        return;
+    };
+    let old = FILES.with(|files| {
+        let is_it =
+            |entry: &Entry| matches!(entry, Entry::Mount(place, _) if place.get() == name.get());
+        let slot = files
+            .iter_mut()
+            .find(|slot| slot.as_ref().is_some_and(is_it));
+        slot.and_then(Option::take)
+    });
+    if let Some(Entry::Mount(_, old)) = old {
+        service::close(old);
+    }
+}
+
 pub(crate) fn mount_at(name: Name, grant: Endpoint) -> Result<(), Failure> {
     let open = service::open_grant(grant)?;
     let result = new(Entry::Mount(name, open));
@@ -365,7 +406,8 @@ pub(crate) fn keeps_new() -> bool {
 
 /// Makes an empty file. There must not be one.
 pub(crate) fn create(name: Name) -> Result<usize, Failure> {
-    if !keeps_new() {
+    // Beside a file that the user picked, it would look saved.
+    if !keeps_new() || name.get().starts_with(b"picked/") {
         return Err(Failure::NotAllowed);
     }
     new(Entry::File(File {

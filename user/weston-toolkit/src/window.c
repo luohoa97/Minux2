@@ -25,29 +25,27 @@ struct bar {
 /* The windows whose title bars the compositor draws. */
 static struct bar *bars;
 
+/* Each window has its own. A program can close its display and open another one. */
 static struct zxdg_decoration_manager_v1 *find_manager(struct display *display)
 {
-    static struct zxdg_decoration_manager_v1 *manager;
     struct global *global;
 
-    if (manager)
-        return manager;
     wl_list_for_each(global, &display->global_list, link) {
-        if (strcmp(global->interface, "zxdg_decoration_manager_v1") == 0) {
-            manager = wl_registry_bind(display->registry, global->name,
-                                       &zxdg_decoration_manager_v1_interface, 1);
-            break;
-        }
+        if (strcmp(global->interface, "zxdg_decoration_manager_v1") == 0)
+            return wl_registry_bind(display->registry, global->name,
+                                    &zxdg_decoration_manager_v1_interface, 1);
     }
-    return manager;
+    return NULL;
 }
 
 struct widget *window_frame_create(struct window *window, void *data)
 {
-    struct zxdg_decoration_manager_v1 *manager = find_manager(window->display);
+    struct zxdg_decoration_manager_v1 *manager = NULL;
     struct bar *bar;
 
-    if (!manager || !window->xdg_toplevel)
+    if (window->xdg_toplevel)
+        manager = find_manager(window->display);
+    if (!manager)
         return weston_window_frame_create(window, data);
     bar = xzalloc(sizeof *bar);
     bar->window = window;
@@ -55,6 +53,7 @@ struct widget *window_frame_create(struct window *window, void *data)
         zxdg_decoration_manager_v1_get_toplevel_decoration(manager, window->xdg_toplevel);
     zxdg_toplevel_decoration_v1_set_mode(bar->decoration,
                                          ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    zxdg_decoration_manager_v1_destroy(manager);
     bar->next = bars;
     bars = bar;
     return window_add_widget(window, data);

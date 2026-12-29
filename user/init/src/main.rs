@@ -51,8 +51,8 @@ const CHECK_EVERY: u32 = 1000;
 /// How long a service may take to answer. One that works on a single request
 /// for longer than this looks like it hangs.
 const ANSWER_WITHIN: NonZeroU32 = NonZeroU32::new(3000).unwrap();
-/// How often in a row one that may wait for a disk can miss that. If the computer
-/// that runs the virtual machine is busy, a disk can take many seconds.
+/// How often in a row one that may wait for a disk or a GPU can miss that. If the computer
+/// that runs the virtual machine is busy, they can take many seconds.
 const MAX_MISSED: u32 = 20;
 /// How long a service may take from its start until it's ready.
 const READY_WITHIN: u64 = 10_000;
@@ -224,6 +224,8 @@ fn main(argument: usize) -> u64 {
         52 => services::WITH_FRAGILE_SOUND,
         54 => services::WITH_SOUND_AND_NO_TIME,
         44 => services::WITH_BUSY_DISK,
+        70 => services::WITH_ENCRYPTED_HOME,
+        71 => services::WITH_BUSY_HOME,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
         60 => services::C_LAZY,
@@ -631,9 +633,28 @@ impl Init {
     fn may_run(&self, i: usize) -> bool {
         match self.services[i].when {
             When::Always => true,
+            When::LoggedIn if self.home_service() == Some(i) => self.is_home_encrypted(),
             When::LoggedIn => self.user.is_some(),
             When::LoggedOut => self.user.is_none(),
         }
+    }
+
+    fn is_home_encrypted(&self) -> bool {
+        self.user.is_some_and(|user| user.is_encrypted)
+    }
+
+    /// The one that has a user's encrypted home.
+    fn home_service(&self) -> Option<usize> {
+        let mut services = self.services.iter();
+        services.position(|service| service.extras.contains(&Extra::HomeKey))
+    }
+
+    /// Whether a service has something in the user's home from the one above.
+    fn uses_home_service(&self, i: usize) -> bool {
+        let mut extras = self.services[i].extras.iter();
+        self.is_home_encrypted()
+            && extras
+                .any(|extra| matches!(extra, Extra::Directory(path, _) if in_home(path).is_some()))
     }
 
     /// Ends the login screen, and lets the user's services start.
@@ -670,8 +691,11 @@ impl Init {
     }
 
     fn end_those_that_may_not_run(&mut self) -> Result<(), Error> {
-        // Those that use others mostly come after them.
-        for i in (0..self.services.len()).rev() {
+        // Those that use others mostly come after them. The one with the home is last, because the
+        // others can still have something to save there.
+        let home = self.home_service();
+        let others = (0..self.services.len()).rev().filter(|i| Some(*i) != home);
+        for i in others.chain(home) {
             if !self.may_run(i) && matches!(self.running(i).state, State::Starting | State::Ready) {
                 let why = match self.user {
                     Some(_) => "someone is logged in",
@@ -707,24 +731,19 @@ impl Init {
                 self.end(i, Next::Stop, format_args!("the computer turns off"))?;
             }
         }
+        // They keep their files in the main file service.
+        for i in all() {
+            if runs(self, i) && self.home_service() == Some(i) {
+                self.end(i, Next::Stop, format_args!("the computer turns off"))?;
+            }
+        }
         let mut uses = self.services.iter().flat_map(|service| service.uses);
         let files = uses.find(|used| used.role == FILES);
         let files = files.and_then(|f| self.services.iter().position(|s| s.name == f.provider));
         if let Some(i) = files
             && self.running(i).state == State::Ready
         {
-            let root = Endpoint(copy(self.running(i).endpoint, rights::SEND, files::ROOT)?);
-            match files::sync(root, SAVED_WITHIN) {
-                Ok(true) => {
-                    log!("init: all files are on the disk");
-                }
-                Ok(false) => {
-                    log!("init: the disk failed, so the last changes could be lost");
-                }
-                Err(error) => {
-                    log!("init: the last changes could be lost: {error:?}");
-                }
-            }
+            self.save_files(i, "all files")?;
         }
         for i in all() {
             if runs(self, i) {
@@ -742,6 +761,23 @@ impl Init {
         loop {
             rt::sleep(u64::from(CHECK_EVERY));
         }
+    }
+
+    /// Has a file service put everything on the disk. It does nothing else after that.
+    fn save_files(&mut self, i: usize, what: &str) -> Result<(), Error> {
+        let root = Endpoint(copy(self.running(i).endpoint, rights::SEND, files::ROOT)?);
+        match files::sync(root, SAVED_WITHIN) {
+            Ok(true) => {
+                log!("init: {what} are on the disk");
+            }
+            Ok(false) => {
+                log!("init: the disk failed, so the last changes could be lost");
+            }
+            Err(error) => {
+                log!("init: the last changes could be lost: {error:?}");
+            }
+        }
+        delete(root.0)
     }
 
     /// What every [`Extra::Opener`] opens. The place of one here is its number.
@@ -797,8 +833,11 @@ impl Init {
             let names_ready = i == 0 || self.state(self.services[0].name) == State::Ready;
             let mut uses = service.uses.iter();
             let uses_ready = uses.all(|u| self.state(u.provider) == State::Ready);
+            let home_ready = !self.uses_home_service(i)
+                || (self.home_service())
+                    .is_none_or(|home| self.running(home).state == State::Ready);
             let waits = self.running(i).state == State::Waiting && self.may_run(i);
-            let ready = waits && names_ready && uses_ready;
+            let ready = waits && names_ready && uses_ready && home_ready;
             if ready && let Err(error) = self.start(i) {
                 // The others may still be of use.
                 log!("init: {} can't start: {error:?}", service.name);
@@ -907,6 +946,19 @@ impl Init {
             let mut uses = service.uses.iter();
             let used = uses.find(|used| used.role == role).expect("checked before");
             let provider = self.services.iter().position(|s| s.name == used.provider);
+            let provider = match extra {
+                Extra::Directory(path, _)
+                    if in_home(path).is_some() && self.is_home_encrypted() =>
+                {
+                    let home = self.home_service();
+                    if home.is_none() {
+                        log!("init: this system can't open an encrypted home");
+                        continue;
+                    }
+                    home
+                }
+                _ => provider,
+            };
             let provider = self.running(provider.expect("checked before")).endpoint;
             let root = Endpoint(copy(provider, rights::SEND, root)?);
             let granted = match *extra {
@@ -975,7 +1027,7 @@ impl Init {
             rt::picker::MAY_INTRODUCE,
         )?;
         let name = service.loaded.unwrap_or(service.name);
-        let connection = rt::picker::introduce(Endpoint(picker), name, region);
+        let connection = rt::picker::introduce(Endpoint(picker), name, false, region);
         delete(picker)?;
         Ok(connection.ok())
     }
@@ -1090,10 +1142,11 @@ impl Init {
                 let keep = rights::SEND | rights::GRANT;
                 (copy(self.provider(i, role), keep, badge)?, keep)
             }
-            Extra::Accounts | Extra::LogIn | Extra::Confirm => {
+            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::HomeKey => {
                 let badge = match extra {
                     Extra::Accounts => accounts::FOR_USER,
                     Extra::LogIn => accounts::LOGIN_SCREEN,
+                    Extra::HomeKey => accounts::HOME,
                     _ => accounts::PROMPT,
                 };
                 let keep = rights::SEND | rights::GRANT;
@@ -1300,6 +1353,9 @@ impl Init {
 
     /// Frees what a program used, and starts it again if it should always run.
     fn clean_up(&mut self, i: usize, why: fmt::Arguments) -> Result<(), Error> {
+        if self.home_service() == Some(i) {
+            return self.lose_home(i, why);
+        }
         let exited = status(self.running(i).thread)? == Status::Exited(0);
         let service = &self.services[i];
         let keep = service.keep;
@@ -1319,6 +1375,23 @@ impl Init {
         self.end_partners(i)
     }
 
+    /// The encrypted home is gone, because its service ended by itself. Nobody has the key any
+    /// more, so the user has to log in again.
+    fn lose_home(&mut self, i: usize, why: fmt::Arguments) -> Result<(), Error> {
+        self.end(i, Next::Wait, why)?;
+        self.log_out()?;
+        // A new one asks who is there, and hears that it's nobody.
+        let mut services = self.services.iter();
+        let accounts = services.position(|service| service.extras.contains(&Extra::Sessions));
+        if let Some(accounts) = accounts
+            && matches!(self.running(accounts).state, State::Starting | State::Ready)
+        {
+            let why = format_args!("the user has to log in again");
+            self.end(accounts, Next::Restart, why)?;
+        }
+        Ok(())
+    }
+
     /// Ends those that only run together with service `i`.
     fn end_partners(&mut self, i: usize) -> Result<(), Error> {
         for other in self.opened_with(i) {
@@ -1335,6 +1408,10 @@ impl Init {
     fn end(&mut self, i: usize, next: Next, why: fmt::Arguments) -> Result<(), Error> {
         let name = self.services[i].name;
         let running = *self.running(i);
+        let has_home = self.home_service() == Some(i);
+        if has_home && running.state == State::Ready && status(running.thread)? == Status::Running {
+            self.save_files(i, "the files in the encrypted home")?;
+        }
         let on_purpose = status(running.thread)? == Status::Exited(0);
         delete(running.thread)?;
         if let Some(device) = &self.devices[i]
@@ -1376,6 +1453,9 @@ impl Init {
         } else {
             result?;
         }
+        if has_home {
+            wipe(running.region)?;
+        }
         if is_pool {
             // The next one starts with everything. All programs that used any are gone.
             for memory in self.pool.into_iter().flatten() {
@@ -1408,7 +1488,8 @@ impl Init {
         for (user, service) in self.services.iter().enumerate() {
             let state = self.running(user).state;
             if matches!(state, State::Starting | State::Ready)
-                && service.uses.iter().any(|used| used.provider == provider)
+                && (service.uses.iter().any(|used| used.provider == provider)
+                    || self.home_service() == Some(i) && self.uses_home_service(user))
             {
                 let next = match service.keep {
                     Keep::Once if on_purpose => Next::Stop,
@@ -1421,6 +1502,19 @@ impl Init {
             }
         }
         Ok(())
+    }
+}
+
+/// Overwrites all of a region with zeros. Nothing may be in there. The kernel does that with
+/// every frame that a program gets, but until then, what was there stays in the computer's
+/// memory. For the key of a home, that's too long.
+fn wipe(region: u64) -> Result<(), Error> {
+    loop {
+        match make(region, kind::FRAME) {
+            Ok(frame) => delete(frame)?,
+            Err(Error::OutOfMemory) => return reset(region),
+            Err(error) => return Err(error),
+        }
     }
 }
 

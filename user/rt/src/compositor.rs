@@ -62,6 +62,10 @@ pub const WRITE: u64 = 9;
 /// This program is done with the stream of this number.
 pub const CLOSE: u64 = 10;
 
+/// Hands over a resource of the graphics card, from [`crate::gpu3d::HAND_OVER`]. It goes with
+/// the next requests like a pool, in the same order.
+pub const PICTURE: u64 = 11;
+
 pub const OK: u64 = 0;
 pub const REFUSED: u64 = 1;
 

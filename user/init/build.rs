@@ -14,6 +14,7 @@ fn main() {
         "adder",
         "demo",
         "greeter",
+        "home-demo",
         "display",
         "keyboard",
         "easton",

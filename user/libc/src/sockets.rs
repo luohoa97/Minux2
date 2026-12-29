@@ -374,6 +374,10 @@ unsafe fn receive_message(
     flags: i32,
 ) -> Result<usize, Failure> {
     let open = get(number)?;
+    if flags & MSG_PEEK != 0 {
+        // It would take what the program wants to leave there.
+        return Err(Failure::BadArgument);
+    }
     // SAFETY: the caller guarantees it.
     let pieces = unsafe { pieces(message) };
     let mut to: Vec<&mut [u8]> = pieces

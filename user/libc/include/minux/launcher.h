@@ -10,6 +10,11 @@ extern "C" {
  * gave this program a launcher, ENOENT if there is no such program, and else EAGAIN. */
 int launch(const char *name);
 
+/* The same with a file, which can be any that this program can open. The other program can
+ * read it, and also change it if this one can and if its file of needs says so. Fails with
+ * ENOTSUP if the program doesn't open files. */
+int launch_with_file(const char *name, const char *path);
+
 #ifdef __cplusplus
 }
 #endif

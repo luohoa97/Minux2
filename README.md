@@ -61,6 +61,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/window/` | A library for programs that run in a window |
 | `user/files/` | The file service. Its rules are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
 | `user/ext2/` | The ext2 file system, with ext3's journal, and with unit tests that run on your computer. The build uses it too, to make disks |
+| `user/homes/`, `user/luks/`, `user/aesni/` | Encrypted homes: an ext2 file system in a container, the container in the format LUKS2, and AES with the CPU's own instructions, which is code from Mbed TLS. With unit tests that run on your computer, some of them against `cryptsetup` and `e2fsck` if it has those |
 | `user/store/` | Keeps the files of `/usr` and checks them against their hashes, with unit tests that run on your computer. The build uses it too |
 | `user/signed/` | Decides which signed versions, programs and repositories a computer takes, with unit tests that run on your computer |
 | `user/hatpak/` | The command [`hatpak`](#hatpaks), which installs programs. What the files and repositories look like is in `core/`, with unit tests that run on your computer |
@@ -74,7 +75,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/ask-permission/` | The [question](#permissions) whether a downloaded program may use the internet or a directory of yours, only the drawing. `protocol/` is how it gets in front of everything, and `shared/` the blur for both compositors |
 | `user/give-permission/` | The service `permissions`, which decides what to ask, keeps the answers and hands over what you allowed. What the question says and how answers are kept is in `core/`, with unit tests that run on your computer |
 | `user/permissions/` | The command `permissions`, which shows the answers and forgets them |
-| `user/picker/` | The file picker, which asks the user where to save something, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
+| `user/picker/` | The file picker, which asks the user what to open or where to save, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
 | `examples/rust/` | A small program in Rust, to start your own from. `xtask/src/toolchain.rs` has the target |
@@ -91,7 +92,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/snake/` | Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `kill`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
 | `user/memory/` | Has all memory that no service has for itself, and gives it to programs while they run. Who has what is in `core/`, with unit tests that run on your computer |
-| `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
+| `user/adder/`, `user/demo/`, `user/home-demo/` | A tiny service, a client of all the services, and one for encrypted homes |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock |
 | `user/libc/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start other programs with `posix_spawn`, if they were handed the directory `/usr/bin`, and connect them with pipes. A program that starts another one hands it only what its file in `/usr/share/needs` asks for, out of what it has itself, and one without such a file gets only the terminal and some memory. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
@@ -99,11 +100,11 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
 | `user/bus/` | The [bus](#the-bus), where the programs of a desktop talk to each other with D-Bus. The rules are in `core/`, with unit tests that run on your computer |
 | `user/dbus/` | libdbus 1.16.4, with which C programs and Qt use it |
-| `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
+| `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, or hands over one file with it, and gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
-| `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel, settings and notifications, and the libraries for them, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
+| `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel, settings, notifications and file manager, and the libraries for them, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
 | `user/gtk/` | What changes in [GTK](https://www.gtk.org) 4.24.1 and the libraries from GNOME around it, in `patches/`, what stands in for programs that a computer may not have, in `host/`, and what each program needs. `xtask/src/gtk.rs` lists all packages |
-| `user/swaybg/` | [swaybg](https://github.com/swaywm/swaybg) 1.2.2, unchanged, which draws LXQt's wallpaper |
+| `user/programs/` | The [everyday programs](#everyday-programs) of LXQt's menu. Others wrote them, and `xtask/src/programs.rs` says where the releases are. Here is only what we change in one, in `minux.patch`, and what it may use, in its `.needs` file |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/liblzma/` | [liblzma](https://tukaani.org/xz/) 5.8.5 from XZ Utils, for `.xz` files. What is in `source/` is unchanged, and `import.sh` brings a newer version |
@@ -203,12 +204,12 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 
 ## The screen
 
-Weston and labwc don't touch the screen themselves. They draw a whole frame in their own memory, and tell the driver `gpu` what changed. It shows all of that at once. `user/rt/src/gpu.rs` describes how they talk.
+Weston and labwc don't touch the screen themselves. They draw a whole frame in their own memory, and tell the driver `gpu` what changed. It shows all of that at once. With `--gpu` the graphics card draws the frame instead, see below. `user/rt/src/gpu.rs` describes how they talk.
 
 - With QEMU's virtio-gpu, the desktop is as large as QEMU's window, and follows it when you change its size. `cargo xtask run` uses it if your QEMU has `virtio-vga`, which some systems keep in a package of its own.
 - Without it, the driver uses the picture that the bootloader set up through VESA or UEFI. That works on every computer, but the size stays the same.
 - Only the compositor can call the driver, and the driver never tells anyone what is on the screen. If it crashes, or after `service restart gpu`, the compositor hands it a new picture and all programs go on.
-- The desktop itself is drawn on the CPU. Programs can draw in 3D, see below.
+- The desktop is drawn on the CPU, unless you start Minux with `--gpu`, see below.
 
 Easton and the modes without windows still use the bootloader's picture directly.
 
@@ -226,14 +227,15 @@ The triangle is a real program from Weston, which knows nothing about Minux. Esc
 
 - The commands are those of [virgl](https://docs.mesa3d.org/drivers/virgl.html): OpenGL, more or less. The driver passes them on to QEMU, which gives them to your computer's OpenGL. `user/rt/src/gpu3d.rs` has the calls.
 - OpenGL comes from Mesa, unchanged. It asks for the file `/dev/dri/renderD128`, as on Linux, and `user/libc/src/gpu.rs` stands in for Linux's driver. Programs in C find it by `pkg-config` as `egl`, `glesv2` and `gbm`. OpenGL without the ES works too, but only through `eglGetProcAddress`.
-- The compositors can't use the GPU's pictures yet. So Mesa copies each one back to memory first, which takes a while for a large window.
+- Weston and labwc draw the desktop with the GPU too, and use the pictures of programs right there. Nothing gets copied to memory. A picture is a file, as on Linux, with a capability inside that stands for only that picture. Whoever gets it can use that one until they close it, also if its owner ended before.
+- A compositor needs `gpu gpu` in the list of services, `frames` for Mesa, and a stack of 4 MB, which `minux_libc::stack::run` makes. If it can't open the card, it draws on the CPU as before.
 - Without `--gpu`, `eglInitialize` fails, and programs have to draw on the CPU.
 - A program needs a line `gpu` in its `.needs` file. Each one has a connection of its own, and can't reach the pictures or the memory of others. When it ends, the driver throws away everything it had.
 - The commands go through your computer's virglrenderer, which has to read them safely. That is more trust than the 2D screen needs, and one reason why it's off unless you ask for it.
 - All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
-- If the driver crashes, programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
+- If the driver crashes while the GPU draws the desktop, Weston or labwc starts again, and all windows close. Without `--gpu`, they stay. Programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
 
-The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` runs the triangle. All need a GPU or Xvfb, and are left out otherwise. The first two also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
+The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` and `labwc-egl` run the triangle on a desktop that the GPU draws. All need a GPU or Xvfb, and are left out otherwise. `fish-gpu` and `weston-gpu` also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
 
 ## labwc
 
@@ -248,7 +250,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 `cargo xtask run lxqt` starts LXQt's panel on labwc. The first time, it builds Qt, which takes about 10 minutes, and then LXQt, which takes a few more. What works on labwc works here too, such as Super+Enter for a terminal.
 
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
-- Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The wallpaper may only do the second.
+- Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The file manager, which draws the desktop, may only do the second.
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
 - The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
@@ -256,7 +258,10 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
 - Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
 - Notifications show up in a corner of the screen. A program can send some if its `.needs` file has `bus talk org.freedesktop.Notifications`, with the calls that desktops on Linux use. Where they appear and how long they stay is in *Desktop Notifications* in the settings, with a button for an example. A click on one doesn't raise the window it came from.
-- There is only English so far, and no file manager. LXQt's parts talk to each other over [the bus](#the-bus), so a page of the settings only opens once.
+- The file manager is LXQt's `pcmanfm-qt`. It's in the menu under *Accessories*, and it also draws the wallpaper and the icons on the desktop, which are the files in `~/Desktop`. A right click on the desktop has its settings. It may read `/usr` and `/etc` and change what's in your home. It has the `launcher` line, so a double click on a `.desktop` file starts that program with that program's own needs.
+- A double click on a document opens it with the program for that type, from `mimeapps.list` or *File Associations*. The file manager hands over a capability for that one file, and no path, so the program gets nothing else, and nobody can have a program open what they can't open themselves. It may change the file if both the file manager and the `arguments` line in the program's needs may. NetSurf opens no files this way yet.
+- In the file manager there is no trash, so *Delete* is for good, and it doesn't know how much space is free. New and removed files show up within a second or two, but a new size only after a refresh.
+- There is only English so far. LXQt's parts talk to each other over [the bus](#the-bus), so a page of the settings only opens once.
 
 ## GTK
 
@@ -268,6 +273,24 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - Settings are in `~/.config/glib-2.0/settings/keyfile`, one file for all of these programs. What a program had to say is in `~/.cache/`, in a file with its name.
 - There is no D-Bus, no printing, no video, no spell checking and no language but English.
 - Each program has all of GTK in it, because Minux has no shared libraries. That's about 25 MB for each.
+
+### Everyday programs
+
+They come with LXQt, in its menu, and all of them are Qt programs:
+
+| Program | For | In a shell |
+| --- | --- | --- |
+| [FeatherPad](https://github.com/tsujan/FeatherPad) 1.6.4 | Text files | `featherpad notes.txt` |
+| [SpeedCrunch](https://speedcrunch.org) 1.2.0 | Calculating | `speedcrunch` |
+| [qView](https://interversehq.com/qview/) 7.1 | Pictures: PNG, JPEG, SVG, GIF, BMP | `qview picture.png` |
+| [qpdfview](https://launchpad.net/qpdfview) 0.5.0 | PDFs, with [Poppler](https://poppler.freedesktop.org) 26.11.0 | `qpdfview paper.pdf` |
+| [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `simsu` |
+| [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks | `gottet` |
+
+- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the file that you name in a shell. Each has a directory for its own settings, and can read those of LXQt, for the style, icons and colors. None has the internet.
+- The first build downloads their sources, about 14 MB, checks them, and compiles them in a few minutes. Each has its own copy of Qt inside, about 25 MB. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`.
+- SpeedCrunch comes without its manual, which would need another part of Qt. FeatherPad can check spelling with [Hunspell](https://hunspell.github.io) 1.7.6, but there are no dictionaries yet. PDFs with pictures in JPEG 2000 show without those.
+- qView shows one picture at a time. It can't go on to the next one in the directory, because it only gets the one that you opened.
 
 ## NetSurf
 
@@ -303,15 +326,16 @@ The programs of a desktop talk to each other with D-Bus. On other systems, every
 
 ## The file picker
 
-A program that wants to save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That shows a window with your files, you pick a place and a name, and the program gets a capability to write to that one file. It doesn't learn where the file is or what you called it, and it can't see what else is there.
+A program that wants to open or save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That shows a window with your files, you pick one, and the program gets a capability for that one file. It learns its name, but not where it is, and it can't see what else is there.
 
-- A program can only ask if its `.needs` file has a line `picker`. So far, only NetSurf's does.
+- A program can only ask if its `.needs` file has a line `picker`. With `picker read`, it can't change what it opens.
+- Every program with Qt uses it for its usual dialogs, without a change in the program. The files show up for it in `/picked`, until it ends. Dialogs that ask for a directory are still Qt's own, and show only what the program may see anyway.
 - The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program. Behind the name of a downloaded one it says "(download)".
-- The program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
+- For a new file, the program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
 - It never replaces a file unless you click on "Replace". Then the old one is gone at once, even if the new one never arrives.
 - It shows one window at a time, and others wait. When the program ends, its window closes.
 - If the picker itself crashes, it starts again, but so do the shells and the browser, as with the network service.
-- In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages. There is only saving so far, not opening.
+- In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages.
 
 ## Doom
 
@@ -379,6 +403,43 @@ sudo mount -o loop disk.img /mnt        # or mount it
 To start over, delete `disk.img`. Changes collect in memory for half a second, or up to five if the disk is slow, or until a program calls `fsync`. Then they all go to the journal on the disk first, and to their places after that. If Minux or your computer stops at any moment, the next start finishes or drops the last changes as a whole, so files and directories stay in order. You only lose those last moments.
 
 An older `disk.img` without a journal gets one the next time Minux starts, and keeps all its files. If the disk is too full for the 4 MB, it works as before, and Minux says so.
+
+### Encrypted homes
+
+A user who gets a password with `user add` has an encrypted home. **The password is the only way in. If it's lost, so are the files**, and nobody can reset it, so write it down somewhere safe. Homes that were there before stay as they are: the first user, `me`, isn't encrypted, not even after `user password`.
+
+Each encrypted home is one file, `/var/lib/homes/NAME.luks`, with a file system of its own in it. The format is LUKS2, which Linux knows too:
+
+- A random key encrypts everything with AES-256 in XTS mode, in blocks of 4 KB. The file has this key only encrypted, with another key that Argon2id makes from the password with 64 MB of memory. So each guess at a password is expensive.
+- A new password only encrypts the same key again, and the files stay as they are. There can be more ways to unlock a home later, such as a TPM, without touching the files either.
+- `user remove NAME --with-home` destroys the key first. After that, even the right password opens nothing.
+
+After a login, one more file service starts. It has only this user's home, and is the only program that gets the key. The main file service just sees encrypted blocks. When the user logs out, init ends everything of theirs, saves the home, and wipes the memory of that service.
+
+What this protects from:
+
+- Someone with `disk.img`, or the computer while nobody is logged in, can't read files, their names, their sizes or their dates.
+- Programs of another user can't get to the home. The key isn't in the computer's memory unless its user is logged in. The test `home-encrypted` looks for it there.
+
+And what it doesn't:
+
+- While you are logged in, your home is open for the programs that you gave it to.
+- Someone who can change the kernel or the boot files can wait for your password. Nothing checks those yet.
+- XTS hides files, but doesn't notice changes. Someone with the disk can damage files, or put back an older state of a home.
+- Someone who copied the disk while you had an old password can still open that copy with it. The same goes for a copy from before you removed the user.
+- The disk shows the names of the users, and how much room a home took at most. That room stays with the home when you remove files.
+- After logging out, what programs had in their windows and their memory can stay in the computer's memory until something else needs that room. No program can read it, but someone who can read the memory of the whole virtual machine can.
+- Without a random number instruction in the CPU, there are no encrypted homes.
+
+To open one on Linux while Minux isn't running:
+
+```sh
+sudo mount -o loop disk.img /mnt
+sudo cryptsetup open /mnt/lib/homes/NAME.luks home
+sudo mount /dev/mapper/home /media
+```
+
+It takes more work than a plain home. On an emulated CPU, which has to do the encryption step by step, writing and saving 4 MB takes about four times as long, and 50 small files about three times. A real CPU has instructions for it: there, the encryption alone does about 350 MB in a second. `cargo xtask test home-encrypted` measures it, in its log in `target/images/`.
 
 The driver in `user/disk/` only moves blocks, and runs once per disk. A disk reads and writes memory by itself, and there is no IOMMU to limit it, so that driver is as trusted as the kernel. Init resets the disk before it frees the memory of a driver that crashed.
 
@@ -565,7 +626,7 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 | Command | What it does |
 | --- | --- |
 | `user` | Shows all users |
-| `user add NAME` | Asks for a password and adds a user with an empty home. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
+| `user add NAME` | Asks for a password and adds a user with an empty home, which is [encrypted](#encrypted-homes) if there is one. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
 | `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too. Minux asks you first |
 | `user password` | Changes your own password. An empty one means none |
 | `logout` | Ends all your programs and shows the login screen. So does the last button in the panel, which asks first |
@@ -603,7 +664,7 @@ A [distro](#making-a-distro) can bring its own list, which the bootloader loads 
 
 ## The shell and its limits
 
-Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/share/needs` says what it needs, and it gets that and nothing more, out of what fish itself was handed by init. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which is made if it's missing. A program can have four of those. A program also gets the open files of its redirections and pipes, whatever its needs say, because you typed those. Environment variables are only settings. They never let a program do anything.
+Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/share/needs` says what it needs, and it gets that and nothing more, out of what fish itself was handed by init. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which is made if it's missing. With `read` at the end, the program can't change anything in there. A program can have eight of those. A program also gets the open files of its redirections and pipes, whatever its needs say, because you typed those. Environment variables are only settings. They never let a program do anything.
 
 Commands such as `cat` get only the files in their arguments, so `cat file.txt` can read that file, and can't even find the one beside it. Lines with `arguments` in `user/toybox/toybox.needs` say which arguments are files and what the command does with them, and [`arguments.rs`](user/rt/start/src/arguments.rs) explains how to write those. A command without such a line gets no files. The C library does this when a program starts another one, so it's the same for every shell, and fish knows nothing about it.
 
@@ -666,7 +727,8 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Fish](https://github.com/fish-shell/fish-shell/blob/4.10.0/COPYING) is under the GPL 2 only, and so is our change to it in `user/fish/minux.patch`. It's a program of its own, and only the parts of Minux with the MIT license are built into it.
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
-- LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). [swaybg](user/swaybg/source/LICENSE) has the MIT license.
+- LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). The [file manager](user/lxqt/source/pcmanfm-qt/LICENSE) is under the GPL, version 2 or later, and so is the list of file types in `user/lxqt/files/usr/share/mime/`, from shared-mime-info. It's a program of its own. [libexif](user/lxqt/source/libexif/COPYING) has the LGPL 2.1 or later.
+- Of the [everyday programs](#everyday-programs), FeatherPad, Simsu and Gottet have the GPL 3 or later, qView the GPL 3, SpeedCrunch and qpdfview the GPL, version 2 or later. Poppler, in qpdfview, has the GPL, version 2 or 3, and Hunspell, in FeatherPad, the MPL 1.1, the GPL 2 or the LGPL 2.1, whichever you choose. What we change in them has the same licenses.
 - [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
 - GTK, GLib, Pango, GdkPixbuf, FriBidi, libadwaita, GtkSourceView and libspelling, which `cargo xtask run gtk` downloads, are under the LGPL, version 2.1 or later, or some of them version 2 or later, and so are our changes in `user/gtk/patches/`. Cairo has the LGPL 2.1 or the MPL 1.1, Graphene, libepoxy, HarfBuzz, libxml2, LibSass and wayland-protocols have MIT licenses or much like them, PCRE2 the 3-clause BSD license, and libtiff its own. GNOME's Text Editor is under the GPL, version 3 or later. The Adwaita icons are by the GNOME Project, under the LGPL 3 or CC BY-SA 3.0, whichever you choose, and come with both texts in `/usr/share/licenses`. The headers in `user/gtk/headers/` from Khronos have the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) and the MIT license.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.

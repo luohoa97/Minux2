@@ -18,7 +18,7 @@ mod card;
 mod plain;
 mod programs;
 
-use abi::{Error, FRAME_SIZE, access, rights};
+use abi::{Error, FRAME_SIZE, access};
 use card::{Card, Late, Pieces};
 use core::num::NonZeroU32;
 use plain::Plain;
@@ -27,7 +27,8 @@ use rt::{
     Extra, Log, Message, Received,
     display::Color,
     gpu::{
-        Area, BUSY, DRAW, FRAME, MOST_FRAMES, OK, PICTURE, REFUSED, SIZE, frames_for, possible_size,
+        Area, BUSY, DRAW, EXPECT, FORGET, FRAME, MOST_FRAMES, OK, PICTURE, REFUSED, SHOW, SIZE,
+        frames_for, possible_size,
     },
     loader::add_tables,
     object::{delete, frame_address, map, unmap},
@@ -192,7 +193,7 @@ impl Driver {
             let Received { badge, message, .. } = request;
             programs.answer(badge, message, &mut request.capability, card)
         } else {
-            let (label, [a, b, c]) = match self.answer(&request) {
+            let (label, [a, b, c]) = match self.answer(&request, programs) {
                 Ok(words) => (OK, words),
                 Err(Failure::Refused) => (REFUSED, [0; 3]),
                 Err(Failure::Busy) => (BUSY, [0; 3]),
@@ -201,19 +202,20 @@ impl Driver {
             (Message { label, words }, None)
         };
         let extra = Extra {
-            send: send.map(|handle| (handle, rights::SEND)),
+            send,
             accept: false,
         };
         // The caller may be gone.
         let _ = reply_with(message, extra);
         // Frames are mapped by now.
-        for handle in [request.capability, send].into_iter().flatten() {
+        let sent = send.map(|(handle, _)| handle);
+        for handle in [request.capability, sent].into_iter().flatten() {
             delete(handle)?;
         }
         Ok(())
     }
 
-    fn answer(&mut self, request: &Received) -> Result<[u64; 3], Failure> {
+    fn answer(&mut self, request: &Received, programs: &mut Programs) -> Result<[u64; 3], Failure> {
         let Message { label, words } = request.message;
         match (label, request.capability) {
             (SIZE, None) => {
@@ -226,7 +228,32 @@ impl Driver {
                 let side = |word| u32::try_from(word).map_err(|_| Failure::Refused);
                 self.replace((side(words[0])?, side(words[1])?))
             }
-            (DRAW, None) => self.draw(words.map(Area::from_word)),
+            (DRAW, None) => {
+                if programs.is_shown()
+                    && let Some(picture) = &mut self.picture
+                {
+                    picture.is_shown = false;
+                }
+                let result = self.draw(words.map(Area::from_word))?;
+                if self.picture.as_ref().is_some_and(|p| p.is_shown) {
+                    programs.hide();
+                }
+                Ok(result)
+            }
+            (EXPECT, None) => Ok([programs.expect_for_screen()?, 0, 0]),
+            (SHOW, None) => {
+                let Output::Card(card) = &mut self.output else {
+                    return Err(Failure::Refused);
+                };
+                let size = ((words[1] >> 32) as u32, words[1] as u32);
+                let is_first = !programs.is_shown();
+                programs.show(words[0], size, Area::from_word(words[2]), card)?;
+                if is_first {
+                    let _ = LOG.line(format_args!("gpu: the screen shows pictures of the card"));
+                }
+                Ok([0; 3])
+            }
+            (FORGET, None) => programs.forget_for_screen(words[0]).map(|()| [0; 3]),
             _ => Err(Failure::Refused),
         }
     }

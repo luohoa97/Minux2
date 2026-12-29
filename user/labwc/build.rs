@@ -21,6 +21,7 @@ fn main() {
         .include("source/include");
     for name in [
         "cairo",
+        "drm",
         "glib",
         "harfbuzz",
         "pango",
