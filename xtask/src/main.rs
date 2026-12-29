@@ -539,6 +539,7 @@ const TESTS: &[Test] = &[
         name: "c-fonts",
         options: "exit argument=38",
         output: &[
+            "shaping 2e10dc69",
             "fonts f594fc70",
             "all as expected",
             "init: ctests finished: Exited(0)",

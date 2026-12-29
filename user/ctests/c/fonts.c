@@ -87,7 +87,7 @@ static void test_shaping(cairo_t *cairo) {
     if (!face)
         return;
     hb_font_t *font = hb_ft_font_create_referenced(face);
-    static const char *const texts[] = {"AVATAR", "a->b", "\xc3\xa9e\xcc\x81", "\xd8\xa7"};
+    static const char *const texts[] = {"AVATAR", "a->b", "\xc3\xa9" "e\xcc\x81", "\xd8\xa7"};
     uint32_t hash = 2166136261u;
     for (int i = 0; i < 4; i++) {
         hb_buffer_t *buffer = hb_buffer_create();
