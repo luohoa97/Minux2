@@ -1,4 +1,5 @@
-//! Runs instead of init, to test the C library and the C libraries on top of it.
+//! Tests the C library and the C libraries on top of it. It runs instead of init,
+//! or as a service if a test needs others.
 //! The argument picks a test. Exit code 0 means that it passed.
 //!
 //! The tests are C code in `c/`, because C code passes some values in other
@@ -8,15 +9,17 @@
 #![no_main]
 
 use abi::init;
-use core::cell::RefCell;
+use core::{
+    cell::RefCell,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+};
 use libc_shim::files::{self, Failure};
 use pixman as _;
-use rt::{Log, object::make_region};
+use rt::{Log, object::make_region, service::EXTRAS, shell, start::capability};
 use xkbcommon as _;
 
 rt::entry!(main);
 
-const LOG: Log = Log(init::LOG);
 /// Memory for the C library, in frames.
 const MEMORY: u64 = 4096;
 
@@ -25,19 +28,28 @@ unsafe extern "C" {
     safe fn test_pictures() -> i32;
     safe fn test_files() -> i32;
     safe fn test_keyboard() -> i32;
+    safe fn test_file_service() -> i32;
 }
 
 /// Keyboard layouts, as names and contents.
 const DATA: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/data.rs"));
 
 fn main(argument: usize) -> u64 {
-    let regions = argument as u64 >> 32 & 0xffff;
-    let mut handles = init::FIRST_REGION..init::FIRST_REGION + regions;
-    let Some(memory) = handles.find_map(|region| make_region(region, MEMORY).ok()) else {
-        return 2;
+    let given = (capability(shell::SPACE), capability(shell::MEMORY));
+    let (space, memory) = if let (Ok(space), Ok(memory)) = given {
+        // The first extra.
+        LOG.store(EXTRAS, Relaxed);
+        (space, memory)
+    } else {
+        let regions = argument as u64 >> 32 & 0xffff;
+        let mut handles = init::FIRST_REGION..init::FIRST_REGION + regions;
+        let Some(memory) = handles.find_map(|region| make_region(region, MEMORY).ok()) else {
+            return 2;
+        };
+        (init::SPACE, memory)
     };
     // SAFETY: nothing called a C function yet, and there is one thread.
-    if unsafe { libc_shim::init(init::SPACE, memory, print) }.is_err() {
+    if unsafe { libc_shim::init(space, memory, print) }.is_err() {
         return 3;
     }
     let failed = match argument as u32 {
@@ -48,10 +60,11 @@ fn main(argument: usize) -> u64 {
             Ok(()) => test_keyboard(),
             Err(_) => return 4,
         },
+        5 => test_files() + test_file_service(),
         _ => return 1,
     };
     if failed == 0 {
-        let _ = LOG.line(format_args!("all as expected"));
+        print(b"all as expected\n");
     }
     failed as u64
 }
@@ -70,6 +83,9 @@ fn add_data() -> Result<(), Failure> {
     }
     Ok(())
 }
+
+/// The handle of the kernel's log.
+static LOG: AtomicU64 = AtomicU64::new(init::LOG);
 
 struct Line {
     text: [u8; 200],
@@ -97,7 +113,7 @@ fn print(text: &[u8]) {
         }
         if *byte == b'\n' || line.length == line.text.len() {
             let text = str::from_utf8(&line.text[..line.length]);
-            let _ = LOG.line(format_args!("{}", text.unwrap_or("not UTF-8")));
+            let _ = Log(LOG.load(Relaxed)).line(format_args!("{}", text.unwrap_or("not UTF-8")));
             line.length = 0;
         }
     }

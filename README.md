@@ -46,11 +46,11 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom, Pixman and libxkbcommon need, and isn't complete. Its files are only in the program's own memory so far. `core/` has the parts that also run on your computer, with unit tests |
+| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom, Pixman and libxkbcommon need, and isn't complete. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. The Weston port needs it |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts. For the Weston port too |
 | `user/build-c/` | Compiles C code for Minux, for build scripts. Needs `cc` and `ar` |
-| `user/ctests/` | Runs instead of init to test the C library, Pixman and libxkbcommon, with tests written in C |
+| `user/ctests/` | Tests the C library, Pixman and libxkbcommon, with tests written in C |
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
 | `xtask/` | Build, image, run and test commands |
 
@@ -100,7 +100,7 @@ Which program is the compositor is up to init's service list, so another one can
 The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7 change the weapon, Escape opens the menu and F10 quits.
 
 - There is no sound, and the mouse does nothing in the game.
-- Saved games are gone when Doom ends, because files are only in its own memory.
+- Saved games are gone when Doom ends, because the shell hands it no directory yet.
 - The program and its data are files that the bootloader loads with the kernel. The kernel makes one read-only capability for each, init gives both to the shell, and Doom only gets the one for its data.
 - Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is in the image too.
 

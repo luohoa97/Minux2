@@ -1,21 +1,26 @@
 //! The files that C code finds. A program only has those that it was handed and
-//! passed to [`add`], and those it writes itself, which are gone when it ends.
+//! passed to [`add`] or [`mount`], and those it writes itself.
 //!
-//! There are no directories of their own. If a file is called `etc/fonts/a.conf`,
-//! then `etc` and `etc/fonts` are directories. The current directory is always the
-//! one at the top, so `/etc` and `etc` are the same.
+//! What it writes outside of any [`mount`] is only in its own memory, and gone when
+//! it ends. There are no directories of their own there. If a file is called
+//! `etc/fonts/a.conf`, then `etc` and `etc/fonts` are directories.
+//!
+//! The current directory is always the one at the top, so `/etc` and `etc` are the
+//! same.
 
 use crate::{
     Local,
     heap::{free, realloc},
+    service,
 };
 use core::ptr::{self, null_mut};
+use rt::{Endpoint, files::Open};
 
 const MAX_FILES: usize = 64;
-const MAX_NAME: usize = 128;
+const MAX_NAME: usize = 256;
 
 #[derive(Clone, Copy)]
-struct Name {
+pub(crate) struct Name {
     bytes: [u8; MAX_NAME],
     length: usize,
 }
@@ -27,10 +32,7 @@ impl Name {
         if path.is_empty() {
             return Err(Failure::NotFound);
         }
-        let mut name = Self {
-            bytes: [0; MAX_NAME],
-            length: 0,
-        };
+        let mut name = Self::from_part(&[])?;
         for part in path.split(|b| *b == b'/') {
             match part {
                 b"" | b"." => {}
@@ -56,8 +58,17 @@ impl Name {
         Ok(())
     }
 
-    fn get(&self) -> &[u8] {
+    pub(crate) fn get(&self) -> &[u8] {
         &self.bytes[..self.length]
+    }
+
+    /// An empty one is what it starts from itself.
+    fn from_part(part: &[u8]) -> Result<Self, Failure> {
+        let mut name = Self {
+            bytes: [0; MAX_NAME],
+            length: 0,
+        };
+        name.push(part).map(|()| name)
     }
 
     /// If this is inside of a directory, the rest of its path from there.
@@ -66,6 +77,23 @@ impl Name {
             return Some(self.get());
         }
         self.get().strip_prefix(directory.get())?.strip_prefix(b"/")
+    }
+}
+
+/// Something with a name.
+#[derive(Clone, Copy)]
+enum Entry {
+    File(File),
+    /// Everything from here on is in the file service.
+    Mount(Name, Open),
+}
+
+impl Entry {
+    fn name(&self) -> &Name {
+        match self {
+            Self::File(file) => &file.name,
+            Self::Mount(name, _) => name,
+        }
     }
 }
 
@@ -79,42 +107,46 @@ struct File {
     room: Option<usize>,
 }
 
-static FILES: Local<[Option<File>; MAX_FILES]> = Local::new([None; MAX_FILES]);
+static FILES: Local<[Option<Entry>; MAX_FILES]> = Local::new([None; MAX_FILES]);
 
 /// Why something failed, as C sees it.
 #[derive(Clone, Copy, Debug)]
 #[repr(i32)]
 pub enum Failure {
     NotFound = 2,
+    /// The file service is gone.
+    Broken = 5,
     NotOpen = 9,
     NoMemory = 12,
     NotAllowed = 13,
     Busy = 16,
     Exists = 17,
+    /// Files can't move between the program's memory and the file service.
+    Elsewhere = 18,
     NotDirectory = 20,
     IsDirectory = 21,
+    BadArgument = 22,
     TooManyOpen = 24,
-    TooMany = 28,
+    NoSpace = 28,
     NameTooLong = 36,
+    NotEmpty = 39,
 }
 
-/// What a path leads to.
-#[derive(Clone, Copy, Debug)]
+/// What a path leads to. It never stays around for long, so its size is fine.
+#[derive(Clone, Copy)]
+#[expect(clippy::large_enum_variant)]
 pub(crate) enum Kind {
     File(usize),
     Directory,
+    /// It may not exist. The path goes from something open in the file service.
+    Served(Open, Name),
 }
 
-fn new(name: Name, data: *mut u8, length: usize, room: Option<usize>) -> Result<usize, Failure> {
+fn new(entry: Entry) -> Result<usize, Failure> {
     FILES.with(|files| {
         let i = files.iter().position(Option::is_none);
-        let i = i.ok_or(Failure::TooMany)?;
-        files[i] = Some(File {
-            name,
-            data,
-            length,
-            room,
-        });
+        let i = i.ok_or(Failure::NoSpace)?;
+        files[i] = Some(entry);
         Ok(i)
     })
 }
@@ -122,26 +154,68 @@ fn new(name: Name, data: *mut u8, length: usize, room: Option<usize>) -> Result<
 /// Lets C code read this as a file.
 pub fn add(name: &str, data: &'static [u8]) -> Result<(), Failure> {
     let name = Name::new(name.as_bytes())?;
-    new(name, data.as_ptr().cast_mut(), data.len(), None).map(|_| ())
+    let file = File {
+        name,
+        data: data.as_ptr().cast_mut(),
+        length: data.len(),
+        room: None,
+    };
+    new(Entry::File(file)).map(|_| ())
+}
+
+/// Lets C code use a directory or file of the file service under this path. It can
+/// do what the grant allows. If one is inside of another, the inner one counts.
+///
+/// The grant itself isn't needed after that.
+pub fn mount(path: &str, grant: Endpoint) -> Result<(), Failure> {
+    let name = Name::new(path.as_bytes())?;
+    let open = service::open_grant(grant)?;
+    let result = new(Entry::Mount(name, open));
+    if result.is_err() {
+        service::close(open);
+    }
+    result.map(|_| ())
+}
+
+/// Mounts every directory that this program was started with, where it really is.
+pub(crate) fn mount_given() -> Result<(), Failure> {
+    for (name, handle) in rt::start::page().capabilities() {
+        if name.starts_with('/') {
+            mount(name, Endpoint(handle))?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn find(path: &[u8]) -> Result<Option<Kind>, Failure> {
     let name = Name::new(path)?;
     let found = FILES.with(|files| {
-        let mut all = files.iter().enumerate();
-        all.find_map(|(i, file)| {
-            let file = file.as_ref()?;
-            if file.name.get() == name.get() {
-                return Some(Kind::File(i));
+        // The innermost mount.
+        let mounts = files.iter().flatten().filter_map(|entry| match entry {
+            Entry::Mount(place, open) if place.get() == name.get() => {
+                Some((place.length, *open, &[][..]))
             }
-            file.name.inside(&name).map(|_| Kind::Directory)
+            Entry::Mount(place, open) => Some((place.length, *open, name.inside(place)?)),
+            Entry::File(_) => None,
+        });
+        if let Some((_, open, rest)) = mounts.max_by_key(|(length, ..)| *length) {
+            return Some(Name::from_part(rest).map(|rest| Kind::Served(open, rest)));
+        }
+        let mut all = files.iter().enumerate();
+        all.find_map(|(i, entry)| {
+            let entry = entry.as_ref()?;
+            if entry.name().get() == name.get() {
+                return Some(Ok(Kind::File(i)));
+            }
+            entry.name().inside(&name).map(|_| Ok(Kind::Directory))
         })
     });
+    let found = found.transpose()?;
     // The top is there even without files.
     Ok(found.or((name.length == 0).then_some(Kind::Directory)))
 }
 
-/// Calls `f` with the next name in a directory, and whether that's a directory
+/// Calls `f` with the next name in a directory in memory, and whether that's a directory
 /// itself. Returns whether there was one. `next` starts at 0.
 pub(crate) fn list(path: &[u8], next: &mut usize, f: impl FnOnce(&[u8], bool)) -> bool {
     let Ok(directory) = Name::new(path) else {
@@ -149,16 +223,14 @@ pub(crate) fn list(path: &[u8], next: &mut usize, f: impl FnOnce(&[u8], bool)) -
     };
     FILES.with(|files| {
         // The first part of a file's path from there.
-        let child = |file: &Option<File>| {
-            let rest = file.as_ref()?.name;
-            let rest = rest.inside(&directory)?;
+        let child = |entry: &Option<Entry>| {
+            let entry = entry.as_ref()?;
+            let rest = entry.name().inside(&directory)?;
             let end = rest.iter().position(|b| *b == b'/');
-            let mut name = Name {
-                bytes: [0; MAX_NAME],
-                length: 0,
-            };
-            name.push(&rest[..end.unwrap_or(rest.len())]).ok()?;
-            Some((name, end.is_some()))
+            let name = Name::from_part(&rest[..end.unwrap_or(rest.len())]).ok()?;
+            // Few programs mount a single file, and `stat` knows better.
+            let is_directory = end.is_some() || matches!(entry, Entry::Mount(..));
+            Some((name, is_directory))
         };
         while let Some(file) = files.get(*next) {
             let before = &files[..*next];
@@ -179,12 +251,20 @@ pub(crate) fn list(path: &[u8], next: &mut usize, f: impl FnOnce(&[u8], bool)) -
 }
 
 fn with<R>(i: usize, f: impl FnOnce(&mut File) -> R) -> Result<R, Failure> {
-    FILES.with(|files| files[i].as_mut().map(f).ok_or(Failure::NotFound))
+    FILES.with(|files| match &mut files[i] {
+        Some(Entry::File(file)) => Ok(f(file)),
+        _ => Err(Failure::NotFound),
+    })
 }
 
 /// Makes an empty file. There must not be one.
 pub(crate) fn create(path: &[u8]) -> Result<usize, Failure> {
-    new(Name::new(path)?, null_mut(), 0, Some(0))
+    new(Entry::File(File {
+        name: Name::new(path)?,
+        data: null_mut(),
+        length: 0,
+        room: Some(0),
+    }))
 }
 
 /// Checks that a file can be written to. Empties it if asked.
@@ -249,6 +329,20 @@ pub(crate) fn write(i: usize, at: usize, bytes: &[u8]) -> Result<(), Failure> {
             }
         }
         file.length = file.length.max(end);
+        Ok(())
+    })?
+}
+
+/// Cuts the file off, or adds zeros.
+pub(crate) fn resize(i: usize, size: usize) -> Result<(), Failure> {
+    let length = length(i);
+    if size > length {
+        // Fills the gap.
+        write(i, size, &[])?;
+    }
+    with(i, |file| {
+        file.room.ok_or(Failure::NotAllowed)?;
+        file.length = size;
         Ok(())
     })?
 }

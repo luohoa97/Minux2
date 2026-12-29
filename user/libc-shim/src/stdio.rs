@@ -2,8 +2,8 @@
 
 use crate::{
     Local,
-    descriptors::{self, close, fail, is_file_open, open_path, path, write_bytes},
-    files::{self, Failure, Kind},
+    descriptors::{self, close, fail, open_path, path, write_bytes},
+    files::Failure,
     heap::{free, malloc, realloc},
     posix::{EINVAL, errno, output, set_errno, strerror},
     stdlib::abort,
@@ -424,48 +424,6 @@ unsafe extern "C" fn ferror(stream: *mut Stream) -> i32 {
 unsafe extern "C" fn clearerr(stream: *mut Stream) {
     // SAFETY: the caller guarantees it.
     unsafe { ((*stream).ended, (*stream).failed) = (false, false) };
-}
-
-/// # Safety
-/// `name` must be a C string.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn remove(name: *const c_char) -> i32 {
-    // SAFETY: the caller guarantees it.
-    let result = files::find(unsafe { path(name) }).and_then(remove_found);
-    result.map_or_else(fail, |()| 0)
-}
-
-fn remove_found(found: Option<Kind>) -> Result<(), Failure> {
-    match found {
-        None => Err(Failure::NotFound),
-        Some(Kind::Directory) => Err(Failure::IsDirectory),
-        Some(Kind::File(file)) if is_file_open(file) => Err(Failure::Busy),
-        Some(Kind::File(file)) => files::remove(file),
-    }
-}
-
-/// Replaces a file that already has the new name. Directories can't get another.
-///
-/// # Safety
-/// Both must be C strings.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> i32 {
-    // SAFETY: the caller guarantees it.
-    let (from, to) = unsafe { (path(from), path(to)) };
-    let rename = || {
-        let file = match files::find(from)? {
-            None => return Err(Failure::NotFound),
-            Some(Kind::Directory) => return Err(Failure::IsDirectory),
-            Some(Kind::File(file)) => file,
-        };
-        match files::find(to)? {
-            Some(Kind::File(old)) if old == file => return Ok(()),
-            None => {}
-            old => remove_found(old)?,
-        }
-        files::rename(file, to)
-    };
-    rename().map_or_else(fail, |()| 0)
 }
 
 // Text.

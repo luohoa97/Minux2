@@ -382,10 +382,3 @@ unsafe extern "C" fn memchr(text: *const u8, byte: i32, length: usize) -> *const
         .find(|at| unsafe { at.read() } == byte as u8)
         .unwrap_or(null())
 }
-
-/// There are no directories, and names of files can have any slashes they like. So
-/// this has nothing to do.
-#[unsafe(no_mangle)]
-extern "C" fn mkdir(_path: *const c_char, _mode: u32) -> i32 {
-    0
-}

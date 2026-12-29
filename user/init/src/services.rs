@@ -49,6 +49,9 @@ pub struct Use {
 pub struct Service {
     pub name: &'static str,
     pub file: &'static [u8],
+    /// If the program was loaded with the kernel, what it's called there. Then
+    /// `file` doesn't count.
+    pub loaded: Option<&'static str>,
     pub argument: u64,
     /// Everything it has comes from this many frames, its extra memory included.
     pub frames: u64,
@@ -83,6 +86,7 @@ const DEMO: &[u8] = include_bytes!(env!("PROGRAM_DEMO"));
 const NAME_SERVER: Service = Service {
     name: "names",
     file: NAMES,
+    loaded: None,
     argument: 0,
     frames: 64,
     uses: &[],
@@ -102,6 +106,7 @@ const ADDER_SERVICE: Service = Service {
 const DEMO_CLIENT: Service = Service {
     name: "demo",
     file: DEMO,
+    loaded: None,
     argument: 0,
     frames: 96,
     uses: &[
@@ -186,6 +191,7 @@ const USES_CONSOLE: &[Use] = &[
 const SHELL_PROGRAM: Service = Service {
     name: "shell",
     file: SHELL,
+    loaded: None,
     argument: 0,
     frames: 450,
     uses: USES_CONSOLE,
@@ -450,6 +456,27 @@ pub const WITH_FILES: &[Service] = &[
             Extra::OwnSpace,
             Extra::Memory(16),
             Extra::Directory("/etc", rights::READ),
+        ],
+        ..DEMO_CLIENT
+    },
+];
+
+/// C code that uses files. Its program is only in the images of its own tests.
+pub const C_FILES: &[Service] = &[
+    NAME_SERVER,
+    FILE_SERVICE,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 5,
+        frames: 2048,
+        uses: USES_FILES,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(1024),
+            Extra::Directory("/usr", rights::READ),
+            Extra::Directory("/var/tmp", rights::READ | rights::WRITE),
         ],
         ..DEMO_CLIENT
     },
