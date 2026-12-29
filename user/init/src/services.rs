@@ -1603,12 +1603,12 @@ const DISK: &[u8] = include_bytes!(env!("PROGRAM_DISK"));
 const DISK_DRIVER: Service = Service {
     name: "disk",
     file: DISK,
-    frames: 96,
+    frames: 128,
     extras: &[
         Extra::Virtio(virtio::kind::DISK, 0),
         Extra::Dma,
         Extra::OwnSpace,
-        Extra::Memory(16),
+        Extra::Memory(48),
     ],
     keep: Keep::AnsweringSlowly,
     ..NAME_SERVER
@@ -1621,7 +1621,7 @@ const SECOND_DISK_DRIVER: Service = Service {
         Extra::Virtio(virtio::kind::DISK, 1),
         Extra::Dma,
         Extra::OwnSpace,
-        Extra::Memory(16),
+        Extra::Memory(48),
     ],
     ..DISK_DRIVER
 };
