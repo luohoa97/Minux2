@@ -74,8 +74,17 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
             {
                 return Err("a service has files of the user, but doesn't work for them");
             }
-            Extra::Accounts | Extra::LogIn | Extra::Confirm if !has(ACCOUNTS) => {
+            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::HomeKey if !has(ACCOUNTS) => {
                 return Err("a service has to do with accounts, but doesn't use them");
+            }
+            Extra::HomeKey => {
+                let mut others = services[..i].iter().flat_map(|s| s.extras);
+                if others.any(|other| *other == Extra::HomeKey) {
+                    return Err("two services have the encrypted home");
+                }
+                if service.when != When::LoggedIn || in_any_home(service) {
+                    return Err("the service with the encrypted home has to wait for a login");
+                }
             }
             Extra::Sessions => {
                 let mut others = services[..i].iter().flat_map(|s| s.extras);
@@ -151,4 +160,9 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
         return Err("a service has more memory in its extras than in total");
     }
     Ok(())
+}
+
+fn in_any_home(service: &Service) -> bool {
+    let mut extras = service.extras.iter();
+    extras.any(|extra| matches!(extra, Extra::Directory(path, _) if in_home(path).is_some()))
 }

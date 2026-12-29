@@ -15,6 +15,7 @@ abi = { path = "../../abi" }
 easton-core = { path = "../easton/core" }
 minux-libc = { path = "../libc" }
 libwayland = { path = "../libwayland" }
+mesa = { path = "../mesa" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }
 weston-settings = { path = "../weston-settings" }

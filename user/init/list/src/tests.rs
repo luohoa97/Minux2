@@ -169,6 +169,58 @@ fn users_log_in() {
 }
 
 #[test]
+fn one_service_can_have_the_encrypted_home() {
+    // It needs the service for accounts, and has to wait for a login.
+    let alone = LIST.replace("virtio 2 1", "home-key");
+    assert!(read(&alone).is_err());
+    let services = crate::Service {
+        name: "home",
+        file: &[],
+        loaded: None,
+        argument: 1,
+        frames: 100,
+        urgency: abi::urgency::NORMAL,
+        uses: &[
+            crate::Use {
+                role: "accounts",
+                provider: "accounts",
+            },
+            crate::Use {
+                role: "files",
+                provider: "files",
+            },
+        ],
+        shares: false,
+        environment: &[],
+        extras: &[Extra::HomeKey],
+        keep: Keep::Answering,
+        takes_users_along: false,
+        when: When::LoggedIn,
+        forgets: false,
+    };
+    let plain = |name| crate::Service {
+        name,
+        uses: &[],
+        extras: &[],
+        when: When::Always,
+        ..services
+    };
+    let all = |home| [plain("names"), plain("files"), plain("accounts"), home];
+    assert_eq!(check(&all(services)), Ok(()));
+    let early = crate::Service {
+        when: When::Always,
+        ..services
+    };
+    assert!(check(&all(early)).is_err());
+    let [names, files, accounts, home] = all(services);
+    let second = crate::Service {
+        name: "home-2",
+        ..services
+    };
+    assert!(check(&[names, files, accounts, home, second]).is_err());
+}
+
+#[test]
 fn a_program_can_know_three_callers() {
     let text = LIST.replace("caller ps2 panel", "caller ps2 panel shell");
     let badges = [1, 3, 5].map(client_badge);

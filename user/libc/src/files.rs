@@ -253,6 +253,24 @@ pub(crate) fn mount_again(path: &str, grant: Endpoint) -> Result<(), Failure> {
     result.map(|_| ())
 }
 
+/// Takes back what [`mount_again`] did.
+pub(crate) fn unmount(path: &str) {
+    let Ok(name) = Name::new(path.as_bytes()) else {
+        return;
+    };
+    let old = FILES.with(|files| {
+        let is_it =
+            |entry: &Entry| matches!(entry, Entry::Mount(place, _) if place.get() == name.get());
+        let slot = files
+            .iter_mut()
+            .find(|slot| slot.as_ref().is_some_and(is_it));
+        slot.and_then(Option::take)
+    });
+    if let Some(Entry::Mount(_, old)) = old {
+        service::close(old);
+    }
+}
+
 pub(crate) fn mount_at(name: Name, grant: Endpoint) -> Result<(), Failure> {
     let open = service::open_grant(grant)?;
     let result = new(Entry::Mount(name, open));

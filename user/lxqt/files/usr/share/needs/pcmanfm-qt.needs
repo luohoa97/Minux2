@@ -1,0 +1,9 @@
+# Asks the one that draws the desktop for a window, and ends.
+window
+memory
+directory /usr/share
+directory /etc/xdg
+directory /etc/fonts
+directory ~/.config/lxqt
+directory ~/.cache
+bus own org.pcmanfm.PCManFM

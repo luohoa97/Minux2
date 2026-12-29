@@ -334,7 +334,8 @@ const WESTON: Service = Service {
     // As for Easton, and in the upper half the badge of the fourth service, which draws
     // the panel and the background.
     argument: client_badge(1) | client_badge(3) << 32,
-    frames: 1600,
+    // Most of it is Mesa, for the graphics card.
+    frames: 5800,
     urgency: urgency::HIGH,
     uses: &[FROM_FILES, FROM_POOL],
     // It makes a path from this, but there is no such directory.
@@ -348,7 +349,11 @@ const WESTON: Service = Service {
         WESTON_SETTINGS,
         Extra::Pool,
         CALLS_SCREEN,
+        // Without 3D commands, the CPU draws.
+        USES_GPU,
     ],
+    // It waits for the card, and that for the computer's GPU, which can be busy.
+    keep: Keep::AnsweringSlowly,
     ..NAME_SERVER
 };
 
@@ -663,7 +668,7 @@ const CONTROL_WINDOWS: u8 = 2;
 /// See what's on the screen.
 const TAKE_SCREENSHOTS: u8 = 4;
 
-const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 10] {
+const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 11] {
     [
         Extra::OwnSpace,
         // As for Weston.
@@ -676,6 +681,7 @@ const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 10] {
         FONT_SETTINGS,
         Extra::Pool,
         CALLS_SCREEN,
+        USES_GPU,
     ]
 }
 
@@ -683,13 +689,11 @@ const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 10] {
 const LABWC: Service = Service {
     loaded: Some("labwc"),
     argument: labwc_argument(1, &[]),
-    // Newer compilers make its program larger.
-    frames: 2950,
+    // As for Weston, most of it is Mesa.
+    frames: 7200,
     uses: &[FROM_FILES, FROM_POOL],
     environment: &[
         ("XDG_RUNTIME_DIR", "/var/run"),
-        // There is no graphics card, so it doesn't have to look for one.
-        ("WLR_RENDERER", "pixman"),
         // The one command in its settings that opens a terminal.
         ("TERMINAL", "weston-terminal"),
     ],
@@ -731,9 +735,10 @@ const ACCOUNTS_SERVICE: Service = Service {
         Extra::Directory("/var/lib/accounts", READ_WRITE),
         // To make homes, and to remove them.
         Extra::Directory(HOMES, READ_WRITE),
+        Extra::Directory(CONTAINERS, READ_WRITE),
         Extra::OwnSpace,
         Extra::Memory(64),
-        // Checking a password takes 19 MB for a moment.
+        // Checking a password takes up to 64 MB for a moment.
         Extra::Pool,
         Extra::OwnEndpoint,
         Extra::Sessions,
@@ -888,6 +893,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     SCREEN_DRIVER,
     ACCOUNTS_SERVICE,
     LOGIN_SCREEN,
+    HOME_SERVICE,
 ];
 
 /// The same with labwc. A right click opens a menu for terminals.
@@ -951,6 +957,7 @@ pub const LABWC_DESKTOP: &[Service] = &[
     SCREEN_DRIVER,
     ACCOUNTS_SERVICE,
     LOGIN_SCREEN,
+    HOME_SERVICE,
 ];
 
 /// The same, but it ends with fish, and has only one.
@@ -1576,7 +1583,7 @@ const FILE_SERVICE: Service = Service {
     name: "files",
     file: FILES,
     // Most of it is for the contents of files, about 16 MB.
-    frames: 7200,
+    frames: 7300,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
@@ -1952,6 +1959,92 @@ pub const WITH_BUSY_DISK: &[Service] = &[
     Service {
         argument: 21,
         ..DISK_USER
+    },
+];
+
+/// The file service of a user whose home is encrypted. It has only that, and the key for it
+/// comes from the service with the accounts.
+const HOME_SERVICE: Service = Service {
+    name: "home",
+    argument: 1,
+    uses: &[FROM_FILES, FROM_ACCOUNTS],
+    when: When::LoggedIn,
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(6000),
+        Extra::OwnEndpoint,
+        Extra::Directory(CONTAINERS, READ_WRITE),
+        Extra::HomeKey,
+    ],
+    keep: Keep::AnsweringSlowly,
+    ..FILE_SERVICE
+};
+
+/// Where encrypted homes are, which are containers for the service above.
+const CONTAINERS: &str = "/var/lib/homes";
+
+const HOME_DEMO: &[u8] = include_bytes!(env!("PROGRAM_HOME-DEMO"));
+
+/// The first user adds another one, who has an encrypted home, and logs out. This is what then
+/// runs in that home.
+const HOME_USER: Service = Service {
+    name: "worker",
+    file: HOME_DEMO,
+    argument: 1,
+    frames: 600,
+    uses: &[FROM_FILES, FROM_ACCOUNTS],
+    when: When::LoggedIn,
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::Directory("~", READ_WRITE),
+        Extra::Directory("/var/tmp", READ_WRITE),
+        Extra::Accounts,
+    ],
+    ..DEMO_CLIENT
+};
+
+/// Logs the other user in, if there is one.
+const HOME_LOGIN: Service = Service {
+    name: "login",
+    argument: 0,
+    when: When::LoggedOut,
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::LogIn,
+        Extra::Directory("/var/tmp", READ_WRITE),
+    ],
+    ..HOME_USER
+};
+
+/// A program that uses an encrypted home, and then logs out.
+pub const WITH_ENCRYPTED_HOME: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    MEMORY_SERVICE,
+    ACCOUNTS_SERVICE,
+    HOME_SERVICE,
+    HOME_LOGIN,
+    HOME_USER,
+];
+
+/// One that writes to it all the time.
+pub const WITH_BUSY_HOME: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    MEMORY_SERVICE,
+    ACCOUNTS_SERVICE,
+    HOME_SERVICE,
+    HOME_LOGIN,
+    Service {
+        argument: 2,
+        ..HOME_USER
     },
 ];
 

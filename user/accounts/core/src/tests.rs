@@ -140,6 +140,28 @@ fn has_an_end() {
 }
 
 #[test]
+fn an_encrypted_home_has_the_only_password() {
+    let mut accounts = with_bob();
+    accounts
+        .add("me", "eve", false, Home::Encrypted, None)
+        .unwrap();
+    let text = accounts.write();
+    assert!(text.ends_with("\nuser eve 1002 home encrypted\n"));
+    assert_eq!(Accounts::read(&text).as_ref(), Ok(&accounts));
+    let eve = accounts.find("eve").unwrap();
+    assert!(eve.has_password() && eve.user().is_encrypted);
+    assert!(!eve.lets_in(b""));
+    assert_eq!(User::from_words(eve.user().words()), eve.user());
+    // A password beside it could be another one.
+    let hash = Hash::new(b"x", &[1; SALT]).unwrap();
+    let two = text.replace(
+        "encrypted",
+        &format!("encrypted password {}", hash.as_str()),
+    );
+    assert_eq!(Accounts::read(&two), Err(Problem(4)));
+}
+
+#[test]
 fn slows_down_guessing() {
     let (bob, eve) = (Name::new("bob"), Name::new("eve"));
     let mut attempts = Attempts::default();

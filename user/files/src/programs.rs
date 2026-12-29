@@ -3,12 +3,12 @@
 //! All of the memory is this service's, so a program that ends leaves nothing
 //! behind that would keep its own memory from being freed.
 
-use crate::{ENDPOINT, MEMORY, SPACE, disk::DiskDriver, memory::Heap};
+use crate::{ENDPOINT, MEMORY, SPACE, disk::AnyDisk, memory::Heap};
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use files_core::server::Server;
 use rt::{
     Notification,
-    files::{BUFFER_FRAMES, BUFFER_SIZE, Buffer, Failure},
+    files::{BUFFER_FRAMES, BUFFER_SIZE, Buffer, Failure, SERVICE_SHIFT},
     loader::add_tables,
     object::{copy, delete, make, make_region, map, reset, unmap},
 };
@@ -21,8 +21,8 @@ pub const MAX_PROGRAMS: usize = 96;
 /// on, up to where [`Heap`] starts.
 const START: u64 = 0x10_0000_0000;
 
-/// Marks the badge of a connection. The lowest byte says which program it is, and
-/// the rest counts connections.
+/// Marks the badge of a connection. The lowest byte says which program it is, the bits from
+/// [`SERVICE_SHIFT`] on which file service this is, and those between count connections.
 const CONNECTION: u64 = 1 << 63;
 
 pub fn is_connection(badge: u64) -> bool {
@@ -53,7 +53,12 @@ struct Program {
 pub struct Programs {
     programs: [Program; MAX_PROGRAMS],
     connections: u64,
+    /// The number of this file service.
+    service: u64,
 }
+
+/// There are fewer file services than this.
+pub const MAX_SERVICE: u64 = 1 << 13;
 
 pub struct New {
     pub client: usize,
@@ -64,7 +69,8 @@ pub struct New {
 }
 
 impl Programs {
-    pub fn new() -> Result<Self, Error> {
+    pub fn new(service: u64) -> Result<Self, Error> {
+        assert!(service < MAX_SERVICE);
         let mut regions = [0; MAX_PROGRAMS];
         for (client, region) in regions.iter_mut().enumerate() {
             // It can't use one of its frames itself.
@@ -82,13 +88,14 @@ impl Programs {
                 invites: false,
             }),
             connections: 0,
+            service,
         })
     }
 
     /// Takes over the notification, also if it fails.
     pub fn connect(
         &mut self,
-        server: &mut Server<Heap, DiskDriver>,
+        server: &mut Server<Heap, AnyDisk>,
         notification: u64,
     ) -> Result<New, Failure> {
         let free = |all: &[Program]| all.iter().position(|p| p.state == State::Free);
@@ -103,7 +110,7 @@ impl Programs {
             return Err(Failure::TooManyOpen);
         };
         self.connections += 1;
-        let number = self.connections << 8 | client as u64;
+        let number = self.service << SERVICE_SHIFT | self.connections << 8 | client as u64;
         let badge = CONNECTION | number;
         let connection = match copy(ENDPOINT, rights::SEND | rights::GRANT, badge) {
             Ok(connection) => connection,
@@ -165,19 +172,24 @@ impl Programs {
         self.programs[client].invites = true;
     }
 
+    /// Whether a connection with this number would be from this file service.
+    pub fn is_own(&self, number: u64) -> bool {
+        number >> SERVICE_SHIFT == self.service
+    }
+
     /// Finds who expects a grant, by the connection's number. That works once.
     pub fn take_invitation(&mut self, number: u64) -> Option<usize> {
         let client = self.find(CONNECTION | number)?;
         core::mem::take(&mut self.programs[client].invites).then_some(client)
     }
 
-    pub fn disconnect(&mut self, server: &mut Server<Heap, DiskDriver>, client: usize) {
+    pub fn disconnect(&mut self, server: &mut Server<Heap, AnyDisk>, client: usize) {
         server.disconnect(client);
         self.programs[client].state = State::Leaving;
     }
 
     /// Closes everything of programs that ended.
-    pub fn free_dead(&mut self, server: &mut Server<Heap, DiskDriver>) -> Result<(), Error> {
+    pub fn free_dead(&mut self, server: &mut Server<Heap, AnyDisk>) -> Result<(), Error> {
         for client in 0..MAX_PROGRAMS {
             let program = &self.programs[client];
             // When the memory of a program is freed, so is its notification. Using it

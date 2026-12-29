@@ -29,7 +29,7 @@
  *
  * Required for <wlr/render/gles2.h>.
  */
-#define WLR_HAS_GLES2_RENDERER 0
+#define WLR_HAS_GLES2_RENDERER 1
 /**
  * Whether the Vulkan renderer is compile-time enabled. Equivalent to the
  * pkg-config "have_vulkan_renderer" variable.
@@ -42,7 +42,7 @@
  * Whether the GBM allocator is compile-time enabled. Equivalent to the
  * pkg-config "have_gbm_allocator" variable.
  */
-#define WLR_HAS_GBM_ALLOCATOR 0
+#define WLR_HAS_GBM_ALLOCATOR 1
 /**
  * Whether the udmabuf allocator is compile-time enabled. Equivalent to the
  * pkg-config "have_udmabuf_allocator" variable.

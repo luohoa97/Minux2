@@ -28,13 +28,20 @@ use core::{
     sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
 };
 use glib as _;
+use libdrm as _;
 use libpng as _;
 use libwayland as _;
 use libxml2 as _;
-use minux_libc::{connections, files, vfork::use_starter};
+use mesa as _;
+use minux_libc::{connections, files, stack, vfork::use_starter};
 use pango as _;
 use pixman as _;
-use rt::{Endpoint, Log, Notification, service::EXTRAS, start::variable};
+use rt::{
+    Endpoint, Log, Notification,
+    service::EXTRAS,
+    shell,
+    start::{self, variable},
+};
 
 rt::entry!(main);
 
@@ -85,7 +92,11 @@ fn run(argument: u64) -> Result<i32, Error> {
     let mut arguments = [name.as_mut_ptr().cast(), null_mut()];
     // SAFETY: the argument is a C string, with a null after it, and both stay until this
     // returns.
-    Ok(unsafe { labwc_main(1, arguments.as_mut_ptr()) })
+    let mut run = || unsafe { labwc_main(1, arguments.as_mut_ptr()) };
+    if start::capability(shell::GPU).is_err() {
+        return Ok(run());
+    }
+    stack::run(wlroots::STACK, run).ok_or(Error::OutOfMemory)
 }
 
 /// Runs when the settings say that a key or a menu starts a program.

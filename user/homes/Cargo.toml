@@ -1,0 +1,22 @@
+[package]
+name = "homes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Containers in files of the file service, for programs on Minux.
+files = ["dep:rt"]
+
+[dependencies]
+ext2 = { path = "../ext2" }
+luks = { path = "../luks" }
+rt = { path = "../rt", optional = true }
+
+[dev-dependencies]
+files-core = { path = "../files/core" }
+files-protocol = { path = "../files/protocol" }
+
+[lints]
+workspace = true

@@ -3,7 +3,8 @@
 //!
 //! Init hands this program what programs may need, as it does for a shell. A program gets the part
 //! that its file of needs in `/usr/share/needs` asks for. Those who ask can only say a
-//! name: no arguments, and no program without a window. If it's a terminal, the shell comes
+//! name, and hand over one file of theirs for the program: no other arguments, and no program
+//! without a window. If it's a terminal, the shell comes
 //! with it, and that gets the directories, the internet and so on that this program holds.
 //!
 //! All programs end with the launcher, and that ends with the compositor.
@@ -21,8 +22,9 @@ use core::ffi::c_char;
 use minux_libc::{files::keep_none, internet::use_network, processes};
 use rt::{
     Endpoint, Event, Log, Message,
-    launcher::{Answer, Asked},
+    launcher::{Answer, Asked, MAX_FILE_NAME, Request},
     names::look_up,
+    object::delete,
     reply,
     service::{self, CALLS, EXTRAS},
     shell::{ENDPOINT, MEMORY, NETWORK, SPACE},
@@ -69,15 +71,16 @@ fn run() -> Result<(), Error> {
         }
     }
     let ended = processes::ended()?;
+    let mut waiting = Waiting::default();
     service::ready()?;
     loop {
-        match CALLS.recv_or_wait(false, ended, None)? {
+        match CALLS.recv_or_wait(true, ended, None)? {
             Event::Call(request) => {
-                let answer = open(request.message);
+                let (answer, number) = waiting.handle(request.message, request.capability);
                 // Someone who is gone by now needs no answer.
                 let _ = reply(Message {
                     label: answer as u64,
-                    ..Message::default()
+                    words: [number.into(), 0, 0, 0],
                 });
             }
             _ => processes::forget_ended(|name, how| {
@@ -90,9 +93,78 @@ fn run() -> Result<(), Error> {
     }
 }
 
-fn open(message: Message) -> Answer {
-    let asked = Asked::new(message);
-    let Some(name) = asked.as_ref().and_then(Asked::name) else {
+/// A file that waits for the rest of its name.
+struct Given {
+    number: u32,
+    program: Asked,
+    grant: u64,
+    name: Vec<u8>,
+}
+
+impl Drop for Given {
+    fn drop(&mut self) {
+        let _ = delete(self.grant);
+    }
+}
+
+#[derive(Default)]
+struct Waiting {
+    files: Vec<Given>,
+    last: u32,
+}
+
+impl Waiting {
+    /// More than this only comes from someone who never says the names.
+    const MOST: usize = 8;
+
+    /// Returns the answer, and the number of a file whose name comes next.
+    fn handle(&mut self, message: Message, came: Option<u64>) -> (Answer, u32) {
+        let request = Request::new(message);
+        if let (Some(Request::OpenFile(program)), Some(grant)) = (request, came) {
+            if self.files.len() == Self::MOST {
+                self.files.remove(0);
+            }
+            self.last = self.last.wrapping_add(1);
+            self.files.push(Given {
+                number: self.last,
+                program,
+                grant,
+                name: Vec::new(),
+            });
+            return (Answer::Started, self.last);
+        }
+        if let Some(handle) = came {
+            let _ = delete(handle);
+        }
+        let answer = match Request::new(message) {
+            Some(Request::Open(program)) => open(&program, None),
+            Some(Request::Name { number, text }) => self.name(number, &text),
+            _ => Answer::Unknown,
+        };
+        (answer, 0)
+    }
+
+    fn name(&mut self, number: u32, text: &[u8]) -> Answer {
+        let Some(place) = self.files.iter().position(|file| file.number == number) else {
+            return Answer::Failed;
+        };
+        let end = text.iter().position(|byte| *byte == 0);
+        let file = &mut self.files[place];
+        file.name.extend(&text[..end.unwrap_or(text.len())]);
+        if end.is_none() && file.name.len() <= MAX_FILE_NAME {
+            return Answer::Started;
+        }
+        let file = self.files.remove(place);
+        let name = str::from_utf8(&file.name).unwrap_or("");
+        if matches!(name, "" | "." | "..") || name.contains('/') || name.len() > MAX_FILE_NAME {
+            return Answer::Failed;
+        }
+        open(&file.program, Some((name, Endpoint(file.grant))))
+    }
+}
+
+fn open(asked: &Asked, file: Option<(&str, Endpoint)>) -> Answer {
+    let Some(name) = asked.name() else {
         return Answer::Unknown;
     };
     let browser = defaults::program_for("x-scheme-handler/http");
@@ -100,7 +172,7 @@ fn open(message: Message) -> Answer {
         .map(|name| ["BROWSER=", &name].concat())
         .into_iter()
         .collect();
-    match processes::start_program(name, &more) {
+    match processes::start_program(name, &more, file) {
         Ok(()) => {
             let _ = LOG.line(format_args!("launcher: started {name}"));
             Answer::Started
@@ -108,6 +180,10 @@ fn open(message: Message) -> Answer {
         Err(processes::NotStarted::Unknown) => {
             let _ = LOG.line(format_args!("launcher: there is no program {name}"));
             Answer::Unknown
+        }
+        Err(processes::NotStarted::TakesNoFile) => {
+            let _ = LOG.line(format_args!("launcher: {name} doesn't open files"));
+            Answer::TakesNoFile
         }
         Err(processes::NotStarted::Failed(error)) => {
             let _ = LOG.line(format_args!("launcher: {name} can't start: error {error}"));

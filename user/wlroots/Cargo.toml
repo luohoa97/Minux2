@@ -13,7 +13,9 @@ doctest = false
 [dependencies]
 abi = { path = "../../abi" }
 minux-libc = { path = "../libc" }
+libdrm = { path = "../libdrm" }
 libwayland = { path = "../libwayland" }
+mesa = { path = "../mesa" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }
 xkbcommon = { path = "../xkbcommon" }
