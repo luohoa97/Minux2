@@ -1141,7 +1141,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Point(1200, 780),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("q t minus t e s t ret"),
             Pixel(841, 250, 0xe0_c0_40),
             Point(841, 100),
