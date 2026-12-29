@@ -388,6 +388,11 @@ const NO_INTERRUPT: u16 = 1;
 
 const NEXT: u16 = 1;
 const DEVICE_WRITES: u16 = 2;
+const INDIRECT: u16 = 4;
+
+/// The device can read the parts of a request from a table elsewhere. See
+/// [`Ring::send_table`].
+pub const TABLES: u64 = 1 << 28;
 
 /// A part of a request.
 #[derive(Clone, Copy)]

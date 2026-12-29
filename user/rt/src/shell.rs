@@ -16,6 +16,8 @@ pub const POOL: &str = "pool";
 pub const NETWORK: &str = "network";
 /// Lets the program play [sound](crate::sound).
 pub const SOUND: &str = "sound";
+/// Lets the program use the graphics card for [3D](crate::gpu3d).
+pub const GPU: &str = "gpu";
 /// Lets the program ask the user for a file. See [`crate::picker`]. Shells get the one
 /// that introduces programs.
 pub const PICKER: &str = "picker";

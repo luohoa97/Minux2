@@ -44,7 +44,7 @@ use rt::{
     picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, COMPOSITOR, CONSOLE, LAUNCHER, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART,
+        self, COMPOSITOR, CONSOLE, GPU, LAUNCHER, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART,
         SERVICES, SOUND, SPACE,
     },
     start::{self, Builder, Directory, Full, Mode, Needs, Network},
@@ -763,6 +763,11 @@ fn start_in(
         && let Ok(sound) = start::capability(SOUND)
     {
         give(SOUND, sound, rights::SEND)?;
+    }
+    if needs.gpu
+        && let Ok(gpu) = start::capability(GPU)
+    {
+        give(GPU, gpu, rights::SEND)?;
     }
     if needs.launcher
         && let Some(Endpoint(launcher)) = LAUNCHER_TO_SHARE.with(|shared| *shared)
