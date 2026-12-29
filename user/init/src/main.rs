@@ -147,7 +147,7 @@ fn take_rest(region: u64) -> Option<u64> {
 }
 
 /// The kernel accepts no more.
-const MAX_FILES: usize = 32;
+const MAX_FILES: usize = 48;
 
 /// Where init reads some of the files, and how much room there is for each.
 /// Nothing else uses addresses like that.
@@ -204,7 +204,7 @@ fn main(argument: usize) -> u64 {
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
-        26 => services::WITH_BUSY_DISK,
+        44 => services::WITH_BUSY_DISK,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
         _ => services::CIRCLE,

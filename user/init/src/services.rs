@@ -470,7 +470,7 @@ const WESTON: Service = Service {
     // As for Easton, and in the upper half the badge of the fourth service, which draws
     // the panel and the background.
     argument: client_badge(1) | client_badge(3) << 32,
-    frames: 1100,
+    frames: 1600,
     uses: &[FROM_FILES, FROM_POOL],
     // It makes a path from this, but there is no such directory.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
@@ -558,7 +558,8 @@ const BROWSER: Service = Service {
     file: &[],
     loaded: Some("netsurf"),
     argument: 0,
-    frames: 2000,
+    // Newer compilers make its program larger.
+    frames: 3000,
     uses: &[
         USES_WESTON[0],
         FROM_FILES,

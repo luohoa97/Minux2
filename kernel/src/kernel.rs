@@ -40,7 +40,7 @@ impl Screen {
 
 /// The files loaded with the kernel, as names and contents. Each contents start on
 /// a page of their own.
-pub type Files = [Option<([u8; abi::FILE_NAME], &'static [u8])>; 32];
+pub type Files = [Option<([u8; abi::FILE_NAME], &'static [u8])>; 48];
 
 /// Everything the kernel needs to manage memory after boot.
 pub struct Kernel {
