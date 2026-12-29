@@ -22,9 +22,12 @@
 #define MFD_CLOEXEC 1u
 #define MFD_ALLOW_SEALING 2u
 
-/* A mapped file is a copy, except for memory from memfd_create. */
+/* A mapped file is a copy, except for memory from memfd_create or shm_open. */
 void *mmap(void *hint, size_t size, int protection, int flags, int file, off_t offset);
 int munmap(void *start, size_t size);
 int memfd_create(const char *name, unsigned flags);
+/* Only this program sees the names. */
+int shm_open(const char *name, int flags, mode_t mode);
+int shm_unlink(const char *name);
 int msync(void *start, size_t size, int flags);
 int mprotect(void *start, size_t size, int protection);

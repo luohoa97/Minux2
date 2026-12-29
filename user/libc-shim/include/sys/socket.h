@@ -26,6 +26,7 @@
 #define SO_ERROR 4
 #define SO_KEEPALIVE 9
 #define SO_PEERCRED 17
+#define SO_ACCEPTCONN 30
 #define SCM_RIGHTS 1
 
 #define MSG_CTRUNC 8

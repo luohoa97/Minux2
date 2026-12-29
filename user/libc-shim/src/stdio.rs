@@ -286,6 +286,48 @@ unsafe extern "C" fn fdopen(number: i32, mode: *const c_char) -> *mut Stream {
     make(number)
 }
 
+/// Opens another file in place of a stream's, under the same number. Without a name it
+/// fails, because the mode of an open file can't change.
+///
+/// # Safety
+/// `stream` must be open, and the others C strings or null.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn freopen(
+    name: *const c_char,
+    mode: *const c_char,
+    stream: *mut Stream,
+) -> *mut Stream {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        (*stream).settle();
+        let flags = flags_of(CStr::from_ptr(mode).to_bytes());
+        let opened = match flags {
+            Some(flags) if !name.is_null() => {
+                name_at(AT_FDCWD, name).and_then(|name| open_path(name, flags))
+            }
+            _ => {
+                set_errno(EINVAL);
+                fclose(stream);
+                return null_mut();
+            }
+        };
+        match opened {
+            Ok(number) => {
+                descriptors::dup2(number, (*stream).number);
+                close(number);
+                ((*stream).ended, (*stream).failed) = (false, false);
+                stream
+            }
+            Err(why) => {
+                fclose(stream);
+                fail(why);
+                null_mut()
+            }
+        }
+    }
+}
+
 /// A file without a name, in this program's own memory. It's gone once it's closed.
 #[unsafe(no_mangle)]
 extern "C" fn tmpfile() -> *mut Stream {

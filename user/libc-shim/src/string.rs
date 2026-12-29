@@ -1,7 +1,7 @@
 //! `string.h`, `strings.h` and `ctype.h`, for ASCII. The compiler's own library
 //! already has `memcpy`, `memmove`, `memset`, `memcmp` and `strlen`.
 
-use crate::heap::malloc;
+use crate::{heap::malloc, posix::strerror};
 use core::{
     cmp::Ordering,
     ffi::{CStr, c_char},
@@ -149,6 +149,80 @@ unsafe extern "C" fn memmem(
     };
     let found = bytes.windows(part_length).position(|w| w == part);
     found.map_or(null(), |at| all.wrapping_add(at))
+}
+
+/// Texts compare byte by byte, so this only copies as much as fits.
+///
+/// # Safety
+/// `from` must be a C string, and `to` must have `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strxfrm(to: *mut c_char, from: *const c_char, size: usize) -> usize {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let text = CStr::from_ptr(from).to_bytes();
+        copy_text(text, to, size);
+        text.len()
+    }
+}
+
+/// Copies as much as fits, with a zero at the end.
+///
+/// # Safety
+/// `to` must have `size` bytes.
+unsafe fn copy_text(text: &[u8], to: *mut c_char, size: usize) {
+    if size == 0 {
+        return;
+    }
+    let count = text.len().min(size - 1);
+    // SAFETY: the caller guarantees the room.
+    unsafe {
+        to.copy_from_nonoverlapping(text.as_ptr().cast(), count);
+        to.add(count).write(0);
+    }
+}
+
+/// # Safety
+/// `to` must have `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strerror_r(error: i32, to: *mut c_char, size: usize) -> i32 {
+    const ERANGE: i32 = 34;
+    // SAFETY: it's a C string, and the caller guarantees the rest.
+    unsafe {
+        let text = CStr::from_ptr(strerror(error)).to_bytes();
+        copy_text(text, to, size);
+        if text.len() < size { 0 } else { ERANGE }
+    }
+}
+
+/// The text for a signal.
+#[unsafe(no_mangle)]
+extern "C" fn strsignal(number: i32) -> *const c_char {
+    let text = match number {
+        1 => c"Hangup",
+        2 => c"Interrupt",
+        3 => c"Quit",
+        4 => c"Illegal instruction",
+        5 => c"Trace/breakpoint trap",
+        6 => c"Aborted",
+        7 => c"Bus error",
+        8 => c"Arithmetic exception",
+        9 => c"Killed",
+        10 => c"User defined signal 1",
+        11 => c"Segmentation fault",
+        12 => c"User defined signal 2",
+        13 => c"Broken pipe",
+        14 => c"Alarm clock",
+        15 => c"Terminated",
+        17 => c"Child process status",
+        18 => c"Continued",
+        19 => c"Stopped (signal)",
+        20 => c"Stopped",
+        21 => c"Stopped (tty input)",
+        22 => c"Stopped (tty output)",
+        28 => c"Window changed",
+        _ => c"Unknown signal",
+    };
+    text.as_ptr()
 }
 
 /// Fills up what is left with zeros. If the text is too long, there is none at the

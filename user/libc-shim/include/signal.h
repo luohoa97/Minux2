@@ -35,6 +35,8 @@
 #define SIG_IGN ((void (*)(int))1)
 #define SIG_ERR ((void (*)(int))-1)
 
+/* Nothing stops programs, so this makes no difference. */
+#define SA_NOCLDSTOP 1
 #define SA_NODEFER 0x40000000
 #define SA_RESTART 0x10000000
 #define SA_RESETHAND 0x80000000

@@ -196,8 +196,11 @@ dependencies = [
  "abi",
  "build-c",
  "cairo",
+ "fribidi",
+ "glib",
  "libc-shim",
  "libwayland",
+ "libxml2",
  "mbedtls",
  "pixman",
  "rt",
@@ -435,6 +438,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fribidi"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -466,6 +477,14 @@ dependencies = [
  "libc",
  "r-efi",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "glib"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
 ]
 
 [[package]]
@@ -642,6 +661,14 @@ dependencies = [
 
 [[package]]
 name = "libwayland"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+]
+
+[[package]]
+name = "libxml2"
 version = "0.1.0"
 dependencies = [
  "build-c",
@@ -1534,6 +1561,19 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+
+[[package]]
+name = "wlroots"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "libc-shim",
+ "libwayland",
+ "pixman",
+ "rt",
+ "xkbcommon",
+]
 
 [[package]]
 name = "x509-parser"

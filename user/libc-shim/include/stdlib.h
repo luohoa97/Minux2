@@ -17,6 +17,7 @@ int posix_memalign(void **result, size_t alignment, size_t size);
 int atexit(void (*function)(void));
 _Noreturn void exit(int code);
 int mkstemp(char *path);
+int mkostemp(char *path, int flags);
 char *realpath(const char *path, char *result);
 int system(const char *command);
 _Noreturn void _exit(int code);
