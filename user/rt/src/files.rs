@@ -256,6 +256,13 @@ impl Files {
             .map(|_| ())
     }
 
+    /// The same, but also only if no program has it open.
+    pub fn remove_unused_directory(&mut self, at: Open, path: &[u8]) -> Result<(), Failure> {
+        let length = self.path(path)?;
+        self.call(REMOVE, [at.0, length, node::UNUSED_DIRECTORY, 0])
+            .map(|_| ())
+    }
+
     /// Moves a file or directory, all at once. Replaces a file there, or an empty
     /// directory.
     pub fn rename(

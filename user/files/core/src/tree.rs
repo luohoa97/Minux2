@@ -11,10 +11,12 @@
 //!
 //! What is in `/etc` comes from the image, and changes to it can be on the disk. See
 //! [`crate::settings`].
+//!
+//! What downloaded programs keep in directories of their own is limited. See [`downloads`].
 
-use crate::content::{Content, MAX_SIZE, Memory, Pages};
+use crate::content::{Content, MAX_SIZE, Memory, PAGE, Pages};
 use ext2::{Disk, Ext2, Problem};
-use files_protocol::{Failure, MAX_NAME, entry, node};
+use files_protocol::{Failure, MAX_NAME, downloads, entry, node};
 use store::{Store, list};
 
 /// More than fit in a [`crate::server::Grant`] make no sense.
@@ -76,6 +78,12 @@ pub struct Node {
     pub(crate) has_default: bool,
     /// Only while the disk is being read: whether this has yet to be done.
     pub(crate) pending: bool,
+    /// The directory of a downloaded program that this counts for, or [`NONE`]. Such a
+    /// directory has itself here. A removed file still counts for it while it's open.
+    owner: u32,
+    /// How many files and directories count for this one, and how many bytes.
+    owned_files: u32,
+    owned_bytes: u64,
     name_length: u8,
     name: [u8; MAX_NAME],
 }
@@ -104,6 +112,9 @@ impl Node {
         keeps_changes: false,
         has_default: false,
         pending: false,
+        owner: NONE,
+        owned_files: 0,
+        owned_bytes: 0,
         name_length: 0,
         name: [0; MAX_NAME],
     };
@@ -154,6 +165,14 @@ impl Node {
         self.inode = inode;
         if !self.is_directory {
             (self.in_image, self.size) = (false, size);
+        }
+    }
+
+    /// How many bytes this counts for. A directory has at least one block on the disk.
+    fn charge(&self) -> u64 {
+        match self.is_directory {
+            true => PAGE as u64,
+            false => self.size.next_multiple_of(PAGE as u64),
         }
     }
 
@@ -352,6 +371,7 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         now: u64,
     ) -> Result<u32, Failure> {
         self.check_changeable(directory)?;
+        self.check_owner(directory, is_directory)?;
         self.need_directory(directory)?;
         let parent = self.node(directory).inode;
         let mut inode = 0;
@@ -440,8 +460,117 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             keeps_changes: self.node(directory).keeps_changes,
             ..Node::FREE
         };
-        self.link(directory, place as u32, name, now);
-        Ok(place as u32)
+        let new = place as u32;
+        self.link(directory, new, name, now);
+        self.node_mut(new).owner = self.find_owner(new);
+        self.count_for_owner(new);
+        Ok(new)
+    }
+
+    // The directories of downloaded programs.
+
+    /// The directory of a program that something is in, or that it is itself.
+    fn find_owner(&self, i: u32) -> u32 {
+        let mut path = [NONE; 5];
+        // From the bottom up, so the last ones are those at the top.
+        let mut depth = 0;
+        let mut here = i;
+        while here != TOP {
+            path[depth % 5] = here;
+            depth += 1;
+            here = self.node(here).parent;
+        }
+        let at = |level: usize| path[(depth - level) % 5];
+        let mut users = downloads::USERS.split(|byte| *byte == b'/');
+        let is_owner = depth >= 5
+            && self.node(at(5)).is_directory
+            && self.node(at(4)).name() == downloads::NAME
+            && users.next() == Some(self.node(at(1)).name())
+            && users.next() == Some(self.node(at(2)).name());
+        if is_owner { at(5) } else { NONE }
+    }
+
+    fn count_for_owner(&mut self, i: u32) {
+        let (owner, bytes) = (self.node(i).owner, self.node(i).charge());
+        if owner != NONE && owner != i {
+            let owner = self.node_mut(owner);
+            owner.owned_files += 1;
+            owner.owned_bytes += bytes;
+        }
+    }
+
+    /// Counts again what is in the directories of programs, after something moved there
+    /// or away, or came from the disk. What the user puts there can be more than a program
+    /// may have.
+    pub(crate) fn count_owned(&mut self) {
+        for node in self.nodes.iter_mut() {
+            (node.owned_files, node.owned_bytes) = (0, 0);
+        }
+        for i in 1..self.count() {
+            let node = self.node(i);
+            if node.number == 0 {
+                continue;
+            }
+            // The parent of a removed one can be gone, or another one by now.
+            if !node.removed {
+                self.node_mut(i).owner = self.find_owner(i);
+            }
+            self.count_for_owner(i);
+        }
+    }
+
+    /// How many bytes the directory of one program can have.
+    fn owner_limit(&self) -> u64 {
+        match &self.disk {
+            Some(disk) => u64::from(disk.blocks()) / downloads::PART_OF_DISK * PAGE as u64,
+            None => downloads::BYTES_IN_MEMORY,
+        }
+    }
+
+    /// Whether there is room for something new in a directory.
+    fn check_owner(&self, directory: u32, is_directory: bool) -> Result<(), Failure> {
+        let owner = self.node(directory).owner;
+        if owner == NONE {
+            return Ok(());
+        }
+        let owner = self.node(owner);
+        let bytes = if is_directory { PAGE as u64 } else { 0 };
+        match owner.owned_files < downloads::MAX_FILES
+            && owner.owned_bytes + bytes <= self.owner_limit()
+        {
+            true => Ok(()),
+            false => Err(Failure::NoSpace),
+        }
+    }
+
+    /// The size that a file can have now.
+    fn max_size(&self, i: u32) -> u64 {
+        let node = self.node(i);
+        match node.owner {
+            NONE => MAX_SIZE,
+            owner => {
+                let left = self
+                    .owner_limit()
+                    .saturating_sub(self.node(owner).owned_bytes);
+                MAX_SIZE.min(node.charge() + left)
+            }
+        }
+    }
+
+    /// Changes the size of a file, and what it counts for.
+    fn change_size(&mut self, i: u32, size: u64) {
+        let old = self.node(i).charge();
+        self.node_mut(i).size = size;
+        let (owner, new) = (self.node(i).owner, self.node(i).charge());
+        if owner != NONE {
+            let owner = self.node_mut(owner);
+            owner.owned_bytes = owner.owned_bytes - old + new;
+        }
+    }
+
+    /// Whether any program has something open.
+    pub(crate) fn is_open(&self, i: u32) -> bool {
+        self.node(i).opens > 0
     }
 
     /// Adds a file that someone else made.
@@ -635,6 +764,9 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         }
         self.unlink(i, now);
         self.link(to.directory, i, to.name, now);
+        if is_directory || self.node(i).owner != self.find_owner(i) {
+            self.count_owned();
+        }
         Ok(())
     }
 
@@ -652,9 +784,12 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         let Node {
             removed: true,
             opens: 0,
+            // Or they would count for whatever gets this place next.
+            owned_files: 0,
             mut content,
             inode,
             modified,
+            owner,
             is_name,
             parent,
             ..
@@ -671,7 +806,15 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             // If that fails, the room stays taken until someone checks the disk.
             let _ = self.disk().free(inode, seconds(modified));
         }
+        let bytes = self.node(i).charge();
         *self.node_mut(i) = Node::FREE;
+        if owner != NONE && owner != i {
+            let node = self.node_mut(owner);
+            node.owned_files -= 1;
+            node.owned_bytes -= bytes;
+            // It can be waiting only for this.
+            self.free_if_unused(owner);
+        }
     }
 
     /// Gives a part of a file to `out`, as [`Pages::read`] does. Returns how many
@@ -731,7 +874,8 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         }
         let file = self.node_mut(i);
         file.in_image = false;
-        (file.content, file.size) = (content, size);
+        file.content = content;
+        self.change_size(i, size);
         Ok(())
     }
 
@@ -753,6 +897,12 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             return Err(Failure::NoSpace);
         }
         self.leave_image(i, u64::MAX)?;
+        // As if the disk was full.
+        let left = self.max_size(i).saturating_sub(offset);
+        let length = length.min(usize::try_from(left).unwrap_or(usize::MAX));
+        if length == 0 {
+            return Err(Failure::NoSpace);
+        }
         let Node {
             mut content, inode, ..
         } = *self.node(i);
@@ -768,13 +918,14 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         if done == 0 {
             return Err(Failure::NoSpace);
         }
-        file.size = file.size.max(offset + done as u64);
         file.modified = now;
+        let size = file.size.max(offset + done as u64);
+        self.change_size(i, size);
         Ok(done)
     }
 
     pub fn resize(&mut self, i: u32, size: u64, now: u64) -> Result<(), Failure> {
-        if size > MAX_SIZE {
+        if size > self.max_size(i) && size > self.node(i).size {
             return Err(Failure::NoSpace);
         }
         self.leave_image(i, size)?;
@@ -787,7 +938,8 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         }
         self.pages.cut(&mut content, size);
         let file = self.node_mut(i);
-        (file.content, file.size, file.modified) = (content, size, now);
+        (file.content, file.modified) = (content, now);
+        self.change_size(i, size);
         Ok(())
     }
 

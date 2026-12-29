@@ -4,7 +4,7 @@
 //! its file of needs asks for, as far as this one has it, and the files 0 to 2 besides.
 //! Of the files in its arguments, it gets those that the needs say it uses, and no others.
 //! One that has no such file, because someone downloaded it for example, gets only the
-//! terminal and some memory.
+//! terminal, some memory, and a directory of its own to save things in. See [`downloads`].
 //! Nothing else reaches it, so what C code calls "inherited" is only that.
 //!
 //! The other program finds its open files on the start page, among the capabilities. The
@@ -14,6 +14,7 @@
 use crate::{
     Local,
     descriptors::{self, MAX_DESCRIPTORS, Open, ServedFile, What},
+    downloads::{self, Identity},
     events::wait,
     files::{self, Failure, Kind, Name},
     heap,
@@ -92,6 +93,8 @@ struct Child {
     /// Its ends of pipes.
     ends: Vec<(Rc<Pipe>, Side, u8)>,
     has_terminal: bool,
+    /// The directory of its own.
+    directory: Option<Name>,
     /// What it has of files that weren't there. Those names are only good while someone has
     /// them open.
     names: Vec<ServedFile>,
@@ -387,9 +390,22 @@ struct Command<'a> {
     directory: Name,
     /// None for that of this program, and 0 for a new one.
     group: Option<i32>,
-    /// The scripts that led to this program, if one of them or the program itself isn't
-    /// installed. It gets those to read, and else nothing but what is in [`UNKNOWN`].
-    unknown: Option<Vec<Name>>,
+    /// Only if this program or a script that led to it isn't installed.
+    unknown: Option<Unknown>,
+}
+
+/// What a program gets that Minux knows nothing about, besides [`UNKNOWN`].
+struct Unknown {
+    /// The scripts that led to it, to read.
+    scripts: Vec<Name>,
+    /// A directory of its own.
+    directory: Option<Name>,
+}
+
+impl Command<'_> {
+    fn own_directory(&self) -> Option<&Name> {
+        self.unknown.as_ref()?.directory.as_ref()
+    }
 }
 
 /// Follows `#!` to the program that a script is for. A script can choose any program and
@@ -397,8 +413,14 @@ struct Command<'a> {
 fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
     const MARK: &[u8] = b"#!";
     let mut scripts = Vec::new();
+    let first = command.name;
     let mut is_known = is_installed(&command.name);
+    let mut identity = Identity::default();
     let mut file = read_all(&command.name)?.1;
+    // An update of the system can change the others, and nobody else can.
+    if !is_known {
+        identity.add(&file);
+    }
     // The program can be a script too, but that must end somewhere.
     for _ in 0..4 {
         let Some(line) = file.strip_prefix(MARK) else {
@@ -415,15 +437,29 @@ fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
         let words = words.into_iter().filter(|word| !word.is_empty());
         let old = command.arguments.len().min(1);
         command.arguments.splice(..old, words.map(String::from));
-        is_known &= is_installed(&command.name);
         file = read_all(&command.name)?.1;
+        if !is_installed(&command.name) {
+            is_known = false;
+            identity.add(&file);
+        }
     }
-    command.unknown = (!is_known).then_some(scripts);
+    command.unknown = (!is_known).then(|| Unknown {
+        scripts,
+        directory: downloads::directory_for(&first, identity),
+    });
     Ok(file)
 }
 
 fn spawn(mut command: Command) -> Result<i32, i32> {
     let file = find_program(&mut command)?;
+    let result = spawn_file(&command, &file);
+    if let (Err(_), Some(directory)) = (&result, command.own_directory()) {
+        downloads::tidy(directory);
+    }
+    result
+}
+
+fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
     let text = match command.unknown {
         None => needs_of(&command.name)?,
         Some(_) => Rc::new(UNKNOWN.into()),
@@ -432,7 +468,7 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
         .ok()
         .and_then(|text| Needs::parse(text).ok());
     let needs = needs.ok_or(ENOEXEC)?;
-    let own = loader::frames_for(&file).map_err(|_| ENOEXEC)?;
+    let own = loader::frames_for(file).map_err(|_| ENOEXEC)?;
     // Some more is for the grant of the network, and for the piece that comes with it.
     let own = own + 8 + USABLE;
     let pool = heap::pool().ok_or(ENOSYS)?;
@@ -447,7 +483,7 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
     // Everything that it has comes from there, and goes back when it ends.
     let supply = Supply::new(opened.account);
     let (mut ends, mut names) = (Vec::new(), Vec::new());
-    let started = start_in(&supply, &file, &needs, &command, &mut ends, &mut names);
+    let started = start_in(&supply, file, &needs, command, &mut ends, &mut names);
     drop(supply);
     let _ = delete(opened.account.0);
     match started {
@@ -457,7 +493,7 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
                 *next - 1
             });
             children.push(Child {
-                name: name_of(&command).into(),
+                name: name_of(command).into(),
                 process,
                 group: match command.group {
                     None => OWN_GROUP,
@@ -468,6 +504,7 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
                 account: opened.number,
                 ends,
                 has_terminal,
+                directory: command.own_directory().copied(),
                 names,
                 result: None,
             });
@@ -570,8 +607,19 @@ fn start_in(
         .environment
         .iter()
         .filter_map(|text| text.split_once('='));
-    for (name, value) in variables.filter(|(name, _)| *name != "PWD") {
+    let home = match command.own_directory() {
+        Some(name) => {
+            let path = [b"/", name.get()].concat();
+            Some(String::from_utf8(path).map_err(|_| EILSEQ)?)
+        }
+        None => None,
+    };
+    let is_other = |name: &str| name == "PWD" || name == "HOME" && home.is_some();
+    for (name, value) in variables.filter(|(name, _)| !is_other(name)) {
         fits = fits.and(page.variable(name, value));
+    }
+    if let Some(home) = &home {
+        fits = fits.and(page.variable("HOME", home));
     }
     fits = fits.and(page.variable("PWD", current));
     let mut give = |name: &str, handle, rights| {
@@ -662,6 +710,13 @@ fn start_in(
             let _ = delete(grant.0);
             result?;
         }
+    }
+    if let (Some(name), Some(path)) = (command.own_directory(), &home)
+        && let Some(grant) = share_directory(name)
+    {
+        let result = give(path, grant.0, rights::SEND);
+        let _ = delete(grant.0);
+        result?;
     }
     if needs.directory
         && let Some(grant) = share_directory(&command.directory)
@@ -776,8 +831,9 @@ const MAX_GIVEN: usize = 96;
 /// That's the least that lets it do what it says about itself, and never more than this
 /// program may do.
 fn files_for(needs: &Needs, command: &Command) -> Result<Vec<(Name, u8)>, i32> {
-    if let Some(scripts) = &command.unknown {
-        return Ok(scripts.iter().map(|name| (*name, rights::READ)).collect());
+    if let Some(unknown) = &command.unknown {
+        let scripts = unknown.scripts.iter();
+        return Ok(scripts.map(|name| (*name, rights::READ)).collect());
     }
     let mut files: Vec<(Name, u8)> = Vec::new();
     let mut add = |name: Name, rights| {
@@ -885,9 +941,7 @@ fn share_name(name: &Name, rights: u8, names: &mut Vec<ServedFile>) -> Option<En
 fn share_only(path: &str) -> Option<(String, Endpoint)> {
     let path = match path.strip_prefix("~/") {
         Some(rest) => {
-            // SAFETY: both are C strings.
-            let home = unsafe { CStr::from_ptr(Some(getenv(c"HOME".as_ptr()))?) };
-            let path = alloc::format!("{}/{rest}", home.to_str().ok()?);
+            let path = alloc::format!("{}/{rest}", downloads::home()?.to_str().ok()?);
             // It may be there already.
             let _ = paths::make_directory(&Name::new(path.as_bytes()).ok()?);
             path
@@ -970,16 +1024,27 @@ pub fn look() {
 
 /// Takes back everything that a program had, which ends it if it still runs.
 fn finish(number: usize, result: i32) {
-    let (thread, account, ends, has_terminal, names) = CHILDREN.with(|children| {
+    let (thread, account, ends, has_terminal, names, directory) = CHILDREN.with(|children| {
         let child = &mut children[number];
         child.result = Some(result);
         let ends = core::mem::take(&mut child.ends);
         let names = core::mem::take(&mut child.names);
-        (child.thread, child.account, ends, child.has_terminal, names)
+        (
+            child.thread,
+            child.account,
+            ends,
+            child.has_terminal,
+            names,
+            child.directory.take(),
+        )
     });
     drop(names);
     let _ = delete(thread);
     end_account(account);
+    // Only now, because before that it could still have the directory open.
+    if let Some(directory) = directory {
+        downloads::tidy(&directory);
+    }
     release(&ends);
     if has_terminal {
         terminal::take_back(result & 0x7f != 0);

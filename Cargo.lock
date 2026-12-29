@@ -743,6 +743,7 @@ dependencies = [
  "abi",
  "build-c",
  "rt",
+ "sha2",
  "wayland",
 ]
 
