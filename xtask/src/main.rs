@@ -387,6 +387,9 @@ const TESTS: &[Test] = &[
         "conical fc594450",
         "shapes efa8c586"
     ),
+    c_test!("c-files", 3, "Minux on x86_64"),
+    // The same goes for libxkbcommon 1.13.1.
+    c_test!("c-keyboard", 4, "keymap 25807 8fd0ca2d"),
     Test {
         name: "services",
         options: "exit argument=1",

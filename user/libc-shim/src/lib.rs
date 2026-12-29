@@ -1,13 +1,17 @@
 //! A small C library on top of Minux, with its headers in `include/`.
 //!
-//! It has what Blood 0.0.26 and Doom link to, for programs with one thread. There
-//! are no environment variables or signals, so asking for one fails the way it
-//! would on Linux. Files only exist in the program's own memory, see [`files`].
+//! It has what Blood 0.0.26, Doom, Pixman and libxkbcommon link to, for programs with
+//! one thread. There are no environment variables or signals, so asking for one fails
+//! the way it would on Linux. Files only exist in the program's own memory, see [`files`].
 //!
 //! Everything here works with the calling program's own capabilities.
 
 #![no_std]
+// Otherwise the compiler knows what C functions with these names do, and replaces
+// calls to one with another. In here, that makes functions call themselves.
+#![no_builtins]
 
+mod descriptors;
 pub mod files;
 mod float;
 mod heap;

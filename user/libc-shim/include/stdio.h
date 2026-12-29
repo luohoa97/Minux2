@@ -3,9 +3,11 @@
 
 #include <stdarg.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 typedef struct FILE FILE;
 
+extern FILE *const stdin;
 extern FILE *const stdout;
 extern FILE *const stderr;
 
@@ -16,22 +18,36 @@ extern FILE *const stderr;
 
 /* Files are only in memory. See `files.rs`. */
 FILE *fopen(const char *path, const char *mode);
+FILE *fdopen(int file, const char *mode);
+int fileno(FILE *file);
 int fclose(FILE *file);
 int fflush(FILE *file);
 size_t fread(void *to, size_t size, size_t count, FILE *file);
 size_t fwrite(const void *from, size_t size, size_t count, FILE *file);
 int fseek(FILE *file, long offset, int from);
 long ftell(FILE *file);
+int fseeko(FILE *file, off_t offset, int from);
+off_t ftello(FILE *file);
+void rewind(FILE *file);
 int feof(FILE *file);
 int ferror(FILE *file);
+void clearerr(FILE *file);
 int remove(const char *path);
 int rename(const char *from, const char *to);
+
+int fgetc(FILE *file);
+int getc(FILE *file);
+int ungetc(int c, FILE *file);
+char *fgets(char *to, int size, FILE *file);
+ssize_t getdelim(char **text, size_t *size, int until, FILE *file);
+ssize_t getline(char **text, size_t *size, FILE *file);
 
 int fputc(int c, FILE *file);
 int putc(int c, FILE *file);
 int putchar(int c);
 int fputs(const char *text, FILE *file);
 int puts(const char *text);
+void perror(const char *what);
 
 int printf(const char *format, ...) __attribute__((format(printf, 1, 2)));
 int fprintf(FILE *file, const char *format, ...) __attribute__((format(printf, 2, 3)));

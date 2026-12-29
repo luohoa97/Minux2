@@ -1,0 +1,167 @@
+/* Files, and the text and sorting functions that came with them. */
+
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
+#include "tests.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <locale.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
+#include <unistd.h>
+
+#define PLACE "/tmp/minux-ctests"
+
+static void test_descriptors(void) {
+    CHECK(open(PLACE "/none", O_RDONLY) == -1 && errno == ENOENT);
+    int file = open(PLACE "/a", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    CHECK(file > 2);
+    CHECK(open(PLACE "/a", O_RDWR | O_CREAT | O_EXCL, 0644) == -1 && errno == EEXIST);
+    CHECK(write(file, "hello world", 11) == 11);
+    CHECK(lseek(file, 6, SEEK_SET) == 6);
+    char text[20] = "";
+    CHECK(read(file, text, sizeof text) == 5 && strcmp(text, "world") == 0);
+    CHECK(read(file, text, sizeof text) == 0);
+    CHECK(pread(file, text, 5, 0) == 5 && memcmp(text, "hello", 5) == 0);
+
+    /* Copies share the position. */
+    int copy = dup(file);
+    CHECK(copy > file && lseek(copy, 2, SEEK_SET) == 2 && lseek(file, 0, SEEK_CUR) == 2);
+    CHECK(close(copy) == 0 && close(copy) == -1 && errno == EBADF);
+
+    struct stat about;
+    CHECK(fstat(file, &about) == 0 && S_ISREG(about.st_mode) && about.st_size == 11);
+    CHECK(stat(PLACE, &about) == 0 && S_ISDIR(about.st_mode));
+    CHECK(stat(PLACE "/./x/../a", &about) == -1 || about.st_size == 11);
+    CHECK(access(PLACE "/a", R_OK | W_OK) == 0 && access(PLACE "/a", X_OK) == -1);
+
+    char *pages = mmap(NULL, 11, PROT_READ, MAP_PRIVATE, file, 0);
+    CHECK(pages != MAP_FAILED && memcmp(pages, "hello world", 11) == 0);
+    CHECK(munmap(pages, 11) == 0);
+    CHECK((fcntl(file, F_GETFL) & O_ACCMODE) == O_RDWR);
+    CHECK(close(file) == 0);
+
+    file = open(PLACE "/a", O_RDONLY);
+    CHECK(write(file, "x", 1) == -1 && errno == EBADF);
+    CHECK(close(file) == 0);
+    CHECK(open(PLACE, O_WRONLY) == -1 && errno == EISDIR);
+}
+
+static void test_streams(void) {
+    FILE *file = fopen(PLACE "/b", "w");
+    CHECK(file != NULL);
+    /* More than fits in a buffer. */
+    for (int i = 0; i < 1000; i++)
+        fprintf(file, "line %d\n", i);
+    CHECK(ftell(file) == 8890);
+    CHECK(fclose(file) == 0);
+
+    file = fopen(PLACE "/b", "r+");
+    char line[32];
+    for (int i = 0; i < 300; i++)
+        CHECK(fgets(line, sizeof line, file) == line);
+    CHECK(strcmp(line, "line 299\n") == 0);
+    CHECK(ftell(file) == 2590);
+    int c = getc(file);
+    CHECK(c == 'l' && ungetc(c, file) == 'l' && getc(file) == 'l');
+    /* Changes from reading to writing, and back. */
+    CHECK(fseek(file, 5, SEEK_SET) == 0 && fputs("X", file) >= 0);
+    rewind(file);
+    CHECK(fgets(line, sizeof line, file) && strcmp(line, "line X\n") == 0);
+    static char all[10000];
+    CHECK(fseek(file, 0, SEEK_SET) == 0);
+    CHECK(fread(all, 1, sizeof all, file) == 8890 && feof(file) && !ferror(file));
+    CHECK(strcmp(all + 8881, "line 999\n") == 0);
+    CHECK(fclose(file) == 0);
+
+    file = fopen(PLACE "/b", "a");
+    CHECK(fputs("no end", file) >= 0 && fclose(file) == 0);
+    file = fdopen(open(PLACE "/b", O_RDONLY), "r");
+    CHECK(file && fseek(file, -10, SEEK_END) == 0);
+    char *made = NULL;
+    size_t size = 0;
+    CHECK(getline(&made, &size, file) == 4 && strcmp(made, "999\n") == 0);
+    CHECK(getline(&made, &size, file) == 6 && strcmp(made, "no end") == 0);
+    CHECK(getline(&made, &size, file) == -1);
+    free(made);
+    CHECK(fclose(file) == 0);
+    CHECK(fopen(PLACE "/none", "r") == NULL && errno == ENOENT);
+}
+
+static int by_name(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static void test_directories(void) {
+    CHECK(rename(PLACE "/b", PLACE "/c") == 0 && access(PLACE "/b", F_OK) == -1);
+    mkdir(PLACE "/d", 0755);
+    CHECK(fclose(fopen(PLACE "/d/one", "w")) == 0 && fclose(fopen(PLACE "/d/two", "w")) == 0);
+    DIR *directory = opendir(PLACE);
+    CHECK(directory != NULL);
+    char *names[8];
+    int count = 0;
+    struct dirent *entry;
+    while ((entry = readdir(directory)) && count < 8) {
+        if (entry->d_name[0] == '.')
+            continue;
+        CHECK(entry->d_type == (strcmp(entry->d_name, "d") ? DT_REG : DT_DIR));
+        names[count++] = strdup(entry->d_name);
+    }
+    CHECK(closedir(directory) == 0);
+    qsort(names, count, sizeof *names, by_name);
+    CHECK(count == 3 && !strcmp(names[0], "a") && !strcmp(names[1], "c") && !strcmp(names[2], "d"));
+    while (count > 0)
+        free(names[--count]);
+    CHECK(opendir(PLACE "/a") == NULL && errno == ENOTDIR);
+    CHECK(unlink(PLACE "/a") == 0 && remove(PLACE "/c") == 0);
+    CHECK(unlink(PLACE "/d/one") == 0 && unlink(PLACE "/d/two") == 0);
+    CHECK(unlink(PLACE "/a") == -1 && errno == ENOENT);
+}
+
+static int by_first(const void *a, const void *b) { return *(const char *)a - *(const char *)b; }
+
+static void test_text(void) {
+    char items[] = "c1b1a1c2b2a2b3";
+    qsort(items, 7, 2, by_first);
+    CHECK(strcmp(items, "a1a2b1b2b3c1c2") == 0);
+    CHECK(bsearch("c", items, 7, 2, by_first) >= (void *)(items + 10));
+    CHECK(bsearch("d", items, 7, 2, by_first) == NULL);
+
+    char text[32];
+    CHECK(stpcpy(text, "ab") == text + 2 && !strcmp(strcat(text, "cd"), "abcd"));
+    CHECK(strspn("aabbc", "ab") == 4 && strcspn("aabbc", "cb") == 2);
+    CHECK(!strcmp(strpbrk("key=value", ":="), "=value") && strpbrk("key", "=") == NULL);
+    CHECK(*strchrnul("abc", 'x') == 0 && strnlen("abc", 2) == 2);
+    char *copy = strndup("abcdef", 3);
+    CHECK(!strcmp(copy, "abc"));
+    free(copy);
+    strcpy(text, "::one:two::");
+    char *rest;
+    CHECK(!strcmp(strtok_r(text, ":", &rest), "one"));
+    CHECK(!strcmp(strtok_r(NULL, ":", &rest), "two") && strtok_r(NULL, ":", &rest) == NULL);
+    CHECK(!strcmp(strerror(ENOENT), "No such file or directory"));
+
+    char *end;
+    errno = 0;
+    CHECK(strtoul("18446744073709551615z", &end, 10) == -1ul && *end == 'z' && errno == 0);
+    CHECK(strtoul("99999999999999999999", NULL, 10) == -1ul && errno == ERANGE);
+    CHECK(strtol("-0x10", NULL, 16) == -16);
+    CHECK(newlocale(LC_ALL_MASK, "xx_XX", 0) == NULL && newlocale(LC_ALL_MASK, "C", 0) != NULL);
+}
+
+int test_files(void) {
+    mkdir(PLACE, 0755);
+    test_descriptors();
+    test_streams();
+    test_directories();
+    test_text();
+    struct utsname system;
+    CHECK(uname(&system) == 0);
+    printf("%s on %s\n", system.sysname, system.machine);
+    return failures;
+}

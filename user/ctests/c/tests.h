@@ -11,6 +11,8 @@
 /* Each returns 0 if it passed. */
 int test_library(void);
 int test_pictures(void);
+int test_files(void);
+int test_keyboard(void);
 
 static int failures;
 
