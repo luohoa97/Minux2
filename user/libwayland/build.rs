@@ -1,6 +1,7 @@
 use build_c::{Library, export_headers};
 
 const FILES: &[&str] = &[
+    "source/egl/wayland-egl.c",
     "source/src/connection.c",
     "source/src/event-loop.c",
     "source/src/wayland-client.c",
