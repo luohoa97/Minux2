@@ -1308,6 +1308,8 @@ const TESTS: &[Test] = &[
             // The menu's first entry copies, and the second one pastes.
             RightButton(true),
             RightButton(false),
+            // The menu is open.
+            Pixel(590, 200, 0xcc_cc_cc),
             Point(449, 180),
             Button(true),
             Button(false),
@@ -1319,6 +1321,8 @@ const TESTS: &[Test] = &[
             Terminal(139, 159, "> cat\n_"),
             RightButton(true),
             RightButton(false),
+            // The menu is open.
+            Pixel(410, 425, 0xcc_cc_cc),
             Point(280, 418),
             Button(true),
             Button(false),
