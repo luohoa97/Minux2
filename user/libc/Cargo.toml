@@ -11,6 +11,7 @@ doctest = false
 
 [dependencies]
 abi = { path = "../../abi" }
+hatpak-core = { path = "../hatpak/core" }
 rt = { path = "../rt" }
 sha2 = { version = "0.10", default-features = false }
 wayland = { path = "../../wayland" }

@@ -1,0 +1,42 @@
+diff --git a/meson.build b/meson.build
+index ce3b2f0..3d6bad1 100644
+--- a/meson.build
++++ b/meson.build
+@@ -167,7 +167,6 @@ endforeach
+ 
+ subdir('data')
+ subdir('src')
+-subdir('help')
+ subdir('po')
+ 
+ configure_file(
+diff --git a/src/editor-path.c b/src/editor-path.c
+index fdd3607..d254421 100644
+--- a/src/editor-path.c
++++ b/src/editor-path.c
+@@ -28,7 +28,9 @@
+ 
+ #ifdef G_OS_UNIX
+ # include <unistd.h>
+-# include <wordexp.h>
++# ifndef __minux__
++#  include <wordexp.h>
++# endif
+ #endif
+ 
+ #include "editor-path-private.h"
+@@ -38,7 +40,13 @@
+ char *
+ _editor_path_expand (const gchar *path)
+ {
+-#ifdef G_OS_UNIX
++#ifdef __minux__
++  /* wordexp() only takes the quotes off again. */
++  if (path == NULL || g_path_is_absolute (path))
++    return g_strdup (path);
++
++  return g_build_filename (g_get_home_dir (), path, NULL);
++#elif defined(G_OS_UNIX)
+   wordexp_t state = { 0 };
+   char *escaped = NULL;
+   char *ret = NULL;

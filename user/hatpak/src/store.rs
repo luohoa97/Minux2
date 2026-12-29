@@ -1,0 +1,330 @@
+//! What is installed, and the repositories that are known. All of it is in the user's own
+//! directory, so the system stays as it is.
+
+use crate::files::{
+    File, Result, exists, hash, list, make_directory, move_to, new_name, read_text, remove,
+    remove_all, replace,
+};
+use alloc::{format, string::String, vec::Vec};
+use hatpak_core::{
+    About, BLOCK, CONTENTS, DIRECTORY, Installed, NEEDS, PROGRAMS, REMOTES, Remote, SHARE,
+    SIGNATURE, Signed, UNFINISHED, VERSIONS, entry, header, is_name, to_hex,
+};
+use rt::start::Needs;
+use signed::Statement;
+
+const MAX_RECORD: u64 = 4096;
+const MAX_ENTRY: u64 = 64 << 10;
+const MAX_ICON: u64 = 1 << 20;
+
+pub struct Store {
+    /// Without a slash at the end, like all paths here.
+    root: String,
+}
+
+/// A `.hatpak` whose signature is good. Nothing else is known about it yet.
+pub struct Package {
+    file: File,
+    pub name: String,
+    title: String,
+    pub number: u64,
+    pub key: [u8; 32],
+    /// Where the contents are in the file, and how long they are.
+    start: u64,
+    size: u64,
+}
+
+/// One that is unpacked, but not where anything finds it.
+pub struct Unpacked {
+    directory: String,
+    about: String,
+    pub needs: String,
+}
+
+impl Package {
+    pub fn open(path: &str) -> Result<Self> {
+        let file = File::open(path)?;
+        let size = file.size()?;
+        file.go_to(0)?;
+        let bad = || format!("{path} isn't a .hatpak");
+        let mut block = [0; BLOCK];
+        let mut next = |name| {
+            if size < 2 * BLOCK as u64 {
+                return Err(bad());
+            }
+            file.read_exact(&mut block)?;
+            header(&block, name).ok_or_else(bad)
+        };
+        let length = next(SIGNATURE)?;
+        if length > MAX_RECORD {
+            return Err(bad());
+        }
+        let mut text = alloc::vec![0; (length as usize).next_multiple_of(BLOCK)];
+        file.read_exact(&mut text)?;
+        text.truncate(length as usize);
+        let contents = next(CONTENTS)?;
+        let start = (2 * BLOCK) as u64 + length.next_multiple_of(BLOCK as u64);
+
+        let text = String::from_utf8(text).map_err(|_| bad())?;
+        let signed = Signed::parse(&text).filter(|signed| signed.rest.is_empty());
+        let signed = signed.ok_or_else(bad)?;
+        let about = signed::About::Program;
+        let statement = Statement::signed_by(&signed.key, about, signed.statement);
+        let statement = statement.map_err(|why| format!("{path}: {why}"))?;
+        if contents > size - start.min(size) {
+            return Err(format!("{path}: it's cut off"));
+        }
+        if file.hash(contents)? != statement.hash {
+            return Err(format!("{path}: it's damaged, or someone changed it"));
+        }
+        let name = statement.title.split(' ').next().unwrap_or("");
+        if !is_name(name) {
+            return Err(bad());
+        }
+        Ok(Self {
+            name: name.into(),
+            title: statement.title.into(),
+            number: statement.number,
+            key: signed.key,
+            start,
+            size: contents,
+            file,
+        })
+    }
+}
+
+impl Unpacked {
+    pub fn about(&self) -> About<'_> {
+        About::parse(&self.about).expect("it was parsed before")
+    }
+}
+
+impl Store {
+    pub fn new(home: &str) -> Result<Self> {
+        let store = Self {
+            root: format!("{home}/{DIRECTORY}"),
+        };
+        for name in [PROGRAMS, VERSIONS, REMOTES, UNFINISHED, SHARE] {
+            make_directory(&format!("{}/{name}", store.root))?;
+        }
+        for name in ["applications", "icons"] {
+            make_directory(&format!("{}/{SHARE}/{name}", store.root))?;
+        }
+        Ok(store)
+    }
+
+    /// A path for something that isn't complete yet.
+    pub fn unfinished(&self) -> Result<String> {
+        Ok(format!("{}/{UNFINISHED}/{}", self.root, new_name()?))
+    }
+
+    /// Removes what a command left behind that was stopped.
+    pub fn clean_up(&self) -> Result<()> {
+        let place = format!("{}/{UNFINISHED}", self.root);
+        for (name, is_directory) in list(&place)? {
+            let path = format!("{place}/{name}");
+            match is_directory {
+                true => remove_all(&path)?,
+                false => remove(&path)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn program(&self, name: &str) -> String {
+        format!("{}/{PROGRAMS}/{name}", self.root)
+    }
+
+    /// The text for an [`Installed`], if there is a program with this name.
+    pub fn read(&self, name: &str) -> Result<Option<String>> {
+        let text = read_text(&self.program(name), MAX_RECORD)?;
+        match &text {
+            Some(text) if Installed::parse(name, text).is_none() => Err(format!(
+                "what is known about {name} is damaged. Remove and install it again"
+            )),
+            _ => Ok(text),
+        }
+    }
+
+    pub fn names(&self) -> Result<Vec<String>> {
+        let all = list(&format!("{}/{PROGRAMS}", self.root))?.into_iter();
+        Ok(all
+            .map(|(name, _)| name)
+            .filter(|name| is_name(name))
+            .collect())
+    }
+
+    /// Unpacks it where nothing finds it, and checks that it makes sense.
+    pub fn unpack(&self, package: &Package) -> Result<Unpacked> {
+        let directory = self.unfinished()?;
+        make_directory(&directory)?;
+        let result = self.unpack_into(package, &directory);
+        if result.is_err() {
+            let _ = remove_all(&directory);
+        }
+        result
+    }
+
+    fn unpack_into(&self, package: &Package, directory: &str) -> Result<Unpacked> {
+        let name = &package.name;
+        package.file.go_to(package.start)?;
+        crate::unpack::unpack(&package.file, package.size, directory)?;
+        let text = read_text(&format!("{directory}/about"), MAX_RECORD)?;
+        let text = text.ok_or("there is no file `about` in it")?;
+        let about = About::parse(&text).map_err(|why| format!("its file `about`: {why}"))?;
+        if about.title() != package.title {
+            return Err("it isn't what its signature says".into());
+        }
+        if !exists(&format!("{directory}/bin/{name}")) {
+            return Err(format!("there is no program bin/{name} in it"));
+        }
+        let needs = read_text(&format!("{directory}/{NEEDS}/{name}.needs"), MAX_RECORD)?;
+        let needs = needs.unwrap_or_default();
+        Needs::parse(&needs)
+            .map_err(|line| format!("line {line} of {name}.needs makes no sense"))?;
+        Ok(Unpacked {
+            directory: directory.into(),
+            about: text,
+            needs,
+        })
+    }
+
+    pub fn forget(&self, unpacked: &Unpacked) -> Result<()> {
+        remove_all(&unpacked.directory)
+    }
+
+    /// Puts it in its place. From one moment to the next, the new version is there, or the old
+    /// one still is.
+    pub fn install(&self, package: &Package, unpacked: &Unpacked) -> Result<()> {
+        let about = unpacked.about();
+        let name = about.name;
+        let new = Installed {
+            name,
+            number: package.number,
+            version: about.version,
+            key: package.key,
+            repository: about.repository,
+        };
+        let old = self.read(name)?;
+        let old = old.as_deref().and_then(|text| Installed::parse(name, text));
+        // The old one can still run, and may want to read more. So it stays until the next
+        // update.
+        self.remove_versions(name, old.map(|old| old.files()).as_deref())?;
+        let files = format!("{}/{VERSIONS}/{}", self.root, new.files());
+        move_to(&unpacked.directory, &files)?;
+        replace(
+            &self.program(name),
+            new.text().as_bytes(),
+            &self.unfinished()?,
+        )?;
+        self.show_in_menu(name, &files, &unpacked.needs)
+    }
+
+    pub fn remove(&self, name: &str) -> Result<()> {
+        remove(&self.program(name))?;
+        remove(&self.menu_entry(name))?;
+        remove(&self.icon(name))?;
+        self.remove_versions(name, None)
+    }
+
+    /// Removes all versions of a program except for one.
+    fn remove_versions(&self, name: &str, except: Option<&str>) -> Result<()> {
+        let place = format!("{}/{VERSIONS}", self.root);
+        for (files, _) in list(&place)? {
+            // A name can have dashes too, but the number has none.
+            let is_own = files.rsplit_once('-').is_some_and(|(own, _)| own == name);
+            if is_own && Some(&*files) != except {
+                remove_all(&format!("{place}/{files}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    // No other program's entry has such a name, so this can't take the place of one.
+    fn menu_entry(&self, name: &str) -> String {
+        format!("{}/{SHARE}/applications/hatpak-{name}.desktop", self.root)
+    }
+
+    fn icon(&self, name: &str) -> String {
+        format!("{}/{SHARE}/icons/{name}.png", self.root)
+    }
+
+    /// Menus can only start programs with a window.
+    fn show_in_menu(&self, name: &str, files: &str, needs: &str) -> Result<()> {
+        if !Needs::parse(needs).is_ok_and(|needs| needs.window) {
+            remove(&self.icon(name))?;
+            return remove(&self.menu_entry(name));
+        }
+        let own = format!("{files}/share/applications/{name}.desktop");
+        let own = read_text(&own, MAX_ENTRY)?.unwrap_or_default();
+        let icon = self.icon(name);
+        let has_icon = self.copy_icon(&format!("{files}/share/icons/{name}.png"), &icon)?;
+        if !has_icon {
+            remove(&icon)?;
+        }
+        let text = entry(name, &own, has_icon.then_some(&icon));
+        replace(&self.menu_entry(name), text.as_bytes(), &self.unfinished()?)
+    }
+
+    /// Whether there is one that can be used.
+    fn copy_icon(&self, from: &str, to: &str) -> Result<bool> {
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+        if !exists(from) {
+            return Ok(false);
+        }
+        let file = File::open(from)?;
+        let size = file.size()?;
+        if size > MAX_ICON {
+            return Ok(false);
+        }
+        file.go_to(0)?;
+        let mut picture = alloc::vec![0; size as usize];
+        file.read_exact(&mut picture)?;
+        if !picture.starts_with(PNG) {
+            return Ok(false);
+        }
+        replace(to, &picture, &self.unfinished()?)?;
+        Ok(true)
+    }
+
+    fn remote(&self, url: &str) -> String {
+        let name = to_hex(&hash(url.as_bytes()));
+        format!("{}/{REMOTES}/{name}", self.root)
+    }
+
+    /// The text for a [`Remote`], if this address is known.
+    pub fn read_remote(&self, url: &str) -> Result<Option<String>> {
+        let text = read_text(&self.remote(url), MAX_RECORD)?;
+        match &text {
+            // Going on would trust a new key.
+            Some(text) if Remote::parse(text).is_none_or(|remote| remote.url != url) => {
+                Err(format!("what is known about {url} is damaged"))
+            }
+            _ => Ok(text),
+        }
+    }
+
+    pub fn remotes(&self) -> Result<Vec<String>> {
+        let place = format!("{}/{REMOTES}", self.root);
+        let mut all = Vec::new();
+        for (name, _) in list(&place)? {
+            let text = read_text(&format!("{place}/{name}"), MAX_RECORD)?;
+            all.extend(text.filter(|text| Remote::parse(text).is_some()));
+        }
+        all.sort();
+        Ok(all)
+    }
+
+    pub fn save_remote(&self, remote: &Remote) -> Result<()> {
+        let text = remote.text();
+        replace(
+            &self.remote(remote.url),
+            text.as_bytes(),
+            &self.unfinished()?,
+        )
+    }
+
+    pub fn remove_remote(&self, url: &str) -> Result<()> {
+        remove(&self.remote(url))
+    }
+}

@@ -19,6 +19,19 @@ enum prompt_answer {
 	PROMPT_LATER,
 };
 
+enum prompt_check {
+	PROMPT_RIGHT,
+	PROMPT_WRONG,
+	/* Even the right one doesn't count for a while. */
+	PROMPT_TOO_OFTEN,
+	PROMPT_FAILED,
+};
+
+/* Whether the user has to type their password to allow this. */
+bool prompt_needs_password(void);
+/* Whether it's the user who allows this. Comes before PROMPT_ALLOW, and can take a moment.
+ * Without a need for a password, it's empty. */
+enum prompt_check prompt_check(const char *password);
 /* What this returns is only there until the next call. */
 const char *prompt_text(int which);
 void prompt_answer(enum prompt_answer answer);

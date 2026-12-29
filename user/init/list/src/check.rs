@@ -74,7 +74,7 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
             {
                 return Err("a service has files of the user, but doesn't work for them");
             }
-            Extra::Accounts | Extra::LogIn if !has(ACCOUNTS) => {
+            Extra::Accounts | Extra::LogIn | Extra::Confirm if !has(ACCOUNTS) => {
                 return Err("a service has to do with accounts, but doesn't use them");
             }
             Extra::Sessions => {
