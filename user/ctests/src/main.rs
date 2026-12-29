@@ -13,9 +13,10 @@ use core::{
     cell::RefCell,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
+use libc_shim::internet::use_network;
 use libwayland as _;
 use pixman as _;
-use rt::{Log, object::make_region, service::EXTRAS, shell, start::capability};
+use rt::{Endpoint, Log, object::make_region, service::EXTRAS, shell, start::capability};
 
 rt::entry!(main);
 
@@ -29,6 +30,7 @@ unsafe extern "C" {
     safe fn test_keyboard() -> i32;
     safe fn test_file_service() -> i32;
     safe fn test_waiting() -> i32;
+    safe fn test_internet() -> i32;
     safe fn test_wayland() -> i32;
     safe fn test_unicode_and_dates() -> i32;
 }
@@ -63,6 +65,13 @@ fn main(argument: usize) -> u64 {
         6 => test_waiting(),
         7 => test_wayland(),
         8 => test_unicode_and_dates(),
+        9 => {
+            let Ok(grant) = capability(shell::NETWORK) else {
+                return 5;
+            };
+            use_network(Endpoint(grant));
+            test_internet()
+        }
         _ => return 1,
     };
     if failed == 0 {

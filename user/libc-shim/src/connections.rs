@@ -14,7 +14,7 @@ use crate::{
     descriptors::{Open, What, add, add_new, fail, get},
     events::{ERROR, HANG_UP, IN, OUT},
     files::Failure,
-    heap,
+    heap, internet,
     posix::{EINVAL, set_errno},
     shared::Memory,
     sockets::{Queue, Socket},
@@ -473,10 +473,15 @@ impl Listening {
 pub fn wait_for_others(limit: Option<u64>) {
     let limit = limit.unwrap_or(CHECK_EVERY);
     LISTENING.with(|listening| match listening {
-        // Nobody can reach this program, so only time makes a difference.
-        None => sleep(limit),
+        // Nobody can reach this program, so there is only the network and time.
+        None => {
+            if !internet::wait_for_news(limit) {
+                sleep(limit);
+            }
+        }
         Some(this) => {
-            let retry = if this.is_sending() {
+            // It can't wait for calls and for the network at once.
+            let retry = if this.is_sending() || internet::is_used() {
                 RETRY_AFTER
             } else {
                 limit
@@ -522,11 +527,13 @@ extern "C" fn minux_open_input() -> i32 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn socket(family: i32, _kind: i32, _protocol: i32) -> i32 {
-    const EAFNOSUPPORT: i32 = 97;
+extern "C" fn socket(family: i32, kind: i32, protocol: i32) -> i32 {
     const AF_UNIX: i32 = 1;
+    if family == internet::AF_INET {
+        return internet::socket(kind, protocol);
+    }
     if family != AF_UNIX || LISTENING.with(|this| this.is_none()) {
-        return set_errno(EAFNOSUPPORT);
+        return fail(Failure::WrongFamily);
     }
     add_new(What::Listener, 0)
 }
@@ -564,11 +571,4 @@ extern "C" fn accept(socket: i32, _address: *mut c_void, _length: *mut u32) -> i
             None => fail(Failure::TryAgain),
         }
     })
-}
-
-/// There is nobody that this program could reach this way.
-#[unsafe(no_mangle)]
-extern "C" fn connect(_socket: i32, _address: *const c_void, _length: u32) -> i32 {
-    const ECONNREFUSED: i32 = 111;
-    set_errno(ECONNREFUSED)
 }

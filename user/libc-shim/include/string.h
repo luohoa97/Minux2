@@ -16,6 +16,8 @@ int strncmp(const char *a, const char *b, size_t limit);
 char *strchr(const char *text, int c);
 char *strrchr(const char *text, int c);
 char *strstr(const char *text, const char *part);
+char *strcasestr(const char *text, const char *part);
+void *memmem(const void *all, size_t length, const void *part, size_t part_length);
 char *strncpy(char *to, const char *from, size_t size);
 char *strdup(const char *text);
 char *strndup(const char *text, size_t limit);

@@ -88,7 +88,7 @@ impl Programs {
             terminal.print(text)
         };
         let needs = start::file(line!("{name}{NEEDS}").as_str());
-        let (Ok(file), Ok(needs)) = (start::file(name), needs) else {
+        let Ok(needs) = needs else {
             return say(": no such command. Try help\n");
         };
         let needs = str::from_utf8(self.open(needs)?).unwrap_or("?");
@@ -99,6 +99,10 @@ impl Programs {
         if needs.window && !needs.console && self.compositor.is_none() {
             return say(" needs windows\n");
         }
+        let program = needs.program.unwrap_or(name);
+        let Ok(file) = start::file(program) else {
+            return say(line!(" needs {program}, which isn't here\n").as_str());
+        };
         let file = self.open(file)?;
         terminal.catch_interrupts(true)?;
         let thread = match self.start(terminal, file, &needs, name, arguments, environment) {

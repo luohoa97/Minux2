@@ -17,6 +17,9 @@ pub enum Network {
 /// nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Needs<'a> {
+    /// `program` and a name: runs this one. Without it, that's the program that the
+    /// needs are for. So one program can do many things, with only the needs of each.
+    pub program: Option<&'a str>,
     /// `window`: a way to open windows.
     pub window: bool,
     /// `console`: the terminal of whoever starts it. Together with `window`, it's
@@ -33,6 +36,7 @@ impl<'a> Needs<'a> {
     /// Fails with the number of the first line that it doesn't understand.
     pub fn parse(text: &'a str) -> Result<Self, usize> {
         let mut needs = Self {
+            program: None,
             window: false,
             console: false,
             memory: 0,
@@ -50,6 +54,7 @@ impl<'a> Needs<'a> {
 
     fn add(&mut self, line: &'a str) -> Option<()> {
         match line.split_once(' ').unwrap_or((line, "")) {
+            ("program", name) if !name.is_empty() => self.program = Some(name),
             ("window", "") => self.window = true,
             ("console", "") => self.console = true,
             ("network", "") => self.network = Network::Named,

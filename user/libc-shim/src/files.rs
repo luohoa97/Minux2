@@ -163,6 +163,20 @@ pub enum Failure {
     NotEmpty = 39,
     NotSocket = 88,
     NotSupported = 95,
+    WrongFamily = 97,
+    Offline = 100,
+    /// The network has no way there.
+    NoWay = 101,
+    /// The other side hung up in the middle.
+    Reset = 104,
+    Connected = 106,
+    NotConnected = 107,
+    TimedOut = 110,
+    Refused = 111,
+    /// It started to connect before.
+    Already = 114,
+    /// It started to connect now.
+    InProgress = 115,
 }
 
 /// What a path leads to. It never stays around for long, so its size is fine.

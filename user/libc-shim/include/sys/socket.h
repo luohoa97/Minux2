@@ -5,16 +5,24 @@
 #include <sys/uio.h>
 #include <fcntl.h>
 
+#define AF_UNSPEC 0
 #define AF_UNIX 1
 #define AF_LOCAL AF_UNIX
 #define PF_UNIX AF_UNIX
 #define PF_LOCAL AF_UNIX
+#define AF_INET 2
+#define PF_INET AF_INET
+/* Only so that programs can say that they don't want it. */
+#define AF_INET6 10
+#define PF_INET6 AF_INET6
 
 #define SOCK_STREAM 1
+#define SOCK_DGRAM 2
 #define SOCK_NONBLOCK O_NONBLOCK
 #define SOCK_CLOEXEC O_CLOEXEC
 
 #define SOL_SOCKET 1
+#define SO_REUSEADDR 2
 #define SO_ERROR 4
 #define SO_PEERCRED 17
 #define SCM_RIGHTS 1
@@ -23,6 +31,10 @@
 #define MSG_DONTWAIT 0x40
 #define MSG_NOSIGNAL 0x4000
 #define MSG_CMSG_CLOEXEC 0x40000000
+
+#define SHUT_RD 0
+#define SHUT_WR 1
+#define SHUT_RDWR 2
 
 typedef unsigned socklen_t;
 typedef unsigned short sa_family_t;
@@ -74,6 +86,10 @@ int bind(int socket, const struct sockaddr *address, socklen_t length);
 int listen(int socket, int waiting);
 int accept(int socket, struct sockaddr *address, socklen_t *length);
 int connect(int socket, const struct sockaddr *address, socklen_t length);
+int shutdown(int socket, int how);
+int getpeername(int socket, struct sockaddr *address, socklen_t *length);
+ssize_t send(int socket, const void *from, size_t length, int flags);
+ssize_t recv(int socket, void *to, size_t length, int flags);
 ssize_t sendmsg(int socket, const struct msghdr *message, int flags);
 ssize_t recvmsg(int socket, struct msghdr *message, int flags);
 int getsockopt(int socket, int level, int option, void *result, socklen_t *length);

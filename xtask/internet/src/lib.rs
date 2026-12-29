@@ -317,6 +317,7 @@ impl Visitor {
     fn answer(&mut self, request: &str, visits: &mut usize) {
         let path = request.split(' ').nth(1).unwrap_or("");
         let host = request.lines().find_map(|line| line.strip_prefix("Host: "));
+        // Some have another header after the status.
         let (status, body) = match path {
             "/" => ("200 OK", HELLO.into()),
             "/host" => ("200 OK", host.unwrap_or("nobody").into()),
@@ -326,6 +327,8 @@ impl Visitor {
                 ("200 OK", visits.to_string().into())
             }
             "/rude" => ("200 OK", b"This ends in the mid".to_vec()),
+            "/moved" => ("301 Moved\r\nLocation: http://example.com/", Vec::new()),
+            "/away" => ("302 Found\r\nLocation: http://two.example.com/", Vec::new()),
             _ => ("404 Not Found", b"There is nothing here\n".to_vec()),
         };
         self.rude = path == "/rude";

@@ -957,6 +957,26 @@ pub const C_FILES: &[Service] = &[
     },
 ];
 
+/// The C library's tests, with the internet.
+pub const C_NETWORK: &[Service] = &[
+    NAME_SERVER,
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 9,
+        frames: 2048,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(1024),
+            Extra::Network("internet"),
+        ],
+        ..NETWORK_USER
+    },
+];
+
 /// Something on the disk with `/usr` is damaged.
 pub const WITH_DAMAGE: &[Service] = &[
     NAME_SERVER,

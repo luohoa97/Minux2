@@ -62,8 +62,12 @@ pub extern "C" fn strerror(error: i32) -> *const c_char {
         39 => c"Directory not empty",
         84 => c"Invalid or incomplete multibyte or wide character",
         88 => c"Socket operation on non-socket",
+        93 => c"Protocol not supported",
         97 => c"Address family not supported by protocol",
         98 => c"Address already in use",
+        100 => c"Network is down",
+        101 => c"Network is unreachable",
+        106 => c"Transport endpoint is already connected",
         107 => c"Transport endpoint is not connected",
         71 => c"Protocol error",
         75 => c"Value too large for defined data type",
@@ -71,6 +75,8 @@ pub extern "C" fn strerror(error: i32) -> *const c_char {
         104 => c"Connection reset by peer",
         110 => c"Connection timed out",
         111 => c"Connection refused",
+        114 => c"Operation already in progress",
+        115 => c"Operation now in progress",
         _ => c"Unknown error",
     };
     text.as_ptr()

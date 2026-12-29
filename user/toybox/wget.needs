@@ -1,0 +1,6 @@
+# Toybox can do this, but its other commands don't get the network.
+program toybox
+console
+# Only the host in its arguments.
+network
+memory 1024

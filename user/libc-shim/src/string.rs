@@ -6,6 +6,7 @@ use core::{
     cmp::Ordering,
     ffi::{CStr, c_char},
     ptr::{null, null_mut},
+    slice,
 };
 
 /// # Safety
@@ -104,6 +105,50 @@ unsafe extern "C" fn strstr(text: *const c_char, part: *const c_char) -> *const 
     }
     let found = all.windows(part.len()).position(|window| window == part);
     found.map_or(null(), |at| text.wrapping_add(at))
+}
+
+/// The same, but `A` and `a` are equal.
+///
+/// # Safety
+/// Both must be C strings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strcasestr(text: *const c_char, part: *const c_char) -> *const c_char {
+    // SAFETY: the caller guarantees it.
+    let (all, part) = unsafe { (bytes(text), bytes(part)) };
+    if part.is_empty() {
+        return text;
+    }
+    let mut windows = all.windows(part.len());
+    let found = windows.position(|window| window.eq_ignore_ascii_case(part));
+    found.map_or(null(), |at| text.wrapping_add(at))
+}
+
+/// Finds some bytes in others.
+///
+/// # Safety
+/// Both must have as many bytes as the lengths say.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn memmem(
+    all: *const u8,
+    length: usize,
+    part: *const u8,
+    part_length: usize,
+) -> *const u8 {
+    if part_length == 0 {
+        return all;
+    }
+    if length < part_length {
+        return null();
+    }
+    // SAFETY: the caller guarantees it, and neither is empty.
+    let (bytes, part) = unsafe {
+        (
+            slice::from_raw_parts(all, length),
+            slice::from_raw_parts(part, part_length),
+        )
+    };
+    let found = bytes.windows(part_length).position(|w| w == part);
+    found.map_or(null(), |at| all.wrapping_add(at))
 }
 
 /// Fills up what is left with zeros. If the text is too long, there is none at the

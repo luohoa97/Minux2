@@ -3946,7 +3946,7 @@
 #undef FLAG_L
 #endif
 
-// wget   <1>1(max-redirect)#<0=20d(debug)O(output-document):p(post-data):
+// wget <1>1(max-redirect)#<0=20d(debug)O(output-document):p(post-data): <1>1(max-redirect)#<0=20d(debug)O(output-document):p(post-data):
 #undef OPTSTR_wget
 #define OPTSTR_wget "<1>1(max-redirect)#<0=20d(debug)O(output-document):p(post-data):"
 #ifdef CLEANUP_wget
@@ -7683,10 +7683,10 @@
 #ifndef TT
 #define TT this.wget
 #endif
-#define FLAG_p (FORCED_FLAG<<0)
-#define FLAG_O (FORCED_FLAG<<1)
-#define FLAG_d (FORCED_FLAG<<2)
-#define FLAG_max_redirect (FORCED_FLAG<<3)
+#define FLAG_p (1LL<<0)
+#define FLAG_O (1LL<<1)
+#define FLAG_d (1LL<<2)
+#define FLAG_max_redirect (1LL<<3)
 #endif
 
 #ifdef FOR_which

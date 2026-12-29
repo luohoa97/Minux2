@@ -8,7 +8,7 @@ set -eu
 commands="basename cat cksum clear cmp comm cp cut diff dirname du echo egrep env expand
     false fgrep file find grep head hexdump ls md5sum mkdir mv nl od paste printf pwd
     rev rm rmdir sed seq sha256sum sleep sort split stat strings tac tail tee test touch tr
-    true truncate uname uniq wc yes"
+    true truncate uname uniq wc wget yes"
 
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$1"
@@ -24,7 +24,7 @@ rm -rf "$here/source"
 mkdir -p "$here/source/generated"
 cp LICENSE main.c toys.h "$here/source"
 cp -r lib "$here/source"
-rm "$here/source/lib/net.c" "$here/source/lib/password.c"
+rm "$here/source/lib/password.c"
 for name in config flags globals help newtoys tags; do
     cp "generated/$name.h" "$here/source/generated"
 done
