@@ -1,8 +1,8 @@
 Keyboard layouts from `test/data` in libxkbcommon 1.13.1, which copied them from
 [xkeyboard-config](https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config).
 
-One change: in libxkbcommon's tests, the keys 6 and 7 of the US layout type "HELLO" and "YES THIS IS
-DOG". Here they type 6 and 7 again, like in xkeyboard-config.
+For its tests, libxkbcommon made 6 and 7 type whole words in `symbols/us`. Here they are
+digits again.
 
 Their license:
 

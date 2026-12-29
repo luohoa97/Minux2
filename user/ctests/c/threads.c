@@ -21,6 +21,8 @@ static pthread_key_t key;
 static sem_t semaphore;
 static int count, once_count, cleaned, turn;
 static __thread int own = 5;
+/* This one starts at zero, also for a thread that gets the place of an earlier one. */
+static __thread int left;
 
 static void run_once(void) { once_count++; }
 
@@ -85,7 +87,7 @@ static void *post_later(void *argument) {
 }
 
 /* Memory has to come back, or this runs out. */
-static void *nothing(void *argument) { return argument; }
+static void *nothing(void *argument) { return left++ == 0 ? argument : NULL; }
 
 int test_threads(void) {
     pthread_t threads[THREADS];
