@@ -41,7 +41,8 @@ directory /usr/share/fonts read
 directory /etc/fonts read
 pool
 calls gpu
-keep answering
+# A busy computer can hold it up, and with a new one all windows are gone.
+keep answering-slowly
 
 service background
 program swaybg

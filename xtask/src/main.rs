@@ -1390,6 +1390,8 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
+            // The first favorite is chosen once they're there.
+            Pixel(250, 284, 0x3c_8c_e6),
             Point(80, 284),
             Button(true),
             Button(false),
@@ -1411,6 +1413,8 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
+            // The first favorite is chosen once they're there.
+            Pixel(250, 284, 0x3c_8c_e6),
             Point(80, 284),
             Button(true),
             Button(false),
@@ -1436,6 +1440,8 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
+            // Its icon.
+            Pixel(50, 294, 0x3a_40_42),
             Point(80, 284),
             Button(true),
             Button(false),
