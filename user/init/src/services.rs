@@ -961,6 +961,17 @@ const USES_FILES: &[Use] = &[Use {
     provider: "files",
 }];
 
+const USES_NETWORK_AND_FILES: &[Use] = &[
+    Use {
+        role: "network",
+        provider: "net",
+    },
+    Use {
+        role: "files",
+        provider: "files",
+    },
+];
+
 /// Two programs that see different files.
 pub const WITH_FILES: &[Service] = &[
     NAME_SERVER,
@@ -1054,16 +1065,20 @@ pub const C_NETWORK: &[Service] = &[
     NAME_SERVER,
     CARD_DRIVER,
     NETWORK_SERVICE,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
     Service {
         name: "ctests",
         loaded: Some("ctests"),
         argument: 9,
-        frames: 2048,
+        frames: 3072,
+        uses: USES_NETWORK_AND_FILES,
         extras: &[
             Extra::Log,
             Extra::OwnSpace,
-            Extra::Memory(1024),
+            Extra::Memory(2048),
             Extra::Network("internet"),
+            Extra::Directory("/etc/certificates", rights::READ),
         ],
         ..NETWORK_USER
     },

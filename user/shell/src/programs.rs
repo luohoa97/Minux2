@@ -5,7 +5,7 @@ use abi::{Error, rights};
 use rt::{
     Endpoint, line,
     loader::{Child, LoadError, map_whole_file},
-    network::{self, Failure, MAX_RULES, host_in},
+    network::{self, Failure, MAX_RULES, host_in, www_form},
     object::{Status, copy, delete, make_region, reset, status, watch},
     shell::{COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, PROGRAM_MEMORY, SPACE},
     start::{self, Builder, Environment, Full, Needs, Network, Page, Words, capability},
@@ -296,16 +296,26 @@ impl Programs {
                 rules[0] = b'*';
                 length = 1;
             }
-            Network::Named => {
-                for host in words.iter().skip(1).filter_map(host_in) {
-                    let start = if length == 0 { 0 } else { length + 1 };
-                    let end = start + host.len();
-                    let place = rules.get_mut(start..end).ok_or(Error::TooLong)?;
-                    place.copy_from_slice(host.as_bytes());
-                    if start > 0 {
-                        rules[length] = b' ';
-                    }
+            Network::Named | Network::NamedWithWww => {
+                let mut add = |text: &str| {
+                    let end = length + text.len();
+                    let place = rules.get_mut(length..end).ok_or(Error::TooLong)?;
+                    place.copy_from_slice(text.as_bytes());
                     length = end;
+                    Ok::<_, Error>(())
+                };
+                let mut space = "";
+                for host in words.iter().skip(1).filter_map(host_in) {
+                    let other = match needs {
+                        Network::NamedWithWww => www_form(host),
+                        _ => None,
+                    };
+                    for (before, rest) in [Some(("", host)), other].into_iter().flatten() {
+                        add(space)?;
+                        add(before)?;
+                        add(rest)?;
+                        space = " ";
+                    }
                 }
             }
         }

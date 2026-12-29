@@ -490,6 +490,8 @@ const TESTS: &[Test] = &[
         name: "c-network",
         options: "exit argument=34",
         network: Wire::Fake,
+        trusts_fake: true,
+        system: true,
         output: &["all as expected", "init: ctests finished: Exited(0)"],
         ..Test::DEFAULT
     },
@@ -1371,9 +1373,17 @@ const TESTS: &[Test] = &[
             Serial("early.example.com: it isn't valid yet, or the date here is wrong\r\n"),
             Type("wget -O - https://stranger.example.com/\r"),
             Serial("stranger.example.com: nobody trusted vouches for it\r\n"),
-            // Someone cuts it off.
+            // The way of google.com: to the other form of its name, and it never says
+            // that an answer was all.
+            Type("wget -O - https://example.com/www\r"),
+            Serial("This is all there is\r\n"),
+            Type("wget -O - http://www.example.com/bare\r"),
+            Serial("Hello from a tiny internet!\r\n"),
+            Type("wget -O - https://example.com/away\r"),
+            Serial("wget: two.example.com:80: This program may not reach that\r\n"),
+            // The connection breaks.
             Type("wget -O - https://example.com/rude\r"),
-            Serial("the connection ended in the middle\r\n"),
+            Serial("the connection broke\r\n"),
             // Other commands can't tell whom to trust.
             Type("toybox wget -O - https://example.com/\r"),
             Serial("This program may not reach that\r\n"),
