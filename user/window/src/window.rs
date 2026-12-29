@@ -55,6 +55,8 @@ const MAX_INPUTS: usize = 64;
 pub enum Input {
     /// A key by its Linux number went down or up. There are no repeats.
     Key(u8, bool),
+    /// The left mouse button went down inside the frame, or up after that.
+    Button(bool),
     /// The window's close button.
     Close,
 }
@@ -83,6 +85,8 @@ pub struct Window {
     /// Which buffers the compositor uses.
     busy: [bool; 2],
     pointer: (i32, i32),
+    /// Whether the program knows that the mouse button is down.
+    button: bool,
     modifiers: u32,
     /// How long until a key repeats, and then how often, in milliseconds.
     repeat: Option<(u64, u64)>,
@@ -146,6 +150,7 @@ impl Window {
             old_frame: true,
             busy: [false; 2],
             pointer: (0, 0),
+            button: false,
             modifiers: 0,
             repeat: None,
             held: None,
@@ -425,8 +430,12 @@ impl Window {
             }
             (POINTER, pointer_event::BUTTON) => {
                 let (serial, _time) = (next!(uint), next!(uint));
-                if (next!(uint), next!(uint)) == (button::LEFT, 1) {
-                    self.click(serial)?;
+                match (next!(uint), next!(uint)) {
+                    (button::LEFT, 1) => self.click(serial)?,
+                    (button::LEFT, _) if core::mem::take(&mut self.button) => {
+                        self.add_input(Input::Button(false));
+                    }
+                    _ => {}
                 }
             }
             // The rest doesn't matter here.
@@ -443,7 +452,11 @@ impl Window {
                 self.add_key(Key::CLOSE);
                 Ok(())
             }
-            Part::Other => Ok(()),
+            Part::Other => {
+                self.button = true;
+                self.add_input(Input::Button(true));
+                Ok(())
+            }
         }
     }
 
