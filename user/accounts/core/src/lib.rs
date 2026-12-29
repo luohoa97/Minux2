@@ -17,6 +17,7 @@
 
 extern crate alloc;
 
+mod attempts;
 mod password;
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ use alloc::{
 };
 use core::fmt::Write;
 
+pub use attempts::Attempts;
 pub use password::{Hash, SALT};
 
 /// How many users there can be. The login screen has to show all of them.

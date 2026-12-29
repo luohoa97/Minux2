@@ -83,6 +83,12 @@ impl Accounts {
         self.ask_with(password, &[], CHECK, [a, b, 0, 0])
     }
 
+    /// Whether the one with this password is the user who is logged in, and wants this. The
+    /// service then lets that happen once.
+    pub fn confirm(self, action: Action, password: &[u8]) -> Result<Answer, Error> {
+        self.ask_with(password, &[], CONFIRM, action.words())
+    }
+
     pub fn enter(self) -> Result<Answer, Error> {
         self.ask(ENTER, [0; 4])
     }
