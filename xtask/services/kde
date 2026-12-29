@@ -25,12 +25,11 @@ argument caller ps2
 # In front of everything, and nobody else can answer.
 prompts ask-permission
 allow plasmashell 3
-frames 2950
+frames 7200
 urgency high
 use files files
 use memory memory
 env XDG_RUNTIME_DIR /var/run
-env WLR_RENDERER pixman
 env TERMINAL weston-terminal
 space
 memory 128
@@ -42,8 +41,10 @@ directory /usr/share/fonts read
 directory /etc/fonts read
 pool
 calls gpu
+gpu gpu
 forgets
-keep answering
+# A busy computer can hold it up, and with a new one all windows are gone.
+keep answering-slowly
 
 service launcher
 program launcher
