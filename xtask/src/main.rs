@@ -1345,7 +1345,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             // The panel is another program, and follows at once.
-            Pixel(900, 790, 0x00_29_3e),
+            Pixel(900, 790, 0x41_3e_3d),
             Quit,
         ],
         ..Test::AS_RUN
