@@ -55,6 +55,9 @@ pub const RENAME: u64 = 26;
 pub const RESIZE: u64 = 27;
 /// Words: what is open, and the rights to pass on. Returns a grant.
 pub const SHARE: u64 = 28;
+/// Words: what is open. Returns once all changes so far, from anyone, stay even without
+/// power.
+pub const SAVE: u64 = 29;
 /// Words: what is open, the length of the path, and the permission bits. Those are only
 /// kept for programs that expect them. What a program may do never depends on them.
 pub const SET_MODE: u64 = 30;

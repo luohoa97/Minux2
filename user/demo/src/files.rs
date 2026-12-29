@@ -218,8 +218,7 @@ pub fn use_disk() -> Option<()> {
     let write = flags::READ | flags::WRITE;
     let name = files.open(settings, b"hostname", write).ok()?;
     files.write(name, 0, b"M").ok()?;
-    // By then, the file service has made sure that it stays.
-    rt::sleep(1500);
+    files.save(name).ok()?;
     LOG.line(format_args!("demo: left a note")).ok()
 }
 
@@ -238,10 +237,62 @@ pub fn crash_disk() -> Option<()> {
     }
     let file = files.open(users, b"before", new).ok()?;
     files.write(file, 0, b"safe").ok()?;
+    files.save(file).ok()?;
     let file = files.open(users, b"crash", new).ok()?;
     LOG.line(format_args!("demo: crashing the driver")).ok()?;
-    let result = files.write(file, 0, rt::disk::CRASH);
+    files.write(file, 0, rt::disk::CRASH).ok()?;
+    let result = files.save(file);
     expect("a crash", result.is_err())
+}
+
+/// Replaces files again and again until the computer stops. After a restart, all of them
+/// must be complete, and none older than what was saved.
+pub fn write_until_the_end() -> Option<()> {
+    const FILES: u32 = 7;
+    const LARGEST: usize = 30_000;
+    let (mut files, users) = connect(SYSTEM, MEMORY, FIRST).ok()?;
+    static mut TEXT: [u8; LARGEST] = [0; LARGEST];
+    let text = &raw mut TEXT;
+    // SAFETY: only this function uses it, and it runs once.
+    let text = unsafe { &mut *text };
+    // Each has its number everywhere, so that a mix of two would show.
+    let length = |number: u32| (number as usize * 7919 % LARGEST).next_multiple_of(4) + 4;
+    let name = |number: u32| [b'0' + (number % FILES) as u8];
+
+    let mut last = 0;
+    for i in 0..FILES {
+        let Ok(file) = files.open(users, &name(i), flags::READ) else {
+            continue;
+        };
+        let count = files.read(file, 0, text).ok()?;
+        let number = u32::from_le_bytes(*text.first_chunk()?);
+        let right = text[..count].chunks(4).all(|c| *c == number.to_le_bytes());
+        expect(
+            "a whole file",
+            right && count == length(number).min(LARGEST),
+        )?;
+        expect("its place", number % FILES == i)?;
+        files.close(file).ok()?;
+        last = last.max(number);
+    }
+    // The one that it wrote last.
+    LOG.line(format_args!("demo: found {last}")).ok()?;
+    let new = flags::READ | flags::WRITE | flags::CREATE | flags::TRUNCATE;
+    for number in last + 1.. {
+        let text = &mut text[..length(number).min(LARGEST)];
+        for chunk in text.chunks_mut(4) {
+            chunk.copy_from_slice(&number.to_le_bytes());
+        }
+        let file = files.open(users, b"new", new).ok()?;
+        files.write(file, 0, text).ok()?;
+        files.rename((users, b"new"), (users, &name(number))).ok()?;
+        if number.is_multiple_of(5) {
+            files.save(file).ok()?;
+            LOG.line(format_args!("demo: saved {number}")).ok()?;
+        }
+        files.close(file).ok()?;
+    }
+    None
 }
 
 /// Only has the settings, and only to read. `SYSTEM` is where its one directory is.

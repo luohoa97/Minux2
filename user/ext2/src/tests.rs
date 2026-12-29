@@ -5,10 +5,10 @@ use std::{
 
 /// A disk in memory that can stop working after some number of writes.
 #[derive(Clone)]
-struct Fake {
-    data: Vec<u8>,
-    writes: usize,
-    limit: usize,
+pub(crate) struct Fake {
+    pub(crate) data: Vec<u8>,
+    pub(crate) writes: usize,
+    pub(crate) limit: usize,
 }
 
 impl Disk for &mut Fake {
@@ -37,7 +37,7 @@ const LABEL: Label = Label {
     time: 1_700_000_000,
 };
 
-fn new(blocks: u32) -> Fake {
+pub(crate) fn new(blocks: u32) -> Fake {
     let mut disk = Fake {
         data: vec![0; blocks as usize * BLOCK],
         writes: 0,
@@ -47,13 +47,13 @@ fn new(blocks: u32) -> Fake {
     disk
 }
 
-fn slots() -> Vec<Slot> {
+pub(crate) fn slots() -> Vec<Slot> {
     vec![Slot::EMPTY; 96]
 }
 
 /// Has Linux's own tool look for mistakes. Returns its exit code, or nothing if this
 /// computer doesn't have it.
-fn e2fsck(disk: &Fake, name: &str, options: &[&str]) -> Option<(i32, String)> {
+pub(crate) fn e2fsck(disk: &Fake, name: &str, options: &[&str]) -> Option<(i32, String)> {
     let path = std::env::temp_dir().join(format!("minux-ext2-{}-{name}", std::process::id()));
     fs::write(&path, &disk.data).unwrap();
     let run = Command::new("e2fsck").args(options).arg(&path).output();
@@ -63,13 +63,13 @@ fn e2fsck(disk: &Fake, name: &str, options: &[&str]) -> Option<(i32, String)> {
     Some((run.status.code().unwrap(), text))
 }
 
-fn assert_clean(disk: &Fake, name: &str) {
+pub(crate) fn assert_clean(disk: &Fake, name: &str) {
     if let Some((code, text)) = e2fsck(disk, name, &["-fn"]) {
         assert_eq!(code, 0, "{text}");
     }
 }
 
-fn find<D: Disk>(fs: &mut Ext2<D>, directory: u32, wanted: &[u8]) -> Option<u32> {
+pub(crate) fn find<D: Disk>(fs: &mut Ext2<D>, directory: u32, wanted: &[u8]) -> Option<u32> {
     try_find(fs, directory, wanted).unwrap()
 }
 
@@ -83,7 +83,7 @@ fn try_find<D: Disk>(fs: &mut Ext2<D>, directory: u32, wanted: &[u8]) -> Result<
     Ok(None)
 }
 
-fn read_all<D: Disk>(fs: &mut Ext2<D>, inode: u32) -> Vec<u8> {
+pub(crate) fn read_all<D: Disk>(fs: &mut Ext2<D>, inode: u32) -> Vec<u8> {
     let size = fs.inode(inode).unwrap().size() as usize;
     let mut all = vec![0xee; size];
     let read = fs.read(inode, 0, size, |at, part| {
@@ -93,7 +93,12 @@ fn read_all<D: Disk>(fs: &mut Ext2<D>, inode: u32) -> Vec<u8> {
     all
 }
 
-fn write_all<D: Disk>(fs: &mut Ext2<D>, inode: u32, offset: u64, data: &[u8]) -> Result<()> {
+pub(crate) fn write_all<D: Disk>(
+    fs: &mut Ext2<D>,
+    inode: u32,
+    offset: u64,
+    data: &[u8],
+) -> Result<()> {
     for (i, chunk) in data.chunks(16 * BLOCK).enumerate() {
         let at = offset + (i * 16 * BLOCK) as u64;
         let copy = |at: usize, part: &mut [u8]| part.copy_from_slice(&chunk[at..][..part.len()]);
@@ -104,17 +109,17 @@ fn write_all<D: Disk>(fs: &mut Ext2<D>, inode: u32, offset: u64, data: &[u8]) ->
     Ok(())
 }
 
-fn pattern(length: usize, seed: usize) -> Vec<u8> {
+pub(crate) fn pattern(length: usize, seed: usize) -> Vec<u8> {
     (0..length)
         .map(|i| ((i * 31 + seed) ^ (i >> 9)) as u8)
         .collect()
 }
 
 /// Numbers that look random, and are the same each time.
-struct Random(u64);
+pub(crate) struct Random(pub(crate) u64);
 
 impl Random {
-    fn below(&mut self, end: usize) -> usize {
+    pub(crate) fn below(&mut self, end: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -281,10 +286,10 @@ fn nonsense_on_the_disk_is_no_crash() {
     }
 }
 
-type Files = BTreeMap<Vec<u8>, Option<Vec<u8>>>;
+pub(crate) type Files = BTreeMap<Vec<u8>, Option<Vec<u8>>>;
 
 /// Does random things in two directories, and keeps track of what should be there.
-fn change_things(
+pub(crate) fn change_things(
     disk: &mut Fake,
     slots: &mut [Slot],
     random: &mut Random,
@@ -358,7 +363,7 @@ fn change_things(
     Ok(files)
 }
 
-fn assert_has(disk: &mut Fake, expected: &[Files; 2]) {
+pub(crate) fn assert_has(disk: &mut Fake, expected: &[Files; 2]) {
     let mut slots = slots();
     let mut fs = Ext2::open(disk, 1 << 20, &mut slots).unwrap();
     let second = find(&mut fs, ROOT, b"second").unwrap();

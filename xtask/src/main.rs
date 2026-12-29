@@ -175,6 +175,9 @@ struct Test {
     /// If there is any, it runs a second time with the same disk, and the output must
     /// contain these.
     second_run: &'static [&'static str],
+    /// How often it runs again with the same disk after it stopped while a program wrote
+    /// to that.
+    cuts: usize,
 }
 
 impl Test {
@@ -199,6 +202,7 @@ impl Test {
         distro: false,
         versions: false,
         second_run: &[],
+        cuts: 0,
     };
 
     /// These go on until someone turns the computer off.
@@ -1793,6 +1797,7 @@ const TESTS: &[Test] = &[
         options: "exit argument=16",
         output: &[
             "init: disk is ready",
+            "files: the disk has a journal now",
             "files: /var is on the disk",
             "files: changes to /etc go there too",
             "demo: left a note",
@@ -1807,6 +1812,17 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "disk-cuts",
+        options: "exit argument=26",
+        exit: 0,
+        output: &["files: /var is on the disk", "demo: found", "demo: saved"],
+        steps: &[Log("demo: saved"), Quit],
+        disk: true,
+        crashes_disk: true,
+        cuts: 8,
+        ..Test::DEFAULT
+    },
+    Test {
         name: "disk-driver-crash",
         options: "exit argument=17",
         output: &[
@@ -1814,6 +1830,7 @@ const TESTS: &[Test] = &[
             "init: restarting demo: it used files",
             "init: restarting files: it used disk",
             "init: restarting disk: Exited(666)",
+            "files: finished what was in the disk's journal",
             "files: /var is on the disk",
             "demo: nothing is lost",
             "init: demo finished: Exited(0)",
@@ -2530,6 +2547,24 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
     run(test.output)?;
     if !test.second_run.is_empty() {
         run(test.second_run)?;
+    }
+    let numbers = |before: &str| -> Result<Vec<u32>> {
+        let log = fs::read(iso.with_extension("log"))?;
+        let log = String::from_utf8_lossy(&log).into_owned();
+        // The last line can be incomplete.
+        let lines = log
+            .split_inclusive('\n')
+            .filter(|line| line.ends_with('\n'));
+        let numbers = lines.filter_map(|line| line.split_once(before)?.1.trim().parse().ok());
+        Ok(numbers.collect())
+    };
+    for _ in 0..test.cuts {
+        let saved = numbers("demo: saved ")?.pop();
+        run(test.output)?;
+        let found = numbers("demo: found ")?.pop();
+        if found < saved {
+            return Err(format!("{saved:?} was saved, but only {found:?} was there").into());
+        }
     }
     if test.disk {
         fs::remove_file(&disk)?;

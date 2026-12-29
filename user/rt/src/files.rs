@@ -284,6 +284,12 @@ impl Files {
             .map(|_| ())
     }
 
+    /// Waits until everything written so far stays, even without power. Otherwise that
+    /// takes up to a second.
+    pub fn save(&mut self, open: Open) -> Result<(), Failure> {
+        self.call(SAVE, [open.0, 0, 0, 0]).map(|_| ())
+    }
+
     /// Makes a grant to hand to another program, with at most the rights that this
     /// connection has. Delete it after that.
     pub fn share(&mut self, open: Open, rights: u8) -> Result<Endpoint, Failure> {

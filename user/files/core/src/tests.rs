@@ -972,6 +972,7 @@ fn modes_stay_and_decide_nothing() {
     let usr = s.adopt(0, usr).unwrap();
     assert_eq!(s.chmod(usr, "", 0o777), Err(NotAllowed));
 
+    s.settle(9).unwrap();
     let s = start_settings(&disk, DEFAULTS);
     assert_eq!((s.mode(0, "d"), s.mode(0, "d/g")), (0, 0o777));
     assert_eq!(s.mode(0, "d/inside"), 0o1755);

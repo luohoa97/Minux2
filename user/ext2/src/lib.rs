@@ -1,10 +1,13 @@
 //! The ext2 file system, which Linux can also read and write. It's written from
 //! the public description of the format, for disks with blocks of 4 KiB.
 //!
-//! There is no journal. Instead, every change goes to the disk before the call
-//! returns, in an order that never leaves anything pointing to something that isn't
-//! there. If the computer stops in the middle, some space can stay taken until
-//! Linux's `e2fsck` frees it, but no file breaks.
+//! With a journal like the one of ext3, changes collect in memory until someone calls
+//! [`Ext2::commit`]. If the computer stops at any moment, the disk has all of them or
+//! none. See [`journal`].
+//!
+//! Without one, every change goes to the disk before the call returns, in an order that
+//! never leaves anything pointing to something that isn't there. If the computer stops
+//! in the middle, some space can stay taken until Linux's `e2fsck` frees it.
 //!
 //! Nothing here is specific to Minux. The build uses it to make new disks, and its
 //! tests run on any computer.
@@ -15,6 +18,7 @@
 mod cache;
 mod directory;
 mod format;
+mod journal;
 mod space;
 
 pub use cache::Slot;
@@ -22,9 +26,12 @@ pub use directory::Entry;
 pub use format::{Label, format};
 
 use cache::{Cache, Kind, Order};
+use journal::Journal;
 
 #[cfg(test)]
 extern crate std;
+#[cfg(test)]
+mod journal_tests;
 #[cfg(test)]
 mod tests;
 
@@ -55,8 +62,17 @@ const CLEAN: u16 = 1;
 
 /// Features that a system must know to use the disk at all, and to change it.
 const FILE_TYPES: u32 = 2;
+/// The journal may have something that isn't in its place yet.
+const NEEDS_JOURNAL: u32 = 4;
 const FEWER_COPIES: u32 = 1;
 const LARGE_FILES: u32 = 2;
+
+/// A feature that others may ignore, if the one above isn't there.
+const HAS_JOURNAL: u32 = 4;
+
+/// Where an inode has the time when it was deleted. While it's in the list of those
+/// without a name, that's the next one in there.
+const DELETED: usize = 20;
 
 const FILE_MODE: u16 = 0o100_644;
 const DIRECTORY_MODE: u16 = 0o040_755;
@@ -188,8 +204,13 @@ pub struct Ext2<'a, D> {
     start_time: u32,
     /// Whether it was in order when this started.
     was_clean: bool,
-    /// Whether something changed since the last [`Self::settle`].
-    changed: bool,
+    /// Whether the disk says that it's in use, since the last [`Self::settle`].
+    in_use: bool,
+    /// Whether blocks were freed since the last [`Self::commit`]. Until then, the files
+    /// that had them could come back, so they must keep their contents.
+    freed: bool,
+    journal: Option<Journal<'a>>,
+    was_repeated: bool,
 }
 
 impl<'a, D: Disk> Ext2<'a, D> {
@@ -197,7 +218,21 @@ impl<'a, D: Disk> Ext2<'a, D> {
     /// must be at least 96.
     pub fn open(disk: D, size: u32, slots: &'a mut [Slot]) -> Result<Self> {
         assert!(slots.len() >= 96);
-        let mut cache = Cache::new(disk, slots);
+        assert!(slots.len() <= journal::MAX_CHANGES);
+        let mut fs = Self::read_super(Cache::new(disk, slots), size)?;
+        if get32(&fs.cache.read(0)?[SUPER..], 92) & HAS_JOURNAL != 0 {
+            if fs.finish_journal()? {
+                fs.cache.clear();
+                fs = Self::read_super(fs.cache, size)?;
+                fs.was_repeated = true;
+            }
+            fs.start_journal()?;
+            fs.free_unnamed()?;
+        }
+        Ok(fs)
+    }
+
+    fn read_super(mut cache: Cache<'a, D>, size: u32) -> Result<Self> {
         let block = cache.read(0)?;
         let sb = &block[SUPER..];
         let mut fs = Self {
@@ -209,7 +244,10 @@ impl<'a, D: Disk> Ext2<'a, D> {
             look_at: 0,
             start_time: get32(sb, 48).max(get32(sb, 44)),
             was_clean: get16(sb, 58) == CLEAN,
-            changed: false,
+            in_use: false,
+            freed: false,
+            journal: None,
+            was_repeated: false,
             cache,
         };
         let sb = &fs.cache.read(0)?[SUPER..];
@@ -218,10 +256,9 @@ impl<'a, D: Disk> Ext2<'a, D> {
             && get32(sb, 76) == 1
             && get32(sb, 24) == 2
             && get32(sb, 20) == 0
-            && incompatible == FILE_TYPES
+            && incompatible & !NEEDS_JOURNAL == FILE_TYPES
             && read_only & !(FEWER_COPIES | LARGE_FILES) == 0
-            // Another kind of file system could have the same magic number.
-            && get32(sb, 92) & 0x4 == 0
+            && (incompatible & NEEDS_JOURNAL == 0 || get32(sb, 92) & HAS_JOURNAL != 0)
             && (8..=BITS).contains(&fs.blocks_per_group)
             && (8..=BITS).contains(&fs.inodes_per_group)
             && fs.inode_size.is_power_of_two()
@@ -249,29 +286,43 @@ impl<'a, D: Disk> Ext2<'a, D> {
         self.was_clean
     }
 
-    /// Finishes a change: writes it to the disk, or forgets it if it failed.
-    fn finish<T>(&mut self, order: Order, result: Result<T>) -> Result<T> {
-        let result = result.and_then(|value| {
-            self.begin()?;
-            self.cache.commit(order)?;
+    /// Whether the last use stopped in the middle, and the journal had to help.
+    pub fn was_repeated(&self) -> bool {
+        self.was_repeated
+    }
+
+    /// Runs an operation, which happens either completely or not at all.
+    fn run<T>(&mut self, order: Order, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.make_way(order)?;
+        self.begin()?;
+        let result = f(self).and_then(|value| {
+            if self.journal.is_none() {
+                self.cache.write_changes(order)?;
+            }
             Ok(value)
         });
-        if result.is_err() {
-            self.cache.forget_changes();
+        match result {
+            Ok(_) => self.cache.keep(),
+            Err(_) => self.cache.undo(),
         }
         result
     }
 
     /// Notes on the disk that it's being used.
     fn begin(&mut self) -> Result<()> {
-        if self.changed {
+        if self.in_use {
             return Ok(());
         }
-        self.changed = true;
-        self.write_super(|sb| put16(sb, 58, 0))
+        if self.journal.is_some() {
+            self.write_super(|sb| put32(sb, 96, get32(sb, 96) | NEEDS_JOURNAL))?;
+        } else {
+            self.write_super(|sb| put16(sb, 58, 0))?;
+        }
+        self.in_use = true;
+        Ok(())
     }
 
-    /// Nothing depends on the rest of the superblock.
+    /// Changes the superblock right away. Only for what the journal doesn't need.
     fn write_super(&mut self, change: impl FnOnce(&mut [u8])) -> Result<()> {
         let mut block = *self.cache.read(0)?;
         change(&mut block[SUPER..]);
@@ -279,13 +330,34 @@ impl<'a, D: Disk> Ext2<'a, D> {
         Ok(())
     }
 
-    /// Call this now and then, when nothing happens. Afterwards all changes are safe
-    /// even without power. `seconds` is the time since the disk was opened.
+    /// Whether there is something to [`Self::commit`].
+    pub fn has_changes(&self) -> bool {
+        match self.journal {
+            Some(_) => self.cache.has_changes(),
+            None => self.in_use,
+        }
+    }
+
+    /// Makes all changes so far safe, even without power. If this fails, it can be tried
+    /// again.
+    pub fn commit(&mut self) -> Result<()> {
+        match self.journal {
+            Some(_) => self.commit_to_journal(),
+            None => Ok(self.cache.flush()?),
+        }
+    }
+
+    /// The same, and notes that the disk is in order. Call this when nothing happens.
+    /// `seconds` is the time since the disk was opened.
     pub fn settle(&mut self, seconds: u32) -> Result<()> {
-        if !self.changed {
+        if !self.in_use {
             return Ok(());
         }
-        self.cache.flush()?;
+        self.commit()?;
+        if self.journal.is_some() {
+            self.empty_journal()?;
+            self.cache.flush()?;
+        }
         let (blocks, inodes) = self.count_free()?;
         let (time, state) = (self.time(seconds), u16::from(self.was_clean) * CLEAN);
         self.write_super(|sb| {
@@ -293,9 +365,10 @@ impl<'a, D: Disk> Ext2<'a, D> {
             put32(sb, 16, inodes);
             put32(sb, 48, time);
             put16(sb, 58, state);
+            put32(sb, 96, get32(sb, 96) & !NEEDS_JOURNAL);
         })?;
         self.cache.flush()?;
-        self.changed = false;
+        self.in_use = false;
         Ok(())
     }
 
@@ -358,7 +431,10 @@ impl<'a, D: Disk> Ext2<'a, D> {
         put32(raw, 4, inode.size as u32);
         put32(raw, 12, time);
         put32(raw, 16, time);
-        put32(raw, 20, if inode.links == 0 { time } else { 0 });
+        // Without a name, this is up to `lose_last_name`.
+        if inode.links > 0 {
+            put32(raw, DELETED, 0);
+        }
         put16(raw, 26, inode.links);
         put32(raw, 28, inode.sectors);
         put32(raw, 32, inode.flags);
@@ -501,8 +577,9 @@ impl<'a, D: Disk> Ext2<'a, D> {
         input: impl FnMut(usize, &mut [u8]),
     ) -> Result<usize> {
         assert!(length <= 16 * BLOCK);
-        let result = self.write_parts(number, offset, length, seconds, input);
-        self.finish(Order::Grow, result)
+        self.run(Order::Grow, |fs| {
+            fs.write_parts(number, offset, length, seconds, input)
+        })
     }
 
     fn write_parts(
@@ -546,7 +623,9 @@ impl<'a, D: Disk> Ext2<'a, D> {
         if features & LARGE_FILES != 0 {
             return Ok(());
         }
-        self.write_super(|sb| put32(sb, 100, features | LARGE_FILES))
+        let sb = &mut self.cache.change(0, Kind::Map)?[SUPER..];
+        put32(sb, 100, features | LARGE_FILES);
+        Ok(())
     }
 
     /// What is in a file's last block after its end can be anything. It becomes zeros
@@ -565,8 +644,7 @@ impl<'a, D: Disk> Ext2<'a, D> {
 
     /// Changes the permission bits, except for those that say to run as someone else.
     pub fn set_mode(&mut self, number: u32, mode: u16, seconds: u32) -> Result<()> {
-        let result = self.change_mode(number, mode, seconds);
-        self.finish(Order::Grow, result)
+        self.run(Order::Grow, |fs| fs.change_mode(number, mode, seconds))
     }
 
     fn change_mode(&mut self, number: u32, mode: u16, seconds: u32) -> Result<()> {
@@ -587,20 +665,20 @@ impl<'a, D: Disk> Ext2<'a, D> {
         }
         let mut inode = self.inode(number)?;
         if size >= inode.size {
-            let result = self.clear_tail(&inode).and_then(|()| {
+            return self.run(Order::Grow, |fs| {
+                fs.clear_tail(&inode)?;
                 if size >> 31 != 0 {
-                    self.allow_large_files()?;
+                    fs.allow_large_files()?;
                 }
                 inode.size = size;
-                self.put_inode(number, &inode, seconds)
+                fs.put_inode(number, &inode, seconds)
             });
-            return self.finish(Order::Grow, result);
         }
-        let result = self.cut(&mut inode, size).and_then(|()| {
+        self.run(Order::Shrink, |fs| {
+            fs.cut(&mut inode, size)?;
             inode.size = size;
-            self.put_inode(number, &inode, seconds)
-        });
-        self.finish(Order::Shrink, result)
+            fs.put_inode(number, &inode, seconds)
+        })
     }
 
     /// Frees all blocks after the first `size` bytes.
@@ -659,12 +737,13 @@ impl<'a, D: Disk> Ext2<'a, D> {
         if inode.links != 0 {
             return Ok(());
         }
-        let result = self.cut(&mut inode, 0).and_then(|()| {
+        self.run(Order::Shrink, |fs| {
+            fs.cut(&mut inode, 0)?;
             inode.size = 0;
-            self.put_inode(number, &inode, seconds)?;
-            self.free_inode(number, inode.kind() == Type::Directory)
-        });
-        self.finish(Order::Shrink, result)
+            fs.put_inode(number, &inode, seconds)?;
+            fs.leave_unnamed(number, seconds)?;
+            fs.free_inode(number, inode.kind() == Type::Directory)
+        })
     }
 }
 
