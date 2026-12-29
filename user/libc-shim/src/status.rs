@@ -357,7 +357,12 @@ unsafe extern "C" fn utimes(name: *const c_char, times: *const c_void) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn utime(name: *const c_char, times: *const [i64; 2]) -> i32 {
     // SAFETY: the caller guarantees it.
-    let times = unsafe { times.as_ref() }.map(|times| times.map(|seconds| Time { seconds, nanoseconds: 0 }));
+    let times = unsafe { times.as_ref() }.map(|times| {
+        times.map(|seconds| Time {
+            seconds,
+            nanoseconds: 0,
+        })
+    });
     let times = times.as_ref().map_or(null(), |times| times.as_ptr());
     // SAFETY: as above, and that's two times or null.
     unsafe { utimensat(AT_FDCWD, name, times, 0) }

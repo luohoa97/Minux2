@@ -1,0 +1,24 @@
+[package]
+name = "nano"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-or-later"
+publish.workspace = true
+
+[[bin]]
+name = "nano"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+rt = { path = "../rt" }
+libc-shim = { path = "../libc-shim" }
+ncurses = { path = "../ncurses" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

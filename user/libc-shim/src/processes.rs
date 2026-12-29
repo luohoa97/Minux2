@@ -914,13 +914,7 @@ fn finish(number: usize, result: i32) {
         child.result = Some(result);
         let ends = core::mem::take(&mut child.ends);
         let names = core::mem::take(&mut child.names);
-        (
-            child.thread,
-            child.account,
-            ends,
-            child.has_terminal,
-            names,
-        )
+        (child.thread, child.account, ends, child.has_terminal, names)
     });
     drop(names);
     let _ = delete(thread);

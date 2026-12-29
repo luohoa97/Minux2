@@ -578,7 +578,9 @@ fn a_name_is_only_for_that_file() {
     assert_eq!(server.resize(1, theirs, 9, 5), Err(BadArgument));
 
     // It makes the file, and can open it again.
-    let file = server.open(1, theirs, b"", NEW | flags::EXCLUSIVE, 5).unwrap();
+    let file = server
+        .open(1, theirs, b"", NEW | flags::EXCLUSIVE, 5)
+        .unwrap();
     let write = |_: usize, to: &mut [u8]| to.copy_from_slice(b"hi");
     server.write(1, file, Some(0), 2, 5, write).unwrap();
     server.close(1, file).unwrap();
@@ -586,7 +588,9 @@ fn a_name_is_only_for_that_file() {
     assert_eq!(server.status(1, theirs, b"").unwrap().size, 2);
     let again = server.open(1, theirs, b"", NEW | flags::EXCLUSIVE, 5);
     assert_eq!(again, Err(Exists));
-    let file = server.open(1, theirs, b"", NEW | flags::TRUNCATE, 5).unwrap();
+    let file = server
+        .open(1, theirs, b"", NEW | flags::TRUNCATE, 5)
+        .unwrap();
     server.close(1, file).unwrap();
     assert_eq!(server.contents(0, "home/new"), Ok("".into()));
 
@@ -624,8 +628,13 @@ fn a_name_takes_the_right_to_write() {
     assert_eq!(server.open(1, reads, b"new", RW | NAME, 5), Err(NotAllowed));
     let grant = server.grant(b"/var/home", WRITE).unwrap();
     let writes = server.adopt(1, grant).unwrap();
-    assert_eq!(server.open(1, writes, b"new", RW | NAME, 5), Err(NotAllowed));
-    let name = server.open(1, writes, b"new", flags::WRITE | NAME, 5).unwrap();
+    assert_eq!(
+        server.open(1, writes, b"new", RW | NAME, 5),
+        Err(NotAllowed)
+    );
+    let name = server
+        .open(1, writes, b"new", flags::WRITE | NAME, 5)
+        .unwrap();
     assert_eq!(server.open(1, name, b"", NEW, 5), Err(NotAllowed));
     let create = flags::WRITE | flags::CREATE;
     assert!(server.open(1, name, b"", create, 5).is_ok());

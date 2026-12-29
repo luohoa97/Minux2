@@ -1238,6 +1238,50 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // The editor gets the files that it's told about, and no others.
+    Test {
+        name: "fish-nano",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("printf '#!/bin/sh\\nif true\\n' > old.sh; echo secret > private\r"),
+            Type("nano old.sh; echo closed $status\r"),
+            Serial("GNU nano"),
+            // It has colors for this language.
+            Serial("\x1b[32mif"),
+            Type("\x17true\r"),
+            Type("un\x0f"),
+            Serial("Write to File: old.sh"),
+            Type("\r"),
+            Serial("Wrote 2 lines"),
+            Type("\x18"),
+            // What someone types before that is still for the editor.
+            Serial("closed 0\r\n"),
+            Type("cat old.sh; echo it was $status\r"),
+            Serial("if untrue\r\n"),
+            Serial("it was 0\r\n"),
+            // One that isn't there yet.
+            Type("nano new; echo left $status\r"),
+            Serial("New File"),
+            Type("fresh\x0f\r"),
+            Serial("Wrote 1 line"),
+            Type("\ragain\ragain\x0f\r"),
+            Serial("Wrote 3 lines"),
+            // The others in the same directory aren't there for it.
+            Type("\x12private\r"),
+            Serial("not found"),
+            Type("\x18"),
+            Serial("left 0\r\n"),
+            Type("cat new; ls\r"),
+            Serial("fresh\r\nagain\r\nagain\r\nnew  old.sh  private\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
     // Programs that didn't come with the system.
     Test {
         name: "fish-downloads",
@@ -1767,6 +1811,37 @@ const TESTS: &[Test] = &[
             Keys("f11"),
             Keys("e c h o spc o k ret"),
             Terminal(10, 66, "\nok\n"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    // An editor draws everything again when its window has another size.
+    Test {
+        name: "weston-nano",
+        options: "exit argument=18",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(139, 159, "> _"),
+            Keys("n a n o spc n o t e s ret"),
+            Terminal(139, 159, " Write Out"),
+            Keys("h e y"),
+            Terminal(139, 159, "\nhey"),
+            // There's more to say in a wide one.
+            Keys("f11"),
+            Terminal(5, 0, " Undo"),
+            Terminal(5, 0, "\nhey"),
+            Keys("f11"),
+            Terminal(139, 159, "\nhey"),
+            Keys("spc y o u ctrl-o ret"),
+            Terminal(139, 159, "\nhey you"),
+            Keys("ctrl-x"),
+            Terminal(139, 159, "> _"),
+            Keys("c l e a r semicolon c a t spc n o t e s ret"),
+            Terminal(139, 159, "hey you\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -3472,7 +3547,7 @@ const PROGRAMS: &[&str] = &[
 
 /// The same, but only in `/usr/bin`, where fish finds them. The bootloader doesn't load them
 /// for our old shell, because each file it loads takes some of init's memory.
-const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip"];
+const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip", "nano"];
 
 /// The same, but the shell only has these where Weston runs.
 const DESKTOP: &[&str] = &["netsurf"];
