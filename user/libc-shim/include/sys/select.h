@@ -1,11 +1,9 @@
 /* Part of Minux's C library. */
 #pragma once
 
-#include <signal.h>
+#include <bits/sigset.h>
+#include <bits/times.h>
 #include <string.h>
-#include <time.h>
-
-#include <sys/time.h>
 
 #define FD_SETSIZE 1024
 

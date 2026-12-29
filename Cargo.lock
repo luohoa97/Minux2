@@ -202,6 +202,17 @@ dependencies = [
  "pixman",
  "rt",
  "xkbcommon",
+ "zlib",
+]
+
+[[package]]
+name = "curl"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+ "mbedtls",
+ "zlib",
 ]
 
 [[package]]
@@ -710,6 +721,24 @@ dependencies = [
  "abi",
  "rt",
  "virtio",
+]
+
+[[package]]
+name = "netsurf"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "cairo",
+ "curl",
+ "libc-shim",
+ "libpng",
+ "libwayland",
+ "pixman",
+ "rt",
+ "weston-toolkit",
+ "xkbcommon",
+ "zlib",
 ]
 
 [[package]]

@@ -24,6 +24,7 @@
 #define SOL_SOCKET 1
 #define SO_REUSEADDR 2
 #define SO_ERROR 4
+#define SO_KEEPALIVE 9
 #define SO_PEERCRED 17
 #define SCM_RIGHTS 1
 
@@ -87,9 +88,15 @@ int listen(int socket, int waiting);
 int accept(int socket, struct sockaddr *address, socklen_t *length);
 int connect(int socket, const struct sockaddr *address, socklen_t length);
 int shutdown(int socket, int how);
+int getsockname(int socket, struct sockaddr *address, socklen_t *length);
 int getpeername(int socket, struct sockaddr *address, socklen_t *length);
 ssize_t send(int socket, const void *from, size_t length, int flags);
 ssize_t recv(int socket, void *to, size_t length, int flags);
+/* Sockets here are always connected to one place, so the address makes no difference. */
+ssize_t sendto(int socket, const void *from, size_t length, int flags,
+               const struct sockaddr *address, socklen_t address_length);
+ssize_t recvfrom(int socket, void *to, size_t length, int flags, struct sockaddr *address,
+                 socklen_t *address_length);
 ssize_t sendmsg(int socket, const struct msghdr *message, int flags);
 ssize_t recvmsg(int socket, struct msghdr *message, int flags);
 int getsockopt(int socket, int level, int option, void *result, socklen_t *length);

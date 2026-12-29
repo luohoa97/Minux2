@@ -7,6 +7,8 @@
 
 #define IPPROTO_IP 0
 #define IPPROTO_TCP 6
+/* Sockets for this fail. */
+#define IPPROTO_UDP 17
 
 #define INET_ADDRSTRLEN 16
 #define INET6_ADDRSTRLEN 46

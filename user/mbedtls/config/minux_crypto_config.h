@@ -51,6 +51,8 @@
 #define MBEDTLS_MD_C
 #define MBEDTLS_PK_C
 #define MBEDTLS_PK_PARSE_C
+/* For curl. */
+#define MBEDTLS_PK_WRITE_C
 #define MBEDTLS_PK_PARSE_EC_COMPRESSED
 #define MBEDTLS_ASN1_PARSE_C
 #define MBEDTLS_ASN1_WRITE_C

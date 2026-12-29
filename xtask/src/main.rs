@@ -66,7 +66,8 @@ const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "128M";
 /// Weston and its panel keep several pictures as large as the screen.
-const WESTON_MEMORY: &str = "512M";
+/// Each of its four shells has 128 MB for a browser.
+const WESTON_MEMORY: &str = "1G";
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
@@ -104,13 +105,17 @@ enum Step {
     /// Moves the mouse back and forth this many times, and looks at the screen each
     /// time. The shell's window must be alone there, and always whole.
     Shake(usize),
+    /// Moves the mouse back and forth this many times, as fast as it goes. It ends where
+    /// it was after a multiple of 8.
+    Wiggle(usize),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
     /// Turns the computer off.
     Quit,
 }
 use Step::{
-    Button, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Terminal, Type, Window,
+    Button, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Terminal, Type, Wiggle,
+    Window,
 };
 
 struct Test {
@@ -1211,6 +1216,66 @@ const TESTS: &[Test] = &[
             Keys("f10"),
             Keys("y"),
             Terminal(586, 98, "sh> doom\nsh> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "weston-netsurf",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        system: true,
+        disk: true,
+        output: &["init: shell finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Terminal(586, 98, "sh> _"),
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash p a g e ret"),
+            // The style and the picture come from another host than the page.
+            Pixel(600, 500, 0xff_e0_a0),
+            Pixel(130, 300, 0xe0_20_30),
+            // The link leads to a third one, with https.
+            Pixel(300, 400, 0x30_60_c0),
+            Move(-979, -399),
+            Button(true),
+            Button(false),
+            Pixel(600, 500, 0x20_50_30),
+            // Back.
+            Move(-29, -276),
+            Button(true),
+            Button(false),
+            Pixel(600, 500, 0xff_e0_a0),
+            // Another address, with some of it already there.
+            Move(309, 0),
+            Button(true),
+            Button(false),
+            Keys("end backspace backspace backspace backspace"),
+            Keys("n e x t shift-slash shift-a shift-minus b ret"),
+            Pixel(600, 500, 0x20_50_30),
+            // Its lower right corner.
+            Move(481, 588),
+            Button(true),
+            Wiggle(400),
+            // Smaller than NetSurf can be, and then larger than before.
+            Move(-700, -500),
+            Wiggle(80),
+            Move(800, 550),
+            Pixel(950, 650, 0x20_50_30),
+            Button(false),
+            // As large as the screen.
+            Move(-47, -666),
+            // Lit up, so the window has settled after the resize.
+            Pixel(984, 97, 0xff_ff_ff),
+            Button(true),
+            Button(false),
+            Pixel(1200, 740, 0x20_50_30),
+            // And its close button.
+            Move(267, -52),
+            Button(true),
+            Button(false),
+            Terminal(586, 98, "\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -2343,6 +2408,9 @@ const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal"];
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox", "ping", "sudo"];
 
+/// The same, but the shell only has these where Weston runs.
+const DESKTOP: &[&str] = &["netsurf"];
+
 /// Commands that another program does, but with needs of their own.
 const COMMANDS: &[(&str, &str)] = &[("toybox", "wget")];
 
@@ -2351,7 +2419,7 @@ const TARGET: &str = "x86_64-unknown-none";
 /// Builds the kernel, the user programs, and `more` of them. Each call of Cargo takes a
 /// moment, so there are only two.
 fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
-    let mut programs = [PROGRAMS, EMBEDDED, more].concat();
+    let mut programs = [PROGRAMS, DESKTOP, EMBEDDED, more].concat();
     if blood {
         blood_library()?;
         programs.push("greeter");
@@ -2505,6 +2573,14 @@ impl Step {
                     }
                     true
                 }
+                Wiggle(times) => {
+                    for i in 0..times {
+                        let way = if i / 4 % 2 == 0 { -1 } else { 1 };
+                        writeln!(monitor, "mouse_move {} {}", way * 60, way * 45)?;
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    true
+                }
                 Point(x, y) => {
                     point(iso, x, y)?;
                     true
@@ -2536,7 +2612,9 @@ impl Step {
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
             Quit => "ended by itself".into(),
-            Move(..) | Point(..) | Button(_) | Shake(_) => "ended before using the mouse".into(),
+            Move(..) | Point(..) | Button(_) | Shake(_) | Wiggle(_) => {
+                "ended before using the mouse".into()
+            }
             Screen(text) | Window(_, _, text) | Terminal(_, _, text) => {
                 format!("the screen never showed {text:?}, but:\n{last}\n")
             }
@@ -2823,7 +2901,12 @@ fn shell_files(doom: bool, own: &[&str]) -> Vec<(String, PathBuf)> {
     let user = root().join("user");
     let mut all = Vec::new();
     let doom = doom.then_some("doom");
-    for name in PROGRAMS.iter().copied().chain(doom) {
+    let desktop = if own.contains(&"weston") {
+        DESKTOP
+    } else {
+        &[]
+    };
+    for name in [PROGRAMS, desktop].concat().into_iter().chain(doom) {
         let needs = format!("{name}.needs");
         all.push((name.to_owned(), built(name)));
         all.push((needs.clone(), user.join(name).join(needs)));
@@ -2855,7 +2938,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
     }
     let user = root().join("user");
     let doom_program = doom.then_some("doom");
-    for name in PROGRAMS.iter().copied().chain(doom_program) {
+    for name in [PROGRAMS, DESKTOP].concat().into_iter().chain(doom_program) {
         let program = fs::read(built(name))?;
         let needs = fs::read_to_string(user.join(name).join(format!("{name}.needs")))?;
         let parsed = Needs::parse(&needs);

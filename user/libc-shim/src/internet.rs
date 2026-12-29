@@ -277,17 +277,39 @@ extern "C" fn shutdown(number: i32, how: i32) -> i32 {
 
 /// # Safety
 /// `address` must have room for as many bytes as `length` says.
+unsafe fn give_address(from: Address, address: *mut u8, length: *mut u32) {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let room = (length.read() as usize).min(size_of::<Address>());
+        ptr::copy_nonoverlapping((&raw const from).cast(), address, room);
+        length.write(size_of::<Address>() as u32);
+    }
+}
+
+/// # Safety
+/// As for [`give_address`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn getpeername(number: i32, address: *mut u8, length: *mut u32) -> i32 {
     let _lock = hold();
     with_stream(number, |_, stream| {
         let (_, peer) = stream.0.get().ok_or(Failure::NotConnected)?;
         // SAFETY: the caller guarantees it.
-        unsafe {
-            let room = (length.read() as usize).min(size_of::<Address>());
-            ptr::copy_nonoverlapping((&raw const peer).cast(), address, room);
-            length.write(size_of::<Address>() as u32);
-        }
+        unsafe { give_address(peer, address, length) };
+        Ok(())
+    })
+}
+
+/// The network service doesn't tell programs which address and port are theirs. So it's
+/// the one that means nothing.
+///
+/// # Safety
+/// As for [`give_address`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getsockname(number: i32, address: *mut u8, length: *mut u32) -> i32 {
+    let _lock = hold();
+    with_stream(number, |_, _| {
+        // SAFETY: the caller guarantees it.
+        unsafe { give_address(Address::new(Ipv4Addr::UNSPECIFIED, 0), address, length) };
         Ok(())
     })
 }
@@ -319,6 +341,7 @@ const EAI_AGAIN: i32 = -3;
 const EAI_FAMILY: i32 = -6;
 const EAI_SOCKTYPE: i32 = -7;
 const EAI_SERVICE: i32 = -8;
+const EAI_MEMORY: i32 = -10;
 /// Not in other C libraries: the program may not reach that.
 const EAI_NOT_ALLOWED: i32 = -100;
 const EAI_PRIVATE: i32 = -101;
@@ -346,6 +369,7 @@ extern "C" fn gai_strerror(code: i32) -> *const c_char {
         EAI_FAMILY => c"There is only IPv4",
         EAI_SOCKTYPE => c"There are only streams",
         EAI_SERVICE => c"No such port",
+        EAI_MEMORY => c"Out of memory",
         EAI_NOT_ALLOWED => c"This program may not reach that",
         EAI_PRIVATE => c"That name leads into a private network",
         EAI_OFFLINE => c"There is no network",

@@ -8,6 +8,8 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <getopt.h>
+#include <iconv.h>
 #include <libgen.h>
 #include <locale.h>
 #include <stdlib.h>
@@ -16,6 +18,7 @@
 #include <sys/uio.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #define PLACE "/var/tmp/minux-ctests"
 
@@ -166,12 +169,74 @@ static void test_text(void) {
     CHECK(newlocale(LC_ALL_MASK, "xx_XX", 0) == NULL && newlocale(LC_ALL_MASK, "C", 0) != NULL);
 }
 
+/* What NetSurf and its libraries needed. */
+static int constructed;
+static __attribute__((constructor)) void construct(void) { constructed++; }
+
+static int starts_with_z(const struct dirent *entry) { return entry->d_name[0] == 'z'; }
+
+static void test_browser_needs(void) {
+    CHECK(constructed == 1);
+
+    int file = open(PLACE "/z2", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    CHECK(write(file, "hello world", 11) == 11 && lseek(file, 3, SEEK_SET) == 3);
+    CHECK(pwrite(file, "W", 1, 6) == 1 && lseek(file, 0, SEEK_CUR) == 3);
+    CHECK(pwrite(file, "W", 1, -1) == -1 && errno == EINVAL);
+    char text[40] = "";
+    CHECK(pread(file, text, sizeof text, 0) == 11 && strcmp(text, "hello World") == 0);
+    CHECK(close(file) == 0);
+    int ends[2];
+    CHECK(pipe(ends) == 0 && pwrite(ends[1], "x", 1, 0) == -1 && errno == ESPIPE);
+    CHECK(close(ends[0]) == 0 && close(ends[1]) == 0);
+
+    gzFile packed = gzopen(PLACE "/z1", "wb");
+    CHECK(packed != NULL);
+    for (int i = 0; i < 1000; i++)
+        CHECK(gzputs(packed, "again and ") == 10);
+    CHECK(gzclose(packed) == Z_OK);
+    struct stat about;
+    CHECK(stat(PLACE "/z1", &about) == 0 && about.st_size > 20 && about.st_size < 200);
+    packed = gzopen(PLACE "/z1", "rb");
+    static char unpacked[10001];
+    CHECK(gzread(packed, unpacked, sizeof unpacked) == 10000 && gzeof(packed));
+    CHECK(gzclose(packed) == Z_OK && !strncmp(unpacked + 9990, "again and ", 10));
+
+    struct dirent **found;
+    CHECK(scandir(PLACE, &found, starts_with_z, alphasort) == 2);
+    CHECK(!strcmp(found[0]->d_name, "z1") && !strcmp(found[1]->d_name, "z2"));
+    free(found[0]);
+    free(found[1]);
+    free(found);
+    CHECK(unlink(PLACE "/z1") == 0 && unlink(PLACE "/z2") == 0);
+
+    strcpy(text, ",one,,two");
+    CHECK(!strcmp(strtok(text, ","), "one") && !strcmp(strtok(NULL, ","), "two"));
+    CHECK(strtok(NULL, ",") == NULL);
+
+    iconv_t to = iconv_open("UTF-8", "ISO-8859-1");
+    CHECK(to != (iconv_t)-1);
+    char from[] = "caf\xe9", *in = from, *out = text;
+    size_t left = 4, room = sizeof text;
+    CHECK(iconv(to, &in, &left, &out, &room) == 0 && left == 0 && room == sizeof text - 5);
+    CHECK(!memcmp(text, "caf\xc3\xa9", 5) && iconv_close(to) == 0);
+    CHECK(iconv_open("UTF-8", "no-such-thing") == (iconv_t)-1 && errno == EINVAL);
+
+    char *arguments[] = {"program", "-a", "--size=5", "-bvalue", "rest", NULL};
+    struct option options[] = {{"size", required_argument, NULL, 's'}, {0}};
+    optind = 1;
+    CHECK(getopt_long(5, arguments, "ab:", options, NULL) == 'a');
+    CHECK(getopt_long(5, arguments, "ab:", options, NULL) == 's' && !strcmp(optarg, "5"));
+    CHECK(getopt_long(5, arguments, "ab:", options, NULL) == 'b' && !strcmp(optarg, "value"));
+    CHECK(getopt_long(5, arguments, "ab:", options, NULL) == -1 && optind == 4);
+}
+
 int test_files(void) {
     mkdir(PLACE, 0755);
     test_descriptors();
     test_streams();
     test_nameless_file();
     test_directories();
+    test_browser_needs();
     test_text();
     struct utsname system;
     CHECK(uname(&system) == 0);

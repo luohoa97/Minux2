@@ -13,6 +13,9 @@ pub enum Network {
     /// `network www`: the same, and each of them with `www.` in front, or without it if
     /// it has that. That's where many web sites send a program.
     NamedWithWww,
+    /// `network internet`: every public computer, but none in the same private network.
+    /// For browsers, because nobody knows before where a page leads.
+    Internet,
     /// `network all`: whatever the one who starts it may reach.
     All,
 }
@@ -78,6 +81,7 @@ impl<'a> Needs<'a> {
             ("console", "") => self.console = true,
             ("network", "") => self.network = Network::Named,
             ("network", "www") => self.network = Network::NamedWithWww,
+            ("network", "internet") => self.network = Network::Internet,
             ("network", "all") => self.network = Network::All,
             ("memory", frames) => self.memory = frames.parse().ok()?,
             ("directory", "") => self.directory = true,

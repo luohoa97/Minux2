@@ -65,7 +65,20 @@ pub unsafe fn init(space: u64, memory: u64, output: Output) -> Result<(), Error>
         tls::init()?;
     }
     descriptors::init()?;
-    files::mount_given().map_err(|_| Error::Disconnected)
+    files::mount_given().map_err(|_| Error::Disconnected)?;
+    let functions = (&raw const __init_array_start, &raw const __init_array_end);
+    let count = (functions.1 as usize - functions.0 as usize) / size_of::<extern "C" fn()>();
+    // SAFETY: the linker put pointers to functions there. The program is ready for them.
+    for function in unsafe { core::slice::from_raw_parts(functions.0, count) } {
+        function();
+    }
+    Ok(())
+}
+
+unsafe extern "C" {
+    // From `user.ld`: the functions that C code marks with `constructor`.
+    static __init_array_start: extern "C" fn();
+    static __init_array_end: extern "C" fn();
 }
 
 /// Mutable state that all threads share.
