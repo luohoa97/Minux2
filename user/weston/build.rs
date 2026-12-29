@@ -1,8 +1,7 @@
 use build_c::Library;
 use std::{env, fs};
 
-/// What is built of Weston, by directory. It leaves out what needs a graphics card,
-/// Cairo or Linux.
+/// What is built of Weston, by directory. It leaves out what needs Cairo or Linux.
 const FILES: &[(&str, &[&str])] = &[
     (
         "libweston",
@@ -39,11 +38,22 @@ const FILES: &[(&str, &[&str])] = &[
             "surface-state",
             "timeline",
             "touch-calibration",
+            "vertex-clipping",
             "weston-log-wayland",
             "weston-log-file",
             "weston-log-flight-rec",
             "weston-log",
             "weston-direct-display",
+        ],
+    ),
+    (
+        "libweston/renderer-gl",
+        &[
+            "egl-glue",
+            "gl-renderer",
+            "gl-shader-config-color-transformation",
+            "gl-shaders",
+            "gl-utils",
         ],
     ),
     (
@@ -101,11 +111,16 @@ fn main() {
         .include("source/frontend")
         .include("../ask-permission")
         .include("../ask-permission/protocol")
+        .uses("mesa")
         .uses("pixman")
         .uses("wayland")
         .uses("xkbcommon")
+        // Other programs with these settings don't use the card.
+        .flag("-DENABLE_EGL")
+        .flag("-DHAVE_GBM")
         .flag("-Drandom=minux_random")
         .file("src/backend.c")
+        .file("src/card.c")
         .file("src/panel.c")
         .file("src/prompt.c")
         .file("../ask-permission/shared/blur.c")

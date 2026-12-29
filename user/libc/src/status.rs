@@ -64,6 +64,7 @@ fn stat_of(open: &Open) -> Result<Stat, Failure> {
         }
         What::Memory(memory) => (FILE, memory.size() as u64),
         What::Card(_) => return Ok(stat_of_card()),
+        What::Picture(picture) => (FILE, picture.size()),
         // On Linux, those have no kind.
         What::Counter(_) | What::Timer(_) | What::Poller(_) | What::Signals | What::Process(_) => {
             (0, 0)

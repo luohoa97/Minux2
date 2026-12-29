@@ -5,16 +5,24 @@
 //! The file is only there for programs that were handed the card. Each time that one opens
 //! it, that's a connection of its own to the driver.
 //!
+//! A buffer can become a file of its own, as with Linux's dma-buf: a [`Picture`]. A program
+//! sends that to the compositor, which can use it as a buffer of its own connection.
+//!
 //! This says that it's an old version of Linux's driver, before that had fences. Then Mesa
 //! makes a tiny buffer after each batch of commands, and waits for that.
 
 use crate::{
     Local,
+    descriptors::{self, Open, What},
     files::{Failure, Name},
     heap, lock,
 };
 use abi::{Error, FRAME_SIZE, kind};
-use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
+use alloc::{
+    collections::BTreeMap,
+    rc::{Rc, Weak},
+    vec::Vec,
+};
 use core::{
     cell::{Cell, RefCell},
     num::NonZeroU32,
@@ -45,7 +53,7 @@ const FIRST_OFFSET: u64 = 1 << 32;
 /// Another thread may have taken the news.
 const CHECK_EVERY: NonZeroU32 = NonZeroU32::new(10).unwrap();
 
-pub fn is_card(name: &Name) -> bool {
+pub(crate) fn is_card(name: &Name) -> bool {
     name.get() == NAME && start::capability(GPU).is_ok()
 }
 
@@ -95,7 +103,10 @@ impl Free {
 }
 
 struct Buffer {
-    resource: u32,
+    /// What the program calls it, while it does.
+    handle: Option<u32>,
+    /// How many [`Picture`]s there are of it.
+    pictures: usize,
     size: u32,
     pages: Range,
     /// The last thing that the card does with it.
@@ -107,7 +118,9 @@ struct State {
     free: Free,
     /// Pages that are free once the card is done with these numbers. They are in order.
     leaving: Vec<(u64, Range)>,
-    /// By the handle that the program uses.
+    /// The resources, by the handles that the program uses.
+    handles: BTreeMap<u32, u32>,
+    /// By the resource.
     buffers: BTreeMap<u32, Buffer>,
     next_handle: u32,
     /// The last thing that the card was asked to do, and that is known to be done.
@@ -129,6 +142,8 @@ pub struct Card {
 
 /// Which places have a connection, as bits.
 static PLACES: Local<u32> = Local::new(0);
+/// Those that are open, the oldest first.
+static CARDS: Local<Vec<Weak<Card>>> = Local::new(Vec::new());
 /// What is mapped, by its address. A mapping keeps the connection.
 static MAPPINGS: Local<Vec<(usize, Rc<Card>)>> = Local::new(Vec::new());
 
@@ -196,8 +211,39 @@ impl State {
         }
     }
 
+    fn resource(&self, handle: u32) -> Result<u32, Failure> {
+        self.handles.get(&handle).copied().ok_or(Failure::NotFound)
+    }
+
     fn buffer(&mut self, handle: u32) -> Result<&mut Buffer, Failure> {
-        self.buffers.get_mut(&handle).ok_or(Failure::NotFound)
+        let resource = self.resource(handle)?;
+        self.buffers.get_mut(&resource).ok_or(Failure::NotFound)
+    }
+
+    /// Returns the handle of a buffer. There is never more than one, as with Linux.
+    fn handle(&mut self, resource: u32) -> Result<u32, Failure> {
+        let buffer = self.buffers.get_mut(&resource).ok_or(Failure::NotFound)?;
+        Ok(*buffer.handle.get_or_insert_with(|| {
+            let handle = self.next_handle;
+            self.next_handle += 1;
+            self.handles.insert(handle, resource);
+            handle
+        }))
+    }
+
+    /// Lets go of a buffer if nothing in the program has it any more.
+    fn tidy(&mut self, resource: u32) -> Result<(), Failure> {
+        let is_used = |buffer: &Buffer| buffer.handle.is_some() || buffer.pictures > 0;
+        if self.buffers.get(&resource).is_none_or(is_used) {
+            return Ok(());
+        }
+        let old = self.buffers.remove(&resource).ok_or(Failure::NotFound)?;
+        let number = self.gpu.forget(resource)?;
+        self.started(number);
+        if old.pages.count > 0 {
+            self.leaving.push((number, old.pages));
+        }
+        Ok(())
     }
 }
 
@@ -234,6 +280,7 @@ impl Card {
                 gpu,
                 free: Free::default(),
                 leaving: Vec::new(),
+                handles: BTreeMap::new(),
                 buffers: BTreeMap::new(),
                 next_handle: 1,
                 last: 0,
@@ -245,6 +292,10 @@ impl Card {
             has_context: Cell::new(false),
         });
         card.describe()?;
+        CARDS.with(|all| {
+            all.retain(|card| card.strong_count() > 0);
+            all.push(Rc::downgrade(&card));
+        });
         Ok(card)
     }
 
@@ -353,31 +404,72 @@ impl Card {
                     return Err(why.into());
                 }
             };
-            let handle = state.next_handle;
-            state.next_handle += 1;
             let buffer = Buffer {
-                resource,
+                handle: None,
+                pictures: 0,
                 size: new.size,
                 pages,
                 // Mesa waits for a new one to wait for everything before it.
                 last: state.last,
             };
-            state.buffers.insert(handle, buffer);
-            (new.handle, new.resource) = (handle, resource);
+            state.buffers.insert(resource, buffer);
+            (new.handle, new.resource) = (state.handle(resource)?, resource);
             Ok(())
         })
     }
 
     fn close(&self, handle: u32) -> Result<(), Failure> {
         self.with(|state| {
-            let old = state.buffers.remove(&handle).ok_or(Failure::BadArgument)?;
-            let number = state.gpu.forget(old.resource)?;
-            state.started(number);
-            if old.pages.count > 0 {
-                state.leaving.push((number, old.pages));
+            let resource = state.handles.remove(&handle);
+            let resource = resource.ok_or(Failure::BadArgument)?;
+            if let Some(buffer) = state.buffers.get_mut(&resource) {
+                buffer.handle = None;
             }
-            Ok(())
+            state.tidy(resource)
         })
+    }
+
+    /// Uses what `capability` stands for, and returns the resource. Whoever calls this has to
+    /// add a handle or a picture.
+    fn take_picture(&self, capability: u64) -> Result<u32, Failure> {
+        self.with(|state| {
+            let (resource, size) = state.gpu.take(Endpoint(capability))?;
+            // It may be here already, or even be from here.
+            state.buffers.entry(resource).or_insert(Buffer {
+                handle: None,
+                pictures: 0,
+                size,
+                pages: Range { first: 0, count: 0 },
+                last: 0,
+            });
+            Ok(resource)
+        })
+    }
+
+    /// Makes a file from a buffer.
+    fn export(self: &Rc<Self>, handle: u32, flags: u32) -> Result<i32, Failure> {
+        let (resource, capability) = self.with(|state| {
+            let resource = state.resource(handle)?;
+            // What another program handed over is not for the next one.
+            let capability = state.gpu.hand_over(resource)?;
+            Ok((resource, capability))
+        })?;
+        let picture = Picture::new(self.clone(), resource, capability)?;
+        let open = Open::new(What::Picture(picture), true, flags & 2 != 0);
+        descriptors::add(Rc::new(open))
+    }
+
+    /// Makes a buffer from a file.
+    fn import(&self, number: i32) -> Result<u32, Failure> {
+        let open = descriptors::get(number)?;
+        let What::Picture(picture) = &open.what else {
+            return Err(Failure::BadArgument);
+        };
+        let resource = match ptr::eq(&*picture.card, self) {
+            true => picture.resource,
+            false => self.take_picture(picture.capability)?,
+        };
+        self.with(|state| state.handle(resource))
     }
 
     /// # Safety
@@ -396,7 +488,7 @@ impl Card {
         // whole addresses.
         let handles = unsafe { list(run.handles as *const u32, run.handle_count) };
         self.with(|state| {
-            let all = handles.iter().all(|h| state.buffers.contains_key(h));
+            let all = handles.iter().all(|h| state.handles.contains_key(h));
             all.then_some(()).ok_or(Failure::NotFound)
         })?;
         if count == 0 {
@@ -440,7 +532,7 @@ impl Card {
             layer_stride: copy.layer_stride,
         };
         self.with(|state| {
-            part.resource = state.buffer(copy.handle)?.resource;
+            part.resource = state.resource(copy.handle)?;
             let number = match to_card {
                 true => state.gpu.to_card(part)?,
                 false => state.gpu.from_card(part)?,
@@ -501,7 +593,7 @@ impl Card {
 
     /// # Safety
     /// `argument` must be what the request says.
-    pub unsafe fn control(&self, request: u64, argument: *mut u8) -> Result<(), Failure> {
+    pub unsafe fn control(self: &Rc<Self>, request: u64, argument: *mut u8) -> Result<(), Failure> {
         // SAFETY: the caller guarantees that it's a structure of the kind that the request
         // names, and nothing else uses it during the call.
         unsafe {
@@ -509,8 +601,20 @@ impl Card {
             match request as u32 {
                 VERSION => (*argument.cast::<Version>()).fill(),
                 GEM_CLOSE => self.close((*argument.cast::<[u32; 2]>())[0])?,
-                // Nothing of what it could ask about is there.
-                GET_CAP => (*argument.cast::<[u64; 2]>())[1] = 0,
+                GET_CAP => {
+                    const PICTURES: u64 = 5;
+                    let [what, answer] = &mut *argument.cast::<[u64; 2]>();
+                    // Both directions. Nothing else that it could ask about is there.
+                    *answer = if *what == PICTURES { 3 } else { 0 };
+                }
+                EXPORT => {
+                    let [handle, flags, file] = &mut *argument.cast::<[u32; 3]>();
+                    *file = self.export(*handle, *flags)? as u32;
+                }
+                IMPORT => {
+                    let [handle, _, file] = &mut *argument.cast::<[u32; 3]>();
+                    *handle = self.import(*file as i32)?;
+                }
                 MAP => {
                     let map = &mut *argument.cast::<Map>();
                     let first = self.with(|state| {
@@ -529,8 +633,8 @@ impl Card {
                 GET_INFO => {
                     let info = &mut *argument.cast::<[u32; 4]>();
                     self.with(|state| {
-                        let buffer = state.buffer(info[0])?;
-                        (info[1], info[2], info[3]) = (buffer.resource, buffer.size, 0);
+                        info[1] = state.resource(info[0])?;
+                        (info[2], info[3]) = (state.buffer(info[0])?.size, 0);
                         Ok(())
                     })?;
                 }
@@ -566,6 +670,77 @@ impl Drop for Card {
     }
 }
 
+/// A buffer as a file. The buffer stays as long as this does.
+pub struct Picture {
+    card: Rc<Card>,
+    resource: u32,
+    /// For whoever gets this. See [`gpu3d::HAND_OVER`].
+    capability: u64,
+}
+
+impl Picture {
+    fn new(card: Rc<Card>, resource: u32, capability: u64) -> Result<Self, Failure> {
+        card.with(|state| {
+            let buffer = state.buffers.get_mut(&resource);
+            buffer.ok_or(Failure::NotFound)?.pictures += 1;
+            Ok(())
+        })?;
+        Ok(Self {
+            card,
+            resource,
+            capability,
+        })
+    }
+
+    /// Takes over what another program sent. This program must have the card open, and uses
+    /// the picture there from now on, so that it stays.
+    pub fn receive(capability: u64) -> Result<Self, Failure> {
+        let card = CARDS.with(|all| all.iter().find_map(Weak::upgrade));
+        let result = card.ok_or(Failure::NotSupported).and_then(|card| {
+            let resource = card.take_picture(capability)?;
+            Self::new(card, resource, capability)
+        });
+        if result.is_err() {
+            let _ = delete(capability);
+        }
+        result
+    }
+
+    pub fn capability(&self) -> u64 {
+        self.capability
+    }
+
+    pub fn size(&self) -> u64 {
+        let size = self.card.with(|state| {
+            let buffer = state.buffers.get(&self.resource);
+            buffer.map(|b| b.size.into()).ok_or(Failure::NotFound)
+        });
+        size.unwrap_or(0)
+    }
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        let _ = delete(self.capability);
+        // If the driver restarted, there is nothing to let go of.
+        let _ = self.card.with(|state| {
+            if let Some(buffer) = state.buffers.get_mut(&self.resource) {
+                buffer.pictures -= 1;
+            }
+            state.tidy(self.resource)
+        });
+    }
+}
+
+/// Does something with the capability of a picture, if the file is one.
+pub fn with_picture<T>(file: i32, f: impl FnOnce(Endpoint) -> T) -> Option<T> {
+    let open = descriptors::get(file).ok()?;
+    match &open.what {
+        What::Picture(picture) => Some(f(Endpoint(picture.capability))),
+        _ => None,
+    }
+}
+
 /// Returns whether something of the card was mapped there. The connection goes when nothing
 /// else has it any more.
 pub fn unmap(start: usize) -> bool {
@@ -595,6 +770,8 @@ const fn request<T>(number: u32, returns: bool) -> u32 {
 const VERSION: u32 = request::<Version>(0, true);
 const GEM_CLOSE: u32 = request::<[u32; 2]>(9, false);
 const GET_CAP: u32 = request::<[u64; 2]>(0xc, true);
+const EXPORT: u32 = request::<[u32; 3]>(0x2d, true);
+const IMPORT: u32 = request::<[u32; 3]>(0x2e, true);
 const MAP: u32 = request::<Map>(0x41, true);
 const RUN: u32 = request::<Run>(0x42, true);
 const GET_PARAMETER: u32 = request::<[u64; 2]>(0x43, true);

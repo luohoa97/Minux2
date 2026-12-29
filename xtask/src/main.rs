@@ -4414,8 +4414,8 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
-        // The driver restarts while a window shows what the card draws. The window goes on,
-        // and so does the desktop.
+        // The driver restarts while the card draws the desktop and a window. The card forgot
+        // all of it, so the desktop starts again, and the card draws that one too.
         name: "weston-gpu",
         options: "exit argument=18",
         gpu: Gpu::Shared,
@@ -4424,26 +4424,23 @@ const TESTS: &[Test] = &[
         disk: true,
         output: &[
             "gpu: using the graphics card, also for 3D",
+            "gpu: the screen shows pictures of the card",
             "init: restarting gpu: someone asked for it",
             "gpu: using the graphics card, also for 3D",
-            "init: fish finished: Exited(0)",
+            "init: restarting compositor: Exited(1)",
+            "gpu: the screen shows pictures of the card",
+            "init: fish finished: Exited(7)",
             "init: all done",
         ],
         steps: &[
-            Log("init: ps2 is ready"),
+            Log("gpu: the screen shows pictures of the card"),
             Pause(6000),
-            // All in one line, because the window takes the keyboard. Fish ends with 0 if
-            // the program still runs after that.
+            // All in one line, because the window takes the keyboard.
             Keys("g p u minus t e s t spc shift-7 spc s l e e p spc 5 semicolon spc"),
-            Keys(
-                "s e r v i c e spc r e s t a r t spc g p u semicolon spc s l e e p spc 5 semicolon spc",
-            ),
-            Keys(
-                "j o b s spc minus q semicolon spc s e t spc k spc shift-4 s t a t u s semicolon spc",
-            ),
-            Keys(
-                "k i l l spc shift-4 l a s t shift-minus p i d semicolon spc e x i t spc shift-4 k ret",
-            ),
+            Keys("s e r v i c e spc r e s t a r t spc g p u ret"),
+            Log("init: restarting compositor"),
+            Pause(15_000),
+            Keys("e x i t spc 7 ret"),
         ],
         ..Test::DEFAULT
     },
@@ -4457,12 +4454,40 @@ const TESTS: &[Test] = &[
         disk: true,
         output: &[
             "gpu: using the graphics card, also for 3D",
+            // The compositor draws with it as well.
+            "gpu: the screen shows pictures of the card",
             "init: fish finished: Exited(0)",
             "init: all done",
         ],
         steps: &[
             Log("init: ps2 is ready"),
             Pause(6000),
+            // The window takes the keyboard, and closes with Escape. Each line that it writes
+            // is about five seconds.
+            Keys("w e s t o n minus s i m p l e minus e g l spc shift-dot spc l o g semicolon spc"),
+            Keys("g r e p spc f p s spc l o g semicolon spc e x i t spc shift-4 s t a t u s ret"),
+            Pause(25_000),
+            Keys("esc"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "labwc-egl",
+        options: "exit argument=27",
+        gpu: Gpu::Shared,
+        slow: true,
+        system: true,
+        disk: true,
+        output: &[
+            "gpu: using the graphics card, also for 3D",
+            // The compositor draws with it as well.
+            "gpu: the screen shows pictures of the card",
+            "init: fish finished: Exited(0)",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Pause(8000),
             // The window takes the keyboard, and closes with Escape. Each line that it writes
             // is about five seconds.
             Keys("w e s t o n minus s i m p l e minus e g l spc shift-dot spc l o g semicolon spc"),

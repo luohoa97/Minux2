@@ -249,23 +249,29 @@ still(struct wl_client *client, struct wl_resource *resource, struct wl_resource
 	struct weston_buffer *buffer =
 		weston_buffer_from_resource(prompt.compositor, buffer_resource);
 	int width, height;
-	const uint32_t *frame = minux_frame(screen(), &width, &height);
+	uint32_t *frame;
 	bool done;
 
 	if (!buffer) {
 		wl_client_post_no_memory(client);
 		return;
 	}
-	if (buffer->type != WESTON_BUFFER_SHM || !frame || buffer->width != width ||
-	    buffer->height != height || buffer->stride < width * 4 || buffer->stride % 4 != 0) {
+	if (buffer->type != WESTON_BUFFER_SHM || !minux_frame_size(screen(), &width, &height) ||
+	    buffer->width != width || buffer->height != height || buffer->stride < width * 4 || buffer->stride % 4 != 0) {
 		wl_resource_post_error(resource, MINUX_PROMPT_V1_ERROR_BUFFER,
 				       "the picture doesn't fit");
+		return;
+	}
+	frame = minux_copy_frame(screen());
+	if (!frame) {
+		wl_client_post_no_memory(client);
 		return;
 	}
 	wl_shm_buffer_begin_access(buffer->shm_buffer);
 	done = minux_blur(frame, width, wl_shm_buffer_get_data(buffer->shm_buffer),
 			  buffer->stride / 4, width, height);
 	wl_shm_buffer_end_access(buffer->shm_buffer);
+	free(frame);
 	if (done)
 		minux_prompt_v1_send_done(resource);
 	else
@@ -304,7 +310,7 @@ send_size(void)
 {
 	int width, height;
 
-	if (prompt.resource && minux_frame(screen(), &width, &height))
+	if (prompt.resource && minux_frame_size(screen(), &width, &height))
 		minux_prompt_v1_send_size(prompt.resource, width, height);
 }
 

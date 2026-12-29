@@ -28,6 +28,7 @@
 #include "shared/weston-drm-fourcc.h"
 #include "shared/xalloc.h"
 
+#include "card.h"
 #include "frame.h"
 
 /* In mHz. */
@@ -54,11 +55,16 @@ bool minux_show(const pixman_box32_t *boxes, int count);
 enum { NOTHING, LOST, RESIZED };
 int minux_look(int size[2]);
 bool minux_replace(int width, int height);
+/* The colors of the cursor, as `card_repaint` wants them. */
+void minux_cursor(uint32_t pixels[CURSOR_WIDTH * CURSOR_HEIGHT]);
 
 struct backend {
 	struct weston_backend base;
 	struct weston_compositor *compositor;
 	struct weston_seat seat;
+	/* Whether the graphics card draws. */
+	bool on_card;
+	uint32_t cursor[CURSOR_WIDTH * CURSOR_HEIGHT];
 	int input;
 	struct wl_event_source *input_source;
 };
@@ -78,6 +84,8 @@ struct output {
 	/* The second one is what Weston last asked for, and it keeps a pointer to that. */
 	struct weston_mode mode, native;
 	struct wl_event_source *timer, *look_timer;
+	/* Only used if the card draws. */
+	struct card_output card;
 	weston_renderbuffer_t renderbuffer;
 	/* Weston draws here, and never sees the cursor from below. */
 	uint32_t *pixels;
@@ -107,16 +115,31 @@ to_output(struct weston_output *base)
 	return container_of(base, struct output, base);
 }
 
-const uint32_t *
-minux_frame(struct weston_output *base, int *width, int *height)
+bool
+minux_frame_size(struct weston_output *base, int *width, int *height)
 {
 	struct output *output = base ? to_output(base) : NULL;
 
-	if (!output || !output->pixels)
-		return NULL;
+	if (!output || (!output->backend->on_card && !output->pixels))
+		return false;
 	*width = output->mode.width;
 	*height = output->mode.height;
-	return output->pixels;
+	return true;
+}
+
+uint32_t *
+minux_copy_frame(struct weston_output *base)
+{
+	struct output *output = to_output(base);
+	size_t size = (size_t)output->mode.width * output->mode.height * 4;
+	uint32_t *copy;
+
+	if (output->backend->on_card)
+		return card_read(&output->card, output->mode.width, output->mode.height);
+	copy = malloc(size);
+	if (copy)
+		memcpy(copy, output->pixels, size);
+	return copy;
 }
 
 static int
@@ -182,6 +205,35 @@ clear(struct output *output, pixman_region32_t *region)
 			memset(output->pixels + (size_t)y * output->mode.width + boxes[i].x1,
 			       0, (boxes[i].x2 - boxes[i].x1) * sizeof *output->pixels);
 	pixman_region32_fini(&visible);
+}
+
+static int
+repaint_on_card(struct weston_output *base)
+{
+	struct output *output = to_output(base);
+	struct cursor cursor = find_cursor(output);
+	const pixman_box32_t place = {
+		cursor.x, cursor.y, cursor.x + CURSOR_WIDTH, cursor.y + CURSOR_HEIGHT
+	};
+	pixman_region32_t damage;
+
+	pixman_region32_init(&damage);
+	weston_output_flush_damage_for_primary_plane(base, &damage);
+	/* Where the cursor was, there are windows again. */
+	if (memcmp(&cursor, &output->cursor, sizeof cursor) != 0) {
+		add_cursor_change(output);
+		output->cursor = cursor;
+	}
+	pixman_region32_union(&damage, &damage, &output->changed);
+	pixman_region32_intersect_rect(&damage, &damage, 0, 0, output->mode.width,
+				       output->mode.height);
+	/* Otherwise `look` tries again. */
+	if (card_repaint(base, &output->card, &damage,
+			 cursor.is_there ? output->backend->cursor : NULL, &place))
+		pixman_region32_clear(&output->changed);
+	pixman_region32_fini(&damage);
+	weston_output_arm_frame_timer(base, output->timer);
+	return 0;
 }
 
 static int
@@ -261,7 +313,21 @@ switch_mode(struct weston_output *base, struct weston_mode *mode)
 	struct output *output = to_output(base);
 	int width = output->mode.width, height = output->mode.height;
 	const struct weston_size size = { mode->width, mode->height };
+	const struct weston_geometry area = { 0, 0, size.width, size.height };
 
+	if (output->backend->on_card) {
+		card_free_pictures(base, &output->card);
+		output->mode.width = size.width;
+		output->mode.height = size.height;
+		if (!weston_renderer_resize_output(base, &size, &area) ||
+		    !card_make_pictures(base, &output->card, size.width, size.height)) {
+			weston_log("The card has no memory for the screen.\n");
+			exit(1);
+		}
+		pixman_region32_union_rect(&output->changed, &output->changed, 0, 0,
+					   size.width, size.height);
+		return 0;
+	}
 	if (!minux_replace(size.width, size.height))
 		return -1;
 	/* The renderer is done with these once it knows the new size. */
@@ -300,6 +366,12 @@ look(void *data)
 
 	switch (minux_look(size)) {
 	case LOST:
+		/* The driver restarted, and the card forgot all windows. Init starts Weston
+		 * again. */
+		if (output->backend->on_card) {
+			weston_log("The graphics card started over.\n");
+			exit(1);
+		}
 		if (minux_replace(output->mode.width, output->mode.height))
 			pixman_region32_union_rect(&output->changed, &output->changed, 0, 0,
 						   output->mode.width,
@@ -338,10 +410,15 @@ output_enable(struct weston_output *base)
 	output->look_timer = wl_event_loop_add_timer(loop, look, output);
 	if (!output->look_timer)
 		goto err_timer;
-	if (renderer->pixman->output_create(base, &options) < 0)
-		goto err_look_timer;
-	if (!make_renderbuffer(output))
-		goto err_output;
+	if (output->backend->on_card) {
+		if (!card_enable(base, &output->card, width, height))
+			goto err_look_timer;
+	} else {
+		if (renderer->pixman->output_create(base, &options) < 0)
+			goto err_look_timer;
+		if (!make_renderbuffer(output))
+			goto err_output;
+	}
 	pixman_region32_init_rect(&output->changed, 0, 0, width, height);
 	wl_event_source_timer_update(output->look_timer, LOOK_EVERY);
 	return 0;
@@ -365,8 +442,12 @@ output_disable(struct weston_output *base)
 		return 0;
 	wl_event_source_remove(output->look_timer);
 	wl_event_source_remove(output->timer);
-	free_renderbuffer(output);
-	renderer->pixman->output_destroy(base);
+	if (output->backend->on_card) {
+		card_disable(base, &output->card);
+	} else {
+		free_renderbuffer(output);
+		renderer->pixman->output_destroy(base);
+	}
 	pixman_region32_fini(&output->changed);
 	return 0;
 }
@@ -405,7 +486,7 @@ output_set_size(struct weston_output *base, int width, int height)
 	base->current_mode = &output->mode;
 
 	base->start_repaint_loop = start_repaint_loop;
-	base->repaint = repaint;
+	base->repaint = output->backend->on_card ? repaint_on_card : repaint;
 	base->switch_mode = switch_mode;
 	return 0;
 }
@@ -619,7 +700,10 @@ minux_backend_init(struct weston_compositor *compositor,
 	backend->base.create_output = create_output;
 	wl_list_insert(&compositor->backend_list, &backend->base.link);
 
-	if (weston_compositor_init_renderer(compositor, WESTON_RENDERER_PIXMAN, NULL) < 0)
+	backend->on_card = card_set_up(compositor);
+	minux_cursor(backend->cursor);
+	if (!backend->on_card &&
+	    weston_compositor_init_renderer(compositor, WESTON_RENDERER_PIXMAN, NULL) < 0)
 		goto err;
 	if (!add_seat(backend)) {
 		weston_log("Can't use the keyboard and the mouse.\n");

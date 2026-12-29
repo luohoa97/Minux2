@@ -1,8 +1,10 @@
 /* What wlroots needs of a computer, for Minux: one output, which is the screen, and one
- * keyboard and one mouse. The other half of this is in lib.rs. */
+ * keyboard and one mouse. If there is a graphics card, wlroots draws with OpenGL, and the screen
+ * shows the card's own pictures. Otherwise it uses Pixman, and this copies its frames. The other half of this is in lib.rs. */
 
 #include <assert.h>
 #include <drm_fourcc.h>
+#include <fcntl.h>
 #include <pixman.h>
 #include <stdlib.h>
 #include <time.h>
@@ -18,6 +20,7 @@
 #include <wlr/interfaces/wlr_pointer.h>
 #include <wlr/render/drm_format_set.h>
 #include <wlr/types/wlr_buffer.h>
+#include <wlr/util/addon.h>
 #include <wlr/util/log.h>
 
 /* In mHz. */
@@ -43,11 +46,21 @@ bool minux_screen_show(const pixman_box32_t *boxes, int count);
 enum { NOTHING, LOST, RESIZED };
 int minux_screen_look(int size[2]);
 bool minux_screen_replace(int width, int height);
+/* Hands a picture on the card to the driver of the screen. Returns its number there, or 0. */
+uint32_t minux_screen_take(int file);
+bool minux_screen_show_picture(uint32_t number, int width, int height);
+void minux_screen_forget(uint32_t number);
+
+#define CARD "/dev/dri/renderD128"
 
 struct backend {
 	struct wlr_backend base;
 	struct wl_event_loop *loop;
 	struct wl_listener loop_destroy;
+	/* The graphics card, or -1. */
+	int card;
+	/* Whether the last frame came from there. */
+	bool on_card;
 
 	struct wlr_output output;
 	struct wlr_output_mode mode;
@@ -124,9 +137,80 @@ minux_last_frame(void)
 	return last_frame;
 }
 
+static void
+show_as_last(struct wlr_buffer *buffer)
+{
+	wlr_buffer_unlock(last_frame);
+	last_frame = wlr_buffer_lock(buffer);
+}
+
+/* What the driver of the screen calls a frame that is on the card. It stays with the frame. */
+struct number {
+	struct wlr_addon addon;
+	uint32_t number;
+};
+
+static void
+number_destroy(struct wlr_addon *addon)
+{
+	struct number *number = wl_container_of(addon, number, addon);
+
+	minux_screen_forget(number->number);
+	wlr_addon_finish(&number->addon);
+	free(number);
+}
+
+static const struct wlr_addon_interface number_impl = {
+	.name = "minux_number",
+	.destroy = number_destroy,
+};
+
+static uint32_t
+number_of(struct backend *backend, struct wlr_buffer *buffer, int file)
+{
+	struct wlr_addon *addon = wlr_addon_find(&buffer->addons, backend, &number_impl);
+	struct number *number;
+
+	if (addon) {
+		number = wl_container_of(addon, number, addon);
+		return number->number;
+	}
+	number = calloc(1, sizeof *number);
+	if (!number)
+		return 0;
+	number->number = minux_screen_take(file);
+	if (!number->number) {
+		free(number);
+		return 0;
+	}
+	wlr_addon_init(&number->addon, &buffer->addons, backend, &number_impl);
+	return number->number;
+}
+
+/* The card does everything in order, so it's done with the frame before it shows it. */
+static bool
+draw_on_card(struct backend *backend, struct wlr_buffer *buffer, int file)
+{
+	uint32_t number = number_of(backend, buffer, file);
+
+	if (!number) {
+		wlr_log(WLR_ERROR, "The screen can't show the card's frame");
+		return false;
+	}
+	backend->width = buffer->width;
+	backend->height = buffer->height;
+	backend->on_card = true;
+	/* Otherwise `look` asks for another frame. */
+	backend->is_new = !minux_screen_show_picture(number, buffer->width, buffer->height);
+	pixman_region32_clear(&backend->changed);
+	show_as_last(buffer);
+	return true;
+}
+
 static bool
 draw(struct backend *backend, const struct wlr_output_state *state)
 {
+	struct wlr_dmabuf_attributes on_card;
 	int width = state->buffer->width, height = state->buffer->height, count;
 	pixman_region32_t *changed = &backend->changed;
 	const pixman_box32_t *boxes;
@@ -134,6 +218,8 @@ draw(struct backend *backend, const struct wlr_output_state *state)
 	size_t stride;
 	void *pixels;
 
+	if (wlr_buffer_get_dmabuf(state->buffer, &on_card))
+		return draw_on_card(backend, state->buffer, on_card.fd[0]);
 	if (width != backend->width || height != backend->height) {
 		if (!minux_screen_replace(width, height))
 			return false;
@@ -167,8 +253,7 @@ draw(struct backend *backend, const struct wlr_output_state *state)
 		backend->is_new = false;
 	}
 	wlr_buffer_end_data_ptr_access(state->buffer);
-	wlr_buffer_unlock(last_frame);
-	last_frame = wlr_buffer_lock(state->buffer);
+	show_as_last(state->buffer);
 	return true;
 }
 
@@ -199,11 +284,14 @@ output_commit(struct wlr_output *output, const struct wlr_output_state *state)
 static const struct wlr_drm_format_set *
 output_formats(struct wlr_output *output, uint32_t caps)
 {
-	static struct wlr_drm_format_set formats;
+	static struct wlr_drm_format_set formats, on_card;
 
-	if (formats.len == 0)
+	if (formats.len == 0) {
 		wlr_drm_format_set_add(&formats, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR);
-	return &formats;
+		/* The card places the pixels as it likes. */
+		wlr_drm_format_set_add(&on_card, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_INVALID);
+	}
+	return caps & WLR_BUFFER_CAP_DMABUF ? &on_card : &formats;
 }
 
 static void
@@ -246,6 +334,12 @@ look(void *data)
 
 	switch (minux_screen_look(size)) {
 	case LOST:
+		/* The driver restarted, and the card forgot all windows. Init starts the
+		 * compositor again. */
+		if (backend->on_card) {
+			wlr_log(WLR_ERROR, "The graphics card started over");
+			exit(1);
+		}
 		if (minux_screen_replace(backend->width, backend->height))
 			backend->is_new = true;
 		break;
@@ -446,12 +540,23 @@ backend_destroy(struct wlr_backend *base)
 	wlr_keyboard_finish(&backend->keyboard);
 	wlr_pointer_finish(&backend->pointer);
 	wlr_output_destroy(&backend->output);
+	if (backend->card >= 0)
+		close(backend->card);
 	free(backend);
+}
+
+static int
+backend_card(struct wlr_backend *base)
+{
+	struct backend *backend = wl_container_of(base, backend, base);
+
+	return backend->card;
 }
 
 static const struct wlr_backend_impl backend_impl = {
 	.start = backend_start,
 	.destroy = backend_destroy,
+	.get_drm_fd = backend_card,
 };
 
 static void
@@ -477,6 +582,10 @@ create_backend(struct wl_event_loop *loop)
 	}
 	wlr_backend_init(&backend->base, &backend_impl);
 	backend->base.buffer_caps = WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_SHM;
+	/* It's only there for programs that may use a card, and if there is one. */
+	backend->card = open(CARD, O_RDWR | O_CLOEXEC);
+	if (backend->card >= 0)
+		backend->base.buffer_caps |= WLR_BUFFER_CAP_DMABUF;
 	/* This only fails without memory, and then the program ends. */
 	if (!add_output(backend))
 		return NULL;
