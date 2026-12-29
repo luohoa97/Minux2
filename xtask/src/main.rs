@@ -3432,7 +3432,7 @@ const TESTS: &[Test] = &[
     Test {
         // There are no gaps while programs use all CPU time.
         name: "sound-busy",
-        options: "exit argument=53",
+        options: "exit argument=54",
         sound: Sound::Tones([480.0, 960.0]),
         output: &[
             "demo: played a tone",
