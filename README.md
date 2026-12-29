@@ -261,7 +261,7 @@ cd examples/rust
 cargo +minux build --release --target x86_64-unknown-minux
 ```
 
-Run `cargo xtask toolchain` again after a change in the C library or to another version of Rust. The standard library is Rust's own, unchanged, on top of our C library. That one has the names and types of musl, so crates see `target_os = "linux"` and `target_env = "musl"`, and most build as they are. What asks the Linux kernel directly, without the C library, doesn't work. Code only for Minux can check for `target_vendor = "minux"`.
+Run `cargo xtask toolchain` again after a change in the C library or to another version of Rust, and `cargo clean` in your program, because Cargo doesn't notice a new C library. The standard library is Rust's own, unchanged, on top of our C library. That one has the names and types of musl, so crates see `target_os = "linux"` and `target_env = "musl"`, and most build as they are. What asks the Linux kernel directly, without the C library, doesn't work. Code only for Minux can check for `target_vendor = "minux"`.
 
 The program goes to `/usr/bin` with a file of needs, as in C. A panic ends the whole program, since nothing here can unwind.
 

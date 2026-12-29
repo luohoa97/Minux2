@@ -51,7 +51,7 @@ pub fn make() -> Result<PathBuf> {
         let rustlib = toolchain.join("lib/rustlib");
         fs::write(rustlib.join(TARGET).join("target.json"), target)?;
         symlink(rust.join("lib/rustlib").join(host), rustlib.join(host))?;
-        compiler(rust, &toolchain)?;
+        compiler(rust, &toolchain, &hash)?;
         standard_library(rust, &toolchain, &libraries)?;
         fs::write(made_from, hash)?;
     }
@@ -103,7 +103,10 @@ fn target(script: &str) -> serde_json::Value {
 
 /// Rust only takes targets that it wasn't built with if one asks for unstable things. So
 /// `rustc` here is the installed one with that option, but only for this target.
-fn compiler(rust: &Path, toolchain: &Path) -> Result<()> {
+///
+/// Cargo compares what `rustc -vV` says to decide whether to build something again. What was
+/// built with another standard library can't be used, so the hash is in there too.
+fn compiler(rust: &Path, toolchain: &Path, hash: &str) -> Result<()> {
     let programs = toolchain.join("bin");
     fs::create_dir_all(&programs)?;
     let rustc = programs.join("rustc");
@@ -112,14 +115,18 @@ fn compiler(rust: &Path, toolchain: &Path) -> Result<()> {
         r#"#!/bin/sh
 # Made by `cargo xtask toolchain`.
 here=$(dirname "$(dirname "$(readlink -f "$0")")")
+if [ "$*" = -vV ]; then
+    '{real}' -vV && echo 'minux: {hash}'
+    exit
+fi
 case " $* " in
     *{TARGET}*)
         export RUSTC_BOOTSTRAP=1
         set -- -Zunstable-options "$@" ;;
 esac
-exec '{}' --sysroot "$here" "$@"
+exec '{real}' --sysroot "$here" "$@"
 "#,
-        real.display()
+        real = real.display()
     );
     fs::write(&rustc, script)?;
     fs::set_permissions(&rustc, fs::Permissions::from_mode(0o755))?;
