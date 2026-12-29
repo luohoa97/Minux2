@@ -1,0 +1,239 @@
+//! Capabilities, untyped memory, mappings and devices.
+
+use crate::{PROBE, Tests, check, log, ok};
+use abi::{Error, FRAME_SIZE, access, init, kind, rights};
+use rt::{
+    Notification,
+    loader::{Child, WINDOW, read_shared, write_shared},
+    object::{
+        Status, acknowledge, bind, copy, copy_to, delete, make, make_region, map, map_table,
+        narrow, port_read, port_write, reset, status, unmap, watch,
+    },
+    syscall,
+};
+
+/// A copy never has more than the original.
+pub fn capabilities(t: &mut Tests) {
+    let notification = ok(make(t.memory, kind::NOTIFICATION));
+    let send = ok(copy(notification, rights::SEND, 2));
+    ok(Notification(send).notify());
+    check(Notification(notification).wait(), Ok(2));
+    check(Notification(send).wait(), Err(Error::MissingRight));
+
+    // Asking for more rights gets none, and a badge stays.
+    let greedy = ok(copy(send, u8::MAX, 0));
+    check(Notification(greedy).wait(), Err(Error::MissingRight));
+    ok(Notification(greedy).notify());
+    check(Notification(notification).wait(), Ok(2));
+    check(copy(send, rights::SEND, 3), Err(Error::HasBadge));
+
+    // Another table needs the write right on it, and the grant right.
+    let table = ok(make(t.memory, kind::CAPABILITIES));
+    let read_only = ok(copy(table, rights::READ, 0));
+    let error = copy_to(table, send, rights::SEND, 0);
+    check(error, Err(Error::MissingRight));
+    let error = copy_to(read_only, notification, rights::SEND, 0);
+    check(error, Err(Error::MissingRight));
+    check(copy_to(table, notification, rights::SEND, 0), Ok(0));
+    check(copy_to(table, notification, rights::SEND, 0), Ok(1));
+
+    // Handles name one kind of object, and stop working when deleted.
+    check(Notification(table).notify(), Err(Error::BadHandle));
+    check(make(notification, kind::FRAME), Err(Error::BadHandle));
+    ok(delete(send));
+    check(Notification(send).notify(), Err(Error::BadHandle));
+    check(delete(send), Err(Error::BadHandle));
+    check(delete(u64::MAX - 1), Err(Error::BadHandle));
+
+    // A full table refuses new objects, and doesn't lose any.
+    let region = ok(make_region(t.memory, 3));
+    while copy(notification, rights::SEND, 1).is_ok() {}
+    let full = copy(notification, rights::SEND, 1);
+    check(full, Err(Error::TableFull));
+    check(make(region, kind::FRAME), Err(Error::TableFull));
+    ok(delete(greedy));
+    let first = ok(make(region, kind::FRAME));
+    ok(delete(first));
+    let second = ok(make(region, kind::FRAME));
+    ok(delete(second));
+    // The two frames are used up, although nothing names them any more.
+    check(make(region, kind::FRAME), Err(Error::OutOfMemory));
+}
+
+/// Memory gets reused only when nothing can reach it any more.
+pub fn regions(t: &mut Tests) {
+    let region = ok(make_region(t.memory, 16));
+    let read_only = ok(copy(region, rights::READ, 0));
+    check(make(read_only, kind::FRAME), Err(Error::MissingRight));
+    check(reset(read_only), Err(Error::MissingRight));
+    check(make(region, 99), Err(Error::BadArgument));
+    check(make_region(region, 16), Err(Error::OutOfMemory));
+    check(make_region(region, u64::MAX), Err(Error::OutOfMemory));
+    check(make_region(region, 0), Err(Error::BadArgument));
+
+    // A frame that is mapped outside the region keeps it from being reset.
+    let frame = ok(make(region, kind::FRAME));
+    ok(write_shared(init::SPACE, frame, b"secret"));
+    // SAFETY: the window is free, and nothing refers to the memory.
+    ok(unsafe { map(init::SPACE, frame, WINDOW, access::READ) });
+    check(reset(region), Err(Error::InUse));
+    // SAFETY: as above.
+    ok(unsafe { unmap(init::SPACE, WINDOW) });
+    let inner = ok(make_region(region, 4));
+    let nested = ok(make(inner, kind::NOTIFICATION));
+    ok(reset(region));
+
+    // Every old handle is dead, even for the same memory and kind.
+    let mut text = [1; 6];
+    let error = read_shared(init::SPACE, frame, &mut text);
+    check(error, Err(Error::BadHandle));
+    check(make(inner, kind::FRAME), Err(Error::BadHandle));
+    check(Notification(nested).notify(), Err(Error::BadHandle));
+    let new = ok(make(region, kind::FRAME));
+    let error = read_shared(init::SPACE, frame, &mut text);
+    check(error, Err(Error::BadHandle));
+    // The new one doesn't show what was there before.
+    ok(read_shared(init::SPACE, new, &mut text));
+    check(text, [0; 6]);
+
+    // Destroying a space that a thread outside still uses would crash it.
+    let memory = ok(make_region(t.memory, 64));
+    let child = ok(Child::load(init::SPACE, memory, PROBE));
+    let outside = ok(make_region(t.memory, 8));
+    let thread = ok(make(outside, kind::THREAD));
+    check(ok(status(thread)), Status::NotStarted);
+    ok(child.with_thread(thread).start(10));
+    check(reset(memory), Err(Error::InUse));
+    check(ok(status(thread)), Status::Running);
+    // The memory's own thread is gone now, though its handle is still there.
+    check(status(child.thread), Err(Error::BadHandle));
+    check(watch(child.thread, t.ended), Err(Error::BadHandle));
+    check(child.start(10), Err(Error::BadHandle));
+    ok(reset(outside));
+    ok(reset(memory));
+    log!("old handles are dead");
+}
+
+pub fn mappings(t: &mut Tests) {
+    const FREE: u64 = 0x40_0000_0000;
+    let space = ok(make(t.memory, kind::SPACE));
+    let frame = ok(make(t.memory, kind::FRAME));
+    // SAFETY: nothing runs in that space, and nothing refers to the window.
+    let try_map = |space, frame, address, access| unsafe { map(space, frame, address, access) };
+
+    check(
+        try_map(space, frame, FREE, access::READ),
+        Err(Error::NoPageTable),
+    );
+    // Three tables, one for each level. Each can only be used once.
+    let table = ok(make(t.memory, kind::PAGE_TABLE));
+    ok(map_table(space, table, FREE));
+    check(map_table(space, table, FREE), Err(Error::AlreadyMapped));
+    for _ in 0..2 {
+        let error = try_map(space, frame, FREE, access::READ);
+        check(error, Err(Error::NoPageTable));
+        let table = ok(make(t.memory, kind::PAGE_TABLE));
+        ok(map_table(space, table, FREE));
+    }
+    ok(try_map(space, frame, FREE, access::READ));
+    let error = try_map(space, frame, FREE, access::READ);
+    check(error, Err(Error::AlreadyMapped));
+
+    // The kernel's half, misaligned and impossible addresses are off limits.
+    for address in [
+        0xffff_ffff_8000_0000,
+        0xffff_8000_0000_0000,
+        0x8000_0000_0000,
+        FREE + 1,
+        u64::MAX - FRAME_SIZE + 1,
+    ] {
+        let error = try_map(space, frame, address, access::READ);
+        check(error, Err(Error::BadArgument));
+        let table = ok(make(t.memory, kind::PAGE_TABLE));
+        check(map_table(space, table, address), Err(Error::BadArgument));
+        // SAFETY: this must fail.
+        let error = unsafe { unmap(space, address) };
+        check(error, Err(Error::BadArgument));
+    }
+
+    // A read-only capability can't make a writable mapping.
+    let read_only = ok(copy(frame, rights::READ, 0));
+    let error = try_map(init::SPACE, read_only, WINDOW, access::READ_WRITE);
+    check(error, Err(Error::MissingRight));
+    ok(try_map(init::SPACE, read_only, WINDOW, access::READ));
+    // SAFETY: as above.
+    ok(unsafe { unmap(init::SPACE, WINDOW) });
+    check(
+        try_map(init::SPACE, frame, WINDOW, 3),
+        Err(Error::BadArgument),
+    );
+    // Only frames can be mapped, or programs could edit page tables.
+    let error = try_map(init::SPACE, table, WINDOW, access::READ);
+    check(error, Err(Error::BadHandle));
+    let error = try_map(init::SPACE, space, WINDOW, access::READ);
+    check(error, Err(Error::BadHandle));
+
+    // A thread can't start at an address that would trip up the kernel.
+    let thread = ok(make(t.memory, kind::THREAD));
+    let capabilities = ok(make(t.memory, kind::CAPABILITIES));
+    let start = |entry, stack| {
+        let arguments = [thread, space, capabilities, entry, stack, 0];
+        // SAFETY: it would run in another address space.
+        unsafe { syscall(abi::START, arguments) }.map(|_| ())
+    };
+    for bad in [0x8000_0000_0000, 0xffff_ffff_8000_0000, 1 << 63] {
+        check(start(bad, FREE), Err(Error::BadArgument));
+        check(start(FREE, bad), Err(Error::BadArgument));
+    }
+    // An address with nothing there only hurts the thread.
+    ok(watch(thread, t.ended));
+    ok(start(0x5000, FREE));
+    check(start(0x5000, FREE), Err(Error::InUse));
+    ok(Notification(t.events).wait());
+    check(
+        ok(status(thread)),
+        Status::Killed {
+            vector: 14,
+            error: 0x14,
+            address: 0x5000,
+        },
+    );
+}
+
+/// Devices need a capability that covers them, and some stay with the kernel.
+pub fn devices(t: &mut Tests) {
+    const SCRATCH: u16 = 0x2ff; // a spare register of the second serial port
+    let ports = ok(narrow(init::PORTS, 0x2f8, 0x2ff));
+    ok(port_write(ports, SCRATCH, 0x5a));
+    check(port_read(ports, SCRATCH), Ok(0x5a));
+    check(port_read(ports, 0x2f7), Err(Error::BadArgument));
+    check(port_write(ports, 0x300, 0), Err(Error::BadArgument));
+    check(narrow(ports, 0x2f8, 0x300), Err(Error::BadArgument));
+    check(narrow(ports, 0x2ff, 0x2f8), Err(Error::BadArgument));
+    let read_only = ok(copy(ports, rights::READ, 0));
+    check(port_read(read_only, SCRATCH), Ok(0x5a));
+    let error = port_write(read_only, SCRATCH, 0);
+    check(error, Err(Error::MissingRight));
+    check(port_read(init::INTERRUPTS, 1), Err(Error::BadHandle));
+
+    // The interrupt controllers, the timer and the kernel's serial port.
+    for port in [0x20, 0x21, 0x40, 0x43, 0xa0, 0xa1, 0x3f8, 0x3ff] {
+        check(port_read(init::PORTS, port), Err(Error::BadArgument));
+        check(port_write(init::PORTS, port, 0), Err(Error::BadArgument));
+    }
+
+    let notification = ok(make(t.memory, kind::NOTIFICATION));
+    for line in [0, 2, 7, 15] {
+        let interrupt = ok(narrow(init::INTERRUPTS, line, line));
+        check(bind(interrupt, notification), Err(Error::BadArgument));
+        check(acknowledge(interrupt), Err(Error::BadArgument));
+    }
+    // A driver can only bind one line at a time, not a whole range.
+    let error = bind(init::INTERRUPTS, notification);
+    check(error, Err(Error::BadArgument));
+    let mine = ok(narrow(init::INTERRUPTS, 3, 3));
+    check(narrow(mine, 4, 4), Err(Error::BadArgument));
+    let receive_only = ok(copy(notification, rights::RECV, 0));
+    check(bind(mine, receive_only), Err(Error::MissingRight));
+    ok(bind(mine, ok(copy(notification, rights::SEND, 1))));
+}

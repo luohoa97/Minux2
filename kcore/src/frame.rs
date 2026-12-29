@@ -14,6 +14,14 @@ impl Frame {
         Self((address / FRAME_SIZE) as usize)
     }
 
+    pub const fn number(number: usize) -> Self {
+        Self(number)
+    }
+
+    pub const fn index(self) -> usize {
+        self.0
+    }
+
     /// The physical address of the frame's first byte.
     pub const fn address(self) -> u64 {
         self.0 as u64 * FRAME_SIZE
@@ -87,6 +95,17 @@ impl<'a> FrameAllocator<'a> {
         }
     }
 
+    /// Ends allocation, and calls `f` with every run of free frames.
+    pub fn finish(self, mut f: impl FnMut(Range<usize>)) {
+        let mut start = 0;
+        for run in self.states.chunk_by(|a, b| a == b) {
+            if run[0] == State::Free {
+                f(start..start + run.len());
+            }
+            start += run.len();
+        }
+    }
+
     /// How many frames are free. Looks at every frame.
     pub fn count_free(&self) -> usize {
         self.states.iter().filter(|&&s| s == State::Free).count()
@@ -134,6 +153,19 @@ mod tests {
         frames.release(0..2);
         assert_ne!(frames.allocate(), Some(frame));
         assert_eq!(frames.allocate(), None);
+    }
+
+    #[test]
+    fn finishing_returns_what_is_free() {
+        let mut states = [State::Reserved; 8];
+        let mut frames = FrameAllocator::new(&mut states);
+        frames.release(1..5);
+        frames.release(7..8);
+        frames.allocate().unwrap();
+        let mut runs = [const { 0..0 }; 2];
+        let mut next = runs.iter_mut();
+        frames.finish(|run| *next.next().unwrap() = run);
+        assert_eq!(runs, [2..5, 7..8]);
     }
 
     #[test]

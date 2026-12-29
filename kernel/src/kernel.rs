@@ -1,0 +1,341 @@
+//! Kernel objects, made from untyped memory. [`kcore::object`] decides which
+//! frames they get and who may name them. This applies it to real memory.
+
+use crate::{
+    ipc,
+    memory::Memory,
+    paging::{self, Access, AddressSpace, DirectMap, MapError},
+    thread::{self, Program},
+};
+use abi::Error;
+use kcore::{
+    capability::{Capability, CopyError, LookupError, Object, Rights, Span, Table, TableFull},
+    frame::{FRAME_SIZE, Frame},
+    object::{Kind, ObjectId, Objects, ResetError, RetypeError, THREAD_FRAMES},
+};
+
+pub type Capabilities = Table<{ abi::HANDLES }>;
+
+const _: () = assert!(size_of::<Capabilities>() <= FRAME_SIZE as usize);
+
+/// Everything the kernel needs to manage memory after boot.
+pub struct Kernel {
+    pub objects: Objects<'static>,
+    /// Kernel threads use this address space, and every other has the same
+    /// kernel half.
+    space: AddressSpace,
+    memory: DirectMap,
+}
+
+static mut KERNEL: Option<Kernel> = None;
+
+/// Runs `f` on the kernel's state. `f` must not switch threads or call this.
+pub fn with<T>(f: impl FnOnce(&mut Kernel) -> T) -> T {
+    thread::assert_interrupts_off();
+    let kernel = &raw mut KERNEL;
+    // SAFETY: with interrupts off on one CPU, nothing else is using this.
+    f(unsafe { (*kernel).as_mut() }.expect("programs only run after `take_over`"))
+}
+
+/// Ends the boot allocator, and turns all free memory into regions of untyped
+/// memory. Calls `region` with each.
+pub fn take_over(memory: Memory, mut region: impl FnMut(ObjectId, usize)) {
+    /// Smaller pieces aren't worth a handle. They stay unused.
+    const WORTH_IT: usize = 64;
+    let mut objects = Objects::new(memory.records);
+    memory.frames.finish(|frames| {
+        let size = frames.len();
+        if size >= WORTH_IT {
+            let id = objects.add_region(frames);
+            region(id.expect("free frames were reserved"), size);
+        }
+    });
+    thread::assert_interrupts_off();
+    let kernel = Kernel {
+        objects,
+        space: memory.space,
+        memory: memory.direct_map,
+    };
+    // SAFETY: as in `with`.
+    unsafe { (&raw mut KERNEL).write(Some(kernel)) };
+}
+
+pub fn lookup_error(error: LookupError) -> Error {
+    match error {
+        LookupError::NoCapability => Error::BadHandle,
+        LookupError::MissingRight => Error::MissingRight,
+    }
+}
+
+pub fn map_error(error: MapError) -> Error {
+    match error {
+        MapError::BadAddress => Error::BadArgument,
+        MapError::AlreadyMapped => Error::AlreadyMapped,
+        MapError::NoTable => Error::NoPageTable,
+        MapError::OutOfFrames => Error::OutOfMemory,
+    }
+}
+
+impl Kernel {
+    /// Makes an object and gets its frames ready.
+    pub fn retype(&mut self, region: ObjectId, kind: Kind, size: u32) -> Result<ObjectId, Error> {
+        let slot = match kind {
+            Kind::Thread => Some(thread::free_slot().ok_or(Error::TooManyThreads)?),
+            _ => None,
+        };
+        let id = self
+            .objects
+            .retype(region, kind, size)
+            .map_err(|error| match error {
+                RetypeError::OutOfMemory => Error::OutOfMemory,
+                RetypeError::BadSize => Error::BadArgument,
+            })?;
+        // Zeros, so that no program sees what was there before, and so that
+        // page tables start out empty.
+        let frames = if kind == Kind::Thread {
+            THREAD_FRAMES
+        } else {
+            1
+        };
+        let start = self.memory.pointer::<u8>(id.frame());
+        // SAFETY: the frames were unused, and the direct map covers them.
+        unsafe { start.write_bytes(0, frames as usize * FRAME_SIZE as usize) };
+        match kind {
+            // SAFETY: the frame is new and all zeros.
+            Kind::Space => unsafe { self.space.prepare_user(id.frame()) },
+            // SAFETY: the frame is new, and large and aligned enough.
+            Kind::Capabilities => unsafe {
+                start.cast::<Capabilities>().write(Table::new());
+            },
+            _ => {}
+        }
+        if let Some(slot) = slot {
+            thread::create(&mut self.space, slot, id);
+        }
+        Ok(id)
+    }
+
+    /// Destroys everything made from a region.
+    pub fn reset(&mut self, region: ObjectId) -> Result<(), Error> {
+        let contents = self.objects.contents(region);
+        let current = thread::object(thread::current());
+        if current.is_some_and(|id| contents.contains(&id.frame().index())) {
+            return Err(Error::InUse);
+        }
+        // Threads first, since they use address spaces and tables. Then address
+        // spaces, since they use frames and page tables.
+        self.destroy_each(region, Kind::Thread, |kernel, id| {
+            if let Some(program) = thread::destroy(&mut kernel.space, id) {
+                kernel.objects.release(program.space);
+                kernel.objects.release(program.capabilities);
+            }
+        });
+        self.destroy_each(region, Kind::Space, |kernel, id| {
+            if !kernel.objects.is_used(id) {
+                let mut space = kernel.space(id);
+                // SAFETY: only a thread that uses it could make it active.
+                unsafe { space.clear_user(|frame| kernel.release_frame(frame)) };
+            }
+        });
+        for kind in [Kind::Endpoint, Kind::Notification] {
+            self.destroy_each(region, kind, |_, id| ipc::object_destroyed(id));
+        }
+        self.objects.reset(region).map_err(|error| match error {
+            ResetError::InUse | ResetError::WornOut => Error::InUse,
+        })
+    }
+
+    fn destroy_each(&mut self, region: ObjectId, kind: Kind, f: impl Fn(&mut Self, ObjectId)) {
+        for frame in self.objects.contents(region) {
+            if let Some((id, k)) = self.objects.at(Frame::number(frame))
+                && k == kind
+            {
+                f(self, id);
+            }
+        }
+    }
+
+    /// Counts one use less of what an address space had in a frame.
+    fn release_frame(&mut self, frame: Frame) {
+        let (id, _) = self.objects.at(frame).expect("only objects get mapped");
+        self.objects.release(id);
+    }
+
+    /// An address space object, ready to change or read.
+    fn space(&self, id: ObjectId) -> AddressSpace {
+        assert!(self.objects.is_live(id));
+        // SAFETY: `retype` prepared the frame, and only this type changes it.
+        unsafe { AddressSpace::user(id.frame(), self.memory) }
+    }
+
+    /// Maps a frame for programs, which keeps the frame from being destroyed.
+    pub fn map(
+        &mut self,
+        space: ObjectId,
+        frame: ObjectId,
+        page: u64,
+        access: Access,
+    ) -> Result<(), MapError> {
+        if !paging::is_user_page(page) {
+            return Err(MapError::BadAddress);
+        }
+        // SAFETY: programs can only reach frames that hold nothing of the
+        // kernel's, and the kernel only touches those through raw pointers.
+        unsafe {
+            self.space(space)
+                .map_with_tables(page, frame.frame(), access)
+        }?;
+        self.objects.retain(frame);
+        Ok(())
+    }
+
+    pub fn unmap(&mut self, space: ObjectId, page: u64) -> Result<(), Error> {
+        if !paging::is_user_page(page) {
+            return Err(Error::BadArgument);
+        }
+        // SAFETY: it's a program's page, so the kernel doesn't use it.
+        let frame = unsafe { self.space(space).unmap(page) };
+        self.release_frame(frame.ok_or(Error::BadArgument)?);
+        Ok(())
+    }
+
+    pub fn map_table(
+        &mut self,
+        space: ObjectId,
+        table: ObjectId,
+        page: u64,
+    ) -> Result<(), MapError> {
+        if !paging::is_user_page(page) {
+            return Err(MapError::BadAddress);
+        }
+        // One that is in use has entries, and a second user could change them.
+        if self.objects.is_used(table) {
+            return Err(MapError::AlreadyMapped);
+        }
+        // SAFETY: the table was zeroed when it was made, and `clear_user`
+        // empties tables before it lets go of them.
+        unsafe { self.space(space).add_table(page, table.frame()) }?;
+        self.objects.retain(table);
+        Ok(())
+    }
+
+    /// Starts a thread, which keeps its space and table from being destroyed.
+    pub fn start(&mut self, thread: ObjectId, program: Program) -> Result<(), Error> {
+        // The CPU would fault in the kernel if it left for an impossible address.
+        if !paging::is_user_address(program.entry) || !paging::is_user_address(program.stack) {
+            return Err(Error::BadArgument);
+        }
+        thread::start(thread, program)?;
+        self.objects.retain(program.space);
+        self.objects.retain(program.capabilities);
+        Ok(())
+    }
+
+    /// Writes to a frame that no program uses yet.
+    pub fn fill(&mut self, frame: ObjectId, offset: usize, data: &[u8]) {
+        assert!(self.objects.is_live(frame) && offset + data.len() <= FRAME_SIZE as usize);
+        let start = self
+            .memory
+            .pointer::<u8>(frame.frame())
+            .wrapping_add(offset);
+        // SAFETY: the range is inside the frame, which only programs use.
+        unsafe { start.copy_from_nonoverlapping(data.as_ptr(), data.len()) };
+    }
+
+    /// Copies from a program's memory, if the program could read all of it.
+    pub fn read(&self, space: ObjectId, address: u64, buffer: &mut [u8]) -> Result<(), Error> {
+        let space = self.space(space);
+        for (offset, byte) in (0..).zip(buffer) {
+            let physical = address
+                .checked_add(offset)
+                .and_then(|address| space.user_address(address))
+                .ok_or(Error::BadAddress)?;
+            // SAFETY: user pages are always RAM, which the direct map covers.
+            // No program is running, so nothing writes there meanwhile.
+            *byte = unsafe { (self.memory.address(physical) as *const u8).read_volatile() };
+        }
+        Ok(())
+    }
+
+    /// Runs `f` on a capability table.
+    pub fn with_table<T>(&self, id: ObjectId, f: impl FnOnce(&mut Capabilities) -> T) -> T {
+        assert!(self.objects.is_live(id));
+        let table = self.memory.pointer::<Capabilities>(id.frame());
+        // SAFETY: `retype` put a table there. Nothing else refers to it, since
+        // no caller nests this.
+        f(unsafe { &mut *table })
+    }
+
+    pub fn insert(&self, table: ObjectId, capability: Capability) -> Result<u64, Error> {
+        self.with_table(table, |table| table.insert(capability))
+            .map_err(|TableFull| Error::TableFull)
+    }
+
+    /// Finds an object through the current program's capabilities.
+    pub fn find(&self, handle: u64, kind: Kind, needed: Rights) -> Result<ObjectId, Error> {
+        self.look_up(|objects, table| objects.find(table, handle, kind, needed))
+            .map(|(id, _)| id)
+    }
+
+    /// Looks something up in the current program's capabilities.
+    pub fn look_up<T>(
+        &self,
+        f: impl FnOnce(&Objects, &Capabilities) -> Result<T, LookupError>,
+    ) -> Result<T, Error> {
+        self.with_table(thread::program().capabilities, |table| {
+            f(&self.objects, table)
+        })
+        .map_err(lookup_error)
+    }
+
+    pub fn copy(
+        &self,
+        handle: u64,
+        keep: Rights,
+        badge: u64,
+        destination: u64,
+    ) -> Result<u64, Error> {
+        let (table, capability) = if destination == abi::OWN_TABLE {
+            let capability = self.look_up(|_, table| table.lookup(handle))?;
+            (thread::program().capabilities, capability)
+        } else {
+            let table = self.find(destination, Kind::Capabilities, Rights::WRITE)?;
+            (table, self.look_up(|_, table| table.grantable(handle))?)
+        };
+        let copy = capability.copy(keep, badge).map_err(copy_error)?;
+        self.insert(table, copy)
+    }
+
+    pub fn narrow(&self, handle: u64, first: u64, last: u64) -> Result<u64, Error> {
+        let number = |n| u16::try_from(n).map_err(|_| Error::BadArgument);
+        let span = Span::new(number(first)?, number(last)?).ok_or(Error::BadArgument)?;
+        let capability = self.look_up(|_, table| table.lookup(handle))?;
+        let narrow = capability.narrow(span).map_err(copy_error)?;
+        self.insert(thread::program().capabilities, narrow)
+    }
+
+    /// Whether the current program's capability covers something that isn't
+    /// memory.
+    pub fn check_device(
+        &self,
+        handle: u64,
+        needed: Rights,
+        covers: impl FnOnce(Object) -> bool,
+    ) -> Result<(), Error> {
+        let capability = self.look_up(|_, table| table.lookup(handle))?;
+        if !covers(capability.object) {
+            Err(Error::BadHandle)
+        } else if !capability.rights.contains(needed) {
+            Err(Error::MissingRight)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn copy_error(error: CopyError) -> Error {
+    match error {
+        CopyError::HasBadge => Error::HasBadge,
+        CopyError::BadSpan => Error::BadArgument,
+    }
+}

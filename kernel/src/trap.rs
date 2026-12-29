@@ -6,7 +6,7 @@
 
 use crate::{
     gdt::{self, TablePointer},
-    println, syscall, thread, timer,
+    interrupts, println, syscall, thread, timer,
 };
 use core::{
     arch::{asm, global_asm},
@@ -27,8 +27,10 @@ pub const IRQ_BASE: u8 = EXCEPTIONS as u8;
 const TIMER: u64 = IRQ_BASE as u64;
 /// Not a CPU vector. The syscall entry stores it so that both paths share a frame.
 const SYSCALL: u64 = 0x100;
-const SPURIOUS_PRIMARY: u64 = IRQ_BASE as u64 + 7;
-const SPURIOUS_SECONDARY: u64 = IRQ_BASE as u64 + 15;
+const FIRST_LINE: u64 = IRQ_BASE as u64;
+const LAST_LINE: u64 = FIRST_LINE + 15;
+const SPURIOUS_PRIMARY: u64 = FIRST_LINE + 7;
+const SPURIOUS_SECONDARY: u64 = LAST_LINE;
 
 /// What the entry stub leaves on the stack, lowest address first.
 #[repr(C)]
@@ -250,11 +252,14 @@ extern "C" fn handle(frame: *mut TrapFrame) {
             // `frame`, once every other ready thread has had a turn.
             thread::yield_now();
         }
-        // Only the timer line is unmasked, so these are glitches. The
+        // Programs can't have these lines, so these are glitches. The
         // controller expects no acknowledgement for a spurious interrupt,
         // except that the primary did see the secondary's line.
         SPURIOUS_PRIMARY => {}
-        SPURIOUS_SECONDARY => timer::acknowledge(),
+        SPURIOUS_SECONDARY => interrupts::end(0),
+        vector @ FIRST_LINE..=LAST_LINE => {
+            interrupts::on_interrupt((vector - FIRST_LINE) as u16);
+        }
         NON_MASKABLE | DOUBLE_FAULT | MACHINE_CHECK => fatal(frame),
         // The program did something it may not. That's its problem alone.
         vector if from_user => {

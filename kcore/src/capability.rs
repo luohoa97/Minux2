@@ -1,6 +1,6 @@
 //! Capabilities: the only way a program can name anything outside itself.
 
-use crate::ipc::{EndpointId, NotificationId, Notifier, Receiver, Sender, Waiter};
+use crate::object::ObjectId;
 
 /// Something a capability can refer to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,8 +8,43 @@ use crate::ipc::{EndpointId, NotificationId, Notifier, Receiver, Sender, Waiter}
 pub enum Object {
     /// The kernel's own log.
     Log,
-    Endpoint(EndpointId),
-    Notification(NotificationId),
+    /// I/O ports.
+    Ports(Span),
+    /// Lines of the interrupt controller.
+    Interrupts(Span),
+    /// Anything made from untyped memory.
+    Memory(ObjectId),
+}
+
+/// A range of numbers. Never empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub struct Span {
+    first: u16,
+    last: u16,
+}
+
+impl Span {
+    pub const fn new(first: u16, last: u16) -> Option<Self> {
+        if first <= last {
+            Some(Self { first, last })
+        } else {
+            None
+        }
+    }
+
+    pub const fn contains(self, number: u16) -> bool {
+        self.first <= number && number <= self.last
+    }
+
+    /// The only number in it, if there is just one.
+    pub const fn single(self) -> Option<u16> {
+        if self.first == self.last {
+            Some(self.first)
+        } else {
+            None
+        }
+    }
 }
 
 /// A set of things a capability allows.
@@ -19,11 +54,20 @@ pub struct Rights(u8);
 
 impl Rights {
     pub const NONE: Self = Self(0);
-    pub const WRITE: Self = Self(1 << 0);
+    pub const ALL: Self = Self(0b1_1111);
+    pub const READ: Self = Self(abi::rights::READ);
+    pub const WRITE: Self = Self(abi::rights::WRITE);
     /// Call an endpoint or notify a notification.
-    pub const SEND: Self = Self(1 << 1);
+    pub const SEND: Self = Self(abi::rights::SEND);
     /// Receive calls from an endpoint or wait for a notification.
-    pub const RECV: Self = Self(1 << 2);
+    pub const RECV: Self = Self(abi::rights::RECV);
+    /// Give the capability to another program.
+    pub const GRANT: Self = Self(abi::rights::GRANT);
+
+    /// Bits that mean nothing are ignored.
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits & Self::ALL.0)
+    }
 
     pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
@@ -32,6 +76,10 @@ impl Rights {
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
+
+    const fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,15 +87,60 @@ impl Rights {
 pub struct Capability {
     pub object: Object,
     pub rights: Rights,
-    /// Set by whoever hands the capability out, and never by its holder. A
-    /// server sees the badge of each caller, and a notification collects the
-    /// bits of the badges that notified it.
+    /// Set by whoever hands the capability out. A server sees the badge of each
+    /// caller, and a notification collects the bits of the badges that notified
+    /// it. Zero means that it has no badge yet.
     pub badge: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum CopyError {
+    /// The capability has a badge, which can't change any more.
+    HasBadge,
+    /// The capability is not for ports or interrupts, or doesn't cover these.
+    BadSpan,
+}
+
+impl Capability {
+    pub const fn new(object: Object) -> Self {
+        Self {
+            object,
+            rights: Rights::ALL,
+            badge: 0,
+        }
+    }
+
+    /// The same capability with at most the rights in `keep`, and with a badge
+    /// if `badge` isn't zero.
+    pub fn copy(self, keep: Rights, badge: u64) -> Result<Self, CopyError> {
+        if badge != 0 && self.badge != 0 {
+            return Err(CopyError::HasBadge);
+        }
+        Ok(Self {
+            object: self.object,
+            rights: self.rights.intersection(keep),
+            badge: self.badge | badge,
+        })
+    }
+
+    /// The same capability for only some of its ports or interrupts.
+    pub fn narrow(self, to: Span) -> Result<Self, CopyError> {
+        let object = match self.object {
+            Object::Ports(all) if all.contains(to.first) && all.contains(to.last) => {
+                Object::Ports(to)
+            }
+            Object::Interrupts(all) if all.contains(to.first) && all.contains(to.last) => {
+                Object::Interrupts(to)
+            }
+            _ => return Err(CopyError::BadSpan),
+        };
+        Ok(Self { object, ..self })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum LookupError {
-    /// Nothing there, or an object of the wrong kind.
+    /// Nothing there, an object of the wrong kind, or one that is gone.
     NoCapability,
     MissingRight,
 }
@@ -68,6 +161,10 @@ impl<const SLOTS: usize> Table<SLOTS> {
         }
     }
 
+    pub fn is_full(&self) -> bool {
+        self.slots.iter().all(Option::is_some)
+    }
+
     /// Adds a capability in the first empty slot and returns its handle.
     pub fn insert(&mut self, capability: Capability) -> Result<u64, TableFull> {
         let slot = self.slots.iter().position(Option::is_none);
@@ -76,60 +173,40 @@ impl<const SLOTS: usize> Table<SLOTS> {
         Ok(slot as u64)
     }
 
-    /// Finds the capability a handle names, if it has all the `needed` rights.
-    pub fn lookup(&self, handle: u64, needed: Rights) -> Result<Capability, LookupError> {
-        let slot = usize::try_from(handle)
+    /// The capability a handle names. The object may be gone.
+    pub fn lookup(&self, handle: u64) -> Result<Capability, LookupError> {
+        usize::try_from(handle)
             .ok()
-            .and_then(|index| self.slots.get(index));
-        let capability =
-            (*slot.ok_or(LookupError::NoCapability)?).ok_or(LookupError::NoCapability)?;
-        if capability.rights.contains(needed) {
+            .and_then(|index| *self.slots.get(index)?)
+            .ok_or(LookupError::NoCapability)
+    }
+
+    /// Like [`Self::lookup`], for a capability to give to another program.
+    pub fn grantable(&self, handle: u64) -> Result<Capability, LookupError> {
+        let capability = self.lookup(handle)?;
+        if capability.rights.contains(Rights::GRANT) {
             Ok(capability)
         } else {
             Err(LookupError::MissingRight)
         }
     }
 
-    /// The right to call the endpoint a handle names.
-    pub fn sender(&self, handle: u64) -> Result<Sender, LookupError> {
-        let capability = self.lookup(handle, Rights::SEND)?;
-        match capability.object {
-            Object::Endpoint(endpoint) => Ok(Sender::new(endpoint, capability.badge)),
-            _ => Err(LookupError::NoCapability),
+    pub fn remove(&mut self, handle: u64) -> Result<(), LookupError> {
+        self.lookup(handle)?;
+        self.slots[handle as usize] = None;
+        Ok(())
+    }
+
+    #[cfg(kani)]
+    pub(crate) fn any() -> Self {
+        Self {
+            slots: core::array::from_fn(|_| kani::any()),
         }
     }
 
-    /// The right to receive from the endpoint a handle names.
-    pub fn receiver(&self, handle: u64) -> Result<Receiver, LookupError> {
-        match self.lookup(handle, Rights::RECV)?.object {
-            Object::Endpoint(endpoint) => Ok(Receiver::new(endpoint)),
-            _ => Err(LookupError::NoCapability),
-        }
-    }
-
-    /// The right to notify the notification a handle names.
-    pub fn notifier(&self, handle: u64) -> Result<Notifier, LookupError> {
-        let capability = self.lookup(handle, Rights::SEND)?;
-        match capability.object {
-            Object::Notification(id) => Ok(Notifier::new(id, capability.badge)),
-            _ => Err(LookupError::NoCapability),
-        }
-    }
-
-    /// The right to wait for the notification a handle names.
-    pub fn waiter(&self, handle: u64) -> Result<Waiter, LookupError> {
-        match self.lookup(handle, Rights::RECV)?.object {
-            Object::Notification(id) => Ok(Waiter::new(id)),
-            _ => Err(LookupError::NoCapability),
-        }
-    }
-
-    /// Every endpoint this table can receive from.
-    pub fn receivable(&self) -> impl Iterator<Item = EndpointId> {
-        self.slots.iter().flatten().filter_map(|c| match c.object {
-            Object::Endpoint(id) if c.rights.contains(Rights::RECV) => Some(id),
-            _ => None,
-        })
+    #[cfg(kani)]
+    pub(crate) fn get(&self, slot: usize) -> Option<Capability> {
+        self.slots[slot]
     }
 }
 
@@ -143,42 +220,45 @@ impl<const SLOTS: usize> Default for Table<SLOTS> {
 mod tests {
     use super::*;
 
-    const LOG: Capability = Capability {
-        object: Object::Log,
-        rights: Rights::WRITE,
-        badge: 0,
-    };
+    const LOG: Capability = Capability::new(Object::Log);
 
     #[test]
-    fn finds_only_inserted_capabilities() {
+    fn finds_only_what_was_inserted() {
         let mut table = Table::<2>::new();
-        assert_eq!(
-            table.lookup(0, Rights::NONE),
-            Err(LookupError::NoCapability)
-        );
+        assert_eq!(table.lookup(0), Err(LookupError::NoCapability));
         assert_eq!(table.insert(LOG), Ok(0));
-        assert_eq!(table.lookup(0, Rights::WRITE), Ok(LOG));
-        for handle in [1, 2, u64::MAX] {
-            assert_eq!(
-                table.lookup(handle, Rights::NONE),
-                Err(LookupError::NoCapability)
-            );
+        assert_eq!(table.insert(LOG), Ok(1));
+        assert_eq!(table.insert(LOG), Err(TableFull));
+        assert_eq!(table.lookup(1), Ok(LOG));
+        assert_eq!(table.remove(0), Ok(()));
+        for handle in [0, 2, u64::MAX] {
+            assert_eq!(table.lookup(handle), Err(LookupError::NoCapability));
+            assert_eq!(table.remove(handle), Err(LookupError::NoCapability));
         }
     }
 
     #[test]
-    fn checks_rights_and_space() {
+    fn copies_only_get_weaker() {
+        let weak = LOG.copy(Rights::WRITE, 5).unwrap();
+        assert_eq!((weak.rights, weak.badge), (Rights::WRITE, 5));
+        assert_eq!(weak.copy(Rights::ALL, 0), Ok(weak));
+        assert_eq!(weak.copy(Rights::ALL, 6), Err(CopyError::HasBadge));
+
         let mut table = Table::<1>::new();
-        let weak = Capability {
-            rights: Rights::NONE,
-            ..LOG
-        };
-        assert_eq!(table.insert(weak), Ok(0));
-        assert_eq!(
-            table.lookup(0, Rights::WRITE),
-            Err(LookupError::MissingRight)
-        );
-        assert_eq!(table.insert(LOG), Err(TableFull));
+        table.insert(weak).unwrap();
+        assert_eq!(table.grantable(0), Err(LookupError::MissingRight));
+    }
+
+    #[test]
+    fn narrows_only_inwards() {
+        let span = |first, last| Span::new(first, last).unwrap();
+        let ports = Capability::new(Object::Ports(span(10, 20)));
+        let some = ports.narrow(span(12, 12)).unwrap();
+        assert_eq!(some.object, Object::Ports(span(12, 12)));
+        assert_eq!(some.narrow(span(12, 13)), Err(CopyError::BadSpan));
+        assert_eq!(ports.narrow(span(9, 10)), Err(CopyError::BadSpan));
+        assert_eq!(LOG.narrow(span(1, 1)), Err(CopyError::BadSpan));
+        assert_eq!(Span::new(2, 1), None);
     }
 }
 
@@ -188,35 +268,19 @@ mod proofs {
 
     const SLOTS: usize = 4;
 
-    /// No forged capabilities: whatever number a program passes, it gets
-    /// nothing, or exactly the capability in that slot of its own table with
-    /// all the rights it needs.
+    /// Any handle finds nothing, or exactly what is in that slot.
     #[kani::proof]
     fn lookup_finds_only_what_the_table_holds() {
-        let table = Table::<SLOTS> { slots: kani::any() };
+        let table = Table::<SLOTS>::any();
         let handle: u64 = kani::any();
-        let needed: Rights = kani::any();
-        let result = table.lookup(handle, needed);
-
-        kani::cover!(result.is_ok());
-        kani::cover!(result == Err(LookupError::MissingRight));
-        match result {
-            Ok(found) => {
-                assert!(handle < SLOTS as u64);
-                assert!(table.slots[handle as usize] == Some(found));
-                assert!(found.rights.contains(needed));
-            }
-            Err(LookupError::NoCapability) => {
-                assert!(handle >= SLOTS as u64 || table.slots[handle as usize].is_none());
-            }
-            Err(LookupError::MissingRight) => {
-                assert!(
-                    !table.slots[handle as usize]
-                        .unwrap()
-                        .rights
-                        .contains(needed)
-                );
-            }
+        kani::cover!(table.grantable(handle).is_ok());
+        match table.lookup(handle) {
+            Ok(found) => assert!(table.slots[handle as usize] == Some(found)),
+            Err(_) => assert!(handle >= SLOTS as u64 || table.slots[handle as usize].is_none()),
+        }
+        if let Ok(found) = table.grantable(handle) {
+            assert!(table.slots[handle as usize] == Some(found));
+            assert!(found.rights.contains(Rights::GRANT));
         }
     }
 
@@ -224,11 +288,11 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(5)]
     fn insert_changes_one_empty_slot() {
-        let before: [Option<Capability>; SLOTS] = kani::any();
-        let mut table = Table::<SLOTS> { slots: before };
+        let mut table = Table::<SLOTS>::any();
+        let before = table.slots;
         let capability: Capability = kani::any();
         let result = table.insert(capability);
-        let other: usize = kani::any_where(|&i: &usize| i < SLOTS);
+        let other = kani::any_where(|&i: &usize| i < SLOTS);
         match result {
             Ok(handle) => {
                 assert!(before[handle as usize].is_none());
@@ -239,35 +303,54 @@ mod proofs {
         }
     }
 
-    /// A handle gives the right to use an endpoint or notification only if the
-    /// table holds that very object with that very right. The badge comes from
-    /// the capability, not from the program.
     #[kani::proof]
-    fn ipc_rights_come_from_the_table() {
-        let table = Table::<SLOTS> { slots: kani::any() };
+    fn remove_clears_one_slot() {
+        let mut table = Table::<SLOTS>::any();
+        let before = table.slots;
         let handle: u64 = kani::any();
-        let held = |object: Object, right: Rights, badge: Option<u64>| {
-            table.slots[handle as usize].is_some_and(|c| {
-                c.object == object && c.rights.contains(right) && badge.is_none_or(|b| b == c.badge)
-            })
-        };
-        if let Ok(sender) = table.sender(handle) {
-            let object = Object::Endpoint(sender.endpoint());
-            assert!(held(object, Rights::SEND, Some(sender.badge())));
+        let result = table.remove(handle);
+        let other = kani::any_where(|&i: &usize| i < SLOTS);
+        if result.is_ok() && other as u64 == handle {
+            assert!(table.slots[other].is_none());
+        } else {
+            assert!(table.slots[other] == before[other]);
         }
-        if let Ok(receiver) = table.receiver(handle) {
-            let object = Object::Endpoint(receiver.endpoint());
-            assert!(held(object, Rights::RECV, None));
+    }
+
+    /// No gained rights: a copy names the same object, has no right the
+    /// original lacks, and can't replace a badge.
+    #[kani::proof]
+    fn copy_never_gains_rights() {
+        let original: Capability = kani::any();
+        let (keep, badge): (Rights, u64) = (kani::any(), kani::any());
+        let result = original.copy(keep, badge);
+        kani::cover!(result.is_ok() && badge != 0);
+        if let Ok(copy) = result {
+            assert!(copy.object == original.object);
+            assert!(original.rights.contains(copy.rights));
+            assert!(keep.contains(copy.rights));
+            assert!(original.badge == 0 || copy.badge == original.badge);
         }
-        if let Ok(notifier) = table.notifier(handle) {
-            let object = Object::Notification(notifier.notification());
-            assert!(held(object, Rights::SEND, Some(notifier.badge())));
+    }
+
+    /// Narrowing never reaches a port or interrupt the original didn't cover.
+    #[kani::proof]
+    fn narrow_never_reaches_further() {
+        let original: Capability = kani::any();
+        let to = Span::new(kani::any(), kani::any());
+        kani::assume(to.is_some());
+        let result = original.narrow(to.unwrap());
+        kani::cover!(result.is_ok());
+        let number: u16 = kani::any();
+        if let Ok(narrow) = result {
+            assert!(narrow.rights == original.rights && narrow.badge == original.badge);
+            match (original.object, narrow.object) {
+                (Object::Ports(all), Object::Ports(some))
+                | (Object::Interrupts(all), Object::Interrupts(some)) => {
+                    assert!(!some.contains(number) || all.contains(number));
+                }
+                _ => panic!("the kind changed"),
+            }
         }
-        if let Ok(waiter) = table.waiter(handle) {
-            let object = Object::Notification(waiter.notification());
-            assert!(held(object, Rights::RECV, None));
-        }
-        kani::cover!(table.sender(handle).is_ok());
-        kani::cover!(table.waiter(handle).is_ok());
     }
 }

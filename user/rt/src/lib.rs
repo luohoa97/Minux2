@@ -3,6 +3,12 @@
 
 #![no_std]
 
+pub mod loader;
+pub mod names;
+pub mod object;
+pub mod serial;
+pub mod service;
+
 use abi::Error;
 use core::{arch::asm, fmt, panic::PanicInfo};
 
@@ -22,26 +28,31 @@ macro_rules! entry {
     };
 }
 
-/// Makes a syscall. See [`abi`] for the numbers and arguments.
+/// Makes a syscall. See [`abi`] for the numbers and arguments. Returns what the
+/// kernel left in `rdi`, `rsi`, `rdx` and `r10`.
 ///
 /// # Safety
 /// The syscall must not break this program's memory safety.
-pub unsafe fn syscall(number: u64, arguments: [u64; 3]) -> Result<(), Error> {
+pub unsafe fn syscall(number: u64, arguments: [u64; 6]) -> Result<[u64; 4], Error> {
+    let [mut a, mut b, mut c, mut d, e, f] = arguments;
     let result: u64;
-    // SAFETY: the kernel changes only rax, rcx and r11.
+    // SAFETY: the kernel changes only these registers. None of the IPC syscalls
+    // that change more go through here.
     unsafe {
         asm!(
             "syscall",
             inlateout("rax") number => result,
-            in("rdi") arguments[0],
-            in("rsi") arguments[1],
-            in("rdx") arguments[2],
+            inlateout("rdi") a,
+            inlateout("rsi") b,
+            inlateout("rdx") c,
+            inlateout("r10") d,
+            in("r8") e,
+            in("r9") f,
             out("rcx") _,
             out("r11") _,
-            options(nostack),
         );
     }
-    to_result(result)
+    to_result(result).map(|()| [a, b, c, d])
 }
 
 fn to_result(code: u64) -> Result<(), Error> {
@@ -53,13 +64,13 @@ fn to_result(code: u64) -> Result<(), Error> {
 
 pub fn exit(code: u64) -> ! {
     // SAFETY: the program ends here.
-    let _ = unsafe { syscall(abi::EXIT, [code, 0, 0]) };
+    let _ = unsafe { syscall(abi::EXIT, [code, 0, 0, 0, 0, 0]) };
     unreachable!("exit returned")
 }
 
 pub fn yield_now() {
     // SAFETY: changes nothing in this program. It can't fail.
-    let _ = unsafe { syscall(abi::YIELD, [0; 3]) };
+    let _ = unsafe { syscall(abi::YIELD, [0; 6]) };
 }
 
 /// A handle to the kernel log.
@@ -71,13 +82,43 @@ impl Log {
     pub fn write(self, text: &str) -> Result<(), Error> {
         let (address, length) = (text.as_ptr() as u64, text.len() as u64);
         // SAFETY: the kernel only reads the text.
-        unsafe { syscall(abi::LOG, [self.0, address, length]) }
+        unsafe { syscall(abi::LOG, [self.0, address, length, 0, 0, 0]) }.map(|_| ())
     }
 }
 
-impl fmt::Write for Log {
+impl Log {
+    /// Writes a line in one go, so that other programs can't print in the middle
+    /// of it. Cuts off what doesn't fit in [`abi::MAX_LOG`] bytes.
+    pub fn line(self, text: fmt::Arguments) -> Result<(), Error> {
+        let mut line = Line {
+            bytes: [0; abi::MAX_LOG],
+            length: 0,
+        };
+        // Fails when the line is full, and then the start of it will do.
+        let _ = fmt::write(&mut line, text);
+        line.bytes[line.length] = b'\n';
+        let bytes = &line.bytes[..=line.length];
+        self.write(str::from_utf8(bytes).expect("only whole characters were added"))
+    }
+}
+
+struct Line {
+    bytes: [u8; abi::MAX_LOG],
+    length: usize,
+}
+
+impl fmt::Write for Line {
     fn write_str(&mut self, text: &str) -> fmt::Result {
-        (*self).write(text).map_err(|_| fmt::Error)
+        for character in text.chars() {
+            let end = self.length + character.len_utf8();
+            // Leaves room for the end of the line.
+            if end >= self.bytes.len() {
+                return Err(fmt::Error);
+            }
+            character.encode_utf8(&mut self.bytes[self.length..end]);
+            self.length = end;
+        }
+        Ok(())
     }
 }
 
@@ -87,30 +128,61 @@ pub struct Message {
     pub words: [u64; 4],
 }
 
-/// Makes an IPC syscall. Returns what the kernel left in `rdi`, and the message.
-fn ipc(number: u64, handle: u64, message: Message) -> Result<(u64, Message), Error> {
+/// What goes along with a message.
+#[derive(Clone, Copy, Default)]
+pub struct Extra {
+    /// A capability to send, by handle, and the [`abi::rights`] to pass on.
+    pub send: Option<(u64, u8)>,
+    /// Whether to take a capability that comes with the answer.
+    pub accept: bool,
+}
+
+/// A message from another program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Received {
+    /// Tells a server who called. Means nothing in a reply.
+    pub badge: u64,
+    pub message: Message,
+    /// The handle of a capability that came along.
+    pub capability: Option<u64>,
+}
+
+/// Makes an IPC syscall.
+fn ipc(number: u64, handle: u64, message: Message, extra: Extra) -> Result<Received, Error> {
     let Message { mut label, words } = message;
     let [mut a, mut b, mut c, mut d] = words;
-    let mut value = handle;
+    let mut badge = handle;
+    let (mut capability, keep) = extra.send.unwrap_or((abi::NO_CAPABILITY, 0));
+    let accept = if extra.accept {
+        abi::ACCEPT_CAPABILITY
+    } else {
+        0
+    };
     let result: u64;
     // SAFETY: the kernel changes only these registers.
     unsafe {
         asm!(
             "syscall",
             inlateout("rax") number => result,
-            inlateout("rdi") value,
+            inlateout("rdi") badge,
             inlateout("rsi") label,
             inlateout("rdx") a,
             inlateout("r10") b,
             inlateout("r8") c,
             inlateout("r9") d,
+            inlateout("r12") capability,
+            in("r13") accept | u64::from(keep),
             out("rcx") _,
             out("r11") _,
             options(nostack),
         );
     }
     let words = [a, b, c, d];
-    to_result(result).map(|()| (value, Message { label, words }))
+    to_result(result).map(|()| Received {
+        badge,
+        message: Message { label, words },
+        capability: (capability != abi::NO_CAPABILITY).then_some(capability),
+    })
 }
 
 /// A handle to an endpoint.
@@ -120,23 +192,37 @@ pub struct Endpoint(pub u64);
 impl Endpoint {
     /// Sends a message and waits for the reply.
     pub fn call(self, message: Message) -> Result<Message, Error> {
-        ipc(abi::CALL, self.0, message).map(|(_, reply)| reply)
+        self.call_with(message, Extra::default())
+            .map(|reply| reply.message)
     }
 
-    /// Waits for a call. Returns the caller's badge and message.
-    pub fn recv(self) -> Result<(u64, Message), Error> {
-        ipc(abi::RECV, self.0, Message::default())
+    pub fn call_with(self, message: Message, extra: Extra) -> Result<Received, Error> {
+        ipc(abi::CALL, self.0, message, extra)
+    }
+
+    /// Waits for a call.
+    pub fn recv(self) -> Result<Received, Error> {
+        self.recv_with(false)
+    }
+
+    pub fn recv_with(self, accept: bool) -> Result<Received, Error> {
+        let extra = Extra { send: None, accept };
+        ipc(abi::RECV, self.0, Message::default(), extra)
     }
 
     /// Answers the current caller, if any, and waits for the next.
-    pub fn reply_recv(self, reply: Message) -> Result<(u64, Message), Error> {
-        ipc(abi::REPLY_RECV, self.0, reply)
+    pub fn reply_recv(self, reply: Message) -> Result<Received, Error> {
+        self.reply_recv_with(reply, Extra::default())
+    }
+
+    pub fn reply_recv_with(self, reply: Message, extra: Extra) -> Result<Received, Error> {
+        ipc(abi::REPLY_RECV, self.0, reply, extra)
     }
 }
 
 /// Answers the current caller.
 pub fn reply(message: Message) -> Result<(), Error> {
-    ipc(abi::REPLY, 0, message).map(|_| ())
+    ipc(abi::REPLY, 0, message, Extra::default()).map(|_| ())
 }
 
 /// A handle to a notification.
@@ -145,12 +231,12 @@ pub struct Notification(pub u64);
 
 impl Notification {
     pub fn notify(self) -> Result<(), Error> {
-        ipc(abi::NOTIFY, self.0, Message::default()).map(|_| ())
+        object::simple(abi::NOTIFY, [self.0, 0, 0])
     }
 
     /// Waits until some bits are set, and takes them.
     pub fn wait(self) -> Result<u64, Error> {
-        ipc(abi::WAIT, self.0, Message::default()).map(|(bits, _)| bits)
+        object::value(abi::WAIT, [self.0, 0, 0, 0])
     }
 }
 

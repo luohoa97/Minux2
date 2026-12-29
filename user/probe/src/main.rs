@@ -1,4 +1,4 @@
-//! Misbehaves on request, so the kernel's self-tests can check that it copes.
+//! Misbehaves on request, so the `tests` program can check that the kernel copes.
 
 #![no_std]
 #![no_main]
@@ -41,6 +41,7 @@ fn main(what: usize) -> u64 {
             13 => return odd_flags(),
             14 => return log_without_capability(),
             15 => asm!("rdmsr", in("ecx") 0x1b, out("eax") _, out("edx") _),
+            16 => return u64::from(Log(0).write("hello from userspace\n").is_err()),
             SSE.. => return keep_sse_state(what as u64),
             _ => {}
         }
@@ -52,8 +53,8 @@ fn bad_syscalls() -> u64 {
     let log = Log(0);
     let text = "x".as_ptr() as u64;
     let cases = [
-        (u64::MAX, [0; 3], Error::UnknownSyscall),
-        (0x1_0000_0000 + abi::EXIT, [0; 3], Error::UnknownSyscall),
+        (u64::MAX, [0, 0, 0], Error::UnknownSyscall),
+        (0x1_0000_0000 + abi::EXIT, [0, 0, 0], Error::UnknownSyscall),
         (abi::LOG, [1, text, 1], Error::BadHandle),
         (abi::LOG, [u64::MAX, text, 1], Error::BadHandle),
         (abi::LOG, [0, UNMAPPED, 1], Error::BadAddress),
@@ -63,9 +64,9 @@ fn bad_syscalls() -> u64 {
         (abi::LOG, [0, text, abi::MAX_LOG as u64 + 1], Error::TooLong),
         (abi::LOG, [0, text, u64::MAX], Error::TooLong),
     ];
-    for (i, (number, arguments, error)) in cases.into_iter().enumerate() {
+    for (i, (number, [a, b, c], error)) in cases.into_iter().enumerate() {
         // SAFETY: each of these must fail and change nothing.
-        if unsafe { syscall(number, arguments) } != Err(error) {
+        if unsafe { syscall(number, [a, b, c, 0, 0, 0]) } != Err(error) {
             return 10 + i as u64;
         }
     }

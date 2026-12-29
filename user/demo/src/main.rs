@@ -1,0 +1,76 @@
+//! A client of the other services. The argument picks what it does.
+
+#![no_std]
+#![no_main]
+
+use abi::{Error, kind};
+use rt::{
+    Endpoint, Log, Message,
+    names::{LookupError, look_up},
+    object::make,
+    serial,
+    service::EXTRAS,
+};
+
+rt::entry!(main);
+
+/// What init's service list grants.
+const LOG: Log = Log(EXTRAS);
+const SPACE: u64 = EXTRAS + 1;
+const MEMORY: u64 = EXTRAS + 2;
+
+fn main(what: usize) -> u64 {
+    let result = match what {
+        0 => use_services(),
+        1 => crash_a_service(),
+        _ => None,
+    };
+    result.is_none().into()
+}
+
+fn add(adder: Endpoint, a: u64, b: u64) -> Result<u64, Error> {
+    let request = Message {
+        words: [a, b, 0, 0],
+        ..Message::default()
+    };
+    adder.call(request).map(|reply| reply.words[0])
+}
+
+fn use_services() -> Option<()> {
+    let adder = look_up("adder").ok()?;
+    let sum = add(adder, 2, 3).ok()?;
+    LOG.line(format_args!("demo: 2 + 3 = {sum}, says the adder"))
+        .ok()?;
+
+    // "display" is this program's own name for the serial driver.
+    let display = look_up("display").ok()?;
+    serial::write(display, b"hello from the serial driver\r\n").ok()?;
+    let frame = make(MEMORY, kind::FRAME).ok()?;
+    let line = b"this line came through shared memory, because it is too long for registers\r\n";
+    serial::write_long(display, SPACE, frame, line).ok()?;
+
+    // This one exists, but the service list doesn't grant it.
+    let hidden = look_up("serial").map(|e| e.0);
+    LOG.line(format_args!("demo: looking up serial: {hidden:?}"))
+        .ok()?;
+    let imaginary = look_up("nonsense").map(|e| e.0);
+    (hidden == imaginary && hidden == Err(LookupError::NotFound)).then_some(())
+}
+
+fn crash_a_service() -> Option<()> {
+    let adder = look_up("adder").ok()?;
+    for round in 0..2 {
+        let crash = Message {
+            label: 666,
+            ..Message::default()
+        };
+        let error = adder.call(crash).err()?;
+        LOG.line(format_args!("demo: the adder crashed: {error:?}"))
+            .ok()?;
+        // The same capability reaches the new copy.
+        let sum = add(adder, 40, round).ok()?;
+        LOG.line(format_args!("demo: and it's back: 40 + {round} = {sum}"))
+            .ok()?;
+    }
+    Some(())
+}

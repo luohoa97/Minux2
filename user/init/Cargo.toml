@@ -1,16 +1,17 @@
 [package]
-name = "hello"
+name = "init"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "hello"
+name = "init"
 test = false
 bench = false
 
 [dependencies]
+abi = { path = "../../abi" }
 rt = { path = "../rt" }
 
 [lints]

@@ -9,6 +9,12 @@
 //! An IPC message is a label in `rsi` and four words in `rdx`, `r10`, `r8` and
 //! `r9`. Their meaning is up to the programs. Received messages arrive in the
 //! same registers, which keep their old values if the syscall fails.
+//!
+//! A message can also carry one capability. `r12` holds its handle, or
+//! [`NO_CAPABILITY`], and the low byte of `r13` the [`rights`] to pass on. The
+//! capability needs the grant right. A program only gets one if it sets
+//! [`ACCEPT_CAPABILITY`] in `r13` and has a free handle, which then arrives in
+//! `r12`. In every other case it gets [`NO_CAPABILITY`].
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -39,6 +45,68 @@ pub const NOTIFY: u64 = 7;
 /// returns them in `rdi`. Needs the receive right.
 pub const WAIT: u64 = 8;
 
+/// Makes an object from the untyped memory in `rdi`. `rsi` is its [`kind`], and
+/// for untyped memory `rdx` is its size in frames, one of which it can't use
+/// itself. Returns a handle with all rights in `rdi`. Needs the write right.
+pub const RETYPE: u64 = 9;
+/// Destroys everything made from the untyped memory in `rdi`, so that it can be
+/// used again. Fails if something outside still uses a part of it, but its
+/// threads are gone even then. Needs the write right.
+pub const RESET: u64 = 10;
+/// Copies the capability in `rdi` with at most the rights in `rsi`. If `rdx`
+/// isn't zero, it becomes the badge of a capability that has none. `r10` is
+/// the table that gets the copy, or [`OWN_TABLE`]. Another table needs the
+/// write right, and the grant right on what is copied. Returns the new handle
+/// in `rdi`.
+pub const COPY: u64 = 11;
+/// Copies the capability in `rdi` for only the ports or interrupts from `rsi`
+/// up to and including `rdx`. Returns the new handle in `rdi`.
+pub const NARROW: u64 = 12;
+/// Removes the capability in `rdi` from the program's own table.
+pub const DELETE: u64 = 13;
+/// Maps the frame in `rsi` at address `rdx` of the space in `rdi`, with the
+/// [`access`] in `r10`. Needs the write right on the space, and the read right
+/// on the frame, or both rights if programs may write to it.
+pub const MAP: u64 = 14;
+/// Unmaps address `rsi` of the space in `rdi`. Needs the write right.
+pub const UNMAP: u64 = 15;
+/// Adds the page table in `rsi` to the space in `rdi`, where [`MAP`] needs one
+/// next for address `rdx`. Needs the write right on both.
+pub const MAP_TABLE: u64 = 16;
+/// Starts the thread in `rdi` with the space in `rsi`, the capability table in
+/// `rdx`, the entry point in `r10`, the stack pointer in `r8`, and `r9` as its
+/// argument. Works once per thread. The two
+/// addresses must be below the kernel's half. Needs the write right on all three.
+pub const START: u64 = 17;
+/// Notifies the notification in `rsi` when the thread in `rdi` ends, or now if
+/// it has. Needs the read right on the thread and the send right.
+pub const WATCH: u64 = 18;
+/// Returns the [`state`] of the thread in `rdi`. `rsi` is its exit code, or
+/// the exception that killed it, with the CPU's error code in `rdx` and for a
+/// page fault the address in `r10`. Needs the read right.
+pub const STATUS: u64 = 19;
+/// Notifies the notification in `rsi` at every interrupt on the line in `rdi`,
+/// and turns the line on. Needs the write right and the send right.
+pub const BIND: u64 = 20;
+/// Turns the interrupt line in `rdi` on again. It turns itself off whenever it
+/// fires. Needs the write right.
+pub const ACKNOWLEDGE: u64 = 21;
+/// Reads a byte from I/O port `rsi`, which the capability in `rdi` must cover,
+/// into `rdi`. Needs the read right.
+pub const PORT_READ: u64 = 22;
+/// Writes the byte `rdx` to I/O port `rsi`. Needs the write right.
+pub const PORT_WRITE: u64 = 23;
+
+pub const NO_CAPABILITY: u64 = u64::MAX;
+pub const ACCEPT_CAPABILITY: u64 = 1 << 8;
+pub const OWN_TABLE: u64 = u64::MAX;
+
+/// How many handles a program has.
+pub const HANDLES: usize = 128;
+pub const FRAME_SIZE: u64 = 4096;
+/// How many frames a thread takes. Every other object but untyped memory takes one.
+pub const THREAD_FRAMES: u64 = 4;
+
 pub const MAX_LOG: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,12 +120,27 @@ pub enum Error {
     /// The program can't access that memory itself.
     BadAddress = 4,
     TooLong = 5,
-    /// The server ended before it replied, or nobody is left to answer.
+    /// The server ended before it replied, or the object is gone.
     Disconnected = 6,
     /// There is no call to reply to. The caller may have ended.
     NoCaller = 7,
     /// The current caller must get its reply before the next call.
     ReplyPending = 8,
+    /// The untyped memory hasn't enough left.
+    OutOfMemory = 9,
+    /// The table has no free handle.
+    TableFull = 10,
+    /// Something outside the untyped memory still uses a part of it, or the
+    /// thread has already started.
+    InUse = 11,
+    /// The capability already has a badge.
+    HasBadge = 12,
+    /// The address needs one more page table first.
+    NoPageTable = 13,
+    AlreadyMapped = 14,
+    /// An argument that makes no sense, or that the kernel keeps to itself.
+    BadArgument = 15,
+    TooManyThreads = 16,
 }
 
 impl Error {
@@ -71,7 +154,62 @@ impl Error {
             6 => Self::Disconnected,
             7 => Self::NoCaller,
             8 => Self::ReplyPending,
+            9 => Self::OutOfMemory,
+            10 => Self::TableFull,
+            11 => Self::InUse,
+            12 => Self::HasBadge,
+            13 => Self::NoPageTable,
+            14 => Self::AlreadyMapped,
+            15 => Self::BadArgument,
+            16 => Self::TooManyThreads,
             _ => return None,
         })
     }
+}
+
+/// What a capability allows, as bits.
+pub mod rights {
+    pub const READ: u8 = 1 << 0;
+    pub const WRITE: u8 = 1 << 1;
+    pub const SEND: u8 = 1 << 2;
+    pub const RECV: u8 = 1 << 3;
+    pub const GRANT: u8 = 1 << 4;
+    pub const ALL: u8 = 0x1f;
+}
+
+/// What [`RETYPE`] can make.
+pub mod kind {
+    pub const UNTYPED: u64 = 0;
+    pub const FRAME: u64 = 1;
+    pub const PAGE_TABLE: u64 = 2;
+    pub const SPACE: u64 = 3;
+    pub const CAPABILITIES: u64 = 4;
+    pub const THREAD: u64 = 5;
+    pub const ENDPOINT: u64 = 6;
+    pub const NOTIFICATION: u64 = 7;
+}
+
+/// What programs may do with a mapped frame. Nothing is writable and executable.
+pub mod access {
+    pub const READ: u64 = 0;
+    pub const READ_WRITE: u64 = 1;
+    pub const EXECUTE: u64 = 2;
+}
+
+pub mod state {
+    pub const NOT_STARTED: u64 = 0;
+    pub const RUNNING: u64 = 1;
+    pub const EXITED: u64 = 2;
+    pub const KILLED: u64 = 3;
+}
+
+/// The handles that the first program starts with. The upper half of its
+/// argument is the number of untyped memory regions.
+pub mod init {
+    pub const LOG: u64 = 0;
+    pub const SPACE: u64 = 1;
+    pub const CAPABILITIES: u64 = 2;
+    pub const PORTS: u64 = 3;
+    pub const INTERRUPTS: u64 = 4;
+    pub const FIRST_REGION: u64 = 5;
 }
