@@ -154,6 +154,27 @@ index 02aa3c0..e2e37d1 100644
      xdgdefaultapps.cpp
  )
  
+diff --git a/libqtxdg/src/qtxdg/xdgmenu.cpp b/libqtxdg/src/qtxdg/xdgmenu.cpp
+index 1fe3b25..7f0791e 100644
+--- a/libqtxdg/src/qtxdg/xdgmenu.cpp
++++ b/libqtxdg/src/qtxdg/xdgmenu.cpp
+@@ -686,10 +686,15 @@ QString XdgMenu::getMenuFileName(const QString& baseName)
+ }
+ 
+ 
+-void XdgMenu::addWatchPath(const QString &path)
++void XdgMenu::addWatchPath(const QString &wanted)
+ {
+     Q_D(XdgMenu);
+ 
++    // What isn't there can't be watched, but the directory where it will appear can.
++    QString path = wanted;
++    while (!QFileInfo::exists(path) && path != QFileInfo(path).path())
++        path = QFileInfo(path).path();
++
+     if (d->mWatcher.files().contains(path))
+         return;
+ 
 diff --git a/libqtxdg/src/xdgiconloader/CMakeLists.txt b/libqtxdg/src/xdgiconloader/CMakeLists.txt
 index 1bcae06..b6ba931 100644
 --- a/libqtxdg/src/xdgiconloader/CMakeLists.txt

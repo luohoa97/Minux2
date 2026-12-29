@@ -344,7 +344,8 @@ fn finds_directories_for_tree() {
 fn limits_downloads() {
     let all = "window\nservices\nprograms\nend\nrestart\npower\npermissions\nlauncher\nsound\n\
         picker\nnetwork internet\ndirectory\narguments cat: read\ndirectory ~/Documents\n\
-        directory /etc\ndirectory ~/Pictures/Two words";
+        directory /etc\ndirectory ~/Pictures/Two words\ndirectory /usr/share/fonts\n\
+        directory /usr/share/../../var\ndirectory /usr/shared";
     let needs = Needs::parse(all).unwrap().for_download();
     assert!(needs.window && needs.console && needs.sound && needs.picker);
     assert!(!needs.services && !needs.programs && !needs.end && !needs.restart);
@@ -358,7 +359,9 @@ fn limits_downloads() {
     assert_eq!(wants, expected);
     needs.files_in(&["cat", "file"], |name, _| panic!("got {name}"));
     let less = needs.without_wants();
-    assert_eq!((less.wants().count(), less.only().count()), (0, 0));
+    assert_eq!(less.wants().count(), 0);
+    // Everybody can read those.
+    assert!(less.only().eq(["/usr/share/fonts"]));
     assert!(less.window && less.network == Network::Nothing);
 
     // What it asks for reads the same again.

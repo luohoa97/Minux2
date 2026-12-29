@@ -52,7 +52,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/files/` | The file service. Its rules are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
 | `user/ext2/` | The ext2 file system, with ext3's journal, and with unit tests that run on your computer. The build uses it too, to make disks |
 | `user/store/` | Keeps the files of `/usr` and checks them against their hashes, with unit tests that run on your computer. The build uses it too |
-| `user/signed/` | Decides which signed versions a computer takes, with unit tests that run on your computer. Only the build uses it so far |
+| `user/signed/` | Decides which signed versions, programs and repositories a computer takes, with unit tests that run on your computer |
+| `user/hatpak/` | The command [`hatpak`](#hatpaks), which installs programs. What the files and repositories look like is in `core/`, with unit tests that run on your computer |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/netcard/` | The driver for the network card, which only moves packets |
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
@@ -355,6 +356,60 @@ The question covers the whole screen, with your blurred desktop behind it. "Allo
 - It can only ask before it starts, and for everything at once. Without a desktop, in Easton and at the serial port, nothing can ask, so it starts without what it wanted.
 - A list of services needs the service `permissions`, a line `prompts permissions` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
 
+### Hatpaks
+
+A `.hatpak` is a program in one file, with everything that belongs to it. Installing one changes nothing in `/usr`, so it needs no new version of the system.
+
+```sh
+hatpak install thing.hatpak                     # or its https:// address
+thing                                           # or from the menu of LXQt
+hatpak update                                   # all, or only the names after it
+hatpak remove thing
+hatpak list
+```
+
+There is no central repository. Each hatpak can name the one that it gets updates from, and you can add any others:
+
+```sh
+hatpak remote add https://example.com/programs
+hatpak find chess
+hatpak install chess
+```
+
+- `install` shows which program it is and where it and its updates come from, and asks if you want that. It doesn't ask about permissions. The [permission prompt](#permissions) does that when the program starts, as for any downloaded program, and an update that wants more makes it ask again.
+- An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, and saves things in its own directory below `~/Programs`, which stays the same after an update. `remove` leaves that directory alone.
+- Every hatpak is signed. The first install remembers the key, and after that only the same key can update the program. An older version than the installed one is refused.
+- The first key is taken on trust, like the first time with SSH: `install` can't know if the address you were given is the right one.
+- A repository only updates programs with its own key, and it can't go back to an older list than you have seen.
+- A program can't have the name of one in `/usr/bin`, and fish looks there first.
+- Everything is in `~/.local/hatpak`, only for you. No downloaded program can get at that, not even by asking.
+- `hatpak update` only runs when you type it. The menu entry only has a name, a comment, categories and a PNG icon from the hatpak. What it starts is always that program.
+
+To make one, build the program [for Minux](#programs-in-c) and put it into a directory:
+
+```
+thing/about                                     # see below
+thing/bin/thing
+thing/share/needs/thing.needs                   # what it needs, optional
+thing/share/applications/thing.desktop          # for the menu, optional, and so is its icon:
+thing/share/icons/thing.png
+```
+
+```
+name thing
+version 1.2
+repository https://example.com/programs
+summary Does a thing
+```
+
+```sh
+cargo xtask key ~/programs.key                  # once. Keep it, and never publish it
+cargo xtask hatpak thing ~/programs.key         # makes thing-1.2.hatpak
+cargo xtask repository programs ~/programs.key "My programs"
+```
+
+The last one writes the signed list `programs/programs` for all hatpaks in that directory. Upload the whole directory to any web server with HTTPS, with nothing to run there. [`hatpak-core`](user/hatpak/core/src/lib.rs) describes both formats. If you lose the key, nobody who has your programs can get updates for them.
+
 ## Making a distro
 
 A distro of Minux is a container image, made with Podman or Docker outside of this repository. Two commands here do the rest: one makes the images to start from, the other turns yours into a disk that boots.
@@ -473,7 +528,8 @@ The limits of all that:
 A program outside `/usr/bin` can save things in one directory, such as `~/Programs/thing-33d18558…` for `./thing`. It has no other, and it finds this one as its home, in `HOME`. The [C library](user/libc/src/downloads.rs) makes it when the program starts, and removes it when the program ends without having saved anything. To see them all, use `ls ~/Programs`, and `rm -r` to delete one.
 
 - The directory belongs to that exact file, by its SHA-256 hash. The name in front is only for you. So another program that is also called `thing` gets another directory, and you can rename or move the program and it still finds its own.
-- A new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
+- A program from a [hatpak](#hatpaks) keeps its directory after an update, because the same key signed it.
+- Any other new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
 - For a script, the hash is of the script and of the program after `#!`, if that is a download too.
 - The file service limits each directory to a quarter of the disk and 512 files and directories. What you put there counts too. Several programs together can still fill the disk.
 - This only works in `/var/home/NAME/Programs`. With another `HOME` in the shell, a download gets no directory.

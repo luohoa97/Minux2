@@ -204,6 +204,11 @@ impl<'a, D: Disk> Cache<'a, D> {
         self.slots.iter().filter(|slot| slot.is_free()).count()
     }
 
+    pub fn changed_data(&self) -> usize {
+        let is_data = |slot: &&Slot| slot.changed == Some(Kind::Data);
+        self.slots.iter().filter(is_data).count()
+    }
+
     pub fn has_changes(&self) -> bool {
         self.slots.iter().any(|slot| slot.changed.is_some())
     }

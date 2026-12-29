@@ -5,6 +5,7 @@ mod cxx;
 mod disk;
 mod distro;
 mod fish;
+mod hatpak;
 mod keys;
 mod libraries;
 mod lxqt;
@@ -225,6 +226,8 @@ struct Test {
     c_example: bool,
     /// Whether it also has the one in `examples/rust/`, built with the toolchain for that.
     rust_example: bool,
+    /// Whether the fake internet has the programs from [`hatpak::for_tests`].
+    hatpaks: bool,
     /// The image's own service list. Only for a CD.
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
@@ -270,6 +273,7 @@ impl Test {
         trusts_fake: false,
         c_example: false,
         rust_example: false,
+        hatpaks: false,
         services: None,
         cxx_test: false,
         qt_test: false,
@@ -1753,6 +1757,78 @@ const TESTS: &[Test] = &[
             Serial("gone 0\r\n"),
             Type("exit\r"),
         ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    // Installs, updates and removes programs, and refuses those of someone else.
+    Test {
+        name: "fish-hatpak",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("hatpak install https://example.com/damaged.hatpak; echo a $status\r"),
+            Serial("damaged.hatpak: it's damaged, or someone changed it\r\n"),
+            Serial("a 1\r\n"),
+            // Without a yes, nothing happens.
+            Type("hatpak install https://example.com/hop-1.hatpak\r"),
+            Serial("hop 1: Hops around\r\nFrom https://example.com/hop-1.hatpak\r\n"),
+            Serial("Updates come from https://example.com/programs\r\n"),
+            Serial("Install it? [y/N] "),
+            Type("\r"),
+            Serial("Installed nothing\r\n"),
+            // The other way, from a file.
+            Type("curl -sO https://example.com/hop-1.hatpak; hatpak install hop-1.hatpak\r"),
+            Serial("From hop-1.hatpak\r\n"),
+            Type("y\r"),
+            Serial("Installed hop 1. Type hop to start it\r\n"),
+            // It reads its own files, but can't change them, and saves things. It sees none of
+            // the user's.
+            Type(
+                "echo private > ~/list; echo 'read x < /app/share/hop/text; echo got $x; echo saved $x >> ~/note; echo b > /app/b; read y < /var/home/me/list; echo then (count $y)' | hop\r",
+            ),
+            Serial("got this is 1\r\n"),
+            Serial("then 0\r\n"),
+            Type("hatpak install hop-1.hatpak\r"),
+            Serial("hop 1 is installed already\r\n"),
+            // Someone else can't replace it, also if their version is newer.
+            Type("hatpak remote add https://example.com/bad/\r"),
+            Serial("Added Bad programs from https://example.com/bad, with 1 program\r\n"),
+            Type("hatpak install -y https://example.com/bad/hop-3.hatpak; echo c $status\r"),
+            Serial("another program called hop is installed"),
+            Serial("c 1\r\n"),
+            Type("hatpak update\r"),
+            Serial("Updated hop from 1 to hop 2\r\n"),
+            // The new version finds what the old one saved. It wants more, and nothing here can
+            // ask for that.
+            Type(
+                "echo 'read x < /app/share/hop/text; echo got $x; read y < ~/note; echo $y' | hop\r",
+            ),
+            Serial("hop got nothing extra: nothing here can ask you\r\n"),
+            Serial("got this is 2\r\n"),
+            Serial("saved this is 1\r\n"),
+            Type("hatpak update; hatpak install hop-1.hatpak\r"),
+            Serial("There is nothing new\r\n"),
+            Serial("this hop is older than version 2, which is installed\r\n"),
+            Type("hatpak list; hatpak find JUMP\r"),
+            Serial("hop\t2\thttps://example.com/programs\r\n"),
+            Serial("jump\t1\tJumps\thttps://example.com/programs\r\n"),
+            Type("hatpak install hop; hatpak remove hop; hop; echo d $status\r"),
+            Serial("more than one repository has hop. Choose one:\r\n"),
+            Serial("Removed hop."),
+            Serial("d 127\r\n"),
+            // It says that it belongs to a repository whose key is known.
+            Type("hatpak install -y https://example.com/bad/hop-3.hatpak; hatpak list; echo e\r"),
+            Serial("https://example.com/programs, but someone else signed it\r\n"),
+            Serial("e\r\n"),
+            Type("ls ~/.local/hatpak/{bin,programs,new} | wc -l; exit\r"),
+        ],
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        slow: true,
         system: true,
         disk: true,
         ..Test::DEFAULT
@@ -3728,6 +3804,18 @@ fn main() -> ExitCode {
             (Some(file), Some(key)) => sign_distro(Path::new(file), Path::new(key)).map(|path| println!("{}", path.display())),
             _ => Err("sign needs the image, and the path of the private key".into()),
         },
+        Some("hatpak") => match (argument(1), argument(2)) {
+            (Some(directory), Some(key)) => hatpak::pack(Path::new(directory), Path::new(key))
+                .map(|path| println!("{}", path.display())),
+            _ => Err("hatpak needs a directory, and the path of the private key".into()),
+        },
+        Some("repository") => match (argument(1), argument(2), argument(3)) {
+            (Some(directory), Some(key), Some(title)) => {
+                hatpak::repository(Path::new(directory), Path::new(key), title)
+                    .map(|path| println!("{}", path.display()))
+            }
+            _ => Err("repository needs a directory with .hatpak files, the path of the private key, and a title".into()),
+        },
         Some("sysroot") => sysroot::make().map(|path| println!("{}", path.display())),
         Some("toolchain") => sysroot::archive()
             .and_then(|()| toolchain::make())
@@ -3735,7 +3823,7 @@ fn main() -> ExitCode {
         Some("test") => test(argument(1).unwrap_or(""), cores),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|qt|lxqt|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
+            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|qt|lxqt|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|hatpak DIRECTORY KEY|repository DIRECTORY KEY TITLE|sysroot|toolchain|test [name]|verify> [--cores N]"
                 .into(),
         ),
     };
@@ -3763,6 +3851,11 @@ fn take_cores(arguments: &mut Vec<String>) -> Result<Option<usize>> {
 /// How many CPUs people get: some, but never more than the computer has.
 fn usual_cores() -> usize {
     thread::available_parallelism().map_or(1, |n| n.get().min(CORES))
+}
+
+/// The seconds since 1970, which number versions.
+fn now_number() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
 }
 
 /// An image for people. Blood takes a large download, so it's only in there if they ask.
@@ -3867,7 +3960,7 @@ fn sign_distro(file: &Path, key: &Path) -> Result<PathBuf> {
     let title = format!("{} from {}", distro.name(), now()?);
     let options = mode_options(&distro.mode)?;
     // Later ones have higher numbers.
-    let number = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let number = now_number()?;
     let statement = Statement {
         title: &title,
         number,
@@ -4081,6 +4174,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "signed",
         "--package",
+        "hatpak-core",
+        "--package",
         "net-core",
         "--package",
         "memory-core",
@@ -4107,6 +4202,10 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
     more.dedup();
     build_guest(true, doom, &more)?;
     make_system_disk(doom)?;
+    if tests.iter().any(|test| test.hatpaks) {
+        let (fish, snake) = (fs::read(built("fish"))?, fs::read(built("snake"))?);
+        internet::add_files(hatpak::for_tests(&fish, &snake)?);
+    }
     let isos = tests
         .iter()
         .map(|test| {
@@ -4364,6 +4463,8 @@ fn boot_test(
     let socket = control_socket(iso);
     let memory = match test.own_programs() {
         _ if test.as_run => MEMORY,
+        // A program outside `/usr/bin` gets only a quarter of it.
+        _ if test.hatpaks => WESTON_MEMORY,
         _ if [ONE_DESKTOP, FRAGILE_DESKTOP, TWO_FISHES].contains(&test.options) => WESTON_MEMORY,
         programs
             if [WESTON, LABWC, LXQT, LABWC_AND_C_TESTS, WESTON_AND_C_TESTS].contains(&programs) =>
@@ -4785,6 +4886,7 @@ const PROGRAMS: &[&str] = &[
     "netsurf",
     "nano",
     "tree",
+    "hatpak",
 ];
 
 /// Commands that another program does, but with needs of their own.

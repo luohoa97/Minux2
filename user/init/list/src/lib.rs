@@ -20,7 +20,7 @@
 //! | `use ROLE NAME` | It may call that service, and calls it `ROLE` |
 //! | `shares` | It may pass those on to programs that it starts |
 //! | `takes-users-along` | The programs that use it end when it does |
-//! | `env NAME VALUE` | An environment variable. The value is the rest of the line |
+//! | `env NAME VALUE` | An environment variable. The value is the rest of the line, and can start with `~/` for the user's home |
 //! | `user` | It works for the [`USER`]. That sets `HOME`, `USER` and `PWD`, and gives it no files |
 //!
 //! `program`, `frames` and `keep` are necessary. All other lines give the service one

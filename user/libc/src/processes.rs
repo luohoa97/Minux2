@@ -6,6 +6,7 @@
 //! One that didn't come with the system gets only the terminal, some memory, and a directory
 //! of its own to save things in. See [`downloads`]. The file of needs beside such a program
 //! is only a question, which this asks the user before it starts, see [`rt::permissions`].
+//! The same goes for one that `hatpak` installed, which also gets to read its own files.
 //! Nothing else reaches it, so what C code calls "inherited" is only that.
 //!
 //! The other program finds its open files on the start page, among the capabilities. The
@@ -15,7 +16,7 @@
 use crate::{
     Local,
     descriptors::{self, MAX_DESCRIPTORS, Open, ServedFile, What},
-    downloads::{self, Identity},
+    downloads::{self, Hatpak, Identity},
     events::wait,
     files::{self, Failure, Kind, Name},
     heap,
@@ -420,6 +421,8 @@ struct Unknown {
     scripts: Vec<Name>,
     /// A directory of its own.
     directory: Option<Name>,
+    /// Only if it was installed.
+    hatpak: Option<Hatpak>,
 }
 
 impl Command<'_> {
@@ -432,8 +435,20 @@ impl Command<'_> {
 /// an argument for it, so it must not get more this way than it has itself.
 fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
     const MARK: &[u8] = b"#!";
-    let mut scripts = Vec::new();
     let first = command.name;
+    if let Some(hatpak) = Hatpak::find(&first, || Ok(read_all(&first)?.1))? {
+        let file = read_all(&hatpak.program)?.1;
+        command.name = hatpak.program;
+        command.unknown = Some(Unknown {
+            first,
+            identity: hatpak.identity.clone(),
+            scripts: Vec::new(),
+            directory: downloads::directory_for(&first, hatpak.identity.clone()),
+            hatpak: Some(hatpak),
+        });
+        return Ok(file);
+    }
+    let mut scripts = Vec::new();
     let mut is_known = is_installed(&command.name);
     let mut identity = Identity::default();
     let mut file = read_all(&command.name)?.1;
@@ -468,6 +483,7 @@ fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
         identity: identity.clone(),
         scripts,
         directory: downloads::directory_for(&first, identity),
+        hatpak: None,
     });
     Ok(file)
 }
@@ -476,11 +492,14 @@ fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
 /// a text, and what [`Needs::for_download`] leaves of it.
 fn asked_by(command: &Command, unknown: &Unknown) -> Rc<Vec<u8>> {
     let nothing = || Rc::new(Vec::from(UNKNOWN));
-    let path = [b"/", unknown.first.get(), rt::shell::NEEDS.as_bytes()].concat();
-    let Ok(file) = Name::new(&path)
-        .map_err(|why| why as i32)
-        .and_then(|name| read_all(&name))
-    else {
+    let path = match &unknown.hatpak {
+        Some(hatpak) => Ok(hatpak.needs),
+        None => {
+            let path = [b"/", unknown.first.get(), rt::shell::NEEDS.as_bytes()].concat();
+            Name::new(&path).map_err(|why| why as i32)
+        }
+    };
+    let Ok(file) = path.and_then(|name| read_all(&name)) else {
         return nothing();
     };
     let text = str::from_utf8(&file.1).ok();
@@ -525,7 +544,10 @@ fn may_have(command: &Command, unknown: &Unknown, needs: &Needs) -> Result<bool,
     let wants = wants.concat();
     let name = downloads::label(&unknown.first);
     let id = unknown.identity.question(&wants);
-    let path = path_for_people(&unknown.first);
+    let path = match &unknown.hatpak {
+        Some(hatpak) => hatpak.origin.clone(),
+        None => path_for_people(&unknown.first),
+    };
     let text = alloc::format!("id {id}\nname {name}\npath {path}\n{wants}");
     let why = match start::capability(PERMISSIONS) {
         Err(_) => String::from("nothing here can ask you"),
@@ -662,12 +684,16 @@ pub enum NotStarted {
 }
 
 /// Starts an installed program that opens windows, for someone who only knows its name. It
-/// has no terminal and no arguments.
+/// has no terminal and no arguments. Programs of the system come before those that the user
+/// installed.
 pub fn start_program(name: &str) -> Result<(), NotStarted> {
     let _lock = hold();
     let path = [b"/", PROGRAMS, name.as_bytes()].concat();
     let path = Name::new(&path).map_err(|_| NotStarted::Unknown)?;
-    let text = needs_of(&path).map_err(|_| NotStarted::Unknown)?;
+    let (path, text) = match needs_of(&path) {
+        Ok(text) => (path, text),
+        Err(_) => installed(name).ok_or(NotStarted::Unknown)?,
+    };
     let needs = str::from_utf8(&text).ok().map(Needs::parse);
     if !matches!(needs, Some(Ok(needs)) if needs.window) {
         return Err(NotStarted::Unknown);
@@ -684,6 +710,13 @@ pub fn start_program(name: &str) -> Result<(), NotStarted> {
         unknown: None,
     };
     spawn(command).map(|_| ()).map_err(NotStarted::Failed)
+}
+
+/// A program that the user installed, and what it says that it needs.
+fn installed(name: &str) -> Option<(Name, Rc<Vec<u8>>)> {
+    let path = Hatpak::path(name)?;
+    let hatpak = Hatpak::find(&path, || Ok(read_all(&path)?.1)).ok()??;
+    Some((path, read_all(&hatpak.needs).ok()?.1))
 }
 
 /// Gets news when a program that this one started ended, for a service that waits for
@@ -822,7 +855,7 @@ fn start_in(
     }
     fits = fits.and(page.variable("PWD", current));
     if command.unknown.is_some()
-        && needs.only().next().is_some()
+        && needs.only().any(|path| path.starts_with("~/"))
         && let Some(home) = downloads::home().and_then(|home| home.to_str().ok())
     {
         fits = fits.and(page.variable(USER_HOME, home));
@@ -934,6 +967,14 @@ fn start_in(
         && let Some(grant) = share_directory(name)
     {
         let result = give(path, grant.0, rights::SEND);
+        let _ = delete(grant.0);
+        result?;
+    }
+    if let Some(unknown) = &command.unknown
+        && let Some(hatpak) = &unknown.hatpak
+        && let Some(grant) = share_file(&hatpak.files, rights::READ)
+    {
+        let result = give(Hatpak::APP, grant.0, rights::SEND);
         let _ = delete(grant.0);
         result?;
     }
@@ -1169,8 +1210,12 @@ fn share_only(path: &str) -> Option<(String, Endpoint)> {
     let path = match path.strip_prefix("~/") {
         Some(rest) => {
             let path = alloc::format!("{}/{rest}", downloads::home()?.to_str().ok()?);
-            // It may be there already.
-            let _ = paths::make_directory(&Name::new(path.as_bytes()).ok()?);
+            // Some of these may be there already.
+            let above = path.len() - rest.len();
+            let ends = rest.match_indices('/').map(|(end, _)| above + end);
+            for end in ends.chain([path.len()]) {
+                let _ = paths::make_directory(&Name::new(&path.as_bytes()[..end]).ok()?);
+            }
             path
         }
         None => String::from(path),

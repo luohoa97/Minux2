@@ -345,7 +345,7 @@ impl<'a> Iterator for Entries<'a> {
 
 /// Asks for a grant of an absolute path, with the [`ROOT`] capability. There is
 /// none if the service refuses, for example because the path doesn't exist. If the grant
-/// is to write there, missing directories get made first.
+/// is to write there, or in a home, missing directories get made first.
 pub fn grant(
     root: Endpoint,
     path: &str,
@@ -356,10 +356,8 @@ pub fn grant(
     let place = bytes.get_mut(..path.len()).ok_or(Error::TooLong)?;
     place.copy_from_slice(path.as_bytes());
     let (words, _) = bytes.as_chunks::<8>();
-    let missing = match rights & rights::WRITE {
-        0 => 0,
-        _ => MAKE,
-    };
+    let makes = rights & rights::WRITE != 0 || path.starts_with(HOMES);
+    let missing = if makes { MAKE } else { 0 };
     let request = Message {
         label: GRANT | u64::from(rights) << 32 | missing,
         words: core::array::from_fn(|i| u64::from_le_bytes(words[i])),
