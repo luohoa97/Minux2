@@ -45,7 +45,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/terminal/` | The terminal: draws text in a window or on the whole screen, and takes the keys for the shell and its programs. What escape codes do is in `user/rt/vt/`, with unit tests that run on your computer |
 | `user/window/` | A library for programs that run in a window |
 | `user/files/` | The file service. Its rules are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
-| `user/ext2/` | The ext2 file system, with unit tests that run on your computer. The build uses it too, to make disks |
+| `user/ext2/` | The ext2 file system, with ext3's journal, and with unit tests that run on your computer. The build uses it too, to make disks |
 | `user/store/` | Keeps the files of `/usr` and checks them against their hashes, with unit tests that run on your computer. The build uses it too |
 | `user/signed/` | Decides which signed versions a computer takes, with unit tests that run on your computer. Only the build uses it so far |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
@@ -199,14 +199,16 @@ When something changed since the last `cargo xtask run`, the new version goes fi
 
 `run weston`, `run console`, `run headless` and `run blood` each have their own disk with their own versions. `run headless` has no screen to show the menu on, so it always starts the newest. `cargo clean` deletes all of these disks, but not `disk.img`.
 
-`disk.img` has an ext2 file system, so Linux can open it while Minux isn't running:
+`disk.img` has an ext3 file system, so Linux can open it while Minux isn't running:
 
 ```sh
 debugfs -R 'ls -l /users' disk.img      # look inside
 sudo mount -o loop disk.img /mnt        # or mount it
 ```
 
-To start over, delete `disk.img`. A change reaches the disk before the program that made it goes on, and about half a second later it's also safe from a power cut. There is no journal: if Minux stops in the middle of a change, files stay whole, but some space can stay taken until `e2fsck -f disk.img` frees it.
+To start over, delete `disk.img`. Changes collect in memory for half a second, or up to five if the disk is slow, or until a program calls `fsync`. Then they all go to the journal on the disk first, and to their places after that. If Minux or your computer stops at any moment, the next start finishes or drops the last changes as a whole, so files and directories stay in order. You only lose those last moments.
+
+An older `disk.img` without a journal gets one the next time Minux starts, and keeps all its files. If the disk is too full for the 4 MB, it works as before, and Minux says so.
 
 The driver in `user/disk/` only moves blocks, and runs once per disk. A disk reads and writes memory by itself, and there is no IOMMU to limit it, so that driver is as trusted as the kernel. Init resets the disk before it frees the memory of a driver that crashed.
 

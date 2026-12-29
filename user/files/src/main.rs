@@ -16,7 +16,7 @@ mod memory;
 mod programs;
 
 use abi::{Error, rights};
-use core::num::NonZeroU32;
+use core::{num::NonZeroU32, ops::RangeInclusive};
 use disk::DiskDriver;
 use files_core::{
     server::{Client, Grant, Server},
@@ -28,8 +28,8 @@ use rt::{
     Extra, Log, Message, Received, clock, date_at_boot,
     files::{
         ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, LIST,
-        MAKE_DIRECTORY, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT, SHARE, STATUS,
-        WRITE,
+        MAKE_DIRECTORY, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT, SAVE, SHARE,
+        STATUS, WRITE,
     },
     loader::map_whole_file,
     object::{copy, delete},
@@ -53,9 +53,13 @@ const USR_LIST: u64 = EXTRAS + 5;
 const IMAGE_START: u64 = 0x40_0000_0000;
 const USR_LIST_START: u64 = 0x48_0000_0000;
 
-/// How often it looks for programs that are gone, and makes sure that changes stay on
-/// the disk, in milliseconds.
+/// How often it looks for programs that are gone, in milliseconds.
 const CHECK_EVERY: NonZeroU32 = NonZeroU32::new(500).unwrap();
+/// How long changes to the disk wait until they are safe, in milliseconds. Programs can't
+/// use files meanwhile, so if a disk is slow at this, they wait [`PAUSE`] times as long as
+/// it took the last time, within these limits.
+const SAVE_AFTER: RangeInclusive<u64> = 500..=5000;
+const PAUSE: u64 = 10;
 
 /// Marks the badge of a grant. Init's own badges are small numbers.
 const IS_GRANT: u64 = 1 << 62;
@@ -164,16 +168,22 @@ fn run() -> Result<(), Error> {
     };
     service::ready()?;
 
-    let mut next_check = 0;
+    let (mut next_check, mut next_save) = (0, 0);
     loop {
         if clock() >= next_check {
             service.programs.free_dead(&mut service.server)?;
-            if let Err(problem) = service.server.settle(clock())
+            next_check = clock() + u64::from(CHECK_EVERY.get());
+        }
+        let start = clock();
+        if start >= next_save {
+            if let Err(problem) = service.server.keep_safe(clock())
                 && core::mem::take(&mut disk_works)
             {
                 let _ = LOG.line(format_args!("files: the disk failed: {problem:?}"));
             }
-            next_check = clock() + u64::from(CHECK_EVERY.get());
+            let now = clock();
+            let pause = PAUSE * (now - start);
+            next_save = now + pause.clamp(*SAVE_AFTER.start(), *SAVE_AFTER.end());
         }
         match CALLS.recv_for(true, CHECK_EVERY) {
             Ok(request) => {
@@ -357,6 +367,10 @@ impl Service {
             }
             RESIZE => {
                 server.resize(client, open, a, now)?;
+                [0; 2]
+            }
+            SAVE => {
+                server.save(client, open)?;
                 [0; 2]
             }
             SHARE => return send_grant(server.share(client, open, a as u8)?),

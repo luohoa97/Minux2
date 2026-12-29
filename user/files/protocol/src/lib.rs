@@ -55,6 +55,9 @@ pub const RENAME: u64 = 26;
 pub const RESIZE: u64 = 27;
 /// Words: what is open, and the rights to pass on. Returns a grant.
 pub const SHARE: u64 = 28;
+/// Words: what is open. Returns once all changes so far, from anyone, stay even without
+/// power.
+pub const SAVE: u64 = 29;
 
 /// The badge of the capability that may use [`GRANT`]. Only init has it.
 pub const ROOT: u64 = u64::MAX;
