@@ -47,6 +47,10 @@ pub fn handle(frame: *mut TrapFrame) {
                 (*frame).r10 = address;
             }
         }),
+        abi::CPU_TIME => cpu_time(a).map(|time| {
+            // SAFETY: as above.
+            unsafe { (*frame).rdi = time };
+        }),
         abi::WATCH => watch(a, b),
         abi::SET_THREAD_POINTER => thread::set_thread_pointer(a),
         abi::BIND => bind(a, b),
@@ -292,6 +296,16 @@ fn status(thread: u64) -> Result<[u64; 4], Error> {
             fault.address.unwrap_or(0),
         ],
     })
+}
+
+fn cpu_time(thread: u64) -> Result<u64, Error> {
+    let slot = if thread == abi::OWN_THREAD {
+        thread::current()
+    } else {
+        let find = |kernel: &mut Kernel| kernel.find(thread, Kind::Thread, Rights::READ);
+        thread::slot(kernel::with(find)?).ok_or(Error::BadHandle)?
+    };
+    Ok(thread::cpu_time(slot))
 }
 
 fn bind(interrupt: u64, notification: u64) -> Result<(), Error> {

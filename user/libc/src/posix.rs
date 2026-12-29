@@ -404,6 +404,13 @@ impl Time {
         }
     }
 
+    fn from_microseconds(all: u64) -> Self {
+        Self {
+            seconds: (all / 1_000_000) as i64,
+            nanoseconds: (all % 1_000_000 * 1000) as i64,
+        }
+    }
+
     /// Rounded up, so that nothing happens too early. There are none if it makes no
     /// sense.
     pub fn milliseconds(&self) -> Option<u64> {
@@ -415,6 +422,9 @@ impl Time {
 }
 
 const CLOCK_REALTIME: i32 = 0;
+const CLOCK_PROCESS_CPUTIME_ID: i32 = 2;
+/// The kernel only knows the sum of all threads, so this gets that, too.
+const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
 const CLOCK_REALTIME_COARSE: i32 = 5;
 
 /// Whether this clock knows the date. The others start at boot.
@@ -427,9 +437,15 @@ pub fn has_date(clock: i32) -> bool {
 /// `result` must be valid for a write.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn clock_gettime(clock: i32, result: *mut Time) -> i32 {
-    let time = if has_date(clock) { now() } else { rt::clock() };
+    let time = match clock {
+        CLOCK_PROCESS_CPUTIME_ID | CLOCK_THREAD_CPUTIME_ID => {
+            Time::from_microseconds(crate::system::own_cpu_time())
+        }
+        _ if has_date(clock) => Time::from_milliseconds(now()),
+        _ => Time::from_milliseconds(rt::clock()),
+    };
     // SAFETY: the caller guarantees it.
-    unsafe { result.write(Time::from_milliseconds(time)) };
+    unsafe { result.write(time) };
     0
 }
 

@@ -180,6 +180,12 @@ pub const MAP_FIRMWARE: u64 = 40;
 /// has a large region can look after more pieces than it has handles.
 pub const REGION_AT: u64 = 41;
 
+/// Returns how long CPUs have worked for a program, in microseconds, in `rdi`. That
+/// includes the kernel's work for it. The program is the one that the thread in `rdi`
+/// belongs to, which needs the read right, or the caller's own for [`OWN_THREAD`]. All
+/// threads in the same address space count, also those that ended.
+pub const CPU_TIME: u64 = 42;
+
 pub const FILE_NAME: usize = 16;
 
 /// The version of Minux. The kernel and all programs are built together, and the
@@ -198,6 +204,7 @@ pub const CLOCK_STEP: u64 = 10;
 pub const NO_CAPABILITY: u64 = u64::MAX;
 pub const ACCEPT_CAPABILITY: u64 = 1 << 8;
 pub const OWN_TABLE: u64 = u64::MAX;
+pub const OWN_THREAD: u64 = u64::MAX;
 
 /// How many handles a program has.
 pub const HANDLES: usize = 256;

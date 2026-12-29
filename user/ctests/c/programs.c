@@ -8,8 +8,11 @@
 #include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <sys/select.h>
+#include <sys/times.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -117,6 +120,37 @@ static void test_early_end(void) {
     int status;
     CHECK(waitpid(a, &status, 0) == a);
     CHECK(status != 0);
+}
+
+static long microseconds(struct timeval time) {
+    return time.tv_sec * 1000000 + time.tv_usec;
+}
+
+/* Programs only use time while a CPU works for them. */
+static void test_cpu_time(void) {
+    struct timespec pause = {.tv_nsec = 500000000};
+    clock_t before = clock();
+    nanosleep(&pause, NULL);
+    CHECK(clock() - before < 250000);
+    before = clock();
+    while (clock() - before < 200000) {
+    }
+    struct rusage own, one, all;
+    CHECK(getrusage(RUSAGE_SELF, &own) == 0);
+    CHECK(microseconds(own.ru_utime) >= 200000);
+
+    CHECK(getrusage(RUSAGE_CHILDREN, &all) == 0);
+    long sum = microseconds(all.ru_utime);
+    pid_t process = START(-1, -1, "sleep", "1");
+    int status = -1;
+    CHECK(wait4(process, &status, 0, &one) == process && status == 0);
+    long used = microseconds(one.ru_utime);
+    CHECK(used > 0 && used < 700000);
+    CHECK(getrusage(RUSAGE_CHILDREN, &all) == 0);
+    CHECK(microseconds(all.ru_utime) == sum + used);
+    struct tms times_used;
+    CHECK(times(&times_used) > 0 && times_used.tms_utime >= 20);
+    CHECK(times_used.tms_cutime == (sum + used) / 10000);
 }
 
 static volatile sig_atomic_t ended;
@@ -301,6 +335,7 @@ int test_programs(void) {
         test_files_and_waiting();
         test_failures();
     }
+    test_cpu_time();
     test_many();
     test_downloads();
     return failures;

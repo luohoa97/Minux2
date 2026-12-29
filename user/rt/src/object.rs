@@ -232,6 +232,12 @@ pub enum Status {
     },
 }
 
+/// How long CPUs have worked for the program that a thread belongs to, in microseconds, or
+/// for this one with [`abi::OWN_THREAD`].
+pub fn cpu_time(thread: u64) -> Result<u64, Error> {
+    value(abi::CPU_TIME, [thread, 0, 0, 0])
+}
+
 pub fn status(thread: u64) -> Result<Status, Error> {
     // SAFETY: only returns values.
     let [state, code, error, address] = unsafe { syscall(abi::STATUS, [thread, 0, 0, 0, 0, 0]) }?;

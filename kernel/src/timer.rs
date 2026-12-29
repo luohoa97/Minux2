@@ -19,6 +19,8 @@ const TIMER_LINE: u16 = 0;
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
 static DATE_AT_BOOT: AtomicU64 = AtomicU64::new(0);
+/// What [`cycles`] said when the tick started.
+static CYCLES_AT_BOOT: AtomicU64 = AtomicU64::new(0);
 
 /// Starts the tick. Interrupts arrive once the kernel turns them on.
 ///
@@ -39,12 +41,29 @@ pub unsafe fn init() {
         outb(PIT_COMMAND, 0x34); // channel 0, both bytes, rate generator
         outb(PIT_CHANNEL_0, low);
         outb(PIT_CHANNEL_0, high);
+        CYCLES_AT_BOOT.store(cycles(), Ordering::Relaxed);
     }
 }
 
 pub fn on_interrupt() {
     TICKS.fetch_add(1, Ordering::Relaxed);
     interrupts::end(TIMER_LINE);
+}
+
+/// A counter that goes up at a steady rate. Only two values from the same CPU can be
+/// compared exactly.
+pub fn cycles() -> u64 {
+    // SAFETY: every CPU that the kernel supports has this counter.
+    unsafe { core::arch::x86_64::_rdtsc() }
+}
+
+/// How long a number of [`cycles`] is, going by how many there were since boot. It gets
+/// more exact with time.
+pub fn microseconds(count: u64) -> u64 {
+    let since_boot = cycles().saturating_sub(CYCLES_AT_BOOT.load(Ordering::Relaxed));
+    let time = u128::from(clock()) * 1000;
+    let result = u128::from(count) * time / u128::from(since_boot.max(1));
+    u64::try_from(result).unwrap_or(u64::MAX)
 }
 
 const MS_PER_TICK: u64 = 1000 / TICKS_PER_SECOND;

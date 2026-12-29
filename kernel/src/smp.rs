@@ -16,7 +16,7 @@ use crate::{
     memory::Memory,
     paging, println,
     thread::{self, SpawnError},
-    trap,
+    timer, trap,
 };
 use core::{
     arch::{asm, naked_asm},
@@ -227,11 +227,12 @@ pub fn start_others(memory: &mut Memory) -> Result<(), SpawnError> {
         started += 1;
     }
     COUNT.store(count, Ordering::Relaxed);
-    // SAFETY: every CPU that the kernel supports has this counter.
-    let now = || unsafe { core::arch::x86_64::_rdtsc() };
-    let start = now();
+    let start = timer::cycles();
     while ARRIVED.load(Ordering::Acquire) != started {
-        assert!(now().wrapping_sub(start) < PATIENCE, "a CPU doesn't start");
+        assert!(
+            timer::cycles().wrapping_sub(start) < PATIENCE,
+            "a CPU doesn't start"
+        );
         hint::spin_loop();
     }
     println!("CPUs: {count}");
