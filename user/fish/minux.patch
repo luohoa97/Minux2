@@ -7,7 +7,7 @@
 +    // Minux has no fork. Its C library gives the terminal to a job in tcsetpgrp(), and until
 +    // then a program that reads from it waits. File actions there keep a file that is copied
 +    // to its own number.
-+    if cfg!(minux) {
++    if cfg!(target_vendor = "minux") {
 +        return true;
 +    }
 +
