@@ -16,9 +16,16 @@ pub const POOL: &str = "pool";
 pub const NETWORK: &str = "network";
 /// Lets the program play [sound](crate::sound).
 pub const SOUND: &str = "sound";
+/// Lets the program use the graphics card for [3D](crate::gpu3d).
+pub const GPU: &str = "gpu";
 /// Lets the program ask the user for a file. See [`crate::picker`]. Shells get the one
 /// that introduces programs.
 pub const PICKER: &str = "picker";
+/// Lets a shell ask the user what a downloaded program may do. See [`crate::permissions`].
+/// Programs that show and forget the answers get one that can only do that.
+pub const PERMISSIONS: &str = "permissions";
+/// Starts other programs. See [`crate::launcher`].
+pub const LAUNCHER: &str = "launcher";
 /// Comes after the name of a program, and makes that the file of its needs.
 pub const NEEDS: &str = ".needs";
 
@@ -32,6 +39,8 @@ pub const POWER: &str = "power";
 pub const NAMES: &str = "names";
 /// What the [pool](crate::pool) gives out, which only the service for that gets.
 pub const POOL_MEMORY: &str = "pool-memory";
+/// Where others call this program, if it's a service that may hand out ways to do that.
+pub const ENDPOINT: &str = "endpoint";
 /// The list of [`crate::services`]. Programs can get it from a shell, too.
 pub const SERVICES: &str = "services";
 /// The names of the programs that a shell started. See [`crate::services::Programs`].

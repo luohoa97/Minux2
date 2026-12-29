@@ -1,4 +1,4 @@
-/* What labwc lets a program do, by the rights that init gave it. */
+/* What a compositor lets a program do, by the rights that init gave it. */
 
 #include "tests.h"
 
@@ -28,6 +28,8 @@ static const struct {
     {"ext_session_lock_manager_v1", NOBODY},
     {"zwlr_output_manager_v1", NOBODY},
     {"zwlr_output_power_manager_v1", NOBODY},
+    /* Ask the user something in the name of the system. */
+    {"minux_prompt_v1", NOBODY},
 };
 enum { POWERS = sizeof powers / sizeof *powers, MOST = 100 };
 
@@ -90,7 +92,8 @@ static bool look(void) {
     return true;
 }
 
-int test_rights(unsigned rights) {
+/* It has to hide at least so many globals. */
+int test_rights(unsigned rights, unsigned least) {
     wl_log_set_handler_client(complain);
     if (!look())
         return failures;
@@ -115,7 +118,7 @@ int test_rights(unsigned rights) {
             failures++;
         }
     }
-    CHECK(hidden >= 5);
+    CHECK(hidden >= least);
     printf("rights %u show %u, and %u others can't be used\n", rights, count, hidden);
     return failures;
 }

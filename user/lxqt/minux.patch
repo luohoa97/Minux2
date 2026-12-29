@@ -87,22 +87,6 @@ index 2593bfe..c2ccd4c 100644
  
  configure_package_config_file(
      "${CMAKE_CURRENT_SOURCE_DIR}/cmake/lxqt-config.cmake.in"
-diff --git a/liblxqt/lxqtapplication.cpp b/liblxqt/lxqtapplication.cpp
-index 2917c29..7584e44 100644
---- a/liblxqt/lxqtapplication.cpp
-+++ b/liblxqt/lxqtapplication.cpp
-@@ -60,6 +60,11 @@ Application::Application(int &argc, char** argv)
-     setWindowIcon(QIcon(QFile::decodeName(LXQT_GRAPHICS_DIR) + "/lxqt_logo.png"_L1));
-     connect(Settings::globalSettings(), &GlobalSettings::lxqtThemeChanged, this, &Application::updateTheme);
-     updateTheme();
-+    // Elsewhere, LXQt's plugin for Qt does this.
-+    QIcon::setThemeName(Settings::globalSettings()->value("icon_theme"_L1).toString());
-+    connect(Settings::globalSettings(), &GlobalSettings::iconThemeChanged, this, [] {
-+        QIcon::setThemeName(Settings::globalSettings()->value("icon_theme"_L1).toString());
-+    });
- }
- 
- Application::Application(int &argc, char** argv, bool handleQuitSignals)
 diff --git a/liblxqt/lxqtprogramfinder.cpp b/liblxqt/lxqtprogramfinder.cpp
 index d2de1b9..ab5cf5b 100644
 --- a/liblxqt/lxqtprogramfinder.cpp
@@ -130,6 +114,21 @@ index d2de1b9..ab5cf5b 100644
 +    // There is no shell that could expand anything in it.
 +    return QProcess::splitCommand(command).value(0);
  }
+diff --git a/liblxqt/lxqtsingleapplication.cpp b/liblxqt/lxqtsingleapplication.cpp
+index 104c6e6..742d310 100644
+--- a/liblxqt/lxqtsingleapplication.cpp
++++ b/liblxqt/lxqtsingleapplication.cpp
+@@ -55,7 +55,9 @@ SingleApplication::SingleApplication(int &argc, char **argv, StartOptions option
+         /* ExitOnDBusFailure is the default. Any value other than
+            NoExitOnDBusFailure will be taken as ExitOnDBusFailure (the default).
+          */
+-        if (options == NoExitOnDBusFailure) {
++        // Minux has no bus yet. Without one, a program can be open more than once.
++        Q_UNUSED(options)
++        if (true) {
+             qDebug() << Q_FUNC_INFO << errorMessage;
+             return;
+         } else {
 diff --git a/libqtxdg/CMakeLists.txt b/libqtxdg/CMakeLists.txt
 index e8760d2..f00a690 100644
 --- a/libqtxdg/CMakeLists.txt
@@ -234,7 +233,7 @@ index 4ea6552..363c6e0 100644
 +# Always the same place on Minux.
 +set(LXQT_ETC_XDG_DIR "/etc/xdg" CACHE FILEPATH "Location of the LXQt XDG system-wide configuration files")
 diff --git a/lxqt-build-tools/cmake/modules/LXQtTranslateDesktop.cmake b/lxqt-build-tools/cmake/modules/LXQtTranslateDesktop.cmake
-index 0a6d8b6..890a014 100644
+index 0a6d8b6..1a8f8dc 100644
 --- a/lxqt-build-tools/cmake/modules/LXQtTranslateDesktop.cmake
 +++ b/lxqt-build-tools/cmake/modules/LXQtTranslateDesktop.cmake
 @@ -32,7 +32,6 @@
@@ -245,7 +244,7 @@ index 0a6d8b6..890a014 100644
  
  function(lxqt_translate_desktop _RESULT)
      # Parse arguments ***************************************
-@@ -81,24 +80,11 @@ function(lxqt_translate_desktop _RESULT)
+@@ -81,24 +80,17 @@ function(lxqt_translate_desktop _RESULT)
          #.......................................
          set(_outFile "${CMAKE_CURRENT_BINARY_DIR}/${_fileName}.${_fileExt}")
  
@@ -268,10 +267,16 @@ index 0a6d8b6..890a014 100644
 -            )
 -        endif ()
 +        # Only the English texts.
-+        file(STRINGS ${_inFile} _lines ENCODING UTF-8)
-+        list(FILTER _lines EXCLUDE REGEX "#TRANSLATIONS_DIR=")
-+        list(JOIN _lines "\n" _text)
-+        file(CONFIGURE OUTPUT ${_outFile} CONTENT "${_text}\n" @ONLY)
++        file(READ ${_inFile} _text)
++        string(REGEX REPLACE "#TRANSLATIONS_DIR=[^\n]*" "" _text "${_text}")
++        set(_names "${_translationDir}/${_fileName}.${_fileExt}.yaml")
++        if (EXISTS ${_names})
++            file(READ ${_names} _names)
++            string(REGEX REPLACE "Desktop Entry/([A-Za-z]+): \"([^\n]*)\"" "\\1=\\2" _names "${_names}")
++            string(REGEX REPLACE "\n+$" "" _text "${_text}")
++            string(APPEND _text "\n${_names}")
++        endif()
++        file(CONFIGURE OUTPUT ${_outFile} CONTENT "${_text}" @ONLY)
  
          set(__result ${__result} ${_outFile})
      endforeach()
@@ -354,6 +359,107 @@ index 9482889..9e1d9f6 100644
 -    set(${qmFiles} ${QM} PARENT_SCOPE)
 +    set(${qmFiles} "" PARENT_SCOPE)
  endfunction()
+diff --git a/lxqt-config/CMakeLists.txt b/lxqt-config/CMakeLists.txt
+index fdee204..81cb877 100644
+--- a/lxqt-config/CMakeLists.txt
++++ b/lxqt-config/CMakeLists.txt
+@@ -52,7 +52,7 @@ add_definitions(
+ include(LXQtTranslate)
+ 
+ add_subdirectory(src)
+-if (WITH_INPUT OR WITH_APPEARANCE)
++if (WITH_INPUT)
+     add_subdirectory(liblxqt-config-cursor)
+ endif()
+ if (WITH_INPUT)
+@@ -74,8 +74,3 @@ if (WITH_LOCALE)
+     add_subdirectory(lxqt-config-locale)
+ endif()
+ 
+-install(FILES
+-    man/lxqt-config.1
+-    DESTINATION "${CMAKE_INSTALL_MANDIR}/man1"
+-    COMPONENT Runtime
+-)
+diff --git a/lxqt-config/lxqt-config-appearance/CMakeLists.txt b/lxqt-config/lxqt-config-appearance/CMakeLists.txt
+index 2d456bb..56fbd5b 100644
+--- a/lxqt-config/lxqt-config-appearance/CMakeLists.txt
++++ b/lxqt-config/lxqt-config-appearance/CMakeLists.txt
+@@ -59,11 +59,6 @@ add_executable(lxqt-config-appearance
+     ${DESKTOP_FILES}
+ )
+ 
+-target_include_directories(lxqt-config-appearance
+-    PRIVATE
+-        "${CMAKE_CURRENT_SOURCE_DIR}/../liblxqt-config-cursor"
+-)
+-
+ target_link_libraries(lxqt-config-appearance
+     PRIVATE
+         Qt6::GuiPrivate
+@@ -71,7 +66,6 @@ target_link_libraries(lxqt-config-appearance
+         Qt6::Widgets
+         Qt6::Xml
+         lxqt
+-        lxqt-config-cursor
+ )
+ 
+ set_target_properties("lxqt-config-appearance"
+@@ -90,8 +84,3 @@ install(FILES
+     COMPONENT Runtime
+ )
+ 
+-install(FILES
+-    man/lxqt-config-appearance.1
+-    DESTINATION "${CMAKE_INSTALL_MANDIR}/man1"
+-    COMPONENT Runtime
+-)
+diff --git a/lxqt-config/lxqt-config-appearance/main.cpp b/lxqt-config/lxqt-config-appearance/main.cpp
+index 6a972a2..472ccbc 100644
+--- a/lxqt-config/lxqt-config-appearance/main.cpp
++++ b/lxqt-config/lxqt-config-appearance/main.cpp
+@@ -38,9 +38,6 @@
+ #include "styleconfig.h"
+ #include "fontsconfig.h"
+ #include "configothertoolkits.h"
+-#include "gtkconfig.h"
+-
+-#include "../liblxqt-config-cursor/selectwnd.h"
+ 
+ int main (int argc, char **argv)
+ {
+@@ -104,21 +101,7 @@ int main (int argc, char **argv)
+         dialog->enableButton(QDialogButtonBox::Apply, true);
+     });
+ 
+-    /*** Cursor Theme ***/
+-    SelectWnd* cursorPage = new SelectWnd(sessionSettings, dialog);
+-    cursorPage->setCurrent();
+-    dialog->addPage(cursorPage, QObject::tr("Cursor"), QStringList() << QStringLiteral("input-mouse") << QStringLiteral("preferences-desktop"));
+-    QObject::connect(cursorPage, &SelectWnd::settingsChanged, dialog, [dialog] {
+-            dialog->enableButton(QDialogButtonBox::Apply, true);
+-            });
+-
+-    /*** GTK Theme ***/
+-    GTKConfig* GTKPage = new GTKConfig(&mConfigAppearanceSettings, configOtherToolKits, dialog);
+-    dialog->addPage(GTKPage, QObject::tr("GTK Style"), QStringList() << QStringLiteral("gtk-preferences") << QStringLiteral("preferences-desktop"));
+-    QObject::connect(dialog, &LXQt::ConfigDialog::reset, GTKPage, &GTKConfig::initControls);
+-    QObject::connect(GTKPage, &GTKConfig::settingsChanged, dialog, [dialog] {
+-        dialog->enableButton(QDialogButtonBox::Apply, true);
+-    });
++    // No pages for cursors, which need Xcursor, and for GTK, which needs gsettings.
+ 
+     // apply all changes on clicking Apply
+     QObject::connect(dialog, &LXQt::ConfigDialog::clicked, [=] (QDialogButtonBox::StandardButton btn) {
+@@ -128,8 +111,6 @@ int main (int argc, char **argv)
+             iconPage->applyIconTheme();
+             themePage->applyLxqtTheme();
+             fontsPage->updateQtFont();
+-            cursorPage->applyCusorTheme();
+-            GTKPage->applyGTKStyle();
+             stylePage->applyStyle(); // Cursor and font have to be set before style
+             // disable Apply button after changes are applied
+             dialog->enableButton(btn, false);
 diff --git a/lxqt-globalkeys/CMakeLists.txt b/lxqt-globalkeys/CMakeLists.txt
 index f13b3f3..ed6cd85 100644
 --- a/lxqt-globalkeys/CMakeLists.txt
@@ -387,18 +493,10 @@ index de73f23..bc2bc89 100644
      target_link_libraries(${NAME}
          Qt6::Widgets
 diff --git a/lxqt-panel/panel/CMakeLists.txt b/lxqt-panel/panel/CMakeLists.txt
-index 99b1af1..05f10d1 100644
+index 99b1af1..77817ce 100644
 --- a/lxqt-panel/panel/CMakeLists.txt
 +++ b/lxqt-panel/panel/CMakeLists.txt
-@@ -32,6 +32,7 @@ set(PUB_HEADERS
- )
- 
- set(SOURCES
-+    ${MINUX_GLUE}/messages.c
-     main.cpp
-     panelpluginsmodel.cpp
-     windownotifier.cpp
-@@ -108,6 +109,11 @@ target_link_libraries(${PROJECT}
+@@ -108,6 +108,11 @@ target_link_libraries(${PROJECT}
      KF6::WindowSystem
      LayerShellQt::Interface
      ${STATIC_PLUGINS}
@@ -699,6 +797,222 @@ index 51a3237..252ed22 100644
      mWMBackend->setParent(q_ptr);
  }
  
+diff --git a/lxqt-qtplugin/CMakeLists.txt b/lxqt-qtplugin/CMakeLists.txt
+index e413f45..e6dcd4f 100644
+--- a/lxqt-qtplugin/CMakeLists.txt
++++ b/lxqt-qtplugin/CMakeLists.txt
+@@ -26,19 +26,6 @@ find_package(Qt6XdgIconLoader ${QTXDG_MINIMUM_VERSION} REQUIRED)
+ find_package(Qt6GuiPrivate REQUIRED)
+ 
+ find_package(lxqt2-build-tools ${LXQTBT_MINIMUM_VERSION} REQUIRED)
+-find_package(dbusmenu-lxqt ${DBUSMENU_MINIMUM_VERSION} REQUIRED)
+-find_package(fm-qt6 ${FMQT_MINIMUM_VERSION} REQUIRED)
+-
+-get_target_property(LIB_FM_QT_CONFIGURATIONS fm-qt6 IMPORTED_CONFIGURATIONS)
+-if (LIB_FM_QT_CONFIGURATIONS)
+-    # Extract the .soname from the first configuration found.
+-    # We don't use configuration mapping. Any config serves the purpose
+-    list(GET LIB_FM_QT_CONFIGURATIONS 0 LIB_FM_QT_FIRST_CONFIGURATION)
+-    get_target_property(LIB_FM_QT_SONAME fm-qt6 IMPORTED_SONAME_${LIB_FM_QT_FIRST_CONFIGURATION})
+-else()
+-    message(ERROR "libfm-qt, but no configuration found. Check your libfm-qt installation.")
+-endif()
+-mark_as_advanced(LIB_FM_QT_SONAME)
+ 
+ include(LXQtPreventInSourceBuilds)
+ include(LXQtCompilerSettings NO_POLICY_SCOPE)
+diff --git a/lxqt-qtplugin/src/CMakeLists.txt b/lxqt-qtplugin/src/CMakeLists.txt
+index 6bcd84e..071067e 100644
+--- a/lxqt-qtplugin/src/CMakeLists.txt
++++ b/lxqt-qtplugin/src/CMakeLists.txt
+@@ -5,31 +5,21 @@ include_directories(
+ 
+ set(qtlxqt_HDRS
+     lxqtplatformtheme.h
+-    lxqtsystemtrayicon.h
+-    statusnotifieritem/statusnotifieritem.h
+-    statusnotifieritem/dbustypes.h
+ )
+ 
+ set(qtlxqt_SRCS
+     main.cpp
+     lxqtplatformtheme.cpp
+-    lxqtsystemtrayicon.cpp
+-    statusnotifieritem/statusnotifieritem.cpp
+-    statusnotifieritem/dbustypes.cpp
++    ${MINUX_GLUE}/messages.c
+ )
+ 
+-qt6_add_dbus_adaptor(qtlxqt_SRCS
+-    statusnotifieritem/org.kde.StatusNotifierItem.xml
+-    statusnotifieritem/statusnotifieritem.h
+-    StatusNotifierItem
+-)
+ 
+-add_library(qtlxqt MODULE ${qtlxqt_HDRS} ${qtlxqt_SRCS})
++add_library(qtlxqt STATIC ${qtlxqt_HDRS} ${qtlxqt_SRCS})
+ 
+ target_compile_definitions(qtlxqt
+     PRIVATE
+         "QT_NO_FOREACH"
+-        "LIB_FM_QT_SONAME=\"${LIB_FM_QT_SONAME}\""
++        QT_STATICPLUGIN
+ )
+ 
+ target_link_libraries(qtlxqt
+@@ -37,17 +27,7 @@ target_link_libraries(qtlxqt
+         Qt6::GuiPrivate
+     PUBLIC
+         Qt6::Widgets
+-        Qt6::DBus
+-        dbusmenu-lxqt
+         Qt6XdgIconLoader
+ )
+ 
+-lxqt_query_qt(_QT_PLUGINS_DIR QT_INSTALL_PLUGINS)
+-
+-if (NOT _QT_PLUGINS_DIR)
+-    message(FATAL_ERROR "Qt6 plugin directory cannot be detected.")
+-endif()
+-set(QT_PLUGINS_DIR "${_QT_PLUGINS_DIR}")
+-message(STATUS "Qt6 plugin directory:" "${QT_PLUGINS_DIR}")
+-
+-install(TARGETS qtlxqt LIBRARY DESTINATION "${QT_PLUGINS_DIR}/platformthemes")
++install(TARGETS qtlxqt ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+diff --git a/lxqt-qtplugin/src/lxqtplatformtheme.cpp b/lxqt-qtplugin/src/lxqtplatformtheme.cpp
+index 8cf33c2..8c98c3c 100644
+--- a/lxqt-qtplugin/src/lxqtplatformtheme.cpp
++++ b/lxqt-qtplugin/src/lxqtplatformtheme.cpp
+@@ -45,17 +45,10 @@
+ #include <QFileSystemWatcher>
+ #include <QStyle>
+ #include <private/xdgiconloader/xdgiconloader_p.h>
+-#include <QLibrary>
+ 
+ #include <utility>
+ 
+ 
+-// Function to create a new Fm::FileDialogHelper object.
+-// This is dynamically loaded at runtime on demand from libfm-qt.
+-typedef QPlatformDialogHelper* (*CreateFileDialogHelperFunc)();
+-static CreateFileDialogHelperFunc createFileDialogHelper = nullptr;
+-
+-
+ LXQtPlatformTheme::LXQtPlatformTheme():
+     iconFollowColorScheme_(true)
+     , settingsWatcher_(nullptr)
+@@ -373,49 +366,6 @@ void LXQtPlatformTheme::onSettingsChanged() {
+     }
+ }
+ 
+-bool LXQtPlatformTheme::usePlatformNativeDialog(DialogType type) const {
+-    if(type == FileDialog
+-       && (qobject_cast<QApplication *>(QCoreApplication::instance()) != nullptr)) { // QML may not have qApp
+-        // use our own file dialog
+-        return true;
+-    }
+-    return false;
+-}
+-
+-
+-QPlatformDialogHelper *LXQtPlatformTheme::createPlatformDialogHelper(DialogType type) const {
+-    if(type == FileDialog
+-       && (qobject_cast<QApplication *>(QCoreApplication::instance()) != nullptr)) { // QML may not have qApp
+-        // use our own file dialog provided by libfm
+-
+-        // When a process has this environment set, that means glib event loop integration is disabled.
+-        // In this case, libfm-qt just won't work. So let's disable the file dialog helper and return nullptr.
+-        if(QString::fromLocal8Bit(qgetenv("QT_NO_GLIB")) == QLatin1String("1")) {
+-            return nullptr;
+-        }
+-
+-        // The createFileDialogHelper() method is dynamically loaded from libfm-qt on demand
+-        if(createFileDialogHelper == nullptr) {
+-            // try to dynamically load versioned libfm-qt.so
+-            QLibrary libfmQtLibrary{QLatin1String(LIB_FM_QT_SONAME)};
+-            libfmQtLibrary.load();
+-            if(!libfmQtLibrary.isLoaded()) {
+-                return nullptr;
+-            }
+-
+-            // try to resolve the symbol to get the function pointer
+-            createFileDialogHelper = reinterpret_cast<CreateFileDialogHelperFunc>(libfmQtLibrary.resolve("createFileDialogHelper"));
+-            if(createFileDialogHelper == nullptr) {
+-                return nullptr;
+-            }
+-        }
+-
+-        // create a new file dialog helper provided by libfm
+-        return createFileDialogHelper();
+-    }
+-    return nullptr;
+-}
+-
+ const QPalette *LXQtPlatformTheme::palette(Palette type) const {
+     if(type == QPlatformTheme::SystemPalette) {
+         if(LXQtPalette_ != nullptr)
+diff --git a/lxqt-qtplugin/src/lxqtplatformtheme.h b/lxqt-qtplugin/src/lxqtplatformtheme.h
+index edefd87..05760c8 100644
+--- a/lxqt-qtplugin/src/lxqtplatformtheme.h
++++ b/lxqt-qtplugin/src/lxqtplatformtheme.h
+@@ -28,8 +28,8 @@
+ #ifndef LXQTPLATFORMTHEME_H
+ #define LXQTPLATFORMTHEME_H
+ 
+-#include "lxqtsystemtrayicon.h"
+ 
++#include <QSize>
+ #include <qpa/qplatformtheme.h> // this private header is subject to changes
+ #include <QtGlobal>
+ #include <QVariant>
+@@ -48,27 +48,12 @@ public:
+     // virtual QPlatformMenu* createPlatformMenu() const;
+     // virtual QPlatformMenuBar* createPlatformMenuBar() const;
+ 
+-    bool usePlatformNativeDialog(DialogType type) const override;
+-    QPlatformDialogHelper *createPlatformDialogHelper(DialogType type) const override;
+-
+     const QPalette *palette(Palette type = SystemPalette) const override;
+ 
+     const QFont *font(Font type = SystemFont) const override;
+ 
+     QVariant themeHint(ThemeHint hint) const override;
+ 
+-    QPlatformSystemTrayIcon *createPlatformSystemTrayIcon() const override
+-    {
+-        auto trayIcon = new LXQtSystemTrayIcon;
+-        if (trayIcon->isSystemTrayAvailable())
+-            return trayIcon;
+-        else
+-        {
+-            delete trayIcon;
+-            return nullptr;
+-        }
+-    }
+-
+     // virtual QPixmap standardPixmap(StandardPixmap sp, const QSizeF &size) const;
+     // virtual QPixmap fileIconPixmap(const QFileInfo &fileInfo, const QSizeF &size,
+     //                               QPlatformTheme::IconOptions iconOptions = 0) const;
+diff --git a/lxqt-qtplugin/src/main.cpp b/lxqt-qtplugin/src/main.cpp
+index 7acb752..e26f44d 100644
+--- a/lxqt-qtplugin/src/main.cpp
++++ b/lxqt-qtplugin/src/main.cpp
+@@ -29,6 +29,7 @@
+ 
+ #include <qpa/qplatformthemeplugin.h>
+ #include "lxqtplatformtheme.h"
++#include <QtPlugin>
+ 
+ QT_BEGIN_NAMESPACE
+ 
+@@ -48,3 +49,7 @@ QPlatformTheme *LXQtPlatformThemePlugin::create(const QString &key, const QStrin
+ QT_END_NAMESPACE
+ 
+ #include "main.moc"
++
++// A program can't load plugins here. It has this one inside, if it asks for this name.
++Q_IMPORT_PLUGIN(LXQtPlatformThemePlugin)
++extern "C" const int lxqt_theme_plugin = 1;
 diff --git a/lxqt-themes/CMakeLists.txt b/lxqt-themes/CMakeLists.txt
 index 4189a8e..64b9ed3 100644
 --- a/lxqt-themes/CMakeLists.txt

@@ -1,0 +1,5 @@
+# What opens what, until you choose something else in LXQt's settings.
+[Default Applications]
+text/html=netsurf.desktop
+x-scheme-handler/http=netsurf.desktop
+x-scheme-handler/https=netsurf.desktop
