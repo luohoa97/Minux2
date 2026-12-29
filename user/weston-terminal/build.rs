@@ -19,6 +19,7 @@ fn main() {
             &[
                 "-Dmain=terminal_main",
                 "-Dinput_receive_selection_data_to_fd=minux_paste",
+                "-Dwindow_set_minimized=minux_keep_window",
                 "-Dinput_receive_drag_data_to_fd=minux_paste",
             ],
         )

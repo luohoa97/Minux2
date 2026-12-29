@@ -239,8 +239,6 @@ unsafe extern "C" fn forkpty(
     _settings: *const c_void,
     size: *const Size,
 ) -> i32 {
-    /// No program has this number.
-    const SOMEONE: i32 = i32::MAX;
     let _lock = lock::hold();
     let Some(grant) = GRANT.with(|grant| *grant).filter(|_| !lock::is_on()) else {
         return fail(Failure::NotPermitted);
@@ -270,5 +268,5 @@ unsafe extern "C" fn forkpty(
             name.write(0);
         }
     }
-    SOMEONE
+    crate::vfork::SOMEONE
 }

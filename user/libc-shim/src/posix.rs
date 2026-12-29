@@ -103,6 +103,7 @@ pub fn output(text: &[u8]) {
 
 #[unsafe(no_mangle)]
 extern "C" fn _exit(code: i32) -> ! {
+    crate::vfork::end_child(crate::vfork::SOMEONE);
     threads::end_program(code as u64)
 }
 

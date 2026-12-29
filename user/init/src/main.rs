@@ -53,8 +53,10 @@ const MAX_MISSED: u32 = 20;
 const READY_WITHIN: u64 = 10_000;
 
 /// Bits of init's notification. Service `i` ended if bit `i` is set, and is
-/// ready if bit `READY + i` is.
-const READY: usize = 32;
+/// ready if bit `READY + i` is. It wants another program started if bit `ASKS + i` is.
+const READY: usize = 20;
+const ASKS: usize = 40;
+const _: () = assert!(MAX_SERVICES <= READY && ASKS + MAX_SERVICES <= 64);
 
 macro_rules! log {
     ($($arg:tt)*) => {
@@ -193,6 +195,14 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
         }
     }
     for service in services {
+        for extra in service.extras {
+            let Extra::Opener(names) = extra else {
+                continue;
+            };
+            if !names.iter().all(|name| find(name).is_some()) {
+                return Err("a service opens one that doesn't exist");
+            }
+        }
         let has = |role| service.uses.iter().any(|used| used.role == role);
         let wants_files = |extra: &Extra| matches!(extra, Extra::Directory(..));
         if !has(FILES) && service.extras.iter().any(wants_files) {
@@ -232,7 +242,10 @@ impl Init {
         for (service, running) in services.iter().zip(&mut running) {
             let endpoint_region = make_region(memory, 2)?;
             *running = Some(Running {
-                state: State::Waiting,
+                state: match service.keep {
+                    Keep::WhenAsked => State::Stopped,
+                    _ => State::Waiting,
+                },
                 region: make_region(memory, service.frames)?,
                 endpoint_region,
                 endpoint: make(endpoint_region, kind::ENDPOINT)?,
@@ -265,6 +278,12 @@ impl Init {
             programs[i] = match service.loaded {
                 None => service.file,
                 Some(name) => {
+                    // Several can run the same one, and it only has to be there once.
+                    let mut before = services[..i].iter().zip(programs);
+                    if let Some((_, program)) = before.find(|(s, _)| s.loaded == Some(name)) {
+                        programs[i] = program;
+                        continue;
+                    }
                     let Some(file) = files.find(name) else {
                         log!("init: this image was built without {name}");
                         return Err(Error::BadArgument);
@@ -332,8 +351,51 @@ impl Init {
                 if events & 1 << i != 0 {
                     self.has_ended(i)?;
                 }
+                if events & 1 << (ASKS + i) != 0 {
+                    self.open_for(i);
+                }
             }
         }
+    }
+
+    /// Starts a program because service `i` asked. It can't choose more than that.
+    fn open_for(&mut self, i: usize) {
+        let services = self.services;
+        let mut extras = services[i].extras.iter();
+        let openable = extras.find_map(|extra| match extra {
+            Extra::Opener(names) => Some(*names),
+            _ => None,
+        });
+        let mut openable = openable.unwrap_or_default().iter();
+        let stopped = openable.find_map(|name| {
+            let i = services.iter().position(|s| s.name == *name)?;
+            let can_open = services[i].keep == Keep::WhenAsked;
+            (can_open && self.running(i).state == State::Stopped).then_some(i)
+        });
+        match stopped {
+            Some(opened) => {
+                self.running(opened).state = State::Waiting;
+                for i in self.opened_with(opened) {
+                    self.running(i).state = State::Waiting;
+                }
+            }
+            None => {
+                log!("init: {} can't open any more", services[i].name);
+            }
+        }
+    }
+
+    /// Those that start and end together with service `i`, because they use it or the other
+    /// way round.
+    fn opened_with(&self, i: usize) -> impl Iterator<Item = usize> + use<> {
+        let services = self.services;
+        let uses = |a: &Service, b: &Service| a.uses.iter().any(|used| used.provider == b.name);
+        let this = &services[i];
+        (0..services.len()).filter(move |j| {
+            let other = &services[*j];
+            let both = this.keep == Keep::WhenAsked && other.keep == Keep::WhenAsked;
+            both && (uses(this, other) || uses(other, this))
+        })
     }
 
     /// Starts every service that waits for nothing any more.
@@ -512,6 +574,10 @@ impl Init {
                 copy(endpoint, rights::ALL, 0)?,
                 rights::SEND | rights::GRANT,
             ),
+            Extra::Opener(_) => (
+                copy(self.events, rights::ALL, 1 << (ASKS + i))?,
+                rights::SEND,
+            ),
             Extra::Programs => {
                 let mut fits = Ok(());
                 for (file, name) in self.files.for_programs() {
@@ -650,7 +716,7 @@ impl Init {
         let keep = service.keep;
         let running = self.running(i);
         let next = match keep {
-            Keep::Once => Next::Stop,
+            Keep::Once | Keep::WhenAsked => Next::Stop,
             // Someone left the shell or closed the terminal. That's no crash.
             Keep::Running if exited => Next::Restart,
             _ if exited && service.takes_users_along => Next::Restart,
@@ -660,7 +726,16 @@ impl Init {
                 Next::Restart
             }
         };
-        self.end(i, next, why)
+        self.end(i, next, why)?;
+        for other in self.opened_with(i) {
+            if matches!(self.running(other).state, State::Starting | State::Ready) {
+                let name = self.services[i].name;
+                self.end(other, Next::Stop, format_args!("{name} ended"))?;
+            } else {
+                self.running(other).state = State::Stopped;
+            }
+        }
+        Ok(())
     }
 
     fn end(&mut self, i: usize, next: Next, why: fmt::Arguments) -> Result<(), Error> {
@@ -683,7 +758,7 @@ impl Init {
         if self.services[i].takes_users_along || result == Err(Error::InUse) {
             // First, because its users can use each other.
             self.running(i).state = State::Stopped;
-            self.end_users(i, on_purpose)?;
+            self.end_users(i, on_purpose, matches!(next, Next::Stop))?;
             reset(running.region)?;
         } else {
             result?;
@@ -709,7 +784,7 @@ impl Init {
     }
 
     /// Ends all programs that use a service.
-    fn end_users(&mut self, i: usize, on_purpose: bool) -> Result<(), Error> {
+    fn end_users(&mut self, i: usize, on_purpose: bool, stops: bool) -> Result<(), Error> {
         let provider = self.services[i].name;
         for (user, service) in self.services.iter().enumerate() {
             let state = self.running(user).state;
@@ -718,6 +793,7 @@ impl Init {
             {
                 let next = match service.keep {
                     Keep::Once if on_purpose => Next::Stop,
+                    Keep::WhenAsked if stops => Next::Stop,
                     // That's not its fault, and even one that runs once hasn't
                     // finished.
                     _ => Next::Restart,

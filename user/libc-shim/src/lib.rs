@@ -43,6 +43,7 @@ mod system;
 pub mod terminal;
 pub mod threads;
 mod tls;
+pub mod vfork;
 
 use abi::Error;
 

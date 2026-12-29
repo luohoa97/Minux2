@@ -220,7 +220,7 @@ enum Action {
 
 /// `posix_spawn_file_actions_t`.
 #[repr(C)]
-struct Actions {
+pub(crate) struct Actions {
     unused: [i32; 2],
     list: *mut Vec<Action>,
     rest: [i32; 16],
@@ -228,7 +228,7 @@ struct Actions {
 
 /// `posix_spawnattr_t`.
 #[repr(C)]
-struct Attributes {
+pub(crate) struct Attributes {
     flags: i32,
     group: i32,
     default: [u64; 16],
@@ -1029,7 +1029,7 @@ unsafe fn texts<'a>(list: *const *const c_char) -> Result<Vec<&'a str>, i32> {
 /// # Safety
 /// As in C.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn posix_spawn(
+pub(crate) unsafe extern "C" fn posix_spawn(
     process: *mut i32,
     path: *const c_char,
     actions: *const Actions,
@@ -1110,7 +1110,7 @@ unsafe extern "C" fn posix_spawnp(
     unsafe { posix_spawn(process, path, actions, attributes, arguments, environment) }
 }
 
-/// The new program can't take the place of this one, so this one waits for it, and ends
+/// The child of `vfork` becomes the new program. That can't take the place of any other, so this one waits for it, and ends
 /// with it.
 ///
 /// # Safety
@@ -1121,6 +1121,10 @@ unsafe extern "C" fn execve(
     arguments: *const *const c_char,
     environment: *const *const c_char,
 ) -> i32 {
+    // SAFETY: passed on to the caller.
+    if let Some(error) = unsafe { crate::vfork::become_program(path, arguments, environment) } {
+        return error;
+    }
     let _lock = hold();
     let mut process = 0;
     let attributes = Attributes {
