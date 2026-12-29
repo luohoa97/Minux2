@@ -12,13 +12,13 @@
 use crate::{
     Local,
     heap::{free, realloc},
-    paths::change_directory,
     service,
 };
+use alloc::vec::Vec;
 use core::ptr::{self, null_mut};
 use rt::{Endpoint, files::Open};
 
-const MAX_FILES: usize = 64;
+const MAX_FILES: usize = 128;
 const MAX_NAME: usize = 256;
 
 #[derive(Clone, Copy)]
@@ -62,8 +62,7 @@ impl Name {
             match part {
                 b"" | b"." => {}
                 b".." => {
-                    let last = name.get().iter().rposition(|b| *b == b'/');
-                    name.length = last.unwrap_or(0);
+                    name = name.parent();
                 }
                 part => {
                     if name.length > 0 {
@@ -93,8 +92,15 @@ impl Name {
         name.push(part).map(|()| name)
     }
 
+    /// The directory that this is in. That of the top is the top.
+    pub(crate) fn parent(mut self) -> Self {
+        let last = self.get().iter().rposition(|b| *b == b'/');
+        self.length = last.unwrap_or(0);
+        self
+    }
+
     /// If this is inside of a directory, the rest of its path from there.
-    fn inside(&self, directory: &Self) -> Option<&[u8]> {
+    pub(crate) fn inside(&self, directory: &Self) -> Option<&[u8]> {
         if directory.length == 0 {
             return Some(self.get());
         }
@@ -217,7 +223,10 @@ pub fn add(name: &str, data: &'static [u8]) -> Result<(), Failure> {
 ///
 /// The grant itself isn't needed after that.
 pub fn mount(path: &str, grant: Endpoint) -> Result<(), Failure> {
-    let name = Name::new(path.as_bytes())?;
+    mount_at(Name::new(path.as_bytes())?, grant)
+}
+
+fn mount_at(name: Name, grant: Endpoint) -> Result<(), Failure> {
     let open = service::open_grant(grant)?;
     let result = new(Entry::Mount(name, open));
     if result.is_err() {
@@ -226,13 +235,16 @@ pub fn mount(path: &str, grant: Endpoint) -> Result<(), Failure> {
     result.map(|_| ())
 }
 
-/// Mounts every directory that this program was started with, where it really is, and
-/// starts where `PWD` says, if that's a directory.
+/// Mounts every directory and file that this program was started with, where it really is,
+/// and starts where `PWD` says. It may not have that directory itself.
 pub(crate) fn mount_given() -> Result<(), Failure> {
     let current = rt::start::variable("PWD").filter(|path| path.starts_with('/'));
     for (name, handle) in rt::start::page().capabilities() {
         if name.starts_with('/') {
             mount(name, Endpoint(handle))?;
+        } else if let Some(name) = name.strip_prefix("./") {
+            let top = Name::new(current.unwrap_or("/").as_bytes())?;
+            mount_at(top.join(name.as_bytes())?, Endpoint(handle))?;
         } else if name == "." {
             // If nobody says where it is, it's the top.
             let path = current.unwrap_or("/");
@@ -240,10 +252,20 @@ pub(crate) fn mount_given() -> Result<(), Failure> {
         }
     }
     if let Some(path) = current {
-        // Otherwise it starts at the top.
-        let _ = Name::new(path.as_bytes()).and_then(change_directory);
+        Name::new(path.as_bytes())?.make_current();
     }
     Ok(())
+}
+
+/// Everything that is mounted inside of a directory.
+pub(crate) fn mounts_in(directory: &Name) -> Vec<Name> {
+    FILES.with(|files| {
+        let mounts = files.iter().flatten().filter_map(|entry| match entry {
+            Entry::Mount(place, _) => place.inside(directory).map(|_| *place),
+            Entry::File(_) => None,
+        });
+        mounts.collect()
+    })
 }
 
 pub(crate) fn find(name: &Name) -> Result<Option<Kind>, Failure> {
@@ -320,9 +342,14 @@ pub fn keep_none() {
     KEEPS_NONE.with(|none| *none = true);
 }
 
+/// Whether C code can make files that are only in memory.
+pub(crate) fn keeps_new() -> bool {
+    KEEPS_NONE.with(|none| !*none)
+}
+
 /// Makes an empty file. There must not be one.
 pub(crate) fn create(name: Name) -> Result<usize, Failure> {
-    if KEEPS_NONE.with(|none| *none) {
+    if !keeps_new() {
         return Err(Failure::NotAllowed);
     }
     new(Entry::File(File {

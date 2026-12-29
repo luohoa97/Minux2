@@ -9,7 +9,10 @@ use crate::{
     system::USER_NUMBER,
 };
 use abi::rights;
-use core::ffi::c_char;
+use core::{
+    ffi::{c_char, c_void},
+    ptr::null,
+};
 use rt::files::Status;
 
 /// `struct stat`, as on Linux.
@@ -79,7 +82,8 @@ fn stat_of_directory(name: &Name) -> Stat {
     let hash = name.get().iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
     });
-    new_stat(DIRECTORY | 0o555, (2 * OWN) | hash, 0, 0)
+    let writable = if files::keeps_new() { 0o200 } else { 0 };
+    new_stat(DIRECTORY | 0o555 | writable, (2 * OWN) | hash, 0, 0)
 }
 
 fn stat_of_own(file: usize) -> Stat {
@@ -306,6 +310,17 @@ unsafe extern "C" fn utimensat(
             Err(why) => fail(why),
         }
     }
+}
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn utimes(name: *const c_char, times: *const c_void) -> i32 {
+    if !times.is_null() {
+        return fail(Failure::NotSupported);
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe { utimensat(AT_FDCWD, name, null(), 0) }
 }
 
 // Owners and permissions. What a program may do depends on its capabilities, so files

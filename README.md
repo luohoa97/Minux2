@@ -1,12 +1,12 @@
 # Minux
 
-A small x86-64 microkernel in Rust, with windows, a shell, Snake and Doom. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse, the disk, the network card and the second serial port, and [Weston](https://gitlab.freedesktop.org/wayland/weston) gives programs windows, which they ask for with the Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
+A small x86-64 microkernel in Rust, with windows, [fish](https://fishshell.com) as the shell, Snake and Doom. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse, the disk, the network card and the second serial port, and [Weston](https://gitlab.freedesktop.org/wayland/weston) gives programs windows, which they ask for with the Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
 
 ## Run it
 
-You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `curl`, `tar` and a C compiler (`cc`, or the one in `CC`).
+You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `curl`, `tar` with `xz`, `git` and a C compiler (`cc`, or the one in `CC`).
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
@@ -21,13 +21,13 @@ cargo xtask base   # make the container images that distros start from, see belo
 cargo xtask test snake # only the tests with this in their name
 ```
 
-`run` gives Minux 2 GB of memory, and boots into a shell in a window. Type `help` for its commands, or `snake` or `doom` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
+`run` gives Minux 2 GB of memory, and boots into fish in a window. Type `snake` or `doom` to play, or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
 `run` also connects Minux to the internet, through QEMU. Try `ping example.com`, `wget -O - https://example.com/` or `netsurf example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but it can't follow a link to any other. The browser, `netsurf`, can reach every public computer, but none in your own network. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
-The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256. `run`, `build` and `test` do the same with [Freedoom](https://freedoom.github.io) 0.13.0, about 24 MB, which has the levels, pictures and sounds for Doom. `run blood` and `test` do so with Blood 0.0.26, a download of about 140 MB. Blood keeps its cache in `~/.cache/blood`.
+The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256. `run`, `build` and `test` do the same with fish 4.10.0, about 3 MB, which takes about a minute to compile the first time, and with [Freedoom](https://freedoom.github.io) 0.13.0, about 24 MB, which has the levels, pictures and sounds for Doom. `run blood` and `test` do so with Blood 0.0.26, a download of about 140 MB. Blood keeps its cache in `~/.cache/blood`.
 
 ## Layout
 
@@ -58,7 +58,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
 | `user/hang/`, `user/printenv/`, `user/ping/`, `user/sudo/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, asks other computers to answer, and asks who you think you are |
-| `user/shell/`, `user/snake/` | The shell, which only reads and writes text, and Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
+| `user/fish/` | What changes in fish, and what it needs. The build downloads the rest |
+| `user/shell/`, `user/snake/` | Our own shell, which only tests use now, and Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
@@ -72,6 +73,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
 | `user/zlib/`, `user/libpng/` | [zlib](https://zlib.net) 1.3.1 and [libpng](http://www.libpng.org/pub/png/libpng.html) 1.6.57, for PNG pictures. Cairo and NetSurf need them |
 | `user/libjpeg/` | [libjpeg-turbo](https://libjpeg-turbo.org) 3.2.2, for JPEG pictures, without its assembly. NetSurf needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version |
+| `user/freetype/`, `user/fontconfig/`, `user/expat/` | [FreeType](https://freetype.org) 2.15.0, which draws the characters of font files, and [fontconfig](https://www.freedesktop.org/wiki/Software/fontconfig/) 2.17.1, which finds the file for a name such as `monospace`. It reads its settings with [Expat](https://libexpat.github.io) 2.11.0. Cairo needs them |
 | `user/weston-settings/` | Finds Weston's settings, or the first ones if those are bad |
 | `user/weston-toolkit/`, `user/weston-panel/`, `user/weston-terminal/` | What Weston's own programs share, the one that draws the panel and the background, and the terminal. Their code is in `user/weston/source/` |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
@@ -234,6 +236,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - `/usr/lib/minux/mode` says what starts: `weston` (the default), `easton`, `console` or `headless`. A distro can't have its own list of services yet, because that list is part of init.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
 - Wallpapers are PNG files in `/usr/share/backgrounds/`, with up to about 2560x1440 pixels. One that is broken or too large leaves a plain color. Weston, its panel and its terminal can read the settings, and only the panel the wallpapers, but nothing else in `/etc` or `/usr`.
+- Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
 - `/usr/lib/minux/boot/` has the kernel and what the bootloader loads with it. The running system doesn't see `/usr/lib/minux/`.
 - Only `FROM` and `COPY` work in the `Containerfile`. `RUN` can't, because the programs in the image are for Minux and not for Linux. The image says that it's for Linux anyway, or the tools would refuse to build on it.
 - Minux has no links. A link to a file becomes a copy, which takes no more space, and a link to a directory is an error. Permissions and owners are ignored.
@@ -259,15 +262,28 @@ cargo xtask run example.tar
 - This is about updates. Someone who can write to the disk directly can still change everything, the trusted key too, because nothing checks the bootloader.
 - Minux itself, with a plain `cargo xtask run`, isn't signed.
 
-## Limits of the shell
+## The shell and its limits
 
-- It finds programs by name among the files that the bootloader loads with the kernel. A small file beside each program, such as `user/doom/doom.needs`, says what it needs, and it gets nothing else. With `directories`, that's every directory that the shell has: `/var/users` and `/var/tmp`, and `/usr` and `/etc` only to read. Few should ask for that. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which the shell makes if it's missing. A program can have four of those. With a `program` line, a command such as `wget` runs another program, but with needs of its own.
-- Environment variables are only settings. They never let a program do anything.
-- It forgets its history when you leave it.
+Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/share/needs` says what it needs, and it gets that and nothing more, out of what fish itself was handed by init. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which is made if it's missing. A program can have four of those. A program also gets the open files of its redirections and pipes, whatever its needs say, because you typed those. Environment variables are only settings. They never let a program do anything.
+
+Commands such as `cat` get only the files in their arguments, so `cat file.txt` can read that file, and can't even find the one beside it. Lines with `arguments` in `user/toybox/toybox.needs` say which arguments are files and what the command does with them, and [`arguments.rs`](user/rt/start/src/arguments.rs) explains how to write those. A command without such a line gets no files. The C library does this when a program starts another one, so it's the same for every shell, and fish knows nothing about it.
+
+- A file is only to read, unless the line says that the command changes it. For a directory, that includes what is in it.
+- To make, remove or rename a file is to change its directory. So `rm a`, `mv a b`, `sed -i` and `cp a b`, if there's no `b` yet, get the directory that the file is in.
+- `ls`, `find`, `du` and `grep -r` without files get the current directory, only to read. `md5sum -c` gets it too, because the files to check are only named in another file.
+- Fish replaces `*.txt` with the names before that, so those are files like any others. 96 are the most for one command.
+- What a script for `sed` names with `r` or `w` isn't in the arguments, so that doesn't work. `find -delete` empties a directory, but can't remove that directory itself.
+- `ls -l` shows what `ls` may do with a file, which is only to read it.
+
+The limits of all that:
+
+- `wget` gets the whole current directory, to save its file there.
+- Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.
+- There is no `kill` command, because a program can't reach others that it didn't start. Use `fg` and then Ctrl-C.
+- Fish can only start what is in `/usr/bin`, and scripts for a program there. It doesn't know programs that you add to `/var`.
+- Its manuals and translations aren't built in, and `help` has no browser to open.
 - `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it.
-- No pipes, redirections or wildcards such as `*.txt`.
-- It runs one program at a time and waits for it. Ctrl-C in the shell's terminal ends the program, even if that hangs, and closing the terminal ends both. What you type while a program with its own window runs is for the shell, which reads it afterwards.
-- `pstree` shows what init runs. The shell's own program is never there, because the shell waits while it runs.
+- `pstree` was part of our old shell, so it's not there for now.
 - Our own terminal, in Easton and without windows, shows only ASCII and can't scroll back. Weston's can, with the wheel.
 - At the serial port, Minux can't know the terminal's size and assumes 80 by 24 characters. If nothing reads the port's output, its driver stops, and init restarts it with the shell.
 - US keyboard layout only.
@@ -287,8 +303,11 @@ Minux has two licenses:
 
 Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 
+- [Fish](https://github.com/fish-shell/fish-shell/blob/4.10.0/COPYING) is under the GPL 2 only, and so is our change to it in `user/fish/minux.patch`. It's a program of its own, and only the parts of Minux with the MIT license are built into it.
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
+- [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it.
+- JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses, and so do the [keyboard layouts](user/xkbcommon/data/README.md). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
 - The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), and its regular expressions the 2-clause BSD license.
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).

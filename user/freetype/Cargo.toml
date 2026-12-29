@@ -1,0 +1,22 @@
+[package]
+name = "freetype"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND (FTL OR GPL-2.0-or-later)"
+publish.workspace = true
+links = "freetype"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+libc-shim = { path = "../libc-shim" }
+libpng = { path = "../libpng" }
+zlib = { path = "../zlib" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

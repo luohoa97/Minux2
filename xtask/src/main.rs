@@ -2,6 +2,7 @@
 
 mod disk;
 mod distro;
+mod fish;
 mod keys;
 mod network;
 mod oci;
@@ -17,7 +18,7 @@ use start_page::Needs;
 use std::{
     collections::HashMap,
     env, fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     iter,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
@@ -67,7 +68,7 @@ const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "128M";
 /// Weston and its panel keep several pictures as large as the screen.
-/// Each of its four shells has 128 MB for a browser.
+/// Where there is a browser, fish has 128 MB for it.
 const WESTON_MEMORY: &str = "1G";
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -81,6 +82,8 @@ const FAILURE: i32 = 35;
 /// Something a test does through QEMU while Minux runs.
 #[derive(Clone, Copy, Debug)]
 enum Step {
+    /// Connects to the second serial port as a terminal, before anything there asks for it.
+    Attach,
     /// Waits until the serial output contains this.
     Log(&'static str),
     /// Presses keys, by QEMU's names for them.
@@ -119,8 +122,8 @@ enum Step {
     Quit,
 }
 use Step::{
-    Button, Keys, Log, Move, Pixel, Point, Quit, RightButton, Screen, Serial, Shake, Terminal,
-    Type, Wheel, Wiggle, Window,
+    Attach, Button, Keys, Log, Move, Pixel, Point, Quit, RightButton, Screen, Serial, Shake,
+    Terminal, Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -218,9 +221,9 @@ impl Test {
     fn own_programs(&self) -> &'static [&'static str] {
         match self.name.split('-').next() {
             Some("c") => C_TESTS,
+            Some("fish") => FISH,
             Some("weston") => WESTON,
-            _ if self.options == WESTON_OPTIONS => WESTON,
-            _ => &[],
+            _ => own_programs(self.options),
         }
     }
 }
@@ -515,7 +518,7 @@ const TESTS: &[Test] = &[
     ),
     c_test!("c-files", 3, "Minux on x86_64"),
     // The same goes for libxkbcommon 1.13.1.
-    c_test!("c-keyboard", 4, "keymap 25807 8fd0ca2d"),
+    c_test!("c-keyboard", 4, "keymap 25713 898c59c6"),
     c_test!("c-waiting", 6),
     c_test!("c-wayland", 7),
     c_test!("c-text", 8),
@@ -529,6 +532,18 @@ const TESTS: &[Test] = &[
         "clip 9781a615",
         "words 08aa11d1"
     ),
+    // And for fontconfig 2.17.1 and FreeType 2.15.0 with Cairo.
+    Test {
+        name: "c-fonts",
+        options: "exit argument=39",
+        output: &[
+            "fonts f594fc70",
+            "all as expected",
+            "init: ctests finished: Exited(0)",
+        ],
+        system: true,
+        ..Test::DEFAULT
+    },
     Test {
         name: "c-file-service",
         options: "exit argument=15",
@@ -686,9 +701,9 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Terminal(586, 98, "sh> cat /etc/hostname\nexample\nsh> _"),
+            Terminal(139, 159, "\nexample\n"),
             // Its own background and panel.
             Pixel(100, 700, 0x2f_6f_8f),
             Pixel(600, 16, 0x20_30_40),
@@ -707,9 +722,9 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Terminal(586, 98, "sh> cat /etc/hostname\nnewer\nsh> _"),
+            Terminal(139, 159, "\nnewer\n"),
             // Its settings make no sense, so these are the first ones.
             Log("/etc/xdg/weston/weston.ini is missing or makes no sense"),
             Pixel(600, 700, 0x8a_84_81),
@@ -729,7 +744,7 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "> _"),
             Quit,
         ],
         doom: true,
@@ -744,7 +759,7 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -757,7 +772,7 @@ const TESTS: &[Test] = &[
             Pixel(504, 644, 0x30_30_30),
             Keys("f10"),
             Keys("y"),
-            Terminal(586, 98, "sh> doom\nsh> _"),
+            Terminal(139, 159, "minux  > _"),
             Quit,
         ],
         sound: Sound::Doom("DSPISTOL"),
@@ -768,9 +783,9 @@ const TESTS: &[Test] = &[
         name: "easton-run",
         options: EASTON_OPTIONS,
         steps: &[
-            Window(SHELL.0, SHELL.1, "sh> _"),
+            Window(SHELL.0, SHELL.1, "~> _"),
             Keys("p w d ret"),
-            Window(SHELL.0, SHELL.1, "sh> pwd\n/var/users/me\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~> pwd\n/var/users/me\nme@"),
             Quit,
         ],
         doom: true,
@@ -779,24 +794,25 @@ const TESTS: &[Test] = &[
     Test {
         name: "console-run",
         options: CONSOLE_OPTIONS,
-        steps: &[Screen("sh> _"), Quit],
+        steps: &[Screen("~> _"), Quit],
         ..Test::AS_RUN
     },
     Test {
         name: "headless-run",
         options: HEADLESS_OPTIONS,
-        steps: &[Serial("sh> "), Quit],
+        steps: &[Attach, Serial("~\x1b[m\x1b[m> "), Quit],
         ..Test::AS_RUN
     },
     Test {
         name: "shell-files",
         options: HEADLESS_OPTIONS,
         steps: &[
-            Serial("sh> "),
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
             Type("pwd\r"),
-            Serial("/var/users/me\r\nsh> "),
+            Serial("\x1b[m\r/var/users/me\r\n"),
             Type("cp /etc/hostname 'my notes'\r"),
-            Serial("[?25hsh> "),
+            Serial("\x1b]133;D;0"),
             Type("cat ~/my\\ notes\r"),
             Serial("minux\r\n"),
             Type("cd ..\r"),
@@ -808,20 +824,65 @@ const TESTS: &[Test] = &[
             Type("cp os-release copy\r"),
             Serial("cp: "),
             Type("cd /nowhere\r"),
-            Serial("cd: /nowhere: no such directory\r\nsh> "),
+            Serial("cd: The directory '/nowhere' does not exist"),
+            Serial("\x1b]133;D;1"),
             Type("cd os-release\r"),
-            Serial("cd: os-release: not a directory\r\nsh> "),
+            Serial("cd: 'os-release' is not a directory"),
+            Serial("\x1b]133;D;1"),
             Type("cd /\r"),
             Type("ls\r"),
             Serial("etc"),
             // Each command is a file, and says what it needs in another one.
             Type("cat /usr/share/needs/ls.needs\r"),
-            Serial("\r\ndirectories\r\n"),
-            Type("cmp /usr/bin/ls /usr/bin/wget\r"),
-            Serial("/usr/bin/wget\r\n\x1b[0m\x1b[?25hsh> "),
-            // It isn't an error of the program.
+            Serial("\r\nmemory 1024\r\n"),
+            // Those two are the same program.
+            Type("cmp /usr/bin/ls /usr/bin/wget; echo it was $status\r"),
+            Serial("it was 0\r\n"),
             Type("false\r"),
-            Serial("sh> false\r\n\x1b[0m\x1b[?25hsh> "),
+            Serial("\x1b]133;D;1"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // Commands get the files in their arguments, and no others.
+        name: "only-files",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("echo one > a; echo two > b; echo at (cat a b)\r"),
+            Serial("at one two\r\n"),
+            // Sed can open files that only its script names. Not here: not another one in
+            // the same directory, not one that everybody may read, and none to write.
+            Type("echo got (sed 'r b' a) (sed 'r /etc/hostname' a).\r"),
+            Serial("got one one.\r\n"),
+            Type("sed 'w c' a\r"),
+            Serial("sed: "),
+            Type("echo left (ls)\r"),
+            Serial("left a b\r\n"),
+            // This one names files in another file. The current directory is fine then.
+            Type("md5sum a /etc/hostname > sums; md5sum -c sums\r"),
+            Serial("a: OK\r\n"),
+            Serial("/etc/hostname"),
+            Serial("\x1b]133;D;1"),
+            // Those that change something still can.
+            Type("cp a c; cp b c; mkdir -p d/e; mv c d/e; echo is (cat d/e/c)\r"),
+            Serial("is two\r\n"),
+            Type(
+                "cp -r d f; rm -r d sums; sed -i s/two/2/ f/e/c; echo is (cat f/e/*) (command ls)\r",
+            ),
+            Serial("is 2 a b f\r\n"),
+            Type("touch g; tee h < a > g; sort -o a b h; echo is (cat g a)\r"),
+            Serial("is one one two\r\n"),
+            Type("cd /; echo top (command ls) (command ls var) (find /var/users -name h)\r"),
+            Serial("top etc usr var tmp users /var/users/me/h\r\n"),
+            Type("cd; pwd; rm -r *; echo none (ls) (command pwd)\r"),
+            Serial("none /var/users/me\r\n"),
+            Type("cat nothing\r"),
+            Serial("cat: nothing: No such file or directory\r\n"),
+            Type("rm -f /etc/hostname\r"),
+            Serial("rm: "),
             Quit,
         ],
         ..Test::AS_RUN
@@ -876,6 +937,41 @@ const TESTS: &[Test] = &[
             Screen("This program hangs on purpose.^C\nsh> _"),
             Keys("e x i t ret"),
         ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "fish",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("ls -p /; echo it was $status\r"),
+            Serial("etc/  usr/  var/"),
+            Serial("it was 0\r\n"),
+            Type("printf '%s\\n' b c a > list; sort < list | tr a-z A-Z | nl\r"),
+            Serial("1\tA\r\n"),
+            Type("for i in (seq 3); echo $i-(uname); end\r"),
+            Serial("3-Minux\r\n"),
+            Type("false; or echo no\r"),
+            Serial("no\r\n"),
+            // Ctrl-C ends a program, and not fish.
+            Type("sleep 60\r"),
+            Serial("\x1b]0;sleep 60"),
+            Type("\x03"),
+            Serial("\x1b]133;D;130"),
+            Type("sleep 60 &\r"),
+            Serial("\x1b]133;D;0"),
+            Type("jobs; cat </etc/hostname; fg\r"),
+            Serial("running\tsleep 60 &"),
+            Serial("minux\r\n"),
+            Serial("Send job 1 (sleep 60 &) to foreground"),
+            Type("\x03"),
+            Serial("133;D;130\x1b\\\x1b[?25h\x1b[2m⏎\x1b[m"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
@@ -1104,11 +1200,11 @@ const TESTS: &[Test] = &[
         options: "exit argument=18",
         system: true,
         disk: true,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             // The desktop shell picks places at random, but always the same ones.
-            Terminal(586, 98, "Type help for a list of commands.\nsh> _"),
+            Terminal(139, 159, "for instructions on how to use fish\n"),
             // The panel, with the icon of its only button, and the background.
             Pixel(600, 16, 0x29_27_26),
             Pixel(20, 20, 0x55_55_55),
@@ -1121,37 +1217,38 @@ const TESTS: &[Test] = &[
             // Drags the window by its title. The program asks for that itself, so it's
             // sure to have started once the program shows a later key.
             Move(-1259, -783),
-            Move(730, 62),
+            Move(280, 124),
             Button(true),
-            Keys("e"),
-            Terminal(586, 98, "sh> e_"),
-            Move(-150, 80),
-            Terminal(436, 178, "sh> e_"),
+            Keys("spc spc"),
+            Terminal(139, 159, ">   _"),
+            Move(100, 60),
+            Terminal(239, 219, ">   _"),
             Button(false),
             Move(1000, 1000),
-            Keys("c h o spc shift-h i ret"),
-            Terminal(436, 178, "sh> echo Hi\nHi\nsh> _"),
+            Keys("e c h o spc shift-h i ret"),
+            Terminal(239, 219, "\nHi\n"),
             Keys("s n a k e spc 1 2 4 ret"),
             Window(438, 226, "Score: 0     Best: 0     Arrows or WASD steer"),
             // Only the window in front gets keys.
             Keys("up"),
             Window(438, 226, "Score: 1     Best: 1     Game over"),
             Keys("q"),
-            Terminal(436, 178, "sh> snake 124\nsh> _"),
+            Terminal(239, 219, "minux  > _"),
             // Copies a word, and pastes it into the same window.
-            Move(-839, -614),
+            Move(-1035, -573),
             Button(true),
-            Move(60, 0),
+            Move(67, 0),
             Button(false),
             Keys("ctrl-shift-c"),
+            Keys("e c h o spc"),
             Keys("ctrl-shift-v"),
-            Terminal(436, 178, "sh> snake 124\nsh> eIcome _"),
-            Keys("backspace backspace backspace backspace backspace backspace backspace"),
+            Keys("ret"),
+            Terminal(239, 219, "\nelcome\n"),
             // The button that makes the window as large as the screen.
-            Move(538, -24),
+            Move(689, -25),
             Button(true),
             Button(false),
-            Terminal(11, 61, "sh> snake 124\nsh> _"),
+            Terminal(10, 66, "\nelcome\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1162,26 +1259,26 @@ const TESTS: &[Test] = &[
         options: "exit argument=18",
         system: true,
         disk: true,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "> _"),
             Move(-1259, -783),
             Button(true),
             Button(false),
-            Terminal(184, 165, "sh> _"),
-            // The shell's end closes its window, and it stays closed.
+            Terminal(399, 104, "> _"),
+            // Fish's end closes its window, and it stays closed.
             Keys("e x i t ret"),
-            Log("init: terminal-2 finished: shell-2 ended"),
+            Log("init: terminal-2 finished: fish-2 ended"),
             Button(true),
             Button(false),
-            Terminal(274, 215, "sh> _"),
+            Terminal(43, 170, "> _"),
             // So does the button of the window.
-            Move(906, 181),
+            Move(834, 136),
             Button(true),
             Button(false),
-            Log("init: shell-2 finished: it used terminal-2"),
+            Log("init: fish-2 finished: it used terminal-2"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1193,17 +1290,17 @@ const TESTS: &[Test] = &[
         system: true,
         disk: true,
         absolute_mouse: true,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "> _"),
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(184, 165, "sh> _"),
-            Keys("m i n u x"),
-            Terminal(184, 165, "sh> minux_"),
-            Point(230, 186),
+            Terminal(399, 104, "> _"),
+            Keys("e c h o spc m i n u x ret"),
+            Terminal(399, 104, "\nminux\n"),
+            Point(419, 174),
             Button(true),
             Button(false),
             Button(true),
@@ -1211,29 +1308,38 @@ const TESTS: &[Test] = &[
             // The menu's first entry copies, and the second one pastes.
             RightButton(true),
             RightButton(false),
-            Point(260, 192),
+            // The menu is open.
+            Pixel(590, 200, 0xcc_cc_cc),
+            Point(449, 180),
             Button(true),
             Button(false),
-            Point(1100, 300),
+            Point(250, 400),
             Button(true),
             Button(false),
+            // This shows what comes in, without the colors that fish has.
+            Keys("c a t ret"),
+            Terminal(139, 159, "> cat\n_"),
             RightButton(true),
             RightButton(false),
-            Point(1130, 318),
+            // The menu is open.
+            Pixel(410, 425, 0xcc_cc_cc),
+            Point(280, 418),
             Button(true),
             Button(false),
-            Terminal(586, 98, "sh> minux_"),
-            Point(300, 400),
+            Terminal(139, 159, "\nminux_"),
+            Point(1100, 400),
             Button(true),
             Button(false),
-            Keys("ret e x i t ret"),
-            Log("init: terminal-2 finished: shell-2 ended"),
-            Point(1100, 300),
+            Keys("e x i t ret"),
+            Log("init: terminal-2 finished: fish-2 ended"),
+            Point(250, 400),
             Button(true),
             Button(false),
             Keys("ctrl-shift-v"),
-            Terminal(586, 98, "sh> minuxminux_"),
-            Keys("ret e x i t ret"),
+            Terminal(139, 159, "\nminuxminux_"),
+            Keys("ctrl-c"),
+            Terminal(139, 159, "> _"),
+            Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
     },
@@ -1244,11 +1350,11 @@ const TESTS: &[Test] = &[
         system: true,
         disk: true,
         absolute_mouse: true,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(586, 98, "sh> _"),
-            Point(578, 70),
+            Terminal(139, 159, "> _"),
+            Point(131, 131),
             Button(true),
             Point(271, 223),
             Point(552, 54),
@@ -1282,19 +1388,19 @@ const TESTS: &[Test] = &[
             Point(199, 286),
             Point(210, 50),
             // Otherwise, Weston moves the window instead of its corner.
-            Terminal(218, 84, "sh> _"),
+            Terminal(219, 79, "> _"),
             Button(false),
-            Keys("a"),
-            Point(1188, 67),
+            Keys("spc"),
+            Point(900, 61),
             Button(true),
             Button(false),
-            Terminal(11, 61, "sh> a_"),
+            Terminal(10, 66, ">  _"),
             Keys("f11"),
-            Keys("b"),
-            Terminal(3, 7, "sh> ab_"),
+            Keys("spc"),
+            Terminal(5, 0, ">   _"),
             Keys("f11"),
-            Keys("ret"),
-            Terminal(11, 61, "ab: no such command. Try help\nsh> _"),
+            Keys("e c h o spc o k ret"),
+            Terminal(10, 66, "\nok\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1305,12 +1411,12 @@ const TESTS: &[Test] = &[
         doom: true,
         system: true,
         disk: true,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             // To the corner. Weston starts the pointer near the other one.
             Move(1300, 1000),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -1346,7 +1452,8 @@ const TESTS: &[Test] = &[
             Button(false),
             Keys("f10"),
             Keys("y"),
-            Terminal(586, 98, "sh> doom\nsh> _"),
+            // The next prompt. Doom still gets the keys before that.
+            Terminal(139, 159, "minux  > _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1357,18 +1464,19 @@ const TESTS: &[Test] = &[
         absolute_mouse: true,
         system: true,
         disk: true,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "> _"),
             Point(900, 300),
-            Keys("h e l p ret h e l p ret h e l p ret e c h o spc e n d ret"),
-            Terminal(586, 98, "echo end\nend\nsh> _"),
+            // With all digits that the test layouts of libxkbcommon have words for.
+            Keys("s e q spc 6 7 ret"),
+            Terminal(139, 159, "\n66\n67\n  @minux  > _"),
             // Back to the first line, and down again.
             Wheel(-20),
-            Terminal(586, 98, "Welcome to Minux"),
+            Terminal(139, 159, "Welcome to fish"),
             Wheel(20),
-            Terminal(586, 98, "echo end\nend\nsh> _"),
+            Terminal(139, 159, "\n66\n67\n  @minux  > _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1380,11 +1488,11 @@ const TESTS: &[Test] = &[
         trusts_fake: true,
         system: true,
         disk: true,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "> _"),
             Keys("n e t s u r f spc e x a m p l e dot c o m slash p a g e ret"),
             // The style and the picture come from another host than the page.
             Pixel(600, 500, 0xff_e0_a0),
@@ -1445,7 +1553,7 @@ const TESTS: &[Test] = &[
             Move(267, -52),
             Button(true),
             Button(false),
-            Terminal(586, 98, "\nsh> _"),
+            Terminal(139, 159, "minux  > _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1926,7 +2034,7 @@ fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let weston = options == WESTON_OPTIONS;
     // The others don't have windows.
     let doom = weston || options == EASTON_OPTIONS;
-    let own = if weston { WESTON } else { &[] };
+    let own = own_programs(options);
     build_guest(options == BLOOD_OPTIONS, doom, own)?;
     let title = format!("Minux from {}", now()?);
     let system = system(doom, own, usr(doom)?)?;
@@ -2184,9 +2292,14 @@ fn test(name: &str) -> Result<()> {
         "xtask",
     ]))?;
     let doom = tests.iter().any(|test| test.doom);
-    let mut more = vec![C_TESTS, WESTON];
-    more.retain(|programs| tests.iter().any(|test| test.own_programs() == *programs));
-    build_guest(true, doom, &more.concat())?;
+    let mut more: Vec<_> = tests
+        .iter()
+        .flat_map(|test| test.own_programs())
+        .copied()
+        .collect();
+    more.sort_unstable();
+    more.dedup();
+    build_guest(true, doom, &more)?;
     make_system_disk(doom)?;
     let isos = tests
         .iter()
@@ -2637,8 +2750,20 @@ const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 
 /// These are only in the images of their own tests, because they're large.
 const C_TESTS: &[&str] = &["ctests"];
-/// The compositor, and its program for the panel and the background.
-const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal"];
+/// The shell.
+const FISH: &[&str] = &["fish"];
+/// The desktop that people get: the compositor, its program for the panel and the
+/// background, its terminal and the shell.
+const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal", "fish"];
+
+/// The large programs for what people can start.
+fn own_programs(options: &str) -> &'static [&'static str] {
+    match options {
+        WESTON_OPTIONS => WESTON,
+        CONSOLE_OPTIONS | EASTON_OPTIONS | HEADLESS_OPTIONS => FISH,
+        _ => &[],
+    }
+}
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
@@ -2663,7 +2788,16 @@ fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
     if doom {
         programs.push("doom");
     }
+    // Cargo can't build that one with the others.
+    let has_fish = programs.contains(&"fish");
+    if has_fish {
+        programs.retain(|name| *name != "fish");
+        programs.push("libc-archive");
+    }
     build(&programs)?;
+    if has_fish {
+        fish::build()?;
+    }
     // These have some of the others inside.
     build(&[&["kernel"], FIRST_PROGRAMS].concat())
 }
@@ -2764,21 +2898,12 @@ impl Step {
                 }
                 Terminal(left, top, text) => {
                     last = Picture::take(monitor, iso)?.text(left, top, &TERMINAL_FONT);
-                    last.contains(&text.replace('l', "I"))
+                    last.contains(text)
                 }
+                // QEMU may not be there yet.
+                Attach => attach(serial, iso).is_ok(),
                 Type(text) => {
-                    let stream = match serial {
-                        Some(stream) => stream,
-                        None => {
-                            let stream = UnixStream::connect(serial_socket(iso))?;
-                            // The port stops when nobody takes its output. It's in
-                            // the log too, so it isn't needed here.
-                            let mut output = stream.try_clone()?;
-                            thread::spawn(move || io::copy(&mut output, &mut io::sink()));
-                            serial.insert(stream)
-                        }
-                    };
-                    stream.write_all(text.as_bytes())?;
+                    attach(serial, iso)?.write_all(text.as_bytes())?;
                     true
                 }
                 Serial(text) => {
@@ -2854,6 +2979,7 @@ impl Step {
             _ if !looked => format!("no time left for {self:?}"),
             Log(text) => format!("the log never said {text:?}"),
             Keys(keys) => format!("ended before pressing {keys:?}"),
+            Attach => "ended before the terminal was there".into(),
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
             Quit => "ended by itself".into(),
@@ -2871,10 +2997,12 @@ impl Step {
     }
 }
 
-/// What characters look like, from the space to `~`. Each is 8 pixels wide, with a byte for
-/// each line.
+/// What characters look like, from the space to `~`.
 struct Font {
+    width: usize,
     height: usize,
+    /// One byte per line of a character, or two if it's wider than 8. The first pixel is
+    /// the highest bit.
     glyphs: &'static [u8],
     cursor: &'static [u8],
     /// How much blue a pixel of a character has at least.
@@ -2883,6 +3011,7 @@ struct Font {
 
 /// The display driver's, which our own windows use as well.
 const OWN_FONT: Font = Font {
+    width: 8,
     height: 16,
     glyphs: include_bytes!("../../user/rt/font/ter-u16n.psf")
         .split_at(32 + 16)
@@ -2891,17 +3020,50 @@ const OWN_FONT: Font = Font {
     darkest: 1,
 };
 
-/// Cairo's, as Weston's terminal shows it. The file comes from a picture of all characters
-/// there, with the edges that Cairo smooths out made black or white.
+/// JetBrains Mono, as Weston's terminal shows it. The file comes from a picture of all
+/// characters there, with the edges that FreeType smooths out made black or white.
 const TERMINAL_FONT: Font = Font {
-    height: 14,
+    width: 10,
+    height: 20,
     glyphs: include_bytes!("weston-terminal-font.bin"),
-    // Characters can start one pixel to the left of their place.
     cursor: &[
-        0, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f,
+        0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff,
+        0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0,
+        0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0,
     ],
-    darkest: 0x59,
+    // Just above that of green text, which would only half be there.
+    darkest: 0x5a,
 };
+
+/// Connects to the second serial port, unless that's done. The port stops when nobody takes
+/// its output, so this does. It also says what kind of terminal this is, if a program asks.
+fn attach<'a>(serial: &'a mut Option<UnixStream>, iso: &Path) -> Result<&'a mut UnixStream> {
+    const QUESTION: &[u8] = b"\x1b[0c";
+    const ANSWER: &[u8] = b"\x1b[?62;22c";
+    if serial.is_none() {
+        let stream = UnixStream::connect(serial_socket(iso))?;
+        let mut terminal = stream.try_clone()?;
+        thread::spawn(move || {
+            let mut seen = 0;
+            let mut buffer = [0; 1024];
+            while let Ok(count @ 1..) = terminal.read(&mut buffer) {
+                for byte in &buffer[..count] {
+                    seen = match *byte == QUESTION[seen] {
+                        true => seen + 1,
+                        false => usize::from(*byte == QUESTION[0]),
+                    };
+                    if seen == QUESTION.len() {
+                        seen = 0;
+                        // The test may be over.
+                        let _ = terminal.write_all(ANSWER);
+                    }
+                }
+            }
+        });
+        *serial = Some(stream);
+    }
+    Ok(serial.as_mut().expect("it's there now"))
+}
 
 /// What the screen shows.
 struct Picture {
@@ -2972,24 +3134,33 @@ impl Picture {
     /// The text on it from some place on, without spaces at the end of lines. Anything that isn't a
     /// character of the font becomes `\u{fffd}`. The cursor becomes `_`.
     fn text(&self, left: usize, top: usize, font: &Font) -> String {
-        let height = font.height;
+        let (width, height) = (font.width, font.height);
+        let bytes = width.div_ceil(8);
         let mut glyphs = HashMap::from([(font.cursor, '_')]);
-        for (glyph, character) in font.glyphs.chunks(height).zip(' '..='~') {
+        for (glyph, character) in font.glyphs.chunks(height * bytes).zip(' '..='~') {
             // If two look the same, the first one counts.
             glyphs.entry(glyph).or_insert(character);
         }
         let cell = |column: usize, row: usize| {
+            let color = |x, y| self.pixel(left + column * width + x, top + row * height + y);
             let line = |y| {
-                (0..8).fold(0, |bits: u8, x| {
-                    let color = self.pixel(left + column * 8 + x, top + row * height + y);
-                    bits << 1 | u8::from(color & 0xff >= font.darkest)
-                })
+                let bits = (0..width).fold(0, |bits: u16, x| {
+                    bits | u16::from(color(x, y) & 0xff >= font.darkest) << (15 - x)
+                });
+                bits.to_be_bytes().into_iter().take(bytes)
             };
-            let bits: Vec<u8> = (0..height).map(line).collect();
+            let bits: Vec<u8> = (0..height).flat_map(line).collect();
+            // A cursor has one color. The background is as bright, but it has a pattern.
+            if bits == font.cursor
+                && font.cursor[0] != 0
+                && (0..width * height).any(|i| color(i % width, i / width) != color(0, 0))
+            {
+                return '\u{fffd}';
+            }
             *glyphs.get(&bits[..]).unwrap_or(&'\u{fffd}')
         };
         let lines = (0..(self.height - top) / height).map(|row| {
-            let line: String = (0..(self.width - left) / 8)
+            let line: String = (0..(self.width - left) / width)
                 .map(|column| cell(column, row))
                 .collect();
             // What isn't text can be next to a window.
@@ -3365,7 +3536,7 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     } else {
         check(
             Command::new("tar")
-                .arg("-xzf")
+                .arg("-xf")
                 .arg(&archive)
                 .arg("-C")
                 .arg(dir),

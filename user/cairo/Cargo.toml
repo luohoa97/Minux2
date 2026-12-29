@@ -11,6 +11,8 @@ test = false
 doctest = false
 
 [dependencies]
+fontconfig = { path = "../fontconfig" }
+freetype = { path = "../freetype" }
 libc-shim = { path = "../libc-shim" }
 libpng = { path = "../libpng" }
 pixman = { path = "../pixman" }

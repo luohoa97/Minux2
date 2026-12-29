@@ -8,10 +8,15 @@
 
 use abi::Error;
 use core::ffi::{c_char, c_int, c_void};
-use libc_shim::{files::keep_none, internet::use_network, terminal::use_terminal, threads};
+use libc_shim::{
+    files::keep_none, internet::use_network, processes::share_compositor, terminal::use_terminal,
+    threads,
+};
 use rt::{
     Endpoint,
-    shell::{CONSOLE, MEMORY, NETWORK, SPACE},
+    names::look_up,
+    service,
+    shell::{COMPOSITOR, CONSOLE, MEMORY, NAMES, NETWORK, SPACE},
     start::{self, capability},
 };
 
@@ -23,6 +28,9 @@ const STACK: usize = 4 << 20;
 unsafe extern "C" {
     fn main(count: c_int, arguments: *mut *mut c_char, environment: *mut *mut c_char) -> c_int;
     fn exit(code: c_int) -> !;
+    fn chdir(path: *const c_char) -> c_int;
+    fn getenv(name: *const c_char) -> *const c_char;
+    fn mkdir(path: *const c_char, mode: u32) -> c_int;
     fn strdup(text: *const c_char) -> *mut c_char;
     fn calloc(count: usize, size: usize) -> *mut c_void;
     static environ: *mut *mut c_char;
@@ -37,14 +45,38 @@ fn run(_: usize) -> u64 {
 fn start() -> Result<Error, Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { libc_shim::init(capability(SPACE)?, capability(MEMORY)?, |_| {}) }?;
-    if let Ok(console) = capability(CONSOLE) {
-        use_terminal(Endpoint(console))?;
+    let is_service = capability(NAMES).is_ok();
+    let find = |role, own| match is_service {
+        true => look_up(role).ok(),
+        false => capability(own).ok().map(Endpoint),
+    };
+    if let Some(console) = find("console", CONSOLE) {
+        use_terminal(console)?;
+    }
+    if let Some(compositor) = find("compositor", COMPOSITOR) {
+        share_compositor(compositor);
     }
     keep_none();
     if let Ok(grant) = capability(NETWORK) {
         use_network(Endpoint(grant));
     }
+    if is_service {
+        go_home();
+        service::ready()?;
+    }
     Ok(threads::run(first_thread, core::ptr::null_mut(), STACK))
+}
+
+/// Init only knows where the user's own directory should be.
+fn go_home() {
+    // SAFETY: these are C strings. Without the directory, the program starts at the top.
+    unsafe {
+        let home = getenv(c"HOME".as_ptr());
+        if !home.is_null() {
+            mkdir(home, 0o755);
+            chdir(home);
+        }
+    }
 }
 
 extern "C" fn first_thread(_: *mut c_void) -> *mut c_void {

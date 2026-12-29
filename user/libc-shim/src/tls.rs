@@ -40,7 +40,8 @@ pub fn size() -> usize {
 /// `fs`. Returns that.
 ///
 /// # Safety
-/// There must be [`size`] zeros below the address, which nothing else uses.
+/// There must be [`size`] bytes below the address, which nothing else uses. What an
+/// earlier thread left there doesn't matter.
 pub unsafe fn fill(end: usize, thread: *const Thread) -> usize {
     let start = &raw const __tls_start;
     let data = &raw const __tls_data_size as usize;
@@ -48,7 +49,9 @@ pub unsafe fn fill(end: usize, thread: *const Thread) -> usize {
     // SAFETY: the memory has room for the variables before `pointer` and for the control
     // block after it.
     unsafe {
-        ptr::copy_nonoverlapping(start, (pointer - length()) as *mut u8, data);
+        let first = (pointer - length()) as *mut u8;
+        first.write_bytes(0, length() + CONTROL_BLOCK);
+        ptr::copy_nonoverlapping(start, first, data);
         (pointer as *mut usize).write(pointer);
         ((pointer + 8) as *mut *const Thread).write(thread);
     }

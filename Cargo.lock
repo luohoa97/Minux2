@@ -125,6 +125,8 @@ name = "cairo"
 version = "0.1.0"
 dependencies = [
  "build-c",
+ "fontconfig",
+ "freetype",
  "libc-shim",
  "libpng",
  "pixman",
@@ -196,6 +198,9 @@ dependencies = [
  "abi",
  "build-c",
  "cairo",
+ "expat",
+ "fontconfig",
+ "freetype",
  "libc-shim",
  "libwayland",
  "mbedtls",
@@ -367,6 +372,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
+name = "expat"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+]
+
+[[package]]
 name = "ext2"
 version = "0.1.0"
 
@@ -432,6 +445,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "975a0ab832310b6b56696e262b2e54af2f39ef6bdf51a5b82a2f559d5e3986c7"
 dependencies = [
  "zlib-rs",
+]
+
+[[package]]
+name = "fontconfig"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "expat",
+ "freetype",
+ "libc-shim",
+ "rt",
+]
+
+[[package]]
+name = "freetype"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+ "libpng",
+ "zlib",
 ]
 
 [[package]]
@@ -804,6 +838,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "object"
+version = "0.37.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff76201f031d8863c38aa7f905eca4f53abbfa15f609db4277d44cd8938f33fe"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -1402,6 +1445,7 @@ dependencies = [
  "abi",
  "build-c",
  "cairo",
+ "fontconfig",
  "libc-shim",
  "libwayland",
  "pixman",
@@ -1426,6 +1470,7 @@ dependencies = [
  "abi",
  "build-c",
  "cairo",
+ "fontconfig",
  "libc-shim",
  "libwayland",
  "pixman",
@@ -1579,6 +1624,7 @@ dependencies = [
  "fatfs",
  "flate2",
  "internet",
+ "object",
  "serde_json",
  "sha2",
  "signed",

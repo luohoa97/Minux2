@@ -403,7 +403,7 @@ pub const DESKTOP: &[Service] = &[
     INPUT_DRIVER,
     COMPOSITOR,
     TERMINAL_WINDOW,
-    ONLINE_SHELL,
+    EASTON_FISH,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
@@ -539,6 +539,10 @@ const FROM_FILES: Use = Use {
 /// Settings for Weston and its programs.
 const WESTON_SETTINGS: Extra = Extra::Directory("/etc/xdg/weston", rights::READ);
 
+/// The fonts, and which of them to use for what.
+const FONTS: Extra = Extra::Directory("/usr/share/fonts", rights::READ);
+const FONT_SETTINGS: Extra = Extra::Directory("/etc/fonts", rights::READ);
+
 /// Weston's own program for the panel and the background.
 const WESTON_PANEL: Service = Service {
     name: "panel",
@@ -546,7 +550,7 @@ const WESTON_PANEL: Service = Service {
     loaded: Some("weston-panel"),
     argument: 0,
     // Room for a picture of 2560x1440 pixels as the background.
-    frames: 6800,
+    frames: 7300,
     uses: &[USES_WESTON[0], FROM_FILES],
     // Any directory would do, since a program can't choose its compositor.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
@@ -557,6 +561,8 @@ const WESTON_PANEL: Service = Service {
         WESTON_SETTINGS,
         Extra::Directory("/usr/share/backgrounds", rights::READ),
         Extra::Opener(TERMINALS),
+        FONTS,
+        FONT_SETTINGS,
     ],
     keep: Keep::Running,
     ..NAME_SERVER
@@ -568,7 +574,7 @@ const WESTON_TERMINAL: Service = Service {
     argument: 0,
     // The picture of a window as large as the screen takes a thousand, and while
     // someone changes its size, there are several.
-    frames: 9000,
+    frames: 9500,
     uses: &[USES_WESTON[0], FROM_FILES],
     environment: WESTON_PANEL.environment,
     extras: &[
@@ -577,6 +583,8 @@ const WESTON_TERMINAL: Service = Service {
         Extra::OwnEndpoint,
         Extra::Log,
         WESTON_SETTINGS,
+        FONTS,
+        FONT_SETTINGS,
     ],
     ..TERMINAL_WINDOW
 };
@@ -621,7 +629,7 @@ const ONLINE_WESTON_SHELL: Service = Service {
     ..SHELL_WITH_DOOM
 };
 
-/// The terminals that the panel can open, each with a shell that waits for it. All have
+/// The terminals that the panel can open, each with a fish that waits for it. All have
 /// their memory from the start.
 const TERMINALS: &[&str] = &["terminal", "terminal-2", "terminal-3", "terminal-4"];
 
@@ -644,7 +652,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         keep: Keep::WhenAsked,
-        ..ONLINE_WESTON_SHELL
+        ..WESTON_FISH
     },
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
@@ -658,34 +666,34 @@ pub const WESTON_DESKTOP: &[Service] = &[
         ..MORE_TERMINAL
     },
     Service {
-        name: "shell-2",
+        name: "fish-2",
         uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound"),
         keep: Keep::WhenAsked,
-        ..ONLINE_WESTON_SHELL
+        ..WESTON_FISH
     },
     Service {
         name: "terminal-3",
         ..MORE_TERMINAL
     },
     Service {
-        name: "shell-3",
+        name: "fish-3",
         uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound"),
         keep: Keep::WhenAsked,
-        ..ONLINE_WESTON_SHELL
+        ..WESTON_FISH
     },
     Service {
         name: "terminal-4",
         ..MORE_TERMINAL
     },
     Service {
-        name: "shell-4",
+        name: "fish-4",
         uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound"),
         keep: Keep::WhenAsked,
-        ..ONLINE_WESTON_SHELL
+        ..WESTON_FISH
     },
 ];
 
-/// The same, but it ends with the shell, and has only one.
+/// The same, but it ends with fish, and has only one.
 pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
@@ -703,7 +711,7 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     WESTON_TERMINAL,
     Service {
         keep: Keep::Once,
-        ..ONLINE_WESTON_SHELL
+        ..WESTON_FISH
     },
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
@@ -723,7 +731,7 @@ pub const WESTON_ONCE: &[Service] = &[
     WESTON_TERMINAL,
     Service {
         keep: Keep::Once,
-        ..WESTON_SHELL
+        ..OFFLINE_WESTON_FISH
     },
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
@@ -733,30 +741,30 @@ pub const WESTON_ONCE: &[Service] = &[
         ..MORE_TERMINAL
     },
     Service {
-        name: "shell-2",
+        name: "fish-2",
         uses: uses_terminal!("terminal-2"),
         keep: Keep::WhenAsked,
-        ..WESTON_SHELL
+        ..OFFLINE_WESTON_FISH
     },
     Service {
         name: "terminal-3",
         ..MORE_TERMINAL
     },
     Service {
-        name: "shell-3",
+        name: "fish-3",
         uses: uses_terminal!("terminal-3"),
         keep: Keep::WhenAsked,
-        ..WESTON_SHELL
+        ..OFFLINE_WESTON_FISH
     },
     Service {
         name: "terminal-4",
         ..MORE_TERMINAL
     },
     Service {
-        name: "shell-4",
+        name: "fish-4",
         uses: uses_terminal!("terminal-4"),
         keep: Keep::WhenAsked,
-        ..WESTON_SHELL
+        ..OFFLINE_WESTON_FISH
     },
 ];
 
@@ -785,21 +793,7 @@ pub const CONSOLE: &[Service] = &[
     NAME_SERVER,
     KEYBOARD_DRIVER,
     TERMINAL_SCREEN,
-    Service {
-        uses: &[
-            Use {
-                role: "console",
-                provider: "terminal",
-            },
-            Use {
-                role: "files",
-                provider: "files",
-            },
-        ],
-        environment: SHELL_ENVIRONMENT,
-        extras: &shell_extras_with_files(1400),
-        ..SHELL_PROGRAM
-    },
+    CONSOLE_FISH,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
@@ -835,11 +829,110 @@ const ONLINE_SERIAL_SHELL: Service = Service {
     ..SHELL_PROGRAM
 };
 
+const fn fish_extras(memory: u64, program_frames: u64) -> [Extra; 8] {
+    let [a, b, c, d, e, f, g] = fish_extras_offline(memory, program_frames);
+    [a, b, c, d, e, f, g, Extra::Network("*")]
+}
+
+/// The same with sound, for a desktop.
+const fn desktop_fish_extras(memory: u64, program_frames: u64) -> [Extra; 9] {
+    let [a, b, c, d, e, f, g, h] = fish_extras(memory, program_frames);
+    [a, b, c, d, e, f, g, h, Extra::Sound]
+}
+
+/// The commands of the system, and a place for files.
+const fn fish_extras_offline(memory: u64, program_frames: u64) -> [Extra; 7] {
+    [
+        Extra::OwnSpace,
+        Extra::Memory(memory),
+        Extra::ProgramMemory(program_frames),
+        Extra::Directory("/usr", rights::READ),
+        Extra::Directory("/etc", rights::READ),
+        Extra::Directory("/var/users", READ_WRITE),
+        Extra::Directory("/var/tmp", READ_WRITE),
+    ]
+}
+
+const FISH_ENVIRONMENT: &[(&str, &str)] = &[
+    ("HOME", "/var/users/me"),
+    ("USER", "me"),
+    ("PATH", "/usr/bin"),
+    ("PWD", "/var/users/me"),
+    ("LANG", "C.UTF-8"),
+    ("TERM", "xterm-256color"),
+];
+
+/// Fish with a console, internet and files.
+const SERIAL_FISH: Service = Service {
+    name: "fish",
+    file: &[],
+    loaded: Some("fish"),
+    environment: FISH_ENVIRONMENT,
+    frames: 17500,
+    extras: &fish_extras(10000, 4500),
+    ..ONLINE_SERIAL_SHELL
+};
+
+const EASTON_FISH: Service = Service {
+    uses: ONLINE_SHELL.uses,
+    // With room for Doom.
+    frames: 18500,
+    extras: &desktop_fish_extras(10000, 5500),
+    ..SERIAL_FISH
+};
+
+/// This has enough memory for a browser.
+const WESTON_FISH: Service = Service {
+    uses: ONLINE_WESTON_SHELL.uses,
+    frames: 47600,
+    extras: &desktop_fish_extras(10000, 34600),
+    ..EASTON_FISH
+};
+
+/// Without internet, sound and a browser.
+const OFFLINE_WESTON_FISH: Service = Service {
+    uses: WESTON_SHELL.uses,
+    frames: 18500,
+    extras: &fish_extras_offline(10000, 5500),
+    ..WESTON_FISH
+};
+
+/// Without internet.
+const CONSOLE_FISH: Service = Service {
+    uses: &[
+        Use {
+            role: "console",
+            provider: "terminal",
+        },
+        Use {
+            role: "files",
+            provider: "files",
+        },
+    ],
+    extras: &fish_extras_offline(10000, 4500),
+    ..SERIAL_FISH
+};
+
+/// Fish at the serial port. It ends with fish.
+pub const FISH_ONCE: &[Service] = &[
+    NAME_SERVER,
+    TERMINAL_SERIAL,
+    Service {
+        keep: Keep::Once,
+        ..SERIAL_FISH
+    },
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+];
+
 /// Without any screen: the shell is at the serial port.
 pub const HEADLESS: &[Service] = &[
     NAME_SERVER,
     TERMINAL_SERIAL,
-    ONLINE_SERIAL_SHELL,
+    SERIAL_FISH,
     CARD_DRIVER,
     NETWORK_SERVICE,
     DISK_DRIVER,
@@ -1302,7 +1395,7 @@ pub const C_FILES: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 5,
-        frames: 2048,
+        frames: 2600,
         uses: USES_FILES,
         extras: &[
             Extra::Log,
@@ -1315,11 +1408,33 @@ pub const C_FILES: &[Service] = &[
     },
 ];
 
+/// C code that finds the fonts and writes with them.
+pub const C_FONTS: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 18,
+        frames: 3600,
+        uses: USES_FILES,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(2048),
+            FONTS,
+            FONT_SETTINGS,
+        ],
+        ..DEMO_CLIENT
+    },
+];
+
 const C_PROGRAMS_SERVICE: Service = Service {
     name: "ctests",
     loaded: Some("ctests"),
     argument: 12,
-    frames: 7800,
+    frames: 8300,
     uses: USES_FILES,
     extras: &[
         Extra::Log,
@@ -1363,7 +1478,7 @@ pub const C_NETWORK: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 9,
-        frames: 3072,
+        frames: 3600,
         uses: USES_NETWORK_AND_FILES,
         extras: &[
             Extra::Log,

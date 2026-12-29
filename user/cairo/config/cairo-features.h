@@ -7,6 +7,10 @@
 
 #define CAIRO_FEATURES_H
 
+#define CAIRO_HAS_FC_FONT 1
+
+#define CAIRO_HAS_FT_FONT 1
+
 #define CAIRO_HAS_IMAGE_SURFACE 1
 
 #define CAIRO_HAS_MIME_SURFACE 1
