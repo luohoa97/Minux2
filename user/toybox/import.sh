@@ -6,7 +6,7 @@
 set -eu
 
 commands="basename cat chmod cksum clear cmp comm cp cut diff dirname du echo egrep env expand
-    false fgrep file find grep head hexdump ls md5sum mkdir mv nl od paste printf pwd
+    false fgrep file find grep head hexdump kill ls md5sum mkdir mv nl od paste printf pwd
     rev rm rmdir sed seq sha256sum sleep sort split stat strings tac tail tee test touch tr
     true truncate uname uniq wc wget yes"
 

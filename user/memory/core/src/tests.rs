@@ -101,14 +101,18 @@ fn only_the_opener_ends_an_account() {
     ] {
         assert_eq!(pool.end(wrong, program, always), Err(Refusal::NotAllowed));
     }
+    assert_eq!(pool.opener(shell), Some(Opener::Root));
+    assert_eq!(pool.opener(program), Some(Opener::Account(shell)));
     // Everything below ends too, and the old names mean nothing any more.
     assert_eq!(pool.end(Opener::Root, shell, always), Ok(0));
     for name in [shell, program, below] {
         assert_eq!(pool.take(name, 0, always), Err(Refusal::NotAllowed));
+        assert_eq!(pool.opener(name), None);
         assert_eq!(pool.usage(name, |_| true), Err(Refusal::NotAllowed));
     }
     let new = pool.open(Opener::Root, NO_LIMIT).unwrap();
     assert_eq!(new.place(), shell.place());
+    assert_eq!(pool.opener(shell), None);
     assert_eq!(pool.take(shell, 0, always), Err(Refusal::NotAllowed));
     assert_eq!(pool.usage(other, |_| true).unwrap().free, 4);
 }
