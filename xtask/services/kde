@@ -8,6 +8,7 @@ service ps2
 program keyboard
 argument 1
 frames 64
+urgency highest
 use compositor compositor
 ports 0x60 0x60
 ports 0x64 0x64
@@ -25,6 +26,7 @@ argument caller ps2
 prompts ask-permission
 allow plasmashell 3
 frames 2950
+urgency high
 use files files
 use memory memory
 env XDG_RUNTIME_DIR /var/run
@@ -241,6 +243,7 @@ keep answering
 service sound
 program sound
 frames 208
+urgency highest
 log
 space
 memory 56
@@ -250,6 +253,7 @@ keep answering
 service soundcard
 program soundcard
 frames 96
+urgency highest
 use sound sound
 virtio 25 0
 virtio-interrupt
@@ -326,6 +330,7 @@ keep when-asked
 service gpu
 program gpu
 frames 320
+urgency high
 use memory memory
 virtio 16 0
 dma

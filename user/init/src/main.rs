@@ -21,7 +21,9 @@ use rt::{
     clock, files,
     loader::{Child, LoadError, WINDOW, add_tables, map_whole_file},
     names, network,
-    object::{self, Status, copy, delete, make, make_region, narrow, reset, status, watch},
+    object::{
+        self, Status, copy, delete, make, make_region, narrow, reset, set_urgency, status, watch,
+    },
     pool::{self, Account, Opened},
     reply,
     service::{DRIVER, PING},
@@ -220,6 +222,7 @@ fn main(argument: usize) -> u64 {
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
         52 => services::WITH_FRAGILE_SOUND,
+        54 => services::WITH_SOUND_AND_NO_TIME,
         44 => services::WITH_BUSY_DISK,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
@@ -597,10 +600,10 @@ impl Init {
     fn decide_more(&mut self, badge: u64, message: Message) -> (Answer, Option<Asked>) {
         match (badge, message.label) {
             (MAY_RESTART, RESTART) => {
-                let [a, b, ..] = message.words.map(u64::to_le_bytes);
+                let words = message.words.map(u64::to_le_bytes);
                 let mut services = self.services.iter();
-                let wanted =
-                    services.position(|s| list::short(s.name)[..] == *[a, b].as_flattened());
+                let wanted = services
+                    .position(|s| list::short(s.name)[..] == words.as_flattened()[..list::NAME]);
                 let Some(i) = wanted else {
                     return (Answer::Unknown, None);
                 };
@@ -870,6 +873,7 @@ impl Init {
         let ended = copy(self.events, rights::SEND, 1 << i)?;
         watch(child.thread, ended)?;
         delete(ended)?;
+        set_urgency(child.thread, service.urgency, init::URGENCY)?;
         child.start(service.argument)?;
         log!("init: started {}", service.name);
 

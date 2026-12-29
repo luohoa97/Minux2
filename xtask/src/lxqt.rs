@@ -72,17 +72,34 @@ const PACKAGES: &[(&str, &[&str])] = &[
             "-DWITH_MONITOR=OFF",
         ],
     ),
+    (
+        "lxqt-notificationd",
+        &["-DMINUX_FIND=GuiPrivate;WaylandClientPrivate;Svg"],
+    ),
 ];
 
-/// Those with programs, which get LXQt's plugin for Qt.
-const PROGRAMS: &[&str] = &["lxqt-panel", "lxqt-config"];
-
-/// The programs of the settings. The launcher starts them.
-const SETTINGS: &[&str] = &[
-    "lxqt-config",
-    "lxqt-config-appearance",
-    "lxqt-config-file-associations",
+/// The programs, each with its package and where that builds it. They get LXQt's plugin for
+/// Qt.
+const PROGRAMS: &[(&str, &str, &str)] = &[
+    ("lxqt-panel", "lxqt-panel", "panel"),
+    ("lxqt-notificationd", "lxqt-notificationd", "src"),
+    ("lxqt-config", "lxqt-config", "src"),
+    (
+        "lxqt-config-appearance",
+        "lxqt-config",
+        "lxqt-config-appearance",
+    ),
+    (
+        "lxqt-config-file-associations",
+        "lxqt-config",
+        "lxqt-config-file-associations",
+    ),
+    ("lxqt-config-notificationd", "lxqt-notificationd", "config"),
 ];
+
+/// Those that init starts, because they may place themselves on the screen. The launcher
+/// starts the others.
+const FROM_INIT: &[&str] = &["lxqt-panel", "lxqt-notificationd"];
 
 /// What init starts, in place of its own list.
 pub const SERVICES: &str = include_str!("../services/lxqt");
@@ -128,7 +145,12 @@ impl Parts {
         add_missing(&mut system.rest, &self.etc);
         // Init only has what the bootloader loaded.
         for (name, program) in &self.programs {
-            system.boot.push(((*name).to_owned(), fs::read(program)?));
+            let name = if *name == "lxqt-notificationd" {
+                "notificationd"
+            } else {
+                name
+            };
+            system.boot.push((name.to_owned(), fs::read(program)?));
         }
         Ok(())
     }
@@ -165,7 +187,7 @@ pub fn parts() -> Result<Parts> {
                     source.join("wayland-protocols").display()
                 ),
             ];
-            if PROGRAMS.contains(package) {
+            if PROGRAMS.iter().any(|(_, from, _)| from == package) {
                 let plugin = prefix.join("lib/libqtlxqt.a");
                 all.push(format!("-DMINUX_THEME={}", plugin.display()));
             }
@@ -173,12 +195,8 @@ pub fn parts() -> Result<Parts> {
             tools.configure_program(&source.join(package), &build, &all)?;
             fs::write(build.join("configured"), "")?;
         }
-        if *package == "lxqt-panel" {
-            tools.forget_old(&build.join("panel/lxqt-panel"))?;
-        }
-        if *package == "lxqt-config" {
-            for name in SETTINGS {
-                let directory = if *name == *package { "src" } else { name };
+        for (name, from, directory) in PROGRAMS {
+            if from == package {
                 tools.forget_old(&build.join(directory).join(name))?;
             }
         }
@@ -195,20 +213,20 @@ pub fn parts() -> Result<Parts> {
     tools.forget_old(&build.join("swaybg"))?;
     tools.build(&build, &[])?;
 
-    let mut programs = Vec::new();
-    for (name, program) in [
-        ("lxqt-panel", prefix.join("bin/lxqt-panel")),
-        ("swaybg", build.join("swaybg")),
-    ] {
-        let stripped = place.join(name).with_extension("stripped");
-        qt::strip(&program, &stripped)?;
-        programs.push((name, stripped));
-    }
+    let stripped = place.join("swaybg.stripped");
+    qt::strip(&build.join("swaybg"), &stripped)?;
+    let mut programs = vec![("swaybg", stripped)];
     let mut others = Vec::new();
-    for &name in SETTINGS {
+    for &(name, _, _) in PROGRAMS {
         let stripped = place.join(name).with_extension("stripped");
         qt::strip(&prefix.join("bin").join(name), &stripped)?;
-        others.push((name, stripped));
+        let is_from_init = FROM_INIT.contains(&name);
+        let list = if is_from_init {
+            &mut programs
+        } else {
+            &mut others
+        };
+        list.push((name, stripped));
     }
     let mut usr = below("share/", entries(&prefix.join("share"))?);
     usr.retain(|entry| {

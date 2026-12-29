@@ -102,7 +102,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/dbus/` | libdbus 1.16.4, with which C programs and Qt use it |
 | `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
-| `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel and the libraries for that, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
+| `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel, settings and notifications, and the libraries for them, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
 | `user/kde/` | What changes in [KDE](https://kde.org)'s packages, which get downloaded, and what builds them as programs of one file. `patches/` has our changes, `glue/` what stands in for things that Minux doesn't have, `tools/` the programs that run on your computer during the build, and `files/` our settings. The list of packages is `xtask/src/kde/packages.rs` |
 | `user/nogl/` | Stands in for OpenGL in programs with Qt, and says that there is no graphics card. Then they draw on the CPU |
 | `user/gtk/` | What changes in [GTK](https://www.gtk.org) 4.24.1 and the libraries from GNOME around it, in `patches/`, what stands in for programs that a computer may not have, in `host/`, and what each program needs. `xtask/src/gtk.rs` lists all packages |
@@ -136,9 +136,13 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 
 `cargo xtask run --cores 2` gives Minux two CPUs. It uses up to 16 and leaves the rest off. `--cores 1` helps to find out whether a bug has to do with several CPUs. Tests have one CPU if they check a single part, and four if they boot what people get. `cargo xtask test --cores 4` gives four to all of them, except for the `stress` tests, which always have one, two and four.
 
-Programs run on all CPUs at once, but the kernel runs on one at a time. A CPU takes the kernel's only lock when a program makes a syscall or an interrupt arrives, and gives it back when it returns to a program or has nothing to do. All CPUs take the next thread from the same queue. When memory is taken from a program, the kernel first makes every CPU that runs the program forget it, and when a program is killed while it runs, its CPU drops it before its memory is used again.
+Programs run on all CPUs at once, but the kernel runs on one at a time. A CPU takes the kernel's only lock when a program makes a syscall or an interrupt arrives, and gives it back when it returns to a program or has nothing to do. When memory is taken from a program, the kernel first makes every CPU that runs the program forget it, and when a program is killed while it runs, its CPU drops it before its memory is used again.
 
 The first CPU handles the interrupts of all devices. A program with a single thread doesn't get faster with more CPUs.
+
+If more threads want a CPU than there are, the one that got the least time so far is next. So programs that use all they can get end up with the same share, as a thread that starts others passes on the time it used. A thread that wakes up takes the CPU of one that has worked for longer, right away. That's what keeps the mouse, typing and windows quick while other programs are busy, and the kernel doesn't need to know which programs those are. If a thread sleeps for long, that doesn't earn it more than about 20 ms of this.
+
+Services can be more urgent than others: `background`, `normal`, `high` or `highest`, by a line `urgency` in init's service list. Each has four times the share of the one before. That only matters when there isn't enough time for everyone, and even then everyone gets some. In Minux's own lists, the drivers for input and sound and the sound service have `highest`, and the compositor and the screen's driver `high`. All else is `normal`. Any program can make its own threads less urgent, for good. Making one more urgent needs a capability, which only init has. A service that answers a call is as urgent as whoever waits for that, and the time counts for both, so programs can't use services to get more. A program with many threads still gets more than one with a single thread.
 
 The kernel counts how long CPUs work for each program, over all its threads. A program can always ask that about itself. For another one it needs a capability to one of its threads, which only the program that started it has. In fish, `time` shows it. The kernel's own work isn't told apart, so all of it counts as "usr" and "sys" is always 0. If a program starts others itself, their time is only known to that program.
 
@@ -164,6 +168,11 @@ Each proof starts from any valid state and shows that one operation is correct a
 | A thread that waits for calls and a notification at once gets one or the other, and only what was there for it | 3 threads |
 | When a call or wait times out, no message, reply or notification can reach that thread any more, and no other thread is affected | 3 threads |
 | When a server ends, its caller is released, and when an endpoint or notification is destroyed, no thread stays blocked on it | 3 threads |
+| The next thread to run is one that waits, and no other that waits is before it | 3 threads |
+| A thread that works for long enough goes behind one that waits, however urgent they are, so nobody starves | 3 threads |
+| Work costs whoever does it and whoever waits for its result, and nobody else | 3 threads |
+| Whoever yields lets one that waits go first, together with those who wait for its answer | 3 threads |
+| Sleeping, waking up and starting threads never gets a thread further ahead than a fixed limit, and a new thread is as urgent as its maker | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
 The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
@@ -227,7 +236,7 @@ The triangle is a real program from Weston, which knows nothing about Minux. Esc
 - All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
 - If the driver crashes, programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
 
-The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` runs the triangle. All need a GPU or Xvfb, and are left out otherwise.
+The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` runs the triangle. All need a GPU or Xvfb, and are left out otherwise. The first two also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
 
 ## labwc
 
@@ -244,12 +253,13 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
 - Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The wallpaper may only do the second.
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
-- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, and *File Associations* has the default programs. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
+- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
 - The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
 - Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
-- There is only English so far, no file manager and no notifications. LXQt's parts talk to each other over [the bus](#the-bus), so a page of the settings only opens once.
+- Notifications show up in a corner of the screen. A program can send some if its `.needs` file has `bus talk org.freedesktop.Notifications`, with the calls that desktops on Linux use. Where they appear and how long they stay is in *Desktop Notifications* in the settings, with a button for an example. A click on one doesn't raise the window it came from.
+- There is only English so far, and no file manager. LXQt's parts talk to each other over [the bus](#the-bus), so a page of the settings only opens once.
 
 ## KDE
 
