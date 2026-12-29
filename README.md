@@ -70,7 +70,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they were handed that directory, and connect them with pipes. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
+| `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start other programs with `posix_spawn`, if they were handed the directory `/usr/bin`, and connect them with pipes. A program that starts another one hands it only what its file in `/usr/share/needs` asks for, out of what it has itself, and one without such a file gets only the terminal and some memory. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
@@ -239,7 +239,8 @@ The driver in `user/disk/` only moves blocks, and runs once per disk. A disk rea
 
 - About 16 MB for changes in memory, 4096 files and directories, and 32 programs at a time. One program can use all of that up.
 - Nothing can move between `/var` and `/etc`, only be copied.
-- No links, owners or permission bits. Files that came with the image have no dates.
+- No links or owners. Files that came with the image have no dates.
+- `chmod` keeps the permission bits, on the disk too, and `ls -l` shows them. They are only there for programs that expect them, and nothing in Minux ever looks at them to decide something: a file with mode 000 opens and starts like any other. What a program may do depends on what it was handed. The bits that let a program run as someone else (setuid and setgid) aren't kept, because they would mean something once Linux opens `disk.img`. New files have 644 and directories 755, whatever a program asks for, and `/usr` has fixed ones.
 
 ## Programs in C
 
@@ -252,7 +253,7 @@ clang --config=$config hello.c -o hello
 
 With Make and most `configure` scripts, `CC="clang --config=$config"` is enough. CMake takes `-DCMAKE_TOOLCHAIN_FILE=.../share/cmake/minux.cmake`, and Meson `--cross-file .../share/meson/minux.ini`. `examples/c/` has a program with files for all three. Lua, bzip2, bc, expat and PCRE2 build and run without changes.
 
-A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goes a file `/usr/share/needs/NAME.needs` that says what it gets, since it can't have anything else. `console` lets it write in the terminal, and `memory` lets it have as much as it needs, which every C program should have. Files need an `arguments` line, as in `user/toybox/toybox.needs`.
+A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goes a file `/usr/share/needs/NAME.needs` that says what it gets. It also runs from anywhere else without one, but only with [the terminal and some memory](#the-shell-and-its-limits). `console` lets it write in the terminal, and `memory` lets it have as much as it needs, which every C program should have. Files need an `arguments` line, as in `user/toybox/toybox.needs`.
 
 Not there: `fork`, dynamic libraries, `popen`, `wordexp`, and languages other than English in messages. A C++ program needs a C++ library of its own.
 
@@ -294,7 +295,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
 - `/usr/lib/minux/boot/` has the kernel and what the bootloader loads with it. The running system doesn't see `/usr/lib/minux/`.
 - Only `FROM` and `COPY` work in the `Containerfile`. `RUN` can't, because the programs in the image are for Minux and not for Linux. The image says that it's for Linux anyway, or the tools would refuse to build on it.
-- Minux has no links. A link to a file becomes a copy, which takes no more space, and a link to a directory is an error. Permissions and owners are ignored.
+- Minux has no links. A link to a file becomes a copy, which takes no more space, and a link to a directory is an error. Permissions and owners in the image are ignored.
 - Layers can be compressed with gzip, but not with zstd.
 
 A newer image in a file with the same name becomes a new version on the same disk, `target/images/distro-example.img`, with the older ones still in the boot menu. Each distro also has its own `/var` and changes to `/etc`, on `disk-example.img` in this directory.
@@ -357,18 +358,19 @@ Commands such as `cat` get only the files in their arguments, so `cat file.txt` 
 - `ls`, `tree`, `find`, `du` and `grep -r` without files get the current directory, only to read. `md5sum -c` gets it too, because the files to check are only named in another file.
 - Fish replaces `*.txt` with the names before that, so those are files like any others. 96 are the most for one command.
 - What a script for `sed` names with `r` or `w` isn't in the arguments, so that doesn't work. `find -delete` empties a directory, but can't remove that directory itself.
-- `ls -l` shows what `ls` may do with a file, which is only to read it.
+
+Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal and at most a quarter of the memory: no files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. A `.needs` file beside it means nothing either. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
 
 `unzip album.zip` and `tar xf album.tar.gz` can only read the archive, and change the current directory or the one after `-d` or `-C`. So whatever names are in an archive, nothing lands anywhere else. To only list one, with `unzip -l` or `tar tf`, takes no directory. `tar czf album.tar.gz album` makes one, and `tar xf` reads zip files too.
 
 The limits of all that:
 
+- There is no way yet to give a downloaded program more than that.
 - `tar` and `unzip` know gzip, xz and what most zip files use, but not bzip2 or zstd. Links in archives can't be unpacked, and files get the present as their date. If the directory after `-d` isn't there yet, `unzip` can change the one that it will be in. `tar` needs its action as a letter: `x`, not `--extract`.
 - `tree` needs a value right after its letter or as the next argument, so `tree -aL 2` works and `tree -La 2` doesn't. `--gitignore` only sees the `.gitignore` files in the directories that `tree` shows, not those above.
 - `wget` and `curl` get the whole current directory, to save files there.
 - Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.
 - There is no `kill` command, because a program can't reach others that it didn't start. Use `fg` and then Ctrl-C.
-- Fish can only start what is in `/usr/bin`, and scripts for a program there. It doesn't know programs that you add to `/var`.
 - Its manuals and translations aren't built in, and `help` has no browser to open.
 - `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it. For the same reason, it waits until the server hangs up, which can take seconds after the last byte. `curl` does neither.
 - `pstree` was part of our old shell, so it's not there for now.

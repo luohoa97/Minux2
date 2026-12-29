@@ -146,7 +146,7 @@ extern "C" fn signal(signal: i32, handler: usize) -> usize {
 /// # Safety
 /// `new` must be null or valid, and `old` null or valid for a write.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pthread_sigmask(how: i32, new: *const u64, old: *mut [u64; 16]) -> i32 {
+pub unsafe extern "C" fn pthread_sigmask(how: i32, new: *const u64, old: *mut [u64; 16]) -> i32 {
     const BLOCK: i32 = 0;
     const UNBLOCK: i32 = 1;
     const SET: i32 = 2;
