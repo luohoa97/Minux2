@@ -131,7 +131,7 @@ impl Programs {
         terminal: &mut Terminal,
         words: Words,
         environment: &Environment,
-        directories: Option<&mut Directories>,
+        mut directories: Option<&mut Directories>,
     ) -> Result<(), Error> {
         let name = words.iter().next().unwrap_or("");
         let say = |text: &str| {
@@ -153,12 +153,20 @@ impl Programs {
             return say(line!(" needs {program}, which isn't there\n").as_str());
         };
         let file = self.open(file)?;
-        let current = match directories {
+        let current = match &mut directories {
             Some(directories) if needs.directory => directories.share_current()?,
             _ => None,
         };
         terminal.catch_interrupts(true)?;
-        let thread = self.start(terminal, file, &needs, words, environment, current);
+        let thread = self.start(
+            terminal,
+            file,
+            &needs,
+            words,
+            environment,
+            current,
+            directories,
+        );
         if let Some(current) = current {
             delete(current.0)?;
         }
@@ -208,6 +216,7 @@ impl Programs {
         words: Words,
         environment: &Environment,
         current: Option<Endpoint>,
+        directories: Option<&mut Directories>,
     ) -> Result<u64, LoadError> {
         let child = Child::load(self.space, self.region, file)?;
         let mut page = Builder::new();
@@ -259,6 +268,16 @@ impl Programs {
             for (path, handle) in directories::given() {
                 let handle = child.grant(handle, rights::SEND, 0)?;
                 fits = fits.and(page.capability(path, handle));
+            }
+        }
+        if let Some(directories) = directories {
+            for path in needs.only() {
+                // Without one, the program can say best what it misses.
+                if let Ok((path, grant)) = directories.share(path, environment.get("HOME")) {
+                    let handle = child.grant(grant.0, rights::SEND, 0)?;
+                    delete(grant.0)?;
+                    fits = fits.and(page.capability(path.as_str(), handle));
+                }
             }
         }
         fits.map_err(|Full| Error::TooLong)?;

@@ -183,6 +183,11 @@ fn reads_needs() {
     let needs = Needs::parse("directories\ncommands ls cat").unwrap();
     assert!(needs.directories);
     assert_eq!(needs.commands().collect::<Vec<_>>(), ["ls", "cat"]);
+    let needs = Needs::parse("directory /usr/share/doom\ndirectory ~/.doom").unwrap();
+    assert!(!needs.directories);
+    let only: Vec<_> = needs.only().collect();
+    assert_eq!(only, ["/usr/share/doom", "~/.doom"]);
+    assert_eq!(Needs::parse("directory doom"), Err(1));
     assert_eq!(Needs::parse("commands"), Err(1));
     assert_eq!(Needs::parse("window\ndisk\n"), Err(2));
     assert_eq!(Needs::parse("memory many"), Err(1));

@@ -2,6 +2,7 @@
 //! starts it decides whether it gets that.
 
 pub const MAX_FILES: usize = 4;
+pub const MAX_DIRECTORIES: usize = 4;
 
 /// How much of the internet a program needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +33,10 @@ pub struct Needs<'a> {
     pub directory: bool,
     /// `directories`: every directory that whoever starts it has, under its own path.
     pub directories: bool,
+    /// `directory` and a path: only that directory, with the rights of whoever starts
+    /// it. `~/` at the start stands for the user's own directory, and what is in there
+    /// is made if it's missing.
+    only: [Option<&'a str>; MAX_DIRECTORIES],
     /// `commands` and names: other names for the program. It finds the one that was
     /// used in its first argument.
     commands: &'a str,
@@ -50,6 +55,7 @@ impl<'a> Needs<'a> {
             network: Network::Nothing,
             directory: false,
             directories: false,
+            only: [None; MAX_DIRECTORIES],
             commands: "",
             files: [None; MAX_FILES],
         };
@@ -72,6 +78,9 @@ impl<'a> Needs<'a> {
             ("memory", frames) => self.memory = frames.parse().ok()?,
             ("directory", "") => self.directory = true,
             ("directories", "") => self.directories = true,
+            ("directory", path) if path.starts_with('/') || path.starts_with("~/") => {
+                *self.only.iter_mut().find(|only| only.is_none())? = Some(path);
+            }
             ("commands", names) if !names.is_empty() => self.commands = names,
             ("file", name) if !name.is_empty() => {
                 *self.files.iter_mut().find(|file| file.is_none())? = Some(name);
@@ -88,6 +97,11 @@ impl<'a> Needs<'a> {
     /// Whether this is for commands, which say themselves what goes wrong.
     pub fn is_for_commands(&self) -> bool {
         self.program.is_some() || !self.commands.is_empty()
+    }
+
+    /// The paths of the lines that ask for one directory.
+    pub fn only(&self) -> impl Iterator<Item = &'a str> {
+        self.only.into_iter().flatten()
     }
 
     pub fn files(&self) -> impl Iterator<Item = &'a str> {

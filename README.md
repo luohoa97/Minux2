@@ -126,9 +126,9 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7 change the weapon, Escape opens the menu and F10 quits.
 
 - There is no sound, and the mouse does nothing in the game.
-- Saved games are gone when Doom ends, because the shell hands it no directory yet.
-- The program and its data are files that the bootloader loads with the kernel. The kernel makes one read-only capability for each, init gives them to the shell, and Doom only gets the one for its data.
-- Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is in the image too.
+- Saved games and settings are in `~/.doom`, on `disk.img`, so they are still there after a restart. `doom -loadgame 0` starts with the first one.
+- Its data is in `/usr/share/doom`, and Doom reads what it needs from the disk while it runs. Those two directories are all that it can reach.
+- Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is beside it in `/usr/share/doom`.
 
 ## Files
 
@@ -160,7 +160,7 @@ A default directory can't be renamed or moved, only copied.
 
 ### Going back to an older version
 
-When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. The menu shows for 3 seconds. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var` and the changes to `/etc`.
+When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. Minux starts the newest right away. To start an older version, hold a key while the computer starts, until the menu opens. Then pick one with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var` and the changes to `/etc`.
 
 `run weston`, `run console`, `run headless` and `run blood` each have their own disk with their own versions. `run headless` has no screen to show the menu on, so it always starts the newest. `cargo clean` deletes all of these disks, but not `disk.img`.
 
@@ -182,7 +182,7 @@ The driver in `user/disk/` only moves blocks, and runs once per disk. A disk rea
 
 ## Limits of the shell
 
-- It finds programs by name among the files that the bootloader loads with the kernel. A small file beside each program, such as `user/doom/doom.needs`, says what it needs, and it gets nothing else. With `directories`, that's every directory that the shell has: `/var/users` and `/var/tmp`, and `/usr` and `/etc` only to read. Few should ask for that. With `directory`, it's only the one where the shell is, and what is in it. With a `program` line, a command such as `wget` runs another program, but with needs of its own.
+- It finds programs by name among the files that the bootloader loads with the kernel. A small file beside each program, such as `user/doom/doom.needs`, says what it needs, and it gets nothing else. With `directories`, that's every directory that the shell has: `/var/users` and `/var/tmp`, and `/usr` and `/etc` only to read. Few should ask for that. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which the shell makes if it's missing. A program can have four of those. With a `program` line, a command such as `wget` runs another program, but with needs of its own.
 - Environment variables are only settings. They never let a program do anything.
 - It forgets its history when you leave it.
 - No pipes, redirections or wildcards such as `*.txt`.
