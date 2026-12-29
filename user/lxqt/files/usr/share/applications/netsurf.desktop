@@ -6,4 +6,4 @@ Comment=Look at web sites
 Exec=netsurf
 Icon=internet-web-browser
 Categories=Network;WebBrowser;
-MimeType=text/html;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
