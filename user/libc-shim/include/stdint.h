@@ -14,8 +14,24 @@ typedef unsigned long uintptr_t;
 typedef long intmax_t;
 typedef unsigned long uintmax_t;
 
+#define INT8_MIN (-128)
+#define INT8_MAX 127
+#define UINT8_MAX 255
+#define INT16_MIN (-32768)
+#define INT16_MAX 32767
+#define UINT16_MAX 65535
+#define INT32_MIN (-INT32_MAX - 1)
 #define INT32_MAX 2147483647
 #define UINT32_MAX 4294967295u
+#define INT64_MIN (-INT64_MAX - 1)
 #define INT64_MAX 9223372036854775807l
 #define UINT64_MAX 18446744073709551615ul
 #define SIZE_MAX UINT64_MAX
+#define INTPTR_MIN INT64_MIN
+#define INTPTR_MAX INT64_MAX
+#define UINTPTR_MAX UINT64_MAX
+
+#define INT64_C(value) value##l
+#define UINT64_C(value) value##ul
+#define INT32_C(value) value
+#define UINT32_C(value) value##u

@@ -1,4 +1,4 @@
-//! `stdlib.h`, except for memory, and the little there is of `math.h`.
+//! `stdlib.h`, except for memory.
 
 use crate::{
     Local,
@@ -82,12 +82,12 @@ unsafe extern "C" fn atoi(text: *const c_char) -> i32 {
     unsafe { strtol(text, core::ptr::null_mut(), 10) as i32 }
 }
 
-/// Only reads decimal numbers.
+/// `strtod`. C can't call this directly, see [`crate::float`]. Only reads decimal
+/// numbers.
 ///
 /// # Safety
 /// As for [`strtol`].
-#[unsafe(no_mangle)]
-unsafe extern "C" fn strtod(text: *const c_char, end: *mut *const c_char) -> f64 {
+pub unsafe extern "C" fn read_double(text: *const c_char, end: *mut *const c_char) -> f64 {
     // SAFETY: the caller guarantees it.
     let bytes = unsafe { CStr::from_ptr(text) }.to_bytes();
     let spaces = number::spaces(bytes);
@@ -102,15 +102,25 @@ unsafe extern "C" fn strtod(text: *const c_char, end: *mut *const c_char) -> f64
     value
 }
 
+/// `strtof`. Rounding twice can make the last bit differ from other systems.
+///
 /// # Safety
-/// `text` must be a C string.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn atof(text: *const c_char) -> f64 {
+/// As for [`strtol`].
+pub unsafe extern "C" fn read_float(text: *const c_char, end: *mut *const c_char) -> f32 {
     // SAFETY: the caller guarantees it.
-    unsafe { strtod(text, core::ptr::null_mut()) }
+    unsafe { read_double(text, end) as f32 }
 }
 
+/// # Safety
+/// `text` must be a C string.
+pub unsafe extern "C" fn atof(text: *const c_char) -> f64 {
+    // SAFETY: the caller guarantees it.
+    unsafe { read_double(text, core::ptr::null_mut()) }
+}
+
+/// There are no signals, so this just ends the program, with the code that a shell
+/// on Linux shows.
 #[unsafe(no_mangle)]
-extern "C" fn fabs(number: f64) -> f64 {
-    number.abs()
+pub extern "C" fn abort() -> ! {
+    rt::exit(134)
 }

@@ -101,6 +101,36 @@ fn formats_like_the_real_one() {
 }
 
 #[test]
+fn formats_powers_of_ten_like_the_real_one() {
+    for f in [
+        0.0,
+        -0.0,
+        1.0,
+        0.5,
+        9.5,
+        100.0,
+        999999.5,
+        1e6,
+        -123456.789,
+        0.0001,
+        0.00001234,
+        1.5e300,
+        5e-324,
+        f64::MAX,
+        f64::NAN,
+        f64::NEG_INFINITY,
+    ] {
+        same!(c"%e|%.0e|%#.0e|%14.3E|%-14.2e|%014.1e", f, f, f, f, f, f);
+        same!(c"%g|%.0g|%.3g|%G|%+.10g|%012g|%#.1g", f, f, f, f, f, f, f);
+        // glibc leaves out the zeros here, and the C standard doesn't.
+        if f != 999999.5 {
+            same!(c"%#g", f);
+        }
+        same!(c"%#.0f|%F", f, f);
+    }
+}
+
+#[test]
 fn refuses_what_it_does_not_know() {
     let mut out = Vec::new();
     // SAFETY: neither reads an argument.

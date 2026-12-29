@@ -3,7 +3,9 @@
 use crate::{
     Local,
     files::{self, Failure},
+    heap::malloc,
     posix::{EBADF, EINVAL, EMFILE, output, set_errno},
+    stdlib::abort,
 };
 use core::{
     ffi::{CStr, VaList, c_char},
@@ -383,10 +385,12 @@ unsafe fn print(
     }
 }
 
+// The ones without a `v` are in `float.rs`.
+
 /// # Safety
 /// As in C.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vfprintf(
+pub unsafe extern "C" fn vfprintf(
     stream: *mut Stream,
     text: *const c_char,
     mut arguments: VaList,
@@ -398,15 +402,7 @@ unsafe extern "C" fn vfprintf(
 /// # Safety
 /// As in C.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn fprintf(stream: *mut Stream, text: *const c_char, mut arguments: ...) -> i32 {
-    // SAFETY: the caller guarantees it.
-    unsafe { print(text, &mut arguments, |bytes| write(stream, bytes)) }
-}
-
-/// # Safety
-/// As in C.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn printf(text: *const c_char, mut arguments: ...) -> i32 {
+pub unsafe extern "C" fn vprintf(text: *const c_char, mut arguments: VaList) -> i32 {
     let write = |bytes: &[u8]| {
         output(bytes);
         true
@@ -418,22 +414,18 @@ unsafe extern "C" fn printf(text: *const c_char, mut arguments: ...) -> i32 {
 /// # Safety
 /// As in C.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dprintf(file: i32, text: *const c_char, mut arguments: ...) -> i32 {
+pub unsafe extern "C" fn vdprintf(file: i32, text: *const c_char, arguments: VaList) -> i32 {
     if !matches!(file, 1 | 2) {
         return set_errno(EBADF);
     }
-    let write = |bytes: &[u8]| {
-        output(bytes);
-        true
-    };
     // SAFETY: the caller guarantees it.
-    unsafe { print(text, &mut arguments, write) }
+    unsafe { vprintf(text, arguments) }
 }
 
 /// # Safety
 /// As in C.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vsnprintf(
+pub unsafe extern "C" fn vsnprintf(
     result: *mut u8,
     size: usize,
     text: *const c_char,
@@ -444,12 +436,14 @@ unsafe extern "C" fn vsnprintf(
     let mut used = 0;
     let add = |bytes: &[u8]| {
         let fits = bytes.len().min(room - used);
-        // SAFETY: the caller guarantees `size` bytes, which this stays inside.
-        unsafe {
-            result
-                .add(used)
-                .copy_from_nonoverlapping(bytes.as_ptr(), fits)
-        };
+        if fits > 0 {
+            // SAFETY: the caller guarantees `size` bytes, which this stays inside.
+            unsafe {
+                result
+                    .add(used)
+                    .copy_from_nonoverlapping(bytes.as_ptr(), fits)
+            };
+        }
         used += fits;
         true
     };
@@ -465,14 +459,72 @@ unsafe extern "C" fn vsnprintf(
 /// # Safety
 /// As in C.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn snprintf(
-    result: *mut u8,
-    size: usize,
+pub unsafe extern "C" fn vsprintf(result: *mut u8, text: *const c_char, arguments: VaList) -> i32 {
+    // SAFETY: the caller guarantees that there is enough room.
+    unsafe { vsnprintf(result, i32::MAX as usize, text, arguments) }
+}
+
+/// # Safety
+/// As in C.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vasprintf(
+    result: *mut *mut u8,
     text: *const c_char,
-    arguments: ...
+    arguments: VaList,
 ) -> i32 {
+    // SAFETY: the caller guarantees it. The copy leaves the arguments for the
+    // second time.
+    let length = unsafe { vsnprintf(null_mut(), 0, text, arguments.clone()) };
+    let Ok(size) = usize::try_from(length) else {
+        return length;
+    };
+    let block = malloc(size + 1);
+    if block.is_null() {
+        return -1;
+    }
+    // SAFETY: as above, and the block has this size.
+    unsafe {
+        result.write(block);
+        vsnprintf(block, size + 1, text, arguments)
+    }
+}
+
+/// Ends the program because an `assert` failed.
+///
+/// # Safety
+/// All must be C strings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __assert_fail(
+    what: *const c_char,
+    file: *const c_char,
+    line: u32,
+    function: *const c_char,
+) -> ! {
+    let mut digits = [0; 10];
+    let mut start = digits.len();
+    let mut left = line;
+    while left > 0 {
+        start -= 1;
+        digits[start] = b'0' + (left % 10) as u8;
+        left /= 10;
+    }
     // SAFETY: the caller guarantees it.
-    unsafe { vsnprintf(result, size, text, arguments) }
+    let [what, file, function] =
+        [what, file, function].map(|text| unsafe { CStr::from_ptr(text) }.to_bytes());
+    let line = &digits[start..];
+    for part in [
+        file,
+        b":",
+        line,
+        b": ",
+        function,
+        b": assertion failed: ",
+        what,
+        b"\n",
+    ] {
+        output(part);
+    }
+    abort()
 }
 
 /// # Safety

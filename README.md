@@ -44,7 +44,10 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
-| `user/libc-shim/` | The C functions that Blood's runtime and Doom need, on top of Minux, with headers. Not a whole libc. `core/` has the parts that also run on your computer, with unit tests |
+| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and Pixman need, and isn't complete. `core/` has the parts that also run on your computer, with unit tests |
+| `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. It's the first library that the Weston port needs |
+| `user/build-c/` | Compiles C code for Minux, for build scripts. Needs `cc` and `ar` |
+| `user/ctests/` | Runs instead of init to test the C library and Pixman, with tests written in C |
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
 | `xtask/` | Build, image, run and test commands |
 
@@ -112,4 +115,4 @@ The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7
 
 ## License
 
-[GPL-3.0-only](LICENSE), except for the font: Terminus, under the [SIL Open Font License](user/rt/font/OFL.txt).
+[GPL-3.0-only](LICENSE), except for the font, Terminus, under the [SIL Open Font License](user/rt/font/OFL.txt), and Pixman, under the [MIT license](user/pixman/COPYING).

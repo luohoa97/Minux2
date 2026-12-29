@@ -3,7 +3,7 @@
 
 use crate::{Local, Output};
 use core::{
-    ffi::{c_char, c_void},
+    ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
     slice,
 };
@@ -128,6 +128,30 @@ unsafe impl Sync for EnvironmentPointer {}
 /// The environment variables, of which there are none.
 #[unsafe(no_mangle)]
 static environ: EnvironmentPointer = EnvironmentPointer(&raw const NO_VARIABLES);
+
+/// Finds a variable in `environ`.
+///
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getenv(name: *const c_char) -> *const c_char {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    let mut next = environ.0.cast::<*const c_char>();
+    loop {
+        // SAFETY: `environ` has pointers to C strings, up to a null pointer.
+        let variable = unsafe { next.read() };
+        if variable.is_null() {
+            return null();
+        }
+        // SAFETY: as above.
+        let text = unsafe { CStr::from_ptr(variable) }.to_bytes();
+        if let Some([b'=', ..]) = text.strip_prefix(name) {
+            return variable.wrapping_add(name.len() + 1);
+        }
+        next = next.wrapping_add(1);
+    }
+}
 
 // There are no shared libraries.
 
