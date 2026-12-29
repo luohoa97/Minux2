@@ -36,7 +36,12 @@ use mesa as _;
 use minux_libc::{connections, files, stack, vfork::use_starter};
 use pango as _;
 use pixman as _;
-use rt::{Endpoint, Log, Notification, service::EXTRAS, shell, start};
+use rt::{
+    Endpoint, Log, Notification,
+    service::EXTRAS,
+    shell,
+    start::{self, variable},
+};
 
 rt::entry!(main);
 
@@ -76,7 +81,7 @@ fn run(argument: u64) -> Result<i32, Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
     wlroots::open_screen(SCREEN_DRIVER, SPACE, MEMORY)?;
-    connections::allow(ENDPOINT, driver, None)?;
+    connections::allow(ENDPOINT, driver, [0; 2])?;
     RIGHTS.store(rights, Relaxed);
     // Without it, there are labwc's own settings.
     let _ = files::mount("/etc/xdg/labwc", SETTINGS);
@@ -96,7 +101,8 @@ fn run(argument: u64) -> Result<i32, Error> {
 
 /// Runs when the settings say that a key or a menu starts a program.
 fn start(path: &str) -> bool {
-    path.ends_with("/weston-terminal") && TERMINAL.notify().is_ok()
+    let name = path.rsplit('/').next();
+    name == variable("TERMINAL") && TERMINAL.notify().is_ok()
 }
 
 /// Who may do more than others, as in the argument.

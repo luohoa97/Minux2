@@ -2,7 +2,7 @@
 //! files.
 
 use abi::rights;
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{vec, vec::Vec};
 use picker_core::Item;
 use rt::{
     Endpoint,
@@ -17,38 +17,25 @@ const _: () = assert!(BUFFER.is_multiple_of(BUFFER_SIZE as u64));
 pub struct Home {
     files: Files,
     top: Open,
-    /// The path from there to the user's directory.
-    path: String,
 }
 
 impl Home {
-    /// Takes a grant, and the path of the user's directory in it. Call this only once.
-    pub fn new(grant: Endpoint, path: &str, space: u64, memory: u64) -> Result<Self, Failure> {
+    /// Takes a grant of it. Call this only once.
+    pub fn new(grant: Endpoint, space: u64, memory: u64) -> Result<Self, Failure> {
         // SAFETY: nothing else uses the addresses, and this runs once.
         let (files, top) = unsafe { Files::connect(grant, space, memory, BUFFER) }?;
-        Ok(Self {
-            files,
-            top,
-            path: path.into(),
-        })
+        Ok(Self { files, top })
     }
 
-    fn path(&self, path: &str) -> Vec<u8> {
-        [&self.path, "/", path].concat().into_bytes()
-    }
-
-    /// Makes a directory in the user's own one, and that one too, unless they are there.
+    /// Makes a directory in there, unless there is one.
     pub fn prepare(&mut self, directory: &str) {
         // `list` says what is wrong, if anything is.
-        let _ = self.files.make_directory(self.top, self.path.as_bytes());
-        let path = self.path(directory);
-        let _ = self.files.make_directory(self.top, &path);
+        let _ = self.files.make_directory(self.top, directory.as_bytes());
     }
 
     pub fn list(&mut self, directory: &str) -> Result<Vec<Item>, Failure> {
-        let path = self.path(directory);
         let how = flags::READ | flags::DIRECTORY;
-        let open = self.files.open(self.top, &path, how)?;
+        let open = self.files.open(self.top, directory.as_bytes(), how)?;
         let result = self.list_open(open);
         self.files.close(open)?;
         result
@@ -78,22 +65,20 @@ impl Home {
     }
 
     pub fn is_directory(&mut self, path: &str) -> bool {
-        let path = self.path(path);
-        let status = self.files.status(self.top, &path);
+        let status = self.files.status(self.top, path.as_bytes());
         status.is_ok_and(|status| status.is_directory)
     }
 
     /// Makes an empty file, and returns a grant to write there and nowhere else. If there
     /// is one already, it fails, or empties it.
     pub fn make_file(&mut self, path: &str, replace: bool) -> Result<Endpoint, Failure> {
-        let path = self.path(path);
         let old = if replace {
             flags::TRUNCATE
         } else {
             flags::EXCLUSIVE
         };
         let how = flags::WRITE | flags::CREATE | old;
-        let open = self.files.open(self.top, &path, how)?;
+        let open = self.files.open(self.top, path.as_bytes(), how)?;
         let grant = self.files.share(open, rights::WRITE);
         self.files.close(open)?;
         grant

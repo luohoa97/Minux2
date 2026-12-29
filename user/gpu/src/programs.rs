@@ -461,11 +461,7 @@ impl Programs {
             // Until that's done, the memory is still in use.
             (card.start_detaching(number), old.range, None)
         } else {
-            (
-                card.start_forgetting(number),
-                Range::default(),
-                Some(place),
-            )
+            (card.start_forgetting(number), Range::default(), Some(place))
         };
         card.notify();
         Ok(self.add_work(slot, i, range, forgets))
@@ -523,7 +519,9 @@ impl Programs {
     fn give(&mut self, badge: u64, ticket: u64, card: &mut Card) -> Result<[u64; 4], Failure> {
         let number = badge & ((1 << NUMBER_BITS) - 1);
         let owner = (number as usize / MOST_RESOURCES).checked_sub(1);
-        let owner = owner.filter(|i| *i < MAX_PROGRAMS).ok_or(Failure::Refused)?;
+        let owner = owner
+            .filter(|i| *i < MAX_PROGRAMS)
+            .ok_or(Failure::Refused)?;
         let place = number as usize % MOST_RESOURCES;
         let resource = self.programs[owner].resources.get(place);
         let handed_over = (badge & !HANDED_OVER) >> NUMBER_BITS;
@@ -544,8 +542,7 @@ impl Programs {
             Taker::Program(i.ok_or(Failure::Refused)?)
         };
         let is_from_owner = |loan: &&Loan| loan.owner == owner;
-        let is_same =
-            |loan: &Loan| (loan.owner, loan.place, loan.taker) == (owner, place, taker);
+        let is_same = |loan: &Loan| (loan.owner, loan.place, loan.taker) == (owner, place, taker);
         let is_there = taker == Taker::Program(owner) || self.loans.iter().flatten().any(is_same);
         if !is_there {
             if self.loans.iter().flatten().filter(is_from_owner).count() == MOST_LOANS_EACH {

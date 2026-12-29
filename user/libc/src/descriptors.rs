@@ -72,7 +72,7 @@ pub enum What {
     /// Another computer.
     Stream(Stream),
     /// The compositor that this program uses.
-    Compositor(Client),
+    Client(Client),
     /// The program is a terminal, and this leads to the programs in it.
     Master(Master),
     Memory(Rc<Memory>),
@@ -401,17 +401,13 @@ unsafe fn read_at(
         What::Socket(socket) => return socket.read(&open, bytes()),
         What::Program(program) => return Ok(program.receive(&mut [bytes()])?.0),
         What::Stream(stream) => return stream.read(&open, bytes(), true),
-        What::Compositor(client) => {
+        What::Client(client) => {
             let is_impatient = open.is_impatient.get();
             return Ok(client.receive(&open, &mut [bytes()], is_impatient)?.0);
         }
         What::Master(master) => return master.read(&open, bytes()),
         What::Signals => return Err(Failure::TryAgain),
-        What::Poller(_)
-        | What::Listener
-        | What::Process(_)
-        | What::Card(_)
-        | What::Picture(_) => {
+        What::Poller(_) | What::Listener | What::Process(_) | What::Card(_) | What::Picture(_) => {
             return Err(Failure::BadArgument);
         }
     };
@@ -538,7 +534,7 @@ pub fn write_to(open: &Open, bytes: &[u8]) -> Result<usize, Failure> {
         What::Socket(socket) => socket.write(open, bytes),
         What::Program(program) => program.send(&[bytes], &[]),
         What::Stream(stream) => stream.write(open, bytes, true),
-        What::Compositor(client) => client.send(open, &[bytes], &[], open.is_impatient.get()),
+        What::Client(client) => client.send(open, &[bytes], &[], open.is_impatient.get()),
         What::Master(master) => Ok(master.write(bytes)),
         _ => Err(Failure::BadArgument),
     }

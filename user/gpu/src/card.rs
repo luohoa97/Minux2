@@ -681,7 +681,11 @@ impl Card {
 
     /// Lets another context use a resource as well, or not any more.
     pub fn start_lending(&mut self, context: u32, number: u32, starts: bool) -> Slot {
-        let kind = if starts { CONTEXT_ATTACH } else { CONTEXT_DETACH };
+        let kind = if starts {
+            CONTEXT_ATTACH
+        } else {
+            CONTEXT_DETACH
+        };
         self.start_shared(Command::new(kind, &[number, 0]).in_context(context))
     }
 

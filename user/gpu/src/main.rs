@@ -215,11 +215,7 @@ impl Driver {
         Ok(())
     }
 
-    fn answer(
-        &mut self,
-        request: &Received,
-        programs: &mut Programs,
-    ) -> Result<[u64; 3], Failure> {
+    fn answer(&mut self, request: &Received, programs: &mut Programs) -> Result<[u64; 3], Failure> {
         let Message { label, words } = request.message;
         match (label, request.capability) {
             (SIZE, None) => {

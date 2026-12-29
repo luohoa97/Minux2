@@ -11,6 +11,7 @@
 extern crate alloc;
 
 mod barriers;
+mod bus;
 pub mod compositor;
 pub mod connections;
 mod descriptors;
@@ -23,6 +24,7 @@ pub mod gpu;
 mod heap;
 pub mod internet;
 mod jump;
+mod lazy;
 mod lock;
 pub mod modules;
 mod news;
@@ -36,10 +38,10 @@ mod service;
 mod shared;
 mod signals;
 mod sockets;
+pub mod stack;
 mod status;
 mod stdio;
 mod stdlib;
-pub mod stack;
 mod streams;
 mod string;
 mod system;
@@ -48,6 +50,7 @@ pub mod text;
 pub mod threads;
 mod tls;
 pub mod vfork;
+mod wants;
 
 use abi::Error;
 
@@ -81,7 +84,7 @@ pub unsafe fn init_without_constructors(
 ) -> Result<(), Error> {
     // SAFETY: passed on to the caller.
     unsafe {
-        heap::init(space, memory);
+        heap::init(space, memory)?;
         posix::set_output(output);
         posix::set_environment();
         tls::init()?;

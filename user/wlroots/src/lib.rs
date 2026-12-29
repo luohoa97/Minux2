@@ -138,10 +138,8 @@ extern "C" fn minux_screen_replace(width: c_int, height: c_int) -> bool {
 /// Hands a picture on the card to the driver of the screen. Returns its number there, or 0.
 #[unsafe(no_mangle)]
 extern "C" fn minux_screen_take(file: c_int) -> u32 {
-    with_screen(|screen| {
-        gpu::with_picture(file, |picture| screen.take(picture).ok()).flatten()
-    })
-    .unwrap_or(0)
+    with_screen(|screen| gpu::with_picture(file, |picture| screen.take(picture).ok()).flatten())
+        .unwrap_or(0)
 }
 
 /// Shows such a picture. Returns whether that worked.

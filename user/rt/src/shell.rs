@@ -34,6 +34,12 @@ pub const RESTART: &str = "restart";
 /// Turns the computer off. See [`crate::services::power`].
 pub const POWER: &str = "power";
 
+/// Lets the program ask for a change to the accounts, as the user who is logged in. See
+/// [`crate::accounts`]. The login screen gets another one by this name.
+pub const ACCOUNTS: &str = "accounts";
+/// Tells init who is logged in, which only the service for accounts gets.
+pub const SESSIONS: &str = "sessions";
+
 /// The name server, if init started the program. Then it finds the console, the compositor
 /// and so on there, and says when it's ready.
 pub const NAMES: &str = "names";
@@ -41,6 +47,10 @@ pub const NAMES: &str = "names";
 pub const POOL_MEMORY: &str = "pool-memory";
 /// Where others call this program, if it's a service that may hand out ways to do that.
 pub const ENDPOINT: &str = "endpoint";
+/// Where a terminal that isn't a service gets the calls of its shell.
+pub const CALLS: &str = "calls";
+/// The bus, with the names that the program may use there. See [`crate::bus`].
+pub const BUS: &str = "bus";
 /// The list of [`crate::services`]. Programs can get it from a shell, too.
 pub const SERVICES: &str = "services";
 /// The names of the programs that a shell started. See [`crate::services::Programs`].

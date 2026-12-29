@@ -9,7 +9,7 @@
 //! compositor from the start. Nothing else in the program is.
 
 use crate::{
-    Local,
+    Local, bus,
     descriptors::{Open, What},
     events::{ERROR, HANG_UP, IN, OUT, wait_until_ready},
     files::Failure,
@@ -488,26 +488,32 @@ impl Link {
 
 /// A socket. It leads nowhere before `connect`.
 #[derive(Default)]
-pub struct Client(OnceCell<Rc<Link>>);
+pub struct Client(OnceCell<Leads>);
+
+enum Leads {
+    ToCompositor(Rc<Link>),
+    ToBus(bus::Link),
+}
 
 impl Client {
-    pub fn connect(&self) -> Result<(), Failure> {
+    pub fn connect(&self, path: &[u8]) -> Result<(), Failure> {
         if self.0.get().is_some() {
             return Err(Failure::Connected);
         }
-        let _ = self.0.set(Link::new()?);
+        let _ = self.0.set(match path {
+            bus::PATH => Leads::ToBus(bus::Link::new()?),
+            // There is only one, so the path makes no difference.
+            _ => Leads::ToCompositor(Link::new()?),
+        });
         Ok(())
     }
 
-    fn link(&self) -> Result<&Link, Failure> {
-        self.0
-            .get()
-            .map(|link| &**link)
-            .ok_or(Failure::NotConnected)
-    }
-
     pub fn ready(&self) -> u32 {
-        self.link().map_or(OUT | HANG_UP, Link::ready)
+        match self.0.get() {
+            None => OUT | HANG_UP,
+            Some(Leads::ToCompositor(link)) => link.ready(),
+            Some(Leads::ToBus(link)) => link.ready(),
+        }
     }
 
     pub fn receive(
@@ -516,11 +522,14 @@ impl Client {
         to: &mut [&mut [u8]],
         is_impatient: bool,
     ) -> Result<(usize, Vec<Rc<Open>>), Failure> {
-        let link = self.link()?;
-        match link.receive(to) {
+        let mut receive = || match self.0.get().ok_or(Failure::NotConnected)? {
+            Leads::ToCompositor(link) => link.receive(to),
+            Leads::ToBus(link) => link.receive(to).map(|count| (count, Vec::new())),
+        };
+        match receive() {
             Err(Failure::TryAgain) if !is_impatient => {
                 wait_until_ready(open, IN)?;
-                link.receive(to)
+                receive()
             }
             result => result,
         }
@@ -533,7 +542,11 @@ impl Client {
         with: &[Rc<Open>],
         is_impatient: bool,
     ) -> Result<usize, Failure> {
-        let link = self.link()?;
+        let link = match self.0.get().ok_or(Failure::NotConnected)? {
+            Leads::ToCompositor(link) => link,
+            Leads::ToBus(_) if !with.is_empty() => return Err(Failure::NotSupported),
+            Leads::ToBus(link) => return link.send(from),
+        };
         match link.send(from, with) {
             Err(Failure::TryAgain) if !is_impatient => {
                 wait_until_ready(open, OUT)?;

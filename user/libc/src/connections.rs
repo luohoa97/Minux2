@@ -10,7 +10,7 @@
 //! here until the program asks for a copy.
 
 use crate::{
-    Local,
+    Local, bus,
     compositor::{self, Client},
     descriptors::{Open, What, add, add_new, fail, get},
     events::{ERROR, HANG_UP, IN, OUT},
@@ -40,8 +40,8 @@ use core::{
 use rt::{
     Extra, Message, Notification, Received, clock,
     compositor::{
-        CLOSE, CONNECT, FRAME, INPUT, OK, PICTURE, POOL, READ, RECEIVE, REFUSED, RING_FRAMES, Receiver,
-        STREAM, Sender, WAKE, WRITE, compositor_side, memories_sent,
+        CLOSE, CONNECT, FRAME, INPUT, OK, PICTURE, POOL, READ, RECEIVE, REFUSED, RING_FRAMES,
+        Receiver, STREAM, Sender, WAKE, WRITE, compositor_side, memories_sent,
     },
     loader::add_tables,
     object::{copy, delete, make, map, unmap},
@@ -51,8 +51,9 @@ use rt::{
 };
 use wayland::wire::{HEADER, Header, MAX_MESSAGE};
 
-/// How many programs can be connected at once.
-const MAX_PROGRAMS: usize = 8;
+/// How many programs can be connected at once. The addresses from [`START`] have room for 64,
+/// with the one of [`EXPECTED`].
+const MAX_PROGRAMS: usize = 48;
 /// How much memory each can share at most, in frames. That's enough for eight buffers of
 /// 1920 by 1080 pixels. The pool only counts it as this program's own, so there has to be
 /// some limit.
@@ -479,8 +480,8 @@ struct Listening {
     endpoint: u64,
     /// The badge of the input driver.
     driver: u64,
-    /// The badge that [`expect`] is about.
-    expected: Option<u64>,
+    /// The badges that [`expect`] is about.
+    expected: [u64; 2],
     /// What it said, and the end of a socket that shows it to C code.
     input: Rc<RefCell<Queue>>,
     input_end: Weak<Open>,
@@ -495,9 +496,9 @@ struct Listening {
 static LISTENING: Local<Option<Listening>> = Local::new(None);
 
 /// Lets C code listen. `endpoint` is this program's own, and `driver` the badge of
-/// the input driver. `expected` is the badge of the program that [`expect`] waits for,
-/// if any. The memory that programs share comes from the pool.
-pub fn allow(endpoint: u64, driver: u64, expected: Option<u64>) -> Result<(), Error> {
+/// the input driver. `expected` are the badges of the programs that [`expect`] waits for,
+/// one at a time. Those that aren't there are 0. The memory that programs share comes from the pool.
+pub fn allow(endpoint: u64, driver: u64, expected: [u64; 2]) -> Result<(), Error> {
     heap::pool().ok_or(Error::OutOfMemory)?;
     SLOTS.with(|slots| slots.resize_with(EXPECTED + 1, Slot::default));
     let listening = Listening {
@@ -547,7 +548,7 @@ impl Listening {
 
     /// Returns a handle for the new connection. `caller` is who asks.
     fn connect(&mut self, caller: u64, notification: u64) -> Result<Option<u64>, Error> {
-        let is_expected = self.expected == Some(caller);
+        let is_expected = self.expected.contains(&caller);
         let waiting = |c: &&Rc<Connection>| c.notification.get().is_none() && !c.is_gone.get();
         let waiting = self.all.iter().find(waiting).cloned();
         let slot = SLOTS.with(|slots| {
@@ -791,7 +792,7 @@ pub fn look_at_others() {
 /// Returns -1 if there is no such program.
 pub fn expect() -> i32 {
     LISTENING.with(|listening| match listening {
-        Some(this) if this.expected.is_some() => add_new(What::Program(this.add_connection()), 0),
+        Some(this) if this.expected != [0; 2] => add_new(What::Program(this.add_connection()), 0),
         _ => fail(Failure::NotPermitted),
     })
 }
@@ -840,8 +841,8 @@ extern "C" fn socket(family: i32, kind: i32, protocol: i32) -> i32 {
     }
     if LISTENING.with(|this| this.is_some()) {
         add_new(What::Listener, kind)
-    } else if compositor::is_granted() {
-        add_new(What::Compositor(Client::default()), kind)
+    } else if compositor::is_granted() || bus::is_granted() {
+        add_new(What::Client(Client::default()), kind)
     } else {
         fail(Failure::WrongFamily)
     }

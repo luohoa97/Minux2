@@ -2,7 +2,7 @@
 //! kind. After a wait, a program looks at everything again, so it doesn't matter who
 //! takes which bits.
 
-use crate::{Local, heap, processes, terminal};
+use crate::{Local, bus, heap, processes, terminal};
 use abi::{Error, kind};
 use core::num::NonZeroU32;
 use rt::{Notification, object::make, sleep, terminal::INTERRUPTED};
@@ -22,6 +22,8 @@ pub const COMPOSITOR: u64 = 1 << 6;
 pub const FIRST_NEEDED: u64 = 1 << 7;
 /// The terminal has another size.
 pub const RESIZED: u64 = 1 << 8;
+/// The bus has something.
+pub const BUS: u64 = 1 << 9;
 
 static NEWS: Local<Option<Notification>> = Local::new(None);
 
@@ -68,5 +70,8 @@ pub fn handle(bits: u64) {
     }
     if bits & CHILD_ENDED != 0 {
         processes::look();
+    }
+    if bits & BUS != 0 {
+        bus::has_news();
     }
 }

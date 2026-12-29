@@ -19,6 +19,39 @@
 int
 minux_expect_panel(void);
 
+static void
+nothing_committed(struct weston_surface *surface, struct weston_coord_surface origin)
+{
+}
+
+/* Puts black behind everything, where libweston keeps a place for that. Without it, there is
+ * nothing to show between two programs that draw the background, if no window is open. Then
+ * Weston ends, because it never draws a screen with nothing on it. */
+static void
+add_black(struct weston_compositor *compositor)
+{
+	static struct weston_layer layer;
+	static struct weston_curtain *black;
+	struct weston_curtain_params params = {
+		.a = 1.0,
+		/* More than any screen has. */
+		.width = 0x4000,
+		.height = 0x4000,
+		.surface_committed = nothing_committed,
+	};
+
+	if (black)
+		return;
+	/* The surface keeps the text and frees it. */
+	params.label = strdup("black behind everything");
+	black = weston_shell_utils_curtain_create(compositor, &params);
+	if (!black)
+		return;
+	weston_layer_init(&layer, compositor);
+	weston_layer_set_position(&layer, WESTON_LAYER_POSITION_BACKGROUND - 1);
+	weston_view_move_to_layer(black->view, &layer.view_list);
+}
+
 /* `desktop-shell/shell.c` calls this instead of `wet_client_start`. */
 struct wl_client *
 minux_wait_for_panel(struct weston_compositor *compositor, const char *path)
@@ -26,6 +59,7 @@ minux_wait_for_panel(struct weston_compositor *compositor, const char *path)
 	struct wl_client *client;
 	int socket = minux_expect_panel();
 
+	add_black(compositor);
 	/* What the last one drew would otherwise stay, with holes where a window moved. */
 	weston_compositor_damage_all(compositor);
 	if (socket < 0)
@@ -52,11 +86,6 @@ minux_watch_panel(struct wl_client *client, struct wl_listener *listener)
 	shell->startup_time.tv_sec = INT32_MIN;
 	shell->child.deathcount = 0;
 	wl_client_add_destroy_listener(client, listener);
-}
-
-static void
-nothing_committed(struct weston_surface *surface, struct weston_coord_surface origin)
-{
 }
 
 /* `desktop-shell/shell.c` calls this instead of `weston_shell_utils_curtain_create`.

@@ -1,0 +1,21 @@
+[package]
+name = "user"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "user"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+commands = { path = "../commands" }
+minux-libc = { path = "../libc" }
+rt = { path = "../rt" }
+zeroize = { version = "1.9.2", default-features = false }
+
+[lints]
+workspace = true
