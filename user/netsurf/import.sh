@@ -7,7 +7,8 @@
 # That directory has one for each library in LIBRARIES, and `buildsystem`, `libutf8proc`
 # and `netsurf`, without versions in their names. This builds everything for Linux first,
 # because parts of the code are made by the build. For that it needs gperf, and the
-# headers of libcurl, libjpeg, libpng, zlib and expat. The directory is changed by it.
+# headers of libcurl, FreeType, libjpeg, libpng, zlib and expat. The directory is changed
+# by it.
 set -eu
 
 LIBRARIES="libwapcaplet libparserutils libhubbub libcss libdom libnsfb libnsutils libnsgif
@@ -27,7 +28,7 @@ for library in $LIBRARIES libutf8proc; do
 done
 cat > netsurf/Makefile.config <<'END'
 override NETSURF_FB_FRONTEND := ram
-override NETSURF_FB_FONTLIB := internal
+override NETSURF_FB_FONTLIB := freetype
 override NETSURF_USE_DUKTAPE := NO
 override NETSURF_USE_JPEG := YES
 override NETSURF_USE_JPEGXL := NO

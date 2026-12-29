@@ -25,6 +25,7 @@ const FILES: &[&str] = &[
     "base/fttype1",
     "base/ftwinfnt",
     "bdf/bdf",
+    "cache/ftcache",
     "cff/cff",
     "cid/type1cid",
     "gzip/ftgzip",
