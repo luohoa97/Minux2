@@ -1,0 +1,11 @@
+console
+memory
+# Repositories can be anywhere, but not in a private network.
+network internet
+directory /usr/share/certificates
+directory /etc/certificates
+# Installed programs, and what menus show of them.
+directory ~/.local/hatpak
+# Only to see which names the system uses.
+directory /usr/bin
+arguments hatpak: text read
