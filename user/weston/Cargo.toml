@@ -17,6 +17,7 @@ libc-shim = { path = "../libc-shim" }
 libwayland = { path = "../libwayland" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }
+weston-settings = { path = "../weston-settings" }
 xkbcommon = { path = "../xkbcommon" }
 
 [build-dependencies]

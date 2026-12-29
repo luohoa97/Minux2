@@ -27,13 +27,13 @@ use core::{
 };
 use easton_core::cursor;
 use libc_shim::{
-    connections, files,
+    connections,
     modules::{self, Symbol},
 };
 use libwayland as _;
 use pixman as _;
 use rt::{
-    Log,
+    Endpoint, Log,
     object::screen,
     screen::{Flipper, Pixels},
     service::EXTRAS,
@@ -49,6 +49,8 @@ const MEMORY: u64 = EXTRAS + 2;
 const ENDPOINT: u64 = EXTRAS + 3;
 const FLIP_PORTS: u64 = EXTRAS + 4;
 const LOG: Log = Log(EXTRAS + 5);
+/// The directory with the settings, only to read.
+const SETTINGS: Endpoint = Endpoint(EXTRAS + 6);
 
 const PICTURES: u64 = 2;
 
@@ -60,13 +62,6 @@ unsafe extern "C" {
         count: *mut c_int,
         arguments: *mut *mut c_char,
     ) -> c_int;
-}
-
-/// Where Weston finds its settings, only in the memory of this program.
-macro_rules! config {
-    () => {
-        "/etc/weston.ini"
-    };
 }
 
 /// What Weston loads by name. It only knows its own backends, and the headless one has
@@ -104,9 +99,17 @@ fn run(argument: u64) -> Result<i32, Error> {
     DISPLAY.0.replace(Some((pixels, flipper)));
     connections::allow(ENDPOINT, driver, Some(panel))?;
     modules::set(MODULES);
-    files::add(config!(), include_bytes!("../weston.ini")).map_err(|_| Error::OutOfMemory)?;
+    // SAFETY: it's ready, and there is one thread.
+    let settings = unsafe { weston_settings::find(SETTINGS) };
+    let (settings, from_system) = settings.map_err(|_| Error::OutOfMemory)?;
+    if !from_system {
+        LOG.line(format_args!(
+            "/etc/xdg/weston/weston.ini is missing or makes no sense, so here are the first settings"
+        ))?;
+    }
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
 
+    let config = format!("--config={}", settings.to_str().unwrap_or_default());
     let width = format!("--width={}", size.width);
     let height = format!("--height={}", size.height);
     let arguments = [
@@ -114,7 +117,7 @@ fn run(argument: u64) -> Result<i32, Error> {
         "--backend=headless",
         "--renderer=pixman",
         "--shell=desktop",
-        concat!("--config=", config!()),
+        &config,
         // Nothing could turn the screen off.
         "--idle-time=0",
         &width,

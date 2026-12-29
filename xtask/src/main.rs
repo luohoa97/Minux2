@@ -660,6 +660,9 @@ const TESTS: &[Test] = &[
             Terminal(586, 98, "sh> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
             Terminal(586, 98, "sh> cat /etc/hostname\nexample\nsh> _"),
+            // Its own background and panel.
+            Pixel(100, 700, 0x2f_6f_8f),
+            Pixel(600, 16, 0x20_30_40),
             Quit,
         ],
         doom: true,
@@ -673,6 +676,9 @@ const TESTS: &[Test] = &[
             Terminal(586, 98, "sh> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
             Terminal(586, 98, "sh> cat /etc/hostname\nnewer\nsh> _"),
+            // Its settings make no sense, so these are the first ones.
+            Log("/etc/xdg/weston/weston.ini is missing or makes no sense"),
+            Pixel(600, 700, 0x8a_84_81),
             Quit,
         ],
         doom: true,
@@ -809,6 +815,11 @@ const TESTS: &[Test] = &[
             // Backspace is 127 here, and enter is 13.
             Type("echp\x7fo hi\r"),
             Serial("o hi\r\nhi\r\nsh> "),
+            Type("sudo ls\r"),
+            Serial("sudo ls\r\nwho?\r\n"),
+            Type("su\r"),
+            Serial("su\r\nit's just us here\r\n"),
+            Serial("sh> "),
             // The arrow keys, home and end are several characters.
             Type("ho 7\x1b[Hc\x1b[De\x1b[C\x1b[F\x1b[D\x1b[3~8\r"),
             Serial("\r\n8\r\nsh> "),
@@ -1922,7 +1933,11 @@ fn example_distro(name: &str) -> Result<PathBuf> {
         distro_image(&file, "serial: yes\n")
     };
     add(&layers)?;
-    let change = [("etc/hostname".to_owned(), node("newer\n"))];
+    let change = [
+        ("etc/hostname", "newer\n"),
+        ("etc/xdg/weston/weston.ini", "[shell\n"),
+    ]
+    .map(|(path, text)| (path.to_owned(), node(text)));
     layers.push(change.into());
     let (disk, versions, _) = add(&layers)?;
     if versions != 2 {
@@ -2221,7 +2236,7 @@ const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal"];
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
-const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox", "ping"];
+const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox", "ping", "sudo"];
 
 /// Commands that another program does, but with needs of their own.
 const COMMANDS: &[(&str, &str)] = &[("toybox", "wget")];
@@ -2730,7 +2745,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
             all.push(Entry { path, contents });
         }
     };
-    for directory in ["bin", "share", "share/needs"] {
+    for directory in ["bin", "share", "share/needs", "share/backgrounds"] {
         add(directory.to_owned(), None);
     }
     let user = root().join("user");
@@ -2745,9 +2760,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
             .commands()
             .map(|name| (name, needs.clone()))
             .collect();
-        if names.is_empty() {
-            names.push((name, needs.clone()));
-        }
+        names.push((name, needs.clone()));
         for (_, command) in COMMANDS.iter().filter(|(program, _)| *program == name) {
             let needs = user.join(name).join(format!("{command}.needs"));
             names.push((command, fs::read_to_string(needs)?));
