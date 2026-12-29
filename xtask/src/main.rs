@@ -1842,6 +1842,8 @@ const TESTS: &[Test] = &[
             Button(false),
             Log("launcher: started featherpad"),
             Pixel(800, 400, 0xff_ff_ff),
+            // Its button to load the file again, once it has one.
+            Pixel(474, 182, 0x00_00_00),
             Keys("n o t spc ctrl-s"),
             Pause(2000),
             Keys("ctrl-q"),
