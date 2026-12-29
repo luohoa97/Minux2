@@ -165,7 +165,7 @@ fn follows_paths() {
 fn reads_needs() {
     let needs = Needs::parse("# Doom\nwindow\n\n memory 4900 \nfile a.wad\nfile b\n").unwrap();
     assert!(needs.window && !needs.console);
-    assert_eq!(needs.memory, 4900);
+    assert_eq!(needs.memory, Some(4900));
     assert_eq!(needs.files().collect::<Vec<_>>(), ["a.wad", "b"]);
     assert_eq!(needs.network, Network::Nothing);
     assert_eq!(needs.program, None);

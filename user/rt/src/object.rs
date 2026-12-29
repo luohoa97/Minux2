@@ -16,14 +16,32 @@ pub(crate) fn value(number: u64, [a, b, c, d]: [u64; 4]) -> Result<u64, Error> {
     unsafe { syscall(number, [a, b, c, d, 0, 0]) }.map(|[value, ..]| value)
 }
 
+/// Where objects can get their memory: a handle to a region of untyped memory, or
+/// something that has more than one.
+pub trait Source: Copy {
+    /// Makes an object, as [`abi::RETYPE`] says, and returns its handle.
+    fn retype(self, kind: u64, frames: u64) -> Result<u64, Error>;
+}
+
+impl Source for u64 {
+    fn retype(self, kind: u64, frames: u64) -> Result<u64, Error> {
+        value(abi::RETYPE, [self, kind, frames, 0])
+    }
+}
+
 /// Makes an object of an [`abi::kind`] and returns its handle.
-pub fn make(region: u64, kind: u64) -> Result<u64, Error> {
-    value(abi::RETYPE, [region, kind, 0, 0])
+pub fn make(source: impl Source, kind: u64) -> Result<u64, Error> {
+    source.retype(kind, 0)
 }
 
 /// Splits off a smaller region of untyped memory.
-pub fn make_region(region: u64, frames: u64) -> Result<u64, Error> {
-    value(abi::RETYPE, [region, abi::kind::UNTYPED, frames, 0])
+pub fn make_region(source: impl Source, frames: u64) -> Result<u64, Error> {
+    source.retype(abi::kind::UNTYPED, frames)
+}
+
+/// Finds a region inside another one. See [`abi::REGION_AT`].
+pub fn region_at(outer: u64, offset: u64) -> Result<u64, Error> {
+    value(abi::REGION_AT, [outer, offset, 0, 0])
 }
 
 /// Destroys everything made from a region. The kernel refuses while any of it is
@@ -145,6 +163,10 @@ pub fn port_write_16(ports: u64, port: u16, value: u16) -> Result<(), Error> {
     simple(abi::PORT_WRITE_16, [ports, port.into(), value.into()])
 }
 
+pub fn port_read_16(ports: u64, port: u16) -> Result<u16, Error> {
+    value(abi::PORT_READ_16, [ports, port.into(), 0, 0]).map(|value| value as u16)
+}
+
 pub fn port_read_32(ports: u64, port: u16) -> Result<u32, Error> {
     value(abi::PORT_READ_32, [ports, port.into(), 0, 0]).map(|value| value as u32)
 }
@@ -164,6 +186,24 @@ pub unsafe fn map_registers(
     frame: u64,
 ) -> Result<(), Error> {
     value(abi::MAP_REGISTERS, [space, registers, address, frame]).map(|_| ())
+}
+
+/// Says where the firmware's tables are. See [`abi::FIRMWARE_TABLES`].
+pub fn firmware_tables(registers: u64) -> Result<u64, Error> {
+    value(abi::FIRMWARE_TABLES, [registers, 0, 0, 0])
+}
+
+/// Maps one page of the firmware's memory. See [`abi::MAP_FIRMWARE`].
+///
+/// # Safety
+/// As for [`map`].
+pub unsafe fn map_firmware(
+    space: u64,
+    registers: u64,
+    address: u64,
+    frame: u64,
+) -> Result<(), Error> {
+    value(abi::MAP_FIRMWARE, [space, registers, address, frame]).map(|_| ())
 }
 
 /// Says where a frame is in physical memory. See [`abi::FRAME_ADDRESS`].

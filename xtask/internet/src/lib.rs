@@ -22,6 +22,8 @@ use std::collections::VecDeque;
 
 /// The router, which does everything.
 pub const ROUTER: Ipv4Address = Ipv4Address::new(10, 0, 2, 2);
+/// Answers questions about names. It isn't the router, as in QEMU's own network.
+pub const NAMES: Ipv4Address = Ipv4Address::new(10, 0, 2, 3);
 /// What the only computer in this network gets.
 pub const GUEST: Ipv4Address = Ipv4Address::new(10, 0, 2, 15);
 /// Where `example.com` is.
@@ -173,8 +175,10 @@ impl Internet {
         let mut wire = Wire::default();
         let mut interface = Interface::new(Config::new(ADDRESS.into()), &mut wire, Instant::ZERO);
         interface.update_ip_addrs(|all| {
-            all.push(IpCidr::new(ROUTER.into(), 24))
-                .expect("there is room");
+            for address in [ROUTER, NAMES] {
+                all.push(IpCidr::new(address.into(), 24))
+                    .expect("there is room");
+            }
         });
         interface
             .routes_mut()
@@ -314,7 +318,7 @@ impl Internet {
                 client_identifier: None,
                 server_identifier: Some(ROUTER),
                 parameter_request_list: None,
-                dns_servers: Some([ROUTER].into_iter().collect()),
+                dns_servers: Some([NAMES].into_iter().collect()),
                 max_size: None,
                 lease_duration: Some(3600),
                 renew_duration: None,
@@ -349,7 +353,7 @@ impl Internet {
                 reply.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
                 reply.extend(address.octets());
             }
-            let _ = socket.send_slice(&reply, from.endpoint);
+            let _ = socket.send_slice(&reply, from);
         }
     }
 

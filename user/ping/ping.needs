@@ -1,4 +1,4 @@
 console
 # Only the host in its arguments.
 network
-memory 16
+memory

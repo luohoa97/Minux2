@@ -7,6 +7,10 @@ name = "abi"
 version = "0.1.0"
 
 [[package]]
+name = "acpi"
+version = "0.1.0"
+
+[[package]]
 name = "adder"
 version = "0.1.0"
 dependencies = [
@@ -613,7 +617,9 @@ name = "init"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "acpi",
  "rt",
+ "service-list",
  "virtio",
 ]
 
@@ -797,6 +803,19 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "memory"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "memory-core",
+ "rt",
+]
+
+[[package]]
+name = "memory-core"
+version = "0.1.0"
 
 [[package]]
 name = "minimal-lexical"
@@ -1176,6 +1195,21 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "rt",
+]
+
+[[package]]
+name = "service"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
+
+[[package]]
+name = "service-list"
+version = "0.1.0"
+dependencies = [
+ "abi",
 ]
 
 [[package]]
