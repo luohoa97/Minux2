@@ -1,6 +1,6 @@
 use crate::{
-    COMPOSITOR, Extra, FILES, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY, NETWORK, PICKER,
-    SOUND, Service,
+    COMPOSITOR, Extra, FILES, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MAX_USES, MEMORY, NETWORK,
+    PICKER, SOUND, Service,
 };
 
 /// Looks for mistakes in a service list. Returns which service has one, and what it is.
@@ -12,11 +12,16 @@ pub fn check(services: &[Service]) -> Result<(), (usize, &'static str)> {
         return Err((MAX_SERVICES, "too many services"));
     }
     let mut openers = 0;
+    let mut uses = 0;
     for (i, service) in services.iter().enumerate() {
         let is_opener = |extra: &&Extra| matches!(extra, Extra::Opener(_));
         openers += service.extras.iter().filter(is_opener).count();
         if openers > MAX_OPENERS {
             return Err((i, "too many openers"));
+        }
+        uses += service.uses.len();
+        if uses > MAX_USES {
+            return Err((i, "the services use each other too often"));
         }
         check_one(services, i, service).map_err(|problem| (i, problem))?;
     }

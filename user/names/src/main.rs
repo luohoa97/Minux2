@@ -7,7 +7,7 @@
 use abi::rights;
 use rt::{
     Extra, Message, Received,
-    names::{ADMIN, COMPLETE, LOOKUP, NOT_FOUND, NOT_YET, Name, OK, REFUSED, REGISTER},
+    names::{ADMIN, COMPLETE, LOOKUP, MAX, NOT_FOUND, NOT_YET, Name, OK, REFUSED, REGISTER},
     object::delete,
     service::{self, CALLS},
 };
@@ -25,14 +25,14 @@ struct Entry {
 }
 
 struct Names {
-    entries: [Option<Entry>; 64],
+    entries: [Option<Entry>; MAX],
     /// Until this is set, a missing name may still come.
     complete: bool,
 }
 
 fn main(_: usize) -> u64 {
     let mut names = Names {
-        entries: [None; 64],
+        entries: [None; MAX],
         complete: false,
     };
     if service::ready().is_err() {

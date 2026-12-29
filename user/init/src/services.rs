@@ -414,8 +414,19 @@ const WESTON_PANEL: Service = Service {
     ..NAME_SERVER
 };
 
-/// That with a button for the browser. Without this, the button does nothing.
-const fn online_panel_extras(terminals: &'static [&'static str]) -> [Extra<'static>; 10] {
+/// What the panel uses where it can start every program with a window.
+const PANEL_WITH_LAUNCHER: &[Use] = &[
+    USES_WESTON[0],
+    FROM_FILES,
+    FROM_POOL,
+    Use {
+        role: "launcher",
+        provider: "launcher",
+    },
+];
+
+/// Terminals come from init, because each has a fish of its own.
+const fn panel_extras(terminals: &'static [&'static str]) -> [Extra<'static>; 9] {
     [
         Extra::OwnSpace,
         Extra::Memory(64),
@@ -425,49 +436,62 @@ const fn online_panel_extras(terminals: &'static [&'static str]) -> [Extra<'stat
         Extra::Opener(terminals),
         FONTS,
         FONT_SETTINGS,
-        Extra::Opener(&[BROWSER.name]),
         Extra::Pool,
     ]
 }
 
-/// The browser that the panel opens. It gets what `user/netsurf/netsurf.needs` says and no
-/// more, as from a shell, so a change there belongs here too.
-const BROWSER: Service = Service {
-    name: "browser",
+/// Starts programs with a window for whoever says their name, so they need no place in this
+/// list. It has what they may need, and gives each only what its file of needs says.
+/// They end with it.
+const LAUNCHER: Service = Service {
+    name: "launcher",
     file: &[],
-    loaded: Some("netsurf"),
+    loaded: Some("launcher"),
     argument: 0,
-    // Newer compilers make its program larger.
-    frames: 3000,
+    frames: 800,
     uses: &[
+        FROM_POOL,
         USES_WESTON[0],
         FROM_FILES,
-        FROM_POOL,
         Use {
             role: "network",
             provider: "net",
+        },
+        Use {
+            role: "sound",
+            provider: "sound",
         },
         Use {
             role: "picker",
             provider: "picker",
         },
     ],
-    environment: &[("HOME", "/var/users/me"), ("LANG", "C.UTF-8")],
+    // Some of these have memory from the launcher's account.
+    shares: true,
+    environment: &[
+        ("HOME", "/var/users/me"),
+        ("USER", "me"),
+        ("PATH", "/usr/bin"),
+        ("PWD", "/var/users/me"),
+        ("LANG", "C.UTF-8"),
+    ],
     extras: &[
-        Extra::Window,
-        Extra::AskForFiles,
+        Extra::Log,
         Extra::OwnSpace,
         Extra::Memory(64),
-        Extra::Network("internet"),
-        Extra::Directory("/usr/share/netsurf", rights::READ),
-        FONTS,
-        FONT_SETTINGS,
-        Extra::Directory("/usr/share/certificates", rights::READ),
-        Extra::Directory("/etc/certificates", rights::READ),
-        Extra::Directory("/var/users/me/.netsurf", READ_WRITE),
         Extra::Pool,
+        Extra::OwnEndpoint,
+        Extra::Directory("/usr", rights::READ),
+        Extra::Directory("/etc", rights::READ),
+        Extra::Directory("/var/users", READ_WRITE),
+        Extra::Directory("/var/tmp", READ_WRITE),
+        Extra::Network("*"),
+        Extra::Sound,
+        Extra::Picker,
     ],
-    keep: Keep::WhenAsked,
+    // Loading a large program takes a while, and it answers nobody then. A restart would end
+    // everything that it started.
+    keep: Keep::Running,
     ..NAME_SERVER
 };
 
@@ -627,7 +651,8 @@ pub const WESTON_DESKTOP: &[Service] = &[
     WESTON_INPUT_DRIVER,
     WESTON,
     Service {
-        extras: &online_panel_extras(TERMINALS),
+        uses: PANEL_WITH_LAUNCHER,
+        extras: &panel_extras(TERMINALS),
         ..WESTON_PANEL
     },
     Service {
@@ -680,7 +705,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
         ..WESTON_FISH
     },
     PICKER,
-    BROWSER,
+    LAUNCHER,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
 ];
@@ -747,7 +772,8 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     WESTON,
     Service {
         // That one always runs, so nothing opens another.
-        extras: &online_panel_extras(&[WESTON_TERMINAL.name]),
+        uses: PANEL_WITH_LAUNCHER,
+        extras: &panel_extras(&[WESTON_TERMINAL.name]),
         ..WESTON_PANEL
     },
     Service {
@@ -766,18 +792,30 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     SOUND_SERVICE,
     SOUND_CARD_DRIVER,
     PICKER,
-    BROWSER,
+    LAUNCHER,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
 ];
 
-/// With a browser that doesn't get enough memory to start, and nothing else that it needs.
+/// With a program that doesn't get enough memory to start, and nothing else that it needs.
 pub const WESTON_CRAMPED: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     WESTON,
     Service {
-        extras: &online_panel_extras(&[WESTON_TERMINAL.name]),
+        // Without a launcher, the second button uses this.
+        extras: &[
+            Extra::OwnSpace,
+            Extra::Memory(64),
+            Extra::Log,
+            WESTON_SETTINGS,
+            Extra::Directory("/usr/share/backgrounds", rights::READ),
+            Extra::Opener(&[WESTON_TERMINAL.name]),
+            FONTS,
+            FONT_SETTINGS,
+            Extra::Opener(&["large"]),
+            Extra::Pool,
+        ],
         ..WESTON_PANEL
     },
     Service {
@@ -792,11 +830,14 @@ pub const WESTON_CRAMPED: &[Service] = &[
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
     Service {
+        name: "large",
+        loaded: Some("weston-terminal"),
         // Enough for the program or for its extra memory, but not for both.
         frames: 3000,
         uses: USES_WESTON,
         extras: &[Extra::Window, Extra::OwnSpace, Extra::Memory(2900)],
-        ..BROWSER
+        keep: Keep::WhenAsked,
+        ..NAME_SERVER
     },
     MEMORY_SERVICE,
     SCREEN_DRIVER,

@@ -41,6 +41,7 @@ frames 1500
 use compositor compositor
 use files files
 use memory memory
+use launcher launcher
 env XDG_RUNTIME_DIR /var/run
 space
 memory 64
@@ -50,7 +51,6 @@ directory /usr/share/backgrounds read
 opener terminal terminal-2 terminal-3 terminal-4
 directory /usr/share/fonts read
 directory /etc/fonts read
-opener browser
 pool
 keep running
 
@@ -354,29 +354,34 @@ directory /etc/fonts read
 pool
 keep answering-slowly
 
-service browser
-program netsurf
-frames 3000
+service launcher
+program launcher
+frames 800
+use memory memory
 use compositor compositor
 use files files
-use memory memory
 use network net
+use sound sound
 use picker picker
+shares
 env HOME /var/users/me
+env USER me
+env PATH /usr/bin
+env PWD /var/users/me
 env LANG C.UTF-8
-window
-ask-for-files
+log
 space
 memory 64
-network internet
-directory /usr/share/netsurf read
-directory /usr/share/fonts read
-directory /etc/fonts read
-directory /usr/share/certificates read
-directory /etc/certificates read
-directory /var/users/me/.netsurf write
 pool
-keep when-asked
+endpoint
+directory /usr read
+directory /etc read
+directory /var/users write
+directory /var/tmp write
+network *
+sound
+picker
+keep running
 
 service memory
 program memory
