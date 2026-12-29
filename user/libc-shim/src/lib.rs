@@ -27,7 +27,9 @@ mod lock;
 pub mod modules;
 mod news;
 mod paths;
+mod pipes;
 mod posix;
+mod processes;
 pub mod pty;
 mod service;
 mod shared;
@@ -37,6 +39,7 @@ mod status;
 mod stdio;
 mod stdlib;
 mod string;
+mod system;
 pub mod terminal;
 pub mod threads;
 mod tls;
@@ -60,7 +63,7 @@ pub unsafe fn init(space: u64, memory: u64, output: Output) -> Result<(), Error>
         posix::set_environment();
         tls::init()?;
     }
-    descriptors::init();
+    descriptors::init()?;
     files::mount_given().map_err(|_| Error::Disconnected)
 }
 

@@ -1,0 +1,1227 @@
+//! Other programs that this one starts, with `posix_spawn`. There is no `fork`.
+//!
+//! Only a program with memory for others can do that. A program that it starts gets what
+//! its file of needs asks for, as far as this one has it, and the files 0 to 2 besides.
+//! Nothing else reaches it, so what C code calls "inherited" is only that.
+//!
+//! The other program finds its open files on the start page, among the capabilities. The
+//! name says which numbers they have and what they are, and the ones after it belong to
+//! it too, if it takes more than one.
+
+use crate::{
+    Local,
+    descriptors::{self, MAX_DESCRIPTORS, Open, ServedFile, What},
+    events::wait,
+    files::{self, Failure, Kind, Name},
+    heap,
+    lock::hold,
+    news, paths,
+    pipes::{End, HANDLES, Pipe, Side},
+    posix::{EBADF, EINVAL, ENOSYS, getenv, set_errno},
+    service, signals, terminal, threads,
+};
+use abi::{Error, rights};
+use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
+use core::{
+    ffi::{CStr, c_char, c_void},
+    ptr::null_mut,
+};
+use rt::{
+    Endpoint,
+    files::flags,
+    loader::{self, LoadError},
+    network::{self, MAX_RULES, host_in, www_form},
+    object::{Status, copy, delete, make_region, reset, status, watch},
+    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SPACE},
+    start::{self, Builder, Full, Needs, Network},
+};
+
+const ESRCH: i32 = 3;
+const E2BIG: i32 = 7;
+const ENOEXEC: i32 = 8;
+const ECHILD: i32 = 10;
+const ENOMEM: i32 = 12;
+const EACCES: i32 = 13;
+const EILSEQ: i32 = 84;
+
+/// This program, and the group that it's in. Every program is number 1 for itself.
+pub const OWN_GROUP: i32 = 1;
+
+/// Where programs are, and the files that say what they need.
+pub const PROGRAMS: &[u8] = b"usr/bin/";
+const NEEDS: &[u8] = b"/usr/share/needs/";
+
+/// Comes before what a file is, on the start page.
+const FILE: &str = "fd:";
+/// Names what else belongs to the file before.
+const MORE: &str = "fd+";
+
+struct Child {
+    process: i32,
+    group: i32,
+    thread: u64,
+    slot: usize,
+    /// Its ends of pipes.
+    ends: Vec<(Rc<Pipe>, Side, u8)>,
+    has_terminal: bool,
+    /// How it ended, as `waitpid` says it.
+    result: Option<i32>,
+}
+
+/// Memory for one program at a time.
+struct Slot {
+    region: u64,
+    frames: u64,
+    state: State,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Free,
+    Used,
+    /// The program is gone, but something from there is still in use.
+    Stuck,
+}
+
+static CHILDREN: Local<Vec<Child>> = Local::new(Vec::new());
+static SLOTS: Local<Vec<Slot>> = Local::new(Vec::new());
+static NEXT: Local<i32> = Local::new(OWN_GROUP + 1);
+/// Programs that were started last, by the number of their file.
+static CACHE: Local<Vec<(u64, Rc<Vec<u8>>)>> = Local::new(Vec::new());
+const CACHED: usize = 3;
+
+// Files that programs get from others.
+
+fn rights_of(open: &Open) -> u8 {
+    (if open.can_read { rights::READ } else { 0 })
+        | (if open.can_write { rights::WRITE } else { 0 })
+}
+
+/// What to call an open file, and the handles that go with it. Those that are only for
+/// the other program are deleted after it got them.
+struct Lent {
+    kind: String,
+    handles: Vec<u64>,
+    is_only_lent: bool,
+    end: Option<(Rc<Pipe>, Side, u8)>,
+}
+
+fn lend(open: &Open) -> Result<Lent, i32> {
+    let mut lent = Lent {
+        kind: String::new(),
+        handles: Vec::new(),
+        is_only_lent: false,
+        end: None,
+    };
+    match &open.what {
+        What::Terminal => lent.kind.push('t'),
+        What::Null => lent.kind.push('n'),
+        What::Pipe(end) => {
+            let (handles, bit) = end.share().map_err(|why| why as i32)?;
+            let side = match end.side {
+                Side::Read => 'r',
+                Side::Write => 'w',
+            };
+            lent.kind = alloc::format!("{side}{bit}");
+            lent.handles.extend(handles);
+            lent.end = Some((end.pipe.clone(), end.side, bit));
+        }
+        What::Served(file) => {
+            let position = open.position.get() as u64;
+            let grant = service::with(|files| {
+                let status = files.status(file.0, b"")?;
+                Ok((files.share(file.0, rights_of(open))?, status.size))
+            });
+            let (grant, size) = grant.map_err(|why| why as i32)?;
+            // Both write there now, but only the file itself is shared. This way,
+            // nobody writes over what the other one wrote.
+            if open.can_write && !open.can_read && position == size {
+                open.appends.set(true);
+            }
+            let kind = if open.appends.get() { 'a' } else { 'f' };
+            lent.kind = alloc::format!("{kind}{position}");
+            lent.handles.push(grant.0);
+            lent.is_only_lent = true;
+        }
+        // Those exist only in here.
+        _ => return Err(EINVAL),
+    }
+    Ok(lent)
+}
+
+/// Opens what the program that started this one passed on. Without that, there is only
+/// the terminal.
+pub fn take_files() -> Result<bool, Error> {
+    let mut any = false;
+    let mut all = start::page().capabilities().peekable();
+    while let Some((name, handle)) = all.next() {
+        let Some((numbers, kind)) = name
+            .strip_prefix(FILE)
+            .and_then(|name| name.split_once(':'))
+        else {
+            continue;
+        };
+        any = true;
+        let mut handles = [handle; HANDLES];
+        for place in &mut handles[1..] {
+            if let Some((_, handle)) = all.next_if(|(name, _)| *name == MORE) {
+                *place = handle;
+            }
+        }
+        let (kind, number) = kind.split_at_checked(1).ok_or(Error::BadArgument)?;
+        let number: u64 = number.parse().unwrap_or(0);
+        let bit = number.min(63) as u8;
+        let open = match kind {
+            "t" => Open::new(What::Terminal, true, true),
+            "n" => Open::new(What::Null, true, true),
+            "r" => Open::new(
+                What::Pipe(End::adopt(Side::Read, bit, handles)?),
+                true,
+                false,
+            ),
+            "w" => Open::new(
+                What::Pipe(End::adopt(Side::Write, bit, handles)?),
+                false,
+                true,
+            ),
+            _ => {
+                let failed = |_| Error::Disconnected;
+                let file = service::open_grant(Endpoint(handle)).map_err(failed)?;
+                let status = service::with(|files| files.status(file, b"")).map_err(failed)?;
+                let allows = |right| status.rights & right != 0;
+                let open = Open::new(
+                    What::Served(ServedFile(file)),
+                    allows(rights::READ),
+                    allows(rights::WRITE),
+                );
+                open.position.set(number as usize);
+                open.appends.set(kind == "a");
+                open
+            }
+        };
+        let open = Rc::new(open);
+        for number in numbers.split(',').filter_map(|number| number.parse().ok()) {
+            descriptors::put(number, open.clone());
+        }
+    }
+    Ok(any)
+}
+
+// Starting programs.
+
+/// What the actions of `posix_spawn_file_actions_t` do.
+enum Action {
+    Open(i32, Vec<u8>, i32),
+    Copy(i32, i32),
+    Close(i32),
+    Directory(Vec<u8>),
+}
+
+/// `posix_spawn_file_actions_t`.
+#[repr(C)]
+struct Actions {
+    unused: [i32; 2],
+    list: *mut Vec<Action>,
+    rest: [i32; 16],
+}
+
+/// `posix_spawnattr_t`.
+#[repr(C)]
+struct Attributes {
+    flags: i32,
+    group: i32,
+    default: [u64; 16],
+    mask: [u64; 16],
+    rest: [u64; 9],
+}
+
+const _: () = assert!(size_of::<Actions>() == 80);
+const _: () = assert!(size_of::<Attributes>() == 336);
+
+type Files = Vec<(i32, Rc<Open>)>;
+
+/// The open files that a new program gets, and its current directory.
+fn files_after(actions: &[Action]) -> Result<(Files, Name), i32> {
+    let mut directory = Name::current();
+    let mut files: Files = Vec::new();
+    for number in 0..3 {
+        if let Ok(open) = descriptors::get(number) {
+            files.push((number, open));
+        }
+    }
+    let put = |files: &mut Files, number, open| {
+        files.retain(|(other, _)| *other != number);
+        files.push((number, open));
+    };
+    for action in actions {
+        match action {
+            Action::Open(number, path, flags) => {
+                let name = directory.join(path).map_err(|why| why as i32)?;
+                let opened = descriptors::open_path(name, *flags).map_err(|why| why as i32)?;
+                let open = descriptors::get(opened).map_err(|why| why as i32)?;
+                descriptors::close(opened);
+                put(&mut files, *number, open);
+            }
+            Action::Copy(from, to) => {
+                let own = files.iter().find(|(number, _)| number == from);
+                let open = match own {
+                    Some((_, open)) => open.clone(),
+                    None => descriptors::get(*from).map_err(|_| EBADF)?,
+                };
+                put(&mut files, *to, open);
+            }
+            Action::Close(number) => files.retain(|(other, _)| other != number),
+            Action::Directory(path) => {
+                directory = directory.join(path).map_err(|why| why as i32)?;
+                let status = crate::status::status_of(&directory);
+                if !status.map_err(|why| why as i32)?.is_directory() {
+                    return Err(Failure::NotDirectory as i32);
+                }
+            }
+        }
+    }
+    Ok((files, directory))
+}
+
+fn read_all(name: &Name) -> Result<(u64, Rc<Vec<u8>>), i32> {
+    let fail = |why: Failure| why as i32;
+    let Some(Kind::Served(at, rest)) = files::find(name).map_err(fail)? else {
+        return Err(Failure::NotFound as i32);
+    };
+    let status = service::with(|files| files.status(at, rest.get())).map_err(fail)?;
+    if status.is_directory {
+        return Err(EACCES);
+    }
+    let cached = CACHE.with(|cache| {
+        let place = cache
+            .iter()
+            .position(|(number, _)| *number == status.number)?;
+        // The last one goes first.
+        let found = cache.remove(place);
+        cache.push(found.clone());
+        Some(found)
+    });
+    // Only what nobody can change stays the same.
+    if status.rights & rights::WRITE == 0
+        && let Some(found) = cached
+    {
+        return Ok(found);
+    }
+    let size = status.size as usize;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(size).map_err(|_| ENOMEM)?;
+    bytes.resize(size, 0);
+    let file = service::with(|files| files.open(at, rest.get(), flags::READ)).map_err(fail)?;
+    let mut done = 0;
+    let result = loop {
+        let read = |files: &mut rt::files::Files| files.read(file, done as u64, &mut bytes[done..]);
+        match service::with(read) {
+            Ok(0) => break Ok(()),
+            Ok(count) => done += count,
+            Err(why) => break Err(why as i32),
+        }
+    };
+    service::close(file);
+    result?;
+    bytes.truncate(done);
+    let new = (status.number, Rc::new(bytes));
+    if status.rights & rights::WRITE == 0 && name.get().starts_with(PROGRAMS) {
+        CACHE.with(|cache| {
+            if cache.len() == CACHED {
+                cache.remove(0);
+            }
+            cache.push(new.clone());
+        });
+    }
+    Ok(new)
+}
+
+/// What a program needs. Only installed ones have a file about that, so nothing else can
+/// run.
+fn needs_of(name: &Name) -> Result<Rc<Vec<u8>>, i32> {
+    let program = name.get().strip_prefix(PROGRAMS).ok_or(EACCES)?;
+    let path = [NEEDS, program, rt::shell::NEEDS.as_bytes()].concat();
+    let path = Name::new(&path).map_err(|why| why as i32)?;
+    read_all(&path).map(|(_, text)| text).map_err(|_| EACCES)
+}
+
+/// Finds memory for a program that takes so many frames.
+fn take_slot(frames: u64) -> Result<usize, i32> {
+    let memory = start::capability(PROGRAM_MEMORY).map_err(|_| ENOSYS)?;
+    SLOTS.with(|slots| {
+        for slot in slots.iter_mut().filter(|slot| slot.state == State::Stuck) {
+            if reset(slot.region).is_ok() {
+                slot.state = State::Free;
+            }
+        }
+        let fits = slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.state == State::Free && slot.frames >= frames);
+        if let Some((number, _)) = fits.min_by_key(|(_, slot)| slot.frames) {
+            slots[number].state = State::Used;
+            return Ok(number);
+        }
+        // Programs of about the same size can use it again.
+        let mut region = Err(Error::OutOfMemory);
+        for frames in [frames.next_multiple_of(256), frames] {
+            region = region.or_else(|_| make_region(memory, frames).map(|new| (new, frames)));
+        }
+        if region.is_err() && slots.iter().all(|slot| slot.state == State::Free) {
+            // It's all free, but in pieces that are too small.
+            for slot in slots.drain(..) {
+                let _ = delete(slot.region);
+            }
+            reset(memory).map_err(|_| ENOMEM)?;
+            region = make_region(memory, frames).map(|new| (new, frames));
+        }
+        let (region, frames) = region.map_err(|_| ENOMEM)?;
+        slots.push(Slot {
+            region,
+            frames,
+            state: State::Used,
+        });
+        Ok(slots.len() - 1)
+    })
+}
+
+/// Ends whatever runs there.
+fn free_slot(number: usize) {
+    SLOTS.with(|slots| {
+        let slot = &mut slots[number];
+        slot.state = match reset(slot.region) {
+            Ok(()) => State::Free,
+            Err(_) => State::Stuck,
+        };
+    });
+}
+
+struct Command<'a> {
+    name: Name,
+    arguments: Vec<String>,
+    environment: Vec<&'a str>,
+    files: Files,
+    directory: Name,
+    /// None for that of this program, and 0 for a new one.
+    group: Option<i32>,
+}
+
+/// Follows `#!` to the program that a script is for.
+fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
+    const MARK: &[u8] = b"#!";
+    let mut file = read_all(&command.name)?.1;
+    // The program can be a script too, but that must end somewhere.
+    for _ in 0..4 {
+        let Some(line) = file.strip_prefix(MARK) else {
+            break;
+        };
+        let line = line.split(|byte| *byte == b'\n').next().unwrap_or(line);
+        let line = str::from_utf8(line).map_err(|_| EILSEQ)?.trim();
+        let (program, argument) = line.split_once(' ').unwrap_or((line, ""));
+        let script = [b"/", command.name.get()].concat();
+        let script = String::from_utf8(script).map_err(|_| EILSEQ)?;
+        command.name = Name::new(program.as_bytes()).map_err(|why| why as i32)?;
+        let words = [program, argument.trim(), &script];
+        let words = words.into_iter().filter(|word| !word.is_empty());
+        let old = command.arguments.len().min(1);
+        command.arguments.splice(..old, words.map(String::from));
+        file = read_all(&command.name)?.1;
+    }
+    Ok(file)
+}
+
+fn spawn(mut command: Command) -> Result<i32, i32> {
+    let file = find_program(&mut command)?;
+    let text = needs_of(&command.name)?;
+    let needs = str::from_utf8(&text)
+        .ok()
+        .and_then(|text| Needs::parse(text).ok());
+    let needs = needs.ok_or(ENOEXEC)?;
+    // Some more is for the grant of the network, and for the region itself.
+    let frames = loader::frames_for(&file).map_err(|_| ENOEXEC)? + needs.memory + 8;
+    let slot = take_slot(frames)?;
+    let region = SLOTS.with(|slots| slots[slot].region);
+    let mut ends = Vec::new();
+    match start_in(region, &file, &needs, &command, &mut ends) {
+        Ok((thread, has_terminal)) => Ok(CHILDREN.with(|children| {
+            let process = NEXT.with(|next| {
+                *next = next.checked_add(1).unwrap_or(OWN_GROUP + 2);
+                *next - 1
+            });
+            children.push(Child {
+                process,
+                group: match command.group {
+                    None => OWN_GROUP,
+                    Some(0) => process,
+                    Some(group) => group,
+                },
+                thread,
+                slot,
+                ends,
+                has_terminal,
+                result: None,
+            });
+            process
+        })),
+        Err(error) => {
+            release(&ends);
+            free_slot(slot);
+            Err(error)
+        }
+    }
+}
+
+fn release(ends: &[(Rc<Pipe>, Side, u8)]) {
+    for (pipe, side, bit) in ends {
+        pipe.release(*side, *bit);
+    }
+}
+
+/// As an error of C.
+fn number_of(error: Error) -> i32 {
+    match error {
+        Error::OutOfMemory => ENOMEM,
+        Error::TooLong => E2BIG,
+        Error::Disconnected => Failure::Broken as i32,
+        _ => Failure::TryAgain as i32,
+    }
+}
+
+/// Loads and starts a program. Returns its thread, and whether it has the terminal.
+fn start_in(
+    region: u64,
+    file: &[u8],
+    needs: &Needs,
+    command: &Command,
+    ends: &mut Vec<(Rc<Pipe>, Side, u8)>,
+) -> Result<(u64, bool), i32> {
+    let (space, _) = heap::source();
+    let child = loader::Child::load(space, region, file).map_err(|error| match error {
+        LoadError::BadProgram => ENOEXEC,
+        LoadError::Kernel(error) => number_of(error),
+    })?;
+    let mut page = Builder::new();
+    let mut fits = Ok(());
+    for argument in &command.arguments {
+        fits = fits.and(page.argument(argument));
+    }
+    let current = [b"/", command.directory.get()].concat();
+    let current = str::from_utf8(&current).map_err(|_| EILSEQ)?;
+    let variables = command
+        .environment
+        .iter()
+        .filter_map(|text| text.split_once('='));
+    for (name, value) in variables.filter(|(name, _)| *name != "PWD") {
+        fits = fits.and(page.variable(name, value));
+    }
+    fits = fits.and(page.variable("PWD", current));
+    let mut give = |name: &str, handle, rights| {
+        let handle = child.grant(handle, rights, 0).map_err(number_of)?;
+        fits = fits.and(page.capability(name, handle));
+        Ok::<_, i32>(())
+    };
+    let mut has_terminal = false;
+    match start::capability(COMPOSITOR) {
+        Ok(compositor) if needs.window => give(COMPOSITOR, compositor, rights::SEND)?,
+        _ if needs.console => {
+            if let Some(shared) = terminal::share() {
+                let result = give(CONSOLE, shared, rights::SEND);
+                let _ = delete(shared);
+                result?;
+                has_terminal = true;
+            }
+        }
+        _ => {}
+    }
+    give(SPACE, child.space, rights::WRITE)?;
+    if needs.memory > 0 {
+        let memory = make_region(region, needs.memory).map_err(number_of)?;
+        let result = give(MEMORY, memory, rights::WRITE);
+        let _ = delete(memory);
+        result?;
+    }
+    if let Some(grant) = grant_network(needs.network, &command.arguments, region)? {
+        let result = give(NETWORK, grant, rights::SEND);
+        let _ = delete(grant);
+        result?;
+    }
+    if needs.directories {
+        let all = start::page().capabilities();
+        for (path, handle) in all.filter(|(name, _)| name.starts_with('/')) {
+            give(path, handle, rights::SEND)?;
+        }
+    }
+    if needs.directory
+        && let Some(grant) = share_directory(&command.directory)
+    {
+        let result = give(".", grant.0, rights::SEND);
+        let _ = delete(grant.0);
+        result?;
+    }
+    for path in needs.only() {
+        // Without one, the program can say best what it misses.
+        if let Some((path, grant)) = share_only(path) {
+            let result = give(&path, grant.0, rights::SEND);
+            let _ = delete(grant.0);
+            result?;
+        }
+    }
+    let mut left = &command.files[..];
+    while let Some(((number, open), rest)) = left.split_first() {
+        let is_same = |(_, other): &(i32, Rc<Open>)| Rc::ptr_eq(open, other);
+        let before = command.files.len() - left.len();
+        left = rest;
+        if command.files[..before].iter().any(is_same) {
+            continue;
+        }
+        let mut lent = lend(open)?;
+        ends.extend(lent.end.take());
+        let mut name = alloc::format!("{FILE}{number}");
+        for (number, _) in rest.iter().filter(|other| is_same(other)) {
+            name += &alloc::format!(",{number}");
+        }
+        name += ":";
+        name += &lent.kind;
+        // A name needs a handle, and the space is always there.
+        let mut result = match lent.handles.is_empty() {
+            true => give(&name, child.space, rights::WRITE),
+            false => Ok(()),
+        };
+        for (i, handle) in lent.handles.iter().enumerate() {
+            let name = if i == 0 { &name } else { MORE };
+            let rights = match lent.is_only_lent {
+                true => rights::SEND,
+                false => PIPE_RIGHTS[i],
+            };
+            result = result.and_then(|()| give(name, *handle, rights));
+        }
+        if lent.is_only_lent {
+            for handle in lent.handles {
+                let _ = delete(handle);
+            }
+        }
+        result?;
+    }
+    fits.map_err(|Full| E2BIG)?;
+    let start = || {
+        child.describe(space, &page)?;
+        let ended = copy(news::notification()?.0, rights::SEND, news::CHILD_ENDED)?;
+        let watched = watch(child.thread, ended);
+        delete(ended)?;
+        watched?;
+        child.start(0)?;
+        child.forget_all_but_thread()
+    };
+    start().map_err(number_of)?;
+    Ok((child.thread, has_terminal))
+}
+
+/// For the frames, the notifications and the one for the maker.
+const PIPE_RIGHTS: [u8; HANDLES] = {
+    const FRAME: u8 = rights::READ | rights::WRITE;
+    const BOTH: u8 = rights::SEND | rights::RECV;
+    [FRAME, FRAME, BOTH, BOTH, rights::SEND]
+};
+
+/// Makes a grant of a directory, to write there too if this program can.
+fn share_directory(name: &Name) -> Option<Endpoint> {
+    let Ok(Some(Kind::Served(at, rest))) = files::find(name) else {
+        // It's only on the way to others.
+        return None;
+    };
+    let share = |files: &mut rt::files::Files| {
+        let rights = files.status(at, rest.get())?.rights;
+        let open = files.open(at, rest.get(), u64::from(rights) | flags::DIRECTORY)?;
+        let grant = files.share(open, rights);
+        files.close(open)?;
+        grant
+    };
+    service::with(share).ok()
+}
+
+/// The same for a path that a file of needs names. If it's one of the user's own, this
+/// makes it.
+fn share_only(path: &str) -> Option<(String, Endpoint)> {
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => {
+            // SAFETY: both are C strings.
+            let home = unsafe { CStr::from_ptr(Some(getenv(c"HOME".as_ptr()))?) };
+            let path = alloc::format!("{}/{rest}", home.to_str().ok()?);
+            // It may be there already.
+            let _ = paths::make_directory(&Name::new(path.as_bytes()).ok()?);
+            path
+        }
+        None => String::from(path),
+    };
+    let grant = share_directory(&Name::new(path.as_bytes()).ok()?)?;
+    Some((path, grant))
+}
+
+/// Lets a program reach the computers that it needs. Without any in its arguments, that
+/// can be none.
+fn grant_network(needs: Network, arguments: &[String], region: u64) -> Result<Option<u64>, i32> {
+    let Ok(all) = start::capability(NETWORK) else {
+        return Ok(None);
+    };
+    let rules = match needs {
+        Network::Nothing => return Ok(None),
+        Network::All => String::from("*"),
+        Network::Named | Network::NamedWithWww => {
+            let hosts = arguments.iter().skip(1).filter_map(|text| host_in(text));
+            let forms = hosts.flat_map(|host| {
+                let other = match needs {
+                    Network::NamedWithWww => www_form(host),
+                    _ => None,
+                };
+                let all = [Some(("", host)), other].into_iter().flatten();
+                all.map(|(before, rest)| [before, rest].concat())
+            });
+            forms.collect::<Vec<_>>().join(" ")
+        }
+    };
+    if rules.is_empty() {
+        return Ok(None);
+    }
+    if rules.len() > MAX_RULES {
+        return Err(E2BIG);
+    }
+    let (space, _) = heap::source();
+    match network::share(Endpoint(all), &rules, space, region) {
+        Ok(grant) => Ok(Some(grant)),
+        // The service may come back, and the program can say best what it misses.
+        Err(network::Failure::Unreachable) => Ok(None),
+        Err(_) => Err(ENOMEM),
+    }
+}
+
+// What happens after that.
+
+/// Notices which programs ended.
+pub fn look() {
+    let mut any = false;
+    while let Some(number) = CHILDREN.with(|children| {
+        children
+            .iter()
+            .position(|child| child.result.is_none() && status(child.thread) != Ok(Status::Running))
+    }) {
+        const SEGMENTATION_FAULT: i32 = 11;
+        let thread = CHILDREN.with(|children| children[number].thread);
+        let result = match status(thread) {
+            Ok(Status::Exited(code)) => (code as i32 & 0xff) << 8,
+            _ => SEGMENTATION_FAULT,
+        };
+        finish(number, result);
+        any = true;
+    }
+    if any {
+        signals::deliver(signals::SIGCHLD);
+        threads::changed();
+    }
+}
+
+/// Takes back everything that a program had, which ends it if it still runs.
+fn finish(number: usize, result: i32) {
+    let (thread, slot, ends, has_terminal) = CHILDREN.with(|children| {
+        let child = &mut children[number];
+        child.result = Some(result);
+        let ends = core::mem::take(&mut child.ends);
+        (child.thread, child.slot, ends, child.has_terminal)
+    });
+    let _ = delete(thread);
+    free_slot(slot);
+    release(&ends);
+    if has_terminal {
+        terminal::take_back(result & 0x7f != 0);
+    }
+}
+
+fn signal_all(signal: i32, is_meant: impl Fn(&Child) -> bool) -> Result<(), i32> {
+    let mut found = Err(ESRCH);
+    let mut any = false;
+    for number in 0..CHILDREN.with(|children| children.len()) {
+        let (is_meant, runs) =
+            CHILDREN.with(|all| (is_meant(&all[number]), all[number].result.is_none()));
+        if !is_meant {
+            continue;
+        }
+        found = Ok(());
+        if runs && signals::is_deadly(signal) {
+            finish(number, signal);
+            any = true;
+        }
+    }
+    if any {
+        signals::deliver(signals::SIGCHLD);
+        threads::changed();
+    }
+    found
+}
+
+pub fn signal(process: i32, signal: i32) -> Result<(), i32> {
+    signal_all(signal, |child| child.process == process)
+}
+
+pub fn signal_group(group: i32, signal: i32) -> Result<(), i32> {
+    signal_all(signal, |child| child.group == group)
+}
+
+const WNOHANG: i32 = 1;
+
+/// Waits for a program to end. Returns none if there is nothing yet.
+fn wait_for(which: i32, options: i32, keeps: bool) -> Result<Option<(i32, i32)>, i32> {
+    let is_meant = |child: &Child| match which {
+        -1 => true,
+        0 => child.group == OWN_GROUP,
+        1.. => child.process == which,
+        _ => child.group == -which,
+    };
+    look();
+    let find = || {
+        CHILDREN.with(|children| {
+            let place = children
+                .iter()
+                .position(|child| is_meant(child) && child.result.is_some());
+            match place {
+                Some(place) => {
+                    let found = &children[place];
+                    let found = (found.process, found.result.unwrap_or(0));
+                    if !keeps {
+                        children.remove(place);
+                    }
+                    Some(Ok(found))
+                }
+                None if !children.iter().any(is_meant) => Some(Err(ECHILD)),
+                None => None,
+            }
+        })
+    };
+    let end = (options & WNOHANG != 0).then_some(0);
+    wait(end, find, || None).transpose()
+}
+
+/// # Safety
+/// `result` must be null or valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn waitpid(which: i32, result: *mut i32, options: i32) -> i32 {
+    let _lock = hold();
+    match wait_for(which, options, false) {
+        Ok(Some((process, how))) => {
+            if !result.is_null() {
+                // SAFETY: the caller guarantees it.
+                unsafe { result.write(how) };
+            }
+            process
+        }
+        Ok(None) => 0,
+        Err(error) => set_errno(error),
+    }
+}
+
+/// # Safety
+/// As for [`waitpid`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn wait3(result: *mut i32, options: i32, _usage: *mut c_void) -> i32 {
+    // SAFETY: passed on to the caller.
+    unsafe { waitpid(-1, result, options) }
+}
+
+/// # Safety
+/// As for [`waitpid`].
+#[unsafe(export_name = "wait")]
+unsafe extern "C" fn wait_for_any(result: *mut i32) -> i32 {
+    // SAFETY: passed on to the caller.
+    unsafe { waitpid(-1, result, 0) }
+}
+
+/// # Safety
+/// `about` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn waitid(kind: i32, which: i32, about: *mut [i32; 32], options: i32) -> i32 {
+    const P_ALL: i32 = 0;
+    const P_PID: i32 = 1;
+    const P_PGID: i32 = 2;
+    const WNOWAIT: i32 = 0x100_0000;
+    const CLD_EXITED: i32 = 1;
+    const CLD_KILLED: i32 = 2;
+    let which = match kind {
+        P_ALL => -1,
+        P_PID => which,
+        P_PGID => -which,
+        _ => return set_errno(EINVAL),
+    };
+    let _lock = hold();
+    let mut all = [0; 32];
+    match wait_for(which, options, options & WNOWAIT != 0) {
+        Ok(Some((process, how))) => {
+            all[0] = signals::SIGCHLD;
+            all[2] = if how & 0x7f == 0 {
+                CLD_EXITED
+            } else {
+                CLD_KILLED
+            };
+            all[4] = process;
+            all[6] = if how & 0x7f == 0 { how >> 8 } else { how };
+        }
+        Ok(None) => {}
+        Err(error) => return set_errno(error),
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe { about.write(all) };
+    0
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn getpgrp() -> i32 {
+    OWN_GROUP
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn getpgid(process: i32) -> i32 {
+    if matches!(process, 0 | OWN_GROUP) {
+        return OWN_GROUP;
+    }
+    let find = |children: &mut Vec<Child>| {
+        let child = children.iter().find(|child| child.process == process)?;
+        Some(child.group)
+    };
+    CHILDREN.with(find).unwrap_or_else(|| set_errno(ESRCH))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn setpgid(process: i32, group: i32) -> i32 {
+    const EPERM: i32 = 1;
+    if matches!(process, 0 | OWN_GROUP) {
+        return match group {
+            0 | OWN_GROUP => 0,
+            _ => set_errno(EPERM),
+        };
+    }
+    let change = |children: &mut Vec<Child>| {
+        let child = children.iter_mut().find(|child| child.process == process)?;
+        child.group = if group == 0 { process } else { group };
+        Some(0)
+    };
+    CHILDREN.with(change).unwrap_or_else(|| set_errno(ESRCH))
+}
+
+// `spawn.h`.
+
+/// # Safety
+/// `list` must have pointers to C strings, up to a null pointer, and all must stay.
+unsafe fn texts<'a>(list: *const *const c_char) -> Result<Vec<&'a str>, i32> {
+    let mut all = Vec::new();
+    if list.is_null() {
+        return Ok(all);
+    }
+    loop {
+        // SAFETY: the caller guarantees it.
+        let text = unsafe {
+            let text = *list.add(all.len());
+            if text.is_null() {
+                return Ok(all);
+            }
+            CStr::from_ptr(text)
+        };
+        all.push(text.to_str().map_err(|_| EILSEQ)?);
+    }
+}
+
+/// Returns an error instead of setting `errno`.
+///
+/// # Safety
+/// As in C.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawn(
+    process: *mut i32,
+    path: *const c_char,
+    actions: *const Actions,
+    attributes: *const Attributes,
+    arguments: *const *const c_char,
+    environment: *const *const c_char,
+) -> i32 {
+    const SETPGROUP: i32 = 2;
+    let _lock = hold();
+    // SAFETY: the caller guarantees all of it.
+    let result = unsafe {
+        let actions = actions.as_ref().and_then(|actions| actions.list.as_ref());
+        (|| {
+            let attributes = attributes.as_ref();
+            let attributes = attributes.filter(|this| this.flags & SETPGROUP != 0);
+            let (files, directory) = files_after(actions.map_or(&[], Vec::as_slice))?;
+            spawn(Command {
+                name: Name::new(CStr::from_ptr(path).to_bytes()).map_err(|why| why as i32)?,
+                arguments: texts(arguments)?.into_iter().map(String::from).collect(),
+                environment: texts(environment)?,
+                files,
+                directory,
+                group: attributes.map(|attributes| attributes.group),
+            })
+        })()
+    };
+    match result {
+        Ok(new) => {
+            if !process.is_null() {
+                // SAFETY: as above.
+                unsafe { process.write(new) };
+            }
+            0
+        }
+        Err(error) => error,
+    }
+}
+
+/// Where a program is, from the directories in `PATH`.
+fn find_in_path(name: &CStr) -> Option<Vec<u8>> {
+    if name.to_bytes().contains(&b'/') {
+        return None;
+    }
+    // SAFETY: both are C strings.
+    let path = unsafe {
+        let path = getenv(c"PATH".as_ptr());
+        if path.is_null() {
+            c"/usr/bin"
+        } else {
+            CStr::from_ptr(path)
+        }
+    };
+    let paths = path.to_bytes().split(|byte| *byte == b':');
+    paths
+        .map(|path| [path, b"/", name.to_bytes(), b"\0"].concat())
+        .find(|path| {
+            let name = Name::new(&path[..path.len() - 1]);
+            name.is_ok_and(|name| crate::status::status_of(&name).is_ok())
+        })
+}
+
+/// # Safety
+/// As in C.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawnp(
+    process: *mut i32,
+    name: *const c_char,
+    actions: *const Actions,
+    attributes: *const Attributes,
+    arguments: *const *const c_char,
+    environment: *const *const c_char,
+) -> i32 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    let found = find_in_path(unsafe { CStr::from_ptr(name) });
+    let path = found.as_ref().map_or(name, |path| path.as_ptr().cast());
+    // SAFETY: as above.
+    unsafe { posix_spawn(process, path, actions, attributes, arguments, environment) }
+}
+
+/// The new program can't take the place of this one, so this one waits for it, and ends
+/// with it.
+///
+/// # Safety
+/// As in C.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn execve(
+    path: *const c_char,
+    arguments: *const *const c_char,
+    environment: *const *const c_char,
+) -> i32 {
+    let _lock = hold();
+    let mut process = 0;
+    let attributes = Attributes {
+        flags: 2,
+        group: 0,
+        default: [0; 16],
+        mask: [0; 16],
+        rest: [0; 9],
+    };
+    // SAFETY: the caller guarantees it.
+    let error = unsafe {
+        posix_spawn(
+            &raw mut process,
+            path,
+            core::ptr::null(),
+            &raw const attributes,
+            arguments,
+            environment,
+        )
+    };
+    if error != 0 {
+        return set_errno(error);
+    }
+    terminal::hand_to(process);
+    let how = match wait_for(process, 0, false) {
+        Ok(Some((_, how))) => how,
+        _ => 0,
+    };
+    let code = if how & 0x7f == 0 { how >> 8 } else { 128 + how };
+    threads::end_program(code as u64)
+}
+
+/// # Safety
+/// As in C.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn execvp(name: *const c_char, arguments: *const *const c_char) -> i32 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    let found = find_in_path(unsafe { CStr::from_ptr(name) });
+    let path = found.as_ref().map_or(name, |path| path.as_ptr().cast());
+    // SAFETY: as above.
+    unsafe { execve(path, arguments, crate::posix::environment()) }
+}
+
+/// # Safety
+/// `actions` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawn_file_actions_init(actions: *mut Actions) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        actions.write(Actions {
+            unused: [0; 2],
+            list: null_mut(),
+            rest: [0; 16],
+        });
+    }
+    0
+}
+
+/// # Safety
+/// `actions` must come from [`posix_spawn_file_actions_init`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawn_file_actions_destroy(actions: *mut Actions) -> i32 {
+    // SAFETY: the caller guarantees it, and `add_action` made the list.
+    unsafe {
+        let list = core::mem::replace(&mut (*actions).list, null_mut());
+        if !list.is_null() {
+            drop(Box::from_raw(list));
+        }
+    }
+    0
+}
+
+/// # Safety
+/// As for [`posix_spawn_file_actions_destroy`].
+unsafe fn add_action(actions: *mut Actions, numbers: &[i32], action: Action) -> i32 {
+    if numbers
+        .iter()
+        .any(|n| !(0..MAX_DESCRIPTORS as i32).contains(n))
+    {
+        return EBADF;
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let list = &mut (*actions).list;
+        if list.is_null() {
+            *list = Box::into_raw(Box::default());
+        }
+        (**list).push(action);
+    }
+    0
+}
+
+/// # Safety
+/// As for [`posix_spawn_file_actions_destroy`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawn_file_actions_adddup2(
+    actions: *mut Actions,
+    from: i32,
+    to: i32,
+) -> i32 {
+    // SAFETY: passed on to the caller.
+    unsafe { add_action(actions, &[from, to], Action::Copy(from, to)) }
+}
+
+/// # Safety
+/// As for [`posix_spawn_file_actions_destroy`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawn_file_actions_addclose(actions: *mut Actions, number: i32) -> i32 {
+    // SAFETY: passed on to the caller.
+    unsafe { add_action(actions, &[number], Action::Close(number)) }
+}
+
+/// # Safety
+/// As for [`posix_spawn_file_actions_destroy`], and `path` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawn_file_actions_addopen(
+    actions: *mut Actions,
+    number: i32,
+    path: *const c_char,
+    flags: i32,
+    _mode: u32,
+) -> i32 {
+    // SAFETY: passed on to the caller.
+    unsafe {
+        let path = CStr::from_ptr(path).to_bytes().to_vec();
+        add_action(actions, &[number], Action::Open(number, path, flags))
+    }
+}
+
+/// # Safety
+/// As for [`posix_spawn_file_actions_destroy`], and `path` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawn_file_actions_addchdir_np(
+    actions: *mut Actions,
+    path: *const c_char,
+) -> i32 {
+    // SAFETY: passed on to the caller.
+    unsafe {
+        let path = CStr::from_ptr(path).to_bytes().to_vec();
+        add_action(actions, &[], Action::Directory(path))
+    }
+}
+
+/// # Safety
+/// `attributes` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawnattr_init(attributes: *mut Attributes) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { attributes.write_bytes(0, 1) };
+    0
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn posix_spawnattr_destroy(_attributes: *mut Attributes) -> i32 {
+    0
+}
+
+/// Only the one about groups does anything. New programs always start with all signals
+/// as usual.
+///
+/// # Safety
+/// `attributes` must come from [`posix_spawnattr_init`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawnattr_setflags(attributes: *mut Attributes, flags: i16) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { (*attributes).flags = flags.into() };
+    0
+}
+
+/// # Safety
+/// As for [`posix_spawnattr_setflags`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawnattr_setpgroup(attributes: *mut Attributes, group: i32) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { (*attributes).group = group };
+    0
+}
+
+/// # Safety
+/// As for [`posix_spawnattr_setflags`], and `set` must be valid.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawnattr_setsigdefault(
+    attributes: *mut Attributes,
+    set: *const [u64; 16],
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { (*attributes).default = *set };
+    0
+}
+
+/// # Safety
+/// As for [`posix_spawnattr_setsigdefault`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn posix_spawnattr_setsigmask(
+    attributes: *mut Attributes,
+    set: *const [u64; 16],
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { (*attributes).mask = *set };
+    0
+}

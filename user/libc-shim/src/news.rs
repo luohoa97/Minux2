@@ -2,12 +2,16 @@
 //! kind. After a wait, a program looks at everything again, so it doesn't matter who
 //! takes which bits.
 
-use crate::{Local, heap};
+use crate::{Local, heap, processes, terminal};
 use abi::{Error, kind};
 use core::num::NonZeroU32;
-use rt::{Notification, object::make, sleep};
+use rt::{Notification, object::make, sleep, terminal::INTERRUPTED};
 
 // The first two bits belong to `rt::terminal`.
+/// A program that this one started ended.
+pub const CHILD_ENDED: u64 = 1 << 2;
+/// Something changed for a pipe that this program made.
+pub const PIPE: u64 = 1 << 3;
 /// A thread of this program ended.
 pub const THREAD_ENDED: u64 = 1 << 4;
 /// Something changed for a stream to another computer.
@@ -31,16 +35,33 @@ pub fn notification() -> Result<Notification, Error> {
 }
 
 /// Waits until something happens, or for this many milliseconds. All waiting goes through
-/// here, except for that of a program that others connect to.
-pub fn wait(limit: u64) {
+/// here, except for that of a program that others connect to. Returns what happened, for
+/// [`handle`].
+pub fn wait(limit: u64) -> u64 {
     let short = u32::try_from(limit).unwrap_or(u32::MAX);
     let news = NEWS.with(|news| *news);
     let (Some(news), Some(short)) = (news, NonZeroU32::new(short)) else {
-        return sleep(limit);
+        sleep(limit);
+        return 0;
     };
     match news.wait_for(short) {
-        Ok(_) | Err(Error::TimedOut) => {}
+        Ok(bits) => bits,
+        Err(Error::TimedOut) => 0,
         // It can't be, but then this must not spin.
-        Err(_) => sleep(short.get().into()),
+        Err(_) => {
+            sleep(short.get().into());
+            0
+        }
+    }
+}
+
+/// Does what has to happen even if nobody waits for it. That can run the program's own
+/// code, for a signal.
+pub fn handle(bits: u64) {
+    if bits & INTERRUPTED != 0 {
+        terminal::interrupted();
+    }
+    if bits & CHILD_ENDED != 0 {
+        processes::look();
     }
 }

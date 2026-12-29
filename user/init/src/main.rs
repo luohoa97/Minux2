@@ -148,6 +148,8 @@ fn main(argument: usize) -> u64 {
         32 => services::WITH_REAL_NETWORK,
         33 => services::ONLINE_ONCE,
         34 => services::C_NETWORK,
+        35 => services::C_PROGRAMS,
+        36 => services::C_PROGRAMS_WITH_THREADS,
         23 => services::WITH_VERSIONS,
         _ => services::CIRCLE,
     };

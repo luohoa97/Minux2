@@ -154,6 +154,17 @@ pub fn number() -> usize {
     current().number
 }
 
+/// How large the stack of the thread is that runs `main`.
+pub fn main_stack() -> usize {
+    let mut size = 64 << 10;
+    for_all(|thread| {
+        if thread.number == MAIN {
+            size = thread.stack;
+        }
+    });
+    size
+}
+
 /// The signals that the thread which runs `main` holds back. That's the one that gets
 /// them.
 pub fn main_mask() -> u64 {
@@ -470,6 +481,7 @@ pub fn run(main: Start, argument: *mut c_void, stack: usize) -> Error {
         {
             rt::exit(code);
         }
+        news::handle(what);
         changed();
     }
 }

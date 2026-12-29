@@ -47,6 +47,16 @@ pub struct Child {
     entry: u64,
 }
 
+/// How much memory [`Child::load`] takes at most, in frames.
+pub fn frames_for(file: &[u8]) -> Result<u64, LoadError> {
+    const REGISTERS_AND_TABLES: u64 = 24;
+    let elf = Elf::parse(file).map_err(|_| LoadError::BadProgram)?;
+    let pages = |range: core::ops::Range<u64>| (range.end - range.start).div_ceil(FRAME_SIZE);
+    let pages: u64 = elf.segments().map(|segment| pages(segment.pages())).sum();
+    // Each page table is for 512 pages.
+    Ok(pages + pages / 512 + STACK_PAGES + REGISTERS_AND_TABLES)
+}
+
 impl Child {
     /// Loads a program, with all its memory from `region`. `own_space` is the
     /// address space of the calling program, which must have page tables for

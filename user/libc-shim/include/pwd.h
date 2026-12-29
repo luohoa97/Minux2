@@ -1,4 +1,5 @@
-/* For toybox. Minux has none of this, so everything here fails. */
+/* Part of Minux's C library. There is one user, called "me", and one group. Neither gives
+ * any rights. */
 #pragma once
 
 #include <sys/types.h>

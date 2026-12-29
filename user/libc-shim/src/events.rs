@@ -10,7 +10,9 @@ use crate::{
     descriptors::{Open, What, add_new, fail, get},
     files::Failure,
     lock::{self, hold},
+    pipes::LOOK_EVERY,
     posix::{EINVAL, Time, has_date, set_errno},
+    terminal,
     threads::{self, changed},
 };
 use alloc::{
@@ -54,7 +56,7 @@ fn ready(open: &Open) -> u32 {
         What::Program(program) => program.ready(),
         What::Stream(stream) => stream.ready(),
         What::Compositor(client) => client.ready(),
-        What::Terminal(master) => master.ready(),
+        What::Master(master) => master.ready(),
         What::Listener => {
             if connections::is_anyone_new() {
                 IN
@@ -63,6 +65,14 @@ fn ready(open: &Open) -> u32 {
             }
         }
         What::Signals => 0,
+        What::Pipe(end) => end.ready(),
+        What::Terminal => {
+            if open.can_read && terminal::has_input() {
+                IN | OUT
+            } else {
+                OUT
+            }
+        }
         _ => IN | OUT,
     }
 }
@@ -71,6 +81,7 @@ fn ready(open: &Open) -> u32 {
 fn next(open: &Open) -> Option<u64> {
     match &open.what {
         What::Timer(timer) => timer.next.get(),
+        What::Pipe(end) if !end.wakes() => Some(clock() + LOOK_EVERY),
         What::Poller(poller) => {
             let watched = poller.watched.borrow();
             let open = watched.iter().filter_map(|w| w.open.upgrade());
@@ -377,7 +388,7 @@ unsafe extern "C" fn epoll_ctl(
     }
     if matches!(
         open.what,
-        What::File(_) | What::Served(_) | What::Directory | What::Memory(_)
+        What::File(_) | What::Served(_) | What::Directory | What::Memory(_) | What::Null
     ) {
         // Those never have to wait.
         return set_errno(EPERM);
@@ -482,4 +493,50 @@ unsafe extern "C" fn ppoll(
     };
     // SAFETY: as above.
     unsafe { poll(polled, count, timeout) }
+}
+
+/// `select`, with sets of numbers as bits.
+///
+/// # Safety
+/// The sets must be null or valid for `count` bits, rounded up to 64.
+pub unsafe fn select(count: i32, sets: [*mut u64; 3], limit: Option<u64>) -> i32 {
+    const WANTED: [u32; 3] = [IN | HANG_UP | ERROR, OUT | ERROR, 0];
+    let mut all = Vec::new();
+    for number in 0..count.max(0) {
+        let (word, bit) = (number as usize / 64, 1_u64 << (number % 64));
+        for (kind, set) in sets.iter().enumerate().filter(|(_, set)| !set.is_null()) {
+            // SAFETY: the caller guarantees it.
+            if unsafe { set.add(word).read() } & bit != 0 {
+                match get(number) {
+                    Ok(open) => all.push((kind, word, bit, open)),
+                    Err(why) => return fail(why),
+                }
+            }
+        }
+    }
+    connections::look_at_others();
+    let is_ready = |kind: usize, open: &Open| ready(open) & WANTED[kind] != 0;
+    let look = || {
+        let any = all.iter().any(|(kind, _, _, open)| is_ready(*kind, open));
+        any.then_some(())
+    };
+    let next = || all.iter().filter_map(|(_, _, _, open)| next(open)).min();
+    let end = limit.map(|limit| {
+        if limit == 0 {
+            0
+        } else {
+            clock().saturating_add(limit)
+        }
+    });
+    wait(end, look, next);
+    let mut found = 0;
+    for (kind, word, bit, open) in &all {
+        if is_ready(*kind, open) {
+            found += 1;
+        } else {
+            // SAFETY: as above.
+            unsafe { *sets[*kind].add(*word) &= !bit };
+        }
+    }
+    found
 }

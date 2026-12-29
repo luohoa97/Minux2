@@ -513,6 +513,20 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "c-programs",
+        options: "exit argument=35",
+        output: &["all as expected", "init: ctests finished: Exited(0)"],
+        system: true,
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "c-programs-threads",
+        options: "exit argument=36",
+        output: &["all as expected", "init: ctests finished: Exited(0)"],
+        system: true,
+        ..Test::DEFAULT
+    },
+    Test {
         name: "c-network",
         options: "exit argument=34",
         network: Wire::Fake,

@@ -1,0 +1,68 @@
+//! The C library as a file that any compiler for x86-64 can link to: `libc.a`. `xtask`
+//! makes it from this crate, and hides everything that C has no name for.
+//!
+//! It also has what runs before `main`. The program gets what it was handed when it was
+//! started, and nothing else.
+
+#![no_std]
+
+use abi::Error;
+use core::ffi::{c_char, c_int, c_void};
+use libc_shim::{files::keep_none, internet::use_network, terminal::use_terminal, threads};
+use rt::{
+    Endpoint,
+    shell::{CONSOLE, MEMORY, NETWORK, SPACE},
+    start::{self, capability},
+};
+
+rt::entry!(run);
+
+/// Half of what the first thread has on Linux, because all of it takes memory at once.
+const STACK: usize = 4 << 20;
+
+unsafe extern "C" {
+    fn main(count: c_int, arguments: *mut *mut c_char, environment: *mut *mut c_char) -> c_int;
+    fn exit(code: c_int) -> !;
+    fn strdup(text: *const c_char) -> *mut c_char;
+    fn calloc(count: usize, size: usize) -> *mut c_void;
+    static environ: *mut *mut c_char;
+}
+
+fn run(_: usize) -> u64 {
+    match start() {
+        Ok(error) | Err(error) => error as u64,
+    }
+}
+
+fn start() -> Result<Error, Error> {
+    // SAFETY: nothing called a C function yet, and there is one thread.
+    unsafe { libc_shim::init(capability(SPACE)?, capability(MEMORY)?, |_| {}) }?;
+    if let Ok(console) = capability(CONSOLE) {
+        use_terminal(Endpoint(console))?;
+    }
+    keep_none();
+    if let Ok(grant) = capability(NETWORK) {
+        use_network(Endpoint(grant));
+    }
+    Ok(threads::run(first_thread, core::ptr::null_mut(), STACK))
+}
+
+extern "C" fn first_thread(_: *mut c_void) -> *mut c_void {
+    let count = start::page().arguments().count();
+    // SAFETY: the list has room for all arguments and a null pointer, and stays until the
+    // program ends. `main` is what the program has to bring.
+    unsafe {
+        let list: *mut *mut c_char = calloc(count + 1, size_of::<*mut c_char>()).cast();
+        if list.is_null() {
+            exit(127);
+        }
+        for (i, argument) in start::page().arguments().enumerate() {
+            // Programs may change them.
+            list.add(i).write(strdup(argument.as_ptr()));
+        }
+        exit(main(count as c_int, list, environ))
+    }
+}
+
+// Rust and headers of other C libraries call it that. What it does is the same here.
+core::arch::global_asm!(".globl __isoc99_sscanf", "__isoc99_sscanf: jmp sscanf");

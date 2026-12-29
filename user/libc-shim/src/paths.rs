@@ -152,16 +152,20 @@ unsafe extern "C" fn mkdir(name: *const c_char, mode: u32) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mkdirat(directory: i32, name: *const c_char, _mode: u32) -> i32 {
     let _lock = hold();
-    let make = |name: Name| match files::find(&name)? {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { name_at(directory, name) };
+    name.and_then(|name| make_directory(&name))
+        .map_or_else(fail, |()| 0)
+}
+
+pub fn make_directory(name: &Name) -> Result<(), Failure> {
+    match files::find(name)? {
         None => Ok(()),
         Some(Kind::File(_) | Kind::Directory) => Err(Failure::Exists),
         // A connection starts there, so it exists.
         Some(Kind::Served(_, rest)) if rest.get().is_empty() => Err(Failure::Exists),
         Some(Kind::Served(at, rest)) => service::with(|files| files.make_directory(at, rest.get())),
-    };
-    // SAFETY: the caller guarantees it.
-    let name = unsafe { name_at(directory, name) };
-    name.and_then(make).map_or_else(fail, |()| 0)
+    }
 }
 
 // The current directory.
@@ -173,7 +177,35 @@ unsafe extern "C" fn mkdirat(directory: i32, name: *const c_char, _mode: u32) ->
 #[unsafe(no_mangle)]
 unsafe extern "C" fn getcwd(to: *mut c_char, size: usize) -> *mut c_char {
     let _lock = hold();
-    let name = Name::current();
+    // SAFETY: passed on to the caller.
+    unsafe { give_path(&Name::current(), to, size) }
+}
+
+/// The path without `.`, `..` and links, of which there are none. Allocates memory for
+/// it if `to` is null.
+///
+/// # Safety
+/// `name` must be a C string, and `to` null or with room for `PATH_MAX` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn realpath(name: *const c_char, to: *mut c_char) -> *mut c_char {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { name_at(AT_FDCWD, name) };
+    match name.and_then(|name| status_of(&name).map(|_| name)) {
+        // SAFETY: as above.
+        Ok(name) => unsafe { give_path(&name, to, if to.is_null() { 0 } else { PATH_MAX }) },
+        Err(why) => {
+            fail(why);
+            null_mut()
+        }
+    }
+}
+
+const PATH_MAX: usize = 4096;
+
+/// # Safety
+/// As for [`getcwd`].
+unsafe fn give_path(name: &Name, to: *mut c_char, size: usize) -> *mut c_char {
     let path = name.get();
     // With a slash and a zero.
     let needed = path.len() + 2;

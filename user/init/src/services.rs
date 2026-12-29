@@ -1089,6 +1089,43 @@ pub const C_FILES: &[Service] = &[
     },
 ];
 
+const C_PROGRAMS_SERVICE: Service = Service {
+    name: "ctests",
+    loaded: Some("ctests"),
+    argument: 12,
+    frames: 7800,
+    uses: USES_FILES,
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(2048),
+        // Enough for three that run at once.
+        Extra::ProgramMemory(4500),
+        Extra::Directory("/usr", rights::READ),
+        Extra::Directory("/var/tmp", rights::READ | rights::WRITE),
+    ],
+    ..DEMO_CLIENT
+};
+
+/// C code that starts the programs in `/usr/bin`.
+pub const C_PROGRAMS: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    C_PROGRAMS_SERVICE,
+];
+
+/// The same with threads.
+pub const C_PROGRAMS_WITH_THREADS: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    Service {
+        argument: 13,
+        ..C_PROGRAMS_SERVICE
+    },
+];
+
 /// The C library's tests, with the internet.
 pub const C_NETWORK: &[Service] = &[
     NAME_SERVER,

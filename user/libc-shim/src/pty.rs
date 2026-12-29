@@ -138,7 +138,7 @@ pub fn is_open() -> bool {
 }
 
 /// Like [`news::wait`], but also takes what programs write.
-pub fn wait(limit: u64) {
+pub fn wait(limit: u64) -> u64 {
     let news = news::notification();
     PTY.with(|pty| {
         let limit = NonZeroU32::new(u32::try_from(limit).unwrap_or(u32::MAX));
@@ -154,11 +154,13 @@ pub fn wait(limit: u64) {
                 pty.answer(&request);
                 pty.take_calls();
             }
-            Ok(Event::Bits(_)) | Err(Error::TimedOut) => {}
+            Ok(Event::Bits(bits)) => return bits,
+            Err(Error::TimedOut) => {}
             // It can't be, but then this must not spin.
             Err(_) => rt::sleep(1),
         }
-    });
+        0
+    })
 }
 
 /// Takes what programs write, without waiting much.
@@ -257,7 +259,7 @@ unsafe extern "C" fn forkpty(
         page: [0; FRAME_SIZE as usize],
     };
     PTY.with(|this| *this = Some(Box::new(pty)));
-    let number = add_new(What::Terminal(Master(())), 0);
+    let number = add_new(What::Master(Master(())), 0);
     if number < 0 {
         return number;
     }

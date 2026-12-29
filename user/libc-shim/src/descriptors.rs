@@ -10,13 +10,16 @@ use crate::{
     heap,
     internet::Stream,
     lock::hold,
+    pipes::End,
     posix::{EBADF, EINVAL, output, set_errno},
+    processes::take_files,
     pty::Master,
     service,
     shared::Memory,
     sockets::Socket,
     terminal, threads,
 };
+use abi::Error;
 use alloc::rc::Rc;
 use core::{
     cell::Cell,
@@ -25,7 +28,7 @@ use core::{
 };
 use rt::files::{END, flags};
 
-const MAX_DESCRIPTORS: usize = 256;
+pub const MAX_DESCRIPTORS: usize = 256;
 
 /// What a number stands for. Copies made with `dup` share this. It closes when
 /// nothing has it any more.
@@ -43,10 +46,11 @@ pub struct Open {
 }
 
 pub enum What {
-    /// What someone types. Without a terminal, it's always at its end.
-    Input,
-    /// The program's output.
-    Output,
+    /// What someone types, and where the program's output goes. Without a terminal, the
+    /// input is always at its end.
+    Terminal,
+    /// Takes everything, and has nothing.
+    Null,
     File(OwnFile),
     Directory,
     Served(ServedFile),
@@ -64,8 +68,10 @@ pub enum What {
     /// The compositor that this program uses.
     Compositor(Client),
     /// The program is a terminal, and this leads to the programs in it.
-    Terminal(Master),
+    Master(Master),
     Memory(Rc<Memory>),
+    /// One end of a pipe that can lead to other programs.
+    Pipe(End),
 }
 
 /// An open file in the program's own memory.
@@ -113,14 +119,32 @@ type Table = [Option<Rc<Open>>; MAX_DESCRIPTORS];
 
 static TABLE: Local<Table> = Local::new([const { None }; MAX_DESCRIPTORS]);
 
-/// Opens the three that every program has. Needs the heap.
-pub fn init() {
-    let output = Rc::new(Open::new(What::Output, false, true));
+/// Opens the files that this program was started with. Without any, those are the three
+/// that every program has. Needs the heap.
+pub fn init() -> Result<(), Error> {
+    if !take_files()? {
+        let terminal = Rc::new(Open::new(What::Terminal, true, true));
+        (0..3).for_each(|number| put(number, terminal.clone()));
+    }
+    Ok(())
+}
+
+/// Gives something a number, which is only for the start.
+pub fn put(number: usize, open: Rc<Open>) {
     TABLE.with(|table| {
-        table[0] = Some(Rc::new(Open::new(What::Input, true, false)));
-        table[1] = Some(output.clone());
-        table[2] = Some(output);
+        if let Some(place) = table.get_mut(number) {
+            *place = Some(open);
+        }
     });
+}
+
+/// The files that aren't in any directory.
+pub fn special(name: &Name) -> Option<What> {
+    match name.get() {
+        b"dev/null" => Some(What::Null),
+        b"dev/tty" if terminal::is_there() => Some(What::Terminal),
+        _ => None,
+    }
 }
 
 const O_ACCESS: i32 = 3;
@@ -172,7 +196,13 @@ pub fn open_path(name: Name, flags: i32) -> Result<i32, Failure> {
         files::count_open(file, 1);
         What::File(OwnFile(file))
     };
-    let what = match files::find(&name)? {
+    let special = special(&name);
+    let found = match special {
+        Some(_) => None,
+        None => files::find(&name)?,
+    };
+    let what = match found {
+        None if let Some(special) = special => special,
         Some(Kind::File(_) | Kind::Directory) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => {
             return Err(Failure::Exists);
         }
@@ -327,14 +357,15 @@ unsafe fn read_at(
     // it, the compiler can't know.
     let bytes = || unsafe { slice::from_raw_parts_mut(to, length) };
     let count = match &open.what {
-        What::Input => return terminal::read(bytes()),
-        What::Output => return Err(Failure::NotOpen),
+        What::Terminal => return terminal::read(&open, bytes()),
+        What::Null => return Ok(0),
         What::Directory => return Err(Failure::IsDirectory),
         // SAFETY: the caller guarantees that there is room.
         What::File(file) => unsafe { files::read(file.0, from, to, length) },
         What::Served(file) => service::with(|files| files.read(file.0, from as u64, bytes()))?,
         What::Memory(memory) => memory.read(from, bytes()),
         _ if at.is_some() => return Err(Failure::NotSeekable),
+        What::Pipe(end) => return end.read(&open, bytes()),
         What::Counter(counter) => return counter.read(&open, bytes()),
         What::Timer(timer) => return timer.read(&open, bytes()),
         What::Socket(socket) => return socket.read(&open, bytes()),
@@ -344,7 +375,7 @@ unsafe fn read_at(
             let is_impatient = open.is_impatient.get();
             return Ok(client.receive(&open, &mut [bytes()], is_impatient)?.0);
         }
-        What::Terminal(master) => return master.read(&open, bytes()),
+        What::Master(master) => return master.read(&open, bytes()),
         What::Signals => return Err(Failure::TryAgain),
         What::Poller(_) | What::Listener => return Err(Failure::BadArgument),
     };
@@ -400,10 +431,12 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
     }
     let position = &open.position;
     match &open.what {
-        What::Output => {
+        What::Terminal => {
             output(bytes);
             Ok(bytes.len())
         }
+        What::Null => Ok(bytes.len()),
+        What::Pipe(end) => end.write(&open, bytes),
         What::File(file) => {
             if open.appends.get() {
                 position.set(files::length(file.0));
@@ -431,7 +464,7 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
         What::Program(program) => program.send(&[bytes], &[]),
         What::Stream(stream) => stream.write(&open, bytes, true),
         What::Compositor(client) => client.send(&open, &[bytes], &[], open.is_impatient.get()),
-        What::Terminal(master) => Ok(master.write(bytes)),
+        What::Master(master) => Ok(master.write(bytes)),
         _ => Err(Failure::BadArgument),
     }
 }
@@ -639,8 +672,12 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
     }
 }
 
-fn is_terminal(open: &Open) -> bool {
-    matches!(open.what, What::Input | What::Output) && terminal::is_there()
+pub fn is_terminal_number(number: i32) -> bool {
+    get(number).is_ok_and(|open| is_terminal(&open))
+}
+
+pub fn is_terminal(open: &Open) -> bool {
+    matches!(open.what, What::Terminal) && terminal::is_there()
 }
 
 #[unsafe(no_mangle)]
@@ -681,7 +718,7 @@ unsafe extern "C" fn ioctl(number: i32, request: u64, argument: *mut c_void) -> 
         Ok(open) if is_terminal(&open) => unsafe { terminal::control(request, argument) },
         Ok(open) => match &open.what {
             // SAFETY: as above.
-            What::Terminal(master) => unsafe { master.control(request, argument) },
+            What::Master(master) => unsafe { master.control(request, argument) },
             _ => set_errno(Failure::NotTerminal as i32),
         },
         _ => set_errno(EBADF),

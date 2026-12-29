@@ -10,11 +10,13 @@ use crate::{
     descriptors::{What, add_new},
     lock::{hold, pause},
     posix::{EINVAL, set_errno},
-    threads,
+    processes, threads,
 };
 use core::{ffi::c_void, mem::transmute, ptr::null};
 
+pub const SIGINT: i32 = 2;
 const SIGKILL: i32 = 9;
+pub const SIGPIPE: i32 = 13;
 pub const SIGCHLD: i32 = 17;
 const SIGCONT: i32 = 18;
 const SIGSTOP: i32 = 19;
@@ -284,13 +286,36 @@ pub extern "C" fn raise(signal: i32) -> i32 {
     0
 }
 
-/// This program can only reach itself.
+/// This program can only reach itself, and those that it started. They can't get
+/// signals, so what would end them does that at once, and nothing else has an effect.
 #[unsafe(no_mangle)]
 extern "C" fn kill(process: i32, signal: i32) -> i32 {
-    const ESRCH: i32 = 3;
+    if signal != 0 && !is_signal(signal) {
+        return set_errno(EINVAL);
+    }
+    let _lock = hold();
     match (process, signal) {
         (0 | 1, 0) => 0,
         (0 | 1, signal) => raise(signal),
-        _ => set_errno(ESRCH),
+        (2.., _) => processes::signal(process, signal).map_or_else(set_errno, |()| 0),
+        (_, _) => killpg(process.wrapping_neg(), signal),
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn killpg(group: i32, signal: i32) -> i32 {
+    match group {
+        0 | processes::OWN_GROUP => kill(0, signal),
+        _ => processes::signal_group(group, signal).map_or_else(set_errno, |()| 0),
+    }
+}
+
+/// Whether this ends a program that does nothing about it.
+pub fn is_deadly(signal: i32) -> bool {
+    const SIGTSTP: i32 = 20;
+    const SIGTTOU: i32 = 22;
+    !matches!(
+        signal,
+        0 | SIGCHLD | SIGCONT | SIGSTOP | SIGTSTP..=SIGTTOU | SIGURG | SIGWINCH
+    )
 }

@@ -1,11 +1,12 @@
 //! `stat` and `access`: what there is to know about a file.
 
 use crate::{
-    descriptors::{AT_FDCWD, Open, What, close, fail, get, name_at, open_path},
+    descriptors::{AT_FDCWD, Open, What, close, fail, get, name_at, open_path, special},
     files::{self, Failure, Kind, Name},
     lock::hold,
     posix::Time,
-    service,
+    processes, service,
+    system::USER_NUMBER,
 };
 use abi::rights;
 use core::ffi::c_char;
@@ -35,16 +36,25 @@ const _: () = assert!(size_of::<Stat>() == 144);
 const DIRECTORY: u32 = 0o040_000;
 const CHARACTERS: u32 = 0o020_000;
 const FILE: u32 = 0o100_000;
+const PIPE: u32 = 0o010_000;
 const SOCKET: u32 = 0o140_000;
+
+impl Stat {
+    pub fn is_directory(&self) -> bool {
+        self.mode & 0o170_000 == DIRECTORY
+    }
+}
 
 fn stat_of(open: &Open) -> Result<Stat, Failure> {
     let (mode, size) = match &open.what {
         What::File(file) => return Ok(stat_of_own(file.0)),
         What::Directory => return Ok(stat_of_directory(&open.name.unwrap_or(Name::TOP))),
         What::Served(file) => {
-            return service::with(|files| files.status(file.0, b"")).map(stat_of_status);
+            let status = service::with(|files| files.status(file.0, b""))?;
+            return Ok(stat_of_status(status, &open.name.unwrap_or(Name::TOP)));
         }
-        What::Input | What::Output | What::Terminal(_) => (CHARACTERS, 0),
+        What::Terminal | What::Null | What::Master(_) => (CHARACTERS, 0),
+        What::Pipe(_) => (PIPE, 0),
         What::Socket(_)
         | What::Program(_)
         | What::Listener
@@ -79,11 +89,12 @@ fn stat_of_own(file: usize) -> Stat {
 }
 
 /// The mode has what this program may do, not what others may.
-fn stat_of_status(status: Status) -> Stat {
-    let mode = if status.is_directory {
-        DIRECTORY | 0o111
-    } else {
-        FILE
+fn stat_of_status(status: Status, name: &Name) -> Stat {
+    let mode = match status.is_directory {
+        true => DIRECTORY | 0o111,
+        // Those are the only ones that can run.
+        false if name.get().starts_with(processes::PROGRAMS) => FILE | 0o111,
+        false => FILE,
     };
     let allows = |right, bits| if status.rights & right != 0 { bits } else { 0 };
     let mode = mode | allows(rights::READ, 0o444) | allows(rights::WRITE, 0o200);
@@ -99,8 +110,8 @@ fn new_stat(mode: u32, number: u64, size: u64, modified: u64) -> Stat {
         number,
         links: 1,
         mode,
-        user: 0,
-        group: 0,
+        user: USER_NUMBER,
+        group: USER_NUMBER,
         padding: 0,
         special_device: 0,
         size,
@@ -134,11 +145,15 @@ unsafe extern "C" fn fstat(number: i32, result: *mut Stat) -> i32 {
 }
 
 pub fn status_of(name: &Name) -> Result<Stat, Failure> {
+    if special(name).is_some() {
+        return Ok(new_stat(CHARACTERS | 0o666, OWN - 1, 0, 0));
+    }
     match files::find(name)? {
         Some(Kind::File(file)) => Ok(stat_of_own(file)),
         Some(Kind::Directory) => Ok(stat_of_directory(name)),
         Some(Kind::Served(at, rest)) => {
-            service::with(|files| files.status(at, rest.get())).map(stat_of_status)
+            let status = service::with(|files| files.status(at, rest.get()))?;
+            Ok(stat_of_status(status, name))
         }
         None => Err(Failure::NotFound),
     }

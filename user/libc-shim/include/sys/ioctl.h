@@ -8,6 +8,8 @@
 #define _IOR(type, number, argument) _IOC(2u, type, number, sizeof(argument))
 #define _IOWR(type, number, argument) _IOC(3u, type, number, sizeof(argument))
 
+#define TIOCGPGRP 0x540f
+#define TIOCSPGRP 0x5410
 #define TIOCGWINSZ 0x5413
 #define TIOCSWINSZ 0x5414
 
@@ -15,5 +17,6 @@ struct winsize {
     unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel;
 };
 
-/* Only knows the requests above. The second is for files from forkpty. */
+/* Only knows the requests above, for a terminal. The one to change the size is for files
+   from forkpty. */
 int ioctl(int file, unsigned long request, ...);

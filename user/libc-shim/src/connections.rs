@@ -17,6 +17,7 @@ use crate::{
     files::Failure,
     heap, internet,
     lock::hold,
+    news,
     posix::{EINVAL, set_errno},
     pty,
     shared::Memory,
@@ -635,20 +636,23 @@ impl Listening {
 /// milliseconds.
 pub fn wait_for_others(limit: Option<u64>) {
     let limit = limit.unwrap_or(CHECK_EVERY);
-    LISTENING.with(|listening| match listening {
-        // Nobody can connect to this program.
-        None => pty::wait(compositor::tidy(Some(limit)).unwrap_or(limit)),
-        Some(this) => {
-            // It can't wait for calls and for the network at once.
-            let retry = if this.is_sending() || internet::is_used() {
-                RETRY_AFTER
-            } else {
-                limit
-            };
-            this.listen(limit.min(retry));
-            this.tidy(clock());
-        }
+    let is_reachable = LISTENING.with(|listening| {
+        let Some(this) = listening else { return false };
+        // It can't wait for calls and for the network at once.
+        let retry = if this.is_sending() || internet::is_used() {
+            RETRY_AFTER
+        } else {
+            limit
+        };
+        this.listen(limit.min(retry));
+        this.tidy(clock());
+        true
     });
+    if !is_reachable {
+        // So it can wait for everything else at once.
+        let bits = pty::wait(compositor::tidy(Some(limit)).unwrap_or(limit));
+        news::handle(bits);
+    }
 }
 
 /// Takes notice of what other programs did, without waiting much.
