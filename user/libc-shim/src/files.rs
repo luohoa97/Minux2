@@ -2,7 +2,7 @@
 //! passed to [`add`] or [`mount`], and those it writes itself.
 //!
 //! What it writes outside of any [`mount`] is only in its own memory, and gone when
-//! it ends. There are no directories of their own there. If a file is called
+//! it ends, unless the program called [`keep_none`]. There are no directories of their own there. If a file is called
 //! `etc/fonts/a.conf`, then `etc` and `etc/fonts` are directories.
 //!
 //! A program starts in the directory that `PWD` in its environment names. A capability
@@ -164,6 +164,20 @@ pub enum Failure {
     NotEmpty = 39,
     NotSocket = 88,
     NotSupported = 95,
+    WrongFamily = 97,
+    Offline = 100,
+    /// The network has no way there.
+    NoWay = 101,
+    /// The other side hung up in the middle.
+    Reset = 104,
+    Connected = 106,
+    NotConnected = 107,
+    TimedOut = 110,
+    Refused = 111,
+    /// It started to connect before.
+    Already = 114,
+    /// It started to connect now.
+    InProgress = 115,
 }
 
 /// What a path leads to. It never stays around for long, so its size is fine.
@@ -298,8 +312,19 @@ fn with<R>(i: usize, f: impl FnOnce(&mut File) -> R) -> Result<R, Failure> {
     })
 }
 
+static KEEPS_NONE: Local<bool> = Local::new(false);
+
+/// From now on, C code can't make files that are only in memory. That's for programs
+/// where people would lose what they wanted to save.
+pub fn keep_none() {
+    KEEPS_NONE.with(|none| *none = true);
+}
+
 /// Makes an empty file. There must not be one.
 pub(crate) fn create(name: Name) -> Result<usize, Failure> {
+    if KEEPS_NONE.with(|none| *none) {
+        return Err(Failure::NotAllowed);
+    }
     new(Entry::File(File {
         name,
         data: null_mut(),

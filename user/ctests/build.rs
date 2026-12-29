@@ -15,6 +15,7 @@ fn main() {
         .uses("wayland")
         .uses("xkbcommon")
         .file("c/files.c")
+        .file("c/internet.c")
         .file("c/keyboard.c")
         .file("c/library.c")
         .file("c/pictures.c")

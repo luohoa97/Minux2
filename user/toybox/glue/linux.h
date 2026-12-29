@@ -4,6 +4,7 @@
 
 #include <locale.h>
 #include <stddef.h>
+#include <sys/socket.h>
 #include <sys/types.h>
 
 #define ELOOP 40
@@ -57,3 +58,7 @@ int setgid(gid_t group);
 int chroot(const char *path);
 pid_t vfork(void);
 int execv(const char *path, char *const arguments[]);
+ssize_t sendto(int socket, const void *from, size_t length, int flags,
+               const struct sockaddr *to, socklen_t size);
+ssize_t recvfrom(int socket, void *to, size_t length, int flags, struct sockaddr *from,
+                 socklen_t *size);

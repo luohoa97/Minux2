@@ -218,8 +218,9 @@ impl Shell {
             "unset" => arguments.for_each(|name| self.environment.remove(name)),
             "exit" => return Ok(false),
             _ => {
+                let directories = self.directories.as_mut();
                 self.programs
-                    .run(&mut self.terminal, words, &self.environment)?;
+                    .run(&mut self.terminal, words, &self.environment, directories)?;
             }
         }
         Ok(true)

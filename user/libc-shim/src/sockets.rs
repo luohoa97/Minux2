@@ -243,6 +243,8 @@ const SOL_SOCKET: i32 = 1;
 const SCM_RIGHTS: i32 = 1;
 const MSG_DONTWAIT: i32 = 0x40;
 const MSG_CTRUNC: i32 = 8;
+/// There are no signals anyway.
+const MSG_NOSIGNAL: i32 = 0x4000;
 
 /// # Safety
 /// As in C.
@@ -286,6 +288,7 @@ unsafe fn send_message(number: i32, message: &Envelope, flags: i32) -> Result<us
     match &open.what {
         What::Socket(socket) => socket.send(&open, &from, with, flags & MSG_DONTWAIT != 0),
         What::Program(program) => program.send(&from),
+        What::Stream(stream) => stream.write(&open, &from.concat(), flags & MSG_DONTWAIT == 0),
         _ => Err(Failure::NotSocket),
     }
 }
@@ -329,6 +332,12 @@ unsafe fn receive_message(
     let (count, came) = match &open.what {
         What::Socket(socket) => socket.receive(&open, &mut to, flags & MSG_DONTWAIT != 0)?,
         What::Program(program) => program.receive(&mut to)?,
+        What::Stream(stream) => {
+            let waits = flags & MSG_DONTWAIT == 0;
+            // The others may stay empty.
+            let first = to.first_mut().map_or(&mut [][..], |piece| piece);
+            (stream.read(&open, first, waits)?, Vec::new())
+        }
         _ => return Err(Failure::NotSocket),
     };
     let room = match message.control.is_null() {
@@ -365,6 +374,46 @@ unsafe fn receive_message(
     Ok(count)
 }
 
+/// Sends or receives a single piece.
+fn envelope(piece: &Piece) -> Envelope {
+    Envelope {
+        name: ptr::null_mut(),
+        name_length: 0,
+        pieces: piece,
+        count: 1,
+        control: ptr::null_mut(),
+        control_length: 0,
+        flags: 0,
+    }
+}
+
+/// # Safety
+/// `from` must have `length` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn send(number: i32, from: *mut u8, length: usize, flags: i32) -> isize {
+    if flags & !(MSG_DONTWAIT | MSG_NOSIGNAL) != 0 {
+        return set_errno(EINVAL) as isize;
+    }
+    let piece = Piece {
+        start: from,
+        length,
+    };
+    // SAFETY: the caller guarantees it.
+    unsafe { sendmsg(number, &envelope(&piece), flags) }
+}
+
+/// # Safety
+/// `to` must have room for `length` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn recv(number: i32, to: *mut u8, length: usize, flags: i32) -> isize {
+    if flags & !MSG_DONTWAIT != 0 {
+        return set_errno(EINVAL) as isize;
+    }
+    let piece = Piece { start: to, length };
+    // SAFETY: the caller guarantees it.
+    unsafe { recvmsg(number, &mut envelope(&piece), flags) }
+}
+
 /// Says who is at the other end, which never has a user.
 ///
 /// # Safety
@@ -379,14 +428,18 @@ unsafe extern "C" fn getsockopt(
 ) -> i32 {
     const SO_ERROR: i32 = 4;
     const SO_PEERCRED: i32 = 17;
-    match get(number) {
-        Ok(open) if matches!(open.what, What::Socket(_) | What::Program(_)) => {}
-        Ok(_) => return fail(Failure::NotSocket),
+    let error = match get(number) {
+        Ok(open) if matches!(open.what, What::Socket(_) | What::Program(_)) => 0,
+        Ok(open) => match &open.what {
+            What::Stream(stream) if option == SO_ERROR => stream.error(),
+            What::Stream(_) => return set_errno(EINVAL),
+            _ => return fail(Failure::NotSocket),
+        },
         Err(why) => return fail(why),
-    }
+    };
     // The process, the user and the group.
     let answer: &[i32] = match (level, option) {
-        (SOL_SOCKET, SO_ERROR) => &[0],
+        (SOL_SOCKET, SO_ERROR) => &[error],
         (SOL_SOCKET, SO_PEERCRED) => &[1, 0, 0],
         _ => return set_errno(EINVAL),
     };

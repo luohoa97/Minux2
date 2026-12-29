@@ -21,6 +21,7 @@ mod ffi;
 pub mod files;
 mod float;
 mod heap;
+pub mod internet;
 mod jump;
 pub mod modules;
 mod paths;

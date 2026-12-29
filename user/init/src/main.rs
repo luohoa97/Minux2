@@ -147,6 +147,7 @@ fn main(argument: usize) -> u64 {
         31 => services::WITH_FRAGILE_NETWORK,
         32 => services::WITH_REAL_NETWORK,
         33 => services::ONLINE_ONCE,
+        34 => services::C_NETWORK,
         23 => services::WITH_VERSIONS,
         _ => services::CIRCLE,
     };
@@ -796,7 +797,7 @@ impl Files {
                 }
             };
             files.for_programs[i] = true;
-            for wanted in needs.files().chain([program]) {
+            for wanted in needs.files().chain([needs.program.unwrap_or(program)]) {
                 match names.iter().position(|other| name(other) == wanted) {
                     Some(found) => files.for_programs[found] = true,
                     None => {

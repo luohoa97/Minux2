@@ -3,18 +3,18 @@
 //! `import.sh` brings a newer version.
 //!
 //! A command can only reach the directories that it was handed, see
-//! [`libc_shim::files`].
+//! [`libc_shim::files`]. The same goes for other computers.
 
 #![no_std]
 #![no_main]
 
 use abi::{Error, kind};
 use core::ffi::{c_char, c_int};
-use libc_shim::terminal::use_terminal;
+use libc_shim::{files::keep_none, internet::use_network, terminal::use_terminal};
 use rt::{
     Endpoint, Notification,
     object::make,
-    shell::{CONSOLE, MEMORY, SPACE},
+    shell::{CONSOLE, MEMORY, NETWORK, SPACE},
     start::{self, capability},
 };
 
@@ -41,6 +41,10 @@ fn start() -> Result<u64, Error> {
     unsafe { libc_shim::init(capability(SPACE)?, memory, |_| {}) }?;
     let events = Notification(make(memory, kind::NOTIFICATION)?);
     use_terminal(Endpoint(capability(CONSOLE)?), events)?;
+    keep_none();
+    if let Ok(grant) = capability(NETWORK) {
+        use_network(Endpoint(grant));
+    }
 
     // The one after the last must stay null.
     let mut arguments = [core::ptr::null_mut(); MAX_ARGUMENTS + 1];

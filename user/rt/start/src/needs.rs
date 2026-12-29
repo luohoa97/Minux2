@@ -17,6 +17,9 @@ pub enum Network {
 /// nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Needs<'a> {
+    /// `program` and a name: runs this one. Without it, that's the program that the
+    /// needs are for. So one program can do many things, with only the needs of each.
+    pub program: Option<&'a str>,
     /// `window`: a way to open windows.
     pub window: bool,
     /// `console`: the terminal of whoever starts it. Together with `window`, it's
@@ -25,6 +28,8 @@ pub struct Needs<'a> {
     /// `memory` and a number: untyped memory, in frames.
     pub memory: u64,
     pub network: Network,
+    /// `directory`: the current directory of whoever starts it, and what is in it.
+    pub directory: bool,
     /// `directories`: every directory that whoever starts it has, under its own path.
     pub directories: bool,
     /// `commands` and names: other names for the program. It finds the one that was
@@ -38,10 +43,12 @@ impl<'a> Needs<'a> {
     /// Fails with the number of the first line that it doesn't understand.
     pub fn parse(text: &'a str) -> Result<Self, usize> {
         let mut needs = Self {
+            program: None,
             window: false,
             console: false,
             memory: 0,
             network: Network::Nothing,
+            directory: false,
             directories: false,
             commands: "",
             files: [None; MAX_FILES],
@@ -57,11 +64,13 @@ impl<'a> Needs<'a> {
 
     fn add(&mut self, line: &'a str) -> Option<()> {
         match line.split_once(' ').unwrap_or((line, "")) {
+            ("program", name) if !name.is_empty() => self.program = Some(name),
             ("window", "") => self.window = true,
             ("console", "") => self.console = true,
             ("network", "") => self.network = Network::Named,
             ("network", "all") => self.network = Network::All,
             ("memory", frames) => self.memory = frames.parse().ok()?,
+            ("directory", "") => self.directory = true,
             ("directories", "") => self.directories = true,
             ("commands", names) if !names.is_empty() => self.commands = names,
             ("file", name) if !name.is_empty() => {
@@ -74,6 +83,11 @@ impl<'a> Needs<'a> {
 
     pub fn commands(&self) -> impl Iterator<Item = &'a str> + use<'a> {
         self.commands.split_whitespace()
+    }
+
+    /// Whether this is for commands, which say themselves what goes wrong.
+    pub fn is_for_commands(&self) -> bool {
+        self.program.is_some() || !self.commands.is_empty()
     }
 
     pub fn files(&self) -> impl Iterator<Item = &'a str> {

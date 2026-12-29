@@ -471,6 +471,13 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "c-network",
+        options: "exit argument=34",
+        network: Wire::Fake,
+        output: &["all as expected", "init: ctests finished: Exited(0)"],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "services",
         options: "exit argument=1",
         output: &[
@@ -1258,6 +1265,42 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "wget",
+        options: "exit argument=33",
+        network: Wire::Fake,
+        output: &["init: shell finished: ", "init: all done"],
+        steps: &[
+            Serial("sh> "),
+            Type("wget -O - http://example.com/\r"),
+            Serial("Hello from a tiny internet!\r\n"),
+            // To another page there, and to a host that nobody typed.
+            Type("wget -O - http://example.com/moved\r"),
+            Serial("Hello from a tiny internet!\r\n"),
+            Type("wget -O - http://example.com/away\r"),
+            Serial("wget: two.example.com:80: This program may not reach that\r\n"),
+            Type("wget -O - http://example.com/nothing\r"),
+            Serial("wget: response 404\r\n"),
+            // Only that command gets the network, but not all the files.
+            Type("toybox wget -O - http://example.com/\r"),
+            Serial("wget: example.com:80: This program may not reach that\r\n"),
+            Type("wget http://example.com/host\r"),
+            Serial("\x1b[?25hsh> "),
+            Type("cat ~/host\r"),
+            Serial("example.com"),
+            Type("wget -O /var/tmp/host http://example.com/host\r"),
+            Serial("wget: /var/tmp/host: Permission denied\r\n"),
+            Type("wget -O /var/users/me/two http://example.com/\r"),
+            Serial("\x1b[?25hsh> "),
+            Type("cat two\r"),
+            Serial("Hello from a tiny internet!\r\n"),
+            Type("cd /usr\r"),
+            Type("wget -O x http://example.com/\r"),
+            Serial("wget: x: Permission denied\r\n"),
+            Type("exit\r"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -1799,6 +1842,9 @@ const WESTON: &str = "weston";
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox", "ping"];
 
+/// Commands that another program does, but with needs of their own.
+const COMMANDS: &[(&str, &str)] = &[("toybox", "wget")];
+
 const TARGET: &str = "x86_64-unknown-none";
 
 /// Builds the kernel and the user programs.
@@ -2239,6 +2285,12 @@ fn boot_files(name: &str, doom: bool, own: Option<&str>) -> Result<Vec<String>> 
         let source = root().join("user").join(name).join(&needs);
         fs::copy(source, files.join("boot").join(&needs))?;
         modules.extend([name.to_owned(), needs]);
+    }
+    for (program, command) in COMMANDS {
+        let needs = format!("{command}.needs");
+        let source = root().join("user").join(program).join(&needs);
+        fs::copy(source, files.join("boot").join(&needs))?;
+        modules.push(needs);
     }
     if let Some(name) = own {
         let program = target.join(TARGET).join("release").join(name);

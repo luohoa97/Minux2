@@ -1,6 +1,6 @@
 //! The programs that the shell starts, one at a time.
 
-use crate::directories;
+use crate::directories::{self, Directories};
 use abi::{Error, rights};
 use rt::{
     Endpoint, line,
@@ -18,6 +18,9 @@ const FILES_START: u64 = 0x40_0000_0000;
 const FILE_ROOM: u64 = 1 << 26;
 /// The handles of files must be below this.
 const MAX_HANDLES: usize = 64;
+
+/// What a program calls the directory where it starts.
+const CURRENT: &str = ".";
 
 /// Set when the program ended.
 const ENDED: u64 = FIRST_FREE_BIT;
@@ -128,6 +131,7 @@ impl Programs {
         terminal: &mut Terminal,
         words: Words,
         environment: &Environment,
+        directories: Option<&mut Directories>,
     ) -> Result<(), Error> {
         let name = words.iter().next().unwrap_or("");
         let say = |text: &str| {
@@ -144,12 +148,21 @@ impl Programs {
         if needs.window && !needs.console && self.compositor.is_none() {
             return say(" needs windows\n");
         }
+        let program = needs.program.unwrap_or(program);
         let Ok(file) = start::file(program) else {
-            return say(" isn't there\n");
+            return say(line!(" needs {program}, which isn't there\n").as_str());
         };
         let file = self.open(file)?;
+        let current = match directories {
+            Some(directories) if needs.directory => directories.share_current()?,
+            _ => None,
+        };
         terminal.catch_interrupts(true)?;
-        let thread = match self.start(terminal, file, &needs, words, environment) {
+        let thread = self.start(terminal, file, &needs, words, environment, current);
+        if let Some(current) = current {
+            delete(current.0)?;
+        }
+        let thread = match thread {
             Ok(thread) => thread,
             Err(error) => {
                 reset(self.region)?;
@@ -179,7 +192,7 @@ impl Programs {
             terminal.print("^C\n")?;
         } else if how != Status::Exited(0)
             // Commands say what is wrong themselves, and for some it's an answer.
-            && !(matches!(how, Status::Exited(_)) && needs.commands().next().is_some())
+            && !(matches!(how, Status::Exited(_)) && needs.is_for_commands())
         {
             terminal.print(line!("{name}: {how:?}\n").as_str())?;
         }
@@ -194,6 +207,7 @@ impl Programs {
         needs: &Needs,
         words: Words,
         environment: &Environment,
+        current: Option<Endpoint>,
     ) -> Result<u64, LoadError> {
         let child = Child::load(self.space, self.region, file)?;
         let mut page = Builder::new();
@@ -236,6 +250,10 @@ impl Programs {
         for name in needs.files() {
             let handle = child.grant(start::file(name)?, rights::READ, 0)?;
             fits = fits.and(page.file(name, handle));
+        }
+        if let Some(current) = current {
+            let handle = child.grant(current.0, rights::SEND, 0)?;
+            fits = fits.and(page.capability(CURRENT, handle));
         }
         if needs.directories {
             for (path, handle) in directories::given() {

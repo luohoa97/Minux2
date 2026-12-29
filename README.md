@@ -22,7 +22,7 @@ cargo xtask test snake # only the tests with this in their name
 
 `run` gives Minux 2 GB of memory, and boots into a shell in a window. Type `help` for its commands, or `snake` or `doom` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
-`run` also connects Minux to the internet, through QEMU. Try `ping example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. Each program's file of needs says whether it gets that. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it.
+`run` also connects Minux to the internet, through QEMU. Try `ping example.com` or `wget -O - http://example.com/` in the shell. There is no HTTPS yet. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. Each program's file of needs says whether it gets that. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -54,11 +54,11 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
 | `user/hang/`, `user/printenv/`, `user/ping/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, and asks other computers to answer |
 | `user/shell/`, `user/snake/` | The shell, which only reads and writes text, and Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
-| `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
+| `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Programs can read what someone types in a terminal, a line at a time. Regular expressions, UTF-8 and dates come from musl. A compositor in C can listen for other programs, if init gave it an endpoint. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
+| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Programs can read what someone types in a terminal, a line at a time. Regular expressions, UTF-8 and dates come from musl. A compositor in C can listen for other programs, if init gave it an endpoint. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
 | `user/libwayland/` | [libwayland](https://wayland.freedesktop.org) 1.26.0, for compositors and windows written in C. For Weston too. Easton and the Rust programs use `wayland/` |
@@ -179,7 +179,7 @@ The driver in `user/disk/` only moves blocks, and runs once per disk. A disk rea
 
 ## Limits of the shell
 
-- It finds programs by name among the files that the bootloader loads with the kernel. A small file beside each program, such as `user/doom/doom.needs`, says what it needs, and it gets nothing else. With `directories`, that's every directory that the shell has: `/var/users` and `/var/tmp`, and `/usr` and `/etc` only to read. Few should ask for that.
+- It finds programs by name among the files that the bootloader loads with the kernel. A small file beside each program, such as `user/doom/doom.needs`, says what it needs, and it gets nothing else. With `directories`, that's every directory that the shell has: `/var/users` and `/var/tmp`, and `/usr` and `/etc` only to read. Few should ask for that. With `directory`, it's only the one where the shell is, and what is in it. With a `program` line, a command such as `wget` runs another program, but with needs of its own.
 - Environment variables are only settings. They never let a program do anything.
 - It forgets its history when you leave it.
 - No pipes, redirections or wildcards such as `*.txt`.

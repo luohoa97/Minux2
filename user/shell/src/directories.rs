@@ -4,7 +4,7 @@
 use abi::Error;
 use rt::{
     Endpoint,
-    files::{Failure, Files, Open},
+    files::{Failure, Files, Open, flags},
     shell::{MEMORY, SPACE},
     start::{self, Path, capability},
 };
@@ -74,6 +74,29 @@ impl Directories {
         }
         self.current = new;
         Ok(())
+    }
+
+    /// Makes a grant of the current directory, for a program that needs only that. The
+    /// program can write there if this shell can. Returns nothing if the directory is
+    /// only on the way to others.
+    pub fn share_current(&mut self) -> Result<Option<Endpoint>, Error> {
+        let Some((at, rest)) = self.find(&self.current) else {
+            return Ok(None);
+        };
+        let rest = rest.as_bytes();
+        for rights in [flags::READ | flags::WRITE, flags::READ] {
+            let open = match self.files.open(at, rest, rights | flags::DIRECTORY) {
+                Ok(open) => open,
+                Err(Failure::Unreachable) => return Err(Error::Disconnected),
+                // It may be only to read, or someone removed it.
+                Err(_) => continue,
+            };
+            let grant = self.files.share(open, rights as u8);
+            let closed = self.files.close(open);
+            let grant = grant.and_then(|grant| closed.map(|()| grant));
+            return grant.map(Some).map_err(|_| Error::Disconnected);
+        }
+        Ok(None)
     }
 
     /// Makes a directory, unless there is one.

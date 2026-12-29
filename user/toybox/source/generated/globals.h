@@ -8,6 +8,20 @@ struct seq_data {
   int precision, buflen;
 };
 
+struct wget_data {
+  char *p, *O;
+  long max_redirect;
+
+  int sock, https;
+  char *url;
+#if CFG_WGET_LIBTLS
+  struct tls *tls;
+#elif CFG_TOYBOX_LIBCRYPTO
+  struct ssl_ctx_st *ctx;
+  struct ssl_st *ssl;
+#endif
+};
+
 struct stat_data {
   char *c;
 
@@ -267,6 +281,7 @@ struct wc_data {
 extern union global_union {
 	struct md5sum_data md5sum;
 	struct seq_data seq;
+	struct wget_data wget;
 	struct stat_data stat;
 	struct tac_data tac;
 	struct truncate_data truncate;

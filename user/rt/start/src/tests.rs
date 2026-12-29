@@ -168,6 +168,12 @@ fn reads_needs() {
     assert_eq!(needs.memory, 4900);
     assert_eq!(needs.files().collect::<Vec<_>>(), ["a.wad", "b"]);
     assert_eq!(needs.network, Network::Nothing);
+    assert_eq!(needs.program, None);
+    assert_eq!(Needs::parse("program box").unwrap().program, Some("box"));
+    assert_eq!(Needs::parse("program"), Err(1));
+    let one = Needs::parse("directory").unwrap();
+    assert!(one.directory && !one.directories && !one.is_for_commands());
+    assert!(Needs::parse("program box").unwrap().is_for_commands());
     let network = |text| Needs::parse(text).map(|needs| needs.network);
     assert_eq!(network("network"), Ok(Network::Named));
     assert_eq!(network("network all"), Ok(Network::All));

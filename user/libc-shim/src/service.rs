@@ -8,6 +8,8 @@ use rt::{
 
 /// Where the buffer for file contents goes, right behind the heap.
 const BUFFER: u64 = heap::END;
+/// Where that ends.
+pub const BUFFER_END: u64 = BUFFER + BUFFER_SIZE as u64;
 const _: () = assert!(BUFFER.is_multiple_of(BUFFER_SIZE as u64));
 
 static SERVICE: Local<Option<Files>> = Local::new(None);
