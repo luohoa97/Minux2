@@ -61,11 +61,16 @@ env TERM xterm-256color
 env XDG_RUNTIME_DIR /var/run
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP KDE
+env XDG_MENU_PREFIX plasma-
 env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
 env XDG_DATA_DIRS /usr/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
 log
 space
 memory 64
@@ -98,6 +103,7 @@ user
 env PATH /usr/bin
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP KDE
+env XDG_MENU_PREFIX plasma-
 env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
@@ -112,36 +118,6 @@ env QML_IMPORT_PATH /usr/lib/qml
 window
 space
 memory 512
-pool
-directory /usr read
-directory /etc read
-directory ~ write
-directory /var/tmp write
-keep running
-
-service dolphin
-program dolphin
-frames 24000
-use compositor compositor
-use files files
-use memory memory
-use launcher launcher
-user
-env PATH /usr/bin
-env LANG C.UTF-8
-env XDG_CURRENT_DESKTOP KDE
-env KDE_FULL_SESSION true
-env KDE_SESSION_VERSION 6
-env XDG_SESSION_TYPE wayland
-env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS /usr/share
-env LOG_NAME dolphin
-env QT_QPA_PLATFORM wayland
-env QT_QPA_PLATFORMTHEME kde
-env QT_QUICK_BACKEND software
-window
-space
-memory 256
 pool
 directory /usr read
 directory /etc read

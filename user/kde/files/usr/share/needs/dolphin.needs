@@ -1,0 +1,10 @@
+window
+memory
+# Files opened from here start as programs of their own, with what they need themselves.
+launcher
+directory /usr/share
+directory /usr/bin
+directory /etc/xdg
+directory /etc/fonts
+# It's the file manager.
+directory ~

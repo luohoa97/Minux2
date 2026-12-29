@@ -381,7 +381,7 @@ fn build_scanner(programs: &Path) -> Result<()> {
 }
 
 /// Downloads the pinned release once, and changes what `minux.patch` says.
-fn source(target: &Path) -> Result<PathBuf> {
+pub fn source(target: &Path) -> Result<PathBuf> {
     let patch = root().join("user/qt/minux.patch");
     let hash = format!("{:x}", Sha256::digest(fs::read(&patch)?));
     let dir = target.join(format!("qtbase-{VERSION}-{}", &hash[..8]));
