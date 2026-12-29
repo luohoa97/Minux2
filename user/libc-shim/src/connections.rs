@@ -52,9 +52,10 @@ use wayland::wire::{HEADER, Header, MAX_MESSAGE};
 
 /// How many programs can be connected at once.
 const MAX_PROGRAMS: usize = 8;
-/// How much memory each can share at most, in frames. That's enough for three buffers of
-/// 1920 by 1080 pixels.
-const SHARED_FRAMES: u64 = 6144;
+/// How much memory each can share at most, in frames. That's enough for eight buffers of
+/// 1920 by 1080 pixels. The pool only counts it as this program's own, so there has to be
+/// some limit.
+const SHARED_FRAMES: u64 = 1 << 14;
 /// The place of the one that [`expect`] is about, after the others.
 const EXPECTED: usize = MAX_PROGRAMS;
 /// How much C code can send that the program didn't take yet. Programs in Rust never do.
