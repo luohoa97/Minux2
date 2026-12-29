@@ -869,6 +869,33 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
+/// With a browser that doesn't get enough memory to start, and nothing else that it needs.
+pub const WESTON_CRAMPED: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    WESTON,
+    Service {
+        extras: &online_panel_extras(&[WESTON_TERMINAL.name]),
+        ..WESTON_PANEL
+    },
+    WESTON_TERMINAL,
+    Service {
+        keep: Keep::Once,
+        ..OFFLINE_WESTON_FISH
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    Service {
+        // Enough for the program or for its extra memory, but not for both.
+        frames: 3000,
+        uses: USES_WESTON,
+        extras: &[Extra::Window, Extra::OwnSpace, Extra::Memory(2900)],
+        ..BROWSER
+    },
+    MEMORY_SERVICE,
+];
+
 /// That without internet, and with more terminals.
 pub const WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
