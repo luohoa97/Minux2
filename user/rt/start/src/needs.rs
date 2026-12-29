@@ -3,7 +3,7 @@
 
 use crate::{Arguments, Mode};
 
-pub const MAX_DIRECTORIES: usize = 4;
+pub const MAX_DIRECTORIES: usize = 8;
 
 /// How much of the internet a program needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

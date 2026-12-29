@@ -434,6 +434,8 @@ const BROWSER: Service = Service {
         Extra::Memory(64),
         Extra::Network("internet"),
         Extra::Directory("/usr/share/netsurf", rights::READ),
+        FONTS,
+        FONT_SETTINGS,
         Extra::Directory("/usr/share/certificates", rights::READ),
         Extra::Directory("/etc/certificates", rights::READ),
         Extra::Directory("/var/users/me/.netsurf", READ_WRITE),
