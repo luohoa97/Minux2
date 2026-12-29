@@ -107,8 +107,11 @@ fn main() {
     for (dir, files) in FILES {
         for file in *files {
             let flags: &[&str] = match *file {
-                // Init starts that program, so Weston only waits for it.
-                "shell" => &["-Dwet_client_start=minux_wait_for_panel"],
+                // Both are in `src/panel.c`, and say why.
+                "shell" => &[
+                    "-Dwet_client_start=minux_wait_for_panel",
+                    "-Dweston_shell_utils_curtain_create=minux_create_curtain",
+                ],
                 _ => &[],
             };
             library = library.file_with(format!("source/{dir}/{file}.c"), flags);

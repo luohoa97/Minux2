@@ -66,7 +66,7 @@ const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "128M";
 /// Weston and its panel keep several pictures as large as the screen.
-const WESTON_MEMORY: &str = "192M";
+const WESTON_MEMORY: &str = "512M";
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
@@ -657,6 +657,11 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("Example Distro 1 from"),
             Keys("down ret"),
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
             Terminal(586, 98, "sh> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
             Terminal(586, 98, "sh> cat /etc/hostname\nexample\nsh> _"),
@@ -673,6 +678,11 @@ const TESTS: &[Test] = &[
         name: "distro-run",
         options: WESTON_OPTIONS,
         steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
             Terminal(586, 98, "sh> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
             Terminal(586, 98, "sh> cat /etc/hostname\nnewer\nsh> _"),
@@ -688,7 +698,16 @@ const TESTS: &[Test] = &[
     Test {
         name: "run",
         options: WESTON_OPTIONS,
-        steps: &[Terminal(586, 98, "sh> _"), Quit],
+        steps: &[
+            // There is no window until someone opens one.
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(586, 98, "sh> _"),
+            Quit,
+        ],
         doom: true,
         ..Test::AS_RUN
     },
@@ -1046,13 +1065,9 @@ const TESTS: &[Test] = &[
             Pixel(1, 2, 0xff_ff_ff),
             Move(1000, 1000),
             Pixel(1, 2, 0x2e_2c_2b),
-            // The panel notices a click. It can't start anything yet.
-            Move(-1259, -783),
-            Button(true),
-            Button(false),
-            Log("fork failed: "),
             // Drags the window by its title. The program asks for that itself, so it's
             // sure to have started once the program shows a later key.
+            Move(-1259, -783),
             Move(730, 62),
             Button(true),
             Keys("e"),
@@ -1083,6 +1098,96 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(11, 61, "sh> snake 124\nsh> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // The button in the panel opens another terminal.
+        name: "weston-button",
+        options: "exit argument=18",
+        system: true,
+        disk: true,
+        output: &["init: shell finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Terminal(586, 98, "sh> _"),
+            Move(-1259, -783),
+            Button(true),
+            Button(false),
+            Terminal(184, 165, "sh> _"),
+            // The shell's end closes its window, and it stays closed.
+            Keys("e x i t ret"),
+            Log("init: terminal-2 finished: shell-2 ended"),
+            Button(true),
+            Button(false),
+            Terminal(274, 215, "sh> _"),
+            // So does the button of the window.
+            Move(906, 181),
+            Button(true),
+            Button(false),
+            Log("init: shell-2 finished: it used terminal-2"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // Each size takes new memory for the picture, and the text must stay.
+        name: "weston-sizes",
+        options: "exit argument=18",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &["init: shell finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(586, 98, "sh> _"),
+            Point(578, 70),
+            Button(true),
+            Point(271, 223),
+            Point(552, 54),
+            Point(486, 167),
+            Point(63, 120),
+            Point(125, 230),
+            Point(490, 166),
+            Point(399, 92),
+            Point(265, 46),
+            Point(231, 248),
+            Point(296, 133),
+            Point(408, 121),
+            Point(83, 111),
+            Point(465, 104),
+            Point(145, 40),
+            Point(15, 147),
+            Point(230, 124),
+            Point(180, 188),
+            Point(331, 141),
+            Point(219, 133),
+            Point(211, 236),
+            Point(315, 51),
+            Point(379, 252),
+            Point(179, 114),
+            Point(280, 73),
+            Point(349, 194),
+            Point(13, 213),
+            Point(77, 198),
+            Point(373, 196),
+            Point(502, 201),
+            Point(199, 286),
+            Point(210, 50),
+            Button(false),
+            Keys("a"),
+            Point(1188, 67),
+            Button(true),
+            Button(false),
+            Terminal(11, 61, "sh> a_"),
+            Keys("f11"),
+            Keys("b"),
+            Terminal(3, 7, "sh> ab_"),
+            Keys("f11"),
+            Keys("ret"),
+            Terminal(11, 61, "ab: no such command. Try help\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT

@@ -17,7 +17,7 @@ fn main() {
         .uses("xkbcommon")
         .file_with(
             "../weston/source/clients/desktop-shell.c",
-            &["-Dmain=desktop_shell_main"],
+            &["-Dmain=desktop_shell_main", "-Dfork=vfork"],
         )
         // The compositor's crate has the code of all protocols.
         .file("../weston/config/generated/weston-desktop-shell-protocol.c")
