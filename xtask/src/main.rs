@@ -704,6 +704,32 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "fish-driver-restart",
+        options: "exit argument=38",
+        network: Wire::Fake,
+        system: true,
+        output: &[
+            "init: restarting netcard: someone asked for it",
+            "net: the card is back",
+            "init: fish finished: ",
+            "init: all done",
+        ],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("set kept still here; ping -c 1 example.com\r"),
+            Serial("1 sent, 1 answered\r\n"),
+            Type("service restart netcard\r"),
+            Log("net: the card is back"),
+            // It's the same fish.
+            Type("echo $kept; ping -c 1 example.com\r"),
+            Serial("still here\r\n"),
+            Serial("1 sent, 1 answered\r\n"),
+            Type("exit\r"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "c-network",
         options: "exit argument=34",
         network: Wire::Fake,
@@ -1349,7 +1375,7 @@ const TESTS: &[Test] = &[
             Type("sleep 60 &\r"),
             Serial("\x1b]133;D;0"),
             Type("pstree\r"),
-            Serial("|-fish\r\n| |-sleep\r\n| `-pstree\r\n|-netcard"),
+            Serial("|-fish\r\n| |-sleep\r\n| `-pstree\r\n|-net\r\n|-netcard"),
             Serial("\x1b]133;D;0"),
             Type("jobs; cat </etc/hostname; fg\r"),
             Serial("running\tsleep 60 &"),
@@ -1764,7 +1790,7 @@ const TESTS: &[Test] = &[
             Pixel(144, 446, 0x30_30_30),
             Keys("alt-tab"),
             Keys("ctrl-c"),
-            Window(SHELL.0, SHELL.1, "~ [130]> _"),
+            Window(SHELL.0, SHELL.1, "~ [SIGINT]> _"),
             Pixel(700, 560, 0x2b_3a_4a),
             Keys("e x i t ret"),
         ],
@@ -2735,12 +2761,12 @@ const TESTS: &[Test] = &[
             Button(false),
             Window(SHELL.0, SHELL.1, "~> hang\n_"),
             Keys("ctrl-c"),
-            Window(SHELL.0, SHELL.1, "~ [130]> _"),
+            Window(SHELL.0, SHELL.1, "~ [SIGINT]> _"),
             // Its memory and its place are free again.
             Keys("s n a k e ret"),
             Window(SNAKE.0, SNAKE.1, "Arrows or WASD steer"),
             Keys("q"),
-            Window(SHELL.0, SHELL.1, "[130]> snake\nme@minux ~> _"),
+            Window(SHELL.0, SHELL.1, "[SIGINT]> snake\nme@minux ~> _"),
             Keys("e x i t ret"),
         ],
         system: true,
@@ -2966,6 +2992,21 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "sound-driver-crash",
+        options: "exit argument=52",
+        sound: Sound::Tones([480.0, 960.0]),
+        output: &[
+            "init: restarting soundcard: Exited(666)",
+            "sound: the card is back",
+            // The same programs as before.
+            "demo: played a tone",
+            "demo: played a tone",
+            "demo: played again",
+            "init: second finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "sound-not-allowed",
         options: "exit argument=24",
         sound: Sound::Tones([480.0, 960.0]),
@@ -3002,9 +3043,10 @@ const TESTS: &[Test] = &[
         network: Wire::Fake,
         output: &[
             "demo: crashing the driver",
-            "init: restarting demo: it used net",
-            "init: restarting net: it used netcard",
             "init: restarting netcard: Exited(666)",
+            "net: the card is back",
+            // The same program as before.
+            "demo: got the rest of the download",
             "demo: back online",
             "init: demo finished: Exited(0)",
         ],

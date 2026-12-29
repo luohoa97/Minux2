@@ -22,7 +22,7 @@ use rt::{
     object::{self, Status, copy, delete, make, make_region, narrow, reset, status, watch},
     pool::{self, Account, Opened},
     reply,
-    service::PING,
+    service::{DRIVER, PING},
     services::{self as list, Answer, List, POWER_OFF, REBOOT, RESTART, State},
     shell,
     start::{Builder, Full},
@@ -207,6 +207,7 @@ fn main(argument: usize) -> u64 {
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
+        52 => services::WITH_FRAGILE_SOUND,
         44 => services::WITH_BUSY_DISK,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
@@ -955,6 +956,10 @@ impl Init {
                 let keep = rights::SEND | rights::GRANT;
                 (copy(self.provider(i, role), keep, badge)?, keep)
             }
+            Extra::Drives(role) => (
+                copy(self.provider(i, role), rights::SEND | rights::GRANT, DRIVER)?,
+                rights::SEND,
+            ),
             Extra::AskForFiles => match self.introduce(i, region)? {
                 Some(connection) => {
                     introduced = true;
@@ -1170,7 +1175,16 @@ impl Init {
             // First, because its users can use each other.
             self.running(i).state = State::Stopped;
             self.end_users(i, on_purpose, matches!(next, Next::Stop))?;
-            reset(running.region)?;
+            match reset(running.region) {
+                // The driver of a device that didn't stop still has some of it, and the
+                // device could write there.
+                Err(Error::InUse) if !is_pool => {
+                    reset(running.endpoint_region)?;
+                    log!("init: giving up on {name}: something still uses its memory");
+                    return Ok(());
+                }
+                result => result?,
+            }
         } else {
             result?;
         }

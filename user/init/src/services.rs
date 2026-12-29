@@ -243,10 +243,10 @@ pub const DESKTOP: &[Service] = &[
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
-    CARD_DRIVER,
     NETWORK_SERVICE,
-    SOUND_CARD_DRIVER,
+    CARD_DRIVER,
     SOUND_SERVICE,
+    SOUND_CARD_DRIVER,
     MEMORY_SERVICE,
 ];
 
@@ -617,10 +617,10 @@ pub const WESTON_DESKTOP: &[Service] = &[
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
-    CARD_DRIVER,
     NETWORK_SERVICE,
-    SOUND_CARD_DRIVER,
+    CARD_DRIVER,
     SOUND_SERVICE,
+    SOUND_CARD_DRIVER,
     Service {
         name: "terminal-2",
         uses: AFTER_PANEL,
@@ -675,10 +675,10 @@ pub const LABWC_DESKTOP: &[Service] = &[
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
-    CARD_DRIVER,
     NETWORK_SERVICE,
-    SOUND_CARD_DRIVER,
+    CARD_DRIVER,
     SOUND_SERVICE,
+    SOUND_CARD_DRIVER,
     Service {
         name: "terminal-2",
         ..MORE_TERMINAL
@@ -734,10 +734,10 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
-    CARD_DRIVER,
     NETWORK_SERVICE,
-    SOUND_CARD_DRIVER,
+    CARD_DRIVER,
     SOUND_SERVICE,
+    SOUND_CARD_DRIVER,
     PICKER,
     BROWSER,
     MEMORY_SERVICE,
@@ -1123,8 +1123,8 @@ pub const FISH_ONCE: &[Service] = &[
         keep: Keep::Once,
         ..SERIAL_FISH
     },
-    CARD_DRIVER,
     NETWORK_SERVICE,
+    CARD_DRIVER,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
@@ -1139,8 +1139,8 @@ pub const MEMORY_CRASHES: &[Service] = &[
         keep: Keep::Once,
         ..SERIAL_FISH
     },
-    CARD_DRIVER,
     NETWORK_SERVICE,
+    CARD_DRIVER,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
@@ -1155,8 +1155,8 @@ pub const HEADLESS: &[Service] = &[
     NAME_SERVER,
     TERMINAL_SERIAL,
     SERIAL_FISH,
-    CARD_DRIVER,
     NETWORK_SERVICE,
+    CARD_DRIVER,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
@@ -1323,13 +1323,15 @@ const NETCARD: &[u8] = include_bytes!(env!("PROGRAM_NETCARD"));
 const CARD_DRIVER: Service = Service {
     name: "netcard",
     file: NETCARD,
-    frames: 128,
+    frames: 96,
+    uses: USES_NETWORK,
     extras: &[
         Extra::Virtio(virtio::kind::NETWORK, 0),
         Extra::VirtioInterrupt,
         Extra::Dma,
         Extra::OwnSpace,
-        Extra::Memory(64),
+        Extra::Memory(32),
+        Extra::Drives("network"),
     ],
     ..NAME_SERVER
 };
@@ -1342,15 +1344,11 @@ const NETWORK_SERVICE: Service = Service {
     name: "net",
     file: NET,
     // Mostly for what waits to be sent or read.
-    frames: 2300,
-    uses: &[Use {
-        role: "card",
-        provider: "netcard",
-    }],
+    frames: 2340,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(200),
+        Extra::Memory(240),
         Extra::OwnEndpoint,
     ],
     ..NAME_SERVER
@@ -1377,8 +1375,8 @@ const NETWORK_USER: Service = Service {
 /// One program may use all of the internet, and another only one host.
 pub const WITH_NETWORK: &[Service] = &[
     NAME_SERVER,
-    CARD_DRIVER,
     NETWORK_SERVICE,
+    CARD_DRIVER,
     NETWORK_USER,
     Service {
         name: "limited",
@@ -1396,11 +1394,11 @@ pub const WITH_NETWORK: &[Service] = &[
 /// The driver crashes when asked to.
 pub const WITH_FRAGILE_NETWORK: &[Service] = &[
     NAME_SERVER,
+    NETWORK_SERVICE,
     Service {
         argument: 1,
         ..CARD_DRIVER
     },
-    NETWORK_SERVICE,
     Service {
         argument: 14,
         ..NETWORK_USER
@@ -1410,8 +1408,8 @@ pub const WITH_FRAGILE_NETWORK: &[Service] = &[
 /// Pings the router, whatever that is.
 pub const WITH_REAL_NETWORK: &[Service] = &[
     NAME_SERVER,
-    CARD_DRIVER,
     NETWORK_SERVICE,
+    CARD_DRIVER,
     Service {
         argument: 15,
         extras: &[
@@ -1431,6 +1429,7 @@ const SOUND_CARD_DRIVER: Service = Service {
     name: "soundcard",
     file: SOUNDCARD,
     frames: 96,
+    uses: USES_SOUND,
     extras: &[
         Extra::Virtio(virtio::kind::SOUND, 0),
         Extra::VirtioInterrupt,
@@ -1438,6 +1437,7 @@ const SOUND_CARD_DRIVER: Service = Service {
         Extra::OwnSpace,
         Extra::Memory(32),
         Extra::Log,
+        Extra::Drives("sound"),
     ],
     ..NAME_SERVER
 };
@@ -1450,26 +1450,24 @@ const SOUND_SERVICE: Service = Service {
     name: "sound",
     file: SOUND,
     // Mostly for what waits to be played.
-    frames: 200,
-    uses: &[Use {
-        role: "card",
-        provider: "soundcard",
-    }],
+    frames: 208,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(48),
+        Extra::Memory(56),
         Extra::OwnEndpoint,
     ],
     ..NAME_SERVER
 };
 
+const USES_SOUND: &[Use] = &[Use {
+    role: "sound",
+    provider: "sound",
+}];
+
 const SOUND_USER: Service = Service {
     argument: 17,
-    uses: &[Use {
-        role: "sound",
-        provider: "sound",
-    }],
+    uses: USES_SOUND,
     extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(16), Extra::Sound],
     ..DEMO_CLIENT
 };
@@ -1477,8 +1475,8 @@ const SOUND_USER: Service = Service {
 /// Two programs play at the same time, and a third one isn't allowed to.
 pub const WITH_SOUND: &[Service] = &[
     NAME_SERVER,
-    SOUND_CARD_DRIVER,
     SOUND_SERVICE,
+    SOUND_CARD_DRIVER,
     SOUND_USER,
     Service {
         name: "second",
@@ -1493,11 +1491,27 @@ pub const WITH_SOUND: &[Service] = &[
     },
 ];
 
+/// The driver crashes after every second of sound, while two programs play for longer.
+pub const WITH_FRAGILE_SOUND: &[Service] = &[
+    NAME_SERVER,
+    SOUND_SERVICE,
+    Service {
+        argument: 1,
+        ..SOUND_CARD_DRIVER
+    },
+    SOUND_USER,
+    Service {
+        name: "second",
+        argument: 18,
+        ..SOUND_USER
+    },
+];
+
 /// The computer has no sound card.
 pub const WITHOUT_SOUND: &[Service] = &[
     NAME_SERVER,
-    SOUND_CARD_DRIVER,
     SOUND_SERVICE,
+    SOUND_CARD_DRIVER,
     Service {
         argument: 19,
         ..SOUND_USER
@@ -1709,8 +1723,8 @@ pub const C_MEMORY: &[Service] = &[
 /// The C library's tests, with the internet.
 pub const C_NETWORK: &[Service] = &[
     NAME_SERVER,
-    CARD_DRIVER,
     NETWORK_SERVICE,
+    CARD_DRIVER,
     DISK_DRIVER,
     FILE_SERVICE_ON_DISK,
     Service {
