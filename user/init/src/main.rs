@@ -21,7 +21,9 @@ use rt::{
     clock, files,
     loader::{Child, LoadError, WINDOW, add_tables, map_whole_file},
     names, network,
-    object::{self, Status, copy, delete, make, make_region, narrow, reset, status, watch},
+    object::{
+        self, Status, copy, delete, make, make_region, narrow, reset, set_urgency, status, watch,
+    },
     pool::{self, Account, Opened},
     reply,
     service::{DRIVER, PING},
@@ -220,6 +222,7 @@ fn main(argument: usize) -> u64 {
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
         52 => services::WITH_FRAGILE_SOUND,
+        54 => services::WITH_SOUND_AND_NO_TIME,
         44 => services::WITH_BUSY_DISK,
         60 => services::WITH_ENCRYPTED_HOME,
         61 => services::WITH_BUSY_HOME,
@@ -909,6 +912,7 @@ impl Init {
         let ended = copy(self.events, rights::SEND, 1 << i)?;
         watch(child.thread, ended)?;
         delete(ended)?;
+        set_urgency(child.thread, service.urgency, init::URGENCY)?;
         child.start(service.argument)?;
         log!("init: started {}", service.name);
 
