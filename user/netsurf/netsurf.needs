@@ -11,3 +11,5 @@ directory /usr/share/certificates
 directory /etc/certificates
 # For cookies. Nothing else of yours.
 directory ~/.netsurf
+# To save a download, it asks where, and gets only the file that you pick.
+picker

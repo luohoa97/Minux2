@@ -82,6 +82,11 @@ const TEST_MEMORY: &str = "128M";
 /// Where there is a browser, fish has 128 MB for it.
 const WESTON_MEMORY: &str = "1G";
 
+/// How many CPUs people get, if their computer has that many.
+const CORES: usize = 4;
+/// The kernel leaves any others off.
+const MAX_CORES: usize = 16;
+
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
 const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
@@ -166,6 +171,10 @@ struct Test {
     /// Whether QEMU says where the mouse is, as it does for people. Otherwise it
     /// says how far it moved, as a real PS/2 mouse does.
     absolute_mouse: bool,
+    /// How many CPUs it has.
+    cores: usize,
+    /// Whether `--cores` doesn't change that.
+    fixed_cores: bool,
     /// Whether it has as much memory as with `cargo xtask run`.
     as_run: bool,
     /// Whether the computer starts again when it's told to. Otherwise QEMU ends.
@@ -219,6 +228,8 @@ impl Test {
         second_output: &[],
         steps: &[],
         absolute_mouse: false,
+        cores: 1,
+        fixed_cores: false,
         as_run: false,
         doom: false,
         slow: false,
@@ -245,6 +256,7 @@ impl Test {
     const AS_RUN: Self = Self {
         exit: 0,
         absolute_mouse: true,
+        cores: CORES,
         as_run: true,
         system: true,
         disk: true,
@@ -287,6 +299,26 @@ macro_rules! program_test {
 macro_rules! slow {
     () => {
         "-slow"
+    };
+}
+
+/// Tests messages, unmapping and killing with so many CPUs, whatever `--cores` says.
+macro_rules! stress_test {
+    ($name:literal, $cores:literal) => {
+        Test {
+            name: $name,
+            options: "init=tests exit argument=30",
+            cores: $cores,
+            fixed_cores: true,
+            output: &[
+                concat!("CPUs: ", $cores),
+                concat!("threads that ran at the same time: ", $cores),
+                "unmapping: ",
+                "killing: ",
+                "all as expected",
+            ],
+            ..Test::DEFAULT
+        }
     };
 }
 
@@ -542,6 +574,9 @@ const TESTS: &[Test] = &[
     program_test!("screen", 24),
     program_test!("files", 25),
     program_test!("registers", 26),
+    stress_test!("stress-1", 1),
+    stress_test!("stress-2", 2),
+    stress_test!("stress-4", 4),
     c_test!(
         "c-library",
         1,
@@ -1243,9 +1278,10 @@ const TESTS: &[Test] = &[
             // The length has a byte above 127 in it.
             Type("yes | head -c 200 | cksum\r"),
             Serial("2557870776 200\r\n"),
-            // Ctrl-C ends a program, and not fish.
-            Type("sleep 60\r"),
-            Serial("\x1b]0;sleep 60"),
+            // Ctrl-C ends a program, and not fish. Until the program runs, fish would get
+            // it, so this one says something first.
+            Type("cat list -\r"),
+            Serial("b\r\nc\r\na\r\n"),
             Type("\x03"),
             Serial("\x1b]133;D;130"),
             Type("sleep 60 &\r"),
@@ -2100,6 +2136,116 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "weston-netsurf-download",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Terminal(139, 159, "> _"),
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash f i l e s ret"),
+            Pixel(600, 500, 0xff_e0_a0),
+            Pixel(300, 240, 0x30_60_c0),
+            // The picker's window covers the page.
+            Move(-979, -559),
+            Button(true),
+            Button(false),
+            Pixel(700, 300, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(700, 300, 0xff_e0_a0),
+            // The same file again, now that there is one with this name. Weston puts the
+            // window somewhere else.
+            Button(true),
+            Button(false),
+            Pixel(1000, 550, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(650, 680, 0xbf_26_19),
+            // Only the button replaces it.
+            Keys("ret"),
+            Move(1017, 438),
+            Button(true),
+            Button(false),
+            Pixel(800, 450, 0xff_e0_a0),
+            Move(-274, -582),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "> _"),
+            Keys("c l e a r semicolon l s spc minus shift-a spc shift-d o w n l o a d s ret"),
+            Terminal(139, 159, "hello\\ you.zip\n"),
+            Keys("c l e a r semicolon c a t spc shift-d o w n l o a d s slash shift-8 ret"),
+            Terminal(139, 159, "This is a file\n"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "weston-netsurf-download-odd",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(139, 159, "> _"),
+            // From the panel, so init introduces it to the picker instead of fish.
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            Pixel(300, 300, 0xff_ff_ff),
+            Point(500, 125),
+            Button(true),
+            Button(false),
+            Keys("end"),
+            Keys("backspace backspace backspace backspace backspace backspace backspace backspace"),
+            Keys("backspace backspace backspace backspace backspace backspace backspace backspace"),
+            Keys("backspace backspace backspace backspace backspace backspace backspace backspace"),
+            Keys("backspace backspace backspace backspace backspace backspace backspace backspace"),
+            Keys("backspace backspace backspace backspace backspace backspace backspace backspace"),
+            Keys("e x a m p l e dot c o m slash f i l e s ret"),
+            Pixel(600, 500, 0xff_e0_a0),
+            Pixel(300, 240, 0x30_60_c0),
+            // The name that the server sends for this one leads out of the directory.
+            Point(121, 314),
+            Button(true),
+            Button(false),
+            Pixel(700, 300, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(700, 300, 0xff_e0_a0),
+            // A large one.
+            Point(121, 462),
+            Button(true),
+            Button(false),
+            Pixel(1000, 550, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(800, 450, 0xff_e0_a0),
+            // This one breaks off. That's the N of "Not saved", instead of the S of "Saved".
+            Point(121, 388),
+            Button(true),
+            Button(false),
+            Pixel(79, 701, 0x00_00_00),
+            Point(864, 97),
+            Button(true),
+            Button(false),
+            Log("init: browser finished: Exited(0)"),
+            Keys("c l e a r semicolon c d spc shift-d o w n l o a d s semicolon"),
+            Keys("l s spc minus shift-a semicolon w c spc minus c spc shift-8 ret"),
+            Terminal(
+                139,
+                159,
+                "evil.zip  large.zip\n     17 evil.zip\n 300000 large.zip\n",
+            ),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         // A program that can't start must not take the others along.
         name: "weston-cramped",
         options: "exit argument=50",
@@ -2649,46 +2795,54 @@ const TESTS: &[Test] = &[
 ];
 
 fn main() -> ExitCode {
-    let command = env::args().nth(1);
-    let result = match command.as_deref() {
+    let mut arguments: Vec<String> = env::args().skip(1).collect();
+    let cores = match take_cores(&mut arguments) {
+        Ok(cores) => cores,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let argument = |i: usize| arguments.get(i).map(String::as_str);
+    let result = match argument(0) {
         Some("build") => {
             normal_image("minux", WESTON_OPTIONS).map(|(disk, _)| println!("{}", disk.display()))
         }
-        Some("run") => match env::args().nth(2).as_deref() {
-            None | Some("weston") => run("minux", WESTON_OPTIONS),
-            Some("labwc") => run("minux-labwc", LABWC_OPTIONS),
-            Some("easton") => run("minux-easton", EASTON_OPTIONS),
-            Some("console") => run("minux-console", CONSOLE_OPTIONS),
-            Some("headless") => run("minux-headless", HEADLESS_OPTIONS),
-            Some("blood") => run("minux-blood", BLOOD_OPTIONS),
-            Some(file) if file.ends_with(".tar") => run_distro(Path::new(file)),
+        Some("run") => match argument(1) {
+            None | Some("weston") => run("minux", WESTON_OPTIONS, cores),
+            Some("labwc") => run("minux-labwc", LABWC_OPTIONS, cores),
+            Some("easton") => run("minux-easton", EASTON_OPTIONS, cores),
+            Some("console") => run("minux-console", CONSOLE_OPTIONS, cores),
+            Some("headless") => run("minux-headless", HEADLESS_OPTIONS, cores),
+            Some("blood") => run("minux-blood", BLOOD_OPTIONS, cores),
+            Some(file) if file.ends_with(".tar") => run_distro(Path::new(file), cores),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
         },
         Some("base") => base(),
-        Some("image") => match env::args().nth(2) {
-            Some(file) => distro_image(Path::new(&file), "")
+        Some("image") => match argument(1) {
+            Some(file) => distro_image(Path::new(file), "")
                 .map(|(disk, _, _)| println!("{}", disk.display())),
             None => Err("image needs the file that `podman save` wrote".into()),
         },
-        Some("key") => match env::args().nth(2) {
-            Some(file) => keys::create(Path::new(&file)).map(|public| {
+        Some("key") => match argument(1) {
+            Some(file) => keys::create(Path::new(file)).map(|public| {
                 println!("{file} is the private key. Keep it safe, and never share it.");
                 println!("{} goes into the image.", public.display());
             }),
             None => Err("key needs a path for the new key".into()),
         },
-        Some("sign") => match (env::args().nth(2), env::args().nth(3)) {
-            (Some(file), Some(key)) => sign_distro(Path::new(&file), Path::new(&key)).map(|path| println!("{}", path.display())),
+        Some("sign") => match (argument(1), argument(2)) {
+            (Some(file), Some(key)) => sign_distro(Path::new(file), Path::new(key)).map(|path| println!("{}", path.display())),
             _ => Err("sign needs the image, and the path of the private key".into()),
         },
         Some("sysroot") => sysroot::make().map(|path| println!("{}", path.display())),
         Some("toolchain") => sysroot::archive()
             .and_then(|()| toolchain::make())
             .map(|path| println!("{}", path.display())),
-        Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
+        Some("test") => test(argument(1).unwrap_or(""), cores),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify>"
+            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
                 .into(),
         ),
     };
@@ -2699,6 +2853,23 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Takes `--cores N` out of the arguments: how many CPUs Minux gets.
+fn take_cores(arguments: &mut Vec<String>) -> Result<Option<usize>> {
+    let Some(at) = arguments.iter().position(|a| a == "--cores") else {
+        return Ok(None);
+    };
+    let number = arguments.get(at + 1).and_then(|n| n.parse().ok());
+    let number = number.filter(|n| (1..=MAX_CORES).contains(n));
+    let number = number.ok_or(format!("--cores needs a number from 1 to {MAX_CORES}"))?;
+    arguments.drain(at..at + 2);
+    Ok(Some(number))
+}
+
+/// How many CPUs people get: some, but never more than the computer has.
+fn usual_cores() -> usize {
+    thread::available_parallelism().map_or(1, |n| n.get().min(CORES))
 }
 
 /// An image for people. Blood takes a large download, so it's only in there if they ask.
@@ -2841,19 +3012,25 @@ fn can_open_windows() -> bool {
     cfg!(not(target_os = "linux")) || set("DISPLAY") || set("WAYLAND_DISPLAY")
 }
 
-fn run(name: &str, options: &str) -> Result<()> {
+fn run(name: &str, options: &str, cores: Option<usize>) -> Result<()> {
     let (system, versions) = normal_image(name, options)?;
-    start(&system, versions, options, &root().join("disk.img"))
+    start(&system, versions, options, &root().join("disk.img"), cores)
 }
 
 /// Each distro has its own disk, because the settings on it are for that one.
-fn run_distro(file: &Path) -> Result<()> {
+fn run_distro(file: &Path, cores: Option<usize>) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
     let disk = root().join(format!("disk-{}.img", distro_name(file)?));
-    start(&system, versions, options, &disk)
+    start(&system, versions, options, &disk, cores)
 }
 
-fn start(system: &Path, versions: usize, options: &str, disk: &Path) -> Result<()> {
+fn start(
+    system: &Path,
+    versions: usize,
+    options: &str,
+    disk: &Path,
+    cores: Option<usize>,
+) -> Result<()> {
     if !disk.exists() {
         disk::create(disk)?;
         println!("Made an empty disk for Minux: {}", disk.display());
@@ -2861,6 +3038,7 @@ fn start(system: &Path, versions: usize, options: &str, disk: &Path) -> Result<(
     let mut qemu = qemu(
         None,
         MEMORY,
+        cores.unwrap_or_else(usual_cores),
         true,
         &[Drive::writable(disk), Drive::bootable(system)],
     );
@@ -2924,8 +3102,8 @@ fn verify() -> Result<()> {
     ]))
 }
 
-/// Runs the tests whose name contains `name`.
-fn test(name: &str) -> Result<()> {
+/// Runs the tests whose name contains `name`. `cores` overrides how many CPUs each has.
+fn test(name: &str, cores: Option<usize>) -> Result<()> {
     let mut tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
     if name.is_empty() && !qt::is_built() {
         println!("Leaving out the test of Qt. `cargo xtask test qt` builds Qt first.");
@@ -2963,6 +3141,8 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "sound-core",
         "--package",
+        "picker-core",
+        "--package",
         "build-c",
         "--package",
         "xtask",
@@ -2990,10 +3170,11 @@ fn test(name: &str) -> Result<()> {
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    // Each test is its own single-CPU virtual machine, so they run in parallel.
-    // No more than there are CPUs, or the time limit would measure how busy this
-    // computer is.
+    // Each test is its own virtual machine, so they run in parallel. No more than there
+    // are CPUs, or the time limit would measure how busy this computer is. Those with
+    // several CPUs rarely use all of them.
     let cpus = thread::available_parallelism().map_or(1, usize::from);
+    let cpus = cpus.div_ceil(cores.unwrap_or(1).min(2));
     let next = AtomicUsize::new(0);
     let mut results: Vec<(usize, Result<()>)> = thread::scope(|scope| {
         let workers: Vec<_> = (0..cpus)
@@ -3005,7 +3186,9 @@ fn test(name: &str) -> Result<()> {
                         let Some(test) = tests.get(i) else {
                             return results;
                         };
-                        results.push((i, run_test(test, &isos[i])));
+                        let cores = cores.filter(|_| !test.fixed_cores);
+                        let cores = cores.unwrap_or(test.cores);
+                        results.push((i, run_test(test, &isos[i], cores)));
                     }
                 })
             })
@@ -3149,7 +3332,7 @@ fn example_distro(name: &str) -> Result<PathBuf> {
     Ok(disk)
 }
 
-fn run_test(test: &Test, iso: &Path) -> Result<()> {
+fn run_test(test: &Test, iso: &Path, cores: usize) -> Result<()> {
     let disk = iso.with_extension("disk");
     let _ = fs::remove_file(&disk);
     let damaged = iso.with_extension("system");
@@ -3169,7 +3352,7 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
         disks.push(Drive::read_only(&system));
     }
     let run = |expected| {
-        boot_test(test, iso, &disks, expected)?;
+        boot_test(test, iso, cores, &disks, expected)?;
         match test.disk {
             true => disk::check(&disk, test.crashes_disk),
             false => Ok(()),
@@ -3206,7 +3389,13 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
     Ok(())
 }
 
-fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Result<()> {
+fn boot_test(
+    test: &Test,
+    iso: &Path,
+    cores: usize,
+    disks: &[Drive],
+    expected: &[&str],
+) -> Result<()> {
     let log = iso.with_extension("log");
     let second_log = iso.with_extension("second.log");
     // QEMU empties them too, but `Log` could read the last run's before that.
@@ -3220,7 +3409,7 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
-    let mut qemu = qemu(cd, memory, test.absolute_mouse, disks);
+    let mut qemu = qemu(cd, memory, cores, test.absolute_mouse, disks);
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
@@ -3403,7 +3592,13 @@ impl<'a> Drive<'a> {
 }
 
 /// Starts from the CD if there is one, and otherwise from the disk that is bootable.
-fn qemu(iso: Option<&Path>, memory: &str, absolute_mouse: bool, disks: &[Drive]) -> Command {
+fn qemu(
+    iso: Option<&Path>,
+    memory: &str,
+    cores: usize,
+    absolute_mouse: bool,
+    disks: &[Drive],
+) -> Command {
     let mut command = Command::new("qemu-system-x86_64");
     command
         .args([
@@ -3417,7 +3612,7 @@ fn qemu(iso: Option<&Path>, memory: &str, absolute_mouse: bool, disks: &[Drive])
             "-cpu",
             "qemu64,+smep,+smap,+rdrand",
             "-smp",
-            "1",
+            &cores.to_string(),
             "-m",
             memory,
         ])
@@ -3482,14 +3677,27 @@ const C_TESTS: &[&str] = &["ctests"];
 /// The shell.
 const FISH: &[&str] = &["fish"];
 /// The desktop that people get: the compositor, its program for the panel and the
-/// background, its terminal and the shell.
-const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal", "fish"];
+/// background, its terminal, the shell, and what asks people where to save something.
+const WESTON: &[&str] = &[
+    "weston",
+    "weston-panel",
+    "weston-terminal",
+    "fish",
+    "picker",
+];
 
 /// The other compositor, with the same terminal and shell.
-const LABWC: &[&str] = &["labwc", "weston-terminal", "fish"];
+const LABWC: &[&str] = &["labwc", "weston-terminal", "picker", "fish"];
 const LABWC_AND_C_TESTS: &[&str] = &["labwc", "ctests"];
 /// What distros can choose from.
-const DISTRO: &[&str] = &["weston", "weston-panel", "weston-terminal", "labwc", "fish"];
+const DISTRO: &[&str] = &[
+    "weston",
+    "weston-panel",
+    "weston-terminal",
+    "picker",
+    "labwc",
+    "fish",
+];
 
 /// The large programs for what people can start.
 fn own_programs(options: &str) -> &'static [&'static str] {
