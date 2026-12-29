@@ -1,5 +1,5 @@
 console
-memory 2048
+memory
 commands unzip
 # Which arguments are files, see user/rt/start/src/arguments.rs. To look into an archive takes
 # no place for its files.

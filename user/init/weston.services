@@ -1,0 +1,353 @@
+# The services of Minux's desktop. This is a copy of what init starts by itself, to
+# change it in a distro: save it as /usr/lib/minux/services there. That file replaces the
+# whole list. `user/init/list/src/lib.rs` in Minux's repository says what each line means.
+service names
+program names
+frames 64
+keep answering
+
+service ps2
+program keyboard
+argument 1
+frames 64
+use compositor compositor
+ports 0x60 0x60
+ports 0x64 0x64
+interrupt 1
+memory 4
+interrupt 12
+ports 0x5658 0x565b
+keep running
+
+service compositor
+program weston
+argument caller ps2 panel
+frames 1600
+use files files
+use memory memory
+env XDG_RUNTIME_DIR /var/run
+screen
+space
+memory 128
+endpoint
+ports 0x1ce 0x1d0
+log
+directory /etc/xdg/weston read
+pool
+keep answering
+
+service panel
+program weston-panel
+frames 1500
+use compositor compositor
+use files files
+use memory memory
+env XDG_RUNTIME_DIR /var/run
+space
+memory 64
+log
+directory /etc/xdg/weston read
+directory /usr/share/backgrounds read
+opener terminal terminal-2 terminal-3 terminal-4
+directory /usr/share/fonts read
+directory /etc/fonts read
+opener browser
+pool
+keep running
+
+service terminal
+program weston-terminal
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+takes-users-along
+env XDG_RUNTIME_DIR /var/run
+space
+memory 64
+endpoint
+log
+directory /etc/xdg/weston read
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+keep when-asked
+
+service fish
+program fish
+frames 3100
+use memory memory
+use console terminal
+use compositor compositor
+use files files
+use network net
+use sound sound
+shares
+env HOME /var/users/me
+env USER me
+env PATH /usr/bin
+env PWD /var/users/me
+env LANG C.UTF-8
+env TERM xterm-256color
+env BROWSER netsurf
+space
+memory 64
+pool
+services
+restart
+power
+directory /usr read
+directory /etc read
+directory /var/users write
+directory /var/tmp write
+network *
+sound
+keep when-asked
+
+service disk
+program disk
+frames 96
+virtio 2 0
+dma
+space
+memory 16
+keep answering-slowly
+
+service disk-2
+program disk
+frames 96
+virtio 2 1
+dma
+space
+memory 16
+keep answering-slowly
+
+service files
+program files
+frames 6000
+use disk disk
+use disk-2 disk-2
+log
+space
+memory 4900
+endpoint
+file files.tar
+file usr.list
+keep answering-slowly
+
+service netcard
+program netcard
+frames 128
+virtio 1 0
+virtio-interrupt
+dma
+space
+memory 64
+keep answering
+
+service net
+program net
+frames 2300
+use card netcard
+log
+space
+memory 200
+endpoint
+keep answering
+
+service soundcard
+program soundcard
+frames 96
+virtio 25 0
+virtio-interrupt
+dma
+space
+memory 32
+log
+keep answering
+
+service sound
+program sound
+frames 200
+use card soundcard
+log
+space
+memory 48
+endpoint
+keep answering
+
+service terminal-2
+program weston-terminal
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+takes-users-along
+env XDG_RUNTIME_DIR /var/run
+space
+memory 64
+endpoint
+log
+directory /etc/xdg/weston read
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+keep when-asked
+
+service fish-2
+program fish
+frames 3100
+use memory memory
+use console terminal-2
+use compositor compositor
+use files files
+use network net
+use sound sound
+shares
+env HOME /var/users/me
+env USER me
+env PATH /usr/bin
+env PWD /var/users/me
+env LANG C.UTF-8
+env TERM xterm-256color
+env BROWSER netsurf
+space
+memory 64
+pool
+services
+restart
+power
+directory /usr read
+directory /etc read
+directory /var/users write
+directory /var/tmp write
+network *
+sound
+keep when-asked
+
+service terminal-3
+program weston-terminal
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+takes-users-along
+env XDG_RUNTIME_DIR /var/run
+space
+memory 64
+endpoint
+log
+directory /etc/xdg/weston read
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+keep when-asked
+
+service fish-3
+program fish
+frames 3100
+use memory memory
+use console terminal-3
+use compositor compositor
+use files files
+use network net
+use sound sound
+shares
+env HOME /var/users/me
+env USER me
+env PATH /usr/bin
+env PWD /var/users/me
+env LANG C.UTF-8
+env TERM xterm-256color
+env BROWSER netsurf
+space
+memory 64
+pool
+services
+restart
+power
+directory /usr read
+directory /etc read
+directory /var/users write
+directory /var/tmp write
+network *
+sound
+keep when-asked
+
+service terminal-4
+program weston-terminal
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+takes-users-along
+env XDG_RUNTIME_DIR /var/run
+space
+memory 64
+endpoint
+log
+directory /etc/xdg/weston read
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+keep when-asked
+
+service fish-4
+program fish
+frames 3100
+use memory memory
+use console terminal-4
+use compositor compositor
+use files files
+use network net
+use sound sound
+shares
+env HOME /var/users/me
+env USER me
+env PATH /usr/bin
+env PWD /var/users/me
+env LANG C.UTF-8
+env TERM xterm-256color
+env BROWSER netsurf
+space
+memory 64
+pool
+services
+restart
+power
+directory /usr read
+directory /etc read
+directory /var/users write
+directory /var/tmp write
+network *
+sound
+keep when-asked
+
+service browser
+program netsurf
+frames 3000
+use compositor compositor
+use files files
+use memory memory
+use network net
+env HOME /var/users/me
+env LANG C.UTF-8
+window
+space
+memory 64
+network internet
+directory /usr/share/netsurf read
+directory /usr/share/certificates read
+directory /etc/certificates read
+directory /var/users/me/.netsurf write
+pool
+keep when-asked
+
+service memory
+program memory
+frames 160
+takes-users-along
+log
+endpoint
+all-memory
+keep answering

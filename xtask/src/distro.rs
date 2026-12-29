@@ -18,6 +18,10 @@ const BOOT: &str = "usr/lib/minux/boot";
 const MODE: &str = "usr/lib/minux/mode";
 /// The public key for its versions, if they are signed.
 const KEY: &str = "usr/lib/minux/key";
+/// Its own list of services, instead of the desktop's.
+const SERVICES: &str = "usr/lib/minux/services";
+/// The desktop's list, for distros to start from. Nothing reads it.
+const DEFAULT_SERVICES: &str = "usr/lib/minux/services.default";
 const HIDDEN: &str = "usr/lib/minux";
 
 /// The kernel and those that init expects first, in this order.
@@ -48,8 +52,14 @@ impl Distro {
             let key = format!("{}\n", signed::to_hex(&key));
             tree.insert(KEY.into(), Node::File(key.into()));
         }
+        let list = include_bytes!("../../user/init/weston.services");
+        tree.insert(DEFAULT_SERVICES.into(), Node::File(list.into()));
         for (name, contents) in self.boot {
-            tree.insert(format!("{BOOT}/{name}"), Node::File(contents));
+            let path = match &*name {
+                crate::SERVICES => SERVICES.into(),
+                _ => format!("{BOOT}/{name}"),
+            };
+            tree.insert(path, Node::File(contents));
         }
         let usr = self.usr.into_iter().map(|entry| Entry {
             path: format!("usr/{}", entry.path),
@@ -101,7 +111,13 @@ impl Distro {
             } else if path == KEY {
                 let text = contents.unwrap_or_default();
                 distro.key = Some(keys::parse_public(str::from_utf8(&text)?)?);
+            } else if path == SERVICES {
+                let contents = contents.ok_or(format!("/{path} can't be a directory"))?;
+                distro.boot.push((crate::SERVICES.into(), contents));
             } else if let Some(name) = inside(path, BOOT) {
+                if name == crate::SERVICES {
+                    return Err(format!("the service list belongs in /{SERVICES}").into());
+                }
                 let contents = contents.ok_or(format!("/{path} can't be a directory"))?;
                 if !FIRST.contains(&name) {
                     distro.boot.push((name.into(), contents));
@@ -119,7 +135,32 @@ impl Distro {
                 });
             }
         }
+        distro.check_services()?;
         Ok(distro)
+    }
+
+    /// Finds mistakes now that would otherwise leave people with only a shell.
+    fn check_services(&self) -> Result<()> {
+        let find = |name: &str| self.boot.iter().find(|(other, _)| other == name);
+        let Some((_, list)) = find(crate::SERVICES) else {
+            return Ok(());
+        };
+        if self.mode != "weston" {
+            let mode = &self.mode;
+            return Err(format!("/{SERVICES} only works if /{MODE} is weston, not {mode}").into());
+        }
+        let mut storage = service_list::Storage::new();
+        let list = str::from_utf8(list)?;
+        let services = service_list::parse(list, &mut storage)
+            .map_err(|problem| format!("/{SERVICES} has a mistake in {problem}"))?;
+        let has = |name: &str| find(name).is_some();
+        match services.iter().find(|service| !service.has_program(has)) {
+            None => Ok(()),
+            Some(service) => {
+                let (name, program) = (service.name, service.loaded.unwrap_or_default());
+                Err(format!("/{SERVICES}: {name} needs {program}, which isn't in /{BOOT}").into())
+            }
+        }
     }
 
     /// What it calls itself, for the boot menu.
@@ -223,6 +264,31 @@ mod tests {
         tree.insert(KEY.into(), Node::File(private.into()));
         let error = Distro::from_tree(&tree).err().unwrap().to_string();
         assert!(error.contains("private"), "{error}");
+    }
+
+    #[test]
+    fn brings_its_own_services() {
+        let with = |path: &str, text: &str| {
+            let mut tree = base();
+            tree.insert(path.into(), Node::File(text.into()));
+            Distro::from_tree(&tree)
+        };
+        let list = "service names\nprogram names\nframes 64\nkeep answering\n\
+            service x\nprogram a\nframes 9\nkeep once\n";
+        let distro = with(SERVICES, list).unwrap();
+        assert_eq!(distro.boot.last().unwrap().0, "services");
+        let tree = distro.into_tree();
+        assert!(tree.get(SERVICES) == Some(&Node::File(list.into())));
+
+        let error = |list: &str| with(SERVICES, list).err().unwrap().to_string();
+        assert!(error(&list.replace("keep once", "keep twice")).contains("line 8"));
+        assert!(error(&list.replace("program a", "program b")).contains("x needs b"));
+        assert!(with("usr/lib/minux/boot/services", list).is_err());
+        let mut console = tree.clone();
+        console.insert(MODE.into(), Node::File("console".into()));
+        assert!(Distro::from_tree(&console).is_err());
+        // Nothing reads the one to start from.
+        assert!(with(DEFAULT_SERVICES, "nonsense").is_ok());
     }
 
     #[test]

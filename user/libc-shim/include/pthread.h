@@ -24,6 +24,9 @@ typedef int pthread_condattr_t;
 typedef struct { unsigned long all[7]; } pthread_rwlock_t;
 typedef int pthread_rwlockattr_t;
 typedef struct { unsigned long all[7]; } pthread_attr_t;
+typedef struct { unsigned all[8]; } pthread_barrier_t;
+typedef int pthread_barrierattr_t;
+typedef unsigned pthread_spinlock_t;
 
 #define PTHREAD_ONCE_INIT 0
 #define PTHREAD_MUTEX_INITIALIZER {{0}}
@@ -37,6 +40,18 @@ typedef struct { unsigned long all[7]; } pthread_attr_t;
 
 #define PTHREAD_CREATE_JOINABLE 0
 #define PTHREAD_CREATE_DETACHED 1
+#define PTHREAD_BARRIER_SERIAL_THREAD (-1)
+
+/* Only the first of each pair works. The functions for the other one fail. */
+#define PTHREAD_PROCESS_PRIVATE 0
+#define PTHREAD_PROCESS_SHARED 1
+#define PTHREAD_MUTEX_STALLED 0
+#define PTHREAD_MUTEX_ROBUST 1
+#define PTHREAD_PRIO_NONE 0
+#define PTHREAD_PRIO_INHERIT 1
+#define PTHREAD_PRIO_PROTECT 2
+#define PTHREAD_SCOPE_SYSTEM 0
+#define PTHREAD_SCOPE_PROCESS 1
 
 int pthread_create(pthread_t *thread, const pthread_attr_t *how, void *(*function)(void *),
                    void *argument);
@@ -47,9 +62,13 @@ pthread_t pthread_self(void);
 /* Nothing can cancel a thread. */
 #define PTHREAD_CANCEL_ENABLE 0
 #define PTHREAD_CANCEL_DISABLE 1
+#define PTHREAD_CANCEL_DEFERRED 0
+#define PTHREAD_CANCEL_ASYNCHRONOUS 1
+#define PTHREAD_CANCELED ((void *)-1)
 /* Threads can't be cancelled here, so this fails. */
 int pthread_cancel(pthread_t thread);
 int pthread_setcancelstate(int state, int *old);
+int pthread_setcanceltype(int type, int *old);
 void pthread_testcancel(void);
 
 /* What to do if the thread ends between these two, which must be in the same block. */
@@ -78,6 +97,10 @@ int pthread_attr_destroy(pthread_attr_t *how);
 int pthread_attr_setstacksize(pthread_attr_t *how, size_t size);
 int pthread_attr_getstacksize(const pthread_attr_t *how, size_t *size);
 int pthread_attr_setdetachstate(pthread_attr_t *how, int state);
+int pthread_attr_getdetachstate(const pthread_attr_t *how, int *state);
+int pthread_attr_setguardsize(pthread_attr_t *how, size_t size);
+int pthread_attr_setscope(pthread_attr_t *how, int scope);
+int pthread_attr_getscope(const pthread_attr_t *how, int *scope);
 int pthread_attr_getguardsize(const pthread_attr_t *how, size_t *size);
 int pthread_attr_getstack(const pthread_attr_t *how, void **start, size_t *size);
 int pthread_getattr_np(pthread_t thread, pthread_attr_t *how);
@@ -91,6 +114,13 @@ int pthread_setspecific(pthread_key_t key, const void *value);
 int pthread_mutexattr_init(pthread_mutexattr_t *how);
 int pthread_mutexattr_destroy(pthread_mutexattr_t *how);
 int pthread_mutexattr_settype(pthread_mutexattr_t *how, int type);
+int pthread_mutexattr_gettype(const pthread_mutexattr_t *how, int *type);
+int pthread_mutexattr_setpshared(pthread_mutexattr_t *how, int shared);
+int pthread_mutexattr_getpshared(const pthread_mutexattr_t *how, int *shared);
+int pthread_mutexattr_setrobust(pthread_mutexattr_t *how, int robust);
+int pthread_mutexattr_getrobust(const pthread_mutexattr_t *how, int *robust);
+int pthread_mutexattr_setprotocol(pthread_mutexattr_t *how, int protocol);
+int pthread_mutexattr_getprotocol(const pthread_mutexattr_t *how, int *protocol);
 int pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *how);
 int pthread_mutex_destroy(pthread_mutex_t *mutex);
 int pthread_mutex_lock(pthread_mutex_t *mutex);
@@ -104,6 +134,9 @@ int pthread_mutex_unlock(pthread_mutex_t *mutex);
 int pthread_condattr_init(pthread_condattr_t *how);
 int pthread_condattr_destroy(pthread_condattr_t *how);
 int pthread_condattr_setclock(pthread_condattr_t *how, clockid_t clock);
+int pthread_condattr_getclock(const pthread_condattr_t *how, clockid_t *clock);
+int pthread_condattr_setpshared(pthread_condattr_t *how, int shared);
+int pthread_condattr_getpshared(const pthread_condattr_t *how, int *shared);
 int pthread_cond_init(pthread_cond_t *condition, const pthread_condattr_t *how);
 int pthread_cond_destroy(pthread_cond_t *condition);
 int pthread_cond_signal(pthread_cond_t *condition);
@@ -118,7 +151,28 @@ int pthread_rwlock_rdlock(pthread_rwlock_t *lock);
 int pthread_rwlock_tryrdlock(pthread_rwlock_t *lock);
 int pthread_rwlock_wrlock(pthread_rwlock_t *lock);
 int pthread_rwlock_trywrlock(pthread_rwlock_t *lock);
+int pthread_rwlock_timedrdlock(pthread_rwlock_t *lock, const struct timespec *end);
+int pthread_rwlock_timedwrlock(pthread_rwlock_t *lock, const struct timespec *end);
 int pthread_rwlock_unlock(pthread_rwlock_t *lock);
+int pthread_rwlockattr_init(pthread_rwlockattr_t *how);
+int pthread_rwlockattr_destroy(pthread_rwlockattr_t *how);
+int pthread_rwlockattr_setpshared(pthread_rwlockattr_t *how, int shared);
+int pthread_rwlockattr_getpshared(const pthread_rwlockattr_t *how, int *shared);
+
+int pthread_barrier_init(pthread_barrier_t *barrier, const pthread_barrierattr_t *how,
+                         unsigned count);
+int pthread_barrier_destroy(pthread_barrier_t *barrier);
+int pthread_barrier_wait(pthread_barrier_t *barrier);
+int pthread_barrierattr_init(pthread_barrierattr_t *how);
+int pthread_barrierattr_destroy(pthread_barrierattr_t *how);
+int pthread_barrierattr_setpshared(pthread_barrierattr_t *how, int shared);
+int pthread_barrierattr_getpshared(const pthread_barrierattr_t *how, int *shared);
+
+int pthread_spin_init(pthread_spinlock_t *lock, int shared);
+int pthread_spin_destroy(pthread_spinlock_t *lock);
+int pthread_spin_lock(pthread_spinlock_t *lock);
+int pthread_spin_trylock(pthread_spinlock_t *lock);
+int pthread_spin_unlock(pthread_spinlock_t *lock);
 
 #ifdef __cplusplus
 }

@@ -802,6 +802,10 @@ const TESTS: &[Test] = &[
     Test {
         name: "distro-run",
         options: WESTON_OPTIONS,
+        output: &[
+            "init: using the service list of this image",
+            "init: extra is ready",
+        ],
         steps: &[
             Log("init: panel is ready"),
             Pixel(20, 20, 0x55_55_55),
@@ -1140,6 +1144,9 @@ const TESTS: &[Test] = &[
             Serial("From the shortest to the longest: os minux kernel\r\n"),
             Serial("The square root of 3 is 1.7321.\r\n"),
             Serial(", and home is /var/users/me.\r\n"),
+            // It needs nothing from being installed.
+            Type("cat /usr/bin/hello > download; ./download one\r"),
+            Serial("From the shortest to the longest: one\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1255,6 +1262,44 @@ const TESTS: &[Test] = &[
             Type("\x03"),
             Type("echo it ended\r"),
             Serial("it ended\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    // Programs that didn't come with the system.
+    Test {
+        name: "fish-downloads",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("echo private > list; cat /usr/bin/cat > cat; cat /usr/bin/ls > ls\r"),
+            // It has the name of a program that may read files, and brings its own needs.
+            Type("cat /usr/share/needs/cat.needs > cat.needs; ./cat list; echo it was $status\r"),
+            Serial("cat: list: No such file or directory\r\n"),
+            Serial("it was 1\r\n"),
+            // What someone types into it is no secret.
+            Type("echo typed | ./cat | tr a-z A-Z\r"),
+            Serial("TYPED\r\n"),
+            // The mode stays, and stops nothing.
+            Type("chmod 000 ls; ls -l ls | cut -c 1-10; ./ls /; echo then $status\r"),
+            Serial("----------\r\n"),
+            Serial("then 0\r\n"),
+            Type("chmod -R u=rwx,g+x,o-r ls; stat -c %a-%A ls\r"),
+            Serial("710--rwx--x---\r\n"),
+            Type("printf '#!/usr/bin/rm -f\\n' > script; ./script list; cat list\r"),
+            Serial("private\r\n"),
+            // It can't take more than a quarter of the memory, and the real one can.
+            Type("cat /usr/bin/strings > strings\r"),
+            Type("echo | ./strings -n 4000000; echo little $status\r"),
+            Serial("little 0\r\n"),
+            Type("echo | ./strings -n 24000000; echo copy $status\r"),
+            Serial("copy 1\r\n"),
+            Type("echo | strings -n 24000000; echo real $status\r"),
+            Serial("real 0\r\n"),
             Type("exit\r"),
         ],
         system: true,
@@ -2055,6 +2100,27 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // A program that can't start must not take the others along.
+        name: "weston-cramped",
+        options: "exit argument=50",
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(139, 159, "> _"),
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            Log("init: browser can't start: Kernel(OutOfMemory)"),
+            Keys("e c h o spc shift-h i ret"),
+            Terminal(139, 159, "\nHi\n"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "shaking-window",
         options: "exit argument=10",
         output: &["init: shell finished: ", "init: all done"],
@@ -2481,6 +2547,12 @@ const TESTS: &[Test] = &[
         ],
         ..Test::DEFAULT
     },
+    // If this fails, change `user/init/weston.services` in the same way as init's list.
+    Test {
+        name: "default-services",
+        options: "exit argument=45",
+        ..Test::DEFAULT
+    },
     Test {
         name: "curl",
         options: HEADLESS_OPTIONS,
@@ -2537,6 +2609,16 @@ const TESTS: &[Test] = &[
                 "tar xf a.tar.gz; tar -xzf a.tar.gz -C d album/songs; echo is (cat d/album/songs/one.txt) (wc -l album/numbers.txt)\r",
             ),
             Serial("is la la la 2000 album/numbers.txt\r\n"),
+            // One from Linux whose directory of words takes 64 MB to read, as with `xz -9`,
+            // and one made here.
+            Type(
+                "rm -r album; curl -sO https://example.com/example.tar.xz; tar xf example.tar.xz; echo is (cat album/songs/one.txt)\r",
+            ),
+            Serial("is la la la\r\n"),
+            Type(
+                "tar cJf b.tar.xz album; rm -r album; tar xf b.tar.xz; echo is (wc -l album/numbers.txt)\r",
+            ),
+            Serial("is 2000 album/numbers.txt\r\n"),
             // It reads zip files, too.
             Type("rm -r album; tar xf example.zip; echo is (cat album/songs/one.txt)\r"),
             Serial("is la la la\r\n"),
@@ -2865,7 +2947,6 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "files-core",
         "--package",
-        "--package",
         "start-page",
         "--package",
         "ext2",
@@ -2883,6 +2964,7 @@ fn test(name: &str) -> Result<()> {
         "sound-core",
         "--package",
         "build-c",
+        "--package",
         "xtask",
     ]))?;
     let doom = tests.iter().any(|test| test.doom);
@@ -3045,7 +3127,13 @@ fn example_distro(name: &str) -> Result<PathBuf> {
         distro_image(&file, "serial: yes\n")
     };
     add(&layers)?;
+    // One more than the desktop has.
+    let services = concat!(
+        include_str!("../../user/init/weston.services"),
+        "\nservice extra\nprogram adder\nframes 64\nkeep answering\n"
+    );
     let change = [
+        ("usr/lib/minux/services", services),
         ("etc/hostname", "newer\n"),
         ("etc/xdg/weston/weston.ini", "[shell\n"),
     ]

@@ -28,8 +28,8 @@ use rt::{
     Extra, Log, Message, Received, clock, date_at_boot,
     files::{
         ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, LIST, MAKE,
-        MAKE_DIRECTORY, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT, SAVE, SHARE,
-        STATUS, SYNC, WRITE,
+        MAKE_DIRECTORY, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT, SAVE, SET_MODE,
+        SHARE, STATUS, SYNC, WRITE,
     },
     loader::map_whole_file,
     object::{copy, delete},
@@ -348,7 +348,8 @@ impl Service {
             STATUS => {
                 let length = path(0, a)?;
                 let status = server.status(client, open, &paths[..length])?;
-                let kind = status.kind | u64::from(status.rights) << 8;
+                let kind =
+                    status.kind | u64::from(status.rights) << 8 | u64::from(status.mode) << 16;
                 // Nobody knows when the others changed.
                 let modified = match status.modified {
                     0 => 0,
@@ -383,6 +384,11 @@ impl Service {
             }
             RESIZE => {
                 server.resize(client, open, a, now)?;
+                [0; 2]
+            }
+            SET_MODE => {
+                let length = path(0, a)?;
+                server.set_mode(client, open, &paths[..length], b as u16, now)?;
                 [0; 2]
             }
             SAVE => {
