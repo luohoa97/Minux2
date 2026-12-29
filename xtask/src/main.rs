@@ -1768,7 +1768,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started dolphin"),
-            Pixel(330, 110, 0xf6_f5_f4),
+            Pixel(330, 110, 0xe1_de_db),
             Pixel(700, 400, 0xff_ff_ff),
             Point(172, 772),
             Button(true),
