@@ -692,9 +692,8 @@ const TESTS: &[Test] = &[
             // Nobody can ask for that, because everything ends with it.
             Type("service restart memory\r"),
             Serial("all of them would end"),
-            // But it could crash. Here it does when it makes its sixth account, and `service`
-            // had the fourth.
-            Type("seq 7; seq 8\r"),
+            // But it could crash. Here it does when a program wants more than there is.
+            Type("yes | sort\r"),
             Log("init: restarting fish"),
             // The new fish has memory again, and so do its programs.
             Serial("me\x1b[m@"),
@@ -1387,6 +1386,32 @@ const TESTS: &[Test] = &[
             Type("\x03"),
             Type("echo it ended\r"),
             Serial("it ended\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    // Our own programs print where the shell says, and problems go somewhere else.
+    Test {
+        name: "fish-pipes",
+        options: ONE_SERIAL,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("echo start; service | command grep files; echo then; pstree | head -n 1\r"),
+            Serial("start\r\nfiles            running\r\nthen\r\ninit\r\n"),
+            Type("service > list; echo start; command grep -c files list; echo end\r"),
+            Serial("start\r\n1\r\nend\r\n"),
+            Type("echo start; ping 2>/dev/null; ping 2>&1 | tr a-z A-Z\r"),
+            Serial("start\r\nUSAGE: PING [-C COUNT] HOST\r\n"),
+            Type("echo start (HOME=/there printenv HOME) end\r"),
+            Serial("start /there end\r\n"),
+            Type("echo start; service restart nope | cat >/dev/null; sudo ls &| tr w W\r"),
+            Serial("start\r\nservice: there is no such service\r\nWho?\r\n"),
+            Type("complete -C 'service restart f'\r"),
+            Serial("files\trunning\r\n"),
             Type("exit\r"),
         ],
         system: true,
