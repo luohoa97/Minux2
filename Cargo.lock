@@ -1227,6 +1227,7 @@ name = "permissions"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "commands",
  "minux-libc",
  "rt",
 ]

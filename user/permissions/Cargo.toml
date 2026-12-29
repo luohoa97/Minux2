@@ -12,6 +12,7 @@ bench = false
 
 [dependencies]
 abi = { path = "../../abi" }
+commands = { path = "../commands" }
 rt = { path = "../rt" }
 minux-libc = { path = "../libc" }
 

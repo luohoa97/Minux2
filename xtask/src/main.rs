@@ -3726,6 +3726,8 @@ const TESTS: &[Test] = &[
             Serial("snake: invalid value 'fast' for '<SEED>'\r\n"),
             Type("echo is (A=1 B=2 printenv B A)\r"),
             Serial("is 2 1\r\n"),
+            Type("permissions forget cat\r"),
+            Serial("permissions: nothing here asks for permissions\r\n"),
             Type("complete -C 'service '; complete -C 'service restart netc'\r"),
             Serial("restart\tEnd a service and start it again\r\n"),
             Serial("netcard\trunning\r\n"),

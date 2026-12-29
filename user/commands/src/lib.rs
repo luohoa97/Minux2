@@ -14,7 +14,7 @@ pub mod completions;
 #[cfg(test)]
 mod tests;
 
-use core::fmt::Write;
+use core::fmt::{Display, Write};
 use getargs_derive::{Error, GetArgs, Subcommand};
 
 /// The exit code after a mistake in the arguments.
@@ -80,6 +80,23 @@ pub struct Snake {
     pub seed: Option<u64>,
 }
 
+/// Shows what downloaded programs may do, or forgets that.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "permissions")]
+pub struct Permissions<'a> {
+    #[command(subcommand)]
+    pub action: Option<PermissionsAction<'a>>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum PermissionsAction<'a> {
+    /// Forget the answers about a program, so that it asks again.
+    Forget {
+        /// Its name.
+        name: &'a str,
+    },
+}
+
 /// The arguments of a command.
 pub trait Arguments<'a>: Sized {
     const NAME: &'static str;
@@ -117,6 +134,10 @@ commands! {
     Ping<'a>, &[("true", "(__fish_print_hostnames)")];
     Printenv<'a>, &[("true", "(set -nx)")];
     Snake, &[];
+    Permissions<'a>, &[(
+        "__fish_seen_subcommand_from forget; and __fish_is_nth_token 2",
+        r"(command permissions 2>/dev/null | string match -r '.*\t.*')",
+    )];
 }
 
 /// Makes sense of the words after a command's name. If that fails, or if they ask for help,
@@ -137,4 +158,21 @@ pub fn read<'a, A: Arguments<'a>>(
             MISTAKE
         }
     })
+}
+
+/// Does what the words after a command's name say, and returns the exit code.
+pub fn run<'a, A: Arguments<'a>, E: Display>(
+    words: impl Iterator<Item = &'a [u8]>,
+    results: &mut impl Write,
+    problems: &mut impl Write,
+    run: impl FnOnce(A) -> Result<(), E>,
+) -> u64 {
+    match read(words, results, problems).map(run) {
+        Ok(Ok(())) => 0,
+        Ok(Err(problem)) => {
+            let _ = writeln!(problems, "{}: {problem}", A::NAME);
+            1
+        }
+        Err(code) => code,
+    }
 }
