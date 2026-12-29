@@ -5,9 +5,10 @@
 //! Programs reach it through [`minux_libc::connections`], and what it would load from
 //! files is built in, see [`MODULES`].
 //!
-//! The lower half of the argument is the badge of the input driver. Nobody else can say
-//! that a key was pressed. The upper half has the badges of the programs for the
-//! panel and the background, see `panel.c`, and for the login screen. That one takes the panel's
+//! The argument has four badges, of 16 bits each. The lowest is the one of the input driver.
+//! Nobody else can say that a key was pressed. The next is the one of the program that asks
+//! the user about permissions, see `prompt.c`. Then come those of the programs for the panel
+//! and the background, see `panel.c`, and for the login screen. That one takes the panel's
 //! place, because only that program can say when the first picture should appear.
 //!
 //! `config/generated/` has what `wayland-scanner` 1.26.0 makes from the protocols of
@@ -25,6 +26,7 @@ use core::{
     cell::RefCell,
     ffi::{c_char, c_int, c_void},
     ptr::{null, null_mut},
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 use easton_core::cursor;
 use libwayland as _;
@@ -93,7 +95,8 @@ fn main(argument: usize) -> u64 {
 }
 
 fn run(argument: u64) -> Result<i32, Error> {
-    let driver = argument & 0xffff_ffff;
+    let driver = argument & 0xffff;
+    PROMPT.store(argument >> 16 & 0xffff, Relaxed);
     // Never at the same time.
     let desktop = [argument >> 32 & 0xffff, argument >> 48];
     // SAFETY: nothing called a C function yet, and there is one thread.
@@ -234,6 +237,16 @@ extern "C" fn minux_replace(width: c_int, height: c_int) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn minux_expect_panel() -> c_int {
     connections::expect()
+}
+
+/// The badge of the program that may ask the user, or 0.
+static PROMPT: AtomicU64 = AtomicU64::new(0);
+
+/// See `prompt.c`.
+#[unsafe(no_mangle)]
+extern "C" fn minux_may_prompt(socket: c_int) -> bool {
+    let prompt = PROMPT.load(Relaxed);
+    prompt != 0 && connections::caller(socket) == Some(prompt)
 }
 
 /// Text for the log that isn't a whole line yet.

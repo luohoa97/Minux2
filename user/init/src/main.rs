@@ -31,7 +31,7 @@ use rt::{
 };
 use service_list::{
     ACCOUNTS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
-    NETWORK, PICKER, SOUND, Service, Storage, When, check, client_badge, in_home,
+    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Storage, When, check, client_badge, in_home,
 };
 use virtio::LOCATION;
 
@@ -202,6 +202,7 @@ fn main(argument: usize) -> u64 {
         43 => services::LABWC_DESKTOP,
         27 => services::LABWC_ONCE,
         28 => services::LABWC_RIGHTS,
+        29 => services::WESTON_RIGHTS,
         20 => services::WITH_DAMAGE,
         30 => services::WITH_NETWORK,
         31 => services::WITH_FRAGILE_NETWORK,
@@ -213,6 +214,7 @@ fn main(argument: usize) -> u64 {
         39 => services::C_FONTS,
         50 => services::WESTON_CRAMPED,
         38 => services::FISH_ONCE,
+        53 => services::FISH_WITH_GPU,
         51 => services::MEMORY_CRASHES,
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
@@ -363,10 +365,11 @@ impl Init {
             }
         }
         // Reading a program takes a page table for every 2 MB, each time with a spare one that
-        // nothing gets back, and there are some above those. The rest is for init's own objects.
-        let mut total = 32;
+        // nothing gets back, and there are some above those. The rest is for init's own objects,
+        // of which a long list needs more.
+        let mut total = 96;
         for (i, service) in services.iter().enumerate() {
-            total += service.frames + 2;
+            total += service.frames + abi::TABLE_FRAMES + 2;
             let is_new = !services[..i].iter().any(|s| s.loaded == service.loaded);
             if let Some(file) = service.loaded.and_then(|name| files.find(name))
                 && is_new
@@ -388,7 +391,7 @@ impl Init {
                     Keep::WhenAsked => State::Stopped,
                     _ => State::Waiting,
                 },
-                region: make_region(memory, service.frames)?,
+                region: make_region(memory, service.frames + abi::TABLE_FRAMES)?,
                 endpoint_region,
                 endpoint: make(endpoint_region, kind::ENDPOINT)?,
                 thread: 0,
@@ -1170,6 +1173,13 @@ impl Init {
                     rights::SEND,
                 )
             }
+            Extra::Gpu(name) => {
+                let driver = self.services.iter().position(|s| s.name == name);
+                let driver = self.running[driver.expect("checked before")];
+                let endpoint = driver.expect("every service has one").endpoint;
+                let keep = rights::SEND | rights::GRANT;
+                (copy(endpoint, keep, rt::gpu3d::MAY_DRAW)?, keep)
+            }
             Extra::Opener(names) => {
                 // One with the same names does the same, so it doesn't matter which it is.
                 let opener = self.openers().position(|other| other == names);
@@ -1194,9 +1204,11 @@ impl Init {
             Extra::Accounts | Extra::LogIn => shell::ACCOUNTS,
             Extra::Sessions => shell::SESSIONS,
             Extra::Sound => shell::SOUND,
+            Extra::Gpu(_) => shell::GPU,
             Extra::Picker => shell::PICKER,
             Extra::AskForFiles if introduced => shell::PICKER,
             Extra::Window => shell::COMPOSITOR,
+            Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));

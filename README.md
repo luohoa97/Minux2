@@ -10,6 +10,7 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
+cargo xtask run --gpu # programs can draw on your GPU, see below
 cargo xtask run lxqt # with LXQt instead of Weston, see below
 cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston
@@ -69,13 +70,16 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
 | `user/accounts/` | The service that knows the users and checks their passwords. Its rules and its file are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
 | `user/login/`, `user/leave/`, `user/user/` | The login screen, the window behind the button to log out, and the commands `user` and `logout` |
+| `user/ask-permission/` | The [question](#permissions) whether a downloaded program may use the internet or a directory of yours. What it says and how answers are kept is in `core/`, with unit tests. `protocol/` is how it gets in front of everything, and `shared/` the blur for both compositors |
+| `user/permissions/` | The command `permissions`, which shows the answers and forgets them |
 | `user/picker/` | The file picker, which asks the user where to save something, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
 | `examples/rust/` | A small program in Rust, to start your own from. `xtask/src/toolchain.rs` has the target |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
-| `user/gpu/` | The driver for the screen of Weston and labwc. It uses virtio-gpu, the graphics card of virtual machines, or else the picture that the bootloader set up |
+| `user/gpu/` | The driver for the screen of Weston and labwc. It uses virtio-gpu, the graphics card of virtual machines, or else the picture that the bootloader set up. It also passes on the 3D commands of programs |
+| `user/gpu-test/` | A cube that your computer's GPU draws, or the reason why it can't |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
 | `user/hang/`, `user/printenv/`, `user/ping/`, `user/sudo/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, asks other computers to answer, and asks who you think you are |
 | `user/fish/` | What changes in fish, and what it needs. The build downloads the rest |
@@ -187,9 +191,28 @@ Weston and labwc don't touch the screen themselves. They draw a whole frame in t
 - With QEMU's virtio-gpu, the desktop is as large as QEMU's window, and follows it when you change its size. `cargo xtask run` uses it if your QEMU has `virtio-vga`, which some systems keep in a package of its own.
 - Without it, the driver uses the picture that the bootloader set up through VESA or UEFI. That works on every computer, but the size stays the same.
 - Only the compositor can call the driver, and the driver never tells anyone what is on the screen. If it crashes, or after `service restart gpu`, the compositor hands it a new picture and all programs go on.
-- There is no 3D yet. Everything is drawn on the CPU.
+- The desktop itself is drawn on the CPU. Programs can draw in 3D, see below.
 
 Easton and the modes without windows still use the bootloader's picture directly.
+
+### 3D
+
+Programs can draw on the GPU of the computer that QEMU runs on. Try it with a cube:
+
+```fish
+cargo xtask run --gpu
+gpu-test # in the terminal in Minux
+```
+
+The window's title says which GPU draws. This takes QEMU's `virtio-vga-gl`, which Fedora has in the package `qemu-device-display-virtio-vga-gl`, and OpenGL on your computer. Without `--gpu`, nothing changes, and `gpu-test` says that there is no 3D.
+
+- The commands are those of [virgl](https://docs.mesa3d.org/drivers/virgl.html): OpenGL, more or less. The driver passes them on to QEMU, which gives them to your computer's OpenGL. `user/rt/src/gpu3d.rs` has the calls. OpenGL itself comes later, with Mesa, so only programs that write such commands themselves can use this now.
+- A program needs a line `gpu` in its `.needs` file. Each one has a connection of its own, and can't reach the pictures or the memory of others. When it ends, the driver throws away everything it had.
+- The commands go through your computer's virglrenderer, which has to read them safely. That is more trust than the 2D screen needs, and one reason why it's off unless you ask for it.
+- All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
+- If the driver crashes, programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
+
+The test `fish-gpu` checks what the card draws, and `weston-gpu` restarts the driver while a window uses it. Both need a GPU or Xvfb, and are left out otherwise.
 
 ## labwc
 
@@ -231,7 +254,7 @@ The round button in the panel opens it, or `netsurf example.com` in the shell. I
 A program that wants to save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That shows a window with your files, you pick a place and a name, and the program gets a capability to write to that one file. It doesn't learn where the file is or what you called it, and it can't see what else is there.
 
 - A program can only ask if its `.needs` file has a line `picker`. So far, only NetSurf's does.
-- The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program.
+- The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program. Behind the name of a downloaded one it says "(download)".
 - The program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
 - It never replaces a file unless you click on "Replace". Then the old one is gone at once, even if the new one never arrives.
 - It shows one window at a time, and others wait. When the program ends, its window closes.
@@ -379,6 +402,29 @@ Run `cargo xtask toolchain` again after a change in the C library or to another 
 
 The program goes to `/usr/bin` with a file of needs, as in C. A panic ends the whole program, since nothing here can unwind.
 
+### Permissions
+
+A downloaded program can say what else it needs, in a file beside it: `thing.needs` for `./thing`, in the same format as those in `/usr/share/needs`. There, such a file decides. Here, it's only a question, because whoever made the program wrote it.
+
+| Lines | What happens |
+| --- | --- |
+| `window`, `sound`, `picker` | It gets them without a question. A window sees only its own keys, sound can't listen, and with the [picker](#the-file-picker) you choose each file yourself |
+| `network internet`, `network`, `directory ~/Documents` | Minux asks you before the program starts |
+| Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, `~/Programs`, and anything that isn't yours |
+
+The question covers the whole screen, with your blurred desktop behind it. "Allow" gives the program exactly what the question says, and "Don't Allow" starts it without any of that. Minux remembers both. Escape is "not now": it starts without, and asks again the next time.
+
+- An answer is for that exact file and exactly what it wanted. If either changes, Minux asks again.
+- Each [user](#users) has their own answers.
+- `permissions` lists the answers, and `permissions forget thing` makes Minux ask again. Neither that command nor any other program can allow something.
+- Programs in `/usr/bin` never ask. What they get is up to whoever made the system.
+- Only one service can show the question. The compositor knows which one from init's list, hides from all others that this is possible, and gives that one all keys and clicks until you answer. So a program can't cover the question or answer it. It could draw a window that looks similar, but your answer there would give it nothing, and it can't see your desktop to blur it. The service gets only the blurred picture too.
+- The buttons don't work for the first 0.7 seconds, so what you were typing isn't an answer.
+- The service only says yes or no. The [C library](user/libc/src/processes.rs) in your shell, which starts the program, has what the program wants and hands it over. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
+- A program finds your directories through `USER_HOME`, because `HOME` is its own.
+- It can only ask before it starts, and for everything at once. Without a desktop, in Easton and at the serial port, nothing can ask, so it starts without what it wanted.
+- A list of services needs the service `permissions`, a line `prompts permissions` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
+
 ## Making a distro
 
 A distro of Minux is a container image, made with Podman or Docker outside of this repository. Two commands here do the rest: one makes the images to start from, the other turns yours into a disk that boots.
@@ -492,7 +538,7 @@ Commands such as `cat` get only the files in their arguments, so `cat file.txt` 
 
 To end programs that run in the background, use `kill %1` with the number that `jobs` shows, `kill` with a process number, or `kill (jobs -p)` for all of them. `kill` can end only the programs in its arguments, and only if the same shell started them. Fish hands it a capability for each of those, and each can do nothing but end that one. So a program in another terminal, or a service, is out of its reach. That's what the line `end` in `kill.needs` asks for.
 
-Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal, at most a quarter of the memory, and a [directory of its own](#downloaded-programs): no other files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. A `.needs` file beside it means nothing either. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
+Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal, at most a quarter of the memory, and a [directory of its own](#downloaded-programs): no other files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. With a `.needs` file beside it, it can [ask for more](#permissions), and you decide. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
 
 What you type goes only to the shell, or to the program that the shell put in front. A program that you started with `&` can write in the terminal, but if it reads, it waits until `fg` gives it its turn. No program can type for you: there is no request for that, and terminals don't repeat what a program told them, such as the title of their window.
 
@@ -500,7 +546,6 @@ What you type goes only to the shell, or to the program that the shell put in fr
 
 The limits of all that:
 
-- There is no way yet to give a downloaded program other files, the network or a window.
 - `tar` and `unzip` know gzip, xz and what most zip files use, but not bzip2 or zstd. Links in archives can't be unpacked, and files get the present as their date. If the directory after `-d` isn't there yet, `unzip` can change the one that it will be in. `tar` needs its action as a letter: `x`, not `--extract`.
 - `tree` needs a value right after its letter or as the next argument, so `tree -aL 2` works and `tree -La 2` doesn't. `--gitignore` only sees the `.gitignore` files in the directories that `tree` shows, not those above.
 - `wget` and `curl` get the whole current directory, to save files there.

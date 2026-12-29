@@ -99,12 +99,17 @@ fn main() {
         .include("source/libweston/desktop")
         .include("source/shared")
         .include("source/frontend")
+        .include("../ask-permission")
+        .include("../ask-permission/protocol")
         .uses("pixman")
         .uses("wayland")
         .uses("xkbcommon")
         .flag("-Drandom=minux_random")
         .file("src/backend.c")
-        .file("src/panel.c");
+        .file("src/panel.c")
+        .file("src/prompt.c")
+        .file("../ask-permission/shared/blur.c")
+        .file("../ask-permission/protocol/minux-prompt-v1-protocol.c");
     for (dir, files) in FILES {
         for file in *files {
             let flags: &[&str] = match *file {

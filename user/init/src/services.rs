@@ -7,6 +7,7 @@ use rt::screen::Flipper;
 
 use rt::files::HOMES;
 pub use service_list::{Extra, Keep, Service, Use, When, client_badge};
+use service_list::{PERMISSIONS as PERMISSION_SERVICE, prompt_badge};
 
 const NAMES: &[u8] = include_bytes!(env!("PROGRAM_NAMES"));
 const SERIAL: &[u8] = include_bytes!(env!("PROGRAM_SERIAL"));
@@ -353,9 +354,10 @@ const GPU: &[u8] = include_bytes!(env!("PROGRAM_GPU"));
 const SCREEN_DRIVER: Service = Service {
     name: "gpu",
     file: GPU,
-    // It has the compositor's pictures mapped, so it has to end with the pool.
+    // It has the pictures of the compositor and the memory of other programs mapped, so it
+    // has to end with the pool.
     uses: &[FROM_POOL],
-    frames: 256,
+    frames: 320,
     extras: &[
         Extra::Virtio(virtio::kind::GRAPHICS, 0),
         Extra::Dma,
@@ -363,11 +365,17 @@ const SCREEN_DRIVER: Service = Service {
         Extra::Screen,
         Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
         Extra::OwnSpace,
-        Extra::Memory(96),
+        Extra::Memory(128),
         Extra::Log,
+        // For programs that use the card's 3D commands.
+        Extra::OwnEndpoint,
+        Extra::Pool,
     ],
     ..NAME_SERVER
 };
+
+/// Lets a program use the card's 3D commands, which has nothing to do with the screen.
+const USES_GPU: Extra = Extra::Gpu(SCREEN_DRIVER.name);
 
 /// Lets a compositor use the screen, and go on when the driver crashes.
 const CALLS_SCREEN: Extra = Extra::Calls(SCREEN_DRIVER.name);
@@ -489,6 +497,7 @@ const LAUNCHER: Service = Service {
         Extra::Network("*"),
         Extra::Sound,
         Extra::Picker,
+        USES_GPU,
     ],
     // Loading a large program takes a while, and it answers nobody then. A restart would end
     // everything that it started.
@@ -545,6 +554,38 @@ const PICKER: Service = Service {
     keep: Keep::AnsweringSlowly,
     ..NAME_SERVER
 };
+
+/// Asks the user what a downloaded program may do, and remembers the answers. Only shells can
+/// make it ask, and only the compositor knows that it may cover everything else. What it has
+/// lets it neither see the user's files nor give anyone anything.
+const PERMISSIONS: Service = Service {
+    name: PERMISSION_SERVICE,
+    file: &[],
+    loaded: Some("ask-permission"),
+    argument: 0,
+    frames: 1600,
+    uses: &[USES_WESTON[0], FROM_FILES, FROM_POOL],
+    when: When::LoggedIn,
+    environment: &[("XDG_RUNTIME_DIR", "/var/run")],
+    extras: &[
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::OwnEndpoint,
+        Extra::Log,
+        // No shell has this one, so no program can write an answer there.
+        Extra::Directory("/var/lib/permissions", READ_WRITE),
+        FONTS,
+        FONT_SETTINGS,
+        Extra::Pool,
+    ],
+    keep: Keep::AnsweringSlowly,
+    ..NAME_SERVER
+};
+
+/// The argument of a compositor where the service at this place is [`PERMISSIONS`].
+const fn with_prompts(compositor: Service, place: usize) -> u64 {
+    compositor.argument | prompt_badge(client_badge(place))
+}
 
 /// What the shell in a terminal of Weston uses.
 macro_rules! uses_terminal {
@@ -701,26 +742,33 @@ const LOGIN_SCREEN: Service = Service {
     ..NAME_SERVER
 };
 
+/// These extras, and the service for accounts.
+const fn with_accounts<const N: usize>(extras: &[Extra<'static>]) -> [Extra<'static>; N] {
+    assert!(extras.len() + 1 == N);
+    let mut all = [Extra::Accounts; N];
+    let mut i = 0;
+    while i < extras.len() {
+        all[i] = extras[i];
+        i += 1;
+    }
+    all
+}
+
 /// With accounts, for `user` and `logout`.
 const ACCOUNTS_FISH: Service = Service {
     uses: uses_terminal!("terminal", "network": "net", "sound": "sound", "picker": "picker", "accounts": "accounts"),
-    extras: &{
-        let [a, b, c, d, e, f, g, h, i, j, k, l, m] = weston_fish_extras();
-        [a, b, c, d, e, f, g, h, i, j, k, l, m, Extra::Accounts]
-    },
+    extras: &with_accounts::<16>(&weston_fish_extras()),
     ..WESTON_FISH
 };
 
 /// The same for the button that logs out.
 const ACCOUNTS_LAUNCHER: Service = Service {
     uses: &{
+        assert!(LAUNCHER.uses.len() == 6);
         let [a, b, c, d, e, f] = *LAUNCHER.uses.first_chunk().unwrap();
         [a, b, c, d, e, f, FROM_ACCOUNTS]
     },
-    extras: &{
-        let [a, b, c, d, e, f, g, h, i, j, k, l] = *LAUNCHER.extras.first_chunk().unwrap();
-        [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Accounts]
-    },
+    extras: &with_accounts::<{ LAUNCHER.extras.len() + 1 }>(LAUNCHER.extras),
     ..LAUNCHER
 };
 
@@ -730,7 +778,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     WESTON_INPUT_DRIVER,
     Service {
         // The login screen takes the panel's place while nobody is logged in.
-        argument: WESTON.argument | client_badge(24) << 48,
+        argument: with_prompts(WESTON, 20) | client_badge(25) << 48,
         forgets: true,
         ..WESTON
     },
@@ -789,6 +837,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
         ..ACCOUNTS_FISH
     },
     PICKER,
+    PERMISSIONS,
     ACCOUNTS_LAUNCHER,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
@@ -802,6 +851,7 @@ pub const LABWC_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     Service {
+        argument: with_prompts(LABWC, 19),
         forgets: true,
         ..LABWC
     },
@@ -851,6 +901,7 @@ pub const LABWC_DESKTOP: &[Service] = &[
         ..ACCOUNTS_FISH
     },
     PICKER,
+    PERMISSIONS,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
     ACCOUNTS_SERVICE,
@@ -862,7 +913,10 @@ pub const LABWC_DESKTOP: &[Service] = &[
 pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
-    WESTON,
+    Service {
+        argument: with_prompts(WESTON, 14),
+        ..WESTON
+    },
     Service {
         // That one always runs, so nothing opens another.
         uses: PANEL_WITH_LAUNCHER,
@@ -885,6 +939,7 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     SOUND_SERVICE,
     SOUND_CARD_DRIVER,
     PICKER,
+    PERMISSIONS,
     LAUNCHER,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
@@ -1009,6 +1064,21 @@ pub const LABWC_RIGHTS: &[Service] = &[
     Service {
         name: "camera",
         argument: 20 + TAKE_SCREENSHOTS as u64,
+        ..RIGHTS_TEST
+    },
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    MEMORY_SERVICE,
+    SCREEN_DRIVER,
+];
+
+/// Weston with a program that isn't the one for questions about permissions.
+pub const WESTON_RIGHTS: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    WESTON,
+    Service {
+        argument: 28,
         ..RIGHTS_TEST
     },
     DISK_DRIVER,
@@ -1241,10 +1311,28 @@ const OFFLINE_EASTON_FISH: Service = Service {
     ..EASTON_FISH
 };
 
-/// The same with a picker, for a desktop with a browser.
-const fn weston_fish_extras() -> [Extra<'static>; 13] {
+/// The same with a picker, for a desktop with a browser, with the graphics card, and with a
+/// way to ask what a downloaded program may do.
+const fn weston_fish_extras() -> [Extra<'static>; 15] {
     let [a, b, c, d, e, f, g, h, i, j, k, l] = desktop_fish_extras();
-    [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Picker]
+    let asks = Extra::Calls(PERMISSION_SERVICE);
+    [
+        a,
+        b,
+        c,
+        d,
+        e,
+        f,
+        g,
+        h,
+        i,
+        j,
+        k,
+        l,
+        Extra::Picker,
+        USES_GPU,
+        asks,
+    ]
 }
 
 /// This also says which browser opens links.
@@ -1255,11 +1343,16 @@ const WESTON_FISH: Service = Service {
     ..EASTON_FISH
 };
 
+const fn offline_weston_fish_extras() -> [Extra<'static>; 11] {
+    let [a, b, c, d, e, f, g, h, i, j] = fish_extras_offline();
+    [a, b, c, d, e, f, g, h, i, j, USES_GPU]
+}
+
 /// Without internet and sound.
 const OFFLINE_WESTON_FISH: Service = Service {
     uses: uses_terminal!("terminal"),
     environment: FISH_ENVIRONMENT,
-    extras: &fish_extras_offline(),
+    extras: &offline_weston_fish_extras(),
     ..WESTON_FISH
 };
 
@@ -1296,7 +1389,31 @@ pub const FISH_ONCE: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
-/// That, with a memory service that crashes when nothing is left.
+const fn gpu_fish_extras() -> [Extra<'static>; 12] {
+    let [a, b, c, d, e, f, g, h, i, j, k] = fish_extras();
+    [a, b, c, d, e, f, g, h, i, j, k, USES_GPU]
+}
+
+/// Fish at the serial port, whose programs can use the graphics card. Nobody uses the
+/// screen.
+pub const FISH_WITH_GPU: &[Service] = &[
+    NAME_SERVER,
+    TERMINAL_SERIAL,
+    Service {
+        keep: Keep::Once,
+        extras: &gpu_fish_extras(),
+        ..SERIAL_FISH
+    },
+    NETWORK_SERVICE,
+    CARD_DRIVER,
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    MEMORY_SERVICE,
+    SCREEN_DRIVER,
+];
+
+/// Fish at the serial port, with a memory service that crashes when nothing is left.
 pub const MEMORY_CRASHES: &[Service] = &[
     NAME_SERVER,
     TERMINAL_SERIAL,
