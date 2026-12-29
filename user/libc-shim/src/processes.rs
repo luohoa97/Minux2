@@ -36,9 +36,11 @@ use rt::{
     loader::{self, LoadError},
     network::{self, MAX_RULES, host_in, www_form},
     object::{Status, copy, delete, make, status, watch},
+    picker,
     pool::{FOREVER, Supply, USABLE},
     shell::{
-        self, COMPOSITOR, CONSOLE, MEMORY, NETWORK, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
+        self, COMPOSITOR, CONSOLE, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART, SERVICES, SOUND,
+        SPACE,
     },
     start::{self, Builder, Full, Mode, Needs, Network},
 };
@@ -666,6 +668,15 @@ fn start_in(
     {
         give(SOUND, sound, rights::SEND)?;
     }
+    if needs.picker
+        && let Ok(picker) = start::capability(PICKER)
+        // Without one, the program can say best what it misses.
+        && let Ok(connection) = picker::introduce(Endpoint(picker), program_in(command), supply)
+    {
+        let result = give(PICKER, connection, rights::SEND);
+        let _ = delete(connection);
+        result?;
+    }
     for (name, rights) in files_for(needs, command)? {
         // It may be gone by now.
         if let Some(grant) = share_file(&name, rights) {
@@ -749,6 +760,13 @@ fn start_in(
     };
     start().map_err(number_of)?;
     Ok((child.thread, has_terminal))
+}
+
+/// The name of its file, whatever its first argument says.
+fn program_in<'a>(command: &'a Command) -> &'a str {
+    let name = command.name.get();
+    let start = name.iter().rposition(|byte| *byte == b'/');
+    str::from_utf8(&name[start.map_or(0, |at| at + 1)..]).unwrap_or("A program")
 }
 
 /// For the frames, the notifications and the one for the maker.
