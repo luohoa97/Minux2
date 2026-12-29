@@ -2304,6 +2304,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston-netsurf-download",
+        slow: true,
         options: "exit argument=37",
         network: Wire::Fake,
         trusts_fake: true,
@@ -2351,6 +2352,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston-netsurf-download-odd",
+        slow: true,
         options: "exit argument=37",
         network: Wire::Fake,
         trusts_fake: true,
@@ -2416,6 +2418,7 @@ const TESTS: &[Test] = &[
     Test {
         // A program that can't start must not take the others along.
         name: "weston-cramped",
+        slow: true,
         options: "exit argument=50",
         absolute_mouse: true,
         system: true,
