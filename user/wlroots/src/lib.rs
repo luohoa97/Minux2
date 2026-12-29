@@ -3,7 +3,7 @@
 //! `LICENSE` has its license.
 //!
 //! `backend.c` gives it the screen, the keyboard and the mouse. A program first calls
-//! [`open_screen`], and [`libc_shim::connections::allow`] for the input driver.
+//! [`open_screen`], and [`minux_libc::connections::allow`] for the input driver.
 //!
 //! `config/generated/` has what `wayland-scanner` 1.26.0 makes from the protocols of
 //! wlroots and of wayland-protocols 1.50, with `server-header` and `private-code`, and
@@ -14,8 +14,8 @@
 
 use abi::Error;
 use core::{cell::RefCell, ffi::c_int, slice};
-use libc_shim as _;
 use libwayland as _;
+use minux_libc as _;
 use pixman as _;
 use rt::{
     gpu::{Area, News, Screen},

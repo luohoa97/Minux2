@@ -11,6 +11,7 @@ pub mod files;
 pub mod gpu;
 pub mod greeter;
 pub mod keyboard;
+pub mod launcher;
 pub mod layout;
 pub mod line;
 pub mod loader;

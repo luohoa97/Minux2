@@ -115,7 +115,7 @@ dependencies = [
  "abi",
  "build-c",
  "libarchive",
- "libc-shim",
+ "minux-libc",
  "rt",
 ]
 
@@ -126,7 +126,7 @@ dependencies = [
  "abi",
  "build-c",
  "libarchive",
- "libc-shim",
+ "minux-libc",
  "rt",
 ]
 
@@ -153,8 +153,8 @@ dependencies = [
  "build-c",
  "fontconfig",
  "freetype",
- "libc-shim",
  "libpng",
+ "minux-libc",
  "pixman",
 ]
 
@@ -230,10 +230,10 @@ dependencies = [
  "fribidi",
  "glib",
  "harfbuzz",
- "libc-shim",
  "libwayland",
  "libxml2",
  "mbedtls",
+ "minux-libc",
  "pango",
  "pixman",
  "rt",
@@ -247,8 +247,8 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "build-c",
- "libc-shim",
  "mbedtls",
+ "minux-libc",
  "rt",
  "zlib",
 ]
@@ -363,7 +363,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "build-c",
- "libc-shim",
+ "minux-libc",
  "rt",
  "window",
 ]
@@ -409,7 +409,7 @@ name = "expat"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -487,7 +487,7 @@ dependencies = [
  "build-c",
  "expat",
  "freetype",
- "libc-shim",
+ "minux-libc",
  "rt",
 ]
 
@@ -496,8 +496,8 @@ name = "freetype"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
  "libpng",
+ "minux-libc",
  "zlib",
 ]
 
@@ -506,7 +506,7 @@ name = "fribidi"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -548,7 +548,7 @@ name = "glib"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -565,7 +565,7 @@ name = "greeter"
 version = "0.1.0"
 dependencies = [
  "abi",
- "libc-shim",
+ "minux-libc",
  "rt",
 ]
 
@@ -583,7 +583,7 @@ version = "0.1.0"
 dependencies = [
  "build-c",
  "freetype",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -703,15 +703,24 @@ dependencies = [
  "fribidi",
  "glib",
  "harfbuzz",
- "libc-shim",
  "libpng",
  "libwayland",
  "libxml2",
+ "minux-libc",
  "pango",
  "pixman",
  "rt",
  "wlroots",
  "xkbcommon",
+]
+
+[[package]]
+name = "launcher"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "minux-libc",
+ "rt",
 ]
 
 [[package]]
@@ -725,8 +734,8 @@ name = "libarchive"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
  "liblzma",
+ "minux-libc",
  "zlib",
 ]
 
@@ -741,19 +750,8 @@ name = "libc-archive"
 version = "0.1.0"
 dependencies = [
  "abi",
- "libc-shim",
+ "minux-libc",
  "rt",
-]
-
-[[package]]
-name = "libc-shim"
-version = "0.1.0"
-dependencies = [
- "abi",
- "build-c",
- "rt",
- "sha2",
- "wayland",
 ]
 
 [[package]]
@@ -761,7 +759,7 @@ name = "libjpeg"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -769,7 +767,7 @@ name = "liblzma"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -777,7 +775,7 @@ name = "libpng"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
  "zlib",
 ]
 
@@ -786,7 +784,7 @@ name = "libwayland"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -794,7 +792,7 @@ name = "libxml2"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -814,7 +812,7 @@ name = "mbedtls"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -843,6 +841,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
+name = "minux-libc"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "rt",
+ "sha2",
+ "wayland",
+]
+
+[[package]]
 name = "names"
 version = "0.1.0"
 dependencies = [
@@ -856,7 +865,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "build-c",
- "libc-shim",
+ "minux-libc",
  "ncurses",
  "rt",
 ]
@@ -866,7 +875,7 @@ name = "ncurses"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -913,10 +922,10 @@ dependencies = [
  "cairo",
  "curl",
  "freetype",
- "libc-shim",
  "libjpeg",
  "libpng",
  "libwayland",
+ "minux-libc",
  "pixman",
  "rt",
  "weston-toolkit",
@@ -1015,7 +1024,7 @@ dependencies = [
  "fribidi",
  "glib",
  "harfbuzz",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -1036,8 +1045,8 @@ dependencies = [
  "build-c",
  "cairo",
  "fontconfig",
- "libc-shim",
  "libwayland",
+ "minux-libc",
  "picker-core",
  "pixman",
  "rt",
@@ -1068,7 +1077,7 @@ name = "pixman"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -1504,8 +1513,8 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "build-c",
- "libc-shim",
  "mbedtls",
+ "minux-libc",
  "rt",
 ]
 
@@ -1515,7 +1524,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "build-c",
- "libc-shim",
+ "minux-libc",
  "rt",
 ]
 
@@ -1622,8 +1631,8 @@ dependencies = [
  "abi",
  "build-c",
  "easton-core",
- "libc-shim",
  "libwayland",
+ "minux-libc",
  "pixman",
  "rt",
  "weston-settings",
@@ -1638,8 +1647,8 @@ dependencies = [
  "build-c",
  "cairo",
  "fontconfig",
- "libc-shim",
  "libwayland",
+ "minux-libc",
  "pixman",
  "rt",
  "weston-settings",
@@ -1651,7 +1660,7 @@ dependencies = [
 name = "weston-settings"
 version = "0.1.0"
 dependencies = [
- "libc-shim",
+ "minux-libc",
  "rt",
 ]
 
@@ -1663,8 +1672,8 @@ dependencies = [
  "build-c",
  "cairo",
  "fontconfig",
- "libc-shim",
  "libwayland",
+ "minux-libc",
  "pixman",
  "rt",
  "weston-settings",
@@ -1787,8 +1796,8 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "build-c",
- "libc-shim",
  "libwayland",
+ "minux-libc",
  "pixman",
  "rt",
  "xkbcommon",
@@ -1817,7 +1826,7 @@ name = "xkbcommon"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]
@@ -1895,7 +1904,7 @@ name = "zlib"
 version = "0.1.0"
 dependencies = [
  "build-c",
- "libc-shim",
+ "minux-libc",
 ]
 
 [[package]]

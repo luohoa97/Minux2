@@ -14,11 +14,11 @@
 use abi::Error;
 use cairo as _;
 use core::ffi::{c_char, c_int};
-use libc_shim::{compositor::use_compositor, files, vfork::use_starter};
 use libwayland as _;
+use minux_libc::{compositor::use_compositor, files, vfork::use_starter};
 use pixman as _;
 use rt::{
-    Endpoint, Log, Notification,
+    Endpoint, Log, Notification, launcher,
     names::look_up,
     service::{self, EXTRAS},
 };
@@ -72,7 +72,7 @@ fn main(_: usize) -> u64 {
 
 fn run() -> Result<i32, Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
+    unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
     use_compositor(look_up("compositor").map_err(|_| Error::BadArgument)?);
     for (path, contents) in FILES.iter().chain(weston_toolkit::FILES) {
         files::add(path, contents).map_err(|_| Error::OutOfMemory)?;
@@ -98,8 +98,15 @@ extern "C" fn minux_panel_is_ready() {
     let _ = service::ready();
 }
 
-/// Runs when someone clicks a button. The settings say which program it's for.
+/// Runs when someone clicks a button. The settings say which program it's for. The launcher
+/// starts all but the terminal, if init says that there is one.
 fn start(path: &str) -> bool {
+    if path != "/usr/bin/weston-terminal"
+        && let Some(name) = path.strip_prefix("/usr/bin/")
+        && let Ok(launcher) = look_up("launcher")
+    {
+        return launcher::open(launcher, name) == Ok(launcher::Answer::Started);
+    }
     let opener = match path {
         "/usr/bin/weston-terminal" => TERMINAL,
         "/usr/bin/netsurf" => BROWSER,

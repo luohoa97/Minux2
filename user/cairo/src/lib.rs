@@ -10,6 +10,6 @@
 // So that their functions are there when a program links this.
 use fontconfig as _;
 use freetype as _;
-use libc_shim as _;
 use libpng as _;
+use minux_libc as _;
 use pixman as _;

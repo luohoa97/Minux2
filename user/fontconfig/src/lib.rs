@@ -11,7 +11,7 @@
 // So that their functions are there when a program links this.
 use expat as _;
 use freetype as _;
-use libc_shim::files;
+use minux_libc::files;
 use rt::Endpoint;
 
 /// Lets C code find the fonts in these directories, with these settings. Without them,
