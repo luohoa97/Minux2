@@ -10,7 +10,7 @@ test = false
 bench = false
 
 [dependencies]
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 rt = { path = "../rt" }
 
 [lints]

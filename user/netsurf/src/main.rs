@@ -18,10 +18,10 @@ use core::{
 };
 use curl as _;
 use freetype as _;
-use libc_shim::{compositor::use_compositor, files, internet::use_network};
 use libjpeg as _;
 use libpng as _;
 use libwayland as _;
+use minux_libc::{compositor::use_compositor, files, internet::use_network};
 use pixman as _;
 use rt::{
     Endpoint,
@@ -87,7 +87,7 @@ fn run(_: usize) -> u64 {
 
 fn start() -> Result<u64, Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(capability(SPACE)?, capability(MEMORY)?, |_| {}) }?;
+    unsafe { minux_libc::init(capability(SPACE)?, capability(MEMORY)?, |_| {}) }?;
     use_compositor(Endpoint(capability(COMPOSITOR)?));
     // libwayland insists, but the connection leads to the compositor whatever this says.
     // SAFETY: these are C strings.

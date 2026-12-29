@@ -19,7 +19,7 @@ bench = false
 [dependencies]
 abi = { path = "../../abi" }
 rt = { path = "../rt" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 mbedtls = { path = "../mbedtls" }
 zlib = { path = "../zlib" }
 

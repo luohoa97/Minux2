@@ -13,7 +13,7 @@ bench = false
 [dependencies]
 abi = { path = "../../abi" }
 easton-core = { path = "../easton/core" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 libwayland = { path = "../libwayland" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }

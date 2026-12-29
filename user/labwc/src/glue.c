@@ -107,7 +107,7 @@ minux_set_global_filter(struct wl_display *display, wl_display_global_filter_fun
 }
 
 /* Takes the place of the one in `common/spawn.c`, whose child has a child of its own. A
- * child here is still the same program, so it can't, see `libc-shim/src/vfork.rs`. */
+ * child here is still the same program, so it can't, see `libc/src/vfork.rs`. */
 void
 spawn_async_no_shell(const char *command)
 {

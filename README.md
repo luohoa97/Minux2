@@ -72,7 +72,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start other programs with `posix_spawn`, if they were handed the directory `/usr/bin`, and connect them with pipes. A program that starts another one hands it only what its file in `/usr/share/needs` asks for, out of what it has itself, and one without such a file gets only the terminal and some memory. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
+| `user/libc/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start other programs with `posix_spawn`, if they were handed the directory `/usr/bin`, and connect them with pipes. A program that starts another one hands it only what its file in `/usr/share/needs` asks for, out of what it has itself, and one without such a file gets only the terminal and some memory. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
@@ -409,7 +409,7 @@ The limits of all that:
 
 ### Downloaded programs
 
-A program outside `/usr/bin` can save things in one directory, such as `~/Programs/thing-33d18558…` for `./thing`. It has no other, and it finds this one as its home, in `HOME`. The [C library](user/libc-shim/src/downloads.rs) makes it when the program starts, and removes it when the program ends without having saved anything. To see them all, use `ls ~/Programs`, and `rm -r` to delete one.
+A program outside `/usr/bin` can save things in one directory, such as `~/Programs/thing-33d18558…` for `./thing`. It has no other, and it finds this one as its home, in `HOME`. The [C library](user/libc/src/downloads.rs) makes it when the program starts, and removes it when the program ends without having saved anything. To see them all, use `ls ~/Programs`, and `rm -r` to delete one.
 
 - The directory belongs to that exact file, by its SHA-256 hash. The name in front is only for you. So another program that is also called `thing` gets another directory, and you can rename or move the program and it still finds its own.
 - A new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
@@ -420,7 +420,7 @@ A program outside `/usr/bin` can save things in one directory, such as `~/Progra
 
 ## Limits of the Blood service
 
-- Blood code is compiled for Linux with musl, and `libc-shim` stands in for musl. It has the functions that Blood 0.0.26 links to, and another version may need more.
+- Blood code is compiled for Linux with musl, and `minux-libc` stands in for musl. It has the functions that Blood 0.0.26 links to, and another version may need more.
 - One thread only. It has no files or environment variables.
 - Unmodified Linux programs don't run.
 
@@ -429,7 +429,7 @@ A program outside `/usr/bin` can save things in one directory, such as `~/Progra
 Minux has two licenses:
 
 - **[GPL-3.0-only](LICENSE)** for the kernel, the services, the drivers, Easton, the shell and the rest, unless listed below.
-- **[MIT](LICENSE-MIT)** for our code that gets built into every kind of program, so that a program can have any license: `abi/`, `elf/`, `wayland/`, `user/rt/`, `user/window/`, `user/virtio/`, `user/files/protocol/`, `user/libc-shim/`, `user/libc-archive/`, and what we added to the C libraries below.
+- **[MIT](LICENSE-MIT)** for our code that gets built into every kind of program, so that a program can have any license: `abi/`, `elf/`, `wayland/`, `user/rt/`, `user/window/`, `user/virtio/`, `user/files/protocol/`, `user/libc/`, `user/libc-archive/`, and what we added to the C libraries below.
 
 Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 
@@ -442,7 +442,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - LLVM's C++ library, in `user/cxx/source/`, has the [Apache License 2.0 with exceptions](user/cxx/source/libcxx/LICENSE.TXT) that also allow programs under the GPL 2.
 - JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses. The [keyboard layouts](user/xkbcommon/data/README.md) from xkeyboard-config have [similar ones](user/xkbcommon/data/COPYING). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
-- The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), its regular expressions the 2-clause BSD license, and some of its mathematics a similar one from Sun.
+- The parts of musl in `user/libc/musl/` have the [MIT license](user/libc/musl/COPYRIGHT), its regular expressions the 2-clause BSD license, and some of its mathematics a similar one from Sun.
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).
 - [Toybox](user/toybox/source/LICENSE) has the 0BSD license.
 - [liblzma](user/liblzma/source/COPYING) has the 0BSD license.

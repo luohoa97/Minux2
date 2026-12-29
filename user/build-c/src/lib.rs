@@ -1,4 +1,4 @@
-//! Compiles C code for Minux, against the headers in `libc-shim`. For build
+//! Compiles C code for Minux, against the headers in `minux-libc`. For build
 //! scripts.
 
 pub mod clang;
@@ -243,7 +243,7 @@ impl Compiler {
 
 /// The C library's. It's next to this crate, wherever that is checked out.
 fn headers() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../libc-shim/include")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../libc/include")
 }
 
 /// Those of the C++ library, and before them its settings for Minux. Nothing here links that

@@ -3,15 +3,15 @@
 //! `import.sh` brings a newer version.
 //!
 //! A command can only reach the directories that it was handed, see
-//! [`libc_shim::files`]. The same goes for other computers.
+//! [`minux_libc::files`]. The same goes for other computers.
 
 #![no_std]
 #![no_main]
 
 use abi::Error;
 use core::ffi::{c_char, c_int};
-use libc_shim::{files::keep_none, internet::use_network, terminal::use_terminal};
 use mbedtls as _;
+use minux_libc::{files::keep_none, internet::use_network, terminal::use_terminal};
 use rt::{
     Endpoint,
     shell::{CONSOLE, MEMORY, NETWORK, SPACE},
@@ -38,7 +38,7 @@ fn run(_: usize) -> u64 {
 fn start() -> Result<u64, Error> {
     let memory = capability(MEMORY)?;
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(capability(SPACE)?, memory, |_| {}) }?;
+    unsafe { minux_libc::init(capability(SPACE)?, memory, |_| {}) }?;
     // Its files can all lead somewhere else.
     if let Ok(console) = capability(CONSOLE) {
         use_terminal(Endpoint(console))?;

@@ -4,5 +4,5 @@
 #![no_std]
 
 // So that their functions are there when a program links this.
-use libc_shim as _;
+use minux_libc as _;
 use zlib as _;

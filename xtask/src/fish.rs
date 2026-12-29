@@ -34,7 +34,7 @@ pub fn build() -> Result<()> {
 
     let compiler = tool("clang");
     let own = output(Command::new(&compiler).arg("-print-file-name=include"))?;
-    let headers = root().join("user/libc-shim/include");
+    let headers = root().join("user/libc/include");
     let flags = format!(
         "-nostdinc -isystem {} -isystem {} -march=x86-64 -fno-pic -fno-pie \
          -fno-stack-protector -mlong-double-64 -fcf-protection=none -U_FORTIFY_SOURCE",
