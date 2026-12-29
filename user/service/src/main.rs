@@ -7,9 +7,9 @@
 #![no_main]
 
 use abi::access;
-use commands::{Arguments, Poweroff, Pstree, Reboot, Service, ServiceAction, read};
+use commands::{Poweroff, Pstree, Reboot, Service, ServiceAction, run};
 use core::ffi::CStr;
-use minux_libc::text::{self, Text};
+use minux_libc::text;
 use rt::{
     Endpoint, line,
     object::map,
@@ -24,48 +24,31 @@ rt::entry!(main);
 
 fn main(_: usize) -> u64 {
     // SAFETY: nothing else ran yet, and there is one thread.
-    let Ok((results, problems)) = (unsafe { text::start() }) else {
+    let Ok((mut results, mut problems)) = (unsafe { text::start() }) else {
         return 2;
     };
     let mut words = start::page().arguments().map(CStr::to_bytes);
     let command = words.next().unwrap_or_default();
     let command = command.rsplit(|c| *c == b'/').next().unwrap_or_default();
-    // It has nothing to do if nobody reads that.
-    let print = |text: &str| {
+    let print = move |text: &str| {
+        // It has nothing to do if nobody reads that.
         let _ = results.print(text.as_bytes());
     };
-    let texts = (results, problems);
+    let (results, problems) = (&mut results, &mut problems);
     match command {
-        b"poweroff" => run(words, texts, |_: Poweroff| turn_off(POWER_OFF)),
-        b"reboot" => run(words, texts, |_: Reboot| turn_off(REBOOT)),
-        b"pstree" => run(words, texts, |_: Pstree| show_tree(print)),
-        _ => run(words, texts, |service: Service| match service.action {
-            None => show(print),
-            Some(ServiceAction::Restart { name }) => {
-                restart_one(name)?;
-                print(line!("restarting {name}\n").as_str());
-                Ok(())
+        b"poweroff" => run(words, results, problems, |_: Poweroff| turn_off(POWER_OFF)),
+        b"reboot" => run(words, results, problems, |_: Reboot| turn_off(REBOOT)),
+        b"pstree" => run(words, results, problems, |_: Pstree| show_tree(print)),
+        _ => run(words, results, problems, |service: Service| {
+            match service.action {
+                None => show(print),
+                Some(ServiceAction::Restart { name }) => {
+                    restart_one(name)?;
+                    print(line!("restarting {name}\n").as_str());
+                    Ok(())
+                }
             }
         }),
-    }
-}
-
-/// Does what the words after the command's name say, and returns the exit code.
-fn run<A: Arguments<'static>>(
-    words: impl Iterator<Item = &'static [u8]>,
-    (mut results, mut problems): (Text, Text),
-    run: impl FnOnce(A) -> Result<(), &'static str>,
-) -> u64 {
-    let arguments = match read(words, &mut results, &mut problems) {
-        Ok(arguments) => arguments,
-        Err(code) => return code,
-    };
-    match run(arguments) {
-        Ok(()) => 0,
-        Err(problem) => {
-            let _ = problems.print(line!("{}: {problem}\n", A::NAME).as_str().as_bytes());
-            1
-        }
     }
 }
 

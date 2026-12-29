@@ -5,7 +5,7 @@
 //! Of the files in its arguments, it gets those that the needs say it uses, and no others.
 //! One that didn't come with the system gets only the terminal, some memory, and a directory
 //! of its own to save things in. See [`downloads`]. The file of needs beside such a program
-//! is only a question, which this asks the user before it starts, see [`rt::permissions`].
+//! is only a list of what the program can ask the user for, see [`rt::permissions`].
 //! Nothing else reaches it, so what C code calls "inherited" is only that.
 //!
 //! The other program finds its open files on the start page, among the capabilities. The
@@ -25,7 +25,7 @@ use crate::{
     posix::{EBADF, EINVAL, ENOSYS, getenv, set_errno},
     service, signals,
     system::{self, Usage},
-    terminal, threads,
+    terminal, threads, wants,
 };
 use abi::{Error, FRAME_SIZE, kind, rights};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
@@ -36,7 +36,7 @@ use core::{
 };
 use rt::{
     Endpoint, Notification,
-    files::flags,
+    files::{WITHOUT_PRIVATE, flags},
     launcher::{self, Answer},
     loader::{self, LoadError},
     names::look_up,
@@ -45,12 +45,13 @@ use rt::{
     permissions, picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, COMPOSITOR, CONSOLE, GPU, LAUNCHER, MEMORY, NETWORK, PERMISSIONS, PICKER, POOL,
-        POWER, RESTART, SERVICES, SOUND, SPACE,
+        self, ACCOUNTS, CALLS, COMPOSITOR, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY, NETWORK,
+        PERMISSIONS, PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
     },
-    start::{self, Builder, Full, Mode, Needs, Network},
+    start::{self, Builder, Full, Mode, Needs, Network, Want},
 };
 
+const ENOENT: i32 = 2;
 const ESRCH: i32 = 3;
 const E2BIG: i32 = 7;
 const ENOEXEC: i32 = 8;
@@ -109,6 +110,8 @@ struct Child {
     /// What it has of files that weren't there. Those names are only good while someone has
     /// them open.
     names: Vec<ServedFile>,
+    /// For a shell that this program started for a terminal: the process of that one.
+    terminal: Option<i32>,
     /// How it ended, as `waitpid` says it.
     result: Option<i32>,
     /// How long CPUs worked for it, in microseconds. This is only known when it ended.
@@ -409,6 +412,9 @@ struct Command<'a> {
     group: Option<i32>,
     /// Only if this program or a script that led to it isn't installed.
     unknown: Option<Unknown>,
+    /// For a shell: the terminal it's in, and that one's process. Any other program gets the
+    /// terminal of this one.
+    terminal: Option<(u64, i32)>,
 }
 
 /// What a program gets that Minux knows nothing about, besides [`UNKNOWN`].
@@ -512,53 +518,61 @@ fn tell(command: &Command, text: &str) {
     }
 }
 
-/// Asks the user whether a program can have what it wants, and waits for the answer. The
-/// user can have given it long ago.
-fn may_have(command: &Command, unknown: &Unknown, needs: &Needs) -> Result<bool, i32> {
-    let wants: Vec<_> = needs
-        .wants()
-        .map(|want| alloc::format!("{want}\n"))
-        .collect();
-    if wants.is_empty() {
-        return Ok(true);
+/// Lets a program ask the user for what it wants, once it needs that. `give` gets the name and
+/// the handle of each way to ask.
+fn offer_wants(
+    command: &Command,
+    unknown: &Unknown,
+    needs: &Needs,
+    supply: &Supply,
+    mut give: impl FnMut(&str, u64) -> Result<(), i32>,
+) -> Result<(), i32> {
+    if needs.wants().next().is_none() {
+        return Ok(());
     }
-    let wants = wants.concat();
-    let name = downloads::label(&unknown.first);
-    let id = unknown.identity.question(&wants);
-    let path = path_for_people(&unknown.first);
-    let text = alloc::format!("id {id}\nname {name}\npath {path}\n{wants}");
-    let why = match start::capability(PERMISSIONS) {
-        Err(_) => String::from("nothing here can ask you"),
-        Ok(service) => match ask(Endpoint(service), &text)? {
-            permissions::Answer::Allowed => return Ok(true),
-            permissions::Answer::Denied { is_old: false } => return Ok(false),
-            permissions::Answer::Denied { is_old: true } => {
-                alloc::format!("you said no. To be asked again: permissions forget {name}")
+    let label = downloads::label(&unknown.first);
+    let mut offered = Vec::new();
+    for want in needs.wants() {
+        // This program may not have it itself, or it isn't there. Nobody has to answer a
+        // question about that.
+        let (path, grant) = match want {
+            Want::Network(network) => {
+                let grant = grant_network(network, &command.arguments, supply);
+                (None, grant.unwrap_or(None))
             }
-            permissions::Answer::None => "nobody answered".into(),
-        },
+            Want::Directory(path) => match share_own(path) {
+                Some((path, grant)) => (Some(path), Some(grant.0)),
+                None => (None, None),
+            },
+        };
+        offered.extend(grant.map(|grant| (alloc::format!("{want}\n"), path, grant)));
+    }
+    let id = unknown.identity.text();
+    let path = path_for_people(&unknown.first);
+    let mut text = alloc::format!("id {id}\nname {label}\npath {path}\n");
+    text.extend(offered.iter().map(|(want, ..)| want.as_str()));
+    let handles: Vec<u64> = offered.iter().map(|(.., grant)| *grant).collect();
+    let asker = match handles.is_empty() {
+        true => None,
+        false => wants::offer(&text, &handles, supply),
     };
-    let text = alloc::format!("{name} got nothing extra: {why}");
-    tell(command, &text);
-    Ok(false)
-}
-
-fn ask(service: Endpoint, text: &str) -> Result<permissions::Answer, i32> {
-    let pool = heap::pool().ok_or(ENOSYS)?;
-    // Only for the question, so that the service forgets this when it's over.
-    let opened = pool.open(8 + USABLE).map_err(number_of)?;
-    let supply = Supply::new(opened.account);
-    let result = permissions::connect(service, permissions::TO_ASK, &supply).and_then(|own| {
-        let question = permissions::Question(Endpoint(own));
-        let answer = question.ask(text).and_then(|()| question.answer());
-        let _ = delete(own);
-        answer
-    });
-    drop(supply);
-    let _ = delete(opened.account.0);
-    end_account(opened.number);
-    // Without the service, the program can still start with nothing.
-    Ok(result.unwrap_or(permissions::Answer::None))
+    for handle in handles {
+        let _ = delete(handle);
+    }
+    let Some(asker) = asker else {
+        if start::capability(PERMISSIONS).is_err() {
+            let text = alloc::format!("{label} gets nothing extra: nothing here can ask you");
+            tell(command, &text);
+        }
+        return Ok(());
+    };
+    let mut result = Ok(());
+    for (number, (_, path, _)) in offered.iter().enumerate() {
+        let name = wants::name_for(number, &label, path.as_deref());
+        result = result.and_then(|()| give(&name, asker));
+    }
+    let _ = delete(asker);
+    result
 }
 
 /// A path as one line, from the user's own directory if it's in there. Only the end of a
@@ -578,14 +592,42 @@ fn path_for_people(name: &Name) -> String {
 
 fn spawn(mut command: Command) -> Result<i32, i32> {
     let file = find_program(&mut command)?;
-    let result = spawn_file(&command, &file);
+    let mut own = None;
+    let result = spawn_file(&command, &file, &mut own);
+    if let (Ok(process), Some(endpoint)) = (result, own) {
+        let shell = start_shell(&command, endpoint, process);
+        let _ = delete(endpoint);
+        if let Err(error) = shell {
+            let _ = signal(process, signals::SIGKILL);
+            return Err(error);
+        }
+    }
     if let (Err(_), Some(directory)) = (&result, command.own_directory()) {
         downloads::tidy(directory);
     }
     result
 }
 
-fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
+/// Starts the shell for a terminal that just started. Its environment is the terminal's.
+fn start_shell(terminal: &Command, endpoint: u64, process: i32) -> Result<(), i32> {
+    let mut environment = terminal.environment.iter();
+    let path = environment.find_map(|text| text.strip_prefix("SHELL="));
+    let path = path.ok_or(ENOENT)?;
+    spawn(Command {
+        name: Name::new(path.as_bytes()).map_err(|why| why as i32)?,
+        arguments: Vec::from([String::from(path)]),
+        environment: terminal.environment.clone(),
+        files: Vec::new(),
+        directory: terminal.directory,
+        group: Some(0),
+        unknown: None,
+        terminal: Some((endpoint, process)),
+    })
+    .map(|_| ())
+}
+
+/// If the program is a terminal, `for_shell` gets the endpoint for its shell.
+fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Result<i32, i32> {
     let text = match &command.unknown {
         None => needs_of(&command.name)?,
         Some(unknown) => asked_by(command, unknown),
@@ -605,12 +647,8 @@ fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
     if own > limit {
         return Err(ENOMEM);
     }
-    // Only now, because nobody should answer questions about a program that can't start.
-    if let Some(unknown) = &command.unknown {
+    if command.unknown.is_some() {
         needs = needs.for_download();
-        if !may_have(command, unknown, &needs)? {
-            needs = needs.without_wants();
-        }
     }
     let opened = pool.open(limit).map_err(number_of)?;
     // Everything that it has comes from there, and goes back when it ends.
@@ -625,7 +663,8 @@ fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
         Some(0) => process,
         Some(group) => group,
     };
-    let started = start_in(&supply, file, &needs, command, group, &mut ends, &mut names);
+    let mut lists = (&mut ends, &mut names, for_shell);
+    let started = start_in(&supply, file, &needs, command, group, &mut lists);
     drop(supply);
     let _ = delete(opened.account.0);
     match started {
@@ -640,6 +679,7 @@ fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
                 has_terminal,
                 directory: command.own_directory().copied(),
                 names,
+                terminal: command.terminal.map(|(_, process)| process),
                 result: None,
                 cpu_time: 0,
             });
@@ -662,8 +702,8 @@ pub enum NotStarted {
 }
 
 /// Starts an installed program that opens windows, for someone who only knows its name. It
-/// has no terminal and no arguments.
-pub fn start_program(name: &str) -> Result<(), NotStarted> {
+/// has no terminal and no arguments. `more` is for its environment, as `NAME=value`.
+pub fn start_program(name: &str, more: &[String]) -> Result<(), NotStarted> {
     let _lock = hold();
     let path = [b"/", PROGRAMS, name.as_bytes()].concat();
     let path = Name::new(&path).map_err(|_| NotStarted::Unknown)?;
@@ -677,11 +717,15 @@ pub fn start_program(name: &str) -> Result<(), NotStarted> {
     let command = Command {
         name: path,
         arguments: Vec::from([String::from(name)]),
-        environment: environment.filter_map(|v| v.to_str().ok()).collect(),
+        environment: environment
+            .filter_map(|text| text.to_str().ok())
+            .chain(more.iter().map(String::as_str))
+            .collect(),
         files: (0..3).map(|number| (number, nothing.clone())).collect(),
         directory: Name::current(),
         group: Some(0),
         unknown: None,
+        terminal: None,
     };
     spawn(command).map(|_| ()).map_err(NotStarted::Failed)
 }
@@ -779,6 +823,28 @@ fn names_of_programs(command: &Command, supply: &Supply) -> Result<u64, Error> {
     Ok(page)
 }
 
+/// The ends of pipes and the files that a new program has, and the endpoint for the shell if
+/// it's a terminal.
+type Lists<'a> = (
+    &'a mut Vec<(Rc<Pipe>, Side, u8)>,
+    &'a mut Vec<ServedFile>,
+    &'a mut Option<u64>,
+);
+
+/// What a shell gets from the one that starts it, besides all directories. It may hand these
+/// on, as its commands need them.
+const FOR_SHELLS: [&str; 9] = [
+    ACCOUNTS,
+    SERVICES,
+    RESTART,
+    POWER,
+    NETWORK,
+    SOUND,
+    PICKER,
+    GPU,
+    PERMISSIONS,
+];
+
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
 fn start_in(
     supply: &Supply,
@@ -786,8 +852,7 @@ fn start_in(
     needs: &Needs,
     command: &Command,
     group: i32,
-    ends: &mut Vec<(Rc<Pipe>, Side, u8)>,
-    names: &mut Vec<ServedFile>,
+    (ends, names, own): &mut Lists,
 ) -> Result<(u64, bool), i32> {
     let (space, _) = heap::source();
     let child = loader::Child::load(space, supply, file).map_err(|error| match error {
@@ -834,8 +899,15 @@ fn start_in(
     };
     let mut has_terminal = false;
     match compositor() {
+        Some(compositor) if needs.shell => {
+            give(COMPOSITOR, compositor, rights::SEND | rights::GRANT)?;
+        }
         Some(compositor) if needs.window => give(COMPOSITOR, compositor, rights::SEND)?,
-        _ if needs.console => {
+        _ => {}
+    }
+    match command.terminal {
+        Some((terminal, _)) => give(CONSOLE, terminal, rights::SEND)?,
+        None if needs.console && !(needs.window && compositor().is_some()) => {
             if let Some(shared) = terminal::share(group) {
                 let result = give(CONSOLE, shared, rights::SEND);
                 let _ = delete(shared);
@@ -845,11 +917,25 @@ fn start_in(
         }
         _ => {}
     }
+    if needs.terminal {
+        let endpoint = make(supply, kind::ENDPOINT).map_err(number_of)?;
+        **own = Some(endpoint);
+        give(CALLS, endpoint, rights::RECV)?;
+        give(ENDPOINT, endpoint, rights::SEND | rights::GRANT)?;
+    }
+    if needs.shell {
+        for (name, handle) in start::page().capabilities() {
+            if name.starts_with('/') || FOR_SHELLS.contains(&name) {
+                give(name, handle, rights::ALL)?;
+            }
+        }
+    }
     give(SPACE, child.space, rights::WRITE)?;
     for (name, needed, rights) in [
         (SERVICES, needs.services, rights::READ),
         (RESTART, needs.restart, rights::SEND),
         (POWER, needs.power, rights::SEND),
+        (ACCOUNTS, needs.accounts, rights::SEND),
     ] {
         // Without it, the program can say best what it misses.
         if needed && let Ok(handle) = start::capability(name) {
@@ -883,6 +969,16 @@ fn start_in(
         // The rest comes when it asks.
         give(POOL, supply.account.0, rights::SEND)?;
     }
+    if let Some(unknown) = &command.unknown {
+        offer_wants(command, unknown, needs, supply, |name, asker| {
+            give(name, asker, rights::SEND)
+        })?;
+    }
+    // From here on, only what it gets without a question.
+    let needs = match command.unknown {
+        None => needs,
+        Some(_) => &needs.without_wants(),
+    };
     if let Some(grant) = grant_network(needs.network, &command.arguments, supply)? {
         let result = give(NETWORK, grant, rights::SEND);
         let _ = delete(grant);
@@ -1135,6 +1231,7 @@ fn share_file(name: &Name, rights: u8) -> Option<Endpoint> {
     };
     let share = |files: &mut rt::files::Files| {
         let status = files.status(at, rest.get())?;
+        let limit = rights & WITHOUT_PRIVATE;
         let rights = status.rights & rights;
         let kind = if status.is_directory {
             flags::DIRECTORY
@@ -1142,7 +1239,7 @@ fn share_file(name: &Name, rights: u8) -> Option<Endpoint> {
             0
         };
         let open = files.open(at, rest.get(), u64::from(rights) | kind)?;
-        let grant = files.share(open, rights);
+        let grant = files.share(open, rights | limit);
         files.close(open)?;
         grant
     };
@@ -1178,9 +1275,22 @@ fn share_only(path: &str) -> Option<(String, Endpoint)> {
             let _ = paths::make_directory(&Name::new(path.as_bytes()).ok()?);
             path
         }
+        None if path == "~" => return share_own(""),
         None => String::from(path),
     };
     let grant = share_directory(&Name::new(path.as_bytes()).ok()?)?;
+    Some((path, grant))
+}
+
+/// Shares one of the user's own directories by its path in there, if it's there. All of it is
+/// everything but what is private.
+fn share_own(path: &str) -> Option<(String, Endpoint)> {
+    let home = downloads::home()?.to_str().ok()?;
+    let (path, rights) = match path {
+        "" => (String::from(home), CHANGE | WITHOUT_PRIVATE),
+        path => (alloc::format!("{home}/{path}"), CHANGE),
+    };
+    let grant = share_file(&Name::new(path.as_bytes()).ok()?, rights)?;
     Some((path, grant))
 }
 
@@ -1249,9 +1359,34 @@ pub fn look() {
         any = true;
     }
     if any {
+        end_together();
         signals::deliver(signals::SIGCHLD);
         threads::changed();
     }
+}
+
+/// Ends terminals without their shells, and shells without their terminals. Nobody waits for
+/// such a shell, so it's forgotten, but its terminal ends with the same result.
+fn end_together() {
+    let left = |children: &mut Vec<Child>| {
+        let runs = |process| {
+            let mut all = children.iter();
+            all.any(|child: &Child| child.process == process && child.result.is_none())
+        };
+        children.iter().find_map(|child| {
+            let terminal = child.terminal?;
+            match (child.result.is_none(), runs(terminal)) {
+                (true, false) => Some((child.process, signals::SIGKILL)),
+                (false, true) => Some((terminal, child.result?)),
+                _ => None,
+            }
+        })
+    };
+    while let Some((process, result)) = CHILDREN.with(left) {
+        let place = CHILDREN.with(|all| all.iter().position(|child| child.process == process));
+        finish(place.expect("it was just there"), result);
+    }
+    CHILDREN.with(|all| all.retain(|child| child.terminal.is_none() || child.result.is_none()));
 }
 
 /// For how many microseconds CPUs worked for children that ended, and that someone waited for.
@@ -1307,6 +1442,7 @@ fn signal_all(signal: i32, is_meant: impl Fn(&Child) -> bool) -> Result<(), i32>
         }
     }
     if any {
+        end_together();
         signals::deliver(signals::SIGCHLD);
         threads::changed();
     }
@@ -1605,6 +1741,7 @@ pub(crate) unsafe extern "C" fn posix_spawn(
                 directory,
                 group: attributes.map(|attributes| attributes.group),
                 unknown: None,
+                terminal: None,
             })
         })()
     };

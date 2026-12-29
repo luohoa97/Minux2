@@ -7,7 +7,7 @@ use crate::{
     lock::hold,
     posix::Time,
     processes, service,
-    system::USER_NUMBER,
+    system::user_number,
 };
 use abi::rights;
 use core::{
@@ -129,8 +129,8 @@ fn new_stat(mode: u32, number: u64, size: u64, modified: u64) -> Stat {
         number,
         links: 1,
         mode,
-        user: USER_NUMBER,
-        group: USER_NUMBER,
+        user: user_number(),
+        group: user_number(),
         padding: 0,
         special_device: 0,
         size,

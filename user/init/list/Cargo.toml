@@ -7,7 +7,6 @@ publish.workspace = true
 
 [dependencies]
 abi = { path = "../../../abi" }
-files-protocol = { path = "../../files/protocol" }
 
 [lints]
 workspace = true

@@ -95,13 +95,7 @@ fn a_list_has_what_the_file_says() {
                 },
             ],
             shares: true,
-            environment: &[
-                ("PROMPT", "a> "),
-                ("EMPTY", ""),
-                ("HOME", "/var/home/me"),
-                ("USER", "me"),
-                ("PWD", "/var/home/me"),
-            ],
+            environment: &[("PROMPT", "a> "), ("EMPTY", ""),],
             extras: &[
                 Extra::Directory("/usr", rights::READ),
                 Extra::Directory("/var/home", rights::READ),
@@ -111,6 +105,8 @@ fn a_list_has_what_the_file_says() {
             ],
             keep: Keep::Running,
             takes_users_along: true,
+            when: When::LoggedIn,
+            forgets: false,
         }
     );
     // Nothing comes from the services around it.
@@ -120,14 +116,60 @@ fn a_list_has_what_the_file_says() {
     );
 }
 
+/// Otherwise a mistake in there only shows when it boots.
+#[test]
+fn reads_the_desktops() {
+    for list in [
+        include_str!("../../weston.services"),
+        include_str!("../../../../xtask/services/lxqt"),
+    ] {
+        assert_eq!(read(list).err(), None);
+    }
+}
+
 #[test]
 fn paths_in_the_home() {
-    let full = |path| {
-        let (start, rest) = full_path(path);
-        format!("{start}{rest}")
+    assert_eq!(in_home("~/.panel"), Some("/.panel"));
+    assert_eq!(in_home("~"), Some(""));
+    assert_eq!(in_home("~me"), None);
+    assert_eq!(in_home("/usr/~"), None);
+    // Only for services that work for someone.
+    fails("user\n", "", 24);
+    fails("user\n", "login-screen\n", 24);
+    fails("user\n", "user\nlogin-screen\n", 35);
+}
+
+#[test]
+fn users_log_in() {
+    let list = |more: &str| LIST.replace("log\n", more);
+    let all = "log-in\naccounts\nforgets\nuse accounts files\n";
+    let list_with = read(&list(all)).unwrap();
+    assert!(list_with[3].forgets);
+    assert!(
+        list_with[3]
+            .extras
+            .ends_with(&[Extra::LogIn, Extra::Accounts])
+    );
+    assert!(read(&list("log-in\n")).is_err());
+    assert!(read(&list("accounts\n")).is_err());
+    // Whoever says that somebody is there can't wait for that.
+    assert!(read(&list("sessions\n")).is_err());
+    let sessions = |count: usize| {
+        let mut text = LIST.replace("virtio 2 1", "sessions");
+        text = text.replacen("program shell", "program shell\nsessions", count);
+        read(&text)
     };
-    assert_eq!(full("~/.panel"), "/var/home/me/.panel");
-    assert_eq!(full("/usr/~"), "/usr/~");
+    assert!(sessions(0).is_ok());
+    assert!(sessions(1).is_err());
+}
+
+#[test]
+fn a_program_can_know_three_callers() {
+    let text = LIST.replace("caller ps2 panel", "caller ps2 panel shell");
+    let badges = [1, 3, 5].map(client_badge);
+    let argument = badges[0] | badges[1] << 32 | badges[2] << 48;
+    assert_eq!(read(&text).unwrap()[2].argument, argument);
+    fails("caller ps2 panel", "caller ps2 panel shell files", 19);
 }
 
 /// Changes one line, and says which line has the problem then.

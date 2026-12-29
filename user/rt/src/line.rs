@@ -39,6 +39,12 @@ impl fmt::Write for Line {
     }
 }
 
+impl fmt::Display for Line {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Like `format!`, but makes a [`Line`].
 #[macro_export]
 macro_rules! line {
