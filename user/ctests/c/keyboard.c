@@ -8,7 +8,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 /* Linux key numbers. XKB adds 8. */
-enum { KEY_1 = 2, KEY_Q = 16, KEY_Z = 44, KEY_LEFTSHIFT = 42, KEY_RIGHTALT = 100, KEY_CAPSLOCK = 58 };
+enum { KEY_1 = 2, KEY_Q = 16, KEY_A = 30, KEY_BACKSLASH = 43, KEY_Z = 44, KEY_SPACE = 57, KEY_LEFTSHIFT = 42, KEY_RIGHTALT = 100, KEY_CAPSLOCK = 58 };
 
 static struct xkb_state *state;
 
@@ -21,6 +21,27 @@ static const char *typed(int key) {
     static char text[16];
     xkb_state_key_get_utf8(state, key + 8, text, sizeof text);
     return text;
+}
+
+/* Every key of a US keyboard that types something, with and without Shift. */
+static void check_rows(int is_shifted) {
+    static const struct {
+        int first;
+        const char *plain, *shifted;
+    } rows[] = {
+        {KEY_1, "1234567890-=", "!@#$%^&*()_+"},
+        {KEY_Q, "qwertyuiop[]", "QWERTYUIOP{}"},
+        {KEY_A, "asdfghjkl;'`", "ASDFGHJKL:\"~"},
+        {KEY_BACKSLASH, "\\zxcvbnm,./", "|ZXCVBNM<>?"},
+        {KEY_SPACE, " ", " "},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        const char *row = is_shifted ? rows[i].shifted : rows[i].plain;
+        for (int j = 0; row[j]; j++) {
+            const char expected[] = {row[j], 0};
+            CHECK(strcmp(typed(rows[i].first + j), expected) == 0);
+        }
+    }
 }
 
 /* `KEYBOARD_DATA` is where the layouts are, on Linux. */
@@ -46,11 +67,10 @@ int test_keyboard(void) {
     state = xkb_state_new(keymap);
     CHECK(state != NULL);
     CHECK(strcmp(typed(KEY_Z), "z") == 0);
-    /* In the library's own test layouts, some of them type whole words. */
-    for (int i = 0; i < 10; i++) {
-        const char digit[] = {"1234567890"[i], 0};
-        CHECK(strcmp(typed(KEY_1 + i), digit) == 0);
-    }
+    check_rows(0);
+    press(KEY_LEFTSHIFT, 1);
+    check_rows(1);
+    press(KEY_LEFTSHIFT, 0);
     press(KEY_LEFTSHIFT, 1);
     CHECK(strcmp(typed(KEY_Z), "Z") == 0);
     press(KEY_LEFTSHIFT, 0);
