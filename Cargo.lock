@@ -105,6 +105,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ask-permission"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "cairo",
+ "fontconfig",
+ "libwayland",
+ "minux-libc",
+ "permissions-core",
+ "pixman",
+ "rt",
+ "weston-toolkit",
+ "xkbcommon",
+]
+
+[[package]]
 name = "asn1-rs"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1322,6 +1339,22 @@ checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
 dependencies = [
  "base64",
  "serde_core",
+]
+
+[[package]]
+name = "permissions"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "minux-libc",
+ "rt",
+]
+
+[[package]]
+name = "permissions-core"
+version = "0.1.0"
+dependencies = [
+ "start-page",
 ]
 
 [[package]]

@@ -28,6 +28,8 @@
 #include "shared/weston-drm-fourcc.h"
 #include "shared/xalloc.h"
 
+#include "frame.h"
+
 /* In mHz. */
 #define REFRESH 60000
 /* How often to look for news about the screen, in milliseconds. */
@@ -103,6 +105,18 @@ to_output(struct weston_output *base)
 	if (base->destroy != output_destroy)
 		return NULL;
 	return container_of(base, struct output, base);
+}
+
+const uint32_t *
+minux_frame(struct weston_output *base, int *width, int *height)
+{
+	struct output *output = base ? to_output(base) : NULL;
+
+	if (!output || !output->pixels)
+		return NULL;
+	*width = output->mode.width;
+	*height = output->mode.height;
+	return output->pixels;
 }
 
 static int
@@ -476,6 +490,7 @@ handle(struct backend *backend, const uint64_t event[4])
 	struct timespec now;
 
 	weston_compositor_get_time(&now);
+	minux_guard_prompt(seat);
 	switch (event[0]) {
 	case KEY: {
 		struct weston_key_event key;
@@ -608,6 +623,10 @@ minux_backend_init(struct weston_compositor *compositor,
 		goto err;
 	if (!add_seat(backend)) {
 		weston_log("Can't use the keyboard and the mouse.\n");
+		goto err;
+	}
+	if (minux_allow_prompt(compositor) < 0) {
+		weston_log("There is no memory for permission prompts.\n");
 		goto err;
 	}
 	if (weston_plugin_api_register(compositor, WESTON_WINDOWED_OUTPUT_API_NAME_HEADLESS,

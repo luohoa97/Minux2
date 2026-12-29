@@ -21,6 +21,8 @@ service compositor
 program labwc
 # The panel may place itself at the edge of the screen (1), and see and control windows (2).
 argument caller ps2
+# In front of everything, and nobody else can answer.
+prompts permissions
 allow lxqt-panel 3
 allow background 1
 frames 2950
@@ -173,6 +175,7 @@ network *
 sound
 picker
 gpu gpu
+calls permissions
 accounts
 keep when-asked
 
@@ -309,6 +312,7 @@ network *
 sound
 picker
 gpu gpu
+calls permissions
 accounts
 keep when-asked
 
@@ -340,6 +344,24 @@ memory 64
 endpoint
 log
 directory ~ write
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+keep answering-slowly
+
+service permissions
+program ask-permission
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+user
+env XDG_RUNTIME_DIR /var/run
+space
+memory 64
+endpoint
+log
+directory /var/lib/permissions write
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool

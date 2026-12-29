@@ -227,6 +227,15 @@ fn incomplete_services_are_found_too() {
         list[place("weston")].argument,
         client_badge(place("ps2")) | byte("panel", 3) | byte("files", 1) << 8,
     );
+    let text = LIST.replace("panel\nframes 100", "panel\nprompts files\nframes 100");
+    let list = read(&text).unwrap();
+    assert_eq!(
+        list[place("weston")].argument,
+        client_badge(place("ps2"))
+            | client_badge(place("panel")) << 32
+            | client_badge(place("files")) << 16,
+    );
+    fails("argument caller ps2 panel", "prompts nobody", 17);
     fails("argument caller ps2 panel", "allow panel 8", 19);
     fails("argument caller ps2 panel", "allow nobody 1", 17);
     let twice = "keep when-asked

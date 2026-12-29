@@ -31,7 +31,7 @@ use rt::{
 };
 use service_list::{
     ACCOUNTS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
-    NETWORK, PICKER, SOUND, Service, Storage, When, check, client_badge, in_home,
+    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Storage, When, check, client_badge, in_home,
 };
 use virtio::LOCATION;
 
@@ -202,6 +202,7 @@ fn main(argument: usize) -> u64 {
         43 => services::LABWC_DESKTOP,
         27 => services::LABWC_ONCE,
         28 => services::LABWC_RIGHTS,
+        29 => services::WESTON_RIGHTS,
         20 => services::WITH_DAMAGE,
         30 => services::WITH_NETWORK,
         31 => services::WITH_FRAGILE_NETWORK,
@@ -362,8 +363,9 @@ impl Init {
             }
         }
         // Reading a program takes a page table for every 2 MB, each time with a spare one that
-        // nothing gets back, and there are some above those. The rest is for init's own objects.
-        let mut total = 32;
+        // nothing gets back, and there are some above those. The rest is for init's own objects,
+        // of which a long list needs more.
+        let mut total = 96;
         for (i, service) in services.iter().enumerate() {
             total += service.frames + 2;
             let is_new = !services[..i].iter().any(|s| s.loaded == service.loaded);
@@ -1153,6 +1155,7 @@ impl Init {
             Extra::Picker => shell::PICKER,
             Extra::AskForFiles if introduced => shell::PICKER,
             Extra::Window => shell::COMPOSITOR,
+            Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));
