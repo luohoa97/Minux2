@@ -1880,9 +1880,11 @@ const TESTS: &[Test] = &[
             // It reads its own files, but can't change them, and saves things. It sees none of
             // the user's.
             Type(
-                "echo private > ~/list; echo 'read x < /app/share/hop/text; echo got $x; echo saved $x >> ~/note; echo b > /app/b; read y < /var/home/me/list; echo then (count $y)' | hop\r",
+                "echo private > ~/list; echo 'read x < /app/share/hop/text; echo got $x; echo saved $x >> ~/note; echo b > /app/b; echo b > /etc/fonts/b; echo w $status; read y < /var/home/me/list; echo then (count $y)' | hop\r",
             ),
             Serial("got this is 1\r\n"),
+            // Everyone can read the fonts, but nobody gets to change them.
+            Serial("w 1\r\n"),
             Serial("then 0\r\n"),
             Type("hatpak install hop-1.hatpak\r"),
             Serial("hop 1 is installed already\r\n"),
