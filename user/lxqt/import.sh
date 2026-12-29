@@ -4,8 +4,9 @@
 # There, each package has a directory with its name from the list below. The releases are
 # those that Ubuntu has as `NAME_VERSION.orig.tar.xz`:
 #   kf6-extra-cmake-modules 6.30.0, kf6-kwindowsystem 6.30.0, layer-shell-qt 6.7.5,
-#   liblxqt 2.5.0, libqtxdg 4.5.0, lxqt-build-tools 2.5.0, lxqt-globalkeys 2.5.0,
-#   lxqt-menu-data 2.5.0, lxqt-panel 2.5.0, lxqt-themes 2.5.0, qt6-svg 6.11.2,
+#   liblxqt 2.5.0, libqtxdg 4.5.0, lxqt-build-tools 2.5.0, lxqt-config 2.5.0,
+#   lxqt-globalkeys 2.5.0, lxqt-menu-data 2.5.0, lxqt-panel 2.5.0, lxqt-qtplugin 2.5.0,
+#   lxqt-themes 2.5.0, qt6-svg 6.11.2,
 #   wayland-protocols 1.50
 # `minux.patch` has our changes. They get made in a copy for the build.
 set -eu
@@ -14,8 +15,8 @@ cd "$(dirname "$0")"
 rm -rf source
 mkdir source
 packages="kf6-extra-cmake-modules kf6-kwindowsystem layer-shell-qt liblxqt libqtxdg
-    lxqt-build-tools lxqt-globalkeys lxqt-menu-data lxqt-panel lxqt-themes qt6-svg
-    wayland-protocols"
+    lxqt-build-tools lxqt-config lxqt-globalkeys lxqt-menu-data lxqt-panel lxqt-qtplugin
+    lxqt-themes qt6-svg wayland-protocols"
 for package in $packages; do
     cp -r "$from/$package" source/
 done
@@ -26,7 +27,7 @@ rm -rf */.[a-z]* */autotests */tests */test */examples */docs */coin */dist */ut
 cp "$from/qt6-svg/.cmake.conf" qt6-svg/
 # English only for now.
 find . -name '*.ts' -delete
-find . -name '*.desktop.yaml' ! -name '*_en*' -path '*/translations/*' -delete
+find . -name '*_*.desktop.yaml' -path '*/translations/*' -delete
 rm -rf kf6-kwindowsystem/poqm
 # Parts of the panel that need something Minux doesn't have.
 for plugin in backlight colorpicker cpuload customcommand directorymenu dom kbindicator \
@@ -38,6 +39,12 @@ rm -f lxqt-panel/customcommand.png
 # library and two files of the service.
 rm -rf lxqt-globalkeys/config lxqt-globalkeys/autostart
 find lxqt-globalkeys/daemon -type f ! -name "*.client.xml" ! -name "*.native.xml" -delete
+# Settings for what Minux doesn't have, or doesn't have yet.
+for part in config-brightness config-input config-locale config-monitor; do
+    rm -rf "lxqt-config/lxqt-$part"
+done
+rm -rf lxqt-config/liblxqt-config-cursor lxqt-config/*.png lxqt-config/man lxqt-config/*/man
+rm -rf lxqt-qtplugin/src/statusnotifieritem lxqt-qtplugin/src/lxqtsystemtrayicon.*
 # 26 MB of pictures.
 rm -rf lxqt-themes/wallpapers
 find . -type d -empty -delete

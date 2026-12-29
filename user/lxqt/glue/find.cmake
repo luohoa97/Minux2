@@ -3,6 +3,13 @@
 # Stand-ins for headers that only matter with X11.
 include_directories(SYSTEM ${MINUX_GLUE}/include)
 
+# LXQt's plugin for Qt, which gives programs the look from the settings. There are no plugins
+# in files here, so each program has it inside, and with it `messages.c`.
+if(MINUX_THEME)
+    add_link_options(-Wl,-u,lxqt_theme_plugin,-u,lxqt_keep_messages)
+    string(APPEND CMAKE_CXX_STANDARD_LIBRARIES " ${MINUX_THEME}")
+endif()
+
 # Our libraries are static, so whoever uses one also has to find what that one uses.
 if(MINUX_FIND)
     find_package(Qt6 REQUIRED COMPONENTS ${MINUX_FIND})

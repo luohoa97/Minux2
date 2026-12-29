@@ -1183,6 +1183,7 @@ impl Init {
             Extra::OwnSpace => shell::SPACE,
             Extra::Memory(_) => shell::MEMORY,
             Extra::Pool if granted.is_some() => shell::POOL,
+            Extra::OwnEndpoint => shell::ENDPOINT,
             Extra::Services => shell::SERVICES,
             Extra::Restart => shell::RESTART,
             Extra::Power => shell::POWER,

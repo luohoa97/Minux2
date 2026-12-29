@@ -16,9 +16,13 @@ names="application-x-executable applications-all applications-development applic
     dialog-warning document-open document-save drive-harddisk edit-clear edit-clear-all
     edit-copy edit-cut edit-delete edit-find edit-paste edit-rename folder folder-new
     folder-open go-down go-home go-next go-previous go-up help-about internet-web-browser
-    list-add list-remove media-eject preferences-desktop preferences-other preferences-plugin
-    preferences-system process-stop system-file-manager system-lock-screen system-log-out
-    system-reboot system-shutdown system-suspend system-suspend-hibernate text-html
+    list-add list-remove media-eject preferences-desktop preferences-desktop-color
+    preferences-desktop-filetype-association preferences-desktop-font
+    preferences-desktop-icons preferences-desktop-theme preferences-other preferences-plugin
+    preferences-system process-stop
+    system-file-manager system-lock-screen system-log-out
+    system-reboot system-search
+    system-shutdown system-suspend system-suspend-hibernate text-html
     text-x-generic transform-move unknown user-desktop user-home user-trash
     utilities-terminal view-refresh window-close"
 directories=
