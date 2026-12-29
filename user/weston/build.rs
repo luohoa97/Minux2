@@ -103,10 +103,15 @@ fn main() {
         .uses("wayland")
         .uses("xkbcommon")
         .file("src/backend.c")
-        .file("src/background.c");
+        .file("src/panel.c");
     for (dir, files) in FILES {
         for file in *files {
-            library = library.file(format!("source/{dir}/{file}.c"));
+            let flags: &[&str] = match *file {
+                // Init starts that program, so Weston only waits for it.
+                "shell" => &["-Dwet_client_start=minux_wait_for_panel"],
+                _ => &[],
+            };
+            library = library.file_with(format!("source/{dir}/{file}.c"), flags);
         }
     }
     let mut generated: Vec<_> = fs::read_dir("config/generated")

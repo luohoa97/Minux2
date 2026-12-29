@@ -1,0 +1,89 @@
+//! The panel and the background of Weston's desktop: `weston-desktop-shell`, one of the
+//! programs that come with Weston 16.0.2. Its code is in `user/weston/source/`,
+//! unchanged, and uses Cairo and Weston's own small toolkit.
+//!
+//! It's a program like any other. Only that Weston knows its badge from init lets it
+//! place the panel and the background, see `user/weston/src/panel.c`.
+//!
+//! `config/generated/` has what `wayland-scanner` 1.26.0 makes from Weston's protocol for
+//! this, with `client-header`.
+
+#![no_std]
+#![no_main]
+
+use abi::Error;
+use cairo as _;
+use core::ffi::{c_char, c_int};
+use libc_shim::{compositor::use_compositor, files};
+use libwayland as _;
+use pixman as _;
+use rt::{
+    Log,
+    names::look_up,
+    service::{self, EXTRAS},
+};
+
+rt::entry!(main);
+
+/// What init's service list grants.
+const SPACE: u64 = EXTRAS;
+const MEMORY: u64 = EXTRAS + 1;
+const LOG: Log = Log(EXTRAS + 2);
+
+unsafe extern "C" {
+    fn desktop_shell_main(count: c_int, arguments: *mut *mut c_char) -> c_int;
+}
+
+/// Files that it reads, only in the memory of this program.
+const FILES: &[(&str, &[u8])] = &[
+    (
+        "/etc/xdg/weston/weston.ini",
+        include_bytes!("../../weston/weston.ini"),
+    ),
+    (
+        "/usr/share/weston/pattern.png",
+        include_bytes!("../../weston/source/data/pattern.png"),
+    ),
+    (
+        "/usr/share/weston/icon_terminal.png",
+        include_bytes!("../../weston/source/data/icon_terminal.png"),
+    ),
+];
+
+fn main(_: usize) -> u64 {
+    match run() {
+        Ok(code) => code as u64,
+        Err(error) => {
+            let _ = LOG.line(format_args!("can't start: {error:?}"));
+            1
+        }
+    }
+}
+
+fn run() -> Result<i32, Error> {
+    // SAFETY: nothing called a C function yet, and there is one thread.
+    unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
+    use_compositor(look_up("compositor").map_err(|_| Error::BadArgument)?);
+    for (path, contents) in FILES.iter().chain(weston_toolkit::FILES) {
+        files::add(path, contents).map_err(|_| Error::OutOfMemory)?;
+    }
+    xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
+    service::ready()?;
+    let mut name = *b"weston-desktop-shell\0";
+    let mut arguments = [name.as_mut_ptr().cast(), core::ptr::null_mut()];
+    // SAFETY: the argument is a C string, with a null after it, and both stay until
+    // this returns.
+    Ok(unsafe { desktop_shell_main(1, arguments.as_mut_ptr()) })
+}
+
+/// Logs text without the end of its line.
+fn print(text: &[u8]) {
+    for line in text.split(|byte| *byte == b'\n') {
+        // There are no cursors on purpose, so the compositor draws its own.
+        if line.is_empty() || line.starts_with(b"could not load cursor") {
+            continue;
+        }
+        let text = str::from_utf8(line).unwrap_or("not UTF-8");
+        let _ = LOG.line(format_args!("{text}"));
+    }
+}
