@@ -6,6 +6,7 @@
 
 mod calls;
 mod cores;
+mod faults;
 mod memory;
 mod programs;
 mod turns;
@@ -59,6 +60,7 @@ fn main(argument: usize) -> u64 {
         24 => memory::screen(&mut t),
         25 => memory::files(&mut t, init::FIRST_REGION + regions, files),
         26 => memory::registers(&mut t),
+        27 => faults::page_faults(&mut t),
         30 => cores::stress(&mut t),
         31 => turns::busy(&mut t),
         32 => turns::urgencies(&mut t),
@@ -78,7 +80,10 @@ fn check<T: PartialEq + Debug>(got: T, expected: T) {
 
 #[track_caller]
 fn ok<T, E: Debug>(result: Result<T, E>) -> T {
-    result.unwrap_or_else(|error| fail(format_args!("{error:?}")))
+    match result {
+        Ok(value) => value,
+        Err(error) => fail(format_args!("{error:?}")),
+    }
 }
 
 #[track_caller]

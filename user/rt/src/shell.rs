@@ -16,9 +16,14 @@ pub const POOL: &str = "pool";
 pub const NETWORK: &str = "network";
 /// Lets the program play [sound](crate::sound).
 pub const SOUND: &str = "sound";
+/// Lets the program use the graphics card for [3D](crate::gpu3d).
+pub const GPU: &str = "gpu";
 /// Lets the program ask the user for a file. See [`crate::picker`]. Shells get the one
 /// that introduces programs.
 pub const PICKER: &str = "picker";
+/// Lets a shell ask the user what a downloaded program may do. See [`crate::permissions`].
+/// Programs that show and forget the answers get one that can only do that.
+pub const PERMISSIONS: &str = "permissions";
 /// Starts other programs. See [`crate::launcher`].
 pub const LAUNCHER: &str = "launcher";
 /// Comes after the name of a program, and makes that the file of its needs.

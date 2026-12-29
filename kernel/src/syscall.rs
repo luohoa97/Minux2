@@ -26,6 +26,12 @@ pub fn handle(frame: *mut TrapFrame) {
     };
     // Syscalls that return nothing, or that write to the frame themselves.
     let result = match number {
+        abi::ON_FAULT => thread::on_fault(a, b),
+        abi::FAULT_DONE => match thread::fault_done(a) {
+            // SAFETY: as above. This replaces all of it, `rax` included.
+            Ok(before) => return unsafe { frame.write(before) },
+            Err(error) => Err(error),
+        },
         abi::EXIT => thread::exit(ExitStatus::Exited(a)),
         abi::YIELD => {
             thread::yield_now();
@@ -120,7 +126,17 @@ pub fn handle(frame: *mut TrapFrame) {
             abi::MAP => map(kernel, a, b, c, d).map(|()| None),
             abi::UNMAP => {
                 let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
-                kernel.unmap(space, b).map(|()| None)
+                kernel.unmap(space, b, c).map(|()| None)
+            }
+            abi::PROTECT => {
+                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let access = changed_access(d)?;
+                kernel.protect(space, b, c, access).map(|()| None)
+            }
+            abi::MOVE => {
+                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let access = changed_access(e)?;
+                kernel.move_pages(space, b, c, d, access).map(|()| None)
             }
             abi::MAP_TABLE => {
                 let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
@@ -263,7 +279,7 @@ fn retype(kernel: &mut Kernel, region: u64, kind: u64, size: u64) -> Result<u64,
     kernel.insert(table, Capability::new(Object::Memory(id)))
 }
 
-fn map(kernel: &mut Kernel, space: u64, frame: u64, page: u64, access: u64) -> Result<(), Error> {
+fn map(kernel: &mut Kernel, space: u64, handle: u64, page: u64, access: u64) -> Result<(), Error> {
     let (access, needed) = match access {
         abi::access::READ => (Access::Read, Rights::READ),
         abi::access::READ_WRITE => (Access::ReadWrite, Rights::READ.union(Rights::WRITE)),
@@ -271,9 +287,22 @@ fn map(kernel: &mut Kernel, space: u64, frame: u64, page: u64, access: u64) -> R
         _ => return Err(Error::BadArgument),
     };
     let space = kernel.find(space, Kind::Space, Rights::WRITE)?;
-    let frame = kernel.find(frame, Kind::Frame, needed)?;
-    let result = kernel.map(space, frame, page, access);
+    let frame = kernel.find(handle, Kind::Frame, needed)?;
+    let both = Rights::READ.union(Rights::WRITE);
+    let may_write = kernel.look_up(|_, table| Ok(table.lookup(handle)?.rights.contains(both)))?;
+    let result = kernel.map(space, frame, page, access, may_write);
     result.map_err(kernel::map_error)
+}
+
+/// What a program wants to do with a page that it has.
+fn changed_access(access: u64) -> Result<Access, Error> {
+    Ok(match access {
+        abi::access::READ => Access::Read,
+        abi::access::READ_WRITE => Access::ReadWrite,
+        abi::access::EXECUTE => Access::Execute,
+        abi::access::NONE => Access::None,
+        _ => return Err(Error::BadArgument),
+    })
 }
 
 fn watch(thread: u64, notification: u64) -> Result<(), Error> {

@@ -26,7 +26,7 @@ int test_programs(void);
 int test_internet(void);
 int test_wayland(void);
 int test_desktop(void);
-int test_rights(unsigned rights);
+int test_rights(unsigned rights, unsigned least);
 
 static int failures;
 

@@ -1,6 +1,6 @@
 use crate::{
     Extra, INSIDE, Keep, MAX_OPENERS, MAX_SERVICES, MAX_USES, Service, USER_ENVIRONMENT, Use,
-    check, client_badge,
+    check, client_badge, prompt_badge,
 };
 use abi::{rights, urgency};
 use core::{fmt, ops::Range};
@@ -99,6 +99,7 @@ struct Draft<'a> {
     program: Option<&'a str>,
     argument: Option<Argument<'a>>,
     allowed: [Option<(&'a str, u8)>; MAX_ALLOWED],
+    prompts: Option<&'a str>,
     frames: Option<u64>,
     urgency: Option<u64>,
     keep: Option<Keep>,
@@ -143,6 +144,7 @@ pub fn parse<'a>(
                 program: None,
                 argument: None,
                 allowed: [None; MAX_ALLOWED],
+                prompts: None,
                 frames: None,
                 urgency: None,
                 keep: None,
@@ -192,6 +194,9 @@ pub fn parse<'a>(
                 return Err(at("the caller that it allows more is too far down"));
             }
             allowed |= (badge | u64::from(rights) << 5) << (32 + 8 * i);
+        }
+        if let Some(name) = draft.prompts {
+            allowed |= prompt_badge(badge(name)?);
         }
         *service = Service {
             name: draft.name,
@@ -278,6 +283,7 @@ fn read_line<'a>(
             }
             return set(&mut draft.argument, argument);
         }
+        "prompts" => return set(&mut draft.prompts, one(rest)?),
         "allow" => {
             let (name, rights) = (next()?, small(next()?)?);
             if next().is_ok() || rights > 7 {
@@ -352,6 +358,7 @@ fn read_line<'a>(
         }),
         "file" => Extra::File(one(rest)?),
         "calls" => Extra::Calls(one(rest)?),
+        "gpu" => Extra::Gpu(one(rest)?),
         "drives" => Extra::Drives(one(rest)?),
         "directory" => {
             let path = next()?;
