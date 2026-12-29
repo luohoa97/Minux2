@@ -23,7 +23,7 @@ use crate::{
     posix::{EBADF, EINVAL, ENOSYS, getenv, set_errno},
     service, signals, terminal, threads,
 };
-use abi::{Error, FRAME_SIZE, rights};
+use abi::{Error, FRAME_SIZE, kind, rights};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{
     ffi::{CStr, c_char, c_void},
@@ -34,8 +34,11 @@ use rt::{
     files::flags,
     loader::{self, LoadError},
     network::{self, MAX_RULES, host_in, www_form},
-    object::{Status, copy, delete, make_region, reset, status, watch},
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SOUND, SPACE},
+    object::{Status, copy, delete, make, status, watch},
+    pool::{FOREVER, Supply, USABLE},
+    shell::{
+        self, COMPOSITOR, CONSOLE, MEMORY, NETWORK, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
+    },
     start::{self, Builder, Full, Mode, Needs, Network},
 };
 
@@ -55,10 +58,14 @@ pub const OWN_GROUP: i32 = 1;
 const PROGRAMS: &[u8] = b"usr/bin/";
 const NEEDS: &[u8] = b"/usr/share/needs/";
 
-/// What any other program gets. C programs start with a stack of 4 MiB.
-const UNKNOWN: &str = "console\nmemory 2048";
-/// How many frames such a program can take in all.
-const MAX_UNKNOWN: u64 = 4096;
+/// What any other program gets.
+const UNKNOWN: &str = "console\nmemory";
+
+/// How many frames such a program can take in all: a quarter of what there is.
+fn limit_of_unknown() -> Result<u64, i32> {
+    let usage = heap::pool().ok_or(ENOSYS)?.usage().map_err(number_of)?;
+    Ok(usage.total / 4)
+}
 
 /// Whether a program came with the system. This is about where it is, not what it's
 /// called, so a download that has the name of another program gets nothing from that.
@@ -72,10 +79,12 @@ const FILE: &str = "fd:";
 const MORE: &str = "fd+";
 
 struct Child {
+    name: String,
     process: i32,
     group: i32,
     thread: u64,
-    slot: usize,
+    /// The number of its account in the pool.
+    account: u64,
     /// Its ends of pipes.
     ends: Vec<(Rc<Pipe>, Side, u8)>,
     has_terminal: bool,
@@ -83,23 +92,7 @@ struct Child {
     result: Option<i32>,
 }
 
-/// Memory for one program at a time.
-struct Slot {
-    region: u64,
-    frames: u64,
-    state: State,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum State {
-    Free,
-    Used,
-    /// The program is gone, but something from there is still in use.
-    Stuck,
-}
-
 static CHILDREN: Local<Vec<Child>> = Local::new(Vec::new());
-static SLOTS: Local<Vec<Slot>> = Local::new(Vec::new());
 static NEXT: Local<i32> = Local::new(OWN_GROUP + 1);
 /// Programs that were started last, by the number of their file.
 static CACHE: Local<Vec<(u64, Rc<Vec<u8>>)>> = Local::new(Vec::new());
@@ -324,7 +317,7 @@ fn read_all(name: &Name) -> Result<(u64, Rc<Vec<u8>>), i32> {
     {
         return Ok(found);
     }
-    if !is_installed(name) && status.size > MAX_UNKNOWN * FRAME_SIZE {
+    if !is_installed(name) && status.size > limit_of_unknown()? * FRAME_SIZE {
         return Err(ENOMEM);
     }
     let size = status.size as usize;
@@ -365,55 +358,18 @@ fn needs_of(name: &Name) -> Result<Rc<Vec<u8>>, i32> {
     read_all(&path).map(|(_, text)| text).map_err(|_| EACCES)
 }
 
-/// Finds memory for a program that takes so many frames.
-fn take_slot(frames: u64) -> Result<usize, i32> {
-    let memory = start::capability(PROGRAM_MEMORY).map_err(|_| ENOSYS)?;
-    SLOTS.with(|slots| {
-        for slot in slots.iter_mut().filter(|slot| slot.state == State::Stuck) {
-            if reset(slot.region).is_ok() {
-                slot.state = State::Free;
-            }
-        }
-        let fits = slots
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| slot.state == State::Free && slot.frames >= frames);
-        if let Some((number, _)) = fits.min_by_key(|(_, slot)| slot.frames) {
-            slots[number].state = State::Used;
-            return Ok(number);
-        }
-        // Programs of about the same size can use it again.
-        let mut region = Err(Error::OutOfMemory);
-        for frames in [frames.next_multiple_of(256), frames] {
-            region = region.or_else(|_| make_region(memory, frames).map(|new| (new, frames)));
-        }
-        if region.is_err() && slots.iter().all(|slot| slot.state == State::Free) {
-            // It's all free, but in pieces that are too small.
-            for slot in slots.drain(..) {
-                let _ = delete(slot.region);
-            }
-            reset(memory).map_err(|_| ENOMEM)?;
-            region = make_region(memory, frames).map(|new| (new, frames));
-        }
-        let (region, frames) = region.map_err(|_| ENOMEM)?;
-        slots.push(Slot {
-            region,
-            frames,
-            state: State::Used,
-        });
-        Ok(slots.len() - 1)
-    })
+/// Whether this program can start others at all.
+pub fn can_start() -> bool {
+    let programs = Name::new(PROGRAMS);
+    heap::pool().is_some() && programs.is_ok_and(|name| matches!(files::find(&name), Ok(Some(_))))
 }
 
-/// Ends whatever runs there.
-fn free_slot(number: usize) {
-    SLOTS.with(|slots| {
-        let slot = &mut slots[number];
-        slot.state = match reset(slot.region) {
-            Ok(()) => State::Free,
-            Err(_) => State::Stuck,
-        };
-    });
+/// Ends whatever runs with this account.
+fn end_account(number: u64) {
+    if let Some(pool) = heap::pool() {
+        // What others still use goes back when they are done.
+        let _ = pool.end(number);
+    }
 }
 
 struct Command<'a> {
@@ -469,21 +425,32 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
         .ok()
         .and_then(|text| Needs::parse(text).ok());
     let needs = needs.ok_or(ENOEXEC)?;
-    // Some more is for the grant of the network, and for the region itself.
-    let frames = loader::frames_for(&file).map_err(|_| ENOEXEC)? + needs.memory + 8;
-    if command.unknown.is_some() && frames > MAX_UNKNOWN {
+    let own = loader::frames_for(&file).map_err(|_| ENOEXEC)?;
+    // Some more is for the grant of the network, and for the piece that comes with it.
+    let own = own + 8 + USABLE;
+    let pool = heap::pool().ok_or(ENOSYS)?;
+    let limit = match command.unknown {
+        None => needs.memory.unwrap_or(0).saturating_add(own),
+        Some(_) => limit_of_unknown()?,
+    };
+    if own > limit {
         return Err(ENOMEM);
     }
-    let slot = take_slot(frames)?;
-    let region = SLOTS.with(|slots| slots[slot].region);
+    let opened = pool.open(limit).map_err(number_of)?;
+    // Everything that it has comes from there, and goes back when it ends.
+    let supply = Supply::new(opened.account);
     let mut ends = Vec::new();
-    match start_in(region, &file, &needs, &command, &mut ends) {
+    let started = start_in(&supply, &file, &needs, &command, &mut ends);
+    drop(supply);
+    let _ = delete(opened.account.0);
+    match started {
         Ok((thread, has_terminal)) => Ok(CHILDREN.with(|children| {
             let process = NEXT.with(|next| {
                 *next = next.checked_add(1).unwrap_or(OWN_GROUP + 2);
                 *next - 1
             });
             children.push(Child {
+                name: name_of(&command).into(),
                 process,
                 group: match command.group {
                     None => OWN_GROUP,
@@ -491,7 +458,7 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
                     Some(group) => group,
                 },
                 thread,
-                slot,
+                account: opened.number,
                 ends,
                 has_terminal,
                 result: None,
@@ -500,7 +467,7 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
         })),
         Err(error) => {
             release(&ends);
-            free_slot(slot);
+            end_account(opened.number);
             Err(error)
         }
     }
@@ -537,16 +504,49 @@ fn compositor() -> Option<u64> {
     shared.or_else(|| start::capability(COMPOSITOR).ok())
 }
 
+/// What `pstree` calls a program.
+fn name_of<'a>(command: &'a Command) -> &'a str {
+    let name = command.arguments.first().map_or("", String::as_str);
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// A page for [`Programs`](rt::services::Programs), in the memory of the new program. That
+/// one is the last on it.
+fn names_of_programs(command: &Command, supply: &Supply) -> Result<u64, Error> {
+    let own = start::page().arguments().next();
+    let own = own.and_then(|name| name.to_str().ok()).unwrap_or("");
+    let mut names = Vec::from([String::from(own)]);
+    CHILDREN.with(|children| {
+        let running = children.iter().filter(|child| child.result.is_none());
+        names.extend(running.map(|child| child.name.clone()));
+    });
+    names.push(name_of(command).into());
+    let mut text = String::new();
+    for name in &names {
+        // A line has only one name, whatever is in that.
+        let line: String = name.chars().filter(|c| !c.is_control()).take(32).collect();
+        // The page has to end with a zero.
+        if text.len() + line.len() + 2 > FRAME_SIZE as usize {
+            break;
+        }
+        text += &line;
+        text.push('\n');
+    }
+    let page = make(supply, kind::FRAME)?;
+    loader::fill(heap::source().0, page, 0, text.as_bytes())?;
+    Ok(page)
+}
+
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
 fn start_in(
-    region: u64,
+    supply: &Supply,
     file: &[u8],
     needs: &Needs,
     command: &Command,
     ends: &mut Vec<(Rc<Pipe>, Side, u8)>,
 ) -> Result<(u64, bool), i32> {
     let (space, _) = heap::source();
-    let child = loader::Child::load(space, region, file).map_err(|error| match error {
+    let child = loader::Child::load(space, supply, file).map_err(|error| match error {
         LoadError::BadProgram => ENOEXEC,
         LoadError::Kernel(error) => number_of(error),
     })?;
@@ -584,13 +584,31 @@ fn start_in(
         _ => {}
     }
     give(SPACE, child.space, rights::WRITE)?;
-    if needs.memory > 0 {
-        let memory = make_region(region, needs.memory).map_err(number_of)?;
+    for (name, needed, rights) in [
+        (SERVICES, needs.services, rights::READ),
+        (RESTART, needs.restart, rights::SEND),
+        (POWER, needs.power, rights::SEND),
+    ] {
+        // Without it, the program can say best what it misses.
+        if needed && let Ok(handle) = start::capability(name) {
+            give(name, handle, rights)?;
+        }
+    }
+    if needs.programs {
+        let page = names_of_programs(command, supply).map_err(number_of)?;
+        let result = give(shell::PROGRAMS, page, rights::READ);
+        let _ = delete(page);
+        result?;
+    }
+    if needs.memory.is_some() {
+        let memory = supply.account.take(FOREVER).map_err(number_of)?;
         let result = give(MEMORY, memory, rights::WRITE);
         let _ = delete(memory);
         result?;
+        // The rest comes when it asks.
+        give(POOL, supply.account.0, rights::SEND)?;
     }
-    if let Some(grant) = grant_network(needs.network, &command.arguments, region)? {
+    if let Some(grant) = grant_network(needs.network, &command.arguments, supply)? {
         let result = give(NETWORK, grant, rights::SEND);
         let _ = delete(grant);
         result?;
@@ -799,7 +817,11 @@ fn share_only(path: &str) -> Option<(String, Endpoint)> {
 
 /// Lets a program reach the computers that it needs. Without any in its arguments, that
 /// can be none.
-fn grant_network(needs: Network, arguments: &[String], region: u64) -> Result<Option<u64>, i32> {
+fn grant_network(
+    needs: Network,
+    arguments: &[String],
+    supply: &Supply,
+) -> Result<Option<u64>, i32> {
     let Ok(all) = start::capability(NETWORK) else {
         return Ok(None);
     };
@@ -827,7 +849,7 @@ fn grant_network(needs: Network, arguments: &[String], region: u64) -> Result<Op
         return Err(E2BIG);
     }
     let (space, _) = heap::source();
-    match network::share(Endpoint(all), &rules, space, region) {
+    match network::share(Endpoint(all), &rules, space, supply) {
         Ok(grant) => Ok(Some(grant)),
         // The service may come back, and the program can say best what it misses.
         Err(network::Failure::Unreachable) => Ok(None),
@@ -862,14 +884,14 @@ pub fn look() {
 
 /// Takes back everything that a program had, which ends it if it still runs.
 fn finish(number: usize, result: i32) {
-    let (thread, slot, ends, has_terminal) = CHILDREN.with(|children| {
+    let (thread, account, ends, has_terminal) = CHILDREN.with(|children| {
         let child = &mut children[number];
         child.result = Some(result);
         let ends = core::mem::take(&mut child.ends);
-        (child.thread, child.slot, ends, child.has_terminal)
+        (child.thread, child.account, ends, child.has_terminal)
     });
     let _ = delete(thread);
-    free_slot(slot);
+    end_account(account);
     release(&ends);
     if has_terminal {
         terminal::take_back(result & 0x7f != 0);

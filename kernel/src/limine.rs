@@ -75,6 +75,12 @@ struct DateResponse {
 }
 
 #[repr(C)]
+struct TablesResponse {
+    revision: u64,
+    address: u64,
+}
+
+#[repr(C)]
 struct DirectMapResponse {
     revision: u64,
     offset: u64,
@@ -138,7 +144,13 @@ pub struct RegionKind(u64);
 #[allow(non_upper_case_globals)] // reads like the enum it would be, if unknown values were allowed
 impl RegionKind {
     pub const Usable: Self = Self(0);
+    /// Whatever the firmware keeps, tables included.
+    pub const Reserved: Self = Self(1);
+    pub const AcpiTables: Self = Self(2);
+    pub const AcpiMemory: Self = Self(3);
     pub const Bootloader: Self = Self(5);
+    /// Reserved memory that the bootloader mapped.
+    pub const ReservedMapped: Self = Self(8);
 }
 
 #[repr(C)]
@@ -162,6 +174,11 @@ static CMDLINE: Request<CmdlineResponse> =
 #[used]
 #[unsafe(link_section = ".limine_requests")]
 static DATE: Request<DateResponse> = Request::new([0x5027_46e1_84c0_88aa, 0xfbc5_ec83_e632_7893]);
+
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static TABLES: Request<TablesResponse> =
+    Request::new([0xc5e7_7b6b_397e_7b43, 0x2763_7845_accd_cf3c]);
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]
@@ -196,6 +213,11 @@ pub fn base_revision_supported() -> bool {
 /// When the computer started, in seconds since 1970, by its battery-backed clock.
 pub fn date_at_boot() -> Option<u64> {
     u64::try_from(DATE.response()?.seconds).ok()
+}
+
+/// The physical address where the firmware's ACPI tables start.
+pub fn firmware_tables() -> Option<u64> {
+    TABLES.response()?.address.checked_sub(direct_map_offset()?)
 }
 
 /// Where Limine maps physical address 0.

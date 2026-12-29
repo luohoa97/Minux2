@@ -10,7 +10,7 @@
 use crate::{
     Endpoint, Extra, Message, Notification,
     loader::add_tables,
-    object::{copy, delete, map},
+    object::{Source, copy, delete, map},
 };
 use abi::{Error, FRAME_SIZE, access, rights};
 
@@ -85,7 +85,7 @@ impl Sound {
         may_play: Endpoint,
         (news, bits): (Notification, u64),
         space: u64,
-        memory: u64,
+        memory: impl Source,
         address: u64,
     ) -> Result<Self, Failure> {
         let ask = |endpoint: Endpoint, label, send| {

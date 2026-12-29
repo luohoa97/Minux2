@@ -22,7 +22,7 @@
 use crate::{
     Endpoint, Extra, Message,
     loader::add_tables,
-    object::{delete, make, map},
+    object::{Source, delete, make, map},
 };
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use core::{arch::asm, num::NonZeroU32};
@@ -72,7 +72,7 @@ impl Files {
     pub unsafe fn connect(
         grant: Endpoint,
         space: u64,
-        memory: u64,
+        memory: impl Source,
         address: u64,
     ) -> Result<(Self, Open), Failure> {
         // Only the handle to this is deleted below. The object stays until the
@@ -363,6 +363,17 @@ pub fn grant(
     };
     let reply = root.call_with_for(request, extra, limit)?;
     Ok(reply.capability.filter(|_| reply.message.label == OK))
+}
+
+/// Makes sure that everything written so far stays on the disk, with the [`ROOT`]
+/// capability. Nobody can change anything afterwards, so it's for the very end. Returns
+/// whether it worked.
+pub fn sync(root: Endpoint, limit: NonZeroU32) -> Result<bool, Error> {
+    let request = Message {
+        label: SYNC,
+        ..Message::default()
+    };
+    Ok(root.call_for(request, limit)?.label == OK)
 }
 
 /// Memory that the service and a program share. The other side can change it at any
