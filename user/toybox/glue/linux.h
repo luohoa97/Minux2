@@ -44,3 +44,16 @@ struct flock {
 long pathconf(const char *path, int what);
 long sysconf(int what);
 locale_t uselocale(locale_t locale);
+long long atoll(const char *text);
+uid_t geteuid(void);
+
+/* The commands here never call these, so they don't exist. The code that would is left
+   out of the program, but it still has to compile. */
+long syscall(long number, ...);
+int getentropy(void *to, size_t size);
+int lchown(const char *path, uid_t user, gid_t group);
+int setuid(uid_t user);
+int setgid(gid_t group);
+int chroot(const char *path);
+pid_t vfork(void);
+int execv(const char *path, char *const arguments[]);
