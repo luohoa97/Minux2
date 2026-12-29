@@ -16,6 +16,7 @@ int test_pictures(void);
 int test_drawing(void);
 int test_files(void);
 int test_fonts(void);
+int test_layout(void);
 int test_keyboard(void);
 int test_memory(void);
 int test_unicode_and_dates(void);
@@ -24,6 +25,8 @@ int test_threads(void);
 int test_programs(void);
 int test_internet(void);
 int test_wayland(void);
+int test_desktop(void);
+int test_rights(unsigned rights);
 
 static int failures;
 

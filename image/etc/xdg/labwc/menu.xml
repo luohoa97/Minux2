@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<!-- What a right click on the desktop shows. See labwc-menu(5). -->
+<openbox_menu>
+  <menu id="root-menu">
+    <item label="Terminal">
+      <action name="Execute" command="/usr/bin/weston-terminal" />
+    </item>
+  </menu>
+</openbox_menu>

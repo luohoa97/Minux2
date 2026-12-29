@@ -159,7 +159,7 @@ const fn place(i: usize) -> u64 {
 }
 
 /// The lower half of the argument picks the service list. Init ends
-/// when all programs that run once have, except with lists 0, 5, 9, 19, 21 and 38, which are for
+/// when all programs that run once have, except with lists 0, 5, 9, 19, 21, 40 and 43, which are for
 /// people to watch. List 0 comes from a file of the image.
 fn main(argument: usize) -> u64 {
     let argument = argument as u64;
@@ -187,6 +187,9 @@ fn main(argument: usize) -> u64 {
         17 => services::WITH_FRAGILE_DISK,
         18 => services::WESTON_ONCE,
         19 => services::WESTON_DESKTOP,
+        43 => services::LABWC_DESKTOP,
+        27 => services::LABWC_ONCE,
+        28 => services::LABWC_RIGHTS,
         20 => services::WITH_DAMAGE,
         30 => services::WITH_NETWORK,
         31 => services::WITH_FRAGILE_NETWORK,
@@ -206,7 +209,7 @@ fn main(argument: usize) -> u64 {
         42 => services::C_MEMORY,
         _ => services::CIRCLE,
     };
-    let watched = matches!(list, 0 | 5 | 9 | 19 | 21 | 40);
+    let watched = matches!(list, 0 | 5 | 9 | 19 | 21 | 40 | 43);
     let result = match list {
         0 => run_own_list(regions, files),
         _ => start(chosen, regions, files, !watched),

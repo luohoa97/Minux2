@@ -10,6 +10,7 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
+cargo xtask run labwc # with labwc instead of Weston, the start of a bigger desktop
 cargo xtask run easton # with our own small compositor instead of Weston
 cargo xtask run console # without windows: the shell has the whole screen
 cargo xtask run headless # without a screen: the shell is in your terminal
@@ -24,7 +25,7 @@ cargo xtask test snake # only the tests with this in their name
 
 `run` gives Minux 2 GB of memory, and boots into fish in a window. Type `snake` or `doom` to play, or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
-`run` also connects Minux to the internet, through QEMU. Try `ping example.com`, `wget -O - https://example.com/` or `netsurf example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but it can't follow a link to any other. The browser, `netsurf`, can reach every public computer, but none in your own network. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it. One test builds a C program, for which it needs `clang`, `lld` and `make`.
+`run` also connects Minux to the internet, through QEMU. Try `ping example.com`, `curl https://example.com/` or `netsurf example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `curl` and `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but they can't follow a link to any other. The browser, `netsurf`, can reach every public computer, but none in your own network. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it. One test builds a C program, for which it needs `clang`, `lld` and `make`.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -66,23 +67,26 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/memory/` | Has all memory that no service has for itself, and gives it to programs while they run. Who has what is in `core/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
-| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys, sound and a clock |
+| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock |
 | `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they were handed that directory, and connect them with pipes. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
-| `user/curl/` | [curl](https://curl.se) 8.24.0, only the library and only for `http://` and `https://`. NetSurf needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version |
+| `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/netsurf/` | [NetSurf](https://www.netsurf-browser.org), the browser, with the libraries it comes with. What is in `source/` is unchanged, `generated/` has what their build makes, and `import.sh` brings a newer version. `glue/` gives it a window |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
 | `user/zlib/`, `user/libpng/` | [zlib](https://zlib.net) 1.3.1 and [libpng](http://www.libpng.org/pub/png/libpng.html) 1.6.57, for PNG pictures. Cairo and NetSurf need them |
 | `user/libjpeg/` | [libjpeg-turbo](https://libjpeg-turbo.org) 3.2.2, for JPEG pictures, without its assembly. NetSurf needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/freetype/`, `user/fontconfig/`, `user/expat/` | [FreeType](https://freetype.org) 2.15.0, which draws the characters of font files, and [fontconfig](https://www.freedesktop.org/wiki/Software/fontconfig/) 2.17.1, which finds the file for a name such as `monospace`. It reads its settings with [Expat](https://libexpat.github.io) 2.11.0. Cairo needs them |
+| `user/harfbuzz/` | [HarfBuzz](https://harfbuzz.github.io) 12.3.2, which picks and places the letters of a text. Pango and Qt need it. It's written in C++, but needs no C++ library |
 | `user/weston-settings/` | Finds Weston's settings, or the first ones if those are bad |
 | `user/weston-toolkit/`, `user/weston-panel/`, `user/weston-terminal/` | What Weston's own programs share, the one that draws the panel and the background, and the terminal. Their code is in `user/weston/source/` |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
 | `user/libwayland/` | [libwayland](https://wayland.freedesktop.org) 1.26.0, for compositors and windows written in C. For Weston too. Easton and the Rust programs use `wayland/` |
 | `user/weston/` | [Weston](https://gitlab.freedesktop.org/wayland/weston) 16.0.2, the reference compositor for Wayland that shows the desktop. The code in `source/` is unchanged, and `src/` has its backend for the screen, the keyboard and the mouse |
 | `user/build-c/` | Compiles C code for Minux, for build scripts. Needs `cc` and `ar` |
+| `user/labwc/`, `user/wlroots/` | [labwc](https://labwc.github.io) 0.20.3, the compositor that LXQt will run on, and [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.20.2, which does most of its work. `user/wlroots/src/` has the backend for the screen, the keyboard and the mouse, and `user/labwc/src/` decides what each program may do |
+| `user/glib/`, `user/pango/`, `user/fribidi/`, `user/libxml2/` | [GLib](https://docs.gtk.org/glib/) 2.90.3 with GObject, [Pango](https://www.gtk.org/docs/architecture/pango) 1.58.3, which lays out text in any language, [FriBidi](https://github.com/fribidi/fribidi) 1.0.16 for text from right to left, and [libxml2](https://gitlab.gnome.org/GNOME/libxml2) 2.15.4. labwc needs them |
 | `user/ctests/` | Tests the C library, Pixman, Cairo, libxkbcommon and libwayland, with tests written in C |
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
 | `xtask/` | Build, image, run and test commands, and the fake internet for tests |
@@ -140,6 +144,14 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 - There is no Xwayland. The panel can only start the terminal and the browser, because init gave it nothing else. More `[launcher]` sections in `weston.ini` do nothing.
 - It draws with Pixman, on the CPU.
 
+## labwc
+
+`cargo xtask run labwc` starts labwc instead of Weston. LXQt can run on it, which is the plan. Until then there is no panel and no wallpaper. A right click on the desktop opens a menu for a terminal, and so does Super+Enter. Windows can be dragged, resized, maximized and minimized. Alt+Space opens a window's menu, and Alt+Tab goes through the windows and brings back minimized ones. Its settings are `rc.xml` and `menu.xml` in `/etc/xdg/labwc/`, in the format of [labwc-config(5)](https://labwc.github.io/labwc-config.5.html).
+
+- On Linux, every program can ask labwc for screenshots, or for control of all windows. Here a program sees only its own windows, unless init's service list gives it one of three rights: to place panels and other layers, to see and control all windows, or to take screenshots. Nobody can press keys for someone else, or read what others copied without being pasted into. `user/labwc/src/glue.c` has the list.
+- Menus and keys can only start the programs that init knows, for now the terminal.
+- It draws with Pixman, on the CPU.
+
 ## NetSurf
 
 The round button in the panel opens it, or `netsurf example.com` in the shell. It only runs with Weston, where it's also the default browser: `BROWSER` says so, and fish's `help` opens its pages there. `browser example.com` does the same as `netsurf`, but the prompt comes right back.
@@ -168,7 +180,7 @@ A program can play sound if it was handed a capability for that. In the shell, t
 
 `cargo xtask run` tries which way of playing sound works in your QEMU: PipeWire, PulseAudio, ALSA or SDL. If none does, it says so, and Minux is silent. On Fedora, QEMU needs the package `qemu-audio-pipewire` or `qemu-audio-pa` for that.
 
-- Doom has sound effects, but no music yet.
+- Doom's music comes from an imitation of the sound chip on cards from 1994, the way most people heard it then.
 - There is no volume control inside Minux.
 
 ## Files
@@ -234,7 +246,7 @@ clang --config=$config hello.c -o hello
 
 With Make and most `configure` scripts, `CC="clang --config=$config"` is enough. CMake takes `-DCMAKE_TOOLCHAIN_FILE=.../share/cmake/minux.cmake`, and Meson `--cross-file .../share/meson/minux.ini`. `examples/c/` has a program with files for all three. Lua, bzip2, bc, expat and PCRE2 build and run without changes.
 
-A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goes a file `/usr/share/needs/NAME.needs` that says what it gets, since it can't have anything else. `console` lets it write in the terminal, and `memory 2048` gives it 8 MiB, which is about the least for a C program. Files need an `arguments` line, as in `user/toybox/toybox.needs`.
+A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goes a file `/usr/share/needs/NAME.needs` that says what it gets, since it can't have anything else. `console` lets it write in the terminal, and `memory` lets it have as much as it needs, which every C program should have. Files need an `arguments` line, as in `user/toybox/toybox.needs`.
 
 Not there: `fork`, dynamic libraries, `popen`, `wordexp`, and languages other than English in messages. A C++ program needs a C++ library of its own.
 
@@ -256,7 +268,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 
 - An image can only have files in `/usr`, `/etc` and `/var`. `/usr` is read-only and checked, like in Minux itself. `/etc` has the default settings, and `/var` what an empty disk starts with.
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
-- `/usr/lib/minux/mode` says what starts: `weston` (the default), `easton`, `console` or `headless`. A distro can't have its own list of services yet, because that list is part of init.
+- `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. A distro can't have its own list of services yet, because that list is part of init.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
 - Wallpapers are PNG files in `/usr/share/backgrounds/`, with up to about 2560x1440 pixels. One that is broken or too large leaves a plain color. Weston, its panel and its terminal can read the settings, and only the panel the wallpapers, but nothing else in `/etc` or `/usr`.
 - Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
@@ -329,13 +341,13 @@ Commands such as `cat` get only the files in their arguments, so `cat file.txt` 
 
 The limits of all that:
 
-- `wget` gets the whole current directory, to save its file there.
+- `wget` and `curl` get the whole current directory, to save files there.
 - Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.
 - There is no `kill` command, because a program can't reach others that it didn't start. Use `fg` and then Ctrl-C.
 - Fish can only start what is in `/usr/bin`, and scripts for a program there. It doesn't know programs that you add to `/var`.
 - Its manuals and translations aren't built in, and `help` has no browser to open.
-- `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it.
-- `pstree` shows what you started in the same terminal, but not what runs in others.
+- `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it. For the same reason, it waits until the server hangs up, which can take seconds after the last byte. `curl` does neither.
+- `pstree` was part of our old shell, so it's not there for now.
 - Our own terminal, in Easton and without windows, shows only ASCII and can't scroll back. Weston's can, with the wheel.
 - At the serial port, Minux can't know the terminal's size and assumes 80 by 24 characters. If nothing reads the port's output, its driver stops, and init restarts it with the shell.
 - US keyboard layout only.
@@ -357,8 +369,9 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 
 - [Fish](https://github.com/fish-shell/fish-shell/blob/4.10.0/COPYING) is under the GPL 2 only, and so is our change to it in `user/fish/minux.patch`. It's a program of its own, and only the parts of Minux with the MIT license are built into it.
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
+- [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
-- [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it.
+- [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.
 - JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses, and so do the [keyboard layouts](user/xkbcommon/data/README.md). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
 - The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), its regular expressions the 2-clause BSD license, and some of its mathematics a similar one from Sun.
