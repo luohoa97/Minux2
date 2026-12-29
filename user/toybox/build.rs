@@ -12,6 +12,8 @@ fn main() {
     // so that those nobody calls don't need the rest of Linux.
     let mut library = Library::new()
         // It has one of these on purpose.
+        // Its own build does that too. Without it, `cksum` reads outside of its table.
+        .flag("-funsigned-char")
         .flag("-Wno-discarded-qualifiers")
         .flag("-include")
         .flag(&format!("{dir}/glue/linux.h"))

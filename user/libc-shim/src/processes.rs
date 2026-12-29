@@ -1176,6 +1176,15 @@ unsafe extern "C" fn execvp(name: *const c_char, arguments: *const *const c_char
 }
 
 /// # Safety
+/// As in C.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn execv(path: *const c_char, arguments: *const *const c_char) -> i32 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    unsafe { execve(path, arguments, crate::posix::environment()) }
+}
+
+/// # Safety
 /// `actions` must be valid for a write.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn posix_spawn_file_actions_init(actions: *mut Actions) -> i32 {

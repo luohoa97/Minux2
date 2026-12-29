@@ -1,6 +1,10 @@
 /* Part of Minux's C library. */
 #pragma once
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define RTLD_LAZY 1
 #define RTLD_NOW 2
 #define RTLD_NOLOAD 4
@@ -14,3 +18,7 @@ void *dlopen(const char *path, int flags);
 void *dlsym(void *library, const char *name);
 int dlclose(void *library);
 char *dlerror(void);
+
+#ifdef __cplusplus
+}
+#endif

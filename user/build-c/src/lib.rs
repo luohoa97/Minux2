@@ -36,6 +36,8 @@ const FLAGS: &[&str] = &[
     "-fcf-protection=none",
     "-fno-asynchronous-unwind-tables",
     "-U_FORTIFY_SOURCE",
+    // See `math.h`.
+    "-DMINUX_IN_RUST",
     // GCC 14 and later refuse these anyway. Older ones only warn, which nobody sees.
     "-Werror=implicit-function-declaration",
     "-Werror=implicit-int",

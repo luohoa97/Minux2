@@ -147,12 +147,12 @@ pub fn special(name: &Name) -> Option<What> {
     }
 }
 
-const O_ACCESS: i32 = 3;
+pub const O_ACCESS: i32 = 3;
 const O_WRONLY: i32 = 1;
 const O_RDWR: i32 = 2;
-const O_CREAT: i32 = 0o100;
-const O_EXCL: i32 = 0o200;
-const O_TRUNC: i32 = 0o1000;
+pub const O_CREAT: i32 = 0o100;
+pub const O_EXCL: i32 = 0o200;
+pub const O_TRUNC: i32 = 0o1000;
 const O_APPEND: i32 = 0o2000;
 /// The same as `SOCK_NONBLOCK`, `EFD_NONBLOCK` and so on.
 pub const O_NONBLOCK: i32 = 0o4000;
@@ -287,6 +287,16 @@ unsafe extern "C" fn openat(directory: i32, name: *const c_char, flags: i32) -> 
     let name = unsafe { name_at(directory, name) };
     name.and_then(|name| open_path(name, flags))
         .unwrap_or_else(fail)
+}
+
+/// The flags could only ask for what every new file has, or for nothing that matters here.
+///
+/// # Safety
+/// As for [`mkstemp`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mkostemp(name: *mut c_char, _flags: i32) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { mkstemp(name) }
 }
 
 /// Makes a new file, with letters in place of the six X at the end of the name.
@@ -638,7 +648,7 @@ extern "C" fn dup(number: i32) -> i32 {
 
 /// Makes `new` stand for the same as `number`, and closes what it was before.
 #[unsafe(no_mangle)]
-extern "C" fn dup2(number: i32, new: i32) -> i32 {
+pub extern "C" fn dup2(number: i32, new: i32) -> i32 {
     let _lock = hold();
     let _changed = Changed;
     let open = match get(number) {

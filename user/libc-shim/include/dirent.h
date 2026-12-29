@@ -3,6 +3,10 @@
 
 #include <sys/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define DT_UNKNOWN 0
 #define DT_DIR 4
 #define DT_REG 8
@@ -27,3 +31,12 @@ int closedir(DIR *directory);
 int alphasort(const struct dirent **a, const struct dirent **b);
 int scandir(const char *path, struct dirent ***result, int (*wanted)(const struct dirent *),
             int (*compare)(const struct dirent **, const struct dirent **));
+int versionsort(const struct dirent **a, const struct dirent **b);
+#define DT_FIFO 1
+#define DT_CHR 2
+#define DT_BLK 6
+#define DT_SOCK 12
+
+#ifdef __cplusplus
+}
+#endif

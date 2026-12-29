@@ -3,6 +3,10 @@
 
 #include <locale.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef int nl_item;
 
 #define ABDAY_1 0x20000
@@ -69,3 +73,10 @@ typedef int nl_item;
 #define NOEXPR 0x50001
 
 char *nl_langinfo(nl_item item);
+char *nl_langinfo_l(nl_item item, locale_t locale);
+#define NOSTR 0x50003
+#define YESSTR 0x50002
+
+#ifdef __cplusplus
+}
+#endif
