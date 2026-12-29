@@ -61,6 +61,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+use panel panel
 takes-users-along
 env XDG_RUNTIME_DIR /var/run
 space
@@ -82,6 +83,7 @@ use compositor compositor
 use files files
 use network net
 use sound sound
+use picker picker
 shares
 env HOME /var/users/me
 env USER me
@@ -102,6 +104,7 @@ directory /var/users write
 directory /var/tmp write
 network *
 sound
+picker
 keep when-asked
 
 service disk
@@ -182,6 +185,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+use panel panel
 takes-users-along
 env XDG_RUNTIME_DIR /var/run
 space
@@ -203,6 +207,7 @@ use compositor compositor
 use files files
 use network net
 use sound sound
+use picker picker
 shares
 env HOME /var/users/me
 env USER me
@@ -223,6 +228,7 @@ directory /var/users write
 directory /var/tmp write
 network *
 sound
+picker
 keep when-asked
 
 service terminal-3
@@ -231,6 +237,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+use panel panel
 takes-users-along
 env XDG_RUNTIME_DIR /var/run
 space
@@ -252,6 +259,7 @@ use compositor compositor
 use files files
 use network net
 use sound sound
+use picker picker
 shares
 env HOME /var/users/me
 env USER me
@@ -272,6 +280,7 @@ directory /var/users write
 directory /var/tmp write
 network *
 sound
+picker
 keep when-asked
 
 service terminal-4
@@ -280,6 +289,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+use panel panel
 takes-users-along
 env XDG_RUNTIME_DIR /var/run
 space
@@ -301,6 +311,7 @@ use compositor compositor
 use files files
 use network net
 use sound sound
+use picker picker
 shares
 env HOME /var/users/me
 env USER me
@@ -321,7 +332,26 @@ directory /var/users write
 directory /var/tmp write
 network *
 sound
+picker
 keep when-asked
+
+service picker
+program picker
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+env XDG_RUNTIME_DIR /var/run
+env HOME /var/users/me
+space
+memory 64
+endpoint
+log
+directory /var/users write
+directory /usr/share/fonts read
+directory /etc/fonts read
+pool
+keep answering-slowly
 
 service browser
 program netsurf
@@ -330,9 +360,11 @@ use compositor compositor
 use files files
 use memory memory
 use network net
+use picker picker
 env HOME /var/users/me
 env LANG C.UTF-8
 window
+ask-for-files
 space
 memory 64
 network internet

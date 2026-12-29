@@ -1,0 +1,5 @@
+console
+memory
+commands tree
+# Which arguments are files, see user/rt/start/src/arguments.rs.
+arguments tree: -PIHTL --filelimit --charset --timefmt --sort --scheme --authority --compress -o=write --gitfile=read --infofile=read --hintro=read --houtro=read read:.

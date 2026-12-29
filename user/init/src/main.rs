@@ -27,8 +27,8 @@ use rt::{
     start::{Builder, Full, Needs},
 };
 use service_list::{
-    COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY, NETWORK, SOUND,
-    Service, Storage, check, client_badge,
+    COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY, NETWORK, PICKER,
+    SOUND, Service, Storage, check, client_badge,
 };
 use virtio::LOCATION;
 
@@ -813,6 +813,21 @@ impl Init {
         provider.expect("every service has one").endpoint
     }
 
+    /// Tells the picker about service `i`, by the name of its program, and returns the
+    /// connection for it. If the picker doesn't answer, the program has to do without.
+    fn introduce(&self, i: usize, region: u64) -> Result<Option<u64>, Error> {
+        let service = &self.services[i];
+        let picker = copy(
+            self.provider(i, PICKER),
+            rights::SEND | rights::GRANT,
+            rt::picker::MAY_INTRODUCE,
+        )?;
+        let name = service.loaded.unwrap_or(service.name);
+        let connection = rt::picker::introduce(Endpoint(picker), name, region);
+        delete(picker)?;
+        Ok(connection.ok())
+    }
+
     /// Ends what a service has in the pool, if it has anything, and the programs that it
     /// started. Returns whether something still uses some of that memory.
     fn end_account(&mut self, i: usize) -> Result<bool, Error> {
@@ -858,6 +873,7 @@ impl Init {
             region, endpoint, ..
         } = self.running[i].expect("every service has one");
         let read_write = rights::READ | rights::WRITE;
+        let mut introduced = false;
         let (handle, keep) = match extra {
             Extra::Log => (copy(init::LOG, rights::ALL, 0)?, rights::WRITE),
             Extra::Ports(first, last) => {
@@ -914,13 +930,21 @@ impl Init {
                 copy(self.calls, rights::ALL, MAY_TURN_OFF)?,
                 rights::SEND | rights::GRANT,
             ),
-            Extra::Sound => {
+            Extra::Sound | Extra::Picker => {
+                let (role, badge) = match extra {
+                    Extra::Sound => (SOUND, rt::sound::MAY_PLAY),
+                    _ => (PICKER, rt::picker::MAY_INTRODUCE),
+                };
                 let keep = rights::SEND | rights::GRANT;
-                (
-                    copy(self.provider(i, SOUND), keep, rt::sound::MAY_PLAY)?,
-                    keep,
-                )
+                (copy(self.provider(i, role), keep, badge)?, keep)
             }
+            Extra::AskForFiles => match self.introduce(i, region)? {
+                Some(connection) => {
+                    introduced = true;
+                    (connection, rights::SEND)
+                }
+                None => (copy(init::LOG, rights::GRANT, 0)?, 0),
+            },
             Extra::Window => (
                 copy(self.provider(i, COMPOSITOR), rights::ALL, client_badge(i))?,
                 rights::SEND,
@@ -956,6 +980,8 @@ impl Init {
             Extra::Directory(path, _) if granted.is_some() => path,
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
             Extra::Sound => shell::SOUND,
+            Extra::Picker => shell::PICKER,
+            Extra::AskForFiles if introduced => shell::PICKER,
             Extra::Window => shell::COMPOSITOR,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {

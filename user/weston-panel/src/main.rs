@@ -84,12 +84,18 @@ fn run() -> Result<i32, Error> {
     fontconfig::use_fonts(FONTS, FONT_SETTINGS);
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
     use_starter(start);
-    service::ready()?;
     let mut name = *b"weston-desktop-shell\0";
     let mut arguments = [name.as_mut_ptr().cast(), core::ptr::null_mut()];
     // SAFETY: the argument is a C string, with a null after it, and both stay until
     // this returns.
     Ok(unsafe { desktop_shell_main(1, arguments.as_mut_ptr()) })
+}
+
+/// The panel and the background are on the screen.
+#[unsafe(no_mangle)]
+extern "C" fn minux_panel_is_ready() {
+    // It can only fail without init, and then nobody waits.
+    let _ = service::ready();
 }
 
 /// Runs when someone clicks a button. The settings say which program it's for.
