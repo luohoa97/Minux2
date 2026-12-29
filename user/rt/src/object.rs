@@ -126,6 +126,14 @@ pub fn port_write_16(ports: u64, port: u16, value: u16) -> Result<(), Error> {
     simple(abi::PORT_WRITE_16, [ports, port.into(), value.into()])
 }
 
+/// Talks to a hypervisor. See [`abi::PORT_EXCHANGE`].
+pub fn port_exchange(ports: u64, port: u16, [a, b, c]: [u32; 3]) -> Result<[u32; 4], Error> {
+    let arguments = [ports, port.into(), a.into(), b.into(), c.into(), 0];
+    // SAFETY: only returns numbers.
+    let values = unsafe { syscall(abi::PORT_EXCHANGE, arguments) }?;
+    Ok(values.map(|value| value as u32))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     NotStarted,

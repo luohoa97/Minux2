@@ -198,6 +198,8 @@ const INPUT_DRIVER: Service = Service {
         Extra::Interrupt(1),
         Extra::Memory(4),
         Extra::Interrupt(12),
+        // Where QEMU says where the mouse is.
+        Extra::Ports(0x5658, 0x565b),
     ],
     // It waits for the hardware, and never for calls.
     keep: Keep::Running,

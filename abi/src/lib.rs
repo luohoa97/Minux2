@@ -124,6 +124,12 @@ pub const MAP_SCREEN: u64 = 28;
 /// Writes the 16 bits in `rdx` to I/O port `rsi`. The capability in `rdi` must
 /// cover the next port too. Needs the write right.
 pub const PORT_WRITE_16: u64 = 29;
+/// Reads 32 bits from I/O port `rsi` with `rdx` in `eax`, `r10` in `ebx` and `r8`
+/// in `ecx`. Returns what `eax`, `ebx`, `ecx` and `edx` are afterwards in `rdi`,
+/// `rsi`, `rdx` and `r10`. Hardware ignores the extra registers, but hypervisors
+/// like QEMU use them to talk to the programs they run. The capability in `rdi`
+/// must cover the next three ports too. Needs the read and the write right.
+pub const PORT_EXCHANGE: u64 = 30;
 
 /// How exact times are, in milliseconds. Blocking syscalls never stop early,
 /// and up to two steps late, or more if other programs are busy.

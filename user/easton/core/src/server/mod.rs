@@ -217,6 +217,11 @@ impl Server {
         }
     }
 
+    /// The width and height of the screen.
+    pub fn size(&self) -> (i32, i32) {
+        (self.width, self.height)
+    }
+
     /// Changes the size of the screen, and how many pictures there are, before
     /// the first client connects. With only one, people can see it being drawn.
     pub fn resize(&mut self, width: usize, height: usize, pictures: usize) {

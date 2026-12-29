@@ -18,7 +18,7 @@ cargo xtask build  # only build target/images/minux.iso
 cargo xtask test snake # only the tests with this in their name
 ```
 
-`run` boots into a shell in a window. Type `help` for its commands, or `snake` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. QEMU keeps the mouse to itself after a click until you press Ctrl-Alt-G. Without a graphical session there is no window, only the log. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
+`run` boots into a shell in a window. Type `help` for its commands, or `snake` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -37,7 +37,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/names/`, `user/serial/` | The name server and the serial driver |
 | `user/easton/` | The compositor. Its rules for windows, input and drawing are in `core/`, with unit tests that run on your computer |
 | `user/window/` | A library for programs that run in a window, or on the whole screen |
-| `user/keyboard/` | The driver for a PS/2 keyboard and mouse |
+| `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
 | `user/shell/`, `user/snake/` | The shell, and Snake, which gets only a way to open windows, or the screen and the keyboard. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
