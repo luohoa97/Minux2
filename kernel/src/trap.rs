@@ -5,18 +5,23 @@
 //! while the kernel handles a trap.
 
 use crate::{
+    apic, cpu,
     gdt::{self, TablePointer},
-    interrupts, println, syscall, thread, timer,
+    interrupts, println,
+    smp::{self, MAX_CPUS},
+    syscall, thread, timer,
 };
 use core::{
     arch::{asm, global_asm},
     fmt,
-    mem::size_of,
+    mem::{offset_of, size_of},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 const EXCEPTIONS: usize = 32;
-/// The 32 CPU exceptions, then the 16 lines of the legacy interrupt controller.
-const VECTORS: usize = EXCEPTIONS + 16;
+/// The 32 CPU exceptions, the 16 lines of the legacy interrupt controller, and what CPUs
+/// send each other.
+const VECTORS: usize = EXCEPTIONS + 32;
 
 const NON_MASKABLE: u64 = 2;
 const BREAKPOINT: u64 = 3;
@@ -31,6 +36,15 @@ const FIRST_LINE: u64 = IRQ_BASE as u64;
 const LAST_LINE: u64 = FIRST_LINE + 15;
 const SPURIOUS_PRIMARY: u64 = FIRST_LINE + 7;
 const SPURIOUS_SECONDARY: u64 = LAST_LINE;
+/// Another CPU wants something, see [`smp::answer`].
+pub const ATTENTION: u8 = 48;
+/// This CPU should look at which threads are ready.
+pub const RESCHEDULE: u8 = 49;
+/// A glitch of the CPU's own interrupt controller. Older ones need the low four bits.
+const SPURIOUS: u8 = 63;
+const FROM_CPU: u64 = ATTENTION as u64;
+const TO_SCHEDULE: u64 = RESCHEDULE as u64;
+const SPURIOUS_LOCAL: u64 = SPURIOUS as u64;
 
 /// What the entry stub leaves on the stack, lowest address first.
 #[repr(C)]
@@ -83,16 +97,19 @@ global_asm!(
     "    .set vector, vector + 1",
     ".endr",
     // `syscall` leaves the stack pointer alone, the return address in rcx and
-    // the flags in r11. With one CPU, plain statics can hold the stack pointers.
+    // the flags in r11. There is no free register, so `gs` leads to this CPU's
+    // `Stacks` for a moment. The rest of the kernel doesn't use it.
     // Interrupts are off, and traps that can't be turned off have their own
     // stack, so nothing pushes onto the user stack in ring 0.
     ".balign 16",
     ".global syscall_entry",
     "syscall_entry:",
-    "mov [rip + {user_stack}], rsp",
-    "mov rsp, [rip + {kernel_stack}]",
+    "swapgs",
+    "mov gs:[{user_stack}], rsp",
+    "mov rsp, gs:[{kernel_stack}]",
     "push {user_data}",
-    "push [rip + {user_stack}]",
+    "push gs:[{user_stack}]",
+    "swapgs",
     "push r11",
     "push {user_code}",
     "push rcx",
@@ -138,23 +155,29 @@ global_asm!(
     "iretq",
     vectors = const VECTORS,
     handle = sym handle,
-    user_stack = sym USER_STACK,
-    kernel_stack = sym KERNEL_STACK,
+    user_stack = const offset_of!(Stacks, user),
+    kernel_stack = const offset_of!(Stacks, kernel),
     user_data = const gdt::USER_DATA,
     user_code = const gdt::USER_CODE,
     syscall = const SYSCALL,
 );
 
-/// Where the syscall entry parks the user stack pointer for a few instructions.
-static mut USER_STACK: u64 = 0;
-/// Top of the current thread's kernel stack.
-static mut KERNEL_STACK: u64 = 0;
+/// What the syscall entry needs, for each CPU.
+#[derive(Clone, Copy)]
+struct Stacks {
+    /// Where it parks the user stack pointer for a few instructions.
+    user: u64,
+    /// Top of the current thread's kernel stack.
+    kernel: u64,
+}
+
+static mut STACKS: [Stacks; MAX_CPUS] = [Stacks { user: 0, kernel: 0 }; MAX_CPUS];
 
 /// Sets the kernel stack that the current thread's syscalls and traps use.
 pub fn set_kernel_stack(top: u64) {
     gdt::set_trap_stack(top);
-    // SAFETY: only the syscall entry reads this, and it can't run meanwhile.
-    unsafe { KERNEL_STACK = top };
+    // SAFETY: only this CPU's syscall entry reads this, and it can't run meanwhile.
+    unsafe { STACKS[smp::this_cpu()].kernel = top };
 }
 
 /// The address the CPU jumps to for the `syscall` instruction.
@@ -207,10 +230,10 @@ impl Gate {
 
 static mut IDT: [Gate; VECTORS] = [Gate::MISSING; VECTORS];
 
-/// Points the CPU at the trap stubs.
+/// Fills in the IDT, which all CPUs share.
 ///
 /// # Safety
-/// Call once, with interrupts off, after [`gdt::init`].
+/// Call once, before [`init_cpu`].
 pub unsafe fn init() {
     let idt = &raw mut IDT;
     let stubs = &raw const TRAP_STUBS as u64;
@@ -226,6 +249,20 @@ pub unsafe fn init() {
             };
             (*idt)[vector] = Gate::new(stubs + 16 * vector as u64, ist);
         }
+    }
+}
+
+/// Points this CPU at the trap stubs.
+///
+/// # Safety
+/// Call once on each CPU, with its number and with interrupts off, after [`init`] and
+/// [`gdt::init`].
+pub unsafe fn init_cpu(cpu: usize) {
+    let idt = &raw const IDT;
+    let stacks = (&raw const STACKS).cast::<Stacks>().wrapping_add(cpu);
+    // SAFETY: the IDT is complete, and `gs` leads to a place that only this CPU uses.
+    unsafe {
+        cpu::set_kernel_gs(stacks as u64);
         let pointer = TablePointer {
             limit: (size_of::<[Gate; VECTORS]>() - 1) as u16,
             base: idt as u64,
@@ -234,8 +271,81 @@ pub unsafe fn init() {
     }
 }
 
+/// Lets other CPUs interrupt this one. They need [`apic::init`] first.
+pub fn accept_interrupts() {
+    // SAFETY: the IDT has gates for all vectors below `VECTORS`.
+    unsafe { apic::start(SPURIOUS) };
+}
+
 extern "C" fn handle(frame: *mut TrapFrame) {
     // SAFETY: the entry code passes the frame it just pushed.
+    let (vector, from_user) = unsafe { ((*frame).vector, (*frame).cs & 3 == 3) };
+    match vector {
+        // These don't need the lock. The CPU that sent the first one has it, and waits.
+        FROM_CPU => {
+            apic::end();
+            return smp::answer();
+        }
+        SPURIOUS_LOCAL => return,
+        TO_SCHEDULE => {
+            // Right away, because this thread may not run again for a while.
+            apic::end();
+            // Without a program, the CPU was waiting for this, and looks by itself now.
+            if !from_user {
+                return;
+            }
+        }
+        // SAFETY: nothing else uses the frame, and this doesn't return.
+        NON_MASKABLE | DOUBLE_FAULT | MACHINE_CHECK => fatal(unsafe { &*frame }),
+        _ => {}
+    }
+    // Kernel code has the lock, except where it waits for an interrupt.
+    let enters = !smp::has_lock();
+    if enters {
+        let unhandled = &UNHANDLED[smp::this_cpu()];
+        let is_interrupt = (FIRST_LINE..=LAST_LINE).contains(&vector);
+        unhandled.store(if is_interrupt { vector } else { 0 }, Ordering::Relaxed);
+        smp::acquire();
+        unhandled.store(0, Ordering::Relaxed);
+    }
+    handle_locked(frame);
+    if enters {
+        smp::release();
+    }
+}
+
+/// The device interrupt with which each CPU waits for the lock, or 0. It must be handled
+/// even if the thread that it interrupted goes away meanwhile.
+static UNHANDLED: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
+
+/// Handles the interrupt that this CPU had when it lost its thread, if any.
+pub fn finish_interrupt() {
+    match UNHANDLED[smp::this_cpu()].swap(0, Ordering::Relaxed) {
+        0 => {}
+        vector => on_interrupt(vector),
+    }
+}
+
+/// Handles a device's interrupt. Doesn't switch threads.
+fn on_interrupt(vector: u64) {
+    match vector {
+        TIMER => {
+            timer::on_interrupt();
+            thread::wake_late(timer::ticks());
+            // Only this CPU has a timer.
+            thread::preempt_others();
+        }
+        // Programs can't have these lines, so these are glitches. The
+        // controller expects no acknowledgement for a spurious interrupt,
+        // except that the primary did see the secondary's line.
+        SPURIOUS_PRIMARY => {}
+        SPURIOUS_SECONDARY => interrupts::end(0),
+        _ => interrupts::on_interrupt((vector - FIRST_LINE) as u16),
+    }
+}
+
+fn handle_locked(frame: *mut TrapFrame) {
+    // SAFETY: as in `handle`.
     if unsafe { (*frame).vector } == SYSCALL {
         // No reference here: while this thread is blocked in IPC, the thread
         // that answers it writes to the frame.
@@ -247,21 +357,15 @@ extern "C" fn handle(frame: *mut TrapFrame) {
     match frame.vector {
         BREAKPOINT if !from_user => println!("breakpoint at {:#x}", frame.rip),
         TIMER => {
-            timer::on_interrupt();
-            thread::wake_late(timer::ticks());
+            on_interrupt(TIMER);
             // The interrupted thread resumes here, with its registers in
             // `frame`, once every other ready thread has had a turn.
             thread::yield_now();
         }
-        // Programs can't have these lines, so these are glitches. The
-        // controller expects no acknowledgement for a spurious interrupt,
-        // except that the primary did see the secondary's line.
-        SPURIOUS_PRIMARY => {}
-        SPURIOUS_SECONDARY => interrupts::end(0),
-        vector @ FIRST_LINE..=LAST_LINE => {
-            interrupts::on_interrupt((vector - FIRST_LINE) as u16);
+        vector @ FIRST_LINE..=LAST_LINE => on_interrupt(vector),
+        TO_SCHEDULE => {
+            thread::yield_now();
         }
-        NON_MASKABLE | DOUBLE_FAULT | MACHINE_CHECK => fatal(frame),
         // The program did something it may not. That's its problem alone.
         vector if from_user => {
             let address = (vector == PAGE_FAULT).then(fault_address);
@@ -349,7 +453,7 @@ fn name(vector: u64) -> &'static str {
 }
 
 /// Sleeps until one interrupt has been handled. Outside the self-tests, this is
-/// the only place the kernel turns interrupts on.
+/// the only place the kernel turns interrupts on, and it doesn't have the lock then.
 pub fn wait_for_interrupt() {
     // SAFETY: the IDT is loaded before the kernel first waits. `sti` takes
     // effect after the next instruction, so no interrupt slips in before `hlt`.

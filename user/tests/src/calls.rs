@@ -11,8 +11,8 @@ use rt::{
 };
 
 /// Roles of the `ipc` program.
-const SERVE: u64 = 0;
-const CLIENT: u64 = 1;
+pub const SERVE: u64 = 0;
+pub const CLIENT: u64 = 1;
 const STOP_SERVER: u64 = 2;
 const RECEIVE_AND_EXIT: u64 = 3;
 const RECEIVE_AND_CRASH: u64 = 4;
@@ -27,11 +27,11 @@ const BORROW: u64 = 12;
 const REPLY_TOO_LATE: u64 = 13;
 const SLEEP_AND_NOTIFY: u64 = 14;
 
-fn send(endpoint: u64, badge: u64) -> Grant {
+pub fn send(endpoint: u64, badge: u64) -> Grant {
     (endpoint, rights::SEND, badge)
 }
 
-fn receive(endpoint: u64) -> Grant {
+pub fn receive(endpoint: u64) -> Grant {
     (endpoint, rights::RECV, 0)
 }
 
@@ -53,6 +53,9 @@ pub fn replies(t: &mut Tests) {
     let sums = servers.map(|server| t.wait(server));
     log!("result: {sums:?}");
     check(sums[0] != sums[1], true); // they got different badges
+    for endpoint in endpoints {
+        ok(rt::object::delete(endpoint));
+    }
 }
 
 pub fn death(t: &mut Tests) {

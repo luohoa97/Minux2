@@ -5,7 +5,7 @@
 //! straight into the receiver's.
 
 use crate::{
-    kernel,
+    kernel, smp,
     thread::{self, MAX_THREADS, Wake},
     timer,
     trap::TrapFrame,
@@ -41,9 +41,9 @@ pub fn use_fast_path(on: bool) {
 
 /// Runs `f` on the router. `f` must not switch threads.
 fn with_router<T>(f: impl FnOnce(&mut Router<MAX_THREADS>) -> T) -> T {
-    thread::assert_interrupts_off();
+    smp::assert_locked();
     let router = &raw mut ROUTER;
-    // SAFETY: with interrupts off on one CPU, nothing else is using this.
+    // SAFETY: with the lock, nothing else is using this.
     f(unsafe { &mut *router })
 }
 

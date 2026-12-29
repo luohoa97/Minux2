@@ -186,6 +186,8 @@ pub enum Failure {
     Already = 114,
     /// It started to connect now.
     InProgress = 115,
+    /// The user doesn't want to.
+    Cancelled = 125,
 }
 
 /// What a path leads to. It never stays around for long, so its size is fine.
