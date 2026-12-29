@@ -37,3 +37,5 @@ struct termios {
 int tcgetattr(int file, struct termios *result);
 int tcsetattr(int file, int when, const struct termios *settings);
 int tcflush(int file, int what);
+void cfmakeraw(struct termios *settings);
+int cfsetspeed(struct termios *settings, speed_t speed);

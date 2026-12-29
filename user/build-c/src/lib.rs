@@ -62,6 +62,7 @@ impl Library {
 
     /// Passes this to the compiler for every file.
     pub fn flag(mut self, flag: &str) -> Self {
+        refuse_silence(flag);
         self.flags.push(flag.into());
         self
     }
@@ -87,6 +88,7 @@ impl Library {
 
     /// The same, with more flags only for this file.
     pub fn file_with(mut self, file: impl AsRef<Path>, flags: &[&str]) -> Self {
+        flags.iter().for_each(|flag| refuse_silence(flag));
         let flags = flags.iter().map(|flag| (*flag).into()).collect();
         self.files.push((self.dir.join(file), flags));
         self
@@ -164,6 +166,15 @@ pub fn export_headers(dirs: &[&str]) {
     let crate_dir = PathBuf::from(variable("CARGO_MANIFEST_DIR"));
     let dirs = env::join_paths(dirs.iter().map(|dir| crate_dir.join(dir))).unwrap();
     println!("cargo:include={}", dirs.to_str().unwrap());
+}
+
+/// Before GCC 14, `-w` also turns off the errors in `FLAGS`. So code could compile here
+/// and nowhere else.
+fn refuse_silence(flag: &str) {
+    assert!(
+        flag != "-w",
+        "turn off single warnings with -Wno- instead of all with -w"
+    );
 }
 
 fn variable(name: &str) -> String {

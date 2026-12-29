@@ -11,7 +11,8 @@ fn main() {
     // `glue` has headers that only toybox wants. Each function gets its own section,
     // so that those nobody calls don't need the rest of Linux.
     let mut library = Library::new()
-        .flag("-w")
+        // It has one of these on purpose.
+        .flag("-Wno-discarded-qualifiers")
         .flag("-include")
         .flag(&format!("{dir}/glue/linux.h"))
         .flag("-ffunction-sections")

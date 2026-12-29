@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/statvfs.h>
+#include <sys/xattr.h>
 #include <termios.h>
 #include <unistd.h>
 
