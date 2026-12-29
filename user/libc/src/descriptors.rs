@@ -75,6 +75,8 @@ pub enum What {
     /// The program is a terminal, and this leads to the programs in it.
     Master(Master),
     Memory(Rc<Memory>),
+    /// A program that this one started, by its number.
+    Process(i32),
     /// One end of a pipe that can lead to other programs.
     Pipe(End),
 }
@@ -397,7 +399,7 @@ unsafe fn read_at(
         }
         What::Master(master) => return master.read(&open, bytes()),
         What::Signals => return Err(Failure::TryAgain),
-        What::Poller(_) | What::Listener => return Err(Failure::BadArgument),
+        What::Poller(_) | What::Listener | What::Process(_) => return Err(Failure::BadArgument),
     };
     if at.is_none() {
         open.position.set(from + count);
@@ -771,6 +773,9 @@ pub fn copy_to_pages(number: i32, offset: i64, length: usize) -> Result<*mut u8,
 
 /// There are no special files, except for the terminal.
 ///
+/// How many bytes can be read right away.
+const FIONREAD: u64 = 0x541b;
+
 /// # Safety
 /// `argument` must be valid for what the request writes.
 #[unsafe(no_mangle)]
@@ -782,6 +787,11 @@ unsafe extern "C" fn ioctl(number: i32, request: u64, argument: *mut c_void) -> 
         Ok(open) => match &open.what {
             // SAFETY: as above.
             What::Master(master) => unsafe { master.control(request, argument) },
+            What::Pipe(end) if request == FIONREAD => {
+                // SAFETY: as above.
+                unsafe { argument.cast::<i32>().write(end.waiting() as i32) };
+                0
+            }
             _ => set_errno(Failure::NotTerminal as i32),
         },
         _ => set_errno(EBADF),

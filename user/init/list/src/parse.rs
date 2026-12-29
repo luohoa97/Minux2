@@ -96,6 +96,7 @@ struct Draft<'a> {
     name: &'a str,
     program: Option<&'a str>,
     argument: Option<Argument<'a>>,
+    allowed: [Option<(&'a str, u8)>; MAX_ALLOWED],
     frames: Option<u64>,
     keep: Option<Keep>,
     shares: bool,
@@ -104,6 +105,9 @@ struct Draft<'a> {
     environment: Range<usize>,
     extras: Range<usize>,
 }
+
+/// How many services can have a byte of an argument.
+const MAX_ALLOWED: usize = 4;
 
 #[derive(Clone, Copy)]
 enum Argument<'a> {
@@ -135,6 +139,7 @@ pub fn parse<'a>(
                 name,
                 program: None,
                 argument: None,
+                allowed: [None; MAX_ALLOWED],
                 frames: None,
                 keep: None,
                 shares: false,
@@ -176,18 +181,27 @@ pub fn parse<'a>(
             let place = place.ok_or(at("the caller in its argument doesn't exist"))?;
             Ok(client_badge(place))
         };
+        let mut allowed = 0;
+        for (i, &(name, rights)) in draft.allowed.iter().flatten().enumerate() {
+            let badge = badge(name)?;
+            if badge >= 32 {
+                return Err(at("the caller that it allows more is too far down"));
+            }
+            allowed |= (badge | u64::from(rights) << 5) << (32 + 8 * i);
+        }
         *service = Service {
             name: draft.name,
             file: &[],
             loaded: Some(draft.program.ok_or(at("this service has no program"))?),
-            argument: match draft.argument {
-                None => 0,
-                Some(Argument::Number(number)) => number,
-                Some(Argument::Callers(first, None)) => badge(first)?,
-                Some(Argument::Callers(first, Some(second))) => {
-                    badge(first)? | badge(second)? << 32
-                }
-            },
+            argument: allowed
+                | match draft.argument {
+                    None => 0,
+                    Some(Argument::Number(number)) => number,
+                    Some(Argument::Callers(first, None)) => badge(first)?,
+                    Some(Argument::Callers(first, Some(second))) => {
+                        badge(first)? | badge(second)? << 32
+                    }
+                },
             frames: draft.frames.ok_or(at("this service has no frames"))?,
             uses: &uses[draft.uses.clone()],
             shares: draft.shares,
@@ -258,6 +272,15 @@ fn read_line<'a>(
                 return Err(WRONG);
             }
             return set(&mut draft.argument, argument);
+        }
+        "allow" => {
+            let (name, rights) = (next()?, small(next()?)?);
+            if next().is_ok() || rights > 7 {
+                return Err(WRONG);
+            }
+            let place = draft.allowed.iter_mut().find(|allowed| allowed.is_none());
+            *place.ok_or("it can't allow more services something")? = Some((name, rights));
+            return Ok(());
         }
         "keep" => {
             let keep = match one(rest)? {

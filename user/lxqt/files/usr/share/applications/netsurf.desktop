@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NetSurf
+GenericName=Web Browser
+Comment=Look at web sites
+Exec=netsurf
+Icon=internet-web-browser
+Categories=Network;WebBrowser;
+MimeType=text/html;

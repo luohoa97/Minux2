@@ -24,6 +24,9 @@
 #define _LIBCPP_HAS_NO_STD_MODULES
 #define _LIBCPP_HAS_TIME_ZONE_DATABASE 0
 #define _LIBCPP_INSTRUMENTED_WITH_ASAN 0
+// Compare types by name. Two files that only know that `struct x` exists each bring their
+// own description of `x *`, and Qt hands such pointers from one to the other in `std::any`.
+#define _LIBCPP_TYPEINFO_COMPARISON_IMPLEMENTATION 2
 #define _LIBCPP_PSTL_BACKEND_SERIAL
 #define _LIBCPP_HARDENING_MODE_DEFAULT _LIBCPP_HARDENING_MODE_FAST
 #endif
