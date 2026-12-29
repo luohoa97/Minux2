@@ -11,7 +11,9 @@ use core::{
 use rt::{
     clock,
     loader::{WINDOW, write_shared},
-    object::{Status, copy, cpu_time, delete, make, make_region, map, reset, status, unmap},
+    object::{
+        Status, copy, cpu_time, delete, make, make_region, map, protect, reset, status, unmap,
+    },
     syscall, yield_now,
 };
 
@@ -26,6 +28,7 @@ pub fn stress(t: &mut Tests) {
     at_the_same_time(t);
     messages(t);
     unmapping(t);
+    protecting(t);
     killing(t);
     counting(t);
 }
@@ -241,6 +244,56 @@ fn unmapping(t: &mut Tests) {
         rounds += 1;
     }
     log!("unmapping: {rounds} rounds");
+}
+
+/// Threads write to a page on other CPUs until that isn't allowed any more. From then on,
+/// it must not change.
+fn protecting(t: &mut Tests) {
+    static WRITING: AtomicU64 = AtomicU64::new(0);
+
+    extern "C" fn write(i: u64) -> ! {
+        let mut value = 0_u64;
+        loop {
+            // SAFETY: this ends the thread once the page is read-only, which is the point.
+            unsafe { (PAGE as *mut u64).add(i as usize).write_volatile(value) };
+            if value == 0 {
+                WRITING.fetch_add(1, SeqCst);
+            }
+            value += 1;
+        }
+    }
+    let values = || {
+        // SAFETY: the page is mapped, and only the kernel's word counts on who writes.
+        [0, 1, 2].map(|i| unsafe { (PAGE as *const u64).add(i).read_volatile() })
+    };
+
+    let region = ok(make_region(t.memory, 64));
+    let frame = ok(make(t.memory, kind::FRAME));
+    // SAFETY: nothing else uses this address.
+    ok(unsafe { map(init::SPACE, frame, PAGE, access::READ_WRITE) });
+    let end = clock() + PART;
+    let mut rounds = 0;
+    while clock() < end {
+        WRITING.store(0, SeqCst);
+        let helpers = help::<HELPERS>(region, write);
+        while WRITING.load(SeqCst) != HELPERS as u64 {
+            yield_now();
+        }
+        // SAFETY: only the threads that expect it use the page.
+        ok(unsafe { protect(init::SPACE, PAGE, 1, access::READ) });
+        let before = values();
+        for status in helpers.wait() {
+            check(matches!(status, Status::Killed { vector: 14, .. }), true);
+        }
+        check(values(), before);
+        helpers.destroy();
+        // SAFETY: as above.
+        ok(unsafe { protect(init::SPACE, PAGE, 1, access::READ_WRITE) });
+        rounds += 1;
+    }
+    // SAFETY: nothing uses it any more.
+    ok(unsafe { unmap(init::SPACE, PAGE) });
+    log!("protecting: {rounds} rounds");
 }
 
 /// Programs get killed at any moment, and their memory goes to the next ones. Others

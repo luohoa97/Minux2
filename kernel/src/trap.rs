@@ -48,7 +48,7 @@ const SPURIOUS_LOCAL: u64 = SPURIOUS as u64;
 
 /// What the entry stub leaves on the stack, lowest address first.
 #[repr(C)]
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct TrapFrame {
     pub r15: u64,
     pub r14: u64,
@@ -366,14 +366,18 @@ fn handle_locked(frame: *mut TrapFrame) {
         TO_SCHEDULE => {
             thread::yield_now();
         }
-        // The program did something it may not. That's its problem alone.
+        // The program did something it may not, or touched memory that it only gets then.
+        // That's its problem alone.
         vector if from_user => {
             let address = (vector == PAGE_FAULT).then(fault_address);
-            thread::exit(thread::ExitStatus::Killed(Fault {
+            let fault = Fault {
                 vector,
                 error: frame.error,
                 address,
-            }))
+            };
+            if !thread::handle_fault(frame, fault) {
+                thread::exit(thread::ExitStatus::Killed(fault));
+            }
         }
         _ => fatal(frame),
     }

@@ -73,7 +73,9 @@ pub const DELETE: u64 = 13;
 /// [`access`] in `r10`. Needs the write right on the space, and the read right
 /// on the frame, or both rights if programs may write to it.
 pub const MAP: u64 = 14;
-/// Unmaps address `rsi` of the space in `rdi`. Needs the write right.
+/// Unmaps `rdx` pages from address `rsi` on in the space in `rdi`, at most
+/// [`MOST_PAGES`]. Stops with an error at the first one that isn't mapped. Needs the write
+/// right.
 pub const UNMAP: u64 = 15;
 /// Adds the page table in `rsi` to the space in `rdi`, where [`MAP`] needs one
 /// next for address `rdx`. Needs the write right on both.
@@ -185,6 +187,32 @@ pub const REGION_AT: u64 = 41;
 /// belongs to, which needs the read right, or the caller's own for [`OWN_THREAD`]. All
 /// threads in the same address space count, also those that ended.
 pub const CPU_TIME: u64 = 42;
+
+/// Changes what programs may do with `rdx` pages from address `rsi` on in the space in
+/// `rdi`, at most [`MOST_PAGES`], to the [`access`] in `r10`. Pages that aren't mapped stay
+/// that way. Nobody can write to a page whose frame was mapped without the right to that.
+/// Then this fails, as for pages that aren't frames, and changes nothing. Needs the write
+/// right.
+pub const PROTECT: u64 = 43;
+/// Moves `r10` pages from address `rsi` on in the space in `rdi`, at most [`MOST_PAGES`],
+/// to address `rdx` on, with the [`access`] in `r8`. All of them must be mapped, and nothing
+/// where they go. The rules are those of [`PROTECT`]. After an error, nothing has moved. It
+/// needs no capability to the frames, so a program can use its memory again after it
+/// deleted those. Needs the write right.
+pub const MOVE: u64 = 44;
+/// From now on, a page fault doesn't end the calling thread. Instead, it goes on at `rdi`
+/// with the stack pointer `rsi`. There, `rdi` is the address of the fault, `rsi` the CPU's
+/// error code, `rdx` where the thread was, and `r10` its stack pointer then. All other
+/// registers are as they were, also those for floating point. Another fault before
+/// [`FAULT_DONE`] ends the thread. With 0 in `rdi`, every page fault does that again.
+pub const ON_FAULT: u64 = 45;
+/// Ends the handling of a page fault. With 0 in `rdi`, the thread goes on where it was, with
+/// all registers from then, except for those for floating point. With 1, the fault ends it, as
+/// if it had never handled it.
+pub const FAULT_DONE: u64 = 46;
+
+/// How many pages a syscall can change at once. Nothing else gets into the kernel meanwhile.
+pub const MOST_PAGES: u64 = 512;
 
 pub const FILE_NAME: usize = 16;
 
@@ -309,6 +337,8 @@ pub mod access {
     pub const READ: u64 = 0;
     pub const READ_WRITE: u64 = 1;
     pub const EXECUTE: u64 = 2;
+    /// Any use is a page fault. Only for pages that are mapped already.
+    pub const NONE: u64 = 3;
 }
 
 pub mod state {

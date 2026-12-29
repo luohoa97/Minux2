@@ -152,7 +152,7 @@ extern "C" fn left() -> ! {
 }
 
 /// Makes the CPU forget all cached page table entries.
-fn flush() {
+pub fn flush() {
     // SAFETY: this activates the page tables that are active. None of the entries are
     // global, so they all go.
     unsafe {

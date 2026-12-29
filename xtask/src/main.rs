@@ -1,6 +1,7 @@
 //! Host-side build, image, run and test commands. See the README.
 
 mod clang;
+mod cli;
 mod cxx;
 mod disk;
 mod distro;
@@ -17,6 +18,8 @@ mod toolchain;
 mod versions;
 mod zone;
 
+use clap::Parser;
+use cli::{Cli, Mode, Task, What};
 use disk::Entry;
 use distro::Distro;
 use network::Wire;
@@ -625,6 +628,7 @@ const TESTS: &[Test] = &[
     program_test!("screen", 24),
     program_test!("files", 25),
     program_test!("registers", 26),
+    program_test!("page-faults", 27),
     stress_test!("stress-1", 1),
     stress_test!("stress-2", 2),
     stress_test!("stress-4", 4),
@@ -3649,59 +3653,43 @@ const TESTS: &[Test] = &[
 ];
 
 fn main() -> ExitCode {
-    let mut arguments: Vec<String> = env::args().skip(1).collect();
-    let cores = match take_cores(&mut arguments) {
-        Ok(cores) => cores,
-        Err(error) => {
-            eprintln!("error: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let gpu = take_gpu(&mut arguments);
-    let argument = |i: usize| arguments.get(i).map(String::as_str);
-    let result = match argument(0) {
-        Some("build") => {
+    let Cli { task, cores } = Cli::parse();
+    let result = match task {
+        Task::Build => {
             normal_image("minux", WESTON_OPTIONS).map(|(disk, _)| println!("{}", disk.display()))
         }
-        Some("run") => match argument(1) {
-            None | Some("weston") => run("minux", WESTON_OPTIONS, (cores, gpu)),
-            Some("labwc") => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
-            Some("easton") => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
-            Some("console") => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
-            Some("headless") => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
-            Some("blood") => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
-            Some("qt") => run_qt((cores, gpu)),
-            Some("lxqt") => run_lxqt((cores, gpu)),
-            Some(file) if file.ends_with(".tar") => run_distro(Path::new(file), (cores, gpu)),
-            Some(other) => Err(format!("run doesn't know {other:?}").into()),
+        Task::Run { what, gpu } => match what {
+            What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Qt) => run_qt((cores, gpu)),
+            What::Mode(Mode::Lxqt) => run_lxqt((cores, gpu)),
+            What::Image(file) => run_distro(&file, (cores, gpu)),
         },
-        Some("base") => base(),
-        Some("image") => match argument(1) {
-            Some(file) => distro_image(Path::new(file), "")
-                .map(|(disk, _, _)| println!("{}", disk.display())),
-            None => Err("image needs the file that `podman save` wrote".into()),
-        },
-        Some("key") => match argument(1) {
-            Some(file) => keys::create(Path::new(file)).map(|public| {
-                println!("{file} is the private key. Keep it safe, and never share it.");
-                println!("{} goes into the image.", public.display());
-            }),
-            None => Err("key needs a path for the new key".into()),
-        },
-        Some("sign") => match (argument(1), argument(2)) {
-            (Some(file), Some(key)) => sign_distro(Path::new(file), Path::new(key)).map(|path| println!("{}", path.display())),
-            _ => Err("sign needs the image, and the path of the private key".into()),
-        },
-        Some("sysroot") => sysroot::make().map(|path| println!("{}", path.display())),
-        Some("toolchain") => sysroot::archive()
+        Task::Base => base(),
+        Task::Image { file } => {
+            distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
+        }
+        Task::Key { file } => keys::create(&file).map(|public| {
+            println!(
+                "{} is the private key. Keep it safe, and never share it.",
+                file.display()
+            );
+            println!("{} goes into the image.", public.display());
+        }),
+        Task::Sign { file, key } => {
+            sign_distro(&file, &key).map(|path| println!("{}", path.display()))
+        }
+        Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
+        Task::Toolchain => sysroot::archive()
             .and_then(|()| toolchain::make())
             .map(|path| println!("{}", path.display())),
-        Some("test") => test(argument(1).unwrap_or(""), cores),
-        Some("verify") => verify(),
-        _ => Err(
-            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|qt|lxqt|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N] [--gpu]"
-                .into(),
-        ),
+        Task::Test { name } => test(&name, cores),
+        Task::Verify => verify(),
+        Task::Completions => cli::completions(&mut std::io::stdout()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -3710,25 +3698,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// Takes `--cores N` out of the arguments: how many CPUs Minux gets.
-fn take_cores(arguments: &mut Vec<String>) -> Result<Option<usize>> {
-    let Some(at) = arguments.iter().position(|a| a == "--cores") else {
-        return Ok(None);
-    };
-    let number = arguments.get(at + 1).and_then(|n| n.parse().ok());
-    let number = number.filter(|n| (1..=MAX_CORES).contains(n));
-    let number = number.ok_or(format!("--cores needs a number from 1 to {MAX_CORES}"))?;
-    arguments.drain(at..at + 2);
-    Ok(Some(number))
-}
-
-/// Takes `--gpu` out of the arguments: whether Minux can draw on this computer's GPU.
-fn take_gpu(arguments: &mut Vec<String>) -> bool {
-    let count = arguments.len();
-    arguments.retain(|argument| argument != "--gpu");
-    arguments.len() < count
 }
 
 /// How many CPUs Minux gets, if someone chose that, and whether it can draw on this
