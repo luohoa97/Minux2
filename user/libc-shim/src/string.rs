@@ -128,7 +128,7 @@ unsafe extern "C" fn strncpy(to: *mut c_char, from: *const c_char, size: usize) 
 /// # Safety
 /// `text` must be a C string.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn strdup(text: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn strdup(text: *const c_char) -> *mut c_char {
     // SAFETY: the caller guarantees it.
     let all = unsafe { CStr::from_ptr(text) }.to_bytes_with_nul();
     let copy = malloc(all.len());
@@ -138,6 +138,144 @@ unsafe extern "C" fn strdup(text: *const c_char) -> *mut c_char {
     // SAFETY: the copy is new, and large enough.
     unsafe { copy.copy_from_nonoverlapping(all.as_ptr(), all.len()) };
     copy.cast()
+}
+
+/// # Safety
+/// `text` must be a C string, or have `limit` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strnlen(text: *const c_char, limit: usize) -> usize {
+    // SAFETY: the caller guarantees it. This stops at the end.
+    let ended = (0..limit).find(|at| unsafe { text.add(*at).read() } == 0);
+    ended.unwrap_or(limit)
+}
+
+/// # Safety
+/// As for [`strnlen`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strndup(text: *const c_char, limit: usize) -> *mut c_char {
+    // SAFETY: the caller guarantees it.
+    let length = unsafe { strnlen(text, limit) };
+    let copy = malloc(length + 1).cast::<c_char>();
+    if !copy.is_null() {
+        // SAFETY: the copy is new, and large enough.
+        unsafe {
+            copy.copy_from_nonoverlapping(text, length);
+            copy.add(length).write(0);
+        }
+    }
+    copy
+}
+
+/// Returns the end of the copy.
+///
+/// # Safety
+/// `from` must be a C string, and `to` must have room for it.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn stpcpy(to: *mut c_char, from: *const c_char) -> *mut c_char {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let all = CStr::from_ptr(from).to_bytes_with_nul();
+        to.copy_from_nonoverlapping(from, all.len());
+        to.add(all.len() - 1)
+    }
+}
+
+/// # Safety
+/// As for [`stpcpy`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strcpy(to: *mut c_char, from: *const c_char) -> *mut c_char {
+    // SAFETY: the caller guarantees it.
+    unsafe { stpcpy(to, from) };
+    to
+}
+
+/// # Safety
+/// Both must be C strings, and `to` must have room for both together.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strcat(to: *mut c_char, from: *const c_char) -> *mut c_char {
+    // SAFETY: the caller guarantees it.
+    unsafe { stpcpy(to.add(bytes(to).len()), from) };
+    to
+}
+
+/// How many characters at the start are among some others, or aren't.
+///
+/// # Safety
+/// Both must be C strings.
+unsafe fn span(text: *const c_char, of: *const c_char, among: bool) -> usize {
+    // SAFETY: the caller guarantees it.
+    let (text, of) = unsafe { (bytes(text), bytes(of)) };
+    let end = text.iter().position(|c| of.contains(c) != among);
+    end.unwrap_or(text.len())
+}
+
+/// # Safety
+/// Both must be C strings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strspn(text: *const c_char, of: *const c_char) -> usize {
+    // SAFETY: the caller guarantees it.
+    unsafe { span(text, of, true) }
+}
+
+/// # Safety
+/// Both must be C strings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strcspn(text: *const c_char, of: *const c_char) -> usize {
+    // SAFETY: the caller guarantees it.
+    unsafe { span(text, of, false) }
+}
+
+/// # Safety
+/// Both must be C strings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strpbrk(text: *const c_char, of: *const c_char) -> *const c_char {
+    // SAFETY: the caller guarantees it, and this is at most the end.
+    unsafe {
+        let found = text.add(span(text, of, false));
+        if found.read() == 0 { null() } else { found }
+    }
+}
+
+/// Finds the first of a character, or the end.
+///
+/// # Safety
+/// `text` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strchrnul(text: *const c_char, character: i32) -> *const c_char {
+    // SAFETY: the caller guarantees it.
+    let all = unsafe { bytes(text) };
+    let found = all.iter().position(|c| *c == character as u8);
+    text.wrapping_add(found.unwrap_or(all.len()))
+}
+
+/// Cuts off the next part between separators. `rest` keeps what comes after.
+///
+/// # Safety
+/// `text` must be null or a C string, `of` a C string, and `rest` valid. With null,
+/// `rest` must be from the last call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn strtok_r(
+    text: *mut c_char,
+    of: *const c_char,
+    rest: *mut *mut c_char,
+) -> *mut c_char {
+    // SAFETY: the caller guarantees it, and all of this stays inside the text.
+    unsafe {
+        let text = if text.is_null() { rest.read() } else { text };
+        let start = text.add(strspn(text, of));
+        let end = start.add(strcspn(start, of));
+        if start == end {
+            rest.write(end);
+            return null_mut();
+        }
+        if end.read() == 0 {
+            rest.write(end);
+        } else {
+            end.write(0);
+            rest.write(end.add(1));
+        }
+        start
+    }
 }
 
 /// Whether a character is a byte that the function says yes to.
@@ -164,6 +302,9 @@ classes! {
     ispunct: u8::is_ascii_punctuation;
     isspace: |c| libc_core::number::is_space(*c);
     isprint: |c| matches!(c, b' '..=b'~');
+    isgraph: u8::is_ascii_graphic;
+    iscntrl: u8::is_ascii_control;
+    isblank: |c| matches!(c, b' ' | b'\t');
 }
 
 #[unsafe(no_mangle)]

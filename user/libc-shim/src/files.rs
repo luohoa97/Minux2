@@ -1,5 +1,9 @@
-//! The files that `fopen` finds. A program only has those that it was handed and
+//! The files that C code finds. A program only has those that it was handed and
 //! passed to [`add`], and those it writes itself, which are gone when it ends.
+//!
+//! There are no directories of their own. If a file is called `etc/fonts/a.conf`,
+//! then `etc` and `etc/fonts` are directories. The current directory is always the
+//! one at the top, so `/etc` and `etc` are the same.
 
 use crate::{
     Local,
@@ -7,13 +11,67 @@ use crate::{
 };
 use core::ptr::{self, null_mut};
 
-const MAX_FILES: usize = 32;
-const MAX_NAME: usize = 64;
+const MAX_FILES: usize = 64;
+const MAX_NAME: usize = 128;
+
+#[derive(Clone, Copy)]
+struct Name {
+    bytes: [u8; MAX_NAME],
+    length: usize,
+}
+
+impl Name {
+    /// Removes what makes no difference in a path: slashes at both ends, double
+    /// slashes, `.`, and `..` with what it goes back from.
+    fn new(path: &[u8]) -> Result<Self, Failure> {
+        if path.is_empty() {
+            return Err(Failure::NotFound);
+        }
+        let mut name = Self {
+            bytes: [0; MAX_NAME],
+            length: 0,
+        };
+        for part in path.split(|b| *b == b'/') {
+            match part {
+                b"" | b"." => {}
+                b".." => {
+                    let last = name.get().iter().rposition(|b| *b == b'/');
+                    name.length = last.unwrap_or(0);
+                }
+                part => {
+                    if name.length > 0 {
+                        name.push(b"/")?;
+                    }
+                    name.push(part)?;
+                }
+            }
+        }
+        Ok(name)
+    }
+
+    fn push(&mut self, more: &[u8]) -> Result<(), Failure> {
+        let place = self.bytes.get_mut(self.length..self.length + more.len());
+        place.ok_or(Failure::NameTooLong)?.copy_from_slice(more);
+        self.length += more.len();
+        Ok(())
+    }
+
+    fn get(&self) -> &[u8] {
+        &self.bytes[..self.length]
+    }
+
+    /// If this is inside of a directory, the rest of its path from there.
+    fn inside(&self, directory: &Self) -> Option<&[u8]> {
+        if directory.length == 0 {
+            return Some(self.get());
+        }
+        self.get().strip_prefix(directory.get())?.strip_prefix(b"/")
+    }
+}
 
 #[derive(Clone, Copy)]
 struct File {
-    name: [u8; MAX_NAME],
-    name_length: usize,
+    name: Name,
     data: *mut u8,
     length: usize,
     /// How much memory there is. None if the file can't change, because its memory
@@ -28,22 +86,31 @@ static FILES: Local<[Option<File>; MAX_FILES]> = Local::new([None; MAX_FILES]);
 #[repr(i32)]
 pub enum Failure {
     NotFound = 2,
+    NotOpen = 9,
     NoMemory = 12,
     NotAllowed = 13,
+    Busy = 16,
+    Exists = 17,
+    NotDirectory = 20,
+    IsDirectory = 21,
+    TooManyOpen = 24,
     TooMany = 28,
     NameTooLong = 36,
 }
 
-fn new(name: &[u8], data: *mut u8, length: usize, room: Option<usize>) -> Result<usize, Failure> {
-    let mut copy = [0; MAX_NAME];
-    let place = copy.get_mut(..name.len()).ok_or(Failure::NameTooLong)?;
-    place.copy_from_slice(name);
+/// What a path leads to.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Kind {
+    File(usize),
+    Directory,
+}
+
+fn new(name: Name, data: *mut u8, length: usize, room: Option<usize>) -> Result<usize, Failure> {
     FILES.with(|files| {
         let i = files.iter().position(Option::is_none);
         let i = i.ok_or(Failure::TooMany)?;
         files[i] = Some(File {
-            name: copy,
-            name_length: name.len(),
+            name,
             data,
             length,
             room,
@@ -54,35 +121,85 @@ fn new(name: &[u8], data: *mut u8, length: usize, room: Option<usize>) -> Result
 
 /// Lets C code read this as a file.
 pub fn add(name: &str, data: &'static [u8]) -> Result<(), Failure> {
-    new(name.as_bytes(), data.as_ptr().cast_mut(), data.len(), None).map(|_| ())
+    let name = Name::new(name.as_bytes())?;
+    new(name, data.as_ptr().cast_mut(), data.len(), None).map(|_| ())
 }
 
-pub(crate) fn find(name: &[u8]) -> Option<usize> {
-    let is_it = |file: &Option<File>| {
-        file.as_ref()
-            .is_some_and(|file| &file.name[..file.name_length] == name)
+pub(crate) fn find(path: &[u8]) -> Result<Option<Kind>, Failure> {
+    let name = Name::new(path)?;
+    let found = FILES.with(|files| {
+        let mut all = files.iter().enumerate();
+        all.find_map(|(i, file)| {
+            let file = file.as_ref()?;
+            if file.name.get() == name.get() {
+                return Some(Kind::File(i));
+            }
+            file.name.inside(&name).map(|_| Kind::Directory)
+        })
+    });
+    // The top is there even without files.
+    Ok(found.or((name.length == 0).then_some(Kind::Directory)))
+}
+
+/// Calls `f` with the next name in a directory, and whether that's a directory
+/// itself. Returns whether there was one. `next` starts at 0.
+pub(crate) fn list(path: &[u8], next: &mut usize, f: impl FnOnce(&[u8], bool)) -> bool {
+    let Ok(directory) = Name::new(path) else {
+        return false;
     };
-    FILES.with(|files| files.iter().position(is_it))
+    FILES.with(|files| {
+        // The first part of a file's path from there.
+        let child = |file: &Option<File>| {
+            let rest = file.as_ref()?.name;
+            let rest = rest.inside(&directory)?;
+            let end = rest.iter().position(|b| *b == b'/');
+            let mut name = Name {
+                bytes: [0; MAX_NAME],
+                length: 0,
+            };
+            name.push(&rest[..end.unwrap_or(rest.len())]).ok()?;
+            Some((name, end.is_some()))
+        };
+        while let Some(file) = files.get(*next) {
+            let before = &files[..*next];
+            *next += 1;
+            let Some((name, is_directory)) = child(file) else {
+                continue;
+            };
+            // Another file in the same directory was first.
+            let is_same = |(other, _): (Name, bool)| other.get() == name.get();
+            if before.iter().filter_map(child).any(is_same) {
+                continue;
+            }
+            f(name.get(), is_directory);
+            return true;
+        }
+        false
+    })
 }
 
 fn with<R>(i: usize, f: impl FnOnce(&mut File) -> R) -> Result<R, Failure> {
     FILES.with(|files| files[i].as_mut().map(f).ok_or(Failure::NotFound))
 }
 
-/// Finds a file to write to, or makes one. Empties it if asked.
-pub(crate) fn find_for_writing(name: &[u8], empty: bool) -> Result<usize, Failure> {
-    let Some(i) = find(name) else {
-        return new(name, null_mut(), 0, Some(0));
-    };
+/// Makes an empty file. There must not be one.
+pub(crate) fn create(path: &[u8]) -> Result<usize, Failure> {
+    new(Name::new(path)?, null_mut(), 0, Some(0))
+}
+
+/// Checks that a file can be written to. Empties it if asked.
+pub(crate) fn prepare_to_write(i: usize, empty: bool) -> Result<(), Failure> {
     with(i, |file| {
-        if file.room.is_none() {
-            return Err(Failure::NotAllowed);
-        }
+        file.room.ok_or(Failure::NotAllowed)?;
         if empty {
             file.length = 0;
         }
-        Ok(i)
+        Ok(())
     })?
+}
+
+pub(crate) fn can_change(i: usize) -> bool {
+    with(i, |file| file.room.is_some()).unwrap_or(false)
 }
 
 pub(crate) fn length(i: usize) -> usize {
@@ -146,13 +263,11 @@ pub(crate) fn remove(i: usize) -> Result<(), Failure> {
     Ok(())
 }
 
-pub(crate) fn rename(i: usize, name: &[u8]) -> Result<(), Failure> {
-    let mut copy = [0; MAX_NAME];
-    let place = copy.get_mut(..name.len()).ok_or(Failure::NameTooLong)?;
-    place.copy_from_slice(name);
+pub(crate) fn rename(i: usize, path: &[u8]) -> Result<(), Failure> {
+    let name = Name::new(path)?;
     with(i, |file| {
         file.room.ok_or(Failure::NotAllowed)?;
-        (file.name, file.name_length) = (copy, name.len());
+        file.name = name;
         Ok(())
     })?
 }

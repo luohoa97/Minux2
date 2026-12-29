@@ -4,6 +4,7 @@
 
 use crate::{
     Local,
+    descriptors::copy_to_pages,
     posix::{EINVAL, ENOMEM, set_errno},
 };
 use abi::{Error, FRAME_SIZE, access, kind};
@@ -119,33 +120,46 @@ pub fn zeroed_pages(length: usize) -> Option<*mut u8> {
     Some(pages(length)).filter(|start| !start.is_null())
 }
 
+/// The opposite of [`zeroed_pages`].
+pub fn release_pages(start: *mut u8, length: usize) {
+    let length = length.next_multiple_of(PAGE);
+    PAGES.with(|pages| pages.release(start as usize, length));
+}
+
 const PROT_ALL: i32 = 7;
+const PROT_WRITE: i32 = 2;
 const PROT_EXECUTE: i32 = 4;
+const MAP_SHARED: i32 = 1;
 const MAP_FIXED: i32 = 0x10;
 const MAP_ANONYMOUS: i32 = 0x20;
 const MAP_FAILED: *mut u8 = usize::MAX as *mut u8;
 
-/// Only for new, anonymous memory, which is always readable and writable.
+/// Gives new memory, which is always readable and writable. For a file, that's a
+/// copy, so nobody may expect to change the file through it.
 #[unsafe(no_mangle)]
 extern "C" fn mmap(
     _hint: *mut u8,
     length: usize,
     protection: i32,
     flags: i32,
-    _file: i32,
-    _offset: i64,
+    file: i32,
+    offset: i64,
 ) -> *mut u8 {
-    let unsupported = flags & MAP_FIXED != 0 || flags & MAP_ANONYMOUS == 0;
-    if unsupported || protection & PROT_EXECUTE != 0 || length == 0 {
+    let is_file = flags & MAP_ANONYMOUS == 0;
+    let changes_file = is_file && flags & MAP_SHARED != 0 && protection & PROT_WRITE != 0;
+    let unsupported = flags & MAP_FIXED != 0 || protection & PROT_EXECUTE != 0;
+    if unsupported || changes_file || length == 0 {
         set_errno(EINVAL);
         return MAP_FAILED;
     }
-    let start = pages(length);
-    if start.is_null() {
-        set_errno(ENOMEM);
-        return MAP_FAILED;
-    }
-    start
+    let result = match is_file {
+        true => copy_to_pages(file, offset, length),
+        false => zeroed_pages(length).ok_or(ENOMEM),
+    };
+    result.unwrap_or_else(|error| {
+        set_errno(error);
+        MAP_FAILED
+    })
 }
 
 /// # Safety

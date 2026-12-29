@@ -15,6 +15,7 @@ abi = { path = "../../abi" }
 libc-shim = { path = "../libc-shim" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }
+xkbcommon = { path = "../xkbcommon" }
 
 [build-dependencies]
 build-c = { path = "../build-c" }

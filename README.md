@@ -46,10 +46,11 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and Pixman need, and isn't complete. `core/` has the parts that also run on your computer, with unit tests |
-| `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. It's the first library that the Weston port needs |
+| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom, Pixman and libxkbcommon need, and isn't complete. Its files are only in the program's own memory so far. `core/` has the parts that also run on your computer, with unit tests |
+| `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. The Weston port needs it |
+| `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts. For the Weston port too |
 | `user/build-c/` | Compiles C code for Minux, for build scripts. Needs `cc` and `ar` |
-| `user/ctests/` | Runs instead of init to test the C library and Pixman, with tests written in C |
+| `user/ctests/` | Runs instead of init to test the C library, Pixman and libxkbcommon, with tests written in C |
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
 | `xtask/` | Build, image, run and test commands |
 
@@ -135,4 +136,4 @@ The first files come from `boot/files.tar` in the image, which the build makes f
 
 ## License
 
-[GPL-3.0-only](LICENSE), except for the font, Terminus, under the [SIL Open Font License](user/rt/font/OFL.txt), and Pixman, under the [MIT license](user/pixman/COPYING).
+[GPL-3.0-only](LICENSE), except for the font, Terminus, under the [SIL Open Font License](user/rt/font/OFL.txt), and two libraries under MIT licenses: [Pixman](user/pixman/COPYING) and [libxkbcommon](user/xkbcommon/LICENSE), with the [keyboard layouts](user/ctests/data/README.md) for its test.

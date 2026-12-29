@@ -1,57 +1,59 @@
-//! `stdio.h`. Nothing is buffered, because writing to a file only copies memory.
+//! `stdio.h`, on top of [`crate::descriptors`].
 
 use crate::{
     Local,
-    files::{self, Failure},
-    heap::malloc,
-    posix::{EBADF, EINVAL, EMFILE, output, set_errno},
+    descriptors::{self, close, fail, is_file_open, open_path, path, write_bytes},
+    files::{self, Failure, Kind},
+    heap::{free, malloc, realloc},
+    posix::{EINVAL, errno, output, set_errno, strerror},
     stdlib::abort,
 };
 use core::{
     ffi::{CStr, VaList, c_char},
-    ptr::null_mut,
+    ptr::{self, null_mut},
     slice,
 };
 use libc_core::{format, scan};
 
-const EBUSY: i32 = 16;
 const EOF: i32 = -1;
+const ROOM: usize = 1024;
 
 /// What a `FILE *` points to.
 pub struct Stream {
-    what: What,
-    position: usize,
-    can_write: bool,
-    /// Writes always go to the end.
-    appends: bool,
+    number: i32,
+    /// What is in the buffer: bytes that nobody asked for yet, or bytes that aren't
+    /// written yet.
+    start: usize,
+    end: usize,
+    is_writing: bool,
+    /// Whether writes skip the buffer.
+    is_direct: bool,
     ended: bool,
     failed: bool,
+    /// Another open stream, as a list of all that `fopen` made.
+    next: *mut Stream,
+    buffer: [u8; ROOM],
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum What {
-    Closed,
-    /// The program's output.
-    Output,
-    File(usize),
-}
-
-const fn stream(what: What) -> Stream {
+const fn stream(number: i32) -> Stream {
     Stream {
-        what,
-        position: 0,
-        can_write: matches!(what, What::Output),
-        appends: false,
+        number,
+        start: 0,
+        end: 0,
+        is_writing: false,
+        is_direct: number < 3,
         ended: false,
         failed: false,
+        next: null_mut(),
+        buffer: [0; ROOM],
     }
 }
 
-const MAX_STREAMS: usize = 16;
-
-static OUTPUT: Local<Stream> = Local::new(stream(What::Output));
-static STREAMS: Local<[Stream; MAX_STREAMS]> =
-    Local::new([const { stream(What::Closed) }; MAX_STREAMS]);
+static INPUT: Local<Stream> = Local::new(stream(0));
+static OUTPUT: Local<Stream> = Local::new(stream(1));
+static ERRORS: Local<Stream> = Local::new(stream(2));
+/// The start of the list.
+static STREAMS: Local<*mut Stream> = Local::new(null_mut());
 
 #[repr(transparent)]
 pub struct Pointer(*mut Stream);
@@ -60,80 +62,224 @@ pub struct Pointer(*mut Stream);
 unsafe impl Sync for Pointer {}
 
 #[unsafe(no_mangle)]
+static stdin: Pointer = Pointer(INPUT.0.get());
+#[unsafe(no_mangle)]
 static stdout: Pointer = Pointer(OUTPUT.0.get());
 #[unsafe(no_mangle)]
-static stderr: Pointer = Pointer(OUTPUT.0.get());
+static stderr: Pointer = Pointer(ERRORS.0.get());
 
-fn fail(why: Failure) -> i32 {
-    set_errno(why as i32)
+impl Stream {
+    /// Writes what is waiting, and forgets what was read ahead. Then the
+    /// descriptor's position is the stream's.
+    fn settle(&mut self) -> bool {
+        let (start, end) = (self.start, self.end);
+        (self.start, self.end) = (0, 0);
+        if start == end {
+            return true;
+        }
+        if !self.is_writing {
+            // This fails if it can't go back, and then nothing can.
+            descriptors::lseek(self.number, -((end - start) as i64), 1);
+            return true;
+        }
+        self.write_now(start, end)
+    }
+
+    /// Writes a part of the buffer.
+    fn write_now(&mut self, start: usize, end: usize) -> bool {
+        match write_bytes(self.number, &self.buffer[start..end]) {
+            Ok(()) => true,
+            Err(why) => self.fail(why),
+        }
+    }
+
+    fn fail(&mut self, why: Failure) -> bool {
+        self.failed = true;
+        fail(why);
+        false
+    }
+
+    /// Returns whether all of it was written.
+    fn write(&mut self, bytes: &[u8]) -> bool {
+        if !self.is_writing {
+            self.settle();
+            self.is_writing = true;
+        }
+        if self.end + bytes.len() > ROOM && !self.settle() {
+            return false;
+        }
+        if self.is_direct || bytes.len() > ROOM {
+            return match write_bytes(self.number, bytes) {
+                Ok(()) => true,
+                Err(why) => self.fail(why),
+            };
+        }
+        self.buffer[self.end..self.end + bytes.len()].copy_from_slice(bytes);
+        self.end += bytes.len();
+        true
+    }
+
+    /// Makes sure that there is something to read, unless the file ends.
+    fn fill(&mut self) -> bool {
+        if self.is_writing {
+            self.settle();
+            self.is_writing = false;
+        }
+        if self.start < self.end {
+            return true;
+        }
+        // SAFETY: the buffer has that much room.
+        let count = unsafe { descriptors::read(self.number, self.buffer.as_mut_ptr(), ROOM) };
+        (self.start, self.end) = (0, count.max(0) as usize);
+        self.failed |= count < 0;
+        self.ended |= count == 0;
+        count > 0
+    }
+
+    fn read_byte(&mut self) -> Option<u8> {
+        self.fill().then(|| {
+            self.start += 1;
+            self.buffer[self.start - 1]
+        })
+    }
 }
 
-/// # Safety
-/// `name` must be a C string.
-unsafe fn name<'a>(name: *const c_char) -> &'a [u8] {
-    // SAFETY: the caller guarantees it.
-    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
-    name.strip_prefix(b"./").unwrap_or(name)
-}
-
-fn is_open(file: usize) -> bool {
-    STREAMS.with(|streams| streams.iter().any(|s| s.what == What::File(file)))
-}
-
-/// Has the modes `r`, `w` and `a`, but not `+`.
-///
-/// # Safety
-/// Both must be C strings.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fopen(path: *const c_char, mode: *const c_char) -> *mut Stream {
-    // SAFETY: the caller guarantees it.
-    let (path, mode) = unsafe { (name(path), CStr::from_ptr(mode).to_bytes()) };
-    let free = STREAMS.with(|all| all.iter().position(|s| s.what == What::Closed));
-    let Some(free) = free else {
-        set_errno(EMFILE);
-        return null_mut();
+/// The flags for `open` that a mode stands for.
+fn flags_of(mode: &[u8]) -> Option<i32> {
+    const CREATE: i32 = 0o100;
+    const EXCLUSIVE: i32 = 0o200;
+    const TRUNCATE: i32 = 0o1000;
+    const APPEND: i32 = 0o2000;
+    let (kind, more) = mode.split_first()?;
+    let flags = match kind {
+        b'r' => 0,
+        b'w' => 1 | CREATE | TRUNCATE,
+        b'a' => 1 | CREATE | APPEND,
+        _ => return None,
     };
-    let file = match mode {
-        [b'r' | b'w' | b'a', rest @ ..] if rest.contains(&b'+') => {
-            set_errno(EINVAL);
-            return null_mut();
-        }
-        [b'r', ..] => files::find(path).ok_or(Failure::NotFound),
-        [kind @ (b'w' | b'a'), ..] => files::find_for_writing(path, *kind == b'w'),
-        _ => {
-            set_errno(EINVAL);
-            return null_mut();
-        }
-    };
-    let file = match file {
-        Ok(file) => file,
-        Err(why) => {
-            fail(why);
-            return null_mut();
-        }
-    };
-    STREAMS.with(|streams| {
-        streams[free] = Stream {
-            can_write: mode[0] != b'r',
-            appends: mode[0] == b'a',
-            ..stream(What::File(file))
-        };
-        &raw mut streams[free]
+    let exclusive = if more.contains(&b'x') { EXCLUSIVE } else { 0 };
+    Some(match more.contains(&b'+') {
+        true => flags & !1 | 2 | exclusive,
+        false => flags | exclusive,
     })
 }
 
 /// # Safety
-/// It must come from [`fopen`], and nothing may use it any more.
+/// Both must be C strings.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn fclose(stream: *mut Stream) -> i32 {
+unsafe extern "C" fn fopen(name: *const c_char, mode: *const c_char) -> *mut Stream {
     // SAFETY: the caller guarantees it.
-    unsafe { (*stream).what = What::Closed };
-    0
+    let (name, flags) = unsafe { (path(name), flags_of(CStr::from_ptr(mode).to_bytes())) };
+    let Some(flags) = flags else {
+        set_errno(EINVAL);
+        return null_mut();
+    };
+    match open_path(name, flags) {
+        Ok(number) => {
+            let new = make(number);
+            if new.is_null() {
+                close(number);
+            }
+            new
+        }
+        Err(why) => {
+            fail(why);
+            null_mut()
+        }
+    }
 }
 
+/// # Safety
+/// `mode` must be a C string.
 #[unsafe(no_mangle)]
-extern "C" fn fflush(_stream: *mut Stream) -> i32 {
-    0
+unsafe extern "C" fn fdopen(number: i32, mode: *const c_char) -> *mut Stream {
+    // SAFETY: the caller guarantees it.
+    if flags_of(unsafe { CStr::from_ptr(mode) }.to_bytes()).is_none() {
+        set_errno(EINVAL);
+        return null_mut();
+    }
+    make(number)
+}
+
+fn make(number: i32) -> *mut Stream {
+    let new = malloc(size_of::<Stream>()).cast::<Stream>();
+    if !new.is_null() {
+        STREAMS.with(|first| {
+            let next = *first;
+            // SAFETY: it's new, and has the right size.
+            unsafe {
+                new.write(Stream {
+                    next,
+                    is_direct: false,
+                    ..stream(number)
+                })
+            };
+            *first = new;
+        });
+    }
+    new
+}
+
+/// # Safety
+/// Nothing may use it any more.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fclose(stream: *mut Stream) -> i32 {
+    // SAFETY: the caller guarantees that only this uses it now.
+    let (settled, number, next) = unsafe { ((*stream).settle(), (*stream).number, (*stream).next) };
+    let closed = close(number);
+    let is_listed = STREAMS.with(|first| {
+        let mut link: *mut *mut Stream = first;
+        // SAFETY: the list has only open streams, and ends with null.
+        unsafe {
+            while !(*link).is_null() {
+                if *link == stream {
+                    *link = next;
+                    return true;
+                }
+                link = &raw mut (**link).next;
+            }
+        }
+        false
+    });
+    if is_listed {
+        // SAFETY: `make` allocated it, and it's not in the list any more.
+        unsafe { free(stream.cast()) };
+    }
+    if settled { closed } else { EOF }
+}
+
+/// # Safety
+/// `stream` must be open or null, which means all of them.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fflush(stream: *mut Stream) -> i32 {
+    if stream.is_null() {
+        flush_all();
+        return 0;
+    }
+    // SAFETY: the caller guarantees it.
+    match unsafe { (*stream).settle() } {
+        true => 0,
+        false => EOF,
+    }
+}
+
+pub fn flush_all() {
+    let mut next = STREAMS.with(|first| *first);
+    while !next.is_null() {
+        // SAFETY: the list has only open streams.
+        unsafe {
+            (*next).settle();
+            next = (*next).next;
+        }
+    }
+}
+
+/// # Safety
+/// `stream` must be open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fileno(stream: *mut Stream) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { (*stream).number }
 }
 
 /// # Safety
@@ -145,19 +291,31 @@ unsafe extern "C" fn fread(to: *mut u8, size: usize, count: usize, stream: *mut 
     let Some(length) = size.checked_mul(count).filter(|length| *length > 0) else {
         return 0;
     };
-    let file = match stream.what {
-        What::File(file) if !stream.can_write => file,
-        _ => {
-            stream.failed = true;
-            set_errno(EBADF);
-            return 0;
+    let mut done = 0;
+    while done < length {
+        if stream.start == stream.end && !stream.is_writing && length - done >= ROOM {
+            // SAFETY: the caller guarantees that there is room.
+            let count = unsafe { descriptors::read(stream.number, to.add(done), length - done) };
+            stream.failed |= count < 0;
+            stream.ended |= count == 0;
+            if count <= 0 {
+                break;
+            }
+            done += count as usize;
+            continue;
         }
-    };
-    // SAFETY: the caller guarantees that there is room.
-    let read = unsafe { files::read(file, stream.position, to, length) };
-    stream.position += read;
-    stream.ended |= read < length;
-    read / size
+        if !stream.fill() {
+            break;
+        }
+        let part = (stream.end - stream.start).min(length - done);
+        // SAFETY: as above.
+        unsafe {
+            ptr::copy_nonoverlapping(stream.buffer.as_ptr().add(stream.start), to.add(done), part)
+        };
+        stream.start += part;
+        done += part;
+    }
+    done / size
 }
 
 /// Returns whether all of it was written.
@@ -166,30 +324,7 @@ unsafe extern "C" fn fread(to: *mut u8, size: usize, count: usize, stream: *mut 
 /// `stream` must be open.
 unsafe fn write(stream: *mut Stream, bytes: &[u8]) -> bool {
     // SAFETY: as in `fread`.
-    let stream = unsafe { &mut *stream };
-    let file = match stream.what {
-        What::Output => {
-            output(bytes);
-            return true;
-        }
-        What::File(file) if stream.can_write => file,
-        _ => {
-            stream.failed = true;
-            set_errno(EBADF);
-            return false;
-        }
-    };
-    if stream.appends {
-        stream.position = files::length(file);
-    }
-    match files::write(file, stream.position, bytes) {
-        Ok(()) => stream.position += bytes.len(),
-        Err(why) => {
-            stream.failed = true;
-            fail(why);
-        }
-    }
-    !stream.failed
+    unsafe { (*stream).write(bytes) }
 }
 
 /// # Safety
@@ -217,22 +352,29 @@ unsafe extern "C" fn fwrite(
 unsafe extern "C" fn fseek(stream: *mut Stream, offset: i64, from: i32) -> i32 {
     // SAFETY: as in `fread`.
     let stream = unsafe { &mut *stream };
-    let What::File(file) = stream.what else {
-        return set_errno(EBADF);
-    };
-    let start = match from {
-        0 => 0,
-        1 => stream.position,
-        2 => files::length(file),
-        _ => return set_errno(EINVAL),
-    };
-    match (start as i64).checked_add(offset).map(usize::try_from) {
-        Some(Ok(position)) => {
-            stream.position = position;
-            stream.ended = false;
-            0
-        }
-        _ => set_errno(EINVAL),
+    if !stream.settle() || descriptors::lseek(stream.number, offset, from) < 0 {
+        return -1;
+    }
+    stream.ended = false;
+    0
+}
+
+/// # Safety
+/// `stream` must be open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fseeko(stream: *mut Stream, offset: i64, from: i32) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { fseek(stream, offset, from) }
+}
+
+/// # Safety
+/// `stream` must be open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn rewind(stream: *mut Stream) {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        fseek(stream, 0, 0);
+        clearerr(stream);
     }
 }
 
@@ -240,8 +382,24 @@ unsafe extern "C" fn fseek(stream: *mut Stream, offset: i64, from: i32) -> i32 {
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn ftell(stream: *mut Stream) -> i64 {
+    // SAFETY: as in `fread`.
+    let stream = unsafe { &mut *stream };
+    if stream.is_writing {
+        // Only then is it clear where the bytes go, if it's for appending.
+        stream.settle();
+    }
+    match descriptors::lseek(stream.number, 0, 1) {
+        -1 => -1,
+        position => position - (stream.end - stream.start) as i64,
+    }
+}
+
+/// # Safety
+/// `stream` must be open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ftello(stream: *mut Stream) -> i64 {
     // SAFETY: the caller guarantees it.
-    unsafe { (*stream).position as i64 }
+    unsafe { ftell(stream) }
 }
 
 /// # Safety
@@ -261,43 +419,167 @@ unsafe extern "C" fn ferror(stream: *mut Stream) -> i32 {
 }
 
 /// # Safety
-/// `path` must be a C string.
+/// `stream` must be open.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn remove(path: *const c_char) -> i32 {
+unsafe extern "C" fn clearerr(stream: *mut Stream) {
     // SAFETY: the caller guarantees it.
-    match files::find(unsafe { name(path) }) {
-        None => fail(Failure::NotFound),
-        Some(file) if is_open(file) => set_errno(EBUSY),
-        Some(file) => files::remove(file).map_or_else(fail, |()| 0),
+    unsafe { ((*stream).ended, (*stream).failed) = (false, false) };
+}
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn remove(name: *const c_char) -> i32 {
+    // SAFETY: the caller guarantees it.
+    let result = files::find(unsafe { path(name) }).and_then(remove_found);
+    result.map_or_else(fail, |()| 0)
+}
+
+fn remove_found(found: Option<Kind>) -> Result<(), Failure> {
+    match found {
+        None => Err(Failure::NotFound),
+        Some(Kind::Directory) => Err(Failure::IsDirectory),
+        Some(Kind::File(file)) if is_file_open(file) => Err(Failure::Busy),
+        Some(Kind::File(file)) => files::remove(file),
     }
 }
 
-/// Replaces a file that already has the new name.
+/// Replaces a file that already has the new name. Directories can't get another.
 ///
 /// # Safety
 /// Both must be C strings.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> i32 {
     // SAFETY: the caller guarantees it.
-    let (from, to) = unsafe { (name(from), name(to)) };
-    let Some(file) = files::find(from) else {
-        return fail(Failure::NotFound);
+    let (from, to) = unsafe { (path(from), path(to)) };
+    let rename = || {
+        let file = match files::find(from)? {
+            None => return Err(Failure::NotFound),
+            Some(Kind::Directory) => return Err(Failure::IsDirectory),
+            Some(Kind::File(file)) => file,
+        };
+        match files::find(to)? {
+            Some(Kind::File(old)) if old == file => return Ok(()),
+            None => {}
+            old => remove_found(old)?,
+        }
+        files::rename(file, to)
     };
-    if from == to {
-        return 0;
-    }
-    if let Some(old) = files::find(to) {
-        if is_open(old) {
-            return set_errno(EBUSY);
-        }
-        if let Err(why) = files::remove(old) {
-            return fail(why);
-        }
-    }
-    files::rename(file, to).map_or_else(fail, |()| 0)
+    rename().map_or_else(fail, |()| 0)
 }
 
 // Text.
+
+/// # Safety
+/// `stream` must be open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fgetc(stream: *mut Stream) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { (*stream).read_byte() }.map_or(EOF, i32::from)
+}
+
+/// # Safety
+/// As for [`fgetc`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getc(stream: *mut Stream) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { fgetc(stream) }
+}
+
+/// Works at least once after each read.
+///
+/// # Safety
+/// `stream` must be open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ungetc(character: i32, stream: *mut Stream) -> i32 {
+    // SAFETY: as in `fread`.
+    let stream = unsafe { &mut *stream };
+    if character == EOF || stream.is_writing || stream.start == 0 {
+        return EOF;
+    }
+    stream.start -= 1;
+    stream.buffer[stream.start] = character as u8;
+    stream.ended = false;
+    (character as u8).into()
+}
+
+/// Reads up to the end of a line, which it keeps.
+///
+/// # Safety
+/// `to` must have room for `size` bytes, and `stream` must be open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fgets(to: *mut u8, size: i32, stream: *mut Stream) -> *mut u8 {
+    let room = size.max(1) as usize - 1;
+    let mut length = 0;
+    while length < room {
+        // SAFETY: the caller guarantees it.
+        let Some(byte) = (unsafe { (*stream).read_byte() }) else {
+            break;
+        };
+        // SAFETY: there is room.
+        unsafe { to.add(length).write(byte) };
+        length += 1;
+        if byte == b'\n' {
+            break;
+        }
+    }
+    if length == 0 {
+        return null_mut();
+    }
+    // SAFETY: at most `room`, which is inside.
+    unsafe { to.add(length).write(0) };
+    to
+}
+
+/// Reads up to a character, which it keeps, into memory that grows as needed.
+///
+/// # Safety
+/// `text` must point to null or to memory from the heap with that `size`, and
+/// `stream` must be open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getdelim(
+    text: *mut *mut u8,
+    size: *mut usize,
+    until: i32,
+    stream: *mut Stream,
+) -> isize {
+    let mut length = 0;
+    // SAFETY: the caller guarantees all of it, and this writes nothing outside of
+    // the memory.
+    unsafe {
+        if (*text).is_null() {
+            *size = 0;
+        }
+        loop {
+            let byte = (*stream).read_byte();
+            // For the byte and the zero at the end.
+            if length + 2 > *size {
+                let more = (*size * 2).max(128);
+                let new = realloc(*text, more);
+                if new.is_null() {
+                    return -1;
+                }
+                (*text, *size) = (new, more);
+            }
+            if let Some(byte) = byte {
+                (*text).add(length).write(byte);
+                length += 1;
+            }
+            if byte.is_none() || byte.map(i32::from) == Some(until) {
+                (*text).add(length).write(0);
+                return if length == 0 { -1 } else { length as isize };
+            }
+        }
+    }
+}
+
+/// # Safety
+/// As for [`getdelim`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getline(text: *mut *mut u8, size: *mut usize, stream: *mut Stream) -> isize {
+    // SAFETY: the caller guarantees it.
+    unsafe { getdelim(text, size, b'\n'.into(), stream) }
+}
 
 /// # Safety
 /// `stream` must be open.
@@ -322,6 +604,23 @@ unsafe extern "C" fn putc(character: i32, stream: *mut Stream) -> i32 {
 extern "C" fn putchar(character: i32) -> i32 {
     output(&[character as u8]);
     (character as u8).into()
+}
+
+/// Prints what the last error was.
+///
+/// # Safety
+/// `what` must be null or a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn perror(what: *const c_char) {
+    let error = strerror(errno());
+    if !what.is_null() {
+        // SAFETY: the caller guarantees it.
+        output(unsafe { CStr::from_ptr(what) }.to_bytes());
+        output(b": ");
+    }
+    // SAFETY: it's always a C string.
+    output(unsafe { CStr::from_ptr(error) }.to_bytes());
+    output(b"\n");
 }
 
 /// # Safety
@@ -414,12 +713,10 @@ pub unsafe extern "C" fn vprintf(text: *const c_char, mut arguments: VaList) -> 
 /// # Safety
 /// As in C.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vdprintf(file: i32, text: *const c_char, arguments: VaList) -> i32 {
-    if !matches!(file, 1 | 2) {
-        return set_errno(EBADF);
-    }
+pub unsafe extern "C" fn vdprintf(file: i32, text: *const c_char, mut arguments: VaList) -> i32 {
+    let write = |bytes: &[u8]| write_bytes(file, bytes).map_err(fail).is_ok();
     // SAFETY: the caller guarantees it.
-    unsafe { vprintf(text, arguments) }
+    unsafe { print(text, &mut arguments, write) }
 }
 
 /// # Safety

@@ -9,8 +9,10 @@
 
 use abi::init;
 use core::cell::RefCell;
+use libc_shim::files::{self, Failure};
 use pixman as _;
 use rt::{Log, object::make_region};
+use xkbcommon as _;
 
 rt::entry!(main);
 
@@ -21,7 +23,12 @@ const MEMORY: u64 = 4096;
 unsafe extern "C" {
     safe fn test_library() -> i32;
     safe fn test_pictures() -> i32;
+    safe fn test_files() -> i32;
+    safe fn test_keyboard() -> i32;
 }
+
+/// Keyboard layouts, as names and contents.
+const DATA: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/data.rs"));
 
 fn main(argument: usize) -> u64 {
     let regions = argument as u64 >> 32 & 0xffff;
@@ -36,12 +43,32 @@ fn main(argument: usize) -> u64 {
     let failed = match argument as u32 {
         1 => test_library(),
         2 => test_pictures(),
+        3 => test_files(),
+        4 => match add_data() {
+            Ok(()) => test_keyboard(),
+            Err(_) => return 4,
+        },
         _ => return 1,
     };
     if failed == 0 {
         let _ = LOG.line(format_args!("all as expected"));
     }
     failed as u64
+}
+
+/// Puts the layouts where libxkbcommon looks for them.
+fn add_data() -> Result<(), Failure> {
+    for (name, data) in DATA {
+        let mut path = [0; 64];
+        let parts = ["/usr/share/xkb/", name];
+        let mut length = 0;
+        for part in parts {
+            path[length..length + part.len()].copy_from_slice(part.as_bytes());
+            length += part.len();
+        }
+        files::add(str::from_utf8(&path[..length]).unwrap_or(name), data)?;
+    }
+    Ok(())
 }
 
 struct Line {
