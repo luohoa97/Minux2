@@ -597,7 +597,7 @@ const TESTS: &[Test] = &[
     ),
     c_test!("c-files", 3, "Minux on x86_64"),
     // The same goes for libxkbcommon 1.13.1.
-    c_test!("c-keyboard", 4, "keymap 25713 898c59c6"),
+    c_test!("c-keyboard", 4, "keymap 39846 7c56f087"),
     c_test!("c-waiting", 6),
     c_test!("c-wayland", 7),
     c_test!("c-text", 8),
@@ -1331,6 +1331,63 @@ const TESTS: &[Test] = &[
             Serial("it ended\r\n"),
             Type("exit\r"),
         ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    // Ends programs in the background, but only those that this shell started.
+    Test {
+        name: "fish-kill",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("yes > /dev/null &; for i in 1 2 3; sleep 900 &; end; set last $last_pid\r"),
+            Serial("\x1b]133;D;0"),
+            Type("echo (count (jobs -p)) jobs\r"),
+            Serial("4 jobs\r\n"),
+            Type("kill %1; echo it was $status; echo (count (jobs -p)) jobs\r"),
+            Serial("it was 0\r\n"),
+            Serial("3 jobs\r\n"),
+            // Only the command itself gets to end others, and only what it's told to.
+            Type("toybox kill $last; echo then $status\r"),
+            Serial("No such process\r\n"),
+            Serial("then 1\r\n"),
+            Type("kill 1234; echo next $status; echo (count (jobs -p)) jobs\r"),
+            Serial("kill: bad pid '1234': No such process\r\n"),
+            Serial("next 1\r\n"),
+            Serial("3 jobs\r\n"),
+            // It can't do this, and says so.
+            Type("kill -STOP $last; echo stop $status\r"),
+            Serial("Invalid argument\r\n"),
+            Serial("stop 1\r\n"),
+            Type("kill -9 $last; echo nine $status; echo (count (jobs -p)) jobs\r"),
+            Serial("nine 0\r\n"),
+            Serial("2 jobs\r\n"),
+            Type("kill $last; echo again $status\r"),
+            Serial("again 1\r\n"),
+            // One that never looks at its terminal.
+            Type("yes > /dev/null &; fg\r"),
+            Serial("to foreground"),
+            Pause(500),
+            Type("\x03"),
+            Serial("\x1b]133;D;0"),
+            Type("echo (count (jobs -p)) left\r"),
+            Serial("2 left\r\n"),
+            // It isn't a job any more, but this shell still started it.
+            Type("yes > /dev/null &; disown $last_pid; kill $last_pid; echo disowned $status\r"),
+            Serial("disowned 0\r\n"),
+            Type("kill (jobs -p); echo all $status; echo (count (jobs -p)) jobs\r"),
+            Serial("all 0\r\n"),
+            Serial("0 jobs\r\n"),
+            Type("pstree\r"),
+            Serial("|-fish\r\n| `-pstree\r\n"),
+            Type("exit\r"),
+        ],
+        // Each of the programs takes some megabytes.
+        as_run: true,
+        slow: true,
         system: true,
         disk: true,
         ..Test::DEFAULT
@@ -2107,7 +2164,6 @@ const TESTS: &[Test] = &[
             Log("init: ps2 is ready"),
             Terminal(489, 159, "> _"),
             Point(900, 300),
-            // With all digits that the test layouts of libxkbcommon have words for.
             Keys("s e q spc 6 7 ret"),
             Terminal(489, 159, "\n66\n67\n  @minux  > _"),
             // Back to the first line, and down again.
@@ -2115,6 +2171,28 @@ const TESTS: &[Test] = &[
             Terminal(489, 159, "Welcome to fish"),
             Wheel(20),
             Terminal(489, 159, "\n66\n67\n  @minux  > _"),
+            // Every key that types something.
+            Keys("e c h o spc apostrophe"),
+            Keys("grave_accent 1 2 3 4 5 6 7 8 9 0 minus equal"),
+            Keys("q w e r t y u i o p bracket_left bracket_right backslash"),
+            Keys("a s d f g h j k l semicolon z x c v b n m comma dot slash apostrophe ret"),
+            Terminal(
+                489,
+                159,
+                "\n`1234567890-=qwertyuiop[]\\asdfghjkl;zxcvbnm,./\n",
+            ),
+            Keys("e c h o spc apostrophe shift-grave_accent shift-1 shift-2 shift-3 shift-4"),
+            Keys("shift-5 shift-6 shift-7 shift-8 shift-9 shift-0 shift-minus shift-equal"),
+            Keys("shift-q shift-w shift-e shift-r shift-t shift-y shift-u shift-i shift-o"),
+            Keys("shift-p shift-bracket_left shift-bracket_right shift-backslash shift-a"),
+            Keys("shift-s shift-d shift-f shift-g shift-h shift-j shift-k shift-l"),
+            Keys("shift-semicolon shift-apostrophe shift-z shift-x shift-c shift-v shift-b"),
+            Keys("shift-n shift-m shift-comma shift-dot shift-slash apostrophe ret"),
+            Terminal(
+                489,
+                159,
+                "\n~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>?\n",
+            ),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -2299,6 +2377,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston-netsurf-download",
+        slow: true,
         options: "exit argument=37",
         network: Wire::Fake,
         trusts_fake: true,
@@ -2346,6 +2425,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "weston-netsurf-download-odd",
+        slow: true,
         options: "exit argument=37",
         network: Wire::Fake,
         trusts_fake: true,
@@ -2411,6 +2491,7 @@ const TESTS: &[Test] = &[
     Test {
         // A program that can't start must not take the others along.
         name: "weston-cramped",
+        slow: true,
         options: "exit argument=50",
         absolute_mouse: true,
         system: true,
@@ -3935,6 +4016,7 @@ const DESKTOP: &[&str] = &["netsurf"];
 
 /// Commands that another program does, but with needs of their own.
 const COMMANDS: &[(&str, &str)] = &[
+    ("toybox", "kill"),
     ("toybox", "wget"),
     ("service", "poweroff"),
     ("service", "pstree"),

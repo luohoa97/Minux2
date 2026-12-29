@@ -5,7 +5,7 @@
 
 default xkb_compatibility "basic" {
 
-    virtual_modifiers  NumLock,AltGr;
+    virtual_modifiers  NumLock;
 
     interpret.repeat= False;
     setMods.clearLocks= True;
@@ -26,8 +26,6 @@ default xkb_compatibility "basic" {
     };
 
     interpret Mode_switch {
-	useModMapMods= level1;
-	virtualModifier= AltGr;
 	action= SetGroup(group=+1);
     };
 
@@ -35,9 +33,9 @@ default xkb_compatibility "basic" {
 	action= SetMods(modifiers=modMapMods);
     };
 
-    group 2 = AltGr;
-    group 3 = AltGr;
-    group 4 = AltGr;
+    group 2 = Mod5;
+    group 3 = Mod5;
+    group 4 = Mod5;
 
     include "ledcaps"
     include "lednum"
@@ -45,55 +43,5 @@ default xkb_compatibility "basic" {
 	!allowExplicit;
 	whichModState= Locked;
 	modifiers= Shift;
-    };
-};
-
-xkb_compatibility "pure-virtual-modifiers" {
-
-    virtual_modifiers  NumLock,AltGr,Alt;
-
-    interpret.repeat= False;
-    setMods.clearLocks= True;
-    latchMods.clearLocks= True;
-    latchMods.latchToLock= True;
-
-    interpret Shift_Lock {
-	action= LockMods(modifiers=Shift);
-    };
-
-    interpret Num_Lock {
-	virtualModifier= NumLock;
-	action= LockMods(modifiers=NumLock);
-    };
-
-    interpret Shift_L {
-	action= SetMods(modifiers=Shift);
-    };
-
-    interpret Shift_R {
-	action= SetMods(modifiers=Shift);
-    };
-
-    interpret Control_L {
-	action= SetMods(modifiers=Control);
-    };
-
-    interpret Control_R {
-	action= SetMods(modifiers=Control);
-    };
-
-    interpret Alt_L {
-	action= SetMods(modifiers=Alt);
-    };
-
-    interpret Alt_R {
-	action= SetMods(modifiers=Alt);
-    };
-};
-
-xkb_compatibility "invalid-pure-virtual-modifiers" {
-    virtual_modifiers Alt;
-    interpret Alt_R + Alt {
-	action= SetMods(modifiers=Alt);
     };
 };

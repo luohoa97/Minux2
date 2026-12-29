@@ -243,6 +243,11 @@ impl<const PIECES: usize> Pool<PIECES> {
         Ok(name)
     }
 
+    /// Who opened an account. None if there is no such account.
+    pub fn opener(&self, name: Name) -> Option<Opener> {
+        self.account(name).map(|account| account.opener)
+    }
+
     /// Ends an account and those opened with it. Only its opener can. Returns how many of
     /// its pieces are still used by others.
     pub fn end(

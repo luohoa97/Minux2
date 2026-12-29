@@ -115,9 +115,9 @@
 #define CFG_WHOAMI 0
 #define USE_WHOAMI(...)
 #define SKIP_WHOAMI(...) __VA_ARGS__
-#define CFG_KILL 0
-#define USE_KILL(...)
-#define SKIP_KILL(...) __VA_ARGS__
+#define CFG_KILL 1
+#define USE_KILL(...) __VA_ARGS__
+#define SKIP_KILL(...)
 #define CFG_KILLALL5 0
 #define USE_KILLALL5(...)
 #define SKIP_KILLALL5(...) __VA_ARGS__

@@ -1,0 +1,6 @@
+# Toybox can do this, but its other commands can't end programs.
+program toybox
+console
+# Only those in its arguments, and only if the same shell started them.
+end
+memory
