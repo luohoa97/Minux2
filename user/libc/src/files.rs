@@ -12,7 +12,7 @@
 use crate::{
     Local,
     heap::{free, realloc},
-    service,
+    service, wants,
 };
 use alloc::vec::Vec;
 use core::ptr::{self, null_mut};
@@ -230,7 +230,7 @@ pub fn mount(path: &str, grant: Endpoint) -> Result<(), Failure> {
     mount_at(Name::new(path.as_bytes())?, grant)
 }
 
-fn mount_at(name: Name, grant: Endpoint) -> Result<(), Failure> {
+pub(crate) fn mount_at(name: Name, grant: Endpoint) -> Result<(), Failure> {
     let open = service::open_grant(grant)?;
     let result = new(Entry::Mount(name, open));
     if result.is_err() {
@@ -272,7 +272,19 @@ pub(crate) fn mounts_in(directory: &Name) -> Vec<Name> {
     })
 }
 
+/// What is at a path. If the program doesn't have that but can ask the user for it, this
+/// does, and waits for the answer. So the caller must not have references to anything that
+/// other threads change.
 pub(crate) fn find(name: &Name) -> Result<Option<Kind>, Failure> {
+    match look_up(name)? {
+        Some(Kind::Served(open, rest)) => Ok(Some(Kind::Served(open, rest))),
+        // What the program has in its own memory must not hide it.
+        _ if wants::file(name)? => look_up(name),
+        found => Ok(found),
+    }
+}
+
+fn look_up(name: &Name) -> Result<Option<Kind>, Failure> {
     let found = FILES.with(|files| {
         // The innermost mount.
         let mounts = files.iter().flatten().filter_map(|entry| match entry {

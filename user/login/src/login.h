@@ -1,0 +1,26 @@
+/* What the window asks for. `main.rs` has the functions. */
+#pragma once
+
+#include <stdbool.h>
+
+/* The users by number, from 0 on. A name is only there until the next call. */
+int login_users(void);
+const char *login_name(int user);
+bool login_has_password(int user);
+
+enum login_answer {
+	LOGIN_RIGHT,
+	LOGIN_WRONG,
+	LOGIN_FAILED,
+};
+
+/* Takes a moment. */
+enum login_answer login_check(int user, const char *password);
+/* Logs in the user whose password was right. Init ends this program then. */
+void login_enter(void);
+void login_turn_off(void);
+/* The window is on the screen. */
+void login_is_ready(void);
+
+/* Shows the window. Only returns if that doesn't work. */
+void login_show(void);

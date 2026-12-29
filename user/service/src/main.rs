@@ -7,6 +7,8 @@
 #![no_main]
 
 use abi::access;
+use commands::{Poweroff, Pstree, Reboot, Service, ServiceAction, run};
+use core::ffi::CStr;
 use minux_libc::text;
 use rt::{
     Endpoint, line,
@@ -20,50 +22,33 @@ use rt::{
 
 rt::entry!(main);
 
-const HELP: &str = "service: shows all services
-service restart NAME: restarts one
-";
-
 fn main(_: usize) -> u64 {
     // SAFETY: nothing else ran yet, and there is one thread.
-    let Ok((results, problems)) = (unsafe { text::start() }) else {
+    let Ok((mut results, mut problems)) = (unsafe { text::start() }) else {
         return 2;
     };
-    // It has nothing to do if nobody reads that.
-    let print = |text: &str| {
+    let mut words = start::page().arguments().map(CStr::to_bytes);
+    let command = words.next().unwrap_or_default();
+    let command = command.rsplit(|c| *c == b'/').next().unwrap_or_default();
+    let print = move |text: &str| {
+        // It has nothing to do if nobody reads that.
         let _ = results.print(text.as_bytes());
     };
-    let complain = |text: &str| {
-        let _ = problems.print(text.as_bytes());
-    };
-    let mut words = start::page().arguments().map(|word| word.to_str().ok());
-    let command = words.next().flatten().unwrap_or_default();
-    let command = command.rsplit('/').next().unwrap_or_default();
-    let words = [words.next(), words.next(), words.next()];
-    let result = match (command, words) {
-        ("poweroff", [None, ..]) => turn_off(POWER_OFF),
-        ("reboot", [None, ..]) => turn_off(REBOOT),
-        ("pstree", [None, ..]) => show_tree(print),
-        ("poweroff" | "reboot" | "pstree", _) => Err("it takes no arguments"),
-        (_, [None, ..]) => show(print),
-        (_, [Some(Some("restart")), Some(Some(name)), None]) => match restart_one(name) {
-            Ok(()) => {
-                print(line!("restarting {name}\n").as_str());
-                Ok(())
+    let (results, problems) = (&mut results, &mut problems);
+    match command {
+        b"poweroff" => run(words, results, problems, |_: Poweroff| turn_off(POWER_OFF)),
+        b"reboot" => run(words, results, problems, |_: Reboot| turn_off(REBOOT)),
+        b"pstree" => run(words, results, problems, |_: Pstree| show_tree(print)),
+        _ => run(words, results, problems, |service: Service| {
+            match service.action {
+                None => show(print),
+                Some(ServiceAction::Restart { name }) => {
+                    restart_one(name)?;
+                    print(line!("restarting {name}\n").as_str());
+                    Ok(())
+                }
             }
-            result => result,
-        },
-        _ => {
-            complain(HELP);
-            return 1;
-        }
-    };
-    match result {
-        Ok(()) => 0,
-        Err(problem) => {
-            complain(line!("{command}: {problem}\n").as_str());
-            1
-        }
+        }),
     }
 }
 

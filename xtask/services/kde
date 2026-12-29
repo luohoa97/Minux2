@@ -1,4 +1,4 @@
-# KDE on labwc.
+# KDE Plasma's shell on labwc.
 service names
 program names
 frames 64
@@ -19,15 +19,17 @@ keep running
 
 service compositor
 program labwc
+# The panel may place itself at the edge of the screen (1), and see and control windows (2).
 argument caller ps2
 # In front of everything, and nobody else can answer.
-prompts permissions
+prompts ask-permission
 allow plasmashell 3
 frames 2950
 use files files
 use memory memory
 env XDG_RUNTIME_DIR /var/run
 env WLR_RENDERER pixman
+env TERMINAL weston-terminal
 space
 memory 128
 endpoint
@@ -38,6 +40,7 @@ directory /usr/share/fonts read
 directory /etc/fonts read
 pool
 calls gpu
+forgets
 keep answering
 
 service launcher
@@ -49,9 +52,13 @@ use files files
 use network net
 use sound sound
 use picker picker
+use accounts accounts
 shares
 user
 env PATH /usr/bin
+env SHELL /usr/bin/fish
+env TERM xterm-256color
+env XDG_RUNTIME_DIR /var/run
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP KDE
 env XDG_SESSION_TYPE wayland
@@ -60,19 +67,24 @@ env XDG_DATA_DIRS /usr/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME kde
 log
-opener terminal terminal-2
 space
 memory 64
 pool
 endpoint
+# For the shells in terminals.
+services
+restart
+power
 directory /usr read
 directory /etc read
-directory /var/home write
+directory ~ write
 directory /var/tmp write
 network *
 sound
 picker
 gpu gpu
+calls permissions
+accounts
 keep running
 
 service plasmashell
@@ -92,8 +104,7 @@ env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
 env XDG_DATA_DIRS /usr/share
 env LOG_NAME plasmashell
-env QT_LOGGING_RULES kde.plasmashell*.debug=true;qt.qpa.wayland*.debug=true;kf.plasma*.debug=true;kf.svg*.warning=false;layershellqt*.debug=true
-env WAYLAND_DEBUG 1
+env QT_LOGGING_RULES kde.plasmashell*.debug=true;kf.plasma*.debug=true;kf.svg*.warning=false
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME kde
 env QT_QUICK_BACKEND software
@@ -104,7 +115,7 @@ memory 512
 pool
 directory /usr read
 directory /etc read
-directory /var/home write
+directory ~ write
 directory /var/tmp write
 keep running
 
@@ -134,7 +145,7 @@ memory 256
 pool
 directory /usr read
 directory /etc read
-directory /var/home write
+directory ~ write
 directory /var/tmp write
 keep running
 
@@ -145,6 +156,7 @@ use compositor compositor
 use files files
 use memory memory
 takes-users-along
+user
 env XDG_RUNTIME_DIR /var/run
 space
 memory 64
@@ -166,6 +178,7 @@ use files files
 use network net
 use sound sound
 use picker picker
+use accounts accounts
 shares
 user
 env PATH /usr/bin
@@ -180,13 +193,14 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/home write
+directory ~ write
 directory /var/tmp write
 network *
 sound
 picker
 gpu gpu
 calls permissions
+accounts
 keep when-asked
 
 service disk
@@ -279,6 +293,7 @@ use compositor compositor
 use files files
 use memory memory
 takes-users-along
+user
 env XDG_RUNTIME_DIR /var/run
 space
 memory 64
@@ -300,6 +315,7 @@ use files files
 use network net
 use sound sound
 use picker picker
+use accounts accounts
 shares
 user
 env PATH /usr/bin
@@ -314,13 +330,14 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/home write
+directory ~ write
 directory /var/tmp write
 network *
 sound
 picker
 gpu gpu
 calls permissions
+accounts
 keep when-asked
 
 service gpu
@@ -350,25 +367,73 @@ space
 memory 64
 endpoint
 log
-directory /var/home write
+directory ~ write
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
 keep answering-slowly
 
 service permissions
-program ask-permission
-frames 1600
-use compositor compositor
+program give-permission
+frames 400
 use files files
 use memory memory
-env XDG_RUNTIME_DIR /var/run
+user
 space
 memory 64
 endpoint
 log
 directory /var/lib/permissions write
+calls ask-permission
+pool
+keep answering-slowly
+
+service ask-permission
+program ask-permission
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+user
+env XDG_RUNTIME_DIR /var/run
+space
+memory 64
+log
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
 keep answering-slowly
+
+service accounts
+program accounts
+frames 400
+use files files
+use memory memory
+log
+directory /var/lib/accounts write
+directory /var/home write
+space
+memory 64
+pool
+endpoint
+sessions
+keep answering-slowly
+
+service login
+program login
+frames 1600
+use compositor compositor
+use files files
+use memory memory
+use accounts accounts
+login-screen
+env XDG_RUNTIME_DIR /var/run
+log
+directory /usr/share/fonts read
+directory /etc/fonts read
+space
+memory 64
+pool
+log-in
+power
+keep running

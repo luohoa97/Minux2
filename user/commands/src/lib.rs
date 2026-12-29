@@ -1,0 +1,221 @@
+//! What someone can type after our own commands. The help, the errors and the completions for
+//! fish all come from the types here.
+//!
+//! To add an option, add a field with a comment for the help, and use it in the program. A
+//! new command also needs a line in [`commands!`].
+
+#![no_std]
+
+#[cfg(feature = "completions")]
+extern crate std;
+
+#[cfg(feature = "completions")]
+pub mod completions;
+#[cfg(test)]
+mod tests;
+
+use core::fmt::{Display, Write};
+use getargs_derive::{Error, GetArgs, Subcommand};
+
+/// The exit code after a mistake in the arguments.
+const MISTAKE: u64 = 2;
+
+/// Shows all services and how they are, or restarts one.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "service")]
+pub struct Service<'a> {
+    #[command(subcommand)]
+    pub action: Option<ServiceAction<'a>>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum ServiceAction<'a> {
+    /// End a service and start it again.
+    Restart {
+        /// Which one.
+        name: &'a str,
+    },
+}
+
+/// Shows the services that run, and the programs that you started from this shell.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "pstree")]
+pub struct Pstree {}
+
+/// Ends all programs, saves everything and turns the computer off.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "poweroff")]
+pub struct Poweroff {}
+
+/// Ends all programs, saves everything and restarts the computer.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "reboot")]
+pub struct Reboot {}
+
+/// Asks another computer to answer, and says how long that takes.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "ping")]
+pub struct Ping<'a> {
+    /// How often to ask.
+    #[arg(short, default_value_t = 4, value_parser = 1..=65535)]
+    pub count: u16,
+    /// The name or address of the other computer.
+    pub host: &'a str,
+}
+
+/// Prints environment variables, each as NAME=VALUE.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "printenv")]
+pub struct Printenv<'a> {
+    /// Only the values of these.
+    #[arg(value_name = "NAME")]
+    pub names: getargs_derive::Values<&'a [u8], 64>,
+}
+
+/// Snake, in a window or in the terminal.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "snake")]
+pub struct Snake {
+    /// A number that decides where the food is. Without one, every game is different.
+    pub seed: Option<u64>,
+}
+
+/// Shows what downloaded programs may do, or forgets that.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "permissions")]
+pub struct Permissions<'a> {
+    #[command(subcommand)]
+    pub action: Option<PermissionsAction<'a>>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum PermissionsAction<'a> {
+    /// Forget the answers about a program, so that it asks again.
+    Forget {
+        /// Its name.
+        name: &'a str,
+    },
+}
+
+/// Shows who uses the computer, adds and removes users, and changes a password.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "user")]
+pub struct User<'a> {
+    #[command(subcommand)]
+    pub action: Option<UserAction<'a>>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum UserAction<'a> {
+    /// Add a user, with an empty home.
+    Add {
+        /// Up to 16 of a to z, 0 to 9, - and _, starting with a letter.
+        name: &'a str,
+        /// They may add and remove users, too.
+        #[arg(long)]
+        manages: bool,
+        /// They get the home with that name that is there already.
+        #[arg(long)]
+        with_home: bool,
+    },
+    /// Remove a user, but not their files.
+    Remove {
+        /// Who.
+        name: &'a str,
+        /// Remove their files, too.
+        #[arg(long)]
+        with_home: bool,
+    },
+    /// Change your own password.
+    Password,
+}
+
+/// Ends all your programs, and shows the login screen.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "logout")]
+pub struct Logout {}
+
+/// The arguments of a command.
+pub trait Arguments<'a>: Sized {
+    const NAME: &'static str;
+    const USAGE: getargs_derive::Usage;
+
+    fn from_words(words: impl Iterator<Item = &'a [u8]>) -> Result<Self, Error<'a>>;
+}
+
+macro_rules! commands {
+    ($($name:ident $(<$life:lifetime>)?, $more:expr;)*) => {
+        $(impl<'a> Arguments<'a> for $name $(<$life>)? {
+            const NAME: &'static str = <Self as getargs_derive::Command>::COMMAND.name;
+            const USAGE: getargs_derive::Usage = Self::USAGE;
+
+            fn from_words(words: impl Iterator<Item = &'a [u8]>) -> Result<Self, Error<'a>> {
+                Self::from_bytes(words)
+            }
+        })*
+
+        /// All commands, and what else fish should offer: when, and what.
+        #[cfg(feature = "completions")]
+        const ALL: &[(getargs_derive::CommandInfo, &[(&str, &str)])] =
+            &[$((<$name as getargs_derive::Command>::COMMAND, $more)),*];
+    };
+}
+
+commands! {
+    Service<'a>, &[(
+        "__fish_seen_subcommand_from restart; and __fish_is_nth_token 2",
+        r"(command service | string replace -r '\s+' \t)",
+    )];
+    Pstree, &[];
+    Poweroff, &[];
+    Reboot, &[];
+    Ping<'a>, &[("true", "(__fish_print_hostnames)")];
+    Printenv<'a>, &[("true", "(set -nx)")];
+    Snake, &[];
+    User<'a>, &[(
+        "__fish_seen_subcommand_from remove; and __fish_is_nth_token 2",
+        r"(command user 2>/dev/null | string match -rg '^[ *] (\S+)')",
+    )];
+    Logout, &[];
+    Permissions<'a>, &[(
+        "__fish_seen_subcommand_from forget; and __fish_is_nth_token 2",
+        r"(command permissions 2>/dev/null | string match -r '.*\t.*')",
+    )];
+}
+
+/// Makes sense of the words after a command's name. If that fails, or if they ask for help,
+/// it prints what there is to say and returns the exit code.
+pub fn read<'a, A: Arguments<'a>>(
+    words: impl Iterator<Item = &'a [u8]>,
+    results: &mut impl Write,
+    problems: &mut impl Write,
+) -> Result<A, u64> {
+    // It has nothing to do if nobody reads that.
+    A::from_words(words).map_err(|error| match error {
+        Error::Help(text) => {
+            let _ = writeln!(results, "{text}");
+            0
+        }
+        error => {
+            let _ = writeln!(problems, "{}: {}", A::NAME, error.with_usage(A::USAGE));
+            MISTAKE
+        }
+    })
+}
+
+/// Does what the words after a command's name say, and returns the exit code.
+pub fn run<'a, A: Arguments<'a>, E: Display>(
+    words: impl Iterator<Item = &'a [u8]>,
+    results: &mut impl Write,
+    problems: &mut impl Write,
+    run: impl FnOnce(A) -> Result<(), E>,
+) -> u64 {
+    match read(words, results, problems).map(run) {
+        Ok(Ok(())) => 0,
+        Ok(Err(problem)) => {
+            let _ = writeln!(problems, "{}: {problem}", A::NAME);
+            1
+        }
+        Err(code) => code,
+    }
+}
