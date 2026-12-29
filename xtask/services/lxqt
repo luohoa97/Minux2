@@ -25,11 +25,10 @@ argument caller ps2
 prompts permissions
 allow lxqt-panel 3
 allow background 1
-frames 2950
+frames 7200
 use files files
 use memory memory
 env XDG_RUNTIME_DIR /var/run
-env WLR_RENDERER pixman
 space
 memory 128
 endpoint
@@ -40,6 +39,7 @@ directory /usr/share/fonts read
 directory /etc/fonts read
 pool
 calls gpu
+gpu gpu
 keep answering
 
 service background

@@ -60,6 +60,8 @@ static const struct {
 	{"xdg_wm_base", FOR_EVERYONE},
 	{"xdg_wm_dialog_v1", FOR_EVERYONE},
 	{"zwp_idle_inhibit_manager_v1", FOR_EVERYONE},
+	/* Pictures on the graphics card. Only programs that were handed the card have any. */
+	{"zwp_linux_dmabuf_v1", FOR_EVERYONE},
 	{"zwp_pointer_constraints_v1", FOR_EVERYONE},
 	{"zwp_pointer_gestures_v1", FOR_EVERYONE},
 	{"zwp_primary_selection_device_manager_v1", FOR_EVERYONE},

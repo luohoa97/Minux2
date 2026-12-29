@@ -3816,12 +3816,40 @@ const TESTS: &[Test] = &[
         disk: true,
         output: &[
             "gpu: using the graphics card, also for 3D",
+            // The compositor draws with it as well.
+            "gpu: the screen shows pictures of the card",
             "init: fish finished: Exited(0)",
             "init: all done",
         ],
         steps: &[
             Log("init: ps2 is ready"),
             Pause(6000),
+            // The window takes the keyboard, and closes with Escape. Each line that it writes
+            // is about five seconds.
+            Keys("w e s t o n minus s i m p l e minus e g l spc shift-dot spc l o g semicolon spc"),
+            Keys("g r e p spc f p s spc l o g semicolon spc e x i t spc shift-4 s t a t u s ret"),
+            Pause(25_000),
+            Keys("esc"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "labwc-egl",
+        options: "exit argument=27",
+        gpu: Gpu::Shared,
+        slow: true,
+        system: true,
+        disk: true,
+        output: &[
+            "gpu: using the graphics card, also for 3D",
+            // The compositor draws with it as well.
+            "gpu: the screen shows pictures of the card",
+            "init: fish finished: Exited(0)",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Pause(8000),
             // The window takes the keyboard, and closes with Escape. Each line that it writes
             // is about five seconds.
             Keys("w e s t o n minus s i m p l e minus e g l spc shift-dot spc l o g semicolon spc"),

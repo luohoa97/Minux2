@@ -276,10 +276,10 @@ extern "C" fn minux_show_picture(
         right,
         bottom,
     };
-    let screen = SCREEN.0.borrow();
+    let mut screen = SCREEN.0.borrow_mut();
     let size = (width as u32, height as u32);
     screen
-        .as_ref()
+        .as_mut()
         .is_some_and(|screen| screen.show(number, size, changed))
 }
 

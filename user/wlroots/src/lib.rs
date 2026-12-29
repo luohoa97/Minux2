@@ -1,21 +1,25 @@
 //! wlroots 0.20.2, which many compositors for Wayland are made with, for C programs. Its
-//! code is in `source/`, unchanged, without the parts for graphics cards, Linux and X11.
+//! code is in `source/`, unchanged, without the parts for Vulkan, Linux and X11.
 //! `LICENSE` has its license.
 //!
 //! `backend.c` gives it the screen, the keyboard and the mouse. A program first calls
-//! [`open_screen`], and [`minux_libc::connections::allow`] for the input driver.
+//! [`open_screen`], and [`minux_libc::connections::allow`] for the input driver. If it was
+//! handed the graphics card, and that has 3D commands, the card draws. Mesa then needs a stack
+//! of [`STACK`] bytes, see [`minux_libc::stack::run`].
 //!
 //! `config/generated/` has what `wayland-scanner` 1.26.0 makes from the protocols of
 //! wlroots and of wayland-protocols 1.50, with `server-header` and `private-code`, and
-//! `enum-header` for `wayland-protocols/`. `other/` has headers for the few names that
-//! wlroots uses from Linux and libdrm.
+//! `enum-header` for `wayland-protocols/`. `config/generated/gles2/` has what `embed.sh`
+//! makes from the shaders. `other/` has headers for the few names that wlroots uses from Linux.
 
 #![no_std]
 
 use abi::Error;
 use core::{cell::RefCell, ffi::c_int, slice};
+use libdrm as _;
 use libwayland as _;
-use minux_libc as _;
+use mesa as _;
+use minux_libc::gpu;
 use pixman as _;
 use rt::{
     Endpoint,
@@ -27,6 +31,9 @@ use xkbcommon as _;
 
 /// Where pictures for the screen are. Nothing else in a compositor uses addresses from here on.
 const PICTURES: u64 = 0x50_0000_0000;
+
+/// What Mesa needs to translate shaders.
+pub const STACK: usize = 4 << 20;
 
 struct Shared(RefCell<Option<Screen>>);
 
@@ -126,4 +133,31 @@ extern "C" fn minux_screen_look(size: &mut [c_int; 2]) -> c_int {
 #[unsafe(no_mangle)]
 extern "C" fn minux_screen_replace(width: c_int, height: c_int) -> bool {
     with_screen(|screen| screen.replace(width as u32, height as u32).is_ok())
+}
+
+/// Hands a picture on the card to the driver of the screen. Returns its number there, or 0.
+#[unsafe(no_mangle)]
+extern "C" fn minux_screen_take(file: c_int) -> u32 {
+    with_screen(|screen| {
+        gpu::with_picture(file, |picture| screen.take(picture).ok()).flatten()
+    })
+    .unwrap_or(0)
+}
+
+/// Shows such a picture. Returns whether that worked.
+#[unsafe(no_mangle)]
+extern "C" fn minux_screen_show_picture(number: u32, width: c_int, height: c_int) -> bool {
+    let all = Area {
+        left: 0,
+        top: 0,
+        right: width as u16,
+        bottom: height as u16,
+    };
+    with_screen(|screen| screen.show(number, (width as u32, height as u32), all))
+}
+
+/// The compositor is done with such a picture.
+#[unsafe(no_mangle)]
+extern "C" fn minux_screen_forget(number: u32) {
+    with_screen(|screen| screen.forget(number));
 }

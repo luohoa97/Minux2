@@ -183,7 +183,8 @@ enum Stage {
     Used = 1,
     /// The card still has to forget it.
     Going = 2,
-    /// Its owner is done with it, but someone else isn't. It has no memory any more.
+    /// Its owner is done with it, but someone else isn't, and that one may even lend it to
+    /// more connections of its own. It has no memory any more, only the size of what it had.
     Lent = 3,
 }
 
@@ -445,8 +446,11 @@ impl Programs {
         let old = program.resources.get(place);
         let resource = Resource {
             state: if is_lent { Stage::Lent } else { Stage::Going },
-            range: if is_lent { Range::default() } else { old.range },
-            handed_over: 0,
+            range: match old.state {
+                Stage::Lent => Range::default(),
+                _ => old.range,
+            },
+            handed_over: if is_lent { old.handed_over } else { 0 },
         };
         let supply = self.supply.as_ref().expect("set up before");
         program.resources.set(place, resource, supply)?;
@@ -520,10 +524,16 @@ impl Programs {
         let number = badge & ((1 << NUMBER_BITS) - 1);
         let owner = (number as usize / MOST_RESOURCES).checked_sub(1);
         let owner = owner.filter(|i| *i < MAX_PROGRAMS).ok_or(Failure::Refused)?;
-        let place = self.place_of(owner, number)?;
+        let place = number as usize % MOST_RESOURCES;
         let resource = self.programs[owner].resources.get(place);
         let handed_over = (badge & !HANDED_OVER) >> NUMBER_BITS;
-        if resource.handed_over != handed_over || self.programs[owner].state != State::Connected {
+        // If the owner is done with it, someone who has it can still pass it on.
+        let is_there = match resource.state {
+            Stage::Used => self.programs[owner].state == State::Connected,
+            Stage::Lent => true,
+            Stage::Free | Stage::Going => false,
+        };
+        if !is_there || resource.handed_over != handed_over {
             return Err(Failure::Refused);
         }
         let taker = if self.screen_ticket == Some(ticket) {
@@ -836,11 +846,13 @@ impl Programs {
         let program = &mut self.programs[i];
         for place in 0..program.places {
             let resource = program.resources.get(place);
-            if resource.state != Stage::Free && resource.range.overlaps(range) {
-                return Err(match resource.state {
-                    Stage::Going => Failure::Busy,
-                    _ => Failure::Refused,
-                });
+            let failure = match resource.state {
+                Stage::Free | Stage::Lent => continue,
+                Stage::Used => Failure::Refused,
+                Stage::Going => Failure::Busy,
+            };
+            if resource.range.overlaps(range) {
+                return Err(failure);
             }
         }
         let supply = self.supply.as_ref().expect("set up before");

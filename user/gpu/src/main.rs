@@ -18,7 +18,7 @@ mod card;
 mod plain;
 mod programs;
 
-use abi::{Error, FRAME_SIZE, access, rights};
+use abi::{Error, FRAME_SIZE, access};
 use card::{Card, Late, Pieces};
 use core::num::NonZeroU32;
 use plain::Plain;
@@ -250,7 +250,11 @@ impl Driver {
                     return Err(Failure::Refused);
                 };
                 let size = ((words[1] >> 32) as u32, words[1] as u32);
+                let is_first = !programs.is_shown();
                 programs.show(words[0], size, Area::from_word(words[2]), card)?;
+                if is_first {
+                    let _ = LOG.line(format_args!("gpu: the screen shows pictures of the card"));
+                }
                 Ok([0; 3])
             }
             (FORGET, None) => programs.forget_for_screen(words[0]).map(|()| [0; 3]),

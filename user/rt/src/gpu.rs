@@ -160,6 +160,8 @@ pub struct Screen {
     number: u64,
     /// The size that the screen wanted the last time.
     wanted: (u32, u32),
+    /// The size of what it shows, which can also be a resource.
+    shown: (u32, u32),
 }
 
 impl Screen {
@@ -190,6 +192,7 @@ impl Screen {
             mapped: [0; 2],
             number: 0,
             wanted: (0, 0),
+            shown: (0, 0),
         };
         let mut tries = 0;
         let [width, height, ..] = loop {
@@ -229,7 +232,7 @@ impl Screen {
         if number == 0 || number != self.number {
             self.number = 0;
             News::Lost
-        } else if size != self.size() && size == before {
+        } else if size != self.shown && size == before {
             News::Size(size.0, size.1)
         } else {
             News::Nothing
@@ -255,6 +258,7 @@ impl Screen {
         let old = match result {
             Ok([number, ..]) => {
                 (self.width, self.height) = (width, height);
+                self.shown = (width, height);
                 self.number = number;
                 self.place = new;
                 1 - new
@@ -348,10 +352,13 @@ impl Screen {
 
     /// Shows such a resource instead of the picture, or what changed in it. Returns whether
     /// that worked.
-    pub fn show(&self, number: u32, (width, height): (u32, u32), changed: Area) -> bool {
+    pub fn show(&mut self, number: u32, (width, height): (u32, u32), changed: Area) -> bool {
         let size = u64::from(width) << 32 | u64::from(height);
-        self.ask(SHOW, [number.into(), size, changed.to_word(), 0])
-            .is_ok()
+        let result = self.ask(SHOW, [number.into(), size, changed.to_word(), 0]);
+        if result.is_ok() {
+            self.shown = (width, height);
+        }
+        result.is_ok()
     }
 
     /// This program is done with such a resource. The screen shows it until there is something

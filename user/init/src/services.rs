@@ -630,7 +630,7 @@ const CONTROL_WINDOWS: u8 = 2;
 /// See what's on the screen.
 const TAKE_SCREENSHOTS: u8 = 4;
 
-const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 10] {
+const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 11] {
     [
         Extra::OwnSpace,
         // As for Weston.
@@ -643,6 +643,7 @@ const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 10] {
         FONT_SETTINGS,
         Extra::Pool,
         CALLS_SCREEN,
+        USES_GPU,
     ]
 }
 
@@ -650,14 +651,9 @@ const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 10] {
 const LABWC: Service = Service {
     loaded: Some("labwc"),
     argument: labwc_argument(1, &[]),
-    // Newer compilers make its program larger.
-    frames: 2950,
+    // As for Weston, most of it is Mesa.
+    frames: 7200,
     uses: &[FROM_FILES, FROM_POOL],
-    environment: &[
-        ("XDG_RUNTIME_DIR", "/var/run"),
-        // There is no graphics card, so it doesn't have to look for one.
-        ("WLR_RENDERER", "pixman"),
-    ],
     extras: &labwc_extras(TERMINALS),
     ..WESTON
 };

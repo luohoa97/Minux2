@@ -4,9 +4,11 @@
  * that there is a way. While it's there, labwc believes that the screen is locked: windows
  * can't get keys or clicks, and no shortcut does anything. */
 
+#include <drm_fourcc.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <wayland-server-core.h>
+#include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output.h>
@@ -158,14 +160,46 @@ destroy(struct wl_client *client, struct wl_resource *resource)
 	wl_resource_destroy(resource);
 }
 
+/* Blurs the last frame. */
+static bool
+blur(struct wlr_buffer *frame, uint32_t *to, size_t to_row)
+{
+	struct wlr_texture *texture;
+	uint32_t format;
+	size_t stride;
+	void *from;
+	bool done;
+
+	if (wlr_buffer_begin_data_ptr_access(frame, WLR_BUFFER_DATA_PTR_ACCESS_READ, &from,
+			&format, &stride)) {
+		done = minux_blur(from, stride / 4, to, to_row, frame->width, frame->height);
+		wlr_buffer_end_data_ptr_access(frame);
+		return done;
+	}
+	/* It's on the graphics card. */
+	texture = wlr_texture_from_buffer(server.renderer, frame);
+	if (!texture)
+		return false;
+	stride = (size_t)frame->width * 4;
+	from = malloc(stride * frame->height);
+	done = from && wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
+			.data = from,
+			.format = DRM_FORMAT_XRGB8888,
+			.stride = stride,
+		}) && minux_blur(from, stride / 4, to, to_row, frame->width, frame->height);
+	free(from);
+	wlr_texture_destroy(texture);
+	return done;
+}
+
 static void
 still(struct wl_client *client, struct wl_resource *resource, struct wl_resource *buffer_resource)
 {
 	struct wlr_buffer *frame = minux_last_frame();
 	struct wlr_buffer *buffer = wlr_buffer_try_from_resource(buffer_resource);
-	uint32_t from_format, to_format;
-	size_t from_stride, to_stride;
-	void *from, *to;
+	uint32_t to_format;
+	size_t to_stride;
+	void *to;
 	bool fits, done = false;
 
 	if (!buffer) {
@@ -184,12 +218,8 @@ still(struct wl_client *client, struct wl_resource *resource, struct wl_resource
 	if (!prompt.tree)
 		server.session_lock_manager->last_active_view = server.active_view;
 	fits = to_stride / 4 >= (size_t)frame->width && to_stride % 4 == 0;
-	if (fits && wlr_buffer_begin_data_ptr_access(frame, WLR_BUFFER_DATA_PTR_ACCESS_READ,
-			&from, &from_format, &from_stride)) {
-		done = minux_blur(from, from_stride / 4, to, to_stride / 4, frame->width,
-			frame->height);
-		wlr_buffer_end_data_ptr_access(frame);
-	}
+	if (fits)
+		done = blur(frame, to, to_stride / 4);
 	wlr_buffer_end_data_ptr_access(buffer);
 	wlr_buffer_unlock(buffer);
 	if (!fits) {
