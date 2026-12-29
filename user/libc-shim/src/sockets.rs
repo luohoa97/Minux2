@@ -451,6 +451,43 @@ unsafe extern "C" fn recv(number: i32, to: *mut u8, length: usize, flags: i32) -
     unsafe { recvmsg(number, &mut envelope(&piece), flags) }
 }
 
+/// Connected sockets ignore the address, and there are no others.
+///
+/// # Safety
+/// As for [`send`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sendto(
+    number: i32,
+    from: *mut u8,
+    length: usize,
+    flags: i32,
+    _address: *const c_void,
+    _address_length: u32,
+) -> isize {
+    // SAFETY: the caller guarantees it.
+    unsafe { send(number, from, length, flags) }
+}
+
+/// # Safety
+/// As for [`recv`], and `address_length` must be null or valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn recvfrom(
+    number: i32,
+    to: *mut u8,
+    length: usize,
+    flags: i32,
+    _address: *mut c_void,
+    address_length: *mut u32,
+) -> isize {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        if let Some(length) = address_length.as_mut() {
+            *length = 0;
+        }
+        recv(number, to, length, flags)
+    }
+}
+
 /// Says who is at the other end, which never has a user.
 ///
 /// # Safety

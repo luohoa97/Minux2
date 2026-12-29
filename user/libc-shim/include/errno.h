@@ -31,6 +31,7 @@
 #define ENAMETOOLONG 36
 #define ENOSYS 38
 #define ENOTEMPTY 39
+#define ELOOP 40
 #define EPROTO 71
 #define EOVERFLOW 75
 #define EILSEQ 84
@@ -39,6 +40,7 @@
 #define EPROTONOSUPPORT 93
 #define EAFNOSUPPORT 97
 #define EADDRINUSE 98
+#define EADDRNOTAVAIL 99
 #define ENETDOWN 100
 #define ENETUNREACH 101
 #define ECONNRESET 104

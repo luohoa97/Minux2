@@ -17,6 +17,7 @@ int posix_memalign(void **result, size_t alignment, size_t size);
 int atexit(void (*function)(void));
 _Noreturn void exit(int code);
 int mkstemp(char *path);
+char *realpath(const char *path, char *result);
 int system(const char *command);
 _Noreturn void _exit(int code);
 _Noreturn void abort(void);
@@ -49,6 +50,7 @@ void *bsearch(const void *key, const void *items, size_t count, size_t size,
 /* All text is UTF-8. */
 #define MB_CUR_MAX 4
 int mbtowc(wchar_t *restrict result, const char *restrict from, size_t size);
+int mblen(const char *from, size_t size);
 int wctomb(char *to, wchar_t c);
 size_t mbstowcs(wchar_t *restrict to, const char *restrict from, size_t size);
 size_t wcstombs(char *restrict to, const wchar_t *restrict from, size_t size);

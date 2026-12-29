@@ -8,6 +8,7 @@
 
 static const struct minux_category utf8 = {"C.UTF-8"};
 const struct minux_locale minux_locale = {{&utf8, &utf8, &utf8, &utf8, &utf8, &utf8}};
+const struct minux_locale *minux_current_locale = &minux_locale;
 const char __utc[] = "UTC";
 
 const char *__tm_to_tzname(const struct tm *date) {

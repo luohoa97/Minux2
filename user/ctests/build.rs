@@ -16,6 +16,7 @@ fn main() {
         .uses("pixman")
         .uses("wayland")
         .uses("xkbcommon")
+        .uses("zlib")
         .file("c/drawing.c")
         .file("c/files.c")
         .file("c/internet.c")

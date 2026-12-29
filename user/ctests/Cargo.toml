@@ -19,6 +19,7 @@ mbedtls = { path = "../mbedtls" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }
 xkbcommon = { path = "../xkbcommon" }
+zlib = { path = "../zlib" }
 
 [build-dependencies]
 build-c = { path = "../build-c" }

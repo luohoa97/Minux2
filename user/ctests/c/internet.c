@@ -66,6 +66,12 @@ static void test_page(void) {
     socklen_t length = sizeof peer;
     CHECK(getpeername(file, (struct sockaddr *)&peer, &length) == 0);
     CHECK(length == sizeof peer && peer.sin_addr.s_addr == to.sin_addr.s_addr);
+    length = sizeof peer;
+    CHECK(getsockname(file, (struct sockaddr *)&peer, &length) == 0);
+    CHECK(length == sizeof peer && peer.sin_family == AF_INET);
+    struct in_addr number;
+    CHECK(inet_aton("10.0.2.3", &number) == 1 && number.s_addr == htonl(0x0a000203));
+    CHECK(inet_aton("10.0.2.300", &number) == 0);
     CHECK(ask(file, "/large"));
     size_t count = 0;
     ssize_t more;

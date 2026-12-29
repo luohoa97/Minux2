@@ -1,14 +1,10 @@
 /* Part of Minux's C library. */
 #pragma once
 
+#include <bits/times.h>
 #include <sys/types.h>
 
 typedef int clockid_t;
-
-struct timespec {
-    time_t tv_sec;
-    long tv_nsec;
-};
 
 struct itimerspec {
     struct timespec it_interval;

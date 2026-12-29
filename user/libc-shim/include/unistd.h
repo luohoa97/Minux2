@@ -28,6 +28,7 @@
 ssize_t read(int file, void *to, size_t size);
 ssize_t pread(int file, void *to, size_t size, off_t offset);
 ssize_t write(int file, const void *from, size_t size);
+ssize_t pwrite(int file, const void *from, size_t size, off_t offset);
 off_t lseek(int file, off_t offset, int from);
 int close(int file);
 int dup(int file);
@@ -95,3 +96,7 @@ _Noreturn void _exit(int code);
 
 /* Up to 256 random bytes that nobody can guess. Fails if the CPU can't make any. */
 int getentropy(void *to, size_t size);
+
+extern char *optarg;
+extern int optind, opterr, optopt;
+int getopt(int count, char *const *arguments, const char *options);

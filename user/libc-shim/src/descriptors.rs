@@ -420,6 +420,30 @@ pub fn write_bytes(number: i32, mut bytes: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Leaves the place where the next `write` goes as it was.
+///
+/// # Safety
+/// `from` must have `length` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pwrite(number: i32, from: *const u8, length: usize, offset: i64) -> isize {
+    let _lock = hold();
+    let Ok(offset) = usize::try_from(offset) else {
+        return set_errno(EINVAL) as isize;
+    };
+    let open = match get(number) {
+        Ok(open) => open,
+        Err(why) => return fail(why) as isize,
+    };
+    if !matches!(open.what, What::File(_) | What::Served(_) | What::Memory(_)) {
+        return fail(Failure::NotSeekable) as isize;
+    }
+    let before = open.position.replace(offset);
+    // SAFETY: the caller guarantees it.
+    let result = unsafe { write(number, from, length) };
+    open.position.set(before);
+    result
+}
+
 /// Returns how many bytes it wrote. That's less if there is no more room.
 fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
     let open = get(number)?;

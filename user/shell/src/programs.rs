@@ -290,20 +290,18 @@ impl Programs {
     ) -> Result<Option<u64>, Error> {
         let mut rules = [0; MAX_RULES];
         let mut length = 0;
+        let mut add = |text: &str| {
+            let end = length + text.len();
+            let place = rules.get_mut(length..end).ok_or(Error::TooLong)?;
+            place.copy_from_slice(text.as_bytes());
+            length = end;
+            Ok::<_, Error>(())
+        };
         match needs {
             Network::Nothing => return Ok(None),
-            Network::All => {
-                rules[0] = b'*';
-                length = 1;
-            }
+            Network::Internet => add("internet")?,
+            Network::All => add("*")?,
             Network::Named | Network::NamedWithWww => {
-                let mut add = |text: &str| {
-                    let end = length + text.len();
-                    let place = rules.get_mut(length..end).ok_or(Error::TooLong)?;
-                    place.copy_from_slice(text.as_bytes());
-                    length = end;
-                    Ok::<_, Error>(())
-                };
                 let mut space = "";
                 for host in words.iter().skip(1).filter_map(host_in) {
                     let other = match needs {

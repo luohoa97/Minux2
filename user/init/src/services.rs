@@ -577,7 +577,7 @@ const WESTON_SHELL: Service = Service {
     ..SHELL_WITH_DOOM
 };
 
-/// That with internet too.
+/// That with internet too, and enough memory for a browser.
 const ONLINE_WESTON_SHELL: Service = Service {
     uses: &[
         Use {
@@ -598,7 +598,8 @@ const ONLINE_WESTON_SHELL: Service = Service {
         },
     ],
     environment: SHELL_ENVIRONMENT,
-    extras: &online_shell_extras(5500),
+    frames: 34900,
+    extras: &online_shell_extras(34600),
     ..SHELL_WITH_DOOM
 };
 
@@ -618,6 +619,24 @@ pub const WESTON_DESKTOP: &[Service] = &[
 ];
 
 /// The same, but it ends with the shell.
+pub const ONLINE_WESTON_ONCE: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    WESTON,
+    WESTON_PANEL,
+    WESTON_TERMINAL,
+    Service {
+        keep: Keep::Once,
+        ..ONLINE_WESTON_SHELL
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+];
+
+/// That without internet.
 pub const WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,

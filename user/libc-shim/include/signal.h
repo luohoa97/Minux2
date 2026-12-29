@@ -1,6 +1,7 @@
 /* Part of Minux's C library. */
 #pragma once
 
+#include <bits/sigset.h>
 #include <sys/types.h>
 
 /* Signals only come from control and C, from programs that this one started, and from the
@@ -44,10 +45,6 @@
 #define SIG_SETMASK 2
 
 typedef int sig_atomic_t;
-
-typedef struct {
-    unsigned long bits[16];
-} sigset_t;
 
 typedef struct {
     int si_signo;

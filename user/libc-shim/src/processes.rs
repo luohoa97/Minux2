@@ -665,6 +665,7 @@ fn grant_network(needs: Network, arguments: &[String], region: u64) -> Result<Op
     };
     let rules = match needs {
         Network::Nothing => return Ok(None),
+        Network::Internet => String::from("internet"),
         Network::All => String::from("*"),
         Network::Named | Network::NamedWithWww => {
             let hosts = arguments.iter().skip(1).filter_map(|text| host_in(text));

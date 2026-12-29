@@ -15,3 +15,7 @@ int iscntrl(int c);
 int isblank(int c);
 int toupper(int c);
 int tolower(int c);
+
+static inline int isascii(int c) {
+    return (unsigned)c < 128;
+}

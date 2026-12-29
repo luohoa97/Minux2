@@ -1,0 +1,31 @@
+[package]
+name = "netsurf"
+version.workspace = true
+edition.workspace = true
+# Not GPL 3, like most of Minux: that doesn't go together with version 2 alone.
+license = "GPL-2.0-only AND MIT"
+publish.workspace = true
+
+[[bin]]
+name = "netsurf"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+cairo = { path = "../cairo" }
+curl = { path = "../curl" }
+libc-shim = { path = "../libc-shim" }
+libpng = { path = "../libpng" }
+libwayland = { path = "../libwayland" }
+pixman = { path = "../pixman" }
+rt = { path = "../rt" }
+weston-toolkit = { path = "../weston-toolkit" }
+xkbcommon = { path = "../xkbcommon" }
+zlib = { path = "../zlib" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

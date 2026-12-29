@@ -22,6 +22,8 @@ use mbedtls as _;
 use pixman as _;
 use rt::{Endpoint, Log, object::make_region, service::EXTRAS, shell, start::capability};
 
+use zlib as _;
+
 rt::entry!(main);
 
 /// Memory for the C library, in frames.

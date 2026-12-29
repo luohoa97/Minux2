@@ -23,5 +23,6 @@
 #define SSIZE_MAX LONG_MAX
 #define NAME_MAX 255
 #define PATH_MAX 4096
+#define SYMLOOP_MAX 40
 #define RE_DUP_MAX 255
 #define CHARCLASS_NAME_MAX 14

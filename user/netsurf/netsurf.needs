@@ -1,0 +1,11 @@
+window
+memory 32768
+# A page can lead to any computer, so it may reach all public ones. None in the same
+# private network, though: a web page shouldn't get to your router.
+network internet
+# Its pictures, texts and styles, and whom to trust with https.
+directory /usr/share/netsurf
+directory /usr/share/certificates
+directory /etc/certificates
+# For cookies. Nothing else of yours.
+directory ~/.netsurf
