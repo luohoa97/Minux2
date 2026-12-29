@@ -32,6 +32,7 @@
 #define ENOTEMPTY 39
 #define EPROTO 71
 #define EOVERFLOW 75
+#define EILSEQ 84
 #define ENOTSOCK 88
 #define EOPNOTSUPP 95
 #define EAFNOSUPPORT 97

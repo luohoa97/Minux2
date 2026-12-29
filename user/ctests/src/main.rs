@@ -32,6 +32,7 @@ unsafe extern "C" {
     safe fn test_file_service() -> i32;
     safe fn test_waiting() -> i32;
     safe fn test_wayland() -> i32;
+    safe fn test_unicode_and_dates() -> i32;
 }
 
 /// Keyboard layouts, as names and contents.
@@ -66,6 +67,7 @@ fn main(argument: usize) -> u64 {
         5 => test_files() + test_file_service(),
         6 => test_waiting(),
         7 => test_wayland(),
+        8 => test_unicode_and_dates(),
         _ => return 1,
     };
     if failed == 0 {

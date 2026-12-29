@@ -1,8 +1,9 @@
 //! `stat` and `access`: what there is to know about a file.
 
 use crate::{
-    descriptors::{Open, What, fail, get, path},
-    files::{self, Failure, Kind},
+    descriptors::{AT_FDCWD, Open, What, close, fail, get, name_at, open_path},
+    files::{self, Failure, Kind, Name},
+    posix::Time,
     service,
 };
 use abi::rights;
@@ -38,7 +39,7 @@ const SOCKET: u32 = 0o140_000;
 fn stat_of(open: &Open) -> Result<Stat, Failure> {
     let (mode, size) = match &open.what {
         What::File(file) => return Ok(stat_of_own(file.0)),
-        What::Directory => return Ok(stat_of_directory()),
+        What::Directory => return Ok(stat_of_directory(&open.name.unwrap_or(Name::TOP))),
         What::Served(file) => {
             return service::with(|files| files.status(file.0, b"")).map(stat_of_status);
         }
@@ -56,8 +57,14 @@ fn stat_of(open: &Open) -> Result<Stat, Failure> {
 /// Numbers from the service count from 1, so these are different.
 const OWN: u64 = 1 << 32;
 
-fn stat_of_directory() -> Stat {
-    new_stat(DIRECTORY | 0o555, OWN, 0, 0)
+/// A directory in memory is nothing but a name, so its number comes from that. Programs
+/// that go through directories look out for one that they have seen.
+fn stat_of_directory(name: &Name) -> Stat {
+    // FNV-1a.
+    let hash = name.get().iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+    });
+    new_stat(DIRECTORY | 0o555, (2 * OWN) | hash, 0, 0)
 }
 
 fn stat_of_own(file: usize) -> Stat {
@@ -120,10 +127,10 @@ unsafe extern "C" fn fstat(number: i32, result: *mut Stat) -> i32 {
     }
 }
 
-fn stat_path(path: &[u8]) -> Result<Stat, Failure> {
-    match files::find(path)? {
+pub fn status_of(name: &Name) -> Result<Stat, Failure> {
+    match files::find(name)? {
         Some(Kind::File(file)) => Ok(stat_of_own(file)),
-        Some(Kind::Directory) => Ok(stat_of_directory()),
+        Some(Kind::Directory) => Ok(stat_of_directory(name)),
         Some(Kind::Served(at, rest)) => {
             service::with(|files| files.status(at, rest.get())).map(stat_of_status)
         }
@@ -131,37 +138,57 @@ fn stat_path(path: &[u8]) -> Result<Stat, Failure> {
     }
 }
 
+/// With an empty path and the flag for it, that's what is open itself. There are no
+/// links, so nothing changes if they shouldn't be followed.
+///
 /// # Safety
 /// `name` must be a C string, and `result` valid for a write.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stat(name: *const c_char, result: *mut Stat) -> i32 {
+unsafe extern "C" fn fstatat(
+    directory: i32,
+    name: *const c_char,
+    result: *mut Stat,
+    flags: i32,
+) -> i32 {
+    const AT_EMPTY_PATH: i32 = 0x1000;
     // SAFETY: the caller guarantees it.
-    match stat_path(unsafe { path(name) }) {
-        Ok(about) => {
-            // SAFETY: as above.
-            unsafe { result.write(about) };
-            0
+    unsafe {
+        if flags & AT_EMPTY_PATH != 0 && name.read() == 0 {
+            return fstat(directory, result);
         }
-        Err(why) => fail(why),
+        match name_at(directory, name).and_then(|name| status_of(&name)) {
+            Ok(about) => {
+                result.write(about);
+                0
+            }
+            Err(why) => fail(why),
+        }
     }
 }
 
-/// There are no links.
-///
 /// # Safety
-/// As for [`stat`].
+/// As for [`fstatat`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn stat(name: *const c_char, result: *mut Stat) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { fstatat(AT_FDCWD, name, result, 0) }
+}
+
+/// # Safety
+/// As for [`fstatat`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lstat(name: *const c_char, result: *mut Stat) -> i32 {
     // SAFETY: the caller guarantees it.
-    unsafe { stat(name, result) }
+    unsafe { fstatat(AT_FDCWD, name, result, 0) }
 }
 
 /// # Safety
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn access(name: *const c_char, mode: i32) -> i32 {
+unsafe extern "C" fn faccessat(directory: i32, name: *const c_char, mode: i32, _flags: i32) -> i32 {
     // SAFETY: the caller guarantees it.
-    match stat_path(unsafe { path(name) }) {
+    let name = unsafe { name_at(directory, name) };
+    match name.and_then(|name| status_of(&name)) {
         // Both have the same three bits.
         Ok(about) if mode as u32 & !(about.mode >> 6) & 7 != 0 => fail(Failure::NotAllowed),
         Ok(_) => 0,
@@ -172,7 +199,121 @@ unsafe extern "C" fn access(name: *const c_char, mode: i32) -> i32 {
 /// # Safety
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
+unsafe extern "C" fn access(name: *const c_char, mode: i32) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { faccessat(AT_FDCWD, name, mode, 0) }
+}
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
 unsafe extern "C" fn eaccess(name: *const c_char, mode: i32) -> i32 {
     // SAFETY: the caller guarantees it.
-    unsafe { access(name, mode) }
+    unsafe { faccessat(AT_FDCWD, name, mode, 0) }
+}
+
+// Times. A file knows when it changed last, and nothing else.
+
+/// Whether these times, for when a file was used and changed, ask for a change to the
+/// present. No other change is possible.
+///
+/// # Safety
+/// `times` must be null or point to two.
+unsafe fn asks_for_now(times: *const Time) -> Result<bool, Failure> {
+    const UTIME_NOW: i64 = 0x3fff_ffff;
+    const UTIME_OMIT: i64 = 0x3fff_fffe;
+    if times.is_null() {
+        return Ok(true);
+    }
+    // SAFETY: the caller guarantees it.
+    match unsafe { &*times.add(1) }.nanoseconds {
+        UTIME_NOW => Ok(true),
+        UTIME_OMIT => Ok(false),
+        _ => Err(Failure::NotSupported),
+    }
+}
+
+/// # Safety
+/// `times` must be null or point to two.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn futimens(number: i32, times: *const Time) -> i32 {
+    // SAFETY: the caller guarantees it.
+    let result = unsafe { asks_for_now(times) }.and_then(|is_now| {
+        let open = get(number)?;
+        match &open.what {
+            _ if !is_now => Ok(()),
+            // Those have no times.
+            What::File(_) => Ok(()),
+            // A change that changes nothing else.
+            What::Served(file) => service::with(|files| {
+                let size = files.status(file.0, b"")?.size;
+                files.resize(file.0, size)
+            }),
+            _ => Err(Failure::NotSupported),
+        }
+    });
+    result.map_or_else(fail, |()| 0)
+}
+
+/// # Safety
+/// `name` must be a C string, and `times` null or point to two.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn utimensat(
+    directory: i32,
+    name: *const c_char,
+    times: *const Time,
+    _flags: i32,
+) -> i32 {
+    const O_WRONLY: i32 = 1;
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let open = name_at(directory, name).and_then(|name| open_path(name, O_WRONLY));
+        match open {
+            Ok(number) => {
+                let result = futimens(number, times);
+                close(number);
+                result
+            }
+            Err(why) => fail(why),
+        }
+    }
+}
+
+// Owners and permissions. What a program may do depends on its capabilities, so files
+// have neither.
+
+#[unsafe(no_mangle)]
+extern "C" fn umask(_mode: u32) -> u32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn chmod(_name: *const c_char, _mode: u32) -> i32 {
+    fail(Failure::NotPermitted)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn fchmod(_number: i32, _mode: u32) -> i32 {
+    fail(Failure::NotPermitted)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn fchmodat(_directory: i32, _name: *const c_char, _mode: u32, _flags: i32) -> i32 {
+    fail(Failure::NotPermitted)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn fchown(_number: i32, _user: u32, _group: u32) -> i32 {
+    fail(Failure::NotPermitted)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn fchownat(
+    _directory: i32,
+    _name: *const c_char,
+    _user: u32,
+    _group: u32,
+    _flags: i32,
+) -> i32 {
+    fail(Failure::NotPermitted)
 }

@@ -5,8 +5,9 @@
 //! it ends. There are no directories of their own there. If a file is called
 //! `etc/fonts/a.conf`, then `etc` and `etc/fonts` are directories.
 //!
-//! The current directory is always the one at the top, so `/etc` and `etc` are the
-//! same.
+//! A program that was handed a capability named `.` starts there, and `PWD` in its
+//! environment says where that is. All others start at the top, where `/etc` and `etc`
+//! are the same.
 
 use crate::{
     Local,
@@ -25,14 +26,37 @@ pub(crate) struct Name {
     length: usize,
 }
 
+/// The current directory.
+static CURRENT: Local<Name> = Local::new(Name::TOP);
+
 impl Name {
-    /// Removes what makes no difference in a path: slashes at both ends, double
-    /// slashes, `.`, and `..` with what it goes back from.
-    fn new(path: &[u8]) -> Result<Self, Failure> {
-        if path.is_empty() {
-            return Err(Failure::NotFound);
-        }
-        let mut name = Self::from_part(&[])?;
+    pub(crate) const TOP: Self = Self {
+        bytes: [0; MAX_NAME],
+        length: 0,
+    };
+
+    pub(crate) fn current() -> Self {
+        CURRENT.with(|name| *name)
+    }
+
+    pub(crate) fn make_current(self) {
+        CURRENT.with(|name| *name = self);
+    }
+
+    /// Where a path leads from the current directory.
+    pub(crate) fn new(path: &[u8]) -> Result<Self, Failure> {
+        Self::current().join(path)
+    }
+
+    /// Where a path leads from here. Leaves out what makes no difference: slashes at
+    /// both ends, double slashes, `.`, and `..` with what it goes back from. There are
+    /// no links, so that's always right.
+    pub(crate) fn join(self, path: &[u8]) -> Result<Self, Failure> {
+        let mut name = match path.first() {
+            None => return Err(Failure::NotFound),
+            Some(b'/') => Self::TOP,
+            Some(_) => self,
+        };
         for part in path.split(|b| *b == b'/') {
             match part {
                 b"" | b"." => {}
@@ -64,10 +88,7 @@ impl Name {
 
     /// An empty one is what it starts from itself.
     fn from_part(part: &[u8]) -> Result<Self, Failure> {
-        let mut name = Self {
-            bytes: [0; MAX_NAME],
-            length: 0,
-        };
+        let mut name = Self::TOP;
         name.push(part).map(|()| name)
     }
 
@@ -115,6 +136,7 @@ static FILES: Local<[Option<Entry>; MAX_FILES]> = Local::new([None; MAX_FILES]);
 #[derive(Clone, Copy, Debug)]
 #[repr(i32)]
 pub enum Failure {
+    NotPermitted = 1,
     NotFound = 2,
     /// The file service is gone.
     Broken = 5,
@@ -135,9 +157,12 @@ pub enum Failure {
     NotSeekable = 29,
     /// Nobody is at the other end.
     Disconnected = 32,
+    /// There is no room for the result.
+    TooSmall = 34,
     NameTooLong = 36,
     NotEmpty = 39,
     NotSocket = 88,
+    NotSupported = 95,
 }
 
 /// What a path leads to. It never stays around for long, so its size is fine.
@@ -186,18 +211,24 @@ pub fn mount(path: &str, grant: Endpoint) -> Result<(), Failure> {
     result.map(|_| ())
 }
 
-/// Mounts every directory that this program was started with, where it really is.
+/// Mounts every directory that this program was started with, where it really is, and
+/// starts in the current one.
 pub(crate) fn mount_given() -> Result<(), Failure> {
+    let current = rt::start::variable("PWD").filter(|path| path.starts_with('/'));
     for (name, handle) in rt::start::page().capabilities() {
         if name.starts_with('/') {
             mount(name, Endpoint(handle))?;
+        } else if name == "." {
+            // If nobody says where it is, it's the top.
+            let path = current.unwrap_or("/");
+            mount(path, Endpoint(handle))?;
+            Name::new(path.as_bytes())?.make_current();
         }
     }
     Ok(())
 }
 
-pub(crate) fn find(path: &[u8]) -> Result<Option<Kind>, Failure> {
-    let name = Name::new(path)?;
+pub(crate) fn find(name: &Name) -> Result<Option<Kind>, Failure> {
     let found = FILES.with(|files| {
         // The innermost mount.
         let mounts = files.iter().flatten().filter_map(|entry| match entry {
@@ -216,7 +247,7 @@ pub(crate) fn find(path: &[u8]) -> Result<Option<Kind>, Failure> {
             if entry.name().get() == name.get() {
                 return Some(Ok(Kind::File(i)));
             }
-            entry.name().inside(&name).map(|_| Ok(Kind::Directory))
+            entry.name().inside(name).map(|_| Ok(Kind::Directory))
         })
     });
     let found = found.transpose()?;
@@ -226,15 +257,12 @@ pub(crate) fn find(path: &[u8]) -> Result<Option<Kind>, Failure> {
 
 /// Calls `f` with the next name in a directory in memory, and whether that's a directory
 /// itself. Returns whether there was one. `next` starts at 0.
-pub(crate) fn list(path: &[u8], next: &mut usize, f: impl FnOnce(&[u8], bool)) -> bool {
-    let Ok(directory) = Name::new(path) else {
-        return false;
-    };
+pub(crate) fn list(directory: &Name, next: &mut usize, f: impl FnOnce(&[u8], bool)) -> bool {
     FILES.with(|files| {
         // The first part of a file's path from there.
         let child = |entry: &Option<Entry>| {
             let entry = entry.as_ref()?;
-            let rest = entry.name().inside(&directory)?;
+            let rest = entry.name().inside(directory)?;
             let end = rest.iter().position(|b| *b == b'/');
             let name = Name::from_part(&rest[..end.unwrap_or(rest.len())]).ok()?;
             // Few programs mount a single file, and `stat` knows better.
@@ -267,9 +295,9 @@ fn with<R>(i: usize, f: impl FnOnce(&mut File) -> R) -> Result<R, Failure> {
 }
 
 /// Makes an empty file. There must not be one.
-pub(crate) fn create(path: &[u8]) -> Result<usize, Failure> {
+pub(crate) fn create(name: Name) -> Result<usize, Failure> {
     new(Entry::File(File {
-        name: Name::new(path)?,
+        name,
         data: null_mut(),
         length: 0,
         room: Some(0),
@@ -378,8 +406,7 @@ pub(crate) fn remove(i: usize) -> Result<(), Failure> {
     Ok(())
 }
 
-pub(crate) fn rename(i: usize, path: &[u8]) -> Result<(), Failure> {
-    let name = Name::new(path)?;
+pub(crate) fn rename(i: usize, name: Name) -> Result<(), Failure> {
     with(i, |file| {
         file.room.ok_or(Failure::NotAllowed)?;
         file.name = name;

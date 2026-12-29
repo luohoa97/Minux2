@@ -1,13 +1,13 @@
 //! `opendir` and `readdir`.
 
 use crate::{
-    descriptors::{fail, path},
-    files::{self, Failure, Kind},
+    descriptors::{AT_FDCWD, What, close, fail, get, name_at, open_path},
+    files::{self, Failure},
     heap::{free, malloc},
     service,
 };
 use core::{ffi::c_char, ptr::null_mut};
-use rt::files::{MAX_NAME, entry, flags};
+use rt::files::{MAX_NAME, entry};
 
 /// `struct dirent`, as on Linux.
 #[repr(C)]
@@ -19,16 +19,12 @@ pub struct Entry {
     name: [u8; 256],
 }
 
-enum Source {
-    /// A path in memory, from `strdup`, and what is next.
-    Memory(*mut c_char, usize),
-    /// An open directory, and the place of the last entry.
-    Service(rt::files::Open, u64),
-}
-
 /// What a `DIR *` points to.
 pub struct Listing {
-    from: Source,
+    /// The open directory.
+    number: i32,
+    /// Where the next entry is.
+    place: u64,
     entry: Entry,
 }
 
@@ -36,37 +32,48 @@ pub struct Listing {
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn opendir(name: *const c_char) -> *mut Listing {
+    const O_DIRECTORY: i32 = 0o200000;
     // SAFETY: the caller guarantees it.
-    unsafe { open_listing(name) }.unwrap_or_else(|why| {
-        fail(why);
-        null_mut()
-    })
+    let name = unsafe { name_at(AT_FDCWD, name) };
+    match name.and_then(|name| open_path(name, O_DIRECTORY)) {
+        Ok(number) => {
+            let listing = fdopendir(number);
+            if listing.is_null() {
+                close(number);
+            }
+            listing
+        }
+        Err(why) => {
+            fail(why);
+            null_mut()
+        }
+    }
 }
 
-/// # Safety
-/// `name` must be a C string.
-unsafe fn open_listing(name: *const c_char) -> Result<*mut Listing, Failure> {
-    // SAFETY: the caller guarantees it.
-    let from = match files::find(unsafe { path(name) })? {
-        None => return Err(Failure::NotFound),
-        Some(Kind::File(_)) => return Err(Failure::NotDirectory),
-        Some(Kind::Directory) => {
-            // SAFETY: as above.
-            let copy = unsafe { crate::string::strdup(name) };
-            if copy.is_null() {
-                return Err(Failure::NoMemory);
+/// Lists an open directory. The number belongs to the listing after that.
+#[unsafe(no_mangle)]
+extern "C" fn fdopendir(number: i32) -> *mut Listing {
+    let check = || {
+        let open = get(number)?;
+        match &open.what {
+            What::Directory => Ok(()),
+            What::Served(file) => {
+                match service::with(|files| files.status(file.0, b""))?.is_directory {
+                    true => Ok(()),
+                    false => Err(Failure::NotDirectory),
+                }
             }
-            Source::Memory(copy, 0)
-        }
-        Some(Kind::Served(at, rest)) => {
-            let flags = flags::READ | flags::DIRECTORY;
-            Source::Service(service::with(|files| files.open(at, rest.get(), flags))?, 0)
+            _ => Err(Failure::NotDirectory),
         }
     };
+    if let Err(why) = check() {
+        fail(why);
+        return null_mut();
+    }
     let listing = malloc(size_of::<Listing>()).cast::<Listing>();
     if listing.is_null() {
-        from.close();
-        return Err(Failure::NoMemory);
+        fail(Failure::NoMemory);
+        return null_mut();
     }
     let entry = Entry {
         number: 0,
@@ -76,18 +83,14 @@ unsafe fn open_listing(name: *const c_char) -> Result<*mut Listing, Failure> {
         name: [0; 256],
     };
     // SAFETY: it's new, and has the right size.
-    unsafe { listing.write(Listing { from, entry }) };
-    Ok(listing)
-}
-
-impl Source {
-    fn close(&self) {
-        match *self {
-            // SAFETY: it's from `strdup`, and nothing uses it any more.
-            Self::Memory(path, _) => unsafe { free(path.cast()) },
-            Self::Service(open, _) => service::close(open),
-        }
+    unsafe {
+        listing.write(Listing {
+            number,
+            place: 0,
+            entry,
+        });
     }
+    listing
 }
 
 impl Entry {
@@ -103,53 +106,75 @@ impl Entry {
 /// Leaves out `.` and `..`, which it may.
 ///
 /// # Safety
-/// It must come from [`opendir`].
+/// It must come from [`opendir`] or [`fdopendir`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn readdir(listing: *mut Listing) -> *mut Entry {
     // SAFETY: the caller guarantees it.
-    let Listing { from, entry } = unsafe { &mut *listing };
-    match from {
-        Source::Memory(name, next) => {
-            // SAFETY: it's from `strdup`.
-            let path = unsafe { path(*name) };
-            let set = |name: &[u8], is_directory| entry.set(name, is_directory);
-            if !files::list(path, next, set) {
-                return null_mut();
-            }
-            entry.number = *next as u64;
-            entry.next = *next as i64;
+    let listing = unsafe { &mut *listing };
+    match listing.next() {
+        Ok(true) => &raw mut listing.entry,
+        Ok(false) => null_mut(),
+        Err(why) => {
+            fail(why);
+            null_mut()
         }
-        Source::Service(open, place) => {
+    }
+}
+
+impl Listing {
+    /// Reads the next entry. Returns whether there was one.
+    fn next(&mut self) -> Result<bool, Failure> {
+        let open = get(self.number)?;
+        let entry = &mut self.entry;
+        if let What::Served(file) = &open.what {
             // Room for one at a time.
             let mut space = [0; entry::size(MAX_NAME)];
-            let found = service::with(|files| files.list(*open, *place, &mut space));
-            let found = match found {
-                Ok(mut found) => found.next(),
-                Err(why) => {
-                    fail(why);
-                    None
-                }
-            };
-            let Some(found) = found else {
-                return null_mut();
+            let mut found = service::with(|files| files.list(file.0, self.place, &mut space))?;
+            let Some(found) = found.next() else {
+                return Ok(false);
             };
             entry.set(found.name, found.is_directory);
             entry.number = found.number;
-            entry.next = found.place as i64;
-            *place = found.place;
+            self.place = found.place;
+        } else {
+            let name = open.name.ok_or(Failure::NotDirectory)?;
+            let mut next = self.place as usize;
+            let set = |name: &[u8], is_directory| entry.set(name, is_directory);
+            if !files::list(&name, &mut next, set) {
+                return Ok(false);
+            }
+            entry.number = next as u64;
+            self.place = next as u64;
         }
+        entry.next = self.place as i64;
+        Ok(true)
     }
-    entry
 }
 
 /// # Safety
-/// It must come from [`opendir`], and nothing may use it any more.
+/// It must come from [`opendir`] or [`fdopendir`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn rewinddir(listing: *mut Listing) {
+    // SAFETY: the caller guarantees it.
+    unsafe { (*listing).place = 0 };
+}
+
+/// # Safety
+/// It must come from [`opendir`] or [`fdopendir`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn dirfd(listing: *mut Listing) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { (*listing).number }
+}
+
+/// # Safety
+/// It must come from [`opendir`] or [`fdopendir`], and nothing may use it any more.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn closedir(listing: *mut Listing) -> i32 {
     // SAFETY: the caller guarantees it.
     unsafe {
-        (*listing).from.close();
+        let number = (*listing).number;
         free(listing.cast());
+        close(number)
     }
-    0
 }

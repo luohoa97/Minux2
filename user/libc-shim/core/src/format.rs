@@ -1,5 +1,6 @@
 //! `printf`: flags, widths and precisions with `d i u o x X c s p f F e E g G %`.
-//! There is no `a`, `n` or `long double`.
+//! There is no `a` or `n`. A `long double` is the same as a double, because `build-c`
+//! tells the compiler so.
 
 use core::{
     ffi::{CStr, VaList, c_char},
@@ -115,6 +116,8 @@ unsafe fn directive(out: Output, rest: &mut &[u8], arguments: &mut VaList) -> Re
             b'h' if size == Size::Short => Size::Byte,
             b'h' => Size::Short,
             b'l' | b'z' | b'j' | b't' => Size::Long,
+            // Only for fractions, where it makes no difference.
+            b'L' => size,
             _ => break,
         };
         kind = take(rest)?;

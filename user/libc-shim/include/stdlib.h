@@ -29,6 +29,7 @@ unsigned long strtoul(const char *text, char **end, int base);
 long long strtoll(const char *text, char **end, int base);
 unsigned long long strtoull(const char *text, char **end, int base);
 double strtod(const char *text, char **end);
+long double strtold(const char *text, char **end);
 float strtof(const char *text, char **end);
 
 char *getenv(const char *name);
@@ -39,6 +40,13 @@ char *secure_getenv(const char *name);
 void qsort(void *items, size_t count, size_t size, int (*compare)(const void *, const void *));
 void *bsearch(const void *key, const void *items, size_t count, size_t size,
               int (*compare)(const void *, const void *));
+
+/* All text is UTF-8. */
+#define MB_CUR_MAX 4
+int mbtowc(wchar_t *restrict result, const char *restrict from, size_t size);
+int wctomb(char *to, wchar_t c);
+size_t mbstowcs(wchar_t *restrict to, const char *restrict from, size_t size);
+size_t wcstombs(char *restrict to, const wchar_t *restrict from, size_t size);
 
 /* Not good enough for secrets. */
 #define RAND_MAX 2147483647

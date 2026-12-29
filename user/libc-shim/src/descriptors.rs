@@ -4,7 +4,7 @@
 use crate::{
     Local,
     events::{Counter, Poller, Timer},
-    files::{self, Failure, Kind},
+    files::{self, Failure, Kind, Name},
     heap,
     posix::{EBADF, EINVAL, output, set_errno},
     service,
@@ -32,6 +32,8 @@ pub struct Open {
     pub appends: Cell<bool>,
     /// Fails instead of waiting.
     pub is_impatient: Cell<bool>,
+    /// The path that this was opened with, if it was.
+    pub name: Option<Name>,
 }
 
 pub enum What {
@@ -78,6 +80,7 @@ impl Open {
             can_write,
             appends: Cell::new(false),
             is_impatient: Cell::new(false),
+            name: None,
         }
     }
 }
@@ -138,14 +141,14 @@ pub fn get(number: i32) -> Result<Rc<Open>, Failure> {
     find(number).ok_or(Failure::NotOpen)
 }
 
-pub fn open_path(path: &[u8], flags: i32) -> Result<i32, Failure> {
+pub fn open_path(name: Name, flags: i32) -> Result<i32, Failure> {
     let access = flags & O_ACCESS;
     let writes = matches!(access, O_WRONLY | O_RDWR);
     let own = |file| {
         files::count_open(file, 1);
         What::File(OwnFile(file))
     };
-    let what = match files::find(path)? {
+    let what = match files::find(&name)? {
         Some(Kind::File(_) | Kind::Directory) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => {
             return Err(Failure::Exists);
         }
@@ -175,10 +178,11 @@ pub fn open_path(path: &[u8], flags: i32) -> Result<i32, Failure> {
             let open = service::with(|files| files.open(at, rest.get(), flags))?;
             What::Served(ServedFile(open))
         }
-        None if flags & O_CREAT != 0 => own(files::create(path)?),
+        None if flags & O_CREAT != 0 => own(files::create(name)?),
         None => return Err(Failure::NotFound),
     };
-    let new = Open::new(what, access != O_WRONLY, writes);
+    let mut new = Open::new(what, access != O_WRONLY, writes);
+    new.name = Some(name);
     new.appends.set(flags & O_APPEND != 0);
     add(Rc::new(new))
 }
@@ -190,6 +194,25 @@ pub unsafe fn path<'a>(path: *const c_char) -> &'a [u8] {
     unsafe { CStr::from_ptr(path) }.to_bytes()
 }
 
+/// Stands for the current directory, where the number of an open one could be.
+pub const AT_FDCWD: i32 = -100;
+
+/// Where a path leads from an open directory.
+///
+/// # Safety
+/// `name` must be a C string.
+pub unsafe fn name_at(directory: i32, name: *const c_char) -> Result<Name, Failure> {
+    // SAFETY: the caller guarantees it.
+    let path = unsafe { path(name) };
+    if directory == AT_FDCWD || path.starts_with(b"/") {
+        return Name::new(path);
+    }
+    get(directory)?
+        .name
+        .ok_or(Failure::NotDirectory)?
+        .join(path)
+}
+
 /// The mode for a new file, which may follow, makes no difference.
 ///
 /// # Safety
@@ -197,7 +220,17 @@ pub unsafe fn path<'a>(path: *const c_char) -> &'a [u8] {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn open(name: *const c_char, flags: i32) -> i32 {
     // SAFETY: the caller guarantees it.
-    open_path(unsafe { path(name) }, flags).unwrap_or_else(fail)
+    unsafe { openat(AT_FDCWD, name, flags) }
+}
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn openat(directory: i32, name: *const c_char, flags: i32) -> i32 {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { name_at(directory, name) };
+    name.and_then(|name| open_path(name, flags))
+        .unwrap_or_else(fail)
 }
 
 #[unsafe(no_mangle)]
@@ -339,6 +372,36 @@ unsafe extern "C" fn write(number: i32, from: *const u8, length: usize) -> isize
     }
 }
 
+/// `struct iovec`, a piece of memory.
+#[repr(C)]
+struct Piece {
+    start: *const u8,
+    length: usize,
+}
+
+/// # Safety
+/// There must be `count` pieces, and each must be valid.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn writev(number: i32, pieces: *const Piece, count: i32) -> isize {
+    let mut total = 0;
+    for i in 0..count.max(0) as usize {
+        // SAFETY: the caller guarantees it.
+        let (length, done) = unsafe {
+            let Piece { start, length } = *pieces.add(i);
+            (length, write(number, start, length))
+        };
+        match usize::try_from(done) {
+            Err(_) if total == 0 => return -1,
+            Err(_) => break,
+            Ok(done) => total += done as isize,
+        }
+        if done as usize != length {
+            break;
+        }
+    }
+    total
+}
+
 /// Fails for what has no size.
 fn size(open: &Open) -> Result<usize, Failure> {
     match &open.what {
@@ -417,6 +480,19 @@ pub extern "C" fn lseek(number: i32, offset: i64, from: i32) -> i64 {
 #[unsafe(no_mangle)]
 extern "C" fn dup(number: i32) -> i32 {
     copy_number(number, 0)
+}
+
+/// Makes `new` stand for the same as `number`, and closes what it was before.
+#[unsafe(no_mangle)]
+extern "C" fn dup2(number: i32, new: i32) -> i32 {
+    let open = match get(number) {
+        Ok(_) if !(0..MAX_DESCRIPTORS as i32).contains(&new) => return fail(Failure::NotOpen),
+        Ok(open) => open,
+        Err(why) => return fail(why),
+    };
+    // The old one may close here, outside of the table.
+    let _old = TABLE.with(|table| table[new as usize].replace(open));
+    new
 }
 
 fn copy_number(number: i32, from: usize) -> i32 {

@@ -23,6 +23,8 @@ const FLAGS: &[&str] = &[
     "-fno-pie",
     "-fno-stack-protector",
     "-fno-math-errno",
+    // The C library is written in Rust, which doesn't know the long ones.
+    "-mlong-double-64",
     "-fcf-protection=none",
     "-fno-asynchronous-unwind-tables",
     "-U_FORTIFY_SOURCE",

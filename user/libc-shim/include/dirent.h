@@ -6,6 +6,7 @@
 #define DT_UNKNOWN 0
 #define DT_DIR 4
 #define DT_REG 8
+#define DT_LNK 10
 
 struct dirent {
     ino_t d_ino;
@@ -18,5 +19,8 @@ struct dirent {
 typedef struct DIR DIR;
 
 DIR *opendir(const char *path);
+DIR *fdopendir(int file);
+int dirfd(DIR *directory);
+void rewinddir(DIR *directory);
 struct dirent *readdir(DIR *directory);
 int closedir(DIR *directory);

@@ -23,6 +23,7 @@ fn main() {
         .file("c/keyboard.c")
         .file("c/library.c")
         .file("c/pictures.c")
+        .file("c/text.c")
         .file("c/waiting.c")
         .file("c/wayland.c")
         .compile("ctests");

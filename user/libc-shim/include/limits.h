@@ -2,6 +2,7 @@
 #pragma once
 
 #define CHAR_BIT 8
+#define MB_LEN_MAX 4
 #define SCHAR_MIN (-128)
 #define SCHAR_MAX 127
 #define UCHAR_MAX 255
@@ -22,3 +23,5 @@
 #define SSIZE_MAX LONG_MAX
 #define NAME_MAX 255
 #define PATH_MAX 4096
+#define RE_DUP_MAX 255
+#define CHARCLASS_NAME_MAX 14

@@ -2,7 +2,7 @@
 name = "libc-shim"
 version.workspace = true
 edition.workspace = true
-license = "MIT"
+license = "MIT AND BSD-2-Clause"
 publish.workspace = true
 
 [lib]
@@ -14,6 +14,9 @@ abi = { path = "../../abi" }
 libc-core = { path = "core" }
 libm = { version = "0.2", default-features = false }
 rt = { path = "../rt" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
 
 [lints]
 workspace = true

@@ -35,6 +35,7 @@ int ferror(FILE *file);
 void clearerr(FILE *file);
 int remove(const char *path);
 int rename(const char *from, const char *to);
+int renameat(int old_directory, const char *from, int new_directory, const char *to);
 
 int fgetc(FILE *file);
 int getc(FILE *file);

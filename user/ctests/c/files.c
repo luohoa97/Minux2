@@ -8,10 +8,12 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <libgen.h>
 #include <locale.h>
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -230,6 +232,43 @@ int test_file_service(void) {
         directory = opendir(PLACE);
         CHECK(directory && readdir(directory) == NULL && closedir(directory) == 0);
     }
+
+    /* The current directory, and paths from an open one. */
+    char *where = getcwd(NULL, 0);
+    CHECK(strcmp(where, "/") == 0 && getcwd(text, 1) == NULL && errno == ERANGE);
+    free(where);
+    CHECK(chdir(PLACE "/none") == -1 && errno == ENOENT);
+    CHECK(chdir("usr/lib/os-release") == -1 && errno == ENOTDIR);
+    CHECK(chdir(PLACE) == 0 && strcmp(getcwd(text, sizeof text), PLACE) == 0);
+    CHECK(mkdir("sub", 0755) == 0);
+    int sub = open("sub", O_RDONLY | O_DIRECTORY);
+    CHECK((file = openat(sub, "file", O_WRONLY | O_CREAT, 0644)) >= 0 && close(file) == 0);
+    CHECK(access("sub/file", F_OK) == 0 && access(PLACE "/sub/../sub/file", F_OK) == 0);
+    CHECK(mkdirat(sub, "deep", 0755) == 0 && fstatat(sub, "deep", &about, 0) == 0);
+    CHECK(S_ISDIR(about.st_mode) && fstatat(sub, "/usr", &about, 0) == 0);
+    int numbers = 0;
+    directory = fdopendir(dup(sub));
+    while ((entry = readdir(directory)))
+        numbers++;
+    rewinddir(directory);
+    CHECK(numbers == 2 && readdir(directory) != NULL && closedir(directory) == 0);
+    CHECK(renameat(sub, "file", AT_FDCWD, "moved") == 0 && unlink("moved") == 0);
+    CHECK(unlinkat(sub, "deep", 0) == -1 && errno == EISDIR);
+    CHECK(unlinkat(sub, "deep", AT_REMOVEDIR) == 0);
+    CHECK(openat(1, "file", O_RDONLY) == -1 && errno == ENOTDIR);
+    CHECK(fchdir(sub) == 0 && chdir("../..") == 0 && close(sub) == 0);
+    CHECK(strcmp(getcwd(text, sizeof text), dirname(strdup(PLACE))) == 0);
+    CHECK(chdir("/") == 0 && rmdir(PLACE "/sub") == 0);
+    CHECK(readlink("/usr", text, sizeof text) == -1 && errno == EINVAL);
+    CHECK(utimensat(AT_FDCWD, "/usr/lib/os-release", NULL, 0) == -1 && errno == EACCES);
     CHECK(rmdir(PLACE) == 0);
+
+    /* Directories that are only on the way to others are different ones, too. */
+    CHECK(stat("/", &about) == 0 && stat("/var", &same) == 0 && about.st_ino != same.st_ino);
+
+    struct iovec pieces[] = {{"one ", 4}, {"", 0}, {"two", 3}};
+    file = open("pieces", O_RDWR | O_CREAT, 0644);
+    CHECK(writev(file, pieces, 3) == 7 && dup2(file, 40) == 40 && close(file) == 0);
+    CHECK(pread(40, text, 7, 0) == 7 && memcmp(text, "one two", 7) == 0 && close(40) == 0);
     return failures;
 }

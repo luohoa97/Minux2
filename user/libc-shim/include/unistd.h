@@ -28,6 +28,22 @@ int dup(int file);
 int isatty(int file);
 int access(const char *path, int mode);
 int eaccess(const char *path, int mode);
+int faccessat(int directory, const char *path, int mode, int flags);
+int dup2(int file, int number);
+int chdir(const char *path);
+int fchdir(int file);
+char *getcwd(char *to, size_t size);
+int unlinkat(int directory, const char *path, int flags);
+/* There are no links or owners, so these always fail. */
+ssize_t readlink(const char *path, char *to, size_t size);
+ssize_t readlinkat(int directory, const char *path, char *to, size_t size);
+int symlink(const char *to, const char *path);
+int symlinkat(const char *to, int directory, const char *path);
+int link(const char *from, const char *path);
+int linkat(int from_directory, const char *from, int directory, const char *path, int flags);
+int fchown(int file, uid_t user, gid_t group);
+int fchownat(int directory, const char *path, uid_t user, gid_t group, int flags);
+
 int unlink(const char *path);
 int rmdir(const char *path);
 int ftruncate(int file, off_t size);
