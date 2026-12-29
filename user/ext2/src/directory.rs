@@ -170,8 +170,7 @@ impl<D: Disk> Ext2<'_, D> {
         if self.find_room(&directory, name)?.is_some() {
             return Ok(());
         }
-        let result = self.extend(number, directory, seconds);
-        self.finish(Order::Grow, result)
+        self.run(Order::Grow, |fs| fs.extend(number, directory, seconds))
     }
 
     /// Finds an entry with enough unused room. Returns how much of it is used.
@@ -271,8 +270,9 @@ impl<D: Disk> Ext2<'_, D> {
     ) -> Result<u32> {
         assert!((1..=255).contains(&name.len()));
         self.make_room(directory, name.len(), seconds)?;
-        let result = self.make(directory, name, is_directory, seconds);
-        self.finish(Order::Grow, result)
+        self.run(Order::Grow, |fs| {
+            fs.make(directory, name, is_directory, seconds)
+        })
     }
 
     fn make(&mut self, parent: u32, name: &[u8], is_directory: bool, seconds: u32) -> Result<u32> {
@@ -319,11 +319,11 @@ impl<D: Disk> Ext2<'_, D> {
         if is_directory && !self.is_empty(number)? {
             return Err(Problem::NotEmpty);
         }
-        let result = self.delete(directory, name, seconds).and_then(|_| {
-            self.lose_name(number, is_directory, directory, seconds)?;
+        self.run(Order::Shrink, |fs| {
+            fs.delete(directory, name, seconds)?;
+            fs.lose_name(number, is_directory, directory, seconds)?;
             Ok(number)
-        });
-        self.finish(Order::Shrink, result)
+        })
     }
 
     fn lose_name(
@@ -336,16 +336,20 @@ impl<D: Disk> Ext2<'_, D> {
         if is_directory {
             // It also had a link from itself, and the parent had one from it.
             self.add_links(number, -2, seconds)?;
-            self.add_links(parent, -1, seconds)
+            self.add_links(parent, -1, seconds)?;
         } else {
-            self.add_links(number, -1, seconds)
+            self.add_links(number, -1, seconds)?;
+        }
+        match self.inode(number)?.links {
+            0 => self.lose_last_name(number, seconds),
+            _ => Ok(()),
         }
     }
 
     /// Moves something. If the new name exists, it must be of the same type, and an
     /// empty directory. Returns the inode that had the name, for [`Self::free`].
     ///
-    /// If the computer stops in the middle, it can have both names.
+    /// Without a journal, it can have both names if the computer stops in the middle.
     pub fn rename(
         &mut self,
         (from, old): (u32, &[u8]),
@@ -369,24 +373,31 @@ impl<D: Disk> Ext2<'_, D> {
             self.make_room(to, new.len(), seconds)?;
         }
 
-        let result = self
-            .add_links(number, 1, seconds)
-            .and_then(|()| match replaced {
+        let add = |fs: &mut Self| {
+            fs.add_links(number, 1, seconds)?;
+            match replaced {
                 Some((block, entry)) => {
-                    put32(self.cache.change(block, Kind::Directory)?, entry.at, number);
+                    put32(fs.cache.change(block, Kind::Directory)?, entry.at, number);
                     Ok(())
                 }
-                None => self.insert(to, new, (number, kind), seconds),
-            });
-        self.finish(Order::Grow, result)?;
+                None => fs.insert(to, new, (number, kind), seconds),
+            }
+        };
 
         let replaced = replaced.map(|(_, entry)| entry.inode);
-        let result = self.leave_old_place(from, old, (number, is_directory), to, seconds);
-        let result = result.and_then(|()| match replaced {
-            Some(replaced) => self.lose_name(replaced, is_directory, to, seconds),
-            None => Ok(()),
-        });
-        self.finish(Order::Shrink, result)?;
+        let take = |fs: &mut Self| {
+            fs.leave_old_place(from, old, (number, is_directory), to, seconds)?;
+            match replaced {
+                Some(replaced) => fs.lose_name(replaced, is_directory, to, seconds),
+                None => Ok(()),
+            }
+        };
+        if self.has_journal() {
+            self.run(Order::Grow, |fs| add(fs).and_then(|()| take(fs)))?;
+        } else {
+            self.run(Order::Grow, add)?;
+            self.run(Order::Shrink, take)?;
+        }
         Ok(replaced)
     }
 

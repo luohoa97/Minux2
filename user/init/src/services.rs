@@ -1552,7 +1552,18 @@ pub const WITH_FILES: &[Service] = &[
 /// A program that leaves something in `/var`, and finds it after a restart.
 pub const WITH_DISK: &[Service] = &[NAME_SERVER, DISK_DRIVER, FILE_SERVICE_ON_DISK, DISK_USER];
 
-/// The same, but the driver crashes in the middle of a write.
+/// A program that writes to `/var` all the time.
+pub const WITH_BUSY_DISK: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    Service {
+        argument: 21,
+        ..DISK_USER
+    },
+];
+
+/// The same as [`WITH_DISK`], but the driver crashes in the middle of a write.
 pub const WITH_FRAGILE_DISK: &[Service] = &[
     NAME_SERVER,
     Service {

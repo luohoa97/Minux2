@@ -16,7 +16,8 @@ pub enum Kind {
     Directory,
 }
 
-const KINDS: [Kind; 5] = [
+/// In the order that is safe for new things.
+pub const KINDS: [Kind; 5] = [
     Kind::Map,
     Kind::Data,
     Kind::Index,
@@ -41,7 +42,22 @@ pub struct Slot {
     used: u64,
     /// Whether the disk doesn't have this yet, and why.
     changed: Option<Kind>,
-    data: Block,
+    before: Before,
+    pub(crate) data: Block,
+}
+
+/// How to undo what the current operation did to a slot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+enum Before {
+    /// It did nothing. This is 0 for the same reason as in [`Kind`].
+    Same = 0,
+    /// The disk still has it.
+    OnDisk,
+    /// Another slot has a copy.
+    Copied(u16),
+    /// This one is such a copy, and has no block.
+    IsCopy,
 }
 
 impl Slot {
@@ -49,12 +65,18 @@ impl Slot {
         block: 0,
         used: 0,
         changed: None,
+        before: Before::Same,
         data: [0; BLOCK],
     };
+
+    /// Whether another block can have the room.
+    fn is_free(&self) -> bool {
+        self.changed.is_none() && self.before == Before::Same
+    }
 }
 
 pub struct Cache<'a, D> {
-    disk: D,
+    pub(crate) disk: D,
     slots: &'a mut [Slot],
     uses: u64,
 }
@@ -68,45 +90,84 @@ impl<'a, D: Disk> Cache<'a, D> {
         }
     }
 
+    /// Keeps one slot for something else. Nothing may have changed yet.
+    pub fn take_slot(&mut self) -> &'a mut Slot {
+        let slots = core::mem::take(&mut self.slots);
+        let (last, rest) = slots.split_last_mut().expect("there are many");
+        self.slots = rest;
+        last
+    }
+
+    fn find(&self, block: u32) -> Option<usize> {
+        self.slots.iter().position(|slot| slot.block == block + 1)
+    }
+
+    fn oldest(&self) -> Result<usize, Broken> {
+        let free = self.slots.iter().enumerate();
+        let free = free.filter(|(_, slot)| slot.is_free());
+        // No change is so large that there is none.
+        let oldest = free.min_by_key(|(_, slot)| slot.used);
+        Ok(oldest.ok_or(Broken)?.0)
+    }
+
     /// The slot with a block. If it's a new one, says so, and its data is wrong.
-    fn slot(&mut self, block: u32) -> Result<(&mut Slot, &mut D, bool), Broken> {
+    fn slot(&mut self, block: u32) -> Result<(usize, bool), Broken> {
         self.uses += 1;
-        let tag = block + 1;
-        let found = self.slots.iter().position(|slot| slot.block == tag);
+        let found = self.find(block);
         let i = match found {
             Some(i) => i,
-            None => {
-                let unchanged = self.slots.iter().enumerate();
-                let unchanged = unchanged.filter(|(_, slot)| slot.changed.is_none());
-                let oldest = unchanged.min_by_key(|(_, slot)| slot.used);
-                // No change is that large.
-                oldest.ok_or(Broken)?.0
-            }
+            None => self.oldest()?,
         };
         let slot = &mut self.slots[i];
         slot.used = self.uses;
-        slot.block = tag;
-        Ok((slot, &mut self.disk, found.is_none()))
+        slot.block = block + 1;
+        Ok((i, found.is_none()))
     }
 
-    fn load(&mut self, block: u32) -> Result<&mut Slot, Broken> {
-        let (slot, disk, new) = self.slot(block)?;
+    fn load(&mut self, block: u32) -> Result<usize, Broken> {
+        let (i, new) = self.slot(block)?;
         if new {
+            let slot = &mut self.slots[i];
             // In case that fails.
             slot.block = 0;
-            disk.read(block, &mut slot.data)?;
+            self.disk.read(block, &mut slot.data)?;
             slot.block = block + 1;
         }
-        Ok(slot)
+        Ok(i)
     }
 
     pub fn read(&mut self, block: u32) -> Result<&Block, Broken> {
-        Ok(&self.load(block)?.data)
+        let i = self.load(block)?;
+        Ok(&self.slots[i].data)
     }
 
-    /// A block to change. It reaches the disk with [`Self::commit`].
+    /// Makes sure that the current operation can be undone.
+    fn prepare(&mut self, i: usize) -> Result<&mut Slot, Broken> {
+        if self.slots[i].before == Before::Same {
+            self.slots[i].before = match self.slots[i].changed {
+                None => Before::OnDisk,
+                Some(_) => {
+                    let copy = self.oldest()?;
+                    let Slot { changed, data, .. } = self.slots[i];
+                    self.slots[copy] = Slot {
+                        block: 0,
+                        used: 0,
+                        changed,
+                        before: Before::IsCopy,
+                        data,
+                    };
+                    Before::Copied(copy as u16)
+                }
+            };
+        }
+        Ok(&mut self.slots[i])
+    }
+
+    /// A block to change. It reaches the disk with [`Self::write_changes`], or through
+    /// the journal.
     pub fn change(&mut self, block: u32, kind: Kind) -> Result<&mut Block, Broken> {
-        let slot = self.load(block)?;
+        let i = self.load(block)?;
+        let slot = self.prepare(i)?;
         // One that is new stays so, whatever else happens to it.
         slot.changed = Some(slot.changed.map_or(kind, |before| before.min(kind)));
         Ok(&mut slot.data)
@@ -114,7 +175,8 @@ impl<'a, D: Disk> Cache<'a, D> {
 
     /// Fills a block with zeros, whatever is on the disk.
     pub fn fill_new(&mut self, block: u32, kind: Kind) -> Result<&mut Block, Broken> {
-        let (slot, ..) = self.slot(block)?;
+        let (i, _) = self.slot(block)?;
+        let slot = self.prepare(i)?;
         slot.data.fill(0);
         slot.changed = Some(kind);
         Ok(&mut slot.data)
@@ -122,32 +184,115 @@ impl<'a, D: Disk> Cache<'a, D> {
 
     /// Writes one block without waiting for the others.
     pub fn write_now(&mut self, block: u32, data: &Block) -> Result<(), Broken> {
-        self.load(block)?.data = *data;
+        let i = self.load(block)?;
+        self.slots[i].data = *data;
         self.disk.write(block, data)
     }
 
-    pub fn commit(&mut self, order: Order) -> Result<(), Broken> {
-        for i in 0..KINDS.len() {
-            let kind = match order {
-                Order::Grow => KINDS[i],
-                Order::Shrink => KINDS[KINDS.len() - 1 - i],
-            };
-            for slot in self.slots.iter_mut() {
-                if slot.changed == Some(kind) {
-                    self.disk.write(slot.block - 1, &slot.data)?;
-                    slot.changed = None;
-                }
+    /// Says that nobody needs a block's contents any more.
+    pub fn drop_changes(&mut self, block: u32) -> Result<(), Broken> {
+        if let Some(i) = self.find(block)
+            && self.slots[i].changed.is_some()
+        {
+            self.prepare(i)?.changed = None;
+        }
+        Ok(())
+    }
+
+    /// How many slots another operation could use.
+    pub fn free_slots(&self) -> usize {
+        self.slots.iter().filter(|slot| slot.is_free()).count()
+    }
+
+    pub fn has_changes(&self) -> bool {
+        self.slots.iter().any(|slot| slot.changed.is_some())
+    }
+
+    /// Everything that changed and isn't data, with the number of the block.
+    pub fn for_journal(&mut self) -> (&mut D, impl Iterator<Item = (u32, &mut Block)>) {
+        let slots = self.slots.iter_mut();
+        let changed = slots.filter(|slot| slot.changed.is_some_and(|kind| kind != Kind::Data));
+        let blocks = changed.map(|slot| (slot.block - 1, &mut slot.data));
+        (&mut self.disk, blocks)
+    }
+
+    pub fn write_data(&mut self) -> Result<(), Broken> {
+        self.write_kind(Kind::Data)
+    }
+
+    /// The same for blocks that were free before the current operation. They won't be
+    /// undone, because then nothing uses them.
+    pub fn write_new_data(&mut self) -> Result<(), Broken> {
+        self.write_data()?;
+        for slot in self.slots.iter_mut() {
+            if slot.changed.is_none() && slot.before == Before::OnDisk {
+                slot.before = Before::Same;
             }
         }
         Ok(())
     }
 
-    /// Goes back to what is on the disk.
+    /// Everything is on the disk now.
     pub fn forget_changes(&mut self) {
         for slot in self.slots.iter_mut() {
-            if slot.changed.take().is_some() {
-                slot.block = 0;
+            slot.changed = None;
+        }
+    }
+
+    /// Writes everything that changed, in an order that is safe without a journal.
+    pub fn write_changes(&mut self, order: Order) -> Result<(), Broken> {
+        for i in 0..KINDS.len() {
+            let kind = match order {
+                Order::Grow => KINDS[i],
+                Order::Shrink => KINDS[KINDS.len() - 1 - i],
+            };
+            self.write_kind(kind)?;
+        }
+        Ok(())
+    }
+
+    pub fn write_kind(&mut self, kind: Kind) -> Result<(), Broken> {
+        for slot in self.slots.iter_mut() {
+            if slot.changed == Some(kind) {
+                self.disk.write(slot.block - 1, &slot.data)?;
+                slot.changed = None;
             }
+        }
+        Ok(())
+    }
+
+    /// Ends an operation that worked.
+    pub fn keep(&mut self) {
+        for slot in self.slots.iter_mut() {
+            if core::mem::replace(&mut slot.before, Before::Same) == Before::IsCopy {
+                slot.changed = None;
+            }
+        }
+    }
+
+    /// Goes back to how it was before the operation.
+    pub fn undo(&mut self) {
+        for i in 0..self.slots.len() {
+            match self.slots[i].before {
+                Before::OnDisk => {
+                    self.slots[i].changed = None;
+                    self.slots[i].block = 0;
+                }
+                Before::Copied(copy) => {
+                    let Slot { changed, data, .. } = self.slots[copy as usize];
+                    self.slots[i].changed = changed;
+                    self.slots[i].data = data;
+                }
+                Before::Same | Before::IsCopy => {}
+            }
+        }
+        self.keep();
+    }
+
+    /// Reads everything from the disk again.
+    pub fn clear(&mut self) {
+        for slot in self.slots.iter_mut() {
+            slot.block = 0;
         }
     }
 
