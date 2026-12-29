@@ -13,7 +13,7 @@ doctest = false
 [dependencies]
 fontconfig = { path = "../fontconfig" }
 freetype = { path = "../freetype" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 libpng = { path = "../libpng" }
 pixman = { path = "../pixman" }
 

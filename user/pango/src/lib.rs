@@ -7,5 +7,5 @@
 // So that their functions are there when a program links this.
 use {
     cairo as _, fontconfig as _, freetype as _, fribidi as _, glib as _, harfbuzz as _,
-    libc_shim as _,
+    minux_libc as _,
 };

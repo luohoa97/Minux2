@@ -8,7 +8,7 @@ use core::{
     fmt::{self, Write},
     net::Ipv4Addr,
 };
-use libc_shim::text::{self, Text};
+use minux_libc::text::{self, Text};
 use rt::{
     Endpoint, Notification, clock,
     network::{Failure, Network, Pong, host_in},

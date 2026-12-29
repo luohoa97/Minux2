@@ -7,7 +7,7 @@
 #![no_main]
 
 use abi::access;
-use libc_shim::text;
+use minux_libc::text;
 use rt::{
     Endpoint, line,
     object::map,

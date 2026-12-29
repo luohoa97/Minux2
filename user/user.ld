@@ -17,14 +17,14 @@ SECTIONS
     . = ALIGN(4K);
     .rodata : { *(.rodata .rodata.*) *(.got .got.*) *(.blood_*)
         *(.gcc_except_table .gcc_except_table.*)
-        /* What C code wants to run before anything else. `libc-shim` does that. */
+        /* What C code wants to run before anything else. `minux-libc` does that. */
         . = ALIGN(8);
         __init_array_start = .;
         KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*) .init_array))
         __init_array_end = .;
     } :rodata
     . = ALIGN(4K);
-    /* The first values of thread-local variables. Only programs with `libc-shim` have any. */
+    /* The first values of thread-local variables. Only programs with `minux-libc` have any. */
     .tdata : { *(.tdata .tdata.*) } :data :tls
     .tbss : { *(.tbss .tbss.*) } :data :tls
     __tls_start = ADDR(.tdata);

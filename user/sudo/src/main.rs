@@ -4,7 +4,7 @@
 #![no_std]
 #![no_main]
 
-use libc_shim::text;
+use minux_libc::text;
 use rt::start;
 
 rt::entry!(main);

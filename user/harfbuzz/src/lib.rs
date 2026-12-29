@@ -6,4 +6,4 @@
 
 // So that their functions are there when a program links this.
 use freetype as _;
-use libc_shim as _;
+use minux_libc as _;

@@ -1,0 +1,36 @@
+name: Proofs
+
+# The proofs only cover these crates, so nothing else can break them.
+on:
+  push:
+    branches: [main]
+    paths: &covered
+      - "kcore/**"
+      - "elf/**"
+      - "abi/**"
+      - ".github/workflows/proofs.yml"
+  pull_request:
+    paths: *covered
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proofs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The version in the README.
+      - name: Install Kani
+        run: |
+          cargo install --locked kani-verifier --version 0.69.0
+          cargo kani setup
+      - run: cargo xtask verify
