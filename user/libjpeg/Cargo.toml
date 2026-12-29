@@ -1,0 +1,20 @@
+[package]
+name = "libjpeg"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND IJG"
+publish.workspace = true
+links = "jpeg"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+libc-shim = { path = "../libc-shim" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true
