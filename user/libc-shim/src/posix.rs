@@ -1,7 +1,7 @@
 //! Everything that isn't memory. Most of these answer that something doesn't
 //! exist.
 
-use crate::{Local, Output};
+use crate::{Local, Output, lock::hold, threads};
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
@@ -16,17 +16,18 @@ pub const ENOMEM: i32 = 12;
 pub const EINVAL: i32 = 22;
 pub const ENOSYS: i32 = 38;
 
-static ERRNO: Local<i32> = Local::new(0);
 static OUTPUT: Local<Option<Output>> = Local::new(None);
 
 /// Always returns -1, the way C functions fail.
 pub fn set_errno(error: i32) -> i32 {
-    ERRNO.with(|errno| *errno = error);
+    // SAFETY: only this thread uses it.
+    unsafe { *threads::errno() = error };
     -1
 }
 
 pub fn errno() -> i32 {
-    ERRNO.with(|errno| *errno)
+    // SAFETY: only this thread uses it.
+    unsafe { *threads::errno() }
 }
 
 /// The text for an error number.
@@ -85,7 +86,7 @@ pub extern "C" fn strerror(error: i32) -> *const c_char {
 
 #[unsafe(no_mangle)]
 extern "C" fn __errno_location() -> *mut i32 {
-    ERRNO.0.get()
+    threads::errno()
 }
 
 pub fn set_output(output: Output) {
@@ -102,7 +103,7 @@ pub fn output(text: &[u8]) {
 
 #[unsafe(no_mangle)]
 extern "C" fn _exit(code: i32) -> ! {
-    rt::exit(code as u64)
+    threads::end_program(code as u64)
 }
 
 #[unsafe(no_mangle)]
@@ -280,6 +281,7 @@ pub fn set_environment() {
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn getenv(name: *const c_char) -> *const c_char {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { CStr::from_ptr(name) }.to_bytes();
     // SAFETY: there is one thread.
@@ -336,6 +338,7 @@ fn is_name(name: &[u8]) -> bool {
 /// `name` and `value` must be C strings.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn setenv(name: *const c_char, value: *const c_char, replaces: i32) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let (name, value) = unsafe {
         (
@@ -388,6 +391,7 @@ unsafe extern "C" fn setenv(name: *const c_char, value: *const c_char, replaces:
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn unsetenv(name: *const c_char) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { CStr::from_ptr(name) }.to_bytes();
     if !is_name(name) {
@@ -572,17 +576,24 @@ unsafe extern "C" fn nanosleep(time: *const Time, _left: *mut Time) -> i32 {
     0
 }
 
-/// Blood makes one Linux syscall directly, `futex`, to wait for other threads
+/// Rust and Blood make one Linux syscall directly, `futex`, to wait for other threads
 /// and to wake them.
 ///
 /// # Safety
-/// For `futex`, the address must be valid.
+/// For `futex`, the address must be valid, and `limit` null or valid when it waits.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn syscall(number: i64, address: *const u32, operation: i32, value: u32) -> i64 {
+unsafe extern "C" fn syscall(
+    number: i64,
+    address: *const u32,
+    operation: i32,
+    value: u32,
+    limit: *const Time,
+) -> i64 {
     const FUTEX: i64 = 202;
     const WAIT: i32 = 0;
     const WAKE: i32 = 1;
     const WAIT_BITS: i32 = 9;
+    const WAKE_BITS: i32 = 10;
     /// The private and clock flags make no difference here.
     const OPERATION: i32 = 0x7f;
 
@@ -590,12 +601,26 @@ unsafe extern "C" fn syscall(number: i64, address: *const u32, operation: i32, v
         return set_errno(ENOSYS).into();
     }
     match operation & OPERATION {
-        // Nobody else can be waiting.
-        WAKE => 0,
-        // SAFETY: the caller guarantees it.
-        WAIT | WAIT_BITS if unsafe { address.read_volatile() } != value => set_errno(EAGAIN).into(),
-        // Nobody else could ever wake it.
-        WAIT | WAIT_BITS => panic!("the only thread waits for another"),
+        WAKE | WAKE_BITS => threads::wake(address, value).into(),
+        WAIT | WAIT_BITS => {
+            // SAFETY: the caller guarantees it.
+            let limit = match unsafe { limit.as_ref() }.map(Time::milliseconds) {
+                Some(None) => return set_errno(EINVAL).into(),
+                limit => limit.flatten(),
+            };
+            // Only the second kind has a time instead of how long it takes.
+            let start = if operation & OPERATION == WAIT {
+                rt::clock()
+            } else {
+                0
+            };
+            let end = limit.map(|limit| threads::since_boot(start.saturating_add(limit)));
+            // SAFETY: as above.
+            match unsafe { threads::wait_for_word(address, value, end) } {
+                0 => 0,
+                error => set_errno(error).into(),
+            }
+        }
         _ => set_errno(ENOSYS).into(),
     }
 }

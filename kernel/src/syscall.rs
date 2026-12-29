@@ -137,7 +137,11 @@ pub fn handle(frame: *mut TrapFrame) {
                 let thread = kernel.find(a, Kind::Thread, Rights::WRITE)?;
                 let program = Program {
                     space: kernel.find(b, Kind::Space, Rights::WRITE)?,
-                    capabilities: kernel.find(c, Kind::Capabilities, Rights::WRITE)?,
+                    capabilities: match c {
+                        // The caller can already use everything in it.
+                        abi::OWN_TABLE => thread::program().capabilities,
+                        _ => kernel.find(c, Kind::Capabilities, Rights::WRITE)?,
+                    },
                     entry: d,
                     stack: e,
                     argument: f,

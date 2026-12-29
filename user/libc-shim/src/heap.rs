@@ -5,6 +5,7 @@
 use crate::{
     Local,
     descriptors::copy_to_pages,
+    lock::hold,
     posix::{EINVAL, ENOMEM, set_errno},
     shared,
 };
@@ -80,19 +81,24 @@ impl Pages {
     }
 
     fn add_page(&mut self) -> Result<(), Error> {
+        self.map_new(self.end)?;
+        self.end += FRAME_SIZE;
+        Ok(())
+    }
+
+    /// Nothing may use this address yet.
+    fn map_new(&self, address: u64) -> Result<(), Error> {
         let frame = make(self.memory, kind::FRAME)?;
-        // SAFETY: nothing uses this address yet.
-        let map = || unsafe { map(self.space, frame, self.end, access::READ_WRITE) };
+        // SAFETY: the callers know that nothing uses this address.
+        let map = || unsafe { map(self.space, frame, address, access::READ_WRITE) };
         let result = match map() {
             Err(Error::NoPageTable) => {
-                add_tables(self.memory, self.space, self.end).and_then(|()| map())
+                add_tables(self.memory, self.space, address).and_then(|()| map())
             }
             result => result,
         };
         delete(frame)?;
-        result?;
-        self.end += FRAME_SIZE;
-        Ok(())
+        result
     }
 
     fn release(&mut self, mut start: usize, mut length: usize) {
@@ -111,6 +117,12 @@ impl Pages {
             *range = Range { start, length };
         }
     }
+}
+
+/// Maps a new page somewhere outside of what this module looks after.
+pub fn add_page_at(address: u64) -> Result<(), Error> {
+    assert!(!(START..END).contains(&address));
+    PAGES.with(|pages| pages.map_new(address))
 }
 
 /// Zeroed pages, or null.
@@ -152,6 +164,7 @@ extern "C" fn mmap(
     file: i32,
     offset: i64,
 ) -> *mut u8 {
+    let _lock = hold();
     let is_file = flags & MAP_ANONYMOUS == 0;
     let changes_file = is_file && flags & MAP_SHARED != 0 && protection & PROT_WRITE != 0;
     let unsupported = flags & MAP_FIXED != 0 || protection & PROT_EXECUTE != 0;
@@ -184,6 +197,7 @@ extern "C" fn mmap(
 /// The range must come from [`mmap`], and nothing may use it any more.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn munmap(start: *mut u8, length: usize) -> i32 {
+    let _lock = hold();
     let start = start as usize;
     let length = length.next_multiple_of(PAGE);
     if !start.is_multiple_of(PAGE) || length == 0 {
@@ -274,6 +288,7 @@ pub fn allocate(size: usize, alignment: usize) -> *mut u8 {
 
 fn small(length: usize) -> *mut u8 {
     let class = class_of(length);
+    let _lock = hold();
     let first = SMALL.with(|lists| lists[class]);
     if !first.is_null() {
         // SAFETY: free memory starts with a pointer to the next.

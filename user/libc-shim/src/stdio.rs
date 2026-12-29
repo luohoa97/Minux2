@@ -5,6 +5,7 @@ use crate::{
     descriptors::{self, AT_FDCWD, close, fail, name_at, open_path, write_bytes},
     files::Failure,
     heap::{free, malloc, realloc},
+    lock::hold,
     posix::{EINVAL, ENOSYS, errno, output, set_errno, strerror},
     shared::private_memory,
     stdlib::abort,
@@ -245,6 +246,7 @@ fn flags_of(mode: &[u8]) -> Option<i32> {
 /// Both must be C strings.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fopen(name: *const c_char, mode: *const c_char) -> *mut Stream {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let (name, flags) = unsafe {
         (
@@ -275,6 +277,7 @@ unsafe extern "C" fn fopen(name: *const c_char, mode: *const c_char) -> *mut Str
 /// `mode` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fdopen(number: i32, mode: *const c_char) -> *mut Stream {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     if flags_of(unsafe { CStr::from_ptr(mode) }.to_bytes()).is_none() {
         set_errno(EINVAL);
@@ -286,6 +289,7 @@ unsafe extern "C" fn fdopen(number: i32, mode: *const c_char) -> *mut Stream {
 /// A file without a name, in this program's own memory. It's gone once it's closed.
 #[unsafe(no_mangle)]
 extern "C" fn tmpfile() -> *mut Stream {
+    let _lock = hold();
     let number = private_memory();
     if number < 0 {
         return null_mut();
@@ -303,6 +307,7 @@ extern "C" fn tmpfile() -> *mut Stream {
 /// Both must be valid until the stream is closed.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn open_memstream(start: *mut *mut u8, length: *mut usize) -> *mut Stream {
+    let _lock = hold();
     let text = Text { start, length };
     // SAFETY: the caller guarantees it.
     unsafe { (*start, *length) = (null_mut(), 0) };
@@ -327,6 +332,7 @@ extern "C" fn fopencookie(
     _mode: *const c_char,
     functions: Functions,
 ) -> *mut Stream {
+    let _lock = hold();
     let new = make(-1);
     if !new.is_null() {
         // SAFETY: it's new.
@@ -338,6 +344,7 @@ extern "C" fn fopencookie(
 /// There are no streams for the caller's memory.
 #[unsafe(no_mangle)]
 extern "C" fn fmemopen(_: *mut c_void, _: usize, _: *const c_char) -> *mut Stream {
+    let _lock = hold();
     set_errno(ENOSYS);
     null_mut()
 }
@@ -348,6 +355,7 @@ extern "C" fn fmemopen(_: *mut c_void, _: usize, _: *const c_char) -> *mut Strea
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn setvbuf(stream: *mut Stream, _: *mut u8, mode: i32, _: usize) -> i32 {
+    let _lock = hold();
     const _IONBF: i32 = 2;
     // SAFETY: the caller guarantees it.
     let stream = unsafe { &mut *stream };
@@ -360,6 +368,7 @@ unsafe extern "C" fn setvbuf(stream: *mut Stream, _: *mut u8, mode: i32, _: usiz
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn setbuf(stream: *mut Stream, buffer: *mut u8) {
+    let _lock = hold();
     let mode = if buffer.is_null() { 2 } else { 0 };
     // SAFETY: the caller guarantees it.
     unsafe { setvbuf(stream, buffer, mode, 0) };
@@ -388,6 +397,7 @@ fn make(number: i32) -> *mut Stream {
 /// Nothing may use it any more.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fclose(stream: *mut Stream) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees that only this uses it now.
     let (settled, number, next) = unsafe { ((*stream).settle(), (*stream).number, (*stream).next) };
     // SAFETY: as above.
@@ -424,6 +434,7 @@ unsafe extern "C" fn fclose(stream: *mut Stream) -> i32 {
 /// `stream` must be open or null, which means all of them.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fflush(stream: *mut Stream) -> i32 {
+    let _lock = hold();
     if stream.is_null() {
         flush_all();
         return 0;
@@ -450,6 +461,7 @@ pub fn flush_all() {
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fileno(stream: *mut Stream) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { (*stream).number }
 }
@@ -458,6 +470,7 @@ unsafe extern "C" fn fileno(stream: *mut Stream) -> i32 {
 /// `stream` must be open, and `to` must have room for all of it.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fread(to: *mut u8, size: usize, count: usize, stream: *mut Stream) -> usize {
+    let _lock = hold();
     // SAFETY: the caller guarantees that only this uses it now.
     let stream = unsafe { &mut *stream };
     let Some(length) = size.checked_mul(count).filter(|length| *length > 0) else {
@@ -508,6 +521,7 @@ unsafe extern "C" fn fwrite(
     count: usize,
     stream: *mut Stream,
 ) -> usize {
+    let _lock = hold();
     let Some(length) = size.checked_mul(count).filter(|length| *length > 0) else {
         return 0;
     };
@@ -522,6 +536,7 @@ unsafe extern "C" fn fwrite(
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fseek(stream: *mut Stream, offset: i64, from: i32) -> i32 {
+    let _lock = hold();
     // SAFETY: as in `fread`.
     let stream = unsafe { &mut *stream };
     if !stream.settle() || descriptors::lseek(stream.number, offset, from) < 0 {
@@ -535,6 +550,7 @@ unsafe extern "C" fn fseek(stream: *mut Stream, offset: i64, from: i32) -> i32 {
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fseeko(stream: *mut Stream, offset: i64, from: i32) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { fseek(stream, offset, from) }
 }
@@ -543,6 +559,7 @@ unsafe extern "C" fn fseeko(stream: *mut Stream, offset: i64, from: i32) -> i32 
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rewind(stream: *mut Stream) {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe {
         fseek(stream, 0, 0);
@@ -554,6 +571,7 @@ unsafe extern "C" fn rewind(stream: *mut Stream) {
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn ftell(stream: *mut Stream) -> i64 {
+    let _lock = hold();
     // SAFETY: as in `fread`.
     let stream = unsafe { &mut *stream };
     if stream.is_writing {
@@ -570,6 +588,7 @@ unsafe extern "C" fn ftell(stream: *mut Stream) -> i64 {
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn ftello(stream: *mut Stream) -> i64 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { ftell(stream) }
 }
@@ -578,6 +597,7 @@ unsafe extern "C" fn ftello(stream: *mut Stream) -> i64 {
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn feof(stream: *mut Stream) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { (*stream).ended.into() }
 }
@@ -586,6 +606,7 @@ unsafe extern "C" fn feof(stream: *mut Stream) -> i32 {
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn ferror(stream: *mut Stream) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { (*stream).failed.into() }
 }
@@ -594,6 +615,7 @@ unsafe extern "C" fn ferror(stream: *mut Stream) -> i32 {
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn clearerr(stream: *mut Stream) {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { ((*stream).ended, (*stream).failed) = (false, false) };
 }
@@ -604,6 +626,7 @@ unsafe extern "C" fn clearerr(stream: *mut Stream) {
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fgetc(stream: *mut Stream) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { (*stream).read_byte() }.map_or(EOF, i32::from)
 }
@@ -612,6 +635,7 @@ unsafe extern "C" fn fgetc(stream: *mut Stream) -> i32 {
 /// As for [`fgetc`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn getc(stream: *mut Stream) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { fgetc(stream) }
 }
@@ -622,6 +646,7 @@ unsafe extern "C" fn getc(stream: *mut Stream) -> i32 {
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn ungetc(character: i32, stream: *mut Stream) -> i32 {
+    let _lock = hold();
     // SAFETY: as in `fread`.
     let stream = unsafe { &mut *stream };
     if character == EOF || stream.is_writing || stream.start == 0 {
@@ -639,6 +664,7 @@ unsafe extern "C" fn ungetc(character: i32, stream: *mut Stream) -> i32 {
 /// `to` must have room for `size` bytes, and `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fgets(to: *mut u8, size: i32, stream: *mut Stream) -> *mut u8 {
+    let _lock = hold();
     let room = size.max(1) as usize - 1;
     let mut length = 0;
     while length < room {
@@ -673,6 +699,7 @@ unsafe extern "C" fn getdelim(
     until: i32,
     stream: *mut Stream,
 ) -> isize {
+    let _lock = hold();
     let mut length = 0;
     // SAFETY: the caller guarantees all of it, and this writes nothing outside of
     // the memory.
@@ -707,6 +734,7 @@ unsafe extern "C" fn getdelim(
 /// As for [`getdelim`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn getline(text: *mut *mut u8, size: *mut usize, stream: *mut Stream) -> isize {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { getdelim(text, size, b'\n'.into(), stream) }
 }
@@ -715,6 +743,7 @@ unsafe extern "C" fn getline(text: *mut *mut u8, size: *mut usize, stream: *mut 
 /// `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fputc(character: i32, stream: *mut Stream) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     match unsafe { write(stream, &[character as u8]) } {
         true => (character as u8).into(),
@@ -726,6 +755,7 @@ unsafe extern "C" fn fputc(character: i32, stream: *mut Stream) -> i32 {
 /// As for [`fputc`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn putc(character: i32, stream: *mut Stream) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { fputc(character, stream) }
 }
@@ -742,6 +772,7 @@ fn print_error(bytes: &[u8]) {
 
 #[unsafe(no_mangle)]
 extern "C" fn putchar(character: i32) -> i32 {
+    let _lock = hold();
     match print_all(&[character as u8]) {
         true => (character as u8).into(),
         false => EOF,
@@ -754,6 +785,7 @@ extern "C" fn putchar(character: i32) -> i32 {
 /// `what` must be null or a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn perror(what: *const c_char) {
+    let _lock = hold();
     let error = strerror(errno());
     if !what.is_null() {
         // SAFETY: the caller guarantees it.
@@ -769,6 +801,7 @@ unsafe extern "C" fn perror(what: *const c_char) {
 /// `text` must be a C string, and `stream` must be open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fputs(text: *const c_char, stream: *mut Stream) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     match unsafe { write(stream, CStr::from_ptr(text).to_bytes()) } {
         true => 0,
@@ -780,6 +813,7 @@ unsafe extern "C" fn fputs(text: *const c_char, stream: *mut Stream) -> i32 {
 /// `text` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn puts(text: *const c_char) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     match print_all(unsafe { CStr::from_ptr(text) }.to_bytes()) && print_all(b"\n") {
         true => 0,
@@ -837,6 +871,7 @@ pub unsafe extern "C" fn vfprintf(
     text: *const c_char,
     mut arguments: VaList,
 ) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { print(text, &mut arguments, |bytes| write(stream, bytes)) }
 }
@@ -845,6 +880,7 @@ pub unsafe extern "C" fn vfprintf(
 /// As in C.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vprintf(text: *const c_char, mut arguments: VaList) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { print(text, &mut arguments, print_all) }
 }
@@ -853,6 +889,7 @@ pub unsafe extern "C" fn vprintf(text: *const c_char, mut arguments: VaList) -> 
 /// As in C.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vdprintf(file: i32, text: *const c_char, mut arguments: VaList) -> i32 {
+    let _lock = hold();
     let write = |bytes: &[u8]| write_bytes(file, bytes).map_err(fail).is_ok();
     // SAFETY: the caller guarantees it.
     unsafe { print(text, &mut arguments, write) }
@@ -867,6 +904,7 @@ pub unsafe extern "C" fn vsnprintf(
     text: *const c_char,
     mut arguments: VaList,
 ) -> i32 {
+    let _lock = hold();
     // The last byte is for the zero at the end.
     let room = size.saturating_sub(1);
     let mut used = 0;
@@ -896,6 +934,7 @@ pub unsafe extern "C" fn vsnprintf(
 /// As in C.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vsprintf(result: *mut u8, text: *const c_char, arguments: VaList) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees that there is enough room.
     unsafe { vsnprintf(result, i32::MAX as usize, text, arguments) }
 }
@@ -908,6 +947,7 @@ pub unsafe extern "C" fn vasprintf(
     text: *const c_char,
     arguments: VaList,
 ) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it. The copy leaves the arguments for the
     // second time.
     let length = unsafe { vsnprintf(null_mut(), 0, text, arguments.clone()) };
@@ -967,6 +1007,7 @@ unsafe extern "C" fn __assert_fail(
 /// As in C.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sscanf(from: *const c_char, format: *const c_char, mut arguments: ...) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe {
         let from = CStr::from_ptr(from).to_bytes();

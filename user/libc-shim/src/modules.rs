@@ -3,7 +3,7 @@
 //! There are no shared libraries on Minux. A program can say with [`set`] what is in
 //! the modules it would load, and then the functions in here find that.
 
-use crate::Local;
+use crate::{Local, lock::hold};
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
@@ -39,6 +39,7 @@ fn fail(why: &'static CStr) {
 /// `path` must be null or a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn dlopen(path: *const c_char, flags: i32) -> *mut c_void {
+    let _lock = hold();
     const RTLD_NOLOAD: i32 = 4;
     if path.is_null() || flags & RTLD_NOLOAD != 0 {
         // There's nothing to load, so nobody has to ask first.
@@ -60,6 +61,7 @@ unsafe extern "C" fn dlopen(path: *const c_char, flags: i32) -> *mut c_void {
 /// `module` must come from [`dlopen`] or be null, and `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn dlsym(module: *mut c_void, name: *const c_char) -> *const c_void {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { CStr::from_ptr(name) }.to_bytes();
     // SAFETY: as above.
@@ -77,11 +79,13 @@ unsafe extern "C" fn dlsym(module: *mut c_void, name: *const c_char) -> *const c
 
 #[unsafe(no_mangle)]
 extern "C" fn dlclose(_module: *mut c_void) -> i32 {
+    let _lock = hold();
     0
 }
 
 /// Says what went wrong since the last call, or returns null.
 #[unsafe(no_mangle)]
 extern "C" fn dlerror() -> *const c_char {
+    let _lock = hold();
     ERROR.with(|error| error.take().map_or(null(), CStr::as_ptr))
 }

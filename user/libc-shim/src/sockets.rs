@@ -5,6 +5,7 @@ use crate::{
     descriptors::{O_NONBLOCK, Open, What, add, add_new, close, fail, get},
     events::{ERROR, HANG_UP, IN, OUT, wait_until_ready},
     files::Failure,
+    lock::hold,
     posix::{EINVAL, set_errno},
 };
 use alloc::{collections::VecDeque, rc::Rc, vec::Vec};
@@ -168,6 +169,7 @@ unsafe extern "C" fn socketpair(
     _protocol: i32,
     result: *mut [i32; 2],
 ) -> i32 {
+    let _lock = hold();
     if family != AF_UNIX || kind & 0xf != SOCK_STREAM {
         return set_errno(EINVAL);
     }
@@ -198,6 +200,7 @@ unsafe extern "C" fn socketpair(
 /// As for [`socketpair`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pipe2(result: *mut [i32; 2], flags: i32) -> i32 {
+    let _lock = hold();
     // SAFETY: passed on to the caller.
     unsafe { socketpair(AF_UNIX, SOCK_STREAM | flags & O_NONBLOCK, 0, result) }
 }
@@ -206,6 +209,7 @@ unsafe extern "C" fn pipe2(result: *mut [i32; 2], flags: i32) -> i32 {
 /// As for [`socketpair`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pipe(result: *mut [i32; 2]) -> i32 {
+    let _lock = hold();
     // SAFETY: passed on to the caller.
     unsafe { pipe2(result, 0) }
 }
@@ -250,6 +254,7 @@ const MSG_NOSIGNAL: i32 = 0x4000;
 /// As in C.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sendmsg(number: i32, message: *const Envelope, flags: i32) -> isize {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let result = unsafe { send_message(number, &*message, flags) };
     result.map_or_else(|why| fail(why) as isize, |count| count as isize)
@@ -311,6 +316,7 @@ unsafe fn pieces(message: &Envelope) -> impl Iterator<Item = &Piece> {
 /// As in C.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn recvmsg(number: i32, message: *mut Envelope, flags: i32) -> isize {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let result = unsafe { receive_message(number, &mut *message, flags) };
     result.map_or_else(|why| fail(why) as isize, |count| count as isize)
@@ -393,6 +399,7 @@ fn envelope(piece: &Piece) -> Envelope {
 /// `from` must have `length` bytes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn send(number: i32, from: *mut u8, length: usize, flags: i32) -> isize {
+    let _lock = hold();
     if flags & !(MSG_DONTWAIT | MSG_NOSIGNAL) != 0 {
         return set_errno(EINVAL) as isize;
     }
@@ -408,6 +415,7 @@ unsafe extern "C" fn send(number: i32, from: *mut u8, length: usize, flags: i32)
 /// `to` must have room for `length` bytes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn recv(number: i32, to: *mut u8, length: usize, flags: i32) -> isize {
+    let _lock = hold();
     if flags & !MSG_DONTWAIT != 0 {
         return set_errno(EINVAL) as isize;
     }
@@ -428,6 +436,7 @@ unsafe extern "C" fn getsockopt(
     result: *mut u8,
     length: *mut u32,
 ) -> i32 {
+    let _lock = hold();
     const SO_ERROR: i32 = 4;
     const SO_PEERCRED: i32 = 17;
     let error = match get(number) {
@@ -470,5 +479,6 @@ extern "C" fn setsockopt(
     _value: *const c_void,
     _length: u32,
 ) -> i32 {
+    let _lock = hold();
     get(number).map_or_else(fail, |_| 0)
 }

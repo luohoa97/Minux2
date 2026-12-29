@@ -7,6 +7,7 @@ use crate::{
     descriptors::{What, add_new, get},
     files::Failure,
     heap::{release_pages, zeroed_pages},
+    lock::hold,
 };
 use alloc::{rc::Rc, vec::Vec};
 use core::{
@@ -228,6 +229,7 @@ pub fn unmap(start: usize) -> bool {
 /// The name is only for people who debug.
 #[unsafe(no_mangle)]
 extern "C" fn memfd_create(_name: *const c_char, _flags: u32) -> i32 {
+    let _lock = hold();
     let source = compositor::pages().map_or(Source::Heap, Source::Compositor);
     add_new(What::Memory(Rc::new(Memory::new(source))), 0)
 }
@@ -240,5 +242,6 @@ pub fn private_memory() -> i32 {
 /// Shared memory is the same everywhere at once.
 #[unsafe(no_mangle)]
 extern "C" fn msync(_start: *mut u8, _length: usize, _flags: i32) -> i32 {
+    let _lock = hold();
     0
 }

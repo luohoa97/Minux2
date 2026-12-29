@@ -12,9 +12,11 @@ use abi::init;
 use cairo as _;
 use core::{
     cell::RefCell,
+    ffi::c_void,
+    ptr::null_mut,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
-use libc_shim::internet::use_network;
+use libc_shim::{internet::use_network, threads};
 use libwayland as _;
 use pixman as _;
 use rt::{Endpoint, Log, object::make_region, service::EXTRAS, shell, start::capability};
@@ -35,6 +37,7 @@ unsafe extern "C" {
     safe fn test_wayland() -> i32;
     safe fn test_drawing() -> i32;
     safe fn test_unicode_and_dates() -> i32;
+    safe fn test_threads() -> i32;
 }
 
 fn main(argument: usize) -> u64 {
@@ -67,6 +70,11 @@ fn main(argument: usize) -> u64 {
         6 => test_waiting(),
         7 => test_wayland(),
         8 => test_unicode_and_dates(),
+        11 => {
+            let why = threads::run(run_with_threads, null_mut(), 64 << 10);
+            let _ = Log(LOG.load(Relaxed)).line(format_args!("{why:?}"));
+            return 6;
+        }
         10 => test_drawing(),
         9 => {
             let Ok(grant) = capability(shell::NETWORK) else {
@@ -81,6 +89,14 @@ fn main(argument: usize) -> u64 {
         print(b"all as expected\n");
     }
     failed as u64
+}
+
+extern "C" fn run_with_threads(_: *mut c_void) -> *mut c_void {
+    let failed = test_threads();
+    if failed == 0 {
+        print(b"all as expected\n");
+    }
+    threads::end_program(failed as u64)
 }
 
 /// The handle of the kernel's log.

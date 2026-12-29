@@ -7,9 +7,11 @@
 use crate::{
     Local,
     descriptors::{Open, What, add_new, fail, get},
-    events::{ERROR, HANG_UP, IN, OUT, wait_until_ready},
+    events::{ERROR, HANG_UP, IN, OUT, wait, wait_until_ready},
     files::Failure,
-    heap, news,
+    heap,
+    lock::hold,
+    news,
     posix::{EINVAL, set_errno},
     service,
 };
@@ -21,7 +23,7 @@ use core::{
     ptr::{self, null_mut},
 };
 use rt::{
-    Endpoint, Notification,
+    Endpoint, clock,
     network::{self, Failure as Why, Network, flags},
 };
 
@@ -39,8 +41,6 @@ const IPPROTO_TCP: i32 = 6;
 
 struct Internet {
     network: Network,
-    /// The service sets a bit when something changes.
-    news: Notification,
 }
 
 static GRANT: Local<Option<Endpoint>> = Local::new(None);
@@ -62,7 +62,7 @@ fn with<R>(f: impl FnOnce(&mut Internet) -> Result<R, Why>) -> Result<R, Why> {
             // the memory is gone, and it can only fail again.
             let network =
                 unsafe { Network::connect(grant, (news, news::NETWORK), space, memory, BUFFER) }?;
-            *internet = Some(Internet { network, news });
+            *internet = Some(Internet { network });
         }
         f(internet.as_mut().expect("it was just made"))
     })
@@ -241,6 +241,7 @@ fn with_stream(number: i32, f: impl FnOnce(&Open, &Stream) -> Result<(), Failure
 /// `address` must have as many bytes as `length` says.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn connect(number: i32, address: *const Address, length: u32) -> i32 {
+    let _lock = hold();
     if let Ok(open) = get(number)
         && let What::Compositor(client) = &open.what
     {
@@ -259,6 +260,7 @@ unsafe extern "C" fn connect(number: i32, address: *const Address, length: u32) 
 /// Only the end of what this side sends means anything to the service.
 #[unsafe(no_mangle)]
 extern "C" fn shutdown(number: i32, how: i32) -> i32 {
+    let _lock = hold();
     const SHUT_RD: i32 = 0;
     const SHUT_RDWR: i32 = 2;
     if !(SHUT_RD..=SHUT_RDWR).contains(&how) {
@@ -277,6 +279,7 @@ extern "C" fn shutdown(number: i32, how: i32) -> i32 {
 /// `address` must have room for as many bytes as `length` says.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn getpeername(number: i32, address: *mut u8, length: *mut u32) -> i32 {
+    let _lock = hold();
     with_stream(number, |_, stream| {
         let (_, peer) = stream.0.get().ok_or(Failure::NotConnected)?;
         // SAFETY: the caller guarantees it.
@@ -363,6 +366,7 @@ unsafe extern "C" fn getaddrinfo(
     hints: *const Info,
     result: *mut *mut Info,
 ) -> i32 {
+    let _lock = hold();
     const AF_UNSPEC: i32 = 0;
     const AI_PASSIVE: i32 = 1;
     const AI_NUMERICHOST: i32 = 4;
@@ -421,9 +425,12 @@ unsafe extern "C" fn getaddrinfo(
     } else if flags & AI_NUMERICHOST != 0 {
         return EAI_NONAME;
     } else {
-        let found = with(|Internet { network, news }| {
-            network.wait(*news, WAIT_FOR_NAME, |network| network.resolve(name))
-        });
+        let look = || match with(|internet| internet.network.resolve(name)) {
+            Err(Why::NotYet) => None,
+            result => Some(result),
+        };
+        let found = wait(Some(clock() + WAIT_FOR_NAME), look, || None);
+        let found = found.unwrap_or(Err(Why::TimedOut));
         match found {
             // Each goes before those that are there.
             Ok(found) => found.as_slice().iter().rev().copied().for_each(add),

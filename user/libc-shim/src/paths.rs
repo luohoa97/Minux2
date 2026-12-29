@@ -7,6 +7,7 @@ use crate::{
     descriptors::{AT_FDCWD, fail, get, name_at},
     files::{self, Failure, Kind, Name},
     heap::malloc,
+    lock::hold,
     service,
     status::status_of,
 };
@@ -16,6 +17,7 @@ use core::{ffi::c_char, ptr::null_mut};
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn unlink(name: *const c_char) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { unlinkat(AT_FDCWD, name, 0) }
 }
@@ -24,6 +26,7 @@ unsafe extern "C" fn unlink(name: *const c_char) -> i32 {
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn unlinkat(directory: i32, name: *const c_char, flags: i32) -> i32 {
+    let _lock = hold();
     const AT_REMOVEDIR: i32 = 0x200;
     let remove = match flags & AT_REMOVEDIR {
         0 => remove_file,
@@ -50,6 +53,7 @@ fn remove_file(name: &Name) -> Result<(), Failure> {
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rmdir(name: *const c_char) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { name_at(AT_FDCWD, name) };
     name.and_then(|name| remove_directory(&name))
@@ -72,6 +76,7 @@ fn remove_directory(name: &Name) -> Result<(), Failure> {
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn remove(name: *const c_char) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { name_at(AT_FDCWD, name) };
     let result = name.and_then(|name| match remove_file(&name) {
@@ -88,6 +93,7 @@ unsafe extern "C" fn remove(name: *const c_char) -> i32 {
 /// Both must be C strings.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { renameat(AT_FDCWD, from, AT_FDCWD, to) }
 }
@@ -101,6 +107,7 @@ unsafe extern "C" fn renameat(
     new_directory: i32,
     to: *const c_char,
 ) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let (from, to) = unsafe { (name_at(old_directory, from), name_at(new_directory, to)) };
     let rename = || {
@@ -135,6 +142,7 @@ unsafe extern "C" fn renameat(
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mkdir(name: *const c_char, mode: u32) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { mkdirat(AT_FDCWD, name, mode) }
 }
@@ -143,6 +151,7 @@ unsafe extern "C" fn mkdir(name: *const c_char, mode: u32) -> i32 {
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mkdirat(directory: i32, name: *const c_char, _mode: u32) -> i32 {
+    let _lock = hold();
     let make = |name: Name| match files::find(&name)? {
         None => Ok(()),
         Some(Kind::File(_) | Kind::Directory) => Err(Failure::Exists),
@@ -163,6 +172,7 @@ unsafe extern "C" fn mkdirat(directory: i32, name: *const c_char, _mode: u32) ->
 /// `to` must be null or have room for `size` bytes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn getcwd(to: *mut c_char, size: usize) -> *mut c_char {
+    let _lock = hold();
     let name = Name::current();
     let path = name.get();
     // With a slash and a zero.
@@ -208,6 +218,7 @@ pub(crate) fn change_directory(name: Name) -> Result<(), Failure> {
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn chdir(name: *const c_char) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { name_at(AT_FDCWD, name) };
     name.and_then(change_directory).map_or_else(fail, |()| 0)
@@ -215,6 +226,7 @@ unsafe extern "C" fn chdir(name: *const c_char) -> i32 {
 
 #[unsafe(no_mangle)]
 extern "C" fn fchdir(number: i32) -> i32 {
+    let _lock = hold();
     let name = get(number).and_then(|open| open.name.ok_or(Failure::NotDirectory));
     name.and_then(change_directory).map_or_else(fail, |()| 0)
 }
@@ -232,6 +244,7 @@ unsafe extern "C" fn readlinkat(
     _to: *mut c_char,
     _size: usize,
 ) -> isize {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { name_at(directory, name) };
     let status = name.and_then(|name| status_of(&name));
@@ -242,22 +255,26 @@ unsafe extern "C" fn readlinkat(
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn readlink(name: *const c_char, to: *mut c_char, size: usize) -> isize {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { readlinkat(AT_FDCWD, name, to, size) }
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn symlink(_to: *const c_char, _name: *const c_char) -> i32 {
+    let _lock = hold();
     fail(Failure::NotPermitted)
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn symlinkat(_to: *const c_char, _directory: i32, _name: *const c_char) -> i32 {
+    let _lock = hold();
     fail(Failure::NotPermitted)
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn link(_from: *const c_char, _name: *const c_char) -> i32 {
+    let _lock = hold();
     fail(Failure::NotPermitted)
 }
 
@@ -269,10 +286,12 @@ extern "C" fn linkat(
     _name: *const c_char,
     _flags: i32,
 ) -> i32 {
+    let _lock = hold();
     fail(Failure::NotPermitted)
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn mknodat(_directory: i32, _name: *const c_char, _mode: u32, _device: u64) -> i32 {
+    let _lock = hold();
     fail(Failure::NotPermitted)
 }

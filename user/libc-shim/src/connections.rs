@@ -15,7 +15,9 @@ use crate::{
     descriptors::{Open, What, add, add_new, fail, get},
     events::{ERROR, HANG_UP, IN, OUT},
     files::Failure,
-    heap, internet, news,
+    heap, internet,
+    lock::hold,
+    news,
     posix::{EINVAL, set_errno},
     shared::Memory,
     sockets::{Queue, Socket},
@@ -616,10 +618,8 @@ impl Listening {
 pub fn wait_for_others(limit: Option<u64>) {
     let limit = limit.unwrap_or(CHECK_EVERY);
     LISTENING.with(|listening| match listening {
-        // Nobody can reach this program, so there is only the network and time.
-        None => {
-            news::wait(compositor::tidy(Some(limit)).unwrap_or(limit));
-        }
+        // Nobody can reach this program, so it can wait for everything else at once.
+        None => news::wait(compositor::tidy(Some(limit)).unwrap_or(limit)),
         Some(this) => {
             // It can't wait for calls and for the network at once.
             let retry = if this.is_sending() || internet::is_used() {
@@ -666,6 +666,7 @@ pub fn is_anyone_new() -> bool {
 /// may not listen.
 #[unsafe(no_mangle)]
 extern "C" fn minux_open_input() -> i32 {
+    let _lock = hold();
     LISTENING.with(|listening| {
         let Some(this) = listening else {
             return set_errno(EINVAL);
@@ -679,6 +680,7 @@ extern "C" fn minux_open_input() -> i32 {
 
 #[unsafe(no_mangle)]
 extern "C" fn socket(family: i32, kind: i32, protocol: i32) -> i32 {
+    let _lock = hold();
     const AF_UNIX: i32 = 1;
     if family == internet::AF_INET {
         return internet::socket(kind, protocol);
@@ -706,12 +708,14 @@ fn with_listener(number: i32, f: impl FnOnce() -> i32) -> i32 {
 
 #[unsafe(no_mangle)]
 extern "C" fn bind(socket: i32, _address: *const c_void, _length: u32) -> i32 {
+    let _lock = hold();
     with_listener(socket, || 0)
 }
 
 /// From here on, other programs can count on this one.
 #[unsafe(no_mangle)]
 extern "C" fn listen(socket: i32, _waiting: i32) -> i32 {
+    let _lock = hold();
     with_listener(socket, || match service::ready() {
         Ok(()) => 0,
         Err(_) => set_errno(EINVAL),
@@ -721,6 +725,7 @@ extern "C" fn listen(socket: i32, _waiting: i32) -> i32 {
 /// Never waits. Nobody has a name, so the address stays as it is.
 #[unsafe(no_mangle)]
 extern "C" fn accept(socket: i32, _address: *mut c_void, _length: *mut u32) -> i32 {
+    let _lock = hold();
     with_listener(socket, || {
         let new = LISTENING.with(|this| this.as_mut()?.new.pop_front());
         match new {
