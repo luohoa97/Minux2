@@ -223,6 +223,7 @@ impl Test {
         match self.name.split('-').next() {
             Some("c") => C_TESTS,
             Some("weston") => WESTON,
+            Some("labwc") if self.name == "labwc-permissions" => LABWC_AND_C_TESTS,
             Some("labwc") => LABWC,
             _ if self.options == WESTON_OPTIONS => WESTON,
             _ if self.options == LABWC_OPTIONS => LABWC,
@@ -526,7 +527,7 @@ const TESTS: &[Test] = &[
     c_test!("c-wayland", 7),
     c_test!("c-text", 8),
     // GLib, libxml2 and FriBidi.
-    c_test!("c-desktop", 14),
+    c_test!("c-desktop", 15),
     c_test!("c-threads", 11),
     // And for Cairo 1.18.4.
     c_test!(
@@ -1185,8 +1186,50 @@ const TESTS: &[Test] = &[
         output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(586, 98, "Type help for a list of commands.\nsh> _"),
+            Terminal(240, 170, "Type help for a list of commands.\nsh> _"),
+            // By its title.
+            Point(640, 151),
+            Button(true),
+            Point(600, 130),
+            Point(540, 101),
+            Button(false),
+            Terminal(140, 120, "sh> _"),
+            // By its corner. The frame around it is gray.
+            Point(948, 608),
+            Button(true),
+            Point(1000, 650),
+            Point(1050, 670),
+            Button(false),
+            Pixel(1049, 400, 0xcccccc),
+            Terminal(140, 120, "sh> _"),
+            // Minimizes it, with the second entry of its menu.
+            Keys("alt-spc"),
+            Pixel(240, 200, 0xfcfbfa),
+            Keys("down ret"),
+            Pixel(1049, 400, 0x000000),
+            // And back.
+            Keys("alt-tab"),
+            Pixel(1049, 400, 0xcccccc),
+            Terminal(140, 120, "sh> _"),
+            // Another one, which gets the keys.
+            Keys("meta_l-ret"),
+            Log("init: shell-2 is ready"),
             Keys("e x i t ret"),
+            Log("init: terminal-2 finished: shell-2 ended"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "labwc-permissions",
+        options: "exit argument=28",
+        system: true,
+        output: &[
+            // It starts first, and has a lot less to try.
+            "the trusted program sees ",
+            "init: trusted finished: Exited(0)",
+            "an ordinary program sees ",
+            "init: ordinary finished: Exited(0)",
         ],
         ..Test::DEFAULT
     },
@@ -2219,7 +2262,7 @@ fn test(name: &str) -> Result<()> {
         "xtask",
     ]))?;
     let doom = tests.iter().any(|test| test.doom);
-    let mut more = vec![C_TESTS, WESTON, LABWC];
+    let mut more = vec![C_TESTS, WESTON, LABWC, LABWC_AND_C_TESTS];
     more.retain(|programs| tests.iter().any(|test| test.own_programs() == *programs));
     build_guest(true, doom, &more.concat())?;
     make_system_disk(doom)?;
@@ -2411,7 +2454,7 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
     let socket = control_socket(iso);
     let memory = match test.own_programs() {
         _ if test.as_run => MEMORY,
-        programs if programs == WESTON || programs == LABWC => WESTON_MEMORY,
+        programs if [WESTON, LABWC, LABWC_AND_C_TESTS].contains(&programs) => WESTON_MEMORY,
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
@@ -2676,6 +2719,7 @@ const C_TESTS: &[&str] = &["ctests"];
 const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal"];
 /// The other compositor, with the same terminal.
 const LABWC: &[&str] = &["labwc", "weston-terminal"];
+const LABWC_AND_C_TESTS: &[&str] = &["labwc", "ctests"];
 /// What distros can choose from.
 const DISTRO: &[&str] = &["weston", "weston-panel", "weston-terminal", "labwc"];
 

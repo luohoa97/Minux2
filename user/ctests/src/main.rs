@@ -19,12 +19,14 @@ use core::{
 use fontconfig::use_fonts;
 use fribidi as _;
 use glib as _;
-use libc_shim::{internet::use_network, threads};
+use libc_shim::{compositor::use_compositor, internet::use_network, threads};
 use libwayland as _;
 use libxml2 as _;
 use mbedtls as _;
 use pixman as _;
-use rt::{Endpoint, Log, object::make_region, service::EXTRAS, shell, start::capability};
+use rt::{
+    Endpoint, Log, names::look_up, object::make_region, service::EXTRAS, shell, start::capability,
+};
 
 use zlib as _;
 
@@ -48,6 +50,8 @@ unsafe extern "C" {
     safe fn test_threads() -> i32;
     safe fn test_programs() -> i32;
     safe fn test_desktop() -> i32;
+    safe fn test_ordinary_program() -> i32;
+    safe fn test_trusted_program() -> i32;
 }
 
 fn main(argument: usize) -> u64 {
@@ -81,7 +85,17 @@ fn main(argument: usize) -> u64 {
         7 => test_wayland(),
         8 => test_unicode_and_dates(),
         12 => test_programs(),
-        14 => test_desktop(),
+        15 => test_desktop(),
+        16 | 17 => {
+            let Ok(compositor) = look_up("compositor") else {
+                return 7;
+            };
+            use_compositor(compositor);
+            match argument as u32 {
+                16 => test_ordinary_program(),
+                _ => test_trusted_program(),
+            }
+        }
         // The same with threads.
         11 | 13 => {
             let test: extern "C" fn(_) -> _ = match argument as u32 {

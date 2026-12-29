@@ -632,6 +632,21 @@ const ONLINE_WESTON_SHELL: Service = Service {
     ..SHELL_WITH_DOOM
 };
 
+const fn labwc_extras(opens: &'static [&'static str]) -> [Extra; 10] {
+    [
+        Extra::Screen,
+        Extra::OwnSpace,
+        Extra::Memory(16000),
+        Extra::OwnEndpoint,
+        Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
+        Extra::Log,
+        Extra::Directory("/etc/xdg/labwc", rights::READ),
+        Extra::Opener(opens),
+        FONTS,
+        FONT_SETTINGS,
+    ]
+}
+
 /// labwc, which can take Weston's place. Its program is only in the images that use it.
 const LABWC: Service = Service {
     loaded: Some("labwc"),
@@ -644,18 +659,7 @@ const LABWC: Service = Service {
         // There is no graphics card, so it doesn't have to look for one.
         ("WLR_RENDERER", "pixman"),
     ],
-    extras: &[
-        Extra::Screen,
-        Extra::OwnSpace,
-        Extra::Memory(16000),
-        Extra::OwnEndpoint,
-        Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
-        Extra::Log,
-        Extra::Directory("/etc/xdg/labwc", rights::READ),
-        Extra::Opener(TERMINALS),
-        FONTS,
-        FONT_SETTINGS,
-    ],
+    extras: &labwc_extras(TERMINALS),
     ..WESTON
 };
 
@@ -849,6 +853,36 @@ pub const WESTON_ONCE: &[Service] = &[
         ..WESTON_SHELL
     },
 ];
+
+/// labwc with a program that it trusts, and one like any other. Both look at what they may do.
+pub const LABWC_PERMISSIONS: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    Service {
+        argument: LABWC.argument | crate::client_badge(3) << 32,
+        extras: &labwc_extras(&["ordinary"]),
+        ..LABWC
+    },
+    Service {
+        name: "trusted",
+        argument: 17,
+        ..WAYLAND_TEST
+    },
+    WAYLAND_TEST,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+];
+
+const WAYLAND_TEST: Service = Service {
+    name: "ordinary",
+    loaded: Some("ctests"),
+    argument: 16,
+    frames: 3600,
+    environment: WESTON_PANEL.environment,
+    uses: USES_WESTON,
+    extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(2048)],
+    ..DEMO_CLIENT
+};
 
 /// labwc without internet. It ends with the first shell.
 pub const LABWC_ONCE: &[Service] = &[

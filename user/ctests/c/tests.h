@@ -22,6 +22,8 @@ int test_programs(void);
 int test_internet(void);
 int test_wayland(void);
 int test_desktop(void);
+int test_ordinary_program(void);
+int test_trusted_program(void);
 
 static int failures;
 

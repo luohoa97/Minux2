@@ -119,7 +119,7 @@ const fn place(i: usize) -> u64 {
 }
 
 /// The lower half of the argument picks the service list. Init ends
-/// when all programs that run once have, except with lists 0, 5, 9, 19 and 21, which are for
+/// when all programs that run once have, except with lists 0, 5, 9, 19, 21 and 26, which are for
 /// people to watch.
 fn main(argument: usize) -> u64 {
     let argument = argument as u64;
@@ -147,6 +147,7 @@ fn main(argument: usize) -> u64 {
         19 => services::WESTON_DESKTOP,
         26 => services::LABWC_DESKTOP,
         27 => services::LABWC_ONCE,
+        28 => services::LABWC_PERMISSIONS,
         20 => services::WITH_DAMAGE,
         30 => services::WITH_NETWORK,
         31 => services::WITH_FRAGILE_NETWORK,
@@ -168,7 +169,7 @@ fn main(argument: usize) -> u64 {
     }
     let result = Init::new(services, regions, files)
         .map_err(LoadError::from)
-        .and_then(|mut init| init.run(!matches!(list, 0 | 5 | 9 | 19 | 21)));
+        .and_then(|mut init| init.run(!matches!(list, 0 | 5 | 9 | 19 | 21 | 26)));
     match result {
         Ok(()) => 0,
         Err(error) => {
