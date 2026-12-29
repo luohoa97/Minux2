@@ -797,6 +797,10 @@ const TESTS: &[Test] = &[
     Test {
         name: "distro-run",
         options: WESTON_OPTIONS,
+        output: &[
+            "init: using the service list of this image",
+            "init: extra is ready",
+        ],
         steps: &[
             Log("init: panel is ready"),
             Pixel(20, 20, 0x55_55_55),
@@ -2492,6 +2496,12 @@ const TESTS: &[Test] = &[
         ],
         ..Test::DEFAULT
     },
+    // If this fails, change `user/init/weston.services` in the same way as init's list.
+    Test {
+        name: "default-services",
+        options: "exit argument=45",
+        ..Test::DEFAULT
+    },
     Test {
         name: "curl",
         options: HEADLESS_OPTIONS,
@@ -3049,7 +3059,13 @@ fn example_distro(name: &str) -> Result<PathBuf> {
         distro_image(&file, "serial: yes\n")
     };
     add(&layers)?;
+    // One more than the desktop has.
+    let services = concat!(
+        include_str!("../../user/init/weston.services"),
+        "\nservice extra\nprogram adder\nframes 64\nkeep answering\n"
+    );
     let change = [
+        ("usr/lib/minux/services", services),
         ("etc/hostname", "newer\n"),
         ("etc/xdg/weston/weston.ini", "[shell\n"),
     ]

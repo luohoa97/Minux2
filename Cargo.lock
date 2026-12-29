@@ -1770,6 +1770,7 @@ dependencies = [
  "internet",
  "object",
  "serde_json",
+ "service-list",
  "sha2",
  "signed",
  "start-page",
