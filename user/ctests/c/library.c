@@ -39,6 +39,12 @@ static void test_math(void) {
     CHECK(frexp(8 * one, &power) == 0.5 && power == 4);
     double whole;
     CHECK(modf(-5 * half, &whole) == -0.5 && whole == -2);
+    double sine, cosine;
+    sincos(one, &sine, &cosine);
+    CHECK(sine == sin(one) && cosine == cos(one));
+    float sinef, cosinef;
+    sincosf(onef, &sinef, &cosinef);
+    CHECK(sinef == sinf(onef) && cosinef == cosf(onef));
 
     CHECK_TEXT("0.841471 0.707107 2.71828 -0.693147", "%g %g %g %g", sinf(onef), sqrtf(halff),
                expf(onef), logf(halff));

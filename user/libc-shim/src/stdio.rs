@@ -6,6 +6,7 @@ use crate::{
     files::Failure,
     heap::{free, malloc, realloc},
     posix::{EINVAL, ENOSYS, errno, output, set_errno, strerror},
+    shared::memfd_create,
     stdlib::abort,
 };
 use core::{
@@ -280,6 +281,20 @@ unsafe extern "C" fn fdopen(number: i32, mode: *const c_char) -> *mut Stream {
         return null_mut();
     }
     make(number)
+}
+
+/// A file without a name, in this program's own memory. It's gone once it's closed.
+#[unsafe(no_mangle)]
+extern "C" fn tmpfile() -> *mut Stream {
+    let number = memfd_create(c"tmpfile".as_ptr(), 0);
+    if number < 0 {
+        return null_mut();
+    }
+    let new = make(number);
+    if new.is_null() {
+        close(number);
+    }
+    new
 }
 
 /// A stream that writes to memory. The caller frees it after closing the stream.
