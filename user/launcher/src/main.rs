@@ -3,18 +3,24 @@
 //!
 //! Init hands this program what programs may need, as it does for a shell. A program gets the part
 //! that its file of needs in `/usr/share/needs` asks for. Those who ask can only say a
-//! name: no arguments, and no program without a window.
+//! name: no arguments, and no program without a window. If it's a terminal, the shell comes
+//! with it, and that gets the directories, the internet and so on that this program holds.
 //!
 //! All programs end with the launcher, and that ends with the compositor.
 
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+mod defaults;
+
 use abi::Error;
+use alloc::{string::String, vec::Vec};
 use core::ffi::c_char;
 use minux_libc::{files::keep_none, internet::use_network, processes};
 use rt::{
-    Endpoint, Event, Log, Message, Notification,
+    Endpoint, Event, Log, Message,
     launcher::{Answer, Asked},
     names::look_up,
     reply,
@@ -32,10 +38,6 @@ unsafe extern "C" {
 
 /// What init's service list grants first. It finds the rest by name.
 const LOG: Log = Log(EXTRAS);
-/// Asks init for another terminal, and can't do anything else. A shell needs more than
-/// this program has, so init starts those. Weston's panel asks init itself, so there this
-/// fails.
-const TERMINAL: Notification = Notification(EXTRAS + 1);
 
 fn main(_: usize) -> u64 {
     match run() {
@@ -93,13 +95,12 @@ fn open(message: Message) -> Answer {
     let Some(name) = asked.as_ref().and_then(Asked::name) else {
         return Answer::Unknown;
     };
-    if name == "weston-terminal" {
-        return match TERMINAL.notify() {
-            Ok(()) => Answer::Started,
-            Err(_) => Answer::Failed,
-        };
-    }
-    match processes::start_program(name) {
+    let browser = defaults::program_for("x-scheme-handler/http");
+    let more: Vec<String> = browser
+        .map(|name| ["BROWSER=", &name].concat())
+        .into_iter()
+        .collect();
+    match processes::start_program(name, &more) {
         Ok(()) => {
             let _ = LOG.line(format_args!("launcher: started {name}"));
             Answer::Started

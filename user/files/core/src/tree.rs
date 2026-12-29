@@ -970,16 +970,18 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
     }
 
     /// Gives the entries of a directory after `place` to `out`, in the format of
-    /// [`entry`], as many as there is room for.
+    /// [`entry`], as many as there is room for. Leaves out those that `is_shown` says no to.
     pub fn list(
         &self,
         directory: u32,
         place: u64,
         room: usize,
+        is_shown: impl Fn(&[u8]) -> bool,
         mut out: impl FnMut(usize, &[u8]),
     ) -> Result<usize, Failure> {
         let mut used = 0;
-        let mut entries = self.entries(directory).map(|i| self.node(i));
+        let entries = self.entries(directory).map(|i| self.node(i));
+        let mut entries = entries.filter(|node| is_shown(node.name()));
         for node in entries.by_ref().skip_while(|n| n.place <= place) {
             const LARGEST: usize = entry::size(MAX_NAME);
             let mut bytes = [0; LARGEST];

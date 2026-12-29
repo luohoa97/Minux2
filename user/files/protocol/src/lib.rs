@@ -105,6 +105,16 @@ pub mod flags {
 
 const _: () = assert!(flags::READ == rights::READ as u64 && flags::WRITE == rights::WRITE as u64);
 
+/// For [`SHARE`], beside the rights: whoever gets this home doesn't find what is private in
+/// it. Those are hidden files, such as settings and keys, and what programs keep in
+/// [`downloads::NAME`]. Grants that are made from that one have it too.
+pub const WITHOUT_PRIVATE: u8 = 1 << 2;
+
+/// Whether something right inside a home is private.
+pub fn is_private(name: &[u8]) -> bool {
+    name.starts_with(b".") || name == downloads::NAME
+}
+
 /// What something in a directory can be.
 pub mod node {
     pub const FILE: u64 = 1;

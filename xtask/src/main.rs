@@ -34,7 +34,10 @@ use std::{
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Command, ExitCode, Stdio},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -1230,6 +1233,8 @@ const TESTS: &[Test] = &[
             Pause(500),
             Keys("c l e a r semicolon spc c a t spc l ret"),
             Terminal(280, 173, "\ncat     yes     ~/cat   ~/D"),
+            Keys("c l e a r semicolon spc p e r m i s s i o n s spc f o r g e t spc c a t ret"),
+            Terminal(280, 173, "cat asks again when it starts next"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1437,7 +1442,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             // The panel is another program, and follows at once.
-            Pixel(900, 790, 0x00_29_3e),
+            Pixel(900, 790, 0x41_3e_3d),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1463,6 +1468,21 @@ const TESTS: &[Test] = &[
             Terminal(280, 157, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
             Terminal(280, 157, "\nhi"),
+            // The launcher knows the browser from the settings.
+            Keys(
+                "ret c l e a r semicolon e c h o spc shift-4 shift-b shift-r shift-o shift-w shift-s shift-e shift-r ret",
+            ),
+            Terminal(280, 157, "netsurf\n"),
+            // A shell can open a terminal too, which ends with the shell in it.
+            Keys(
+                "w e s t o n minus t e r m i n a l semicolon e c h o spc e n d minus shift-4 s t a t u s ret",
+            ),
+            Terminal(312, 189, "> _"),
+            // Its shell can still reach what asks about permissions.
+            Keys("p e r m i s s i o n s ret"),
+            Terminal(312, 189, "no downloaded program asked"),
+            Keys("e x i t spc 3 ret"),
+            Terminal(280, 157, "\nend-3"),
             // The browser, from its category in the menu.
             Point(14, 784),
             Button(true),
@@ -1710,7 +1730,7 @@ const TESTS: &[Test] = &[
             Type("service > list; echo start; command grep -c files list; echo end\r"),
             Serial("start\r\n1\r\nend\r\n"),
             Type("echo start; ping 2>/dev/null; ping 2>&1 | tr a-z A-Z\r"),
-            Serial("start\r\nUSAGE: PING [-C COUNT] HOST\r\n"),
+            Serial("start\r\nPING: THE FOLLOWING REQUIRED ARGUMENT WAS NOT PROVIDED: <HOST>\r\n"),
             Type("echo start (HOME=/there printenv HOME) end\r"),
             Serial("start /there end\r\n"),
             Type("echo start; service restart nope | cat >/dev/null; sudo ls &| tr w W\r"),
@@ -1902,7 +1922,7 @@ const TESTS: &[Test] = &[
             Serial("private\r\n"),
             // It wants more, but there is no desktop here that could ask. Then a mistake.
             Type("echo network internet > ls.needs; ./ls -d /\r"),
-            Serial("ls got nothing extra: nothing here can ask you\r\n"),
+            Serial("ls gets nothing extra: nothing here can ask you\r\n"),
             Type("echo network everything > ls.needs; ./ls -d /\r"),
             Serial("ls.needs has a mistake in line 1, so it means nothing\r\n"),
             // It can't take more than a quarter of the memory, and the real one can.
@@ -3089,7 +3109,8 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
-        // A downloaded program asks for a directory. The question covers everything.
+        // A downloaded program asks for a directory when it opens something there. The
+        // question covers everything.
         name: "weston-permission",
         slow: true,
         options: "exit argument=37",
@@ -3115,7 +3136,7 @@ const TESTS: &[Test] = &[
             Terminal(
                 489,
                 159,
-                "cat got nothing extra: nobody answered\ncat: D/l: No such file",
+                "cat: D/l: Permission denied\ncat: o: No such file",
             ),
             Keys("up ret"),
             Pixel(678, 458, 0x1a_1a_1a),
@@ -3134,15 +3155,45 @@ const TESTS: &[Test] = &[
             Point(670, 456),
             Button(true),
             Button(false),
-            Terminal(489, 159, "cat: D/l: No such file"),
+            Terminal(489, 159, "cat: D/l: Permission denied\n"),
             Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l ret"),
             Terminal(
                 489,
                 159,
-                "cat got nothing extra: you said no. To be asked again: permissions forget cat\ncat: ",
+                "cat: you said no to this before. To be asked again: permissions forget cat\ncat: ",
             ),
             Keys("c l e a r semicolon spc p e r m i s s i o n s ret"),
             Terminal(489, 159, "cat     no      ~/cat   ~/D\n"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // One yes to the home is one to all directories in there, but not to hidden ones.
+        name: "weston-permission-home",
+        slow: true,
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Keys(
+                "m k d i r spc a spc b spc dot h semicolon spc e c h o spc o n e spc shift-dot spc a slash f semicolon spc e c h o spc t w o spc shift-dot spc b slash f semicolon spc e c h o spc n o spc shift-dot spc dot h slash f ret",
+            ),
+            Keys(
+                "c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent apostrophe spc shift-dot spc c a t dot n e e d s ret",
+            ),
+            Keys(
+                "c l e a r semicolon spc dot slash c a t spc a slash f spc b slash f spc dot h slash f ret",
+            ),
+            Pixel(678, 469, 0x1a_1a_1a),
+            Keys("tab ret"),
+            Terminal(489, 159, "one\ntwo\ncat: .h/f: Permission denied"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -3171,9 +3222,9 @@ const TESTS: &[Test] = &[
                 "n e t s u r f spc shift-7 spc dot slash c u r l spc minus s spc e x a m p l e dot c o m slash f i l e s spc shift-dot spc l semicolon spc p e r m i s s i o n s spc shift-dot shift-dot spc l ret",
             ),
             // Long enough for that window.
-            Pixel(678, 486, 0x1a_1a_1a),
+            Pixel(678, 458, 0x1a_1a_1a),
             Pause(8000),
-            Pixel(678, 486, 0x1a_1a_1a),
+            Pixel(678, 458, 0x1a_1a_1a),
             Keys("tab ret"),
             // The browser has the keys now.
             Pixel(700, 260, 0xff_ff_ff),
@@ -3181,10 +3232,9 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pause(500),
-            Keys(
-                "c l e a r semicolon spc c a t spc l semicolon spc l s spc minus d spc shift-d spc shift-backslash spc c a t ret",
-            ),
-            Terminal(489, 159, "curl    yes     ~/curl  the internet, ~/D\nD\n"),
+            Keys("c l e a r semicolon spc c a t spc l ret"),
+            // It never needed the directory, so nobody asked about that.
+            Terminal(489, 159, "curl    yes     ~/curl  the internet\n"),
             // Fish says first that the browser still runs.
             Keys("e x i t ret"),
             Keys("e x i t ret"),
@@ -3630,7 +3680,7 @@ const TESTS: &[Test] = &[
             Type("ping internet\r"),
             Serial("ping: internet: that's no host\r\n"),
             Type("ping\r"),
-            Serial("usage: ping [-c count] host\r\n"),
+            Serial("Usage: ping [OPTIONS] <HOST>\r\n"),
             Type("ping -c 1 10.0.2.2\r"),
             Serial("64 bytes from 10.0.2.2: seq=1 time"),
             Serial("1 sent, 1 answered\r\n"),
@@ -3844,6 +3894,38 @@ const TESTS: &[Test] = &[
             Serial("└── three\r\n"),
             Type("tree nothing\r"),
             Serial("nothing  [error opening dir]\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // What `user/commands/` makes: help, errors and completions.
+    Test {
+        name: "commands",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("service --help\r"),
+            Serial("Usage: service [OPTIONS] [COMMAND]\r\n"),
+            Serial("  restart  End a service and start it again\r\n"),
+            Serial("\x1b]133;D;0"),
+            Type("poweroff --now\r"),
+            Serial("poweroff: unexpected argument '--now' found\r\n"),
+            Serial("\x1b]133;D;2"),
+            Type("ping -c 0 example.com 2>/dev/null; echo code $status\r"),
+            Serial("code 2\r\n"),
+            Type("snake fast\r"),
+            Serial("snake: invalid value 'fast' for '<SEED>'\r\n"),
+            Type("echo is (A=1 B=2 printenv B A)\r"),
+            Serial("is 2 1\r\n"),
+            Type("permissions forget cat\r"),
+            Serial("permissions: nothing here asks for permissions\r\n"),
+            Type("complete -C 'service '; complete -C 'service restart netc'\r"),
+            Serial("restart\tEnd a service and start it again\r\n"),
+            Serial("netcard\trunning\r\n"),
+            Type("complete -C 'ping -'; complete -C 'printenv HOM'; complete -C 'reboot '\r"),
+            Serial("-c\tHow often to ask\r\n"),
+            Serial("HOME\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -4467,6 +4549,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "service-list",
         "--package",
         "build-c",
+        "--package",
+        "commands",
         "--package",
         "xtask",
     ]))?;
@@ -5125,6 +5209,7 @@ const WESTON: &[&str] = &[
     "fish",
     "picker",
     "ask-permission",
+    "give-permission",
     "launcher",
     "accounts",
     "login",
@@ -5139,6 +5224,7 @@ const LABWC: &[&str] = &[
     "weston-terminal",
     "picker",
     "ask-permission",
+    "give-permission",
     "fish",
     "accounts",
     "login",
@@ -5149,6 +5235,7 @@ const LXQT: &[&str] = &[
     "launcher",
     "picker",
     "ask-permission",
+    "give-permission",
     "weston-terminal",
     "fish",
     "accounts",
@@ -5165,6 +5252,7 @@ const DISTRO: &[&str] = &[
     "weston-terminal",
     "picker",
     "ask-permission",
+    "give-permission",
     "labwc",
     "launcher",
     "fish",
@@ -5878,6 +5966,12 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
             add(format!("share/needs/{name}.needs"), Some(needs.into()));
         }
     }
+    // Fish takes these before its own.
+    add("share/fish/vendor_completions.d".to_owned(), None);
+    for (name, text) in commands::completions::all() {
+        let path = format!("share/fish/vendor_completions.d/{name}.fish");
+        add(path, Some(text.into()));
+    }
     if doom {
         let data = freedoom(&root().join("target"))?;
         let license = fs::read(data.with_file_name("COPYING.txt"))?;
@@ -6014,6 +6108,9 @@ fn blood(target: &Path) -> Result<PathBuf> {
 
 /// Downloads and unpacks an archive into `dir`, unless that's already done.
 fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
+    // Several unit tests may want the same one at once.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let done = dir.join("verified");
     if done.exists() {
         return Ok(dir.into());

@@ -12,7 +12,9 @@ pub const MAX_DIRECTORIES: usize = 8;
 pub enum Want<'a> {
     /// Never [`Network::Nothing`] or [`Network::All`].
     Network(Network),
-    /// One of the user's own directories, by its path in there.
+    /// One of the user's own directories, by its path in there. An empty one is all of the
+    /// user's files, but nothing private, like settings and what programs keep for
+    /// themselves.
     Directory(&'a str),
 }
 
@@ -22,6 +24,7 @@ impl fmt::Display for Want<'_> {
             Self::Network(Network::Internet) => f.write_str("network internet"),
             Self::Network(Network::NamedWithWww) => f.write_str("network www"),
             Self::Network(_) => f.write_str("network"),
+            Self::Directory("") => f.write_str("directory ~"),
             Self::Directory(path) => write!(f, "directory ~/{path}"),
         }
     }
@@ -105,6 +108,12 @@ pub struct Needs<'a> {
     /// `launcher`: a way to start programs that have a window, by their names. Each gets what
     /// its own needs say, and nothing from the one who asked.
     pub launcher: bool,
+    /// `terminal`: it's the terminal of a shell. Whoever starts it also starts the shell that
+    /// `SHELL` names, and they end together.
+    pub terminal: bool,
+    /// `shell`: what whoever starts it has of directories, windows, the internet, sound and so
+    /// on, to hand it on to the commands that people type.
+    pub shell: bool,
     /// `directory`: the current directory of whoever starts it, and what is in it.
     pub directory: bool,
     /// The whole text, for the lines with `arguments`.
@@ -138,6 +147,8 @@ impl<'a> Needs<'a> {
             gpu: false,
             picker: false,
             launcher: false,
+            terminal: false,
+            shell: false,
             directory: false,
             text,
             only: [None; MAX_DIRECTORIES],
@@ -161,6 +172,8 @@ impl<'a> Needs<'a> {
             ("gpu", "") => self.gpu = true,
             ("picker", "") => self.picker = true,
             ("launcher", "") => self.launcher = true,
+            ("terminal", "") => self.terminal = true,
+            ("shell", "") => self.shell = true,
             ("services", "") => self.services = true,
             ("programs", "") => self.programs = true,
             ("end", "") => self.end = true,
@@ -178,7 +191,9 @@ impl<'a> Needs<'a> {
             ("arguments", rules) => {
                 Arguments::parse(rules)?;
             }
-            ("directory", path) if path.starts_with('/') || path.starts_with("~/") => {
+            ("directory", path)
+                if path.starts_with('/') || path.starts_with("~/") || path == "~" =>
+            {
                 *self.only.iter_mut().find(|only| only.is_none())? = Some(path);
             }
             ("commands", names) if !names.is_empty() => self.commands = names,
@@ -229,7 +244,7 @@ impl<'a> Needs<'a> {
         let mut only = [None; MAX_DIRECTORIES];
         let mut places = only.iter_mut();
         for path in self.only() {
-            let wanted = path.strip_prefix("~/").is_some_and(can_want);
+            let wanted = path == "~" || path.strip_prefix("~/").is_some_and(can_want);
             if wanted && let Some(place) = places.next() {
                 *place = Some(path);
             }
@@ -254,6 +269,9 @@ impl<'a> Needs<'a> {
             picker: self.picker,
             launcher: false,
             gpu: false,
+            // A shell gets much more than its needs say.
+            terminal: false,
+            shell: false,
             directory: false,
             text: "",
             only,
@@ -265,7 +283,10 @@ impl<'a> Needs<'a> {
     pub fn wants(&self) -> impl Iterator<Item = Want<'a>> {
         let network = (self.network != Network::Nothing).then_some(Want::Network(self.network));
         let paths = self.only.into_iter().flatten();
-        let paths = paths.filter_map(|path| path.strip_prefix("~/"));
+        let paths = paths.filter_map(|path| match path {
+            "~" => Some(""),
+            path => path.strip_prefix("~/"),
+        });
         network.into_iter().chain(paths.map(Want::Directory))
     }
 

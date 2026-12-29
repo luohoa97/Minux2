@@ -11,6 +11,7 @@ test = false
 bench = false
 
 [dependencies]
+commands = { path = "../commands" }
 rt = { path = "../rt" }
 minux-libc = { path = "../libc" }
 
