@@ -67,7 +67,10 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
-| `user/ask-permission/` | The [question](#permissions) whether a downloaded program may use the internet or a directory of yours. What it says and how answers are kept is in `core/`, with unit tests. `protocol/` is how it gets in front of everything, and `shared/` the blur for both compositors |
+| `user/accounts/` | The service that knows the users and checks their passwords. Its rules and its file are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
+| `user/login/`, `user/leave/`, `user/user/` | The login screen, the window behind the button to log out, and the commands `user` and `logout` |
+| `user/ask-permission/` | The [question](#permissions) whether a downloaded program may use the internet or a directory of yours, only the drawing. `protocol/` is how it gets in front of everything, and `shared/` the blur for both compositors |
+| `user/give-permission/` | The service `permissions`, which decides what to ask, keeps the answers and hands over what you allowed. What the question says and how answers are kept is in `core/`, with unit tests that run on your computer |
 | `user/permissions/` | The command `permissions`, which shows the answers and forgets them |
 | `user/picker/` | The file picker, which asks the user where to save something, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
@@ -78,6 +81,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/gpu/` | The driver for the screen of Weston and labwc. It uses virtio-gpu, the graphics card of virtual machines, or else the picture that the bootloader set up. It also passes on the 3D commands of programs |
 | `user/gpu-test/` | A cube that your computer's GPU draws, or the reason why it can't |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
+| `user/commands/` | What someone can type after our own commands. One struct for each makes its `--help`, its errors and its completions in fish |
 | `user/hang/`, `user/printenv/`, `user/ping/`, `user/sudo/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, asks other computers to answer, and asks who you think you are |
 | `user/fish/` | What changes in fish, and what it needs. The build downloads the rest |
 | `user/snake/` | Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
@@ -236,6 +240,7 @@ The test `fish-gpu` checks what the card draws, and `weston-gpu` restarts the dr
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
 - The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, and *File Associations* has the default programs. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
+- The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
 - Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
 - There is only English so far, no file manager and no notifications. LXQt's parts would talk to each other over D-Bus, which is missing too.
@@ -294,7 +299,7 @@ A program can play sound if it was handed a capability for that. In the shell, t
 | `/etc` | Settings. The image has the defaults |
 | `/var` | Everything that changes, such as `/var/home`, `/var/log` and `/var/tmp` |
 
-Each user has a home in `/var/home`. So far there is one user, who is called `me`. `USER` in `user/init/list/src/lib.rs` is the only place that says so, and everything else gets the name and the home from `USER` and `HOME` in its environment.
+Each [user](#users) has a home in `/var/home`. Programs get the name and the home from `USER` and `HOME` in their environment.
 
 No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
 
@@ -325,7 +330,7 @@ Homes were in `/var/users` in older versions, and the first start of a newer one
 `disk.img` has an ext3 file system, so Linux can open it while Minux isn't running:
 
 ```sh
-debugfs -R 'ls -l /users' disk.img      # look inside
+debugfs -R 'ls -l /home' disk.img       # look inside
 sudo mount -o loop disk.img /mnt        # or mount it
 ```
 
@@ -372,25 +377,28 @@ The program goes to `/usr/bin` with a file of needs, as in C. A panic ends the w
 
 ### Permissions
 
-A downloaded program can say what else it needs, in a file beside it: `thing.needs` for `./thing`, in the same format as those in `/usr/share/needs`. There, such a file decides. Here, it's only a question, because whoever made the program wrote it.
+A downloaded program starts with next to nothing, and Minux asks you when it first reaches for more, like Android and macOS do. What it may ask for at all is in a file beside it: `thing.needs` for `./thing`, in the same format as those in `/usr/share/needs`. There, such a file decides. Here, it's only a question, because whoever made the program wrote it.
 
 | Lines | What happens |
 | --- | --- |
 | `window`, `sound`, `picker` | It gets them without a question. A window sees only its own keys, sound can't listen, and with the [picker](#the-file-picker) you choose each file yourself |
-| `network internet`, `network`, `directory ~/Documents` | Minux asks you before the program starts |
+| `network internet`, `network`, `directory ~/Documents`, `directory ~` | Minux asks you when the program first uses that |
 | Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, `~/Programs`, and anything that isn't yours |
 
-The question covers the whole screen, with your blurred desktop behind it. "Allow" gives the program exactly what the question says, and "Don't Allow" starts it without any of that. Minux remembers both. Escape is "not now": it starts without, and asks again the next time.
+Nothing asks when it starts. Once it opens a file in such a directory or connects to something, the question covers the whole screen, with your blurred desktop behind it, and the program waits. "Allow" gives it that one thing, and "Don't Allow" is an ordinary error for it, like a file that it may not open. Minux remembers both. Escape is "not now": it gets the error too, but asks again after the next start.
 
-- An answer is for that exact file and exactly what it wanted. If either changes, Minux asks again.
-- `permissions` lists the answers, and `permissions forget thing` makes Minux ask again. Neither that command nor any other program can allow something.
+- A yes to a directory is one to everything in it. `directory ~` is all of your home, except hidden files and directories and `~/Programs`, which have other programs' private data.
+- An answer is for that exact file, so a new version asks again.
+- Each [user](#users) has their own answers.
+- What isn't in the list fails without a question. The same goes for a directory that doesn't exist when the program starts.
+- `permissions` lists the answers, and `permissions forget thing` makes Minux ask again when it starts next. Neither that command nor any other program can allow something.
 - Programs in `/usr/bin` never ask. What they get is up to whoever made the system.
-- Only one service can show the question. The compositor knows which one from init's list, hides from all others that this is possible, and gives that one all keys and clicks until you answer. So a program can't cover the question or answer it. It could draw a window that looks similar, but your answer there would give it nothing, and it can't see your desktop to blur it. The service gets only the blurred picture too.
+- Only one program can show the question. The compositor knows which one from init's list, hides from all others that this is possible, and gives that one all keys and clicks until you answer. So a program can't cover the question or answer it. It could draw a window that looks similar, but your answer there would give it nothing, and it can't see your desktop to blur it. It gets only the blurred picture too.
 - The buttons don't work for the first 0.7 seconds, so what you were typing isn't an answer.
-- The service only says yes or no. The [C library](user/libc/src/processes.rs) in your shell, which starts the program, has what the program wants and hands it over. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
+- Three parts work together, and none has more than it needs. The [C library](user/libc/src/processes.rs) in your shell starts the program and leaves exactly what is on its list with the service `permissions`. That one keeps your answers, and after a yes hands over that one thing. It has nothing else to give, and only until the program ends. `ask-permission` draws the question and says what you chose. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
 - A program finds your directories through `USER_HOME`, because `HOME` is its own.
-- It can only ask before it starts, and for everything at once. Without a desktop, in Easton and at the serial port, nothing can ask, so it starts without what it wanted.
-- A list of services needs the service `permissions`, a line `prompts permissions` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
+- Without a desktop, in Easton and at the serial port, nothing can ask, so what is on the list fails too.
+- A list of services needs the services `permissions` and `ask-permission`, a line `prompts ask-permission` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
 
 ## Making a distro
 
@@ -412,6 +420,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
 - `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. With `weston`, a distro can also bring its own list of services as `/usr/lib/minux/services`, to start more, fewer or others, and to decide what each may use. It replaces the whole list, so start from a copy of `/usr/lib/minux/services.default` in the base image. [Services](#services) has the rest. `image` and `run` refuse a list with a mistake, and say in which line it is. The list only knows programs that are part of init or in `/usr/lib/minux/boot/`.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
+- The picture behind the windows is `/usr/share/backgrounds/default.png`, on every desktop. A distro copies its own picture over it, and doesn't need to change anything else. Weston's settings, `WALLPAPER` in LXQt's service list, `/etc/xdg/pcmanfm-qt/lxqt/settings.conf` and a script of Plasma's name that file. The last two are for desktop programs that don't run yet, so they are untested.
 - Wallpapers are PNG files in `/usr/share/backgrounds/`, with up to about 2560x1440 pixels. One that is broken or too large leaves a plain color. Weston, its panel and its terminal can read the settings, and only the panel the wallpapers, but nothing else in `/etc` or `/usr`.
 - Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
 - `/usr/lib/minux/boot/` has the kernel and what the bootloader loads with it. The running system doesn't see `/usr/lib/minux/`.
@@ -446,10 +455,32 @@ Services have a fixed amount of memory, which the service list says. Everything 
 - The memory service in `user/memory/` has the pool. It hands out pieces of 512 KB, and never sees what's in them. The kernel only knows regions, as before.
 - A program needs a capability for its account there, which a line `memory` in its needs file asks for. With a number behind it, as in `memory 4096`, it can have only that many pages of 4 KB. All limits together can be more than there is.
 - What a program takes also counts for the one that started it. When a program ends, everything goes back, together with the programs that it started.
-- In C, `malloc` and `mmap` fail when nothing is left, and nobody else has to end for that. A thirty-second of the pool is only for services such as the desktop.
+- In C, `malloc` fails when nothing is left, and nobody else has to end for that. A thirty-second of the pool is only for services such as the desktop.
 - `free` and `munmap` give blocks of 1 MB or more back at once. Smaller ones stay with the program, which uses them again.
-- `mmap` takes all of its memory right away, not when the program first touches it. So a program that reserves much more than it uses doesn't work yet.
+- `mmap` only reserves addresses, and memory comes page by page when the program first uses it. So a program can reserve many gigabytes, as browsers do. The kernel sends a page fault back to the thread that caused it, and the C library in the same program gets the page (`user/libc/src/lazy.rs`). Files, `malloc`, stacks and a program's own code still take everything right away.
+- If nothing is left when a program first uses a page, the program ends. `mmap` refuses what is larger than all memory that's left, except with `PROT_NONE` or `MAP_NORESERVE`.
+- `mprotect` works for memory from `mmap`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
 - If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
+
+## Users
+
+A new disk has one user, `me`, without a password. As long as that's the only one, Minux starts straight into the desktop. With a password, or a second user, it shows a login screen first. Pick a user with the mouse or the arrow keys, type the password and press Enter.
+
+| Command | What it does |
+| --- | --- |
+| `user` | Shows all users |
+| `user add NAME` | Asks for a password and adds a user with an empty home. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already |
+| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too |
+| `user password` | Changes your own password. An empty one means none |
+| `logout` | Ends all your programs and shows the login screen. So does the last button in the panel, which asks first |
+
+- There is no root and no administrator. A user is a name, a home, and what init hands to their programs when they log in. That's one home and nobody else's, and a program can't even see that there are others.
+- Only one user is logged in at a time. To switch, log out first.
+- The accounts service, `user/accounts/`, has the list of users, in `/var/lib/accounts`, where no program of a user can reach it. Of a password, it only keeps an Argon2id hash. It decides who may do what, and init only starts the desktop when it says so.
+- Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home, by removing its user and adding the name again `--with-home`. Only encryption will stop that.
+- Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
+- If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
+- **Homes aren't encrypted yet.** Whoever has `disk.img` can read all of them. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
 
 ## Services
 
@@ -466,9 +497,11 @@ The computer's power button, or `system_powerdown` in QEMU's monitor, does the s
 
 The drivers of the network card and the sound card can crash or restart alone. They are clients of the network and the sound service, which own the memory for packets and sound. A download goes on once the driver is back, and sound has a short gap. If the service itself crashes, the driver and all programs that use it end too. The disk drivers aren't like that yet.
 
+Each of our own commands explains itself with `--help`. To add an option to one, add a field to its struct in `user/commands/src/lib.rs`. They use [getargs-derive](https://crates.io/crates/getargs-derive), which looks like clap. Clap itself needs Rust's standard library, and would make each of these programs five times as large.
+
 Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
 
-A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
+A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
 
 ## The shell and its limits
 

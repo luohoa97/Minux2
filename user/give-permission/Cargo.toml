@@ -1,0 +1,20 @@
+[package]
+name = "give-permission"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "give-permission"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+minux-libc = { path = "../libc" }
+permissions-core = { path = "core" }
+rt = { path = "../rt" }
+
+[lints]
+workspace = true

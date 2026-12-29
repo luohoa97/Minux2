@@ -7,6 +7,9 @@
 mod view;
 
 use abi::Error;
+use commands::{Arguments, Snake};
+use core::ffi::CStr;
+use minux_libc::text;
 use rt::{clock, display::Color, keyboard::Key, line, start};
 use snake_game::{Direction, Game, Point, Step};
 use view::View;
@@ -34,14 +37,17 @@ const FASTER_BY: u64 = 3;
 struct Quit;
 
 fn main(_: usize) -> u64 {
+    let words = || start::page().arguments().skip(1).map(CStr::to_bytes);
+    let Ok(Snake { seed }) = Snake::from_words(words()) else {
+        // SAFETY: nothing else ran yet, and there is one thread.
+        let Ok((mut results, mut problems)) = (unsafe { text::start() }) else {
+            return 2;
+        };
+        let read = commands::read::<Snake>(words(), &mut results, &mut problems);
+        return read.err().unwrap_or_default();
+    };
     // Without a number, every game is different.
-    let mut seed = clock();
-    if let Some(text) = start::page().arguments().nth(1) {
-        match text.to_str().map(str::parse) {
-            Ok(Ok(number)) => seed = number,
-            _ => return Error::BadArgument as u64,
-        }
-    }
+    let seed = seed.unwrap_or_else(clock);
     match View::open().and_then(|mut view| view.run(seed)) {
         Ok(()) => 0,
         Err(error) => error as u64,
