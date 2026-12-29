@@ -3,7 +3,7 @@
 
 use crate::{
     gdt,
-    kernel::{self, Kernel, Screen},
+    kernel::{self, Files, Kernel, Screen},
     memory::Memory,
     paging::{Access, MapError},
     println,
@@ -34,11 +34,17 @@ const FLAGS_RESERVED: u64 = 1 << 1;
 
 /// Hands all free memory and every device to the first program, and starts it.
 /// Returns its thread.
-pub fn start_init(memory: Memory, screen: Option<Screen>, file: &[u8], argument: u32) -> ObjectId {
+pub fn start_init(
+    memory: Memory,
+    screen: Option<Screen>,
+    files: Files,
+    file: &[u8],
+    argument: u32,
+) -> ObjectId {
     let mut regions = [None; MAX_REGIONS];
     let mut count = 0;
     let mut largest = (0, None);
-    kernel::take_over(memory, screen, |id, size| {
+    kernel::take_over(memory, screen, files, |id, size| {
         if count < MAX_REGIONS {
             regions[count] = Some(id);
             count += 1;
@@ -61,11 +67,14 @@ pub fn start_init(memory: Memory, screen: Option<Screen>, file: &[u8], argument:
                 Object::Screen,
             ];
             let memory = regions.into_iter().flatten().map(Object::Memory);
-            for (handle, object) in (0..).zip(fixed.into_iter().chain(memory)) {
+            let count_files = files.iter().flatten().count();
+            let files = (0..count_files).map(|i| Object::File(i as u8));
+            let all = fixed.into_iter().chain(memory).chain(files);
+            for (handle, object) in (0..).zip(all) {
                 let capability = Capability::new(object);
                 assert_eq!(kernel.insert(table, capability), Ok(handle));
             }
-            (count as u64) << 32 | u64::from(argument)
+            (count_files as u64) << 48 | (count as u64) << 32 | u64::from(argument)
         })
     })
     .expect("loading the first program")

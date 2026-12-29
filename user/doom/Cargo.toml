@@ -1,0 +1,20 @@
+[package]
+name = "doom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "doom"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+libc-shim = { path = "../libc-shim" }
+rt = { path = "../rt" }
+window = { path = "../window" }
+
+[lints]
+workspace = true

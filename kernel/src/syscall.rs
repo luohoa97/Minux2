@@ -58,6 +58,15 @@ pub fn handle(frame: *mut TrapFrame) {
                 (*frame).r10 = screen.pages();
             }
         }),
+        abi::FILE => kernel::with(|k| k.file(a)).map(|(name, contents)| {
+            let word = |at| u64::from_le_bytes(core::array::from_fn(|i| name[at + i]));
+            // SAFETY: as above.
+            unsafe {
+                (*frame).rdi = contents.len() as u64;
+                (*frame).rsi = word(0);
+                (*frame).rdx = word(8);
+            }
+        }),
         abi::PORT_EXCHANGE => kernel::with(|k| exchange_port(k, a, b, [c, d, e])).map(|values| {
             let [a, b, c, d] = values.map(u64::from);
             // SAFETY: as above.
@@ -104,6 +113,11 @@ pub fn handle(frame: *mut TrapFrame) {
                 let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
                 let screen = kernel.screen(b, Rights::READ.union(Rights::WRITE))?;
                 kernel.map_screen(space, screen, c, d).map(|()| None)
+            }
+            abi::MAP_FILE => {
+                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let (_, file) = kernel.file(b)?;
+                kernel.map_file(space, file, c, d).map(|()| None)
             }
             abi::START => {
                 let thread = kernel.find(a, Kind::Thread, Rights::WRITE)?;

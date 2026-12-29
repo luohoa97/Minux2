@@ -1,22 +1,20 @@
 //! Everything that isn't memory. Most of these answer that something doesn't
 //! exist.
 
-use crate::{
-    Local, Output,
-    format::{Buffer, format},
-};
+use crate::{Local, Output};
 use core::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{c_char, c_void},
     ptr::{null, null_mut},
     slice,
 };
 use rt::{clock, sleep, yield_now};
 
-const ENOENT: i32 = 2;
-const EBADF: i32 = 9;
+pub const ENOENT: i32 = 2;
+pub const EBADF: i32 = 9;
 const EAGAIN: i32 = 11;
 pub const ENOMEM: i32 = 12;
 pub const EINVAL: i32 = 22;
+pub const EMFILE: i32 = 24;
 const ENOSYS: i32 = 38;
 
 static ERRNO: Local<i32> = Local::new(0);
@@ -37,7 +35,7 @@ pub fn set_output(output: Output) {
     OUTPUT.with(|o| *o = Some(output));
 }
 
-fn output(text: &[u8]) {
+pub fn output(text: &[u8]) {
     if let Some(output) = OUTPUT.with(|o| *o) {
         output(text);
     }
@@ -84,70 +82,11 @@ extern "C" fn fcntl(_file: i32, _command: i32, _argument: u64) -> i32 {
     set_errno(EBADF)
 }
 
-/// # Safety
-/// As for `printf` in C.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn dprintf(file: i32, text: *const c_char, mut arguments: ...) -> i32 {
-    let mut bytes = [0; 512];
-    let mut buffer = Buffer {
-        bytes: &mut bytes,
-        length: 0,
-    };
-    // SAFETY: the caller guarantees it.
-    let result = unsafe { format(&mut buffer, CStr::from_ptr(text), &mut arguments) };
-    let length = buffer.length.min(bytes.len());
-    // SAFETY: the bytes are right here.
-    let written = unsafe { write(file, bytes.as_ptr(), length) };
-    if result.is_ok() {
-        written as i32
-    } else {
-        set_errno(EINVAL)
-    }
-}
-
-/// # Safety
-/// As in C.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn snprintf(
-    result: *mut u8,
-    size: usize,
-    text: *const c_char,
-    mut arguments: ...
-) -> i32 {
-    // The last byte is for the zero at the end.
-    let room = size.saturating_sub(1);
-    let bytes = if room == 0 {
-        &mut []
-    } else {
-        // SAFETY: the caller guarantees `size` bytes.
-        unsafe { slice::from_raw_parts_mut(result, room) }
-    };
-    let mut buffer = Buffer { bytes, length: 0 };
-    // SAFETY: the caller guarantees it.
-    let done = unsafe { format(&mut buffer, CStr::from_ptr(text), &mut arguments) };
-    let length = buffer.length;
-    if size > 0 {
-        // SAFETY: at most `room`, which is inside.
-        unsafe { result.add(length.min(room)).write(0) };
-    }
-    if done.is_ok() {
-        length as i32
-    } else {
-        set_errno(EINVAL)
-    }
-}
-
 // The process.
 
 #[unsafe(no_mangle)]
 extern "C" fn _exit(code: i32) -> ! {
     rt::exit(code as u64)
-}
-
-/// Programs on Minux end without running anything.
-#[unsafe(no_mangle)]
-extern "C" fn atexit(_function: *const c_void) -> i32 {
-    0
 }
 
 #[unsafe(no_mangle)]
@@ -327,4 +266,11 @@ unsafe extern "C" fn memchr(text: *const u8, byte: i32, length: usize) -> *const
         // SAFETY: the caller guarantees it.
         .find(|at| unsafe { at.read() } == byte as u8)
         .unwrap_or(null())
+}
+
+/// There are no directories, and names of files can have any slashes they like. So
+/// this has nothing to do.
+#[unsafe(no_mangle)]
+extern "C" fn mkdir(_path: *const c_char, _mode: u32) -> i32 {
+    0
 }

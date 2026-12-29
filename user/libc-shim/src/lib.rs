@@ -1,17 +1,20 @@
-//! The C functions that Blood's runtime calls, on top of Minux.
+//! A small C library on top of Minux, with its headers in `include/`.
 //!
-//! This isn't a whole libc. It has what Blood 0.0.26 links to, for programs with
-//! one thread. There are no files, environment variables or signals, so asking
-//! for one fails the way it would on Linux.
+//! It has what Blood 0.0.26 and Doom link to, for programs with one thread. There
+//! are no environment variables or signals, so asking for one fails the way it
+//! would on Linux. Files only exist in the program's own memory, see [`files`].
 //!
 //! Everything here works with the calling program's own capabilities.
 
 #![no_std]
 
-mod format;
+pub mod files;
 mod heap;
 mod jump;
 mod posix;
+mod stdio;
+mod stdlib;
+mod string;
 mod tls;
 
 use abi::Error;

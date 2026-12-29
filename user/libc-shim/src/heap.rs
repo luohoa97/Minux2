@@ -272,7 +272,7 @@ unsafe fn header(block: *mut u8) -> Header {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn malloc(size: usize) -> *mut u8 {
+pub extern "C" fn malloc(size: usize) -> *mut u8 {
     let block = allocate(size, HEADER);
     if block.is_null() {
         set_errno(ENOMEM);
@@ -298,7 +298,7 @@ extern "C" fn calloc(count: usize, size: usize) -> *mut u8 {
 /// `block` must be null or come from one of these functions, and nothing may
 /// use it any more.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn free(block: *mut u8) {
+pub unsafe extern "C" fn free(block: *mut u8) {
     if block.is_null() {
         return;
     }
@@ -314,7 +314,7 @@ unsafe extern "C" fn free(block: *mut u8) {
 /// # Safety
 /// As for [`free`].
 #[unsafe(no_mangle)]
-unsafe extern "C" fn realloc(block: *mut u8, size: usize) -> *mut u8 {
+pub unsafe extern "C" fn realloc(block: *mut u8, size: usize) -> *mut u8 {
     if block.is_null() {
         return malloc(size);
     }

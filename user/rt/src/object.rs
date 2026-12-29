@@ -81,6 +81,25 @@ pub unsafe fn map_screen(space: u64, screen: u64, address: u64, page: u64) -> Re
     value(abi::MAP_SCREEN, [space, screen, address, page]).map(|_| ())
 }
 
+/// Says how long a file loaded with the kernel is, and what it's called.
+pub fn file(handle: u64) -> Result<(u64, [u8; abi::FILE_NAME]), Error> {
+    // SAFETY: only returns numbers.
+    let [length, a, b, _] = unsafe { syscall(abi::FILE, [handle, 0, 0, 0, 0, 0]) }?;
+    let mut name = [0; abi::FILE_NAME];
+    for (bytes, word) in name.chunks_mut(8).zip([a, b]) {
+        bytes.copy_from_slice(&word.to_le_bytes());
+    }
+    Ok((length, name))
+}
+
+/// Maps one page of such a file.
+///
+/// # Safety
+/// In this program, nothing may already use the address.
+pub unsafe fn map_file(space: u64, file: u64, address: u64, page: u64) -> Result<(), Error> {
+    value(abi::MAP_FILE, [space, file, address, page]).map(|_| ())
+}
+
 /// Maps a frame, in this program or another.
 ///
 /// # Safety

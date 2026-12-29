@@ -17,6 +17,10 @@ pub enum Extra {
     OwnSpace,
     /// Untyped memory of its own, in frames.
     Memory(u64),
+    /// A file that was loaded with the kernel, only to read. Without that file, the
+    /// program gets a capability that can't do anything, so that the ones after it
+    /// stay in place.
+    File(&'static str),
     /// The endpoint where others call it. With this it can make copies that tell
     /// callers apart, and hand them out.
     OwnEndpoint,
@@ -218,9 +222,31 @@ const WINDOWED_SHELL: Service = Service {
 };
 
 /// What people get.
-pub const DESKTOP: &[Service] = &[NAME_SERVER, INPUT_DRIVER, COMPOSITOR, WINDOWED_SHELL];
+/// The same, with Doom.
+const SHELL_WITH_DOOM: Service = Service {
+    frames: 6300,
+    extras: &[
+        Extra::OwnSpace,
+        Extra::Memory(6100),
+        Extra::File("doom"),
+        Extra::File("freedoom1.wad"),
+    ],
+    ..WINDOWED_SHELL
+};
+pub const DESKTOP: &[Service] = &[NAME_SERVER, INPUT_DRIVER, COMPOSITOR, SHELL_WITH_DOOM];
 
 /// The same, but it ends with the shell.
+pub const DESKTOP_ONCE: &[Service] = &[
+    NAME_SERVER,
+    INPUT_DRIVER,
+    COMPOSITOR,
+    Service {
+        keep: Keep::Once,
+        ..SHELL_WITH_DOOM
+    },
+];
+
+/// That without Doom.
 pub const ONE_WINDOW: &[Service] = &[
     NAME_SERVER,
     INPUT_DRIVER,

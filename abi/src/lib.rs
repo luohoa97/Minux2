@@ -130,6 +130,16 @@ pub const PORT_WRITE_16: u64 = 29;
 /// like QEMU use them to talk to the programs they run. The capability in `rdi`
 /// must cover the next three ports too. Needs the read and the write right.
 pub const PORT_EXCHANGE: u64 = 30;
+/// Describes a file that was loaded with the kernel: its length in bytes in
+/// `rdi`, and its name in `rsi` and `rdx`, as [`FILE_NAME`] bytes with zeros at
+/// the end. Needs the read right on the file in `rdi`.
+pub const FILE: u64 = 31;
+/// Maps page `r10` of the file in `rsi` at address `rdx` of the space in `rdi`,
+/// only to read. Needs the write right on the space, and the read right on the
+/// file.
+pub const MAP_FILE: u64 = 32;
+
+pub const FILE_NAME: usize = 16;
 
 /// How exact times are, in milliseconds. Blocking syscalls never stop early,
 /// and up to two steps late, or more if other programs are busy.
@@ -256,5 +266,7 @@ pub mod init {
     pub const PORTS: u64 = 3;
     pub const INTERRUPTS: u64 = 4;
     pub const SCREEN: u64 = 5;
+    /// Its argument has the number of regions in bits 32 to 47. After them come
+    /// the files loaded with the kernel, and bits 48 to 63 say how many.
     pub const FIRST_REGION: u64 = 6;
 }

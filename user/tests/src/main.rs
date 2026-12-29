@@ -32,7 +32,8 @@ macro_rules! log {
 }
 
 fn main(argument: usize) -> u64 {
-    let (regions, test) = (argument as u64 >> 32, argument as u32);
+    let regions = argument as u64 >> 32 & 0xffff;
+    let (files, test) = (argument as u64 >> 48, argument as u32);
     let mut t = Tests::new(regions);
     match test {
         1 => programs::run_and_end(&mut t),
@@ -53,6 +54,7 @@ fn main(argument: usize) -> u64 {
         22 => memory::mappings(&mut t),
         23 => memory::devices(&mut t),
         24 => memory::screen(&mut t),
+        25 => memory::files(&mut t, init::FIRST_REGION + regions, files),
         _ => return 1,
     }
     log!("all as expected");

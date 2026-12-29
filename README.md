@@ -1,12 +1,12 @@
 # Minux
 
-A small x86-64 microkernel in Rust, with windows, a shell and Snake. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse and the second serial port, and a compositor called Easton gives programs windows, which they ask for with the real Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
+A small x86-64 microkernel in Rust, with windows, a shell, Snake and Doom. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse and the second serial port, and a compositor called Easton gives programs windows, which they ask for with the real Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
 
 ## Run it
 
-You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `curl` and `tar`.
+You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `curl`, `tar` and a C compiler (`cc`, or the one in `CC`).
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
@@ -18,11 +18,11 @@ cargo xtask build  # only build target/images/minux.iso
 cargo xtask test snake # only the tests with this in their name
 ```
 
-`run` boots into a shell in a window. Type `help` for its commands, or `snake` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
+`run` boots into a shell in a window. Type `help` for its commands, or `snake` or `doom` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
-The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256. `run blood` and `test` do the same with Blood 0.0.26, a download of about 140 MB. Blood keeps its cache in `~/.cache/blood`.
+The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256. `run`, `build` and `test` do the same with [Freedoom](https://freedoom.github.io) 0.13.0, about 24 MB, which has the levels, pictures and sounds for Doom. `run blood` and `test` do so with Blood 0.0.26, a download of about 140 MB. Blood keeps its cache in `~/.cache/blood`.
 
 ## Layout
 
@@ -43,7 +43,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/shell/`, `user/snake/` | The shell, and Snake, which gets only a way to open windows, or the screen and the keyboard. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
-| `user/libc-shim/` | The C functions that Blood's runtime needs, on top of Minux. Not a whole libc |
+| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
+| `user/libc-shim/` | The C functions that Blood's runtime and Doom need, on top of Minux, with headers. Not a whole libc. `core/` has the parts that also run on your computer, with unit tests |
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
 | `xtask/` | Build, image, run and test commands |
 
@@ -88,9 +89,18 @@ Which program is the compositor is up to init's service list, so another one can
 - There is no keymap. Programs get Linux key numbers, and `user/rt/src/layout.rs` has the US layout.
 - Linux programs don't run on Minux. They also need a C library, and a `libwayland` that uses this transport.
 
+## Doom
+
+The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7 change the weapon, Escape opens the menu and F10 quits.
+
+- There is no sound, and the mouse does nothing in the game.
+- Saved games are gone when Doom ends, because files are only in its own memory.
+- The program and its data are files that the bootloader loads with the kernel. The kernel makes one read-only capability for each, init gives both to the shell, and Doom only gets the one for its data.
+- Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is in the image too.
+
 ## Limits of the shell
 
-- There are no files yet. The shell contains the programs it can start, and it forgets its history when you leave it.
+- There are no files on a disk yet. The shell contains the programs it can start, except Doom, and it forgets its history when you leave it.
 - In a window, it runs up to three programs at a time, and `stop` ends one that hangs. Without windows, it waits for a program to end, and nothing can stop one that hangs, short of restarting Minux.
 - US keyboard layout only.
 

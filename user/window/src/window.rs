@@ -46,6 +46,16 @@ const NEEDS: [(&str, u32, u32); 4] = [
 ];
 
 const MAX_KEYS: usize = 32;
+const MAX_INPUTS: usize = 64;
+
+/// What someone does, for programs that need to know how long a key is down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// A key by its Linux number went down or up. There are no repeats.
+    Key(u8, bool),
+    /// The window's close button.
+    Close,
+}
 
 /// A key that is held down.
 #[derive(Clone, Copy)]
@@ -77,6 +87,10 @@ pub struct Window {
     held: Option<Held>,
     /// Keys that wait, oldest first.
     keys: [Option<Key>; MAX_KEYS],
+    /// The same, once the program asked for [`Input`]s.
+    inputs: Option<[Option<Input>; MAX_INPUTS]>,
+    /// Which keys are down, as bits.
+    down: [u64; 4],
     /// Bits of the notification that aren't for the window.
     other: u64,
 }
@@ -119,6 +133,8 @@ impl Window {
             repeat: None,
             held: None,
             keys: [None; MAX_KEYS],
+            inputs: None,
+            down: [0; 4],
             other: 0,
         };
         window.set_up(size, bytes)?;
@@ -172,6 +188,38 @@ impl Window {
     pub fn close(&mut self) -> Result<(), Error> {
         self.request(TOPLEVEL, toplevel::DESTROY, &[])?;
         self.connection.flush()
+    }
+
+    /// Shows a picture that fills the window.
+    pub fn show_picture(&mut self, picture: &[u32]) -> Result<(), Error> {
+        self.console.canvas().draw_picture(picture);
+        self.present()
+    }
+
+    /// Returns the next input, without waiting. From the first call on, keys only
+    /// come out here.
+    pub fn next_input(&mut self) -> Result<Option<Input>, Error> {
+        self.inputs.get_or_insert([None; MAX_INPUTS]);
+        self.handle_events()?;
+        let inputs = self.inputs.as_mut().expect("there are some now");
+        let first = inputs[0].take();
+        inputs.rotate_left(1);
+        // A new focus changes the frame.
+        self.present()?;
+        Ok(first)
+    }
+
+    /// Goes back to [`Self::read`].
+    pub fn stop_inputs(&mut self) {
+        self.inputs = None;
+    }
+
+    /// Lets an input wait, unless there are too many.
+    fn add_input(&mut self, input: Input) {
+        let inputs = self.inputs.iter_mut().flatten();
+        if let Some(free) = inputs.into_iter().find(|input| input.is_none()) {
+            *free = Some(input);
+        }
     }
 
     /// Shows what was drawn, and waits for a key. Returns nothing at the end, or
@@ -235,7 +283,7 @@ impl Window {
     }
 
     /// Puts everything that was drawn on the screen.
-    fn present(&mut self) -> Result<(), Error> {
+    pub fn present(&mut self) -> Result<(), Error> {
         if core::mem::take(&mut self.old_frame) {
             let (title, active) = (self.title, self.active);
             self.console.canvas().draw_frame(title, active);
@@ -317,7 +365,13 @@ impl Window {
             (id, buffer_event::RELEASE) if id >= BUFFERS && id - BUFFERS < 2 => {
                 self.busy[(id - BUFFERS) as usize] = false;
             }
-            (KEYBOARD, keyboard_event::LEAVE) => self.held = None,
+            (KEYBOARD, keyboard_event::LEAVE) => {
+                self.held = None;
+                // Nobody will say when these go up.
+                for number in 0..=u8::MAX {
+                    self.set_down(number, false);
+                }
+            }
             (KEYBOARD, keyboard_event::KEY) => {
                 let (_serial, _time) = (next!(uint), next!(uint));
                 let (number, down) = (next!(uint), next!(uint));
@@ -366,7 +420,17 @@ impl Window {
         }
     }
 
+    /// Remembers that a key is down or up, and reports it if that's new.
+    fn set_down(&mut self, number: u8, down: bool) {
+        let (word, bit) = (&mut self.down[usize::from(number / 64)], 1 << (number % 64));
+        if (*word & bit != 0) != down {
+            *word ^= bit;
+            self.add_input(Input::Key(number, down));
+        }
+    }
+
     fn key(&mut self, number: u8, down: bool) {
+        self.set_down(number, down);
         if !down {
             if self.held.is_some_and(|held| held.number == number) {
                 self.held = None;
@@ -386,6 +450,12 @@ impl Window {
 
     /// Lets a key wait, unless there are too many.
     fn add_key(&mut self, key: Key) {
+        if self.inputs.is_some() {
+            if key == Key::CLOSE {
+                self.add_input(Input::Close);
+            }
+            return;
+        }
         if let Some(free) = self.keys.iter_mut().find(|key| key.is_none()) {
             *free = Some(key);
         }

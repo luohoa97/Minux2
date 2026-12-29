@@ -1,0 +1,255 @@
+//! Doom, in a window. The game itself is C code in `source/`, unchanged. This
+//! gives it a screen, a keyboard and a clock.
+//!
+//! See [`rt::shell`] for the capabilities it gets. The levels, pictures and so on
+//! are in a file that the shell hands over.
+
+#![no_std]
+#![no_main]
+
+use abi::Error;
+use core::{
+    cell::UnsafeCell,
+    ffi::{CStr, c_char, c_int},
+    slice,
+};
+use rt::{
+    clock, layout,
+    loader::map_whole_file,
+    shell::{COMPOSITOR, DATA, MEMORY, SPACE},
+    sleep,
+};
+use window::{Input, Window};
+
+rt::entry!(main);
+
+/// Of the picture. `doomgeneric.h` says the same.
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 400;
+
+/// Where the game's data goes. The heap ends before this.
+const DATA_START: u64 = 0x40_0000_0000;
+
+/// How much memory Doom manages itself, in megabytes, is in the arguments.
+const ARGUMENTS: [&CStr; 6] = [
+    c"doom",
+    c"-iwad",
+    c"freedoom1.wad",
+    c"-mb",
+    c"16",
+    c"-nogui",
+];
+
+/// How much text to keep for when something goes wrong.
+const MAX_TEXT: usize = 600;
+
+unsafe extern "C" {
+    fn minux_start(count: c_int, arguments: *const *const c_char, quit: extern "C" fn());
+    fn doomgeneric_Tick();
+    fn atexit(function: extern "C" fn()) -> c_int;
+    static DG_ScreenBuffer: *const u32;
+}
+
+struct Game {
+    window: Window,
+    /// Whether the window shows the game, and not text.
+    playing: bool,
+    /// Whether Doom just heard of a key that went down.
+    pressed: bool,
+    /// The last text that Doom printed.
+    text: [u8; MAX_TEXT],
+    length: usize,
+}
+
+/// Doom's code calls back without saying for whom, so there is one for all.
+struct Shared(UnsafeCell<Option<Game>>);
+
+// SAFETY: there is only one thread.
+unsafe impl Sync for Shared {}
+
+static GAME: Shared = Shared(UnsafeCell::new(None));
+
+/// Runs `f` on the game. If the window is gone, so is the program.
+fn game<R>(f: impl FnOnce(&mut Game) -> Result<R, Error>) -> R {
+    // SAFETY: there is one thread, and nothing that `f` does here calls this or
+    // Doom.
+    let game = unsafe { &mut *GAME.0.get() }.as_mut();
+    match game.ok_or(Error::Disconnected).and_then(f) {
+        Ok(result) => result,
+        Err(error) => rt::exit(error as u64),
+    }
+}
+
+fn main(_: usize) -> u64 {
+    match start() {
+        Ok(()) => 0,
+        Err(error) => error as u64,
+    }
+}
+
+fn start() -> Result<(), Error> {
+    // SAFETY: this is the only one.
+    let window = unsafe { Window::open(COMPOSITOR, SPACE, MEMORY, "Doom", (WIDTH, HEIGHT)) }?;
+    let new = Game {
+        window,
+        playing: false,
+        pressed: false,
+        text: [0; MAX_TEXT],
+        length: 0,
+    };
+    // SAFETY: nothing uses it yet.
+    unsafe { *GAME.0.get() = Some(new) };
+    // SAFETY: nothing called a C function yet, and there is one thread.
+    unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
+    // SAFETY: nothing else uses addresses from there on.
+    let data = unsafe { map_whole_file(DATA, SPACE, MEMORY, DATA_START) }?;
+    libc_shim::files::add("freedoom1.wad", data).map_err(|_| Error::OutOfMemory)?;
+
+    let mut arguments = [core::ptr::null(); ARGUMENTS.len() + 1];
+    for (pointer, argument) in arguments.iter_mut().zip(ARGUMENTS) {
+        *pointer = argument.as_ptr();
+    }
+    // SAFETY: the arguments stay until this function returns, which it never does,
+    // and Doom doesn't change them.
+    unsafe {
+        atexit(failed);
+        minux_start(ARGUMENTS.len() as c_int, arguments.as_ptr(), quit);
+        loop {
+            doomgeneric_Tick();
+        }
+    }
+}
+
+/// The player chose to quit. Doom has cleaned up already.
+extern "C" fn quit() {
+    game(|game| game.window.close());
+    rt::exit(0);
+}
+
+/// Doom called `exit`, which it only does when it can't go on. Shows why, until
+/// someone presses a key.
+extern "C" fn failed() {
+    game(|game| {
+        let console = game.window.console();
+        console.clear();
+        console.print(&game.text[..game.length]);
+        console.print(b"\nPress a key to close this.\n");
+        // The keys from before don't count.
+        while game.window.next_input()?.is_some() {}
+        loop {
+            if let Some(Input::Key(_, true) | Input::Close) = game.window.next_input()? {
+                return game.window.close();
+            }
+            sleep(20);
+        }
+    });
+    rt::exit(1);
+}
+
+/// Doom says a lot while it starts, which takes a moment. The window shows it.
+fn print(text: &[u8]) {
+    game(|game| {
+        for byte in text {
+            if game.length == MAX_TEXT {
+                game.text.copy_within(MAX_TEXT / 2.., 0);
+                game.length = MAX_TEXT / 2;
+            }
+            game.text[game.length] = *byte;
+            game.length += 1;
+        }
+        if game.playing {
+            return Ok(());
+        }
+        game.window.console().print(text);
+        game.window.present()
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn DG_DrawFrame() {
+    // SAFETY: `glue.c` has a picture of this size there, and Doom doesn't draw
+    // while this runs.
+    let picture = unsafe { slice::from_raw_parts(DG_ScreenBuffer, (WIDTH * HEIGHT) as usize) };
+    game(|game| {
+        game.playing = true;
+        game.window.show_picture(picture)
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn DG_SleepMs(milliseconds: u32) {
+    sleep(milliseconds.into());
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn DG_GetTicksMs() -> u32 {
+    clock() as u32
+}
+
+/// The window's title says it already.
+#[unsafe(no_mangle)]
+extern "C" fn DG_SetWindowTitle(_title: *const c_char) {}
+
+/// # Safety
+/// Both must be valid for writes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
+    let next = game(|game| {
+        // Doom asks until there are no more, and then moves the game on by one
+        // step. A key that also went up by then would do nothing.
+        if core::mem::take(&mut game.pressed) {
+            return Ok(None);
+        }
+        loop {
+            match game.window.next_input()? {
+                None => return Ok(None),
+                Some(Input::Close) => {
+                    game.window.close()?;
+                    rt::exit(0);
+                }
+                Some(Input::Key(number, down)) => {
+                    if let Some(key) = doom_key(number) {
+                        game.pressed = down;
+                        return Ok(Some((key, down)));
+                    }
+                }
+            }
+        }
+    });
+    let Some((code, down)) = next else { return 0 };
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        pressed.write(down.into());
+        key.write(code);
+    }
+    1
+}
+
+/// Doom's own number for a key, from `doomkeys.h`.
+fn doom_key(number: u8) -> Option<u8> {
+    const USE: u8 = 0xa2;
+    const FIRE: u8 = 0xa3;
+    const RUN: u8 = 0x80 + 0x36;
+    const STRAFE: u8 = 0x80 + 0x38;
+    Some(match number {
+        1 => 27,
+        14 => 0x7f,
+        15 => b'\t',
+        28 | 96 => 13,
+        29 | 97 => FIRE,
+        42 | 54 => RUN,
+        56 | 100 => STRAFE,
+        57 => USE,
+        // F1 to F10, and then F11 and F12.
+        59..=68 | 87 | 88 => 0x80 + number,
+        103 => 0xad,
+        105 => 0xac,
+        106 => 0xae,
+        108 => 0xaf,
+        119 => 0xff,
+        _ => {
+            let key = layout::key(number, 0)?;
+            return key.character().filter(u8::is_ascii);
+        }
+    })
+}
