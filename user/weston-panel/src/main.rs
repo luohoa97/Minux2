@@ -34,6 +34,9 @@ const SETTINGS: Endpoint = Endpoint(EXTRAS + 3);
 const BACKGROUNDS: Endpoint = Endpoint(EXTRAS + 4);
 /// Asks init for another terminal, and can't do anything else.
 const TERMINAL: Notification = Notification(EXTRAS + 5);
+/// The directories with the fonts and with their settings, only to read.
+const FONTS: Endpoint = Endpoint(EXTRAS + 6);
+const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 7);
 
 unsafe extern "C" {
     fn desktop_shell_main(count: c_int, arguments: *mut *mut c_char) -> c_int;
@@ -72,6 +75,7 @@ fn run() -> Result<i32, Error> {
     unsafe { weston_settings::find(SETTINGS) }.map_err(|_| Error::OutOfMemory)?;
     // Without it, the background is a pattern or a color.
     let _ = files::mount("/usr/share/backgrounds", BACKGROUNDS);
+    fontconfig::use_fonts(FONTS, FONT_SETTINGS);
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
     use_starter(start);
     service::ready()?;

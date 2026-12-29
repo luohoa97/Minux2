@@ -34,14 +34,6 @@
 #define BLKGETSIZE64 0x80081272
 #define IN_MODIFY 2
 
-#define F_SETLK 6
-#define F_WRLCK 1
-struct flock {
-    short l_type, l_whence;
-    off_t l_start, l_len;
-    pid_t l_pid;
-};
-
 long pathconf(const char *path, int what);
 long sysconf(int what);
 locale_t uselocale(locale_t locale);

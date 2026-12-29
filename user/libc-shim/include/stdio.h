@@ -12,6 +12,7 @@ extern FILE *const stdout;
 extern FILE *const stderr;
 
 #define EOF (-1)
+#define BUFSIZ 1024
 #define SEEK_SET 0
 #define SEEK_CUR 1
 #define SEEK_END 2

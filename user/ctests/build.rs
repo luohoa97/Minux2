@@ -12,6 +12,9 @@ fn main() {
         // Otherwise the compiler works out the results itself.
         .flag("-fno-builtin")
         .uses("cairo")
+        .uses("expat")
+        .uses("fontconfig")
+        .uses("freetype")
         .uses("mbedtls")
         .uses("pixman")
         .uses("wayland")
@@ -19,6 +22,7 @@ fn main() {
         .uses("zlib")
         .file("c/drawing.c")
         .file("c/files.c")
+        .file("c/fonts.c")
         .file("c/internet.c")
         .file("c/keyboard.c")
         .file("c/library.c")

@@ -23,6 +23,7 @@ const FILES: &[&str] = &[
     "cairo-clip-tor-scan-converter",
     "cairo-clip",
     "cairo-color",
+    "cairo-colr-glyph-render",
     "cairo-composite-rectangles",
     "cairo-compositor",
     "cairo-contour",
@@ -40,6 +41,7 @@ const FILES: &[&str] = &[
     "cairo-font-options",
     "cairo-freed-pool",
     "cairo-freelist",
+    "cairo-ft-font",
     "cairo-gstate",
     "cairo-hash",
     "cairo-hull",
@@ -101,6 +103,7 @@ const FILES: &[&str] = &[
     "cairo-surface-subsurface",
     "cairo-surface-wrapper",
     "cairo-surface",
+    "cairo-svg-glyph-render",
     "cairo-tag-attributes",
     "cairo-tag-stack",
     "cairo-time",
@@ -130,6 +133,8 @@ fn main() {
         .flag("-DCAIRO_COMPILATION")
         .include("config")
         .include("source")
+        .uses("fontconfig")
+        .uses("freetype")
         .uses("pixman")
         .uses("png");
     for file in FILES {
