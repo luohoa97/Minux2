@@ -2,6 +2,7 @@
 
 mod disk;
 mod distro;
+mod keys;
 mod network;
 mod oci;
 mod versions;
@@ -10,6 +11,7 @@ use disk::Entry;
 use distro::Distro;
 use network::Wire;
 use sha2::{Digest, Sha256};
+use signed::Statement;
 use start_page::Needs;
 use std::{
     collections::HashMap,
@@ -21,7 +23,7 @@ use std::{
     process::{Command, ExitCode, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use zip::ZipArchive;
 
@@ -631,12 +633,27 @@ const TESTS: &[Test] = &[
     },
     // What people get with `cargo xtask run`, with the same options.
     Test {
+        name: "distro-rollback-run",
+        options: WESTON_OPTIONS,
+        steps: &[
+            Log("Example Distro 1 from"),
+            Keys("down ret"),
+            Window(316, 151, "sh> _"),
+            Keys("c a t spc slash e t c slash h o s t n a m e ret"),
+            Window(316, 151, "sh> cat /etc/hostname\nexample\nsh> _"),
+            Quit,
+        ],
+        doom: true,
+        distro: true,
+        ..Test::AS_RUN
+    },
+    Test {
         name: "distro-run",
         options: WESTON_OPTIONS,
         steps: &[
             Window(316, 151, "sh> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Window(316, 151, "sh> cat /etc/hostname\nexample\nsh> _"),
+            Window(316, 151, "sh> cat /etc/hostname\nnewer\nsh> _"),
             Quit,
         ],
         doom: true,
@@ -1457,14 +1474,25 @@ fn main() -> ExitCode {
         },
         Some("base") => base(),
         Some("image") => match env::args().nth(2) {
-            Some(file) => distro_image(Path::new(&file))
+            Some(file) => distro_image(Path::new(&file), "")
                 .map(|(disk, _, _)| println!("{}", disk.display())),
             None => Err("image needs the file that `podman save` wrote".into()),
+        },
+        Some("key") => match env::args().nth(2) {
+            Some(file) => keys::create(Path::new(&file)).map(|public| {
+                println!("{file} is the private key. Keep it safe, and never share it.");
+                println!("{} goes into the image.", public.display());
+            }),
+            None => Err("key needs a path for the new key".into()),
+        },
+        Some("sign") => match (env::args().nth(2), env::args().nth(3)) {
+            (Some(file), Some(key)) => sign_distro(Path::new(&file), Path::new(&key)).map(|path| println!("{}", path.display())),
+            _ => Err("sign needs the image, and the path of the private key".into()),
         },
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|test [name]|verify>"
+            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|test [name]|verify>"
                 .into(),
         ),
     };
@@ -1485,7 +1513,8 @@ fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let own = if weston { WESTON } else { &[] };
     build_guest(options == BLOOD_OPTIONS, doom, own)?;
     let title = format!("Minux from {}", now()?);
-    install(name, options, system(doom, own, usr(doom)?)?, &title, "")
+    let system = system(doom, own, usr(doom)?)?;
+    install(name, new_version(options, system, &title)?, "")
 }
 
 /// The date and time in the person's own time zone, which only this command knows.
@@ -1532,14 +1561,65 @@ fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
 
 /// Makes a disk from an image that someone made for a distro. Returns its path, how many
 /// versions are on it, and the options for the kernel.
-fn distro_image(file: &Path) -> Result<(PathBuf, usize, &'static str)> {
-    let tree = oci::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
-    let distro = Distro::from_tree(&tree)?;
+fn distro_image(file: &Path, more_settings: &str) -> Result<(PathBuf, usize, &'static str)> {
+    let distro = read_distro(file)?;
     let options = mode_options(&distro.mode)?;
-    let title = format!("{} from {}", distro.name(), now()?);
+    let signature = signature_path(file);
+    let signature = match signature.exists() {
+        true => Some(fs::read_to_string(signature)?),
+        false => None,
+    };
+    // The disk only takes it if this is right.
+    let title = match &signature {
+        Some(text) => {
+            let statement = Statement::read(text).ok_or("the signature makes no sense")?;
+            statement.title.to_owned()
+        }
+        None => format!("{} from {}", distro.name(), now()?),
+    };
+    let mut new = new_version(options, distro, &title)?;
+    if let Some(signature) = signature {
+        new = new.with_signature(signature);
+    }
     let name = format!("distro-{}", distro_name(file)?);
-    let (disk, versions) = install(&name, options, distro, &title, "")?;
+    let (disk, versions) = install(&name, new, more_settings)?;
     Ok((disk, versions, options))
+}
+
+fn read_distro(file: &Path) -> Result<Distro> {
+    let tree = oci::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    Distro::from_tree(&tree)
+}
+
+fn signature_path(file: &Path) -> PathBuf {
+    file.with_added_extension("sig")
+}
+
+/// Writes the signature for an image to a file beside it. Returns its path.
+fn sign_distro(file: &Path, key: &Path) -> Result<PathBuf> {
+    let private = keys::read_private(key)?;
+    let distro = read_distro(file)?;
+    if distro.key.is_none() {
+        return Err("the image has no /usr/lib/minux/key with the public key".into());
+    }
+    if distro.key != Some(signed::public_key(&private)) {
+        println!("The image has another public key. After this version, only that one counts.");
+    }
+    let title = format!("{} from {}", distro.name(), now()?);
+    let options = mode_options(&distro.mode)?;
+    // Later ones have higher numbers.
+    let number = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let statement = Statement {
+        title: &title,
+        number,
+        hash: new_version(options, distro, &title)?.hash,
+    };
+    let text = statement
+        .sign(&private)
+        .ok_or("the name has several lines")?;
+    let path = signature_path(file);
+    fs::write(&path, text)?;
+    Ok(path)
 }
 
 fn distro_name(file: &Path) -> Result<&str> {
@@ -1573,7 +1653,7 @@ fn run(name: &str, options: &str) -> Result<()> {
 
 /// Each distro has its own disk, because the settings on it are for that one.
 fn run_distro(file: &Path) -> Result<()> {
-    let (system, versions, options) = distro_image(file)?;
+    let (system, versions, options) = distro_image(file, "")?;
     let disk = root().join(format!("disk-{}.img", distro_name(file)?));
     start(&system, versions, options, &disk)
 }
@@ -1675,6 +1755,8 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "store",
         "--package",
+        "signed",
+        "--package",
         "net-core",
         "--package",
         "build-c",
@@ -1764,7 +1846,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         // So that the test sees the menu.
         let settings = "serial: yes\n";
         let system = system(test.doom, test.own_programs(), usr)?;
-        install(name, test.options, system, title, settings)
+        install(name, new_version(test.options, system, title)?, settings)
     };
     if test.versions {
         add("Minux before", "VERSION=before\n")?;
@@ -1777,22 +1859,46 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
 
 /// Makes the disk of the distro in `examples/distro/`. Does the same as its Containerfile,
 /// so that tests don't need Podman.
+///
+/// It gets a key that nothing else uses, and comes in a second version, which the disk has
+/// to take because it's signed.
 fn example_distro(name: &str) -> Result<PathBuf> {
     let (base, doom) = base_trees()?;
+    let private = Sha256::digest(name).into();
+    let public = format!("{}\n", signed::to_hex(&signed::public_key(&private)));
     let own = entries(&root().join("examples/distro"))?.into_iter();
     let own = own.filter(|entry| entry.path != "Containerfile");
     let own = own.map(|Entry { path, contents }| {
         let node = contents.map_or(oci::Node::Directory, oci::Node::File);
         (path, node)
     });
-    let layers = [base, doom, own.collect()];
-    let layers = layers.iter().map(oci::layer).collect::<Result<Vec<_>>>()?;
-    let file = root().join("target/images").join(format!("{name}.tar"));
-    fs::create_dir_all(file.parent().expect("it's in a directory"))?;
-    oci::write(&file, "localhost/example:latest", &layers)?;
-    let _ = fs::remove_file(file.with_file_name(format!("distro-{name}.img")));
-    let (disk, _, _) = distro_image(&file)?;
-    fs::remove_file(file)?;
+    let mut own: oci::Tree = own.collect();
+    let node = |text: &str| oci::Node::File(text.into());
+    own.insert("usr/lib/minux/key".to_owned(), node(&public));
+    let mut layers = vec![base, doom, own];
+    let images = root().join("target/images");
+    fs::create_dir_all(&images)?;
+    let file = images.join(format!("{name}.tar"));
+    let key = images.join(format!("{name}.key"));
+    fs::write(&key, keys::private_text(&private))?;
+    let _ = fs::remove_file(images.join(format!("distro-{name}.img")));
+    let add = |layers: &[oci::Tree]| {
+        let layers = layers.iter().map(oci::layer).collect::<Result<Vec<_>>>()?;
+        oci::write(&file, "localhost/example:latest", &layers)?;
+        sign_distro(&file, &key)?;
+        // So that the test sees the menu.
+        distro_image(&file, "serial: yes\n")
+    };
+    add(&layers)?;
+    let change = [("etc/hostname".to_owned(), node("newer\n"))];
+    layers.push(change.into());
+    let (disk, versions, _) = add(&layers)?;
+    if versions != 2 {
+        return Err("the disk didn't keep both versions".into());
+    }
+    for file in [&file, &signature_path(&file), &key] {
+        fs::remove_file(file)?;
+    }
     Ok(disk)
 }
 
@@ -2472,20 +2578,7 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
 
 /// Adds a version to the disk of this name, or makes the disk. Returns its path and how
 /// many versions are on it.
-fn install(
-    name: &str,
-    options: &str,
-    distro: Distro,
-    title: &str,
-    more_settings: &str,
-) -> Result<(PathBuf, usize)> {
-    let mut files = distro.boot;
-    // In the order of `boot_files`. The version makes its own list.
-    let after = 1 + FIRST_PROGRAMS.len();
-    files.insert(after, (USR_LIST.to_owned(), Vec::new()));
-    files.insert(after, (FILES.to_owned(), files_archive(&distro.rest)?));
-    let modules = files.len() - 1;
-    let version = versions::Version::new(title, options, files, modules, distro.usr)?;
+fn install(name: &str, version: versions::Offer, more_settings: &str) -> Result<(PathBuf, usize)> {
     let target = root().join("target");
     let images = target.join("images");
     fs::create_dir_all(&images)?;
@@ -2502,6 +2595,16 @@ fn install(
     Ok((disk, count))
 }
 
+fn new_version(options: &str, distro: Distro, title: &str) -> Result<versions::Offer> {
+    let mut files = distro.boot;
+    // In the order of `boot_files`. The version makes its own list.
+    let after = 1 + FIRST_PROGRAMS.len();
+    files.insert(after, (USR_LIST.to_owned(), Vec::new()));
+    files.insert(after, (FILES.to_owned(), files_archive(&distro.rest)?));
+    let modules = files.len() - 1;
+    versions::Offer::new(title, options, files, modules, distro.usr, distro.key)
+}
+
 /// Everything that is part of Minux itself.
 fn system(doom: bool, own: &[&str], usr: Vec<Entry>) -> Result<Distro> {
     let mut boot = Vec::new();
@@ -2512,6 +2615,7 @@ fn system(doom: bool, own: &[&str], usr: Vec<Entry>) -> Result<Distro> {
     }
     Ok(Distro {
         mode: "weston".to_owned(),
+        key: None,
         boot,
         usr,
         rest: first_files(None)?,

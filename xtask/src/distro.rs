@@ -8,6 +8,7 @@
 use crate::{
     Result,
     disk::Entry,
+    keys,
     oci::{Node, Tree},
 };
 
@@ -15,6 +16,8 @@ use crate::{
 const BOOT: &str = "usr/lib/minux/boot";
 /// One of the modes of `cargo xtask run`.
 const MODE: &str = "usr/lib/minux/mode";
+/// The public key for its versions, if they are signed.
+const KEY: &str = "usr/lib/minux/key";
 const HIDDEN: &str = "usr/lib/minux";
 
 /// The kernel and those that init expects first, in this order.
@@ -25,6 +28,7 @@ const IGNORED: [&str; 5] = ["dev", "proc", "run", "sys", "tmp"];
 
 pub struct Distro {
     pub mode: String,
+    pub key: Option<signed::Key>,
     /// Starts with [`FIRST`].
     pub boot: Vec<(String, Vec<u8>)>,
     /// Paths go from `/usr`.
@@ -40,6 +44,10 @@ impl Distro {
             tree.insert(path.into(), Node::Directory);
         }
         tree.insert(MODE.into(), Node::File(format!("{}\n", self.mode).into()));
+        if let Some(key) = self.key {
+            let key = format!("{}\n", signed::to_hex(&key));
+            tree.insert(KEY.into(), Node::File(key.into()));
+        }
         for (name, contents) in self.boot {
             tree.insert(format!("{BOOT}/{name}"), Node::File(contents));
         }
@@ -60,6 +68,7 @@ impl Distro {
     pub fn from_tree(tree: &Tree) -> Result<Self> {
         let mut distro = Self {
             mode: String::new(),
+            key: None,
             boot: Vec::new(),
             usr: Vec::new(),
             rest: Vec::new(),
@@ -89,6 +98,9 @@ impl Distro {
             if path == MODE {
                 let mode = contents.unwrap_or_default();
                 distro.mode = str::from_utf8(&mode)?.trim().to_owned();
+            } else if path == KEY {
+                let text = contents.unwrap_or_default();
+                distro.key = Some(keys::parse_public(str::from_utf8(&text)?)?);
             } else if let Some(name) = inside(path, BOOT) {
                 let contents = contents.ok_or(format!("/{path} can't be a directory"))?;
                 if !FIRST.contains(&name) {
@@ -171,6 +183,7 @@ mod tests {
         let boot = ["kernel", "init", "tests", "a", "a.needs"];
         Distro {
             mode: "weston".into(),
+            key: Some([3; 32]),
             boot: boot.map(|name| (name.into(), name.into())).into(),
             usr: vec![
                 entry("bin", None),
@@ -201,6 +214,15 @@ mod tests {
             .collect();
         assert_eq!(rest, ["etc", "etc/hostname"]);
         assert_eq!(distro.into_tree(), base());
+    }
+
+    #[test]
+    fn refuses_private_keys() {
+        let mut tree = base();
+        let private = keys::private_text(&[1; 32]);
+        tree.insert(KEY.into(), Node::File(private.into()));
+        let error = Distro::from_tree(&tree).err().unwrap().to_string();
+        assert!(error.contains("private"), "{error}");
     }
 
     #[test]
