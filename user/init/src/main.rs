@@ -200,7 +200,7 @@ fn main(argument: usize) -> u64 {
         36 => services::C_PROGRAMS_WITH_THREADS,
         37 => services::ONLINE_WESTON_ONCE,
         39 => services::C_FONTS,
-        45 => services::WESTON_CRAMPED,
+        50 => services::WESTON_CRAMPED,
         38 => services::FISH_ONCE,
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,

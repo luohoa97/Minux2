@@ -2031,7 +2031,7 @@ const TESTS: &[Test] = &[
     Test {
         // A program that can't start must not take the others along.
         name: "weston-cramped",
-        options: "exit argument=45",
+        options: "exit argument=50",
         absolute_mouse: true,
         system: true,
         disk: true,
