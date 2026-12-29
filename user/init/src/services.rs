@@ -327,7 +327,8 @@ const WESTON: Service = Service {
     // As for Easton, and in the upper half the badge of the fourth service, which draws
     // the panel and the background.
     argument: client_badge(1) | client_badge(3) << 32,
-    frames: 1600,
+    // Most of it is Mesa, for the graphics card.
+    frames: 5800,
     uses: &[FROM_FILES, FROM_POOL],
     // It makes a path from this, but there is no such directory.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
@@ -340,6 +341,8 @@ const WESTON: Service = Service {
         WESTON_SETTINGS,
         Extra::Pool,
         CALLS_SCREEN,
+        // Without 3D commands, the CPU draws.
+        USES_GPU,
     ],
     ..NAME_SERVER
 };

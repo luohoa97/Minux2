@@ -23,7 +23,7 @@ service compositor
 program weston
 argument caller ps2 panel
 prompts permissions
-frames 1600
+frames 5800
 use files files
 use memory memory
 env XDG_RUNTIME_DIR /var/run
@@ -34,6 +34,7 @@ log
 directory /etc/xdg/weston read
 pool
 calls gpu
+gpu gpu
 keep answering
 
 service panel

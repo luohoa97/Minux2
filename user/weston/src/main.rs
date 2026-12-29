@@ -5,6 +5,9 @@
 //! Programs reach it through [`minux_libc::connections`], and what it would load from
 //! files is built in, see [`MODULES`].
 //!
+//! If init handed it the graphics card, and that has 3D commands, the card draws. See
+//! `card.c`. Otherwise the CPU does, as Pixman.
+//!
 //! The argument has three badges. The lowest 16 bits are the one of the input driver. Nobody
 //! else can say that a key was pressed. The next 16 are the one of the program that asks the
 //! user about permissions, see `prompt.c`. The upper half is the one of the program for the
@@ -29,9 +32,12 @@ use core::{
 };
 use easton_core::cursor;
 use libwayland as _;
+use mesa as _;
 use minux_libc::{
     connections,
+    gpu,
     modules::{self, Symbol},
+    stack,
 };
 use pixman as _;
 use rt::{
@@ -55,12 +61,16 @@ const SETTINGS: Endpoint = Endpoint(EXTRAS + 4);
 /// The driver for the screen. The pool comes before it.
 const SCREEN_DRIVER: Endpoint = Endpoint(EXTRAS + 6);
 
+/// Mesa needs that much to translate shaders.
+const MESA_STACK: usize = 4 << 20;
+
 /// Where pictures for the screen are. Nothing else here uses addresses from here on.
 const PICTURES: u64 = 0x50_0000_0000;
 
 unsafe extern "C" {
     fn wet_main(count: c_int, arguments: *mut *mut c_char, test: *const c_void) -> c_int;
     fn minux_backend_init(compositor: *mut c_void, config: *mut c_void) -> c_int;
+    static gl_renderer_interface: c_void;
     fn wet_shell_init(
         compositor: *mut c_void,
         count: *mut c_int,
@@ -80,6 +90,12 @@ static MODULES: &[Symbol] = &[
         module: "desktop-shell.so",
         name: "wet_shell_init",
         address: wet_shell_init as *const c_void,
+    },
+    // Only `card.c` asks for this.
+    Symbol {
+        module: "gl-renderer.so",
+        name: "gl_renderer_interface",
+        address: &raw const gl_renderer_interface,
     },
 ];
 
@@ -134,7 +150,11 @@ fn run(argument: u64) -> Result<i32, Error> {
     let count = pointers.len() as c_int;
     pointers.push(null_mut());
     // SAFETY: the arguments are C strings that stay forever, with a null at the end.
-    Ok(unsafe { wet_main(count, pointers.as_mut_ptr(), null()) })
+    let mut run = || unsafe { wet_main(count, pointers.as_mut_ptr(), null()) };
+    if start::capability(shell::GPU).is_err() {
+        return Ok(run());
+    }
+    stack::run(MESA_STACK, run).ok_or(Error::OutOfMemory)
 }
 
 /// A value that only the program's one thread uses.
@@ -228,6 +248,56 @@ extern "C" fn minux_replace(width: c_int, height: c_int) -> bool {
         .as_mut()
         .map(|screen| screen.replace(width as u32, height as u32));
     matches!(result, Some(Ok(())))
+}
+
+/// Hands a picture on the card to the driver of the screen. Returns its number there, or 0.
+#[unsafe(no_mangle)]
+extern "C" fn minux_take(file: c_int) -> u32 {
+    let screen = SCREEN.0.borrow();
+    let number = screen
+        .as_ref()
+        .and_then(|screen| gpu::with_picture(file, |picture| screen.take(picture).ok())?);
+    number.unwrap_or(0)
+}
+
+/// Shows such a picture, or what changed in it. Returns whether that worked.
+#[unsafe(no_mangle)]
+extern "C" fn minux_show_picture(
+    number: u32,
+    width: c_int,
+    height: c_int,
+    changed: &[i32; 4],
+) -> bool {
+    // They are in the picture, so they fit.
+    let [left, top, right, bottom] = changed.map(|n| n as u16);
+    let changed = Area {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let screen = SCREEN.0.borrow();
+    let size = (width as u32, height as u32);
+    screen
+        .as_ref()
+        .is_some_and(|screen| screen.show(number, size, changed))
+}
+
+/// Weston is done with such a picture.
+#[unsafe(no_mangle)]
+extern "C" fn minux_forget_picture(number: u32) {
+    if let Some(screen) = &*SCREEN.0.borrow() {
+        screen.forget(number);
+    }
+}
+
+/// The colors of the cursor, with 0 where there is none, and opaque elsewhere.
+#[unsafe(no_mangle)]
+extern "C" fn minux_cursor(pixels: &mut [u32; (cursor::WIDTH * cursor::HEIGHT) as usize]) {
+    let places = (0..cursor::HEIGHT).flat_map(|y| (0..cursor::WIDTH).map(move |x| (x, y)));
+    for (pixel, (x, y)) in pixels.iter_mut().zip(places) {
+        *pixel = cursor::pixel(x, y).map_or(0, |color| 0xff << 24 | color);
+    }
 }
 
 /// See [`connections::expect`].

@@ -1873,6 +1873,7 @@ dependencies = [
  "build-c",
  "easton-core",
  "libwayland",
+ "mesa",
  "minux-libc",
  "pixman",
  "rt",

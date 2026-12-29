@@ -10,6 +10,10 @@
 //! commands for the card. The driver never looks at any of it. The memory has to come from the
 //! pool, because the driver keeps it until it notices that the program ended.
 //!
+//! A program can [hand over](HAND_OVER) a resource, as a capability. Whoever has that, such as
+//! the compositor, can use the picture without copying it. Then the card keeps the resource
+//! until everybody is done with it.
+//!
 //! What the card should do only starts with a call. The answer has a number, and [`IS_DONE`]
 //! says whether the card is done with that.
 //!
@@ -66,6 +70,20 @@ pub const FROM_CARD: u64 = 9;
 pub const IS_DONE: u64 = 10;
 /// Ends the connection. The driver lets go of the pages soon.
 pub const LEAVE: u64 = 11;
+
+/// Makes a capability for the resource with the number in the first word, which must be this
+/// connection's own. It only takes [`GIVE`].
+pub const HAND_OVER: u64 = 12;
+/// Returns a number that nobody can guess, for one [`GIVE`].
+pub const EXPECT: u64 = 13;
+
+/// For a capability from [`HAND_OVER`]. Lets the connection that expects the number in the
+/// first word use the resource. Returns the resource's number there, and how many bytes it has
+/// in its pages. It works until that connection calls [`FORGET`], whatever its owner does.
+pub const GIVE: u64 = 1;
+
+/// Marks the badge of a capability from [`HAND_OVER`].
+pub const HANDED_OVER: u64 = 1 << 61;
 
 /// Reply labels.
 pub const OK: u64 = 0;
@@ -345,6 +363,20 @@ impl Gpu {
         Ok(words[0])
     }
 
+    /// Makes a capability for a resource. Whoever has it can use that with [`Self::take`].
+    pub fn hand_over(&self, resource: u32) -> Result<u64, Failure> {
+        let words = [resource.into(), 0, 0, 0];
+        let (_, picture) = call(self.connection, HAND_OVER, words, None)?;
+        picture.ok_or(Failure::Refused)
+    }
+
+    /// Uses a resource that another program handed over. Returns its number, and how many
+    /// bytes it has. [`Self::forget`] ends that.
+    pub fn take(&self, picture: Endpoint) -> Result<(u32, u32), Failure> {
+        let [ticket, ..] = self.ask(EXPECT, [0; 4])?;
+        take(picture, ticket)
+    }
+
     /// Starts commands, which are in shared pages from this one on. Don't change them before
     /// that's done.
     pub fn run(&self, page: u64, bytes: u64) -> Result<u64, Failure> {
@@ -407,6 +439,12 @@ impl Gpu {
             Err(error) => Err(error),
         }
     }
+}
+
+/// Lets whoever got `ticket` from [`EXPECT`] use a resource that was handed over.
+pub fn take(picture: Endpoint, ticket: u64) -> Result<(u32, u32), Failure> {
+    let ([number, bytes, ..], _) = call(picture, GIVE, [ticket, 0, 0, 0], None)?;
+    Ok((number as u32, bytes as u32))
 }
 
 /// Calls the driver, again and again while it's busy.

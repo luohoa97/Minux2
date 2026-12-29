@@ -7,7 +7,7 @@ use crate::{
     connections::Connection,
     events::{Counter, Poller, Timer},
     files::{self, Failure, Kind, Name},
-    gpu::{self, Card},
+    gpu::{self, Card, Picture},
     heap,
     internet::Stream,
     lock::hold,
@@ -78,6 +78,8 @@ pub enum What {
     Memory(Rc<Memory>),
     /// The graphics card, for 3D.
     Card(Rc<Card>),
+    /// What the card drew, for others to use.
+    Picture(Picture),
     /// A program that this one started, by its number.
     Process(i32),
     /// One end of a pipe that can lead to other programs.
@@ -405,7 +407,11 @@ unsafe fn read_at(
         }
         What::Master(master) => return master.read(&open, bytes()),
         What::Signals => return Err(Failure::TryAgain),
-        What::Poller(_) | What::Listener | What::Process(_) | What::Card(_) => {
+        What::Poller(_)
+        | What::Listener
+        | What::Process(_)
+        | What::Card(_)
+        | What::Picture(_) => {
             return Err(Failure::BadArgument);
         }
     };
@@ -592,6 +598,7 @@ fn size(open: &Open) -> Result<usize, Failure> {
         What::File(file) => Ok(files::length(file.0)),
         What::Served(file) => Ok(service::with(|files| files.status(file.0, b""))?.size as usize),
         What::Memory(memory) => Ok(memory.size()),
+        What::Picture(picture) => Ok(picture.size() as usize),
         _ => Err(Failure::NotSeekable),
     }
 }
