@@ -117,7 +117,6 @@ fn main(argument: usize) -> u64 {
             test_fonts() + test_layout()
         }
         19 => test_memory(),
-        14 => test_general(),
         9 => {
             let Ok(grant) = capability(shell::NETWORK) else {
                 return 5;

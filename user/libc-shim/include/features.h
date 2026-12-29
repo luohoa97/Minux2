@@ -1,6 +1,11 @@
 #ifndef _FEATURES_H
 #define _FEATURES_H
 
+/* C++ gets all of it, as on Linux. Its own library needs that. */
+#if defined(__cplusplus) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
+
 #if defined(_ALL_SOURCE) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE 1
 #endif
