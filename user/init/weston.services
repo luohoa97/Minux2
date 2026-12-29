@@ -24,7 +24,7 @@ service compositor
 program weston
 argument caller ps2 panel login
 prompts ask-permission
-frames 1600
+frames 5800
 urgency high
 use files files
 use memory memory
@@ -36,8 +36,9 @@ log
 directory /etc/xdg/weston read
 pool
 calls gpu
+gpu gpu
 forgets
-keep answering
+keep answering-slowly
 
 service panel
 program weston-panel

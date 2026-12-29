@@ -11,6 +11,7 @@
 use crate::{
     Endpoint, Extra, Message,
     display::Color,
+    gpu3d,
     loader::add_tables,
     object::{delete, make, map, unmap},
     pool::{Account, USABLE},
@@ -31,6 +32,17 @@ pub const PICTURE: u64 = 3;
 /// Shows what changed in the picture, all of it at once. Each word is an [`Area`], and 0 is
 /// none. The caller may not change the picture until this returns.
 pub const DRAW: u64 = 4;
+
+/// Returns a number for [`crate::gpu3d::GIVE`], so that the screen can show a resource of the
+/// card instead of a picture in memory.
+pub const EXPECT: u64 = 5;
+/// Shows such a resource, or what changed in it. The words are its number, its width in the
+/// upper half and its height in the lower one, and an [`Area`]. The screen shows it until the
+/// next one, or the next [`DRAW`].
+pub const SHOW: u64 = 6;
+/// Is done with the resource with this number. The screen shows it until there is something
+/// else.
+pub const FORGET: u64 = 7;
 
 /// Reply labels.
 pub const OK: u64 = 0;
@@ -148,6 +160,8 @@ pub struct Screen {
     number: u64,
     /// The size that the screen wanted the last time.
     wanted: (u32, u32),
+    /// The size of what it shows, which can also be a resource.
+    shown: (u32, u32),
 }
 
 impl Screen {
@@ -178,6 +192,7 @@ impl Screen {
             mapped: [0; 2],
             number: 0,
             wanted: (0, 0),
+            shown: (0, 0),
         };
         let mut tries = 0;
         let [width, height, ..] = loop {
@@ -217,7 +232,7 @@ impl Screen {
         if number == 0 || number != self.number {
             self.number = 0;
             News::Lost
-        } else if size != self.size() && size == before {
+        } else if size != self.shown && size == before {
             News::Size(size.0, size.1)
         } else {
             News::Nothing
@@ -243,6 +258,7 @@ impl Screen {
         let old = match result {
             Ok([number, ..]) => {
                 (self.width, self.height) = (width, height);
+                self.shown = (width, height);
                 self.number = number;
                 self.place = new;
                 1 - new
@@ -326,6 +342,30 @@ impl Screen {
                 .add(y * self.width as usize + x)
                 .copy_from_nonoverlapping(colors.as_ptr(), colors.len());
         }
+    }
+
+    /// Lets the screen show a resource that was handed over. Returns its number.
+    pub fn take(&self, picture: Endpoint) -> Result<u32, gpu3d::Failure> {
+        let [ticket, ..] = self.ask(EXPECT, [0; 4])?;
+        gpu3d::take(picture, ticket).map(|(number, _)| number)
+    }
+
+    /// Shows such a resource instead of the picture, or what changed in it. Returns whether
+    /// that worked.
+    pub fn show(&mut self, number: u32, (width, height): (u32, u32), changed: Area) -> bool {
+        let size = u64::from(width) << 32 | u64::from(height);
+        let result = self.ask(SHOW, [number.into(), size, changed.to_word(), 0]);
+        if result.is_ok() {
+            self.shown = (width, height);
+        }
+        result.is_ok()
+    }
+
+    /// This program is done with such a resource. The screen shows it until there is something
+    /// else.
+    pub fn forget(&self, number: u32) {
+        // If the driver restarted, it knows nothing about this.
+        let _ = self.ask(FORGET, [number.into(), 0, 0, 0]);
     }
 
     /// Shows what changed. Returns whether that worked. If not, try again later, and
