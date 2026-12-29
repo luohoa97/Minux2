@@ -2,7 +2,7 @@
 //! the work, see [`rt::network`].
 //!
 //! It works after [`use_network`], and reaches only what that grant covers. There is
-//! no other way out: without a grant, everything here fails.
+//! no other way out: without a grant, or a yes from the user, everything here fails.
 
 use crate::{
     Local,
@@ -13,7 +13,7 @@ use crate::{
     lock::hold,
     news,
     posix::{EINVAL, set_errno},
-    service,
+    service, wants,
 };
 use alloc::boxed::Box;
 use core::{
@@ -51,9 +51,20 @@ pub fn use_network(grant: Endpoint) {
     GRANT.with(|this| *this = Some(grant));
 }
 
-/// Connects to the service first, if that didn't happen yet.
+/// Connects to the service first, if that didn't happen yet. If the program can ask the user
+/// for the network, this does that before.
 fn with<R>(f: impl FnOnce(&mut Internet) -> Result<R, Why>) -> Result<R, Why> {
-    let grant = GRANT.with(|grant| *grant).ok_or(Why::NotAllowed)?;
+    let grant = match GRANT.with(|grant| *grant) {
+        Some(grant) => grant,
+        None => {
+            // Another thread can have got it in the meantime.
+            let new = wants::network().map_err(|_| Why::NotAllowed)?;
+            GRANT.with(|grant| {
+                *grant = grant.or(new);
+                grant.ok_or(Why::NotAllowed)
+            })?
+        }
+    };
     INTERNET.with(|internet| {
         if internet.is_none() {
             let (space, memory) = heap::source();

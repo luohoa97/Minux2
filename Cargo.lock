@@ -78,7 +78,6 @@ dependencies = [
  "fontconfig",
  "libwayland",
  "minux-libc",
- "permissions-core",
  "pixman",
  "rt",
  "weston-toolkit",
@@ -698,6 +697,16 @@ dependencies = [
  "libc",
  "r-efi",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "give-permission"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "minux-libc",
+ "permissions-core",
+ "rt",
 ]
 
 [[package]]

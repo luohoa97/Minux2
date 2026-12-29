@@ -16,7 +16,6 @@ cairo = { path = "../cairo" }
 fontconfig = { path = "../fontconfig" }
 minux-libc = { path = "../libc" }
 libwayland = { path = "../libwayland" }
-permissions-core = { path = "core" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }
 weston-toolkit = { path = "../weston-toolkit" }
