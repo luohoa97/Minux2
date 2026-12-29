@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+start-page = { path = "start" }
 abi = { path = "../../abi" }
 files-protocol = { path = "../files/protocol" }
 kcore = { path = "../../kcore" }

@@ -141,6 +141,15 @@ pub const MAP_FILE: u64 = 32;
 
 pub const FILE_NAME: usize = 16;
 
+/// The version of Minux. The kernel and all programs are built together, and the
+/// main `Cargo.toml` has the number.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Where every program finds one page about how it was started, which it can
+/// only read. The kernel leaves it empty for the first program. The others get
+/// it from the program that starts them, as the `start-page` crate says.
+pub const START_PAGE: u64 = 0x7fff_ff10_0000;
+
 /// How exact times are, in milliseconds. Blocking syscalls never stop early,
 /// and up to two steps late, or more if other programs are busy.
 pub const CLOCK_STEP: u64 = 10;

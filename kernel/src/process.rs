@@ -110,6 +110,7 @@ fn load_init(
         let page = STACK_TOP - page * FRAME_SIZE;
         map_new(kernel, region, space, page, Access::ReadWrite)?;
     }
+    map_new(kernel, region, space, abi::START_PAGE, Access::Read)?;
     let capabilities = kernel.retype(region, Kind::Capabilities, 0)?;
     let thread = kernel.retype(region, Kind::Thread, 0)?;
     let program = Program {

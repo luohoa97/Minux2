@@ -414,6 +414,7 @@ dependencies = [
  "abi",
  "files-protocol",
  "kcore",
+ "start-page",
  "wayland",
 ]
 
@@ -463,6 +464,10 @@ dependencies = [
 
 [[package]]
 name = "snake-game"
+version = "0.1.0"
+
+[[package]]
+name = "start-page"
 version = "0.1.0"
 
 [[package]]

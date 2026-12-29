@@ -111,23 +111,38 @@ extern "C" fn getauxval(_kind: u64) -> u64 {
     0
 }
 
-#[repr(transparent)]
-struct Environment([*const c_char; 1]);
+/// What `environ` points to: C strings, and then a null pointer.
+struct Variables([*const c_char; MAX_VARIABLES + 1]);
 
-// SAFETY: it's a null pointer, and nothing changes it.
-unsafe impl Sync for Environment {}
+const MAX_VARIABLES: usize = 64;
 
-static NO_VARIABLES: Environment = Environment([null()]);
-
-#[repr(transparent)]
-struct EnvironmentPointer(*const Environment);
-
-// SAFETY: as above.
+// SAFETY: `init` requires that there is only one thread.
 unsafe impl Sync for EnvironmentPointer {}
 
-/// The environment variables, of which there are none.
+static VARIABLES: Local<Variables> = Local::new(Variables([null(); MAX_VARIABLES + 1]));
+
+// SAFETY: the strings are on the start page, which never changes.
+unsafe impl Send for Variables {}
+
+#[repr(transparent)]
+struct EnvironmentPointer(core::cell::UnsafeCell<*const *const c_char>);
+
+/// The environment variables. C code may change where this points.
 #[unsafe(no_mangle)]
-static environ: EnvironmentPointer = EnvironmentPointer(&raw const NO_VARIABLES);
+static environ: EnvironmentPointer = EnvironmentPointer(core::cell::UnsafeCell::new(null()));
+
+/// Takes the variables that this program was started with.
+pub fn set_environment() {
+    let first = VARIABLES.with(|Variables(pointers)| {
+        let all = rt::start::page().environment();
+        for (pointer, variable) in pointers[..MAX_VARIABLES].iter_mut().zip(all) {
+            *pointer = variable.as_ptr();
+        }
+        pointers.as_ptr()
+    });
+    // SAFETY: there is one thread, and nothing else uses it here.
+    unsafe { *environ.0.get() = first };
+}
 
 /// Finds a variable in `environ`.
 ///
@@ -137,7 +152,11 @@ static environ: EnvironmentPointer = EnvironmentPointer(&raw const NO_VARIABLES)
 unsafe extern "C" fn getenv(name: *const c_char) -> *const c_char {
     // SAFETY: the caller guarantees it.
     let name = unsafe { CStr::from_ptr(name) }.to_bytes();
-    let mut next = environ.0.cast::<*const c_char>();
+    // SAFETY: there is one thread.
+    let mut next = unsafe { *environ.0.get() };
+    if next.is_null() {
+        return null();
+    }
     loop {
         // SAFETY: `environ` has pointers to C strings, up to a null pointer.
         let variable = unsafe { next.read() };

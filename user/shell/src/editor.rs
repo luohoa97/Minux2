@@ -63,13 +63,8 @@ impl Editor {
     }
 
     /// Lets the user edit a line until enter. After control and C, it's empty.
-    /// Returns nothing if someone closed the window. Calls `wake` when a window's
-    /// notification got other bits.
-    pub fn read_line(
-        &mut self,
-        terminal: &mut Terminal,
-        mut wake: impl FnMut(&mut Terminal) -> Result<(), Error>,
-    ) -> Result<Option<&str>, Error> {
+    /// Returns nothing if someone closed the window.
+    pub fn read_line(&mut self, terminal: &mut Terminal) -> Result<Option<&str>, Error> {
         self.line = Line::EMPTY;
         self.cursor = 0;
         // Which line of the history is shown. The new one comes after them, and
@@ -77,10 +72,7 @@ impl Editor {
         let mut shown = self.count;
         let mut draft = Line::EMPTY;
         loop {
-            let Some(key) = terminal.read_or_wake()? else {
-                wake(terminal)?;
-                continue;
-            };
+            let key = terminal.read()?;
             match key {
                 Key::CLOSE => return Ok(None),
                 Key::ENTER => break,

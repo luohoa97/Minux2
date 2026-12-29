@@ -34,7 +34,7 @@ extern "C" fn kmain() -> ! {
         qemu::exit(qemu::ExitCode::Failure);
     }
 
-    println!("Minux {}", env!("CARGO_PKG_VERSION"));
+    println!("Minux {}", abi::VERSION);
     assert!(
         limine::base_revision_supported(),
         "bootloader does not support the requested Limine base revision"

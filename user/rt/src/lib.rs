@@ -16,7 +16,9 @@ pub mod names;
 pub mod object;
 pub mod screen;
 pub mod service;
+pub mod services;
 pub mod shell;
+pub mod start;
 pub mod text;
 
 use abi::Error;
