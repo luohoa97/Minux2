@@ -1694,7 +1694,31 @@ const TESTS: &[Test] = &[
         absolute_mouse: true,
         slow: true,
         services: Some(kde::SERVICES),
-        steps: &[Log("init: launcher is ready"), Quit],
+        steps: &[
+            Log("init: launcher is ready"),
+            // The panel, and the line above the tab in the start menu.
+            Pixel(800, 770, 0xe0_df_e0),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(700, 606, 0xeb_ec_ec),
+            Button(true),
+            Button(false),
+            // Dolphin's title bar and its list of files.
+            Point(76, 772),
+            Button(true),
+            Button(false),
+            Log("launcher: started dolphin"),
+            Pixel(330, 110, 0xf6_f5_f4),
+            Pixel(700, 400, 0xff_ff_ff),
+            Point(172, 772),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys("e c h o spc minus n spc h i ret"),
+            Terminal(280, 157, "\nhi"),
+            Quit,
+        ],
         ..Test::AS_RUN
     },
     Test {

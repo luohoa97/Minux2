@@ -32,7 +32,7 @@
 
 
 /**
- ** \file /tmp/kde-build/kf6-kholidays/src/holidayparserplan.hpp
+ ** \file holidayparserplan.hpp
  ** Define the KHolidays::parser class.
  */
 
