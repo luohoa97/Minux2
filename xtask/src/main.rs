@@ -923,11 +923,11 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("f o r spc i spc i n spc 1 spc 2 spc 3 spc 4 spc 5 spc 6 spc 7 spc 8 semicolon"),
             Keys("s e r v i c e spc r e s t a r t spc p a n e l semicolon"),
             Keys("s l e e p spc 3 semicolon e n d semicolon e c h o spc o v e r ret"),
-            Terminal(139, 159, "\nover\n"),
+            Terminal(489, 159, "\nover\n"),
             // Where nothing draws, the screen is black. So these are from the last one.
             Point(600, 750),
             Pixel(20, 20, 0x55_55_55),
