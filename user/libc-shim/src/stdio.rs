@@ -5,7 +5,7 @@ use crate::{
     descriptors::{self, AT_FDCWD, close, fail, name_at, open_path, write_bytes},
     files::Failure,
     heap::{free, malloc, realloc},
-    lock::hold,
+    lock::{self, hold},
     posix::{EINVAL, ENOSYS, errno, output, set_errno, strerror},
     shared::private_memory,
     stdlib::abort,
@@ -15,7 +15,7 @@ use core::{
     ptr::{self, null_mut},
     slice,
 };
-use libc_core::{format, scan};
+use libc_core::format;
 
 const EOF: i32 = -1;
 const ROOM: usize = 1024;
@@ -284,6 +284,48 @@ unsafe extern "C" fn fdopen(number: i32, mode: *const c_char) -> *mut Stream {
         return null_mut();
     }
     make(number)
+}
+
+/// Opens another file in place of a stream's, under the same number. Without a name it
+/// fails, because the mode of an open file can't change.
+///
+/// # Safety
+/// `stream` must be open, and the others C strings or null.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn freopen(
+    name: *const c_char,
+    mode: *const c_char,
+    stream: *mut Stream,
+) -> *mut Stream {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        (*stream).settle();
+        let flags = flags_of(CStr::from_ptr(mode).to_bytes());
+        let opened = match flags {
+            Some(flags) if !name.is_null() => {
+                name_at(AT_FDCWD, name).and_then(|name| open_path(name, flags))
+            }
+            _ => {
+                set_errno(EINVAL);
+                fclose(stream);
+                return null_mut();
+            }
+        };
+        match opened {
+            Ok(number) => {
+                descriptors::dup2(number, (*stream).number);
+                close(number);
+                ((*stream).ended, (*stream).failed) = (false, false);
+                stream
+            }
+            Err(why) => {
+                fclose(stream);
+                fail(why);
+                null_mut()
+            }
+        }
+    }
 }
 
 /// A file without a name, in this program's own memory. It's gone once it's closed.
@@ -1003,14 +1045,13 @@ unsafe extern "C" fn __assert_fail(
     abort()
 }
 
-/// # Safety
-/// As in C.
+/// Every file has the same lock.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn sscanf(from: *const c_char, format: *const c_char, mut arguments: ...) -> i32 {
-    let _lock = hold();
-    // SAFETY: the caller guarantees it.
-    unsafe {
-        let from = CStr::from_ptr(from).to_bytes();
-        scan::scan(from, CStr::from_ptr(format), &mut arguments)
-    }
+extern "C" fn flockfile(_stream: *mut Stream) {
+    lock::keep();
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn funlockfile(_stream: *mut Stream) {
+    lock::let_go();
 }

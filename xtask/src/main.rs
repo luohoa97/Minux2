@@ -6,6 +6,7 @@ mod keys;
 mod network;
 mod oci;
 mod sound;
+mod sysroot;
 mod versions;
 
 use disk::Entry;
@@ -165,6 +166,8 @@ struct Test {
     sound: Sound,
     /// Whether the system trusts the certificates of the fake internet. Only for a CD.
     trusts_fake: bool,
+    /// Whether it also has the program in `examples/c/`, built with nothing but the sysroot.
+    c_example: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -193,6 +196,7 @@ impl Test {
         network: Wire::None,
         sound: Sound::None,
         trusts_fake: false,
+        c_example: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -502,6 +506,7 @@ const TESTS: &[Test] = &[
         "printf says 42 0.50 ok",
         "fprintf says 42 0.50 ok"
     ),
+    c_test!("c-general", 14, "general: 0 failures"),
     // The checksums are what Pixman 0.46.4 gets on Linux.
     c_test!(
         "c-pixman",
@@ -834,6 +839,22 @@ const TESTS: &[Test] = &[
             // It isn't an error of the program.
             Type("false\r"),
             Serial("sh> false\r\n\x1b[0m\x1b[?25hsh> "),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "sysroot",
+        options: HEADLESS_OPTIONS,
+        c_example: true,
+        steps: &[
+            Serial("sh> "),
+            Type("hello\r"),
+            Serial("usage: hello WORD...\r\n"),
+            Type("hello kernel os minux\r"),
+            Serial("From the shortest to the longest: os minux kernel\r\n"),
+            Serial("The square root of 3 is 1.7321.\r\n"),
+            Serial(", and home is /var/users/me.\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1914,10 +1935,11 @@ fn main() -> ExitCode {
             (Some(file), Some(key)) => sign_distro(Path::new(&file), Path::new(&key)).map(|path| println!("{}", path.display())),
             _ => Err("sign needs the image, and the path of the private key".into()),
         },
+        Some("sysroot") => sysroot::make().map(|path| println!("{}", path.display())),
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|test [name]|verify>"
+            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|test [name]|verify>"
                 .into(),
         ),
     };
@@ -2266,6 +2288,18 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
+        if test.c_example {
+            let needs = root().join("examples/c/hello.needs");
+            for (path, file) in [
+                ("bin/hello", sysroot::example()?),
+                ("share/needs/hello.needs", needs),
+            ] {
+                usr.push(Entry {
+                    path: path.to_owned(),
+                    contents: Some(fs::read(file)?),
+                });
+            }
+        }
         for entry in &mut usr {
             if entry.path == "lib/os-release"
                 && let Some(contents) = &mut entry.contents

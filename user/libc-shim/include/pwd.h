@@ -4,6 +4,10 @@
 
 #include <sys/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 struct passwd {
     char *pw_name;
     char *pw_passwd;
@@ -20,3 +24,7 @@ int getpwnam_r(const char *name, struct passwd *to, char *space, size_t size,
                struct passwd **result);
 int getpwuid_r(uid_t user, struct passwd *to, char *space, size_t size,
                struct passwd **result);
+
+#ifdef __cplusplus
+}
+#endif

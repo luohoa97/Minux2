@@ -1,6 +1,10 @@
 /* Part of Minux's C library. */
 #pragma once
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* A request's number says how large its argument is, and who writes to it. */
 #define _IOC(who, type, number, size) ((who) << 30 | (size) << 16 | (type) << 8 | (number))
 #define _IO(type, number) _IOC(0u, type, number, 0)
@@ -20,3 +24,7 @@ struct winsize {
 /* Only knows the requests above, for a terminal. The one to change the size is for files
    from forkpty. */
 int ioctl(int file, unsigned long request, ...);
+
+#ifdef __cplusplus
+}
+#endif

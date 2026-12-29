@@ -7,6 +7,10 @@
 #include <sys/types.h>
 #include <time.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Only programs that start with a first thread for this can have more, see threads.rs.
  * In others, pthread_create fails, and everything else works for the one thread. */
 
@@ -40,6 +44,12 @@ int pthread_join(pthread_t thread, void **result);
 int pthread_detach(pthread_t thread);
 void pthread_exit(void *result) __attribute__((noreturn));
 pthread_t pthread_self(void);
+/* Nothing can cancel a thread. */
+#define PTHREAD_CANCEL_ENABLE 0
+#define PTHREAD_CANCEL_DISABLE 1
+/* Threads can't be cancelled here, so this fails. */
+int pthread_cancel(pthread_t thread);
+int pthread_setcancelstate(int state, int *old);
 int pthread_equal(pthread_t a, pthread_t b);
 int pthread_setname_np(pthread_t thread, const char *name);
 int pthread_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void));
@@ -66,6 +76,9 @@ int pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *how);
 int pthread_mutex_destroy(pthread_mutex_t *mutex);
 int pthread_mutex_lock(pthread_mutex_t *mutex);
 int pthread_mutex_trylock(pthread_mutex_t *mutex);
+int pthread_mutex_clocklock(pthread_mutex_t *mutex, clockid_t clock, const struct timespec *end);
+int pthread_cond_clockwait(pthread_cond_t *condition, pthread_mutex_t *mutex, clockid_t clock,
+                           const struct timespec *end);
 int pthread_mutex_timedlock(pthread_mutex_t *mutex, const struct timespec *end);
 int pthread_mutex_unlock(pthread_mutex_t *mutex);
 
@@ -87,3 +100,7 @@ int pthread_rwlock_tryrdlock(pthread_rwlock_t *lock);
 int pthread_rwlock_wrlock(pthread_rwlock_t *lock);
 int pthread_rwlock_trywrlock(pthread_rwlock_t *lock);
 int pthread_rwlock_unlock(pthread_rwlock_t *lock);
+
+#ifdef __cplusplus
+}
+#endif

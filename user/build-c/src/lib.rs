@@ -47,7 +47,13 @@ const C_FLAGS: &[&str] = &[
 ];
 
 /// The compiler brings the headers of its C++ library along.
-const CPP_FLAGS: &[&str] = &["-std=gnu++17", "-nostdinc++"];
+const CPP_FLAGS: &[&str] = &[
+    "-std=gnu++17",
+    "-nostdinc++",
+    // On most computers, those headers expect glibc.
+    "-D__GLIBC_PREREQ(major,minor)=0",
+    "-D__locale_t=locale_t",
+];
 
 /// C and C++ files that become one static library. Those that end in `.cc` or `.cpp` are C++.
 pub struct Library {
