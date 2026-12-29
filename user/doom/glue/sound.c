@@ -128,10 +128,9 @@ static int16_t limit(int32_t value) {
     return value > INT16_MAX ? INT16_MAX : value < INT16_MIN ? INT16_MIN : value;
 }
 
-/* Doom calls this for every picture. */
-static void update(void) {
-    static int32_t sums[MINUX_SOUND_AT_ONCE][2];
-    static int16_t samples[MINUX_SOUND_AT_ONCE][2];
+static void update_effects(void) {
+    static int32_t sums[MINUX_EFFECTS_AHEAD][2];
+    static int16_t samples[MINUX_EFFECTS_AHEAD][2];
     int any = 0;
     for (int i = 0; i < CHANNELS; i++) {
         any |= channels[i].sound != NULL;
@@ -139,7 +138,7 @@ static void update(void) {
     if (!any) {
         return;
     }
-    int count = minux_sound_room();
+    int count = minux_sound_room(MINUX_EFFECTS);
     for (int i = 0; i < count; i++) {
         sums[i][0] = sums[i][1] = 0;
     }
@@ -152,7 +151,13 @@ static void update(void) {
         samples[i][0] = limit(sums[i][0]);
         samples[i][1] = limit(sums[i][1]);
     }
-    minux_sound_play(samples, count);
+    minux_sound_play(MINUX_EFFECTS, samples, count);
+}
+
+/* Doom calls this for every picture. */
+static void update(void) {
+    update_effects();
+    minux_music_update();
 }
 
 static snddevice_t devices[] = {
