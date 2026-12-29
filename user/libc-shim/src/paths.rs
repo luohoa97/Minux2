@@ -1,22 +1,42 @@
-//! What changes directories: removing, moving and making things.
+//! What changes directories: removing, moving and making things. Also the current
+//! directory.
+//!
+//! Functions that end in `at` take an open directory that paths start from.
 
 use crate::{
-    descriptors::{fail, path},
-    files::{self, Failure, Kind},
+    descriptors::{AT_FDCWD, fail, get, name_at},
+    files::{self, Failure, Kind, Name},
+    heap::malloc,
     service,
+    status::status_of,
 };
-use core::ffi::c_char;
+use core::{ffi::c_char, ptr::null_mut};
 
 /// # Safety
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn unlink(name: *const c_char) -> i32 {
     // SAFETY: the caller guarantees it.
-    remove_file(unsafe { path(name) }).map_or_else(fail, |()| 0)
+    unsafe { unlinkat(AT_FDCWD, name, 0) }
 }
 
-fn remove_file(path: &[u8]) -> Result<(), Failure> {
-    match files::find(path)? {
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn unlinkat(directory: i32, name: *const c_char, flags: i32) -> i32 {
+    const AT_REMOVEDIR: i32 = 0x200;
+    let remove = match flags & AT_REMOVEDIR {
+        0 => remove_file,
+        _ => remove_directory,
+    };
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { name_at(directory, name) };
+    name.and_then(|name| remove(&name))
+        .map_or_else(fail, |()| 0)
+}
+
+fn remove_file(name: &Name) -> Result<(), Failure> {
+    match files::find(name)? {
         None => Err(Failure::NotFound),
         Some(Kind::Directory) => Err(Failure::IsDirectory),
         // Its number could stand for another file soon.
@@ -31,11 +51,13 @@ fn remove_file(path: &[u8]) -> Result<(), Failure> {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rmdir(name: *const c_char) -> i32 {
     // SAFETY: the caller guarantees it.
-    remove_directory(unsafe { path(name) }).map_or_else(fail, |()| 0)
+    let name = unsafe { name_at(AT_FDCWD, name) };
+    name.and_then(|name| remove_directory(&name))
+        .map_or_else(fail, |()| 0)
 }
 
-fn remove_directory(path: &[u8]) -> Result<(), Failure> {
-    match files::find(path)? {
+fn remove_directory(name: &Name) -> Result<(), Failure> {
+    match files::find(name)? {
         None => Err(Failure::NotFound),
         // It's only there because something is in it.
         Some(Kind::Directory) => Err(Failure::NotEmpty),
@@ -51,11 +73,11 @@ fn remove_directory(path: &[u8]) -> Result<(), Failure> {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn remove(name: *const c_char) -> i32 {
     // SAFETY: the caller guarantees it.
-    let path = unsafe { path(name) };
-    let result = match remove_file(path) {
-        Err(Failure::IsDirectory) => remove_directory(path),
+    let name = unsafe { name_at(AT_FDCWD, name) };
+    let result = name.and_then(|name| match remove_file(&name) {
+        Err(Failure::IsDirectory) => remove_directory(&name),
         result => result,
-    };
+    });
     result.map_or_else(fail, |()| 0)
 }
 
@@ -67,9 +89,23 @@ unsafe extern "C" fn remove(name: *const c_char) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> i32 {
     // SAFETY: the caller guarantees it.
-    let (from, to) = unsafe { (path(from), path(to)) };
+    unsafe { renameat(AT_FDCWD, from, AT_FDCWD, to) }
+}
+
+/// # Safety
+/// Both must be C strings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn renameat(
+    old_directory: i32,
+    from: *const c_char,
+    new_directory: i32,
+    to: *const c_char,
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    let (from, to) = unsafe { (name_at(old_directory, from), name_at(new_directory, to)) };
     let rename = || {
-        let file = match (files::find(from)?, files::find(to)?) {
+        let (from, to) = (from?, to?);
+        let file = match (files::find(&from)?, files::find(&to)?) {
             (None, _) => return Err(Failure::NotFound),
             (Some(Kind::Served(old_at, old)), Some(Kind::Served(new_at, new))) => {
                 return service::with(|files| {
@@ -83,7 +119,7 @@ unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> i32 {
             (Some(Kind::File(file)), Some(Kind::File(old))) if old == file => return Ok(()),
             (Some(Kind::File(file)), None) => file,
             (Some(Kind::File(file)), Some(_)) => {
-                remove_file(to)?;
+                remove_file(&to)?;
                 file
             }
         };
@@ -98,12 +134,145 @@ unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> i32 {
 /// # Safety
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mkdir(name: *const c_char, _mode: u32) -> i32 {
+unsafe extern "C" fn mkdir(name: *const c_char, mode: u32) -> i32 {
     // SAFETY: the caller guarantees it.
-    let result = files::find(unsafe { path(name) }).and_then(|found| match found {
+    unsafe { mkdirat(AT_FDCWD, name, mode) }
+}
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mkdirat(directory: i32, name: *const c_char, _mode: u32) -> i32 {
+    let make = |name: Name| match files::find(&name)? {
         None => Ok(()),
         Some(Kind::File(_) | Kind::Directory) => Err(Failure::Exists),
+        // A connection starts there, so it exists.
+        Some(Kind::Served(_, rest)) if rest.get().is_empty() => Err(Failure::Exists),
         Some(Kind::Served(at, rest)) => service::with(|files| files.make_directory(at, rest.get())),
-    });
-    result.map_or_else(fail, |()| 0)
+    };
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { name_at(directory, name) };
+    name.and_then(make).map_or_else(fail, |()| 0)
+}
+
+// The current directory.
+
+/// Allocates memory for the path if `to` is null.
+///
+/// # Safety
+/// `to` must be null or have room for `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getcwd(to: *mut c_char, size: usize) -> *mut c_char {
+    let name = Name::current();
+    let path = name.get();
+    // With a slash and a zero.
+    let needed = path.len() + 2;
+    let to = match to.is_null() {
+        true => malloc(needed.max(size)).cast(),
+        false if size < needed => {
+            fail(Failure::TooSmall);
+            return null_mut();
+        }
+        false => to.cast::<u8>(),
+    };
+    if to.is_null() {
+        return null_mut();
+    }
+    // SAFETY: there is room.
+    unsafe {
+        to.write(b'/');
+        to.add(1)
+            .copy_from_nonoverlapping(path.as_ptr(), path.len());
+        to.add(needed - 1).write(0);
+    }
+    to.cast()
+}
+
+fn change_directory(name: Name) -> Result<(), Failure> {
+    let is_directory = match files::find(&name)? {
+        None => return Err(Failure::NotFound),
+        Some(Kind::Directory) => true,
+        Some(Kind::File(_)) => false,
+        Some(Kind::Served(at, rest)) => {
+            service::with(|files| files.status(at, rest.get()))?.is_directory
+        }
+    };
+    if !is_directory {
+        return Err(Failure::NotDirectory);
+    }
+    name.make_current();
+    Ok(())
+}
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn chdir(name: *const c_char) -> i32 {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { name_at(AT_FDCWD, name) };
+    name.and_then(change_directory).map_or_else(fail, |()| 0)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn fchdir(number: i32) -> i32 {
+    let name = get(number).and_then(|open| open.name.ok_or(Failure::NotDirectory));
+    name.and_then(change_directory).map_or_else(fail, |()| 0)
+}
+
+// Links and special files. There are none, and nobody can make one.
+
+/// Fails for every file that exists, because none is a link.
+///
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn readlinkat(
+    directory: i32,
+    name: *const c_char,
+    _to: *mut c_char,
+    _size: usize,
+) -> isize {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { name_at(directory, name) };
+    let status = name.and_then(|name| status_of(&name));
+    fail(status.err().unwrap_or(Failure::BadArgument)) as isize
+}
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn readlink(name: *const c_char, to: *mut c_char, size: usize) -> isize {
+    // SAFETY: the caller guarantees it.
+    unsafe { readlinkat(AT_FDCWD, name, to, size) }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symlink(_to: *const c_char, _name: *const c_char) -> i32 {
+    fail(Failure::NotPermitted)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symlinkat(_to: *const c_char, _directory: i32, _name: *const c_char) -> i32 {
+    fail(Failure::NotPermitted)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn link(_from: *const c_char, _name: *const c_char) -> i32 {
+    fail(Failure::NotPermitted)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn linkat(
+    _from_directory: i32,
+    _from: *const c_char,
+    _directory: i32,
+    _name: *const c_char,
+    _flags: i32,
+) -> i32 {
+    fail(Failure::NotPermitted)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn mknodat(_directory: i32, _name: *const c_char, _mode: u32, _device: u64) -> i32 {
+    fail(Failure::NotPermitted)
 }

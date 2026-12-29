@@ -1,0 +1,13 @@
+#pragma once
+
+#include <time.h>
+
+hidden int __month_to_secs(int month, int is_leap);
+hidden long long __year_to_secs(long long year, int *is_leap);
+hidden long long __tm_to_secs(const struct tm *date);
+hidden int __secs_to_tm(long long seconds, struct tm *date);
+hidden const char *__tm_to_tzname(const struct tm *date);
+extern hidden const char __utc[];
+char *__nl_langinfo_l(int item, locale_t locale);
+size_t __strftime_l(char *restrict to, size_t size, const char *restrict format,
+                    const struct tm *restrict date, locale_t locale);

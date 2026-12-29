@@ -2,7 +2,7 @@
 
 use crate::{
     Local,
-    descriptors::{self, close, fail, open_path, path, write_bytes},
+    descriptors::{self, AT_FDCWD, close, fail, name_at, open_path, write_bytes},
     files::Failure,
     heap::{free, malloc, realloc},
     posix::{EINVAL, errno, output, set_errno, strerror},
@@ -208,12 +208,17 @@ fn flags_of(mode: &[u8]) -> Option<i32> {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fopen(name: *const c_char, mode: *const c_char) -> *mut Stream {
     // SAFETY: the caller guarantees it.
-    let (name, flags) = unsafe { (path(name), flags_of(CStr::from_ptr(mode).to_bytes())) };
+    let (name, flags) = unsafe {
+        (
+            name_at(AT_FDCWD, name),
+            flags_of(CStr::from_ptr(mode).to_bytes()),
+        )
+    };
     let Some(flags) = flags else {
         set_errno(EINVAL);
         return null_mut();
     };
-    match open_path(name, flags) {
+    match name.and_then(|name| open_path(name, flags)) {
         Ok(number) => {
             let new = make(number);
             if new.is_null() {
@@ -622,10 +627,22 @@ unsafe extern "C" fn putc(character: i32, stream: *mut Stream) -> i32 {
     unsafe { fputc(character, stream) }
 }
 
+/// Writes to `stdout`.
+fn print_all(bytes: &[u8]) -> bool {
+    OUTPUT.with(|stream| stream.write(bytes))
+}
+
+/// Writes to `stderr`.
+fn print_error(bytes: &[u8]) {
+    ERRORS.with(|stream| stream.write(bytes));
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn putchar(character: i32) -> i32 {
-    output(&[character as u8]);
-    (character as u8).into()
+    match print_all(&[character as u8]) {
+        true => (character as u8).into(),
+        false => EOF,
+    }
 }
 
 /// Prints what the last error was.
@@ -637,12 +654,12 @@ unsafe extern "C" fn perror(what: *const c_char) {
     let error = strerror(errno());
     if !what.is_null() {
         // SAFETY: the caller guarantees it.
-        output(unsafe { CStr::from_ptr(what) }.to_bytes());
-        output(b": ");
+        print_error(unsafe { CStr::from_ptr(what) }.to_bytes());
+        print_error(b": ");
     }
     // SAFETY: it's always a C string.
-    output(unsafe { CStr::from_ptr(error) }.to_bytes());
-    output(b"\n");
+    print_error(unsafe { CStr::from_ptr(error) }.to_bytes());
+    print_error(b"\n");
 }
 
 /// # Safety
@@ -661,9 +678,10 @@ unsafe extern "C" fn fputs(text: *const c_char, stream: *mut Stream) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn puts(text: *const c_char) -> i32 {
     // SAFETY: the caller guarantees it.
-    output(unsafe { CStr::from_ptr(text) }.to_bytes());
-    output(b"\n");
-    0
+    match print_all(unsafe { CStr::from_ptr(text) }.to_bytes()) && print_all(b"\n") {
+        true => 0,
+        false => EOF,
+    }
 }
 
 /// Formats text and hands it to `write`, which returns whether that worked.
@@ -724,12 +742,8 @@ pub unsafe extern "C" fn vfprintf(
 /// As in C.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vprintf(text: *const c_char, mut arguments: VaList) -> i32 {
-    let write = |bytes: &[u8]| {
-        output(bytes);
-        true
-    };
     // SAFETY: the caller guarantees it.
-    unsafe { print(text, &mut arguments, write) }
+    unsafe { print(text, &mut arguments, print_all) }
 }
 
 /// # Safety

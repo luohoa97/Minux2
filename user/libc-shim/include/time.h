@@ -19,5 +19,33 @@ struct itimerspec {
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
 
+/* There is one time zone, UTC. */
+struct tm {
+    int tm_sec;
+    int tm_min;
+    int tm_hour;
+    int tm_mday;
+    int tm_mon;
+    int tm_year;
+    int tm_wday;
+    int tm_yday;
+    int tm_isdst;
+    long tm_gmtoff;
+    const char *tm_zone;
+};
+
+time_t time(time_t *result);
+void tzset(void);
+struct tm *gmtime(const time_t *time);
+struct tm *gmtime_r(const time_t *time, struct tm *result);
+struct tm *localtime(const time_t *time);
+struct tm *localtime_r(const time_t *time, struct tm *result);
+time_t mktime(struct tm *date);
+time_t timegm(struct tm *date);
+size_t strftime(char *restrict to, size_t size, const char *restrict format,
+                const struct tm *restrict date);
+char *strptime(const char *restrict from, const char *restrict format,
+               struct tm *restrict result);
+
 int clock_gettime(clockid_t clock, struct timespec *now);
 int nanosleep(const struct timespec *time, struct timespec *left);

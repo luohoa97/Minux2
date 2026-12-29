@@ -60,6 +60,7 @@ pub extern "C" fn strerror(error: i32) -> *const c_char {
         36 => c"File name too long",
         ENOSYS => c"Function not implemented",
         39 => c"Directory not empty",
+        84 => c"Invalid or incomplete multibyte or wide character",
         88 => c"Socket operation on non-socket",
         97 => c"Address family not supported by protocol",
         98 => c"Address already in use",

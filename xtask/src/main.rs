@@ -405,6 +405,7 @@ const TESTS: &[Test] = &[
     c_test!("c-keyboard", 4, "keymap 25807 8fd0ca2d"),
     c_test!("c-waiting", 6),
     c_test!("c-wayland", 7),
+    c_test!("c-text", 8),
     Test {
         name: "c-file-service",
         options: "exit argument=15",
