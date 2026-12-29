@@ -1,0 +1,124 @@
+//! What the window shows.
+
+use crate::{Entry, check, clean};
+use alloc::{
+    string::{String, ToString},
+    vec::Vec,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub name: String,
+    pub is_directory: bool,
+}
+
+pub struct Dialog {
+    /// Who asks, as the system calls it.
+    program: String,
+    pub name: Entry,
+    /// The names of the directories that lead there from the user's own.
+    place: Vec<String>,
+    items: Vec<Item>,
+    /// Below the name: what went wrong, or a question.
+    message: String,
+    /// The message asks whether to replace the file with this name.
+    asks_to_replace: bool,
+}
+
+impl Dialog {
+    /// Starts in this directory of the user's own one.
+    pub fn new(program: String, suggestion: &[u8], place: &str) -> Self {
+        Self {
+            program,
+            name: Entry::new(clean(suggestion)),
+            place: [place.to_string()].into(),
+            items: Vec::new(),
+            message: String::new(),
+            asks_to_replace: false,
+        }
+    }
+
+    pub fn program(&self) -> &str {
+        &self.program
+    }
+
+    pub fn items(&self) -> &[Item] {
+        &self.items
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn asks_to_replace(&self) -> bool {
+        self.asks_to_replace
+    }
+
+    pub fn is_at_top(&self) -> bool {
+        self.place.is_empty()
+    }
+
+    /// The path of the directory, from the user's own one.
+    pub fn directory(&self) -> String {
+        self.place.join("/")
+    }
+
+    /// The path of the file, once its name is fine. Otherwise, the message says why not.
+    pub fn file(&mut self) -> Option<String> {
+        if let Err(why) = check(self.name.text()) {
+            self.say(why);
+            return None;
+        }
+        let mut parts = self.place.clone();
+        parts.push(self.name.text().into());
+        Some(parts.join("/"))
+    }
+
+    /// Goes to the directory above. Never leaves the user's own one.
+    pub fn go_up(&mut self) {
+        self.place.pop();
+        self.changed();
+    }
+
+    /// Goes into a directory, or takes the name of a file. Returns whether it's another
+    /// directory now.
+    pub fn choose(&mut self, item: usize) -> bool {
+        let Some(item) = self.items.get(item).cloned() else {
+            return false;
+        };
+        self.changed();
+        if item.is_directory {
+            self.place.push(item.name);
+        } else {
+            self.name = Entry::new(item.name);
+        }
+        item.is_directory
+    }
+
+    /// Takes what is in the directory. Directories come first, and hidden files not at all.
+    pub fn show(&mut self, mut items: Vec<Item>) {
+        items.retain(|item| !item.name.starts_with('.'));
+        items.sort_by_cached_key(|item| {
+            let name = item.name.to_lowercase();
+            (!item.is_directory, name, item.name.clone())
+        });
+        self.items = items;
+    }
+
+    pub fn say(&mut self, message: &str) {
+        self.message = message.into();
+        self.asks_to_replace = false;
+    }
+
+    /// There is a file with this name.
+    pub fn ask_to_replace(&mut self) {
+        self.message = ["Replace the ", self.name.text(), " that is there?"].concat();
+        self.asks_to_replace = true;
+    }
+
+    /// The name or the directory is another one, so what the message says is old. A yes to
+    /// replace one file must not count for another.
+    pub fn changed(&mut self) {
+        self.say("");
+    }
+}

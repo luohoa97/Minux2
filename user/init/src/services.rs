@@ -568,10 +568,15 @@ const BROWSER: Service = Service {
             role: "network",
             provider: "net",
         },
+        Use {
+            role: "picker",
+            provider: "picker",
+        },
     ],
     environment: &[("HOME", "/var/users/me"), ("LANG", "C.UTF-8")],
     extras: &[
         Extra::Window,
+        Extra::AskForFiles,
         Extra::OwnSpace,
         Extra::Memory(64),
         Extra::Network("internet"),
@@ -606,6 +611,31 @@ const WESTON_TERMINAL: Service = Service {
     // loaded its fonts.
     keep: Keep::Running,
     ..TERMINAL_WINDOW
+};
+
+/// Asks the user where to save something, for programs that must not see their files. It
+/// only has a window while it asks.
+const PICKER: Service = Service {
+    name: "picker",
+    file: &[],
+    loaded: Some("picker"),
+    argument: 0,
+    // Newer compilers make its program larger.
+    frames: 1600,
+    uses: &[USES_WESTON[0], FROM_FILES, FROM_POOL],
+    environment: &[("XDG_RUNTIME_DIR", "/var/run"), ("HOME", "/var/users/me")],
+    extras: &[
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::OwnEndpoint,
+        Extra::Log,
+        Extra::Directory("/var/users", READ_WRITE),
+        FONTS,
+        FONT_SETTINGS,
+        Extra::Pool,
+    ],
+    keep: Keep::AnsweringSlowly,
+    ..NAME_SERVER
 };
 
 /// What the shell in a terminal of Weston uses.
@@ -699,6 +729,18 @@ const MORE_TERMINAL: Service = Service {
     ..WESTON_TERMINAL
 };
 
+/// What a terminal uses where there is a panel. It starts after that, because otherwise its
+/// window could be under the panel. When the panel crashes, the terminal stays.
+const AFTER_PANEL: &[Use] = &[
+    USES_WESTON[0],
+    FROM_FILES,
+    FROM_POOL,
+    Use {
+        role: "panel",
+        provider: "panel",
+    },
+];
+
 /// What people get, with Weston instead of Easton. It starts without any window.
 pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
@@ -710,6 +752,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         keep: Keep::WhenAsked,
+        uses: AFTER_PANEL,
         ..WESTON_TERMINAL
     },
     Service {
@@ -725,34 +768,38 @@ pub const WESTON_DESKTOP: &[Service] = &[
     SOUND_SERVICE,
     Service {
         name: "terminal-2",
+        uses: AFTER_PANEL,
         ..MORE_TERMINAL
     },
     Service {
         name: "fish-2",
-        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound"),
+        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound", "picker": "picker"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
     Service {
         name: "terminal-3",
+        uses: AFTER_PANEL,
         ..MORE_TERMINAL
     },
     Service {
         name: "fish-3",
-        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound"),
+        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound", "picker": "picker"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
     Service {
         name: "terminal-4",
+        uses: AFTER_PANEL,
         ..MORE_TERMINAL
     },
     Service {
         name: "fish-4",
-        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound"),
+        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound", "picker": "picker"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
+    PICKER,
     BROWSER,
     MEMORY_SERVICE,
 ];
@@ -783,7 +830,7 @@ pub const LABWC_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-2",
-        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound"),
+        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound", "picker": "picker"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
@@ -793,7 +840,7 @@ pub const LABWC_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-3",
-        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound"),
+        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound", "picker": "picker"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
@@ -803,10 +850,11 @@ pub const LABWC_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-4",
-        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound"),
+        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound", "picker": "picker"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
+    PICKER,
     MEMORY_SERVICE,
 ];
 
@@ -820,7 +868,10 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
         extras: &online_panel_extras(&[WESTON_TERMINAL.name]),
         ..WESTON_PANEL
     },
-    WESTON_TERMINAL,
+    Service {
+        uses: AFTER_PANEL,
+        ..WESTON_TERMINAL
+    },
     Service {
         keep: Keep::Once,
         ..WESTON_FISH
@@ -832,7 +883,38 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NETWORK_SERVICE,
     SOUND_CARD_DRIVER,
     SOUND_SERVICE,
+    PICKER,
     BROWSER,
+    MEMORY_SERVICE,
+];
+
+/// With a browser that doesn't get enough memory to start, and nothing else that it needs.
+pub const WESTON_CRAMPED: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    WESTON,
+    Service {
+        extras: &online_panel_extras(&[WESTON_TERMINAL.name]),
+        ..WESTON_PANEL
+    },
+    Service {
+        uses: AFTER_PANEL,
+        ..WESTON_TERMINAL
+    },
+    Service {
+        keep: Keep::Once,
+        ..OFFLINE_WESTON_FISH
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    Service {
+        // Enough for the program or for its extra memory, but not for both.
+        frames: 3000,
+        uses: USES_WESTON,
+        extras: &[Extra::Window, Extra::OwnSpace, Extra::Memory(2900)],
+        ..BROWSER
+    },
     MEMORY_SERVICE,
 ];
 
@@ -842,7 +924,10 @@ pub const WESTON_ONCE: &[Service] = &[
     WESTON_INPUT_DRIVER,
     WESTON,
     WESTON_PANEL,
-    WESTON_TERMINAL,
+    Service {
+        uses: AFTER_PANEL,
+        ..WESTON_TERMINAL
+    },
     Service {
         keep: Keep::Once,
         ..OFFLINE_WESTON_FISH
@@ -1105,11 +1190,17 @@ const EASTON_FISH: Service = Service {
     ..SERIAL_FISH
 };
 
+/// The same with a picker, for a desktop with a browser.
+const fn weston_fish_extras() -> [Extra<'static>; 13] {
+    let [a, b, c, d, e, f, g, h, i, j, k, l] = desktop_fish_extras();
+    [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Picker]
+}
+
 /// This also says which browser opens links.
 const WESTON_FISH: Service = Service {
-    uses: uses_terminal!("terminal", "network": "net", "sound": "sound"),
+    uses: uses_terminal!("terminal", "network": "net", "sound": "sound", "picker": "picker"),
     environment: &fish_environment_with(("BROWSER", "netsurf")),
-    extras: &desktop_fish_extras(),
+    extras: &weston_fish_extras(),
     ..EASTON_FISH
 };
 

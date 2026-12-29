@@ -24,7 +24,7 @@ cargo xtask toolchain # the same for programs in Rust
 cargo xtask test snake # only the tests with this in their name
 ```
 
-`run` gives Minux 2 GB of memory, and boots into fish in a window. Type `snake` or `doom` to play, or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
+`run` gives Minux 2 GB of memory and four CPUs, or as many as your computer has if that's fewer, and boots into fish in a window. Type `snake` or `doom` to play, or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
 `run` also connects Minux to the internet, through QEMU. Try `ping example.com`, `curl https://example.com/` or `netsurf example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `curl` and `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but they can't follow a link to any other. The browser, `netsurf`, can reach every public computer, but none in your own network. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it. One test builds a C program, for which it needs `make`.
 
@@ -56,6 +56,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
+| `user/picker/` | The file picker, which asks the user where to save something, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
 | `examples/rust/` | A small program in Rust, to start your own from. `xtask/src/toolchain.rs` has the target |
@@ -96,6 +97,14 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
 | `xtask/` | Build, image, run and test commands, and the fake internet for tests |
 
+## CPUs
+
+`cargo xtask run --cores 2` gives Minux two CPUs. It uses up to 16 and leaves the rest off. `--cores 1` helps to find out whether a bug has to do with several CPUs. Tests have one CPU if they check a single part, and four if they boot what people get. `cargo xtask test --cores 4` gives four to all of them, except for the `stress` tests, which always have one, two and four.
+
+Programs run on all CPUs at once, but the kernel runs on one at a time. A CPU takes the kernel's only lock when a program makes a syscall or an interrupt arrives, and gives it back when it returns to a program or has nothing to do. All CPUs take the next thread from the same queue. When memory is taken from a program, the kernel first makes every CPU that runs the program forget it, and when a program is killed while it runs, its CPU drops it before its memory is used again.
+
+The first CPU handles the interrupts of all devices. A program with a single thread doesn't get faster with more CPUs.
+
 ## What Kani proves
 
 Each proof starts from any valid state and shows that one operation is correct and leaves the state valid. So the property holds after any number of operations, for a table of the stated size.
@@ -120,7 +129,7 @@ Each proof starts from any valid state and shows that one operation is correct a
 | When a server ends, its caller is released, and when an endpoint or notification is destroyed, no thread stays blocked on it | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
-The proofs don't cover asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
 
 ## Easton
 
@@ -167,8 +176,21 @@ The round button in the panel opens it, or `netsurf example.com` in the shell. I
 - There is no JavaScript, so it's for simple pages. Pictures can be JPEG, PNG, GIF or BMP, but not WebP or SVG.
 - It has a few built-in fonts made of pixels.
 - Its needs say `network internet`. That is every public address, and none in a private network: a web page can't make it talk to your router. No other program has this.
-- From your files, it can only reach `~/.netsurf`. Cookies are there, and `log` in there says what went wrong if it doesn't start. It can't save pages.
+- From your files, it can only reach `~/.netsurf`. Cookies are there, and `log` in there says what went wrong if it doesn't start.
+- When you click a link to a file, the [file picker](#the-file-picker) asks where to save it. The bar at the bottom of NetSurf's window says how it goes. It can't save pages. If you close NetSurf before a download ends, only a part of the file is there.
 - NetSurf is under the GPL, version 2 only, so nothing under the GPL 3 or only under the Apache License may be built into it.
+
+## The file picker
+
+A program that wants to save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That shows a window with your files, you pick a place and a name, and the program gets a capability to write to that one file. It doesn't learn where the file is or what you called it, and it can't see what else is there.
+
+- A program can only ask if its `.needs` file has a line `picker`. So far, only NetSurf's does.
+- The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program.
+- The program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
+- It never replaces a file unless you click on "Replace". Then the old one is gone at once, even if the new one never arrives.
+- It shows one window at a time, and others wait. When the program ends, its window closes.
+- If the picker itself crashes, it starts again, but so do the shells and the browser, as with the network service.
+- In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages. There is only saving so far, not opening.
 
 ## Doom
 

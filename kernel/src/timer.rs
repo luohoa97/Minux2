@@ -1,9 +1,9 @@
 //! The 100 Hz tick, from the legacy timer (PIT) and interrupt controller (PIC).
-//! They are simpler than the APIC, and enough for one CPU.
+//! They are simpler than the APIC. Only the first CPU gets the tick, and passes it on
+//! to those that should switch threads.
 
 use crate::{
-    cpu, interrupts, limine,
-    memory::Memory,
+    apic, interrupts, limine,
     port::{inb, outb},
     trap::IRQ_BASE,
 };
@@ -17,20 +17,14 @@ const PIT_COMMAND: u16 = 0x43;
 
 const TIMER_LINE: u16 = 0;
 
-const APIC_BASE_MSR: u32 = 0x1b;
-/// The local APIC's LINT0 input, which the legacy controller is wired to.
-const APIC_LINT0: usize = 0x350;
-/// Pass the interrupt through and take its vector from the legacy controller.
-const APIC_EXTERNAL: u32 = 0x700;
-
 static TICKS: AtomicU64 = AtomicU64::new(0);
 static DATE_AT_BOOT: AtomicU64 = AtomicU64::new(0);
 
 /// Starts the tick. Interrupts arrive once the kernel turns them on.
 ///
 /// # Safety
-/// Call once, with interrupts off, after [`crate::trap::init`].
-pub unsafe fn init(memory: &mut Memory) {
+/// Call once, with interrupts off, after [`crate::trap::init_cpu`] and [`apic::init`].
+pub unsafe fn init() {
     DATE_AT_BOOT.store(limine::date_at_boot().unwrap_or(0), Ordering::Relaxed);
     // SAFETY: the caller loaded the IDT, which has gates for all 16 lines. The
     // remaining writes only program the timer and interrupt controllers.
@@ -38,9 +32,7 @@ pub unsafe fn init(memory: &mut Memory) {
         interrupts::init(IRQ_BASE);
         interrupts::unmask(TIMER_LINE);
 
-        // Limine leaves this input masked.
-        let apic = memory.map_device(apic_base());
-        apic.byte_add(APIC_LINT0).write_volatile(APIC_EXTERNAL);
+        apic::accept_legacy_interrupts();
 
         let divisor = (PIT_FREQUENCY + TICKS_PER_SECOND / 2) / TICKS_PER_SECOND;
         let [low, high, ..] = divisor.to_le_bytes();
@@ -48,12 +40,6 @@ pub unsafe fn init(memory: &mut Memory) {
         outb(PIT_CHANNEL_0, low);
         outb(PIT_CHANNEL_0, high);
     }
-}
-
-/// The physical address of the local APIC's registers.
-fn apic_base() -> u64 {
-    // SAFETY: every x86-64 CPU has this register. The low 12 bits are flags.
-    unsafe { cpu::read_msr(APIC_BASE_MSR) & !0xfff }
 }
 
 pub fn on_interrupt() {
