@@ -1415,6 +1415,9 @@ const TESTS: &[Test] = &[
             ),
             Keys("l o n g ret"),
             Pixel(600, 500, 0x20_30_50),
+            // The JPEG picture there has two halves.
+            Pixel(200, 280, 0x3c_a0_dc),
+            Pixel(200, 380, 0xe6_79_1e),
             Move(0, 200),
             Wheel(30),
             Pixel(600, 500, 0xa0_40_80),

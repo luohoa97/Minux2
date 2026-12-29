@@ -57,6 +57,7 @@ const NEXT: &str = r#"<!DOCTYPE html>
 const LONG: &str = r#"<!DOCTYPE html>
 <html><head><title>A long page</title></head>
 <body style="background: #203050; color: white"><h1>Look below</h1>
+<p><img src="/picture.jpg" width="200" height="200"></p>
 <div style="height: 1500px"></div>
 <div style="height: 1500px; background: #a04080">Here is the end.</div></body></html>
 "#;
@@ -403,6 +404,7 @@ impl Visitor {
             "/long" => ("200 OK", LONG.into()),
             "/style.css" => ("200 OK", STYLE.into()),
             "/picture.gif" => ("200 OK", PICTURE.into()),
+            "/picture.jpg" => ("200 OK", include_bytes!("picture.jpg").into()),
             "/away" => ("302 Found\r\nLocation: http://two.example.com/", Vec::new()),
             _ => ("404 Not Found", b"There is nothing here\n".to_vec()),
         };
@@ -412,6 +414,7 @@ impl Visitor {
             "/page" | "/long" | "/next" | "/next?A_b" => "text/html",
             "/style.css" => "text/css",
             "/picture.gif" => "image/gif",
+            "/picture.jpg" => "image/jpeg",
             _ => "text/plain",
         };
         let length = body.len() + if self.rude { 100 } else { 0 };

@@ -36,6 +36,7 @@ const NETSURF: &[&str] = &[
     "-DWITH_BMP",
     "-DWITH_CURL",
     "-DWITH_GIF",
+    "-DWITH_JPEG",
     "-DWITH_NSPSL",
     "-DWITH_PNG",
     "-DWITH_UTF8PROC",
@@ -71,6 +72,7 @@ fn main() {
     netsurf = netsurf
         .include("generated/include")
         .uses("curl")
+        .uses("jpeg")
         .uses("png")
         .uses("zlib");
     for (name, _) in LIBRARIES {

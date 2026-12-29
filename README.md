@@ -71,6 +71,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
 | `user/zlib/`, `user/libpng/` | [zlib](https://zlib.net) 1.3.1 and [libpng](http://www.libpng.org/pub/png/libpng.html) 1.6.57, for PNG pictures. Cairo and NetSurf need them |
+| `user/libjpeg/` | [libjpeg-turbo](https://libjpeg-turbo.org) 3.2.2, for JPEG pictures, without its assembly. NetSurf needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/weston-settings/` | Finds Weston's settings, or the first ones if those are bad |
 | `user/weston-toolkit/`, `user/weston-panel/`, `user/weston-terminal/` | What Weston's own programs share, the one that draws the panel and the background, and the terminal. Their code is in `user/weston/source/` |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
@@ -138,7 +139,7 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 
 `netsurf example.com` opens a web page in a window. It only runs with Weston.
 
-- There is no JavaScript, so it's for simple pages. Pictures can be PNG, GIF or BMP, but not JPEG, WebP or SVG.
+- There is no JavaScript, so it's for simple pages. Pictures can be JPEG, PNG, GIF or BMP, but not WebP or SVG.
 - It has a few built-in fonts made of pixels.
 - Its needs say `network internet`. That is every public address, and none in a private network: a web page can't make it talk to your router. No other program has this.
 - From your files, it can only reach `~/.netsurf`. Cookies are there, and `log` in there says what went wrong if it doesn't start. It can't save pages.
@@ -294,6 +295,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Toybox](user/toybox/source/LICENSE) has the 0BSD license.
 - [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.
 - [NetSurf](user/netsurf/source/netsurf/COPYING) has the GPL, version 2 only. The libraries it comes with, beside it in `user/netsurf/source/`, are under the MIT license, and so is what we added.
+- [libjpeg-turbo](user/libjpeg/source/LICENSE.md) has the license of the Independent JPEG Group and the 3-clause BSD license. This software is based in part on the work of the Independent JPEG Group.
 - [curl](user/curl/source/COPYING) has its own license, much like the MIT one.
 - The [list of trusted certificates](image/usr/share/certificates/README) is Mozilla's, under the Mozilla Public License 2.0.
 - For Doom and its data, see [Doom](#doom).

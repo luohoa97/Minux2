@@ -15,6 +15,7 @@ use cairo as _;
 use core::ffi::{CStr, c_char, c_int};
 use curl as _;
 use libc_shim::{compositor::use_compositor, files, internet::use_network};
+use libjpeg as _;
 use libpng as _;
 use libwayland as _;
 use pixman as _;
