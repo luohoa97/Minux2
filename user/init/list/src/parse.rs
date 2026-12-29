@@ -337,6 +337,8 @@ fn read_line<'a>(
                 "services" => Extra::Services,
                 "sound" => Extra::Sound,
                 "window" => Extra::Window,
+                "picker" => Extra::Picker,
+                "ask-for-files" => Extra::AskForFiles,
                 "restart" => Extra::Restart,
                 "power" => Extra::Power,
                 "virtio-interrupt" => Extra::VirtioInterrupt,

@@ -2106,6 +2106,116 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "weston-netsurf-download",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Terminal(139, 159, "> _"),
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash f i l e s ret"),
+            Pixel(600, 500, 0xff_e0_a0),
+            Pixel(300, 240, 0x30_60_c0),
+            // The picker's window covers the page.
+            Move(-979, -559),
+            Button(true),
+            Button(false),
+            Pixel(700, 300, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(700, 300, 0xff_e0_a0),
+            // The same file again, now that there is one with this name. Weston puts the
+            // window somewhere else.
+            Button(true),
+            Button(false),
+            Pixel(1000, 550, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(650, 680, 0xbf_26_19),
+            // Only the button replaces it.
+            Keys("ret"),
+            Move(1017, 438),
+            Button(true),
+            Button(false),
+            Pixel(800, 450, 0xff_e0_a0),
+            Move(-274, -582),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "> _"),
+            Keys("c l e a r semicolon l s spc minus shift-a spc shift-d o w n l o a d s ret"),
+            Terminal(139, 159, "hello\\ you.zip\n"),
+            Keys("c l e a r semicolon c a t spc shift-d o w n l o a d s slash shift-8 ret"),
+            Terminal(139, 159, "This is a file\n"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "weston-netsurf-download-odd",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(139, 159, "> _"),
+            // From the panel, so init introduces it to the picker instead of fish.
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            Pixel(300, 300, 0xff_ff_ff),
+            Point(500, 125),
+            Button(true),
+            Button(false),
+            Keys("end"),
+            Keys("backspace backspace backspace backspace backspace backspace backspace backspace"),
+            Keys("backspace backspace backspace backspace backspace backspace backspace backspace"),
+            Keys("backspace backspace backspace backspace backspace backspace backspace backspace"),
+            Keys("backspace backspace backspace backspace backspace backspace backspace backspace"),
+            Keys("backspace backspace backspace backspace backspace backspace backspace backspace"),
+            Keys("e x a m p l e dot c o m slash f i l e s ret"),
+            Pixel(600, 500, 0xff_e0_a0),
+            Pixel(300, 240, 0x30_60_c0),
+            // The name that the server sends for this one leads out of the directory.
+            Point(121, 314),
+            Button(true),
+            Button(false),
+            Pixel(700, 300, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(700, 300, 0xff_e0_a0),
+            // A large one.
+            Point(121, 462),
+            Button(true),
+            Button(false),
+            Pixel(1000, 550, 0xff_ff_ff),
+            Keys("ret"),
+            Pixel(800, 450, 0xff_e0_a0),
+            // This one breaks off. That's the N of "Not saved", instead of the S of "Saved".
+            Point(121, 388),
+            Button(true),
+            Button(false),
+            Pixel(79, 701, 0x00_00_00),
+            Point(864, 97),
+            Button(true),
+            Button(false),
+            Log("init: browser finished: Exited(0)"),
+            Keys("c l e a r semicolon c d spc shift-d o w n l o a d s semicolon"),
+            Keys("l s spc minus shift-a semicolon w c spc minus c spc shift-8 ret"),
+            Terminal(
+                139,
+                159,
+                "evil.zip  large.zip\n     17 evil.zip\n 300000 large.zip\n",
+            ),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         // A program that can't start must not take the others along.
         name: "weston-cramped",
         options: "exit argument=50",
@@ -3025,6 +3135,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "sound-core",
         "--package",
+        "picker-core",
+        "--package",
         "build-c",
         "--package",
         "xtask",
@@ -3556,14 +3668,27 @@ const C_TESTS: &[&str] = &["ctests"];
 /// The shell.
 const FISH: &[&str] = &["fish"];
 /// The desktop that people get: the compositor, its program for the panel and the
-/// background, its terminal and the shell.
-const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal", "fish"];
+/// background, its terminal, the shell, and what asks people where to save something.
+const WESTON: &[&str] = &[
+    "weston",
+    "weston-panel",
+    "weston-terminal",
+    "fish",
+    "picker",
+];
 
 /// The other compositor, with the same terminal and shell.
-const LABWC: &[&str] = &["labwc", "weston-terminal", "fish"];
+const LABWC: &[&str] = &["labwc", "weston-terminal", "picker", "fish"];
 const LABWC_AND_C_TESTS: &[&str] = &["labwc", "ctests"];
 /// What distros can choose from.
-const DISTRO: &[&str] = &["weston", "weston-panel", "weston-terminal", "labwc", "fish"];
+const DISTRO: &[&str] = &[
+    "weston",
+    "weston-panel",
+    "weston-terminal",
+    "picker",
+    "labwc",
+    "fish",
+];
 
 /// The large programs for what people can start.
 fn own_programs(options: &str) -> &'static [&'static str] {

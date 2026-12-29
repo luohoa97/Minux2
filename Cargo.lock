@@ -999,6 +999,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "picker"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "cairo",
+ "fontconfig",
+ "libc-shim",
+ "libwayland",
+ "picker-core",
+ "pixman",
+ "rt",
+ "weston-toolkit",
+ "xkbcommon",
+]
+
+[[package]]
+name = "picker-core"
+version = "0.1.0"
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
