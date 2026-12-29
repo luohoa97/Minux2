@@ -9,7 +9,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     let mut seen = BTreeSet::new();
     for header in ["EGL/egl.h", "GLES3/gl32.h"] {
-        let path = Path::new("source/include").join(header);
+        let path = Path::new("../mesa/source/include").join(header);
         println!("cargo::rerun-if-changed={}", path.display());
         for line in fs::read_to_string(path)?.lines() {
             let line = line.trim();
@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let file = Path::new(&env::var("OUT_DIR")?).join("nothing.c");
     fs::write(&file, code)?;
     Library::new()
-        .include("source/include")
+        .include("../mesa/source/include")
         .flag("-Wno-unused-parameter")
         .file(&file)
         .compile("nogl");

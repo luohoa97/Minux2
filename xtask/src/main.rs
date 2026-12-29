@@ -6123,7 +6123,9 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     let archive = dir.join("archive");
     check(
         Command::new("curl")
-            .args(["-fsSL", "-o"])
+            .args(["-fsSL", "--retry", "5", "--connect-timeout", "20"])
+            // Some servers stop in the middle and say nothing.
+            .args(["--speed-time", "20", "--speed-limit", "1000", "-o"])
             .arg(&archive)
             .arg(url),
     )?;

@@ -8,3 +8,9 @@ directory /etc/xdg
 directory /etc/fonts
 # It's the file manager.
 directory ~
+# Each window has a name below this one.
+bus own org.kde.dolphin
+bus own org.kde.dolphin.*
+bus own org.freedesktop.FileManager1
+bus talk org.kde.*
+bus talk org.freedesktop.Notifications

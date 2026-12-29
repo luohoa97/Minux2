@@ -1554,7 +1554,7 @@ const FILE_SERVICE: Service = Service {
     name: "files",
     file: FILES,
     // Most of it is for the contents of files, about 16 MB.
-    frames: 7200,
+    frames: 9000,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,

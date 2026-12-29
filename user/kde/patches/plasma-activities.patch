@@ -7,7 +7,7 @@ index b11e2dc..424f713 100644
      switch (status) {
      case Manager::NotRunning:
 -        m_status = Consumer::NotRunning;
-+        // There is no D-Bus on Minux yet, so there is always this one activity.
++        // There is no daemon for activities on Minux, so there is always this one.
 +        m_currentActivity = QStringLiteral("6d696e75-7800-4000-8000-000000000001");
 +        m_activities.clear();
 +        m_activities << ActivityInfo(m_currentActivity, QStringLiteral("Default"), QString(), QString());

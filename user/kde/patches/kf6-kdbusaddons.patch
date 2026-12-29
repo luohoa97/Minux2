@@ -1,5 +1,5 @@
 diff --git a/src/kdbusservice.cpp b/src/kdbusservice.cpp
-index 1fd49bd..ef4e8d9 100644
+index 1fd49bd..9994084 100644
 --- a/src/kdbusservice.cpp
 +++ b/src/kdbusservice.cpp
 @@ -106,7 +106,8 @@ public:
@@ -7,8 +7,18 @@ index 1fd49bd..ef4e8d9 100644
          }
  
 -        if (!d->registered && ((options & KDBusService::NoExitOnFailure) == 0)) {
-+        // Minux has no bus yet. Then nobody else could know the name anyway.
++        // Not every system has a bus on Minux. Then nobody else could know the name anyway.
 +        if (bus && !d->registered && ((options & KDBusService::NoExitOnFailure) == 0)) {
              qCCritical(KDBUSADDONS_LOG) << qPrintable(d->errorMessage);
              exit(1);
          }
+@@ -121,7 +122,8 @@ private:
+         objectPath.replace(QLatin1Char('-'), QLatin1Char('_')); // see spec change at https://bugs.freedesktop.org/show_bug.cgi?id=95129
+ 
+         if (options & KDBusService::Multiple) {
+-            const bool inSandbox = QFileInfo::exists(QStringLiteral("/.flatpak-info"));
++            // As in a sandbox, a program on Minux knows no number of its own.
++            const bool inSandbox = true;
+             if (inSandbox) {
+                 d->serviceName += QStringLiteral(".kdbus-")
+                     + QDBusConnection::sessionBus().baseService().replace(QRegularExpression(QStringLiteral("[\\.:]")), QStringLiteral("_"));
