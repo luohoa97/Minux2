@@ -41,6 +41,11 @@ const WESTON_OPTIONS: &str = "argument=19";
 /// Starts the shell at the second serial port, without any screen.
 const HEADLESS_OPTIONS: &str = "argument=21";
 
+/// How much memory people get.
+const MEMORY: &str = "2G";
+/// Less, so that tests notice when something needs a lot more than before.
+const TEST_MEMORY: &str = "128M";
+
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
 const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
@@ -76,8 +81,10 @@ enum Step {
     Shake(usize),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
+    /// Turns the computer off.
+    Quit,
 }
-use Step::{Button, Keys, Log, Move, Pixel, Point, Screen, Serial, Shake, Type, Window};
+use Step::{Button, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Type, Window};
 
 struct Test {
     name: &'static str,
@@ -93,6 +100,8 @@ struct Test {
     /// Whether QEMU says where the mouse is, as it does for people. Otherwise it
     /// says how far it moved, as a real PS/2 mouse does.
     absolute_mouse: bool,
+    /// Whether it has as much memory as with `cargo xtask run`.
+    as_run: bool,
     /// Whether the image has Doom.
     doom: bool,
     /// Whether there is the disk with `/usr`. Nobody can write to it.
@@ -118,12 +127,23 @@ impl Test {
         second_output: &[],
         steps: &[],
         absolute_mouse: false,
+        as_run: false,
         doom: false,
         system: false,
         damages_system: false,
         disk: false,
         crashes_disk: false,
         second_run: &[],
+    };
+
+    /// These go on until someone turns the computer off.
+    const AS_RUN: Self = Self {
+        exit: 0,
+        absolute_mouse: true,
+        as_run: true,
+        system: true,
+        disk: true,
+        ..Self::DEFAULT
     };
 
     /// The large program that only the image of this test has, if any.
@@ -550,6 +570,38 @@ const TESTS: &[Test] = &[
             Keys("a"),
         ],
         ..Test::DEFAULT
+    },
+    // What people get with `cargo xtask run`, with the same options.
+    Test {
+        name: "run",
+        steps: &[Window(SHELL.0, SHELL.1, "sh> _"), Quit],
+        doom: true,
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "weston-run",
+        options: WESTON_OPTIONS,
+        steps: &[Window(320, 171, "sh> _"), Quit],
+        doom: true,
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "console-run",
+        options: CONSOLE_OPTIONS,
+        steps: &[Screen("sh> _"), Quit],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "headless-run",
+        options: HEADLESS_OPTIONS,
+        steps: &[Serial("sh> "), Quit],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "blood-run",
+        options: BLOOD_OPTIONS,
+        steps: &[Log("init: greeter is ready"), Quit],
+        ..Test::AS_RUN
     },
     Test {
         name: "shell",
@@ -1113,6 +1165,7 @@ fn run(name: &str, options: &str) -> Result<()> {
     }
     let mut qemu = qemu(
         &iso,
+        MEMORY,
         true,
         &[Drive::writable(&disk), Drive::read_only(&system_disk())],
     );
@@ -1131,7 +1184,12 @@ fn run(name: &str, options: &str) -> Result<()> {
                 .args(["-chardev", "stdio,mux=on,signal=off,id=terminal"])
                 .arg("-serial")
                 .arg(format!("file:{}", log.display()))
-                .args(["-serial", "chardev:terminal", "-mon", "chardev=terminal"]),
+                .args([
+                    "-serial",
+                    "chardev:terminal",
+                    "-monitor",
+                    "chardev:terminal",
+                ]),
         );
     }
     if can_open_windows() {
@@ -1144,7 +1202,7 @@ fn run(name: &str, options: &str) -> Result<()> {
     check(
         qemu.args(["-chardev", "stdio,mux=on,signal=off,id=terminal"])
             .args(["-serial", "chardev:terminal", "-serial", "chardev:terminal"])
-            .args(["-mon", "chardev=terminal"]),
+            .args(["-monitor", "chardev:terminal"]),
     )
 }
 
@@ -1296,7 +1354,8 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
         fs::write(log, "")?;
     }
     let socket = control_socket(iso);
-    let mut qemu = qemu(iso, test.absolute_mouse, disks)
+    let memory = if test.as_run { MEMORY } else { TEST_MEMORY };
+    let mut qemu = qemu(iso, memory, test.absolute_mouse, disks)
         .arg("-qmp")
         .arg(format!("unix:{},server=on,wait=off", socket.display()))
         .args(["-display", "none"])
@@ -1450,7 +1509,7 @@ impl<'a> Drive<'a> {
     }
 }
 
-fn qemu(iso: &Path, absolute_mouse: bool, disks: &[Drive]) -> Command {
+fn qemu(iso: &Path, memory: &str, absolute_mouse: bool, disks: &[Drive]) -> Command {
     let mut command = Command::new("qemu-system-x86_64");
     command
         .args([
@@ -1466,7 +1525,7 @@ fn qemu(iso: &Path, absolute_mouse: bool, disks: &[Drive]) -> Command {
             "-smp",
             "1",
             "-m",
-            "128M",
+            memory,
         ])
         .args(["-no-reboot", "-net", "none", "-cdrom"])
         .arg(iso);
@@ -1669,6 +1728,10 @@ impl Step {
                     thread::sleep(Duration::from_millis(40));
                     true
                 }
+                Quit => {
+                    writeln!(monitor, "quit")?;
+                    true
+                }
                 Pixel(x, y, color) => {
                     let got = Picture::take(monitor, iso)?.pixel(x, y);
                     last = format!("{got:#08x}");
@@ -1686,6 +1749,7 @@ impl Step {
             Keys(keys) => format!("ended before pressing {keys:?}"),
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
+            Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | Shake(_) => "ended before using the mouse".into(),
             Screen(text) | Window(_, _, text) => {
                 format!("the screen never showed {text:?}, but:\n{last}\n")
