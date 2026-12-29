@@ -29,6 +29,9 @@ extern "C" {
 /* A mapped file is a copy, except for memory from memfd_create or shm_open. */
 void *mmap(void *hint, size_t size, int protection, int flags, int file, off_t offset);
 int munmap(void *start, size_t size);
+/* Memory never leaves, so there is nothing to do. */
+int mlock(const void *start, size_t size);
+int munlock(const void *start, size_t size);
 int memfd_create(const char *name, unsigned flags);
 /* Only this program sees the names. */
 int shm_open(const char *name, int flags, mode_t mode);

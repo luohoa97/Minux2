@@ -98,7 +98,8 @@ const MINUX_SETTINGS: &[&str] = &[
     "-DINPUT_opengl=es2",
     "-DFEATURE_egl=ON",
     "-DFEATURE_wayland_egl=OFF",
-    "-DFEATURE_ssl=OFF",
+    "-DFEATURE_ssl=ON",
+    "-DFEATURE_openssl=OFF",
     "-DFEATURE_libproxy=OFF",
     // Programs here share no memory or locks by name.
     "-DFEATURE_sharedmemory=OFF",

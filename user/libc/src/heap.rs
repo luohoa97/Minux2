@@ -392,6 +392,17 @@ unsafe extern "C" fn munmap(start: *mut u8, length: usize) -> i32 {
     0
 }
 
+/// Memory never goes to a disk, so it's always locked.
+#[unsafe(no_mangle)]
+extern "C" fn mlock(_start: *const u8, _length: usize) -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn munlock(_start: *const u8, _length: usize) -> i32 {
+    0
+}
+
 /// Changes nothing. Blood only uses this to make stray accesses fault earlier,
 /// so guard pages don't work here.
 #[unsafe(no_mangle)]
