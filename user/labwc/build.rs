@@ -18,7 +18,14 @@ fn main() {
         .include("other")
         .include("source/include");
     for name in [
-        "cairo", "glib", "png", "pixman", "wayland", "wlroots", "xkbcommon", "xml",
+        "cairo",
+        "glib",
+        "png",
+        "pixman",
+        "wayland",
+        "wlroots",
+        "xkbcommon",
+        "xml",
     ] {
         library = library.uses(name);
     }

@@ -107,11 +107,11 @@ static void test_pictures_in_pictures(void) {
     cairo_surface_destroy(inner);
 }
 
-/* In the font that Cairo has built in. */
+/* In the font that Cairo has built in, which this name always gets. */
 static void test_words(void) {
     cairo_t *cairo = start();
     cairo_set_source_rgb(cairo, 1, 1, 1);
-    cairo_select_font_face(cairo, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_select_font_face(cairo, "@cairo:sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cairo, 20);
     cairo_text_extents_t extents;
     cairo_text_extents(cairo, "Minux", &extents);
@@ -119,7 +119,7 @@ static void test_words(void) {
     CHECK(extents.height > 8 && extents.height < 24);
     cairo_move_to(cairo, (SIZE - extents.width) / 2 - extents.x_bearing, 40);
     cairo_show_text(cairo, "Minux");
-    cairo_select_font_face(cairo, "mono", CAIRO_FONT_SLANT_ITALIC, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_select_font_face(cairo, "@cairo:mono", CAIRO_FONT_SLANT_ITALIC, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cairo, 13);
     cairo_move_to(cairo, 4, 80);
     cairo_show_text(cairo, "06:35 {agj} 100%");

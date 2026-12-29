@@ -1,0 +1,23 @@
+[package]
+name = "fontconfig"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND HPND-sell-variant"
+publish.workspace = true
+links = "fontconfig"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+expat = { path = "../expat" }
+freetype = { path = "../freetype" }
+libc-shim = { path = "../libc-shim" }
+rt = { path = "../rt" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

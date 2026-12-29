@@ -539,6 +539,10 @@ const FROM_FILES: Use = Use {
 /// Settings for Weston and its programs.
 const WESTON_SETTINGS: Extra = Extra::Directory("/etc/xdg/weston", rights::READ);
 
+/// The fonts, and which of them to use for what.
+const FONTS: Extra = Extra::Directory("/usr/share/fonts", rights::READ);
+const FONT_SETTINGS: Extra = Extra::Directory("/etc/fonts", rights::READ);
+
 /// Weston's own program for the panel and the background.
 const WESTON_PANEL: Service = Service {
     name: "panel",
@@ -546,7 +550,7 @@ const WESTON_PANEL: Service = Service {
     loaded: Some("weston-panel"),
     argument: 0,
     // Room for a picture of 2560x1440 pixels as the background.
-    frames: 6800,
+    frames: 7300,
     uses: &[USES_WESTON[0], FROM_FILES],
     // Any directory would do, since a program can't choose its compositor.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
@@ -557,6 +561,8 @@ const WESTON_PANEL: Service = Service {
         WESTON_SETTINGS,
         Extra::Directory("/usr/share/backgrounds", rights::READ),
         Extra::Opener(TERMINALS),
+        FONTS,
+        FONT_SETTINGS,
     ],
     keep: Keep::Running,
     ..NAME_SERVER
@@ -568,7 +574,7 @@ const WESTON_TERMINAL: Service = Service {
     argument: 0,
     // The picture of a window as large as the screen takes a thousand, and while
     // someone changes its size, there are several.
-    frames: 9000,
+    frames: 9500,
     uses: &[USES_WESTON[0], FROM_FILES],
     environment: WESTON_PANEL.environment,
     extras: &[
@@ -577,6 +583,8 @@ const WESTON_TERMINAL: Service = Service {
         Extra::OwnEndpoint,
         Extra::Log,
         WESTON_SETTINGS,
+        FONTS,
+        FONT_SETTINGS,
     ],
     ..TERMINAL_WINDOW
 };
@@ -1302,7 +1310,7 @@ pub const C_FILES: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 5,
-        frames: 2048,
+        frames: 2600,
         uses: USES_FILES,
         extras: &[
             Extra::Log,
@@ -1315,11 +1323,33 @@ pub const C_FILES: &[Service] = &[
     },
 ];
 
+/// C code that finds the fonts and writes with them.
+pub const C_FONTS: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 14,
+        frames: 3600,
+        uses: USES_FILES,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(2048),
+            FONTS,
+            FONT_SETTINGS,
+        ],
+        ..DEMO_CLIENT
+    },
+];
+
 const C_PROGRAMS_SERVICE: Service = Service {
     name: "ctests",
     loaded: Some("ctests"),
     argument: 12,
-    frames: 7800,
+    frames: 8300,
     uses: USES_FILES,
     extras: &[
         Extra::Log,
@@ -1363,7 +1393,7 @@ pub const C_NETWORK: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 9,
-        frames: 3072,
+        frames: 3600,
         uses: USES_NETWORK_AND_FILES,
         extras: &[
             Extra::Log,

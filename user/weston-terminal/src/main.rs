@@ -29,6 +29,9 @@ const OWN_ENDPOINT: u64 = EXTRAS + 2;
 const LOG: Log = Log(EXTRAS + 3);
 /// The directory with the settings, only to read.
 const SETTINGS: Endpoint = Endpoint(EXTRAS + 4);
+/// The directories with the fonts and with their settings, only to read.
+const FONTS: Endpoint = Endpoint(EXTRAS + 5);
+const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 6);
 
 unsafe extern "C" {
     fn minux_set_colors();
@@ -55,6 +58,7 @@ fn run() -> Result<i32, Error> {
     }
     // SAFETY: it's ready, and there is one thread. Weston itself says if they are bad.
     unsafe { weston_settings::find(SETTINGS) }.map_err(|_| Error::OutOfMemory)?;
+    fontconfig::use_fonts(FONTS, FONT_SETTINGS);
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
     service::ready()?;
     let mut name = *b"weston-terminal\0";

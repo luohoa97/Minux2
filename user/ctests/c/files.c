@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/uio.h>
 #include <sys/utsname.h>
 #include <unistd.h>
@@ -44,6 +45,9 @@ static void test_descriptors(void) {
     CHECK(stat(PLACE, &about) == 0 && S_ISDIR(about.st_mode));
     CHECK(stat(PLACE "/./x/../a", &about) == -1 || about.st_size == 11);
     CHECK(access(PLACE "/a", R_OK | W_OK) == 0 && access(PLACE "/a", X_OK) == -1);
+    CHECK(access(PLACE, R_OK | W_OK | X_OK) == 0);
+    CHECK(utimes(PLACE "/a", NULL) == 0);
+    CHECK(utimes(PLACE "/none", NULL) == -1 && errno == ENOENT);
 
     char *pages = mmap(NULL, 11, PROT_READ, MAP_PRIVATE, file, 0);
     CHECK(pages != MAP_FAILED && memcmp(pages, "hello world", 11) == 0);
@@ -169,6 +173,13 @@ static void test_text(void) {
     CHECK(newlocale(LC_ALL_MASK, "xx_XX", 0) == NULL && newlocale(LC_ALL_MASK, "C", 0) != NULL);
 }
 
+static void test_times(void) {
+    struct timeval early = {1, 900000}, late = {2, 100000}, later = {2, 100001};
+    CHECK(timercmp(&early, &late, <) && !timercmp(&late, &early, <));
+    CHECK(timercmp(&later, &late, >) && timercmp(&late, &late, ==));
+    CHECK(timercmp(&late, &later, !=));
+}
+
 /* What NetSurf and its libraries needed. */
 static int constructed;
 static __attribute__((constructor)) void construct(void) { constructed++; }
@@ -231,6 +242,7 @@ static void test_browser_needs(void) {
 }
 
 int test_files(void) {
+    test_times();
     mkdir(PLACE, 0755);
     test_descriptors();
     test_streams();
