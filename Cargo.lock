@@ -219,9 +219,11 @@ dependencies = [
 name = "curl"
 version = "0.1.0"
 dependencies = [
+ "abi",
  "build-c",
  "libc-shim",
  "mbedtls",
+ "rt",
  "zlib",
 ]
 

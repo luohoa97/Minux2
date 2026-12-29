@@ -468,6 +468,7 @@ impl Visitor {
             ),
             "/bare" => ("301 Moved\r\nLocation: https://example.com/", Vec::new()),
             "/curt" => ("200 OK", b"This is all there is\n".to_vec()),
+            "/patient" => ("200 OK", b"This is all, and I'll wait\n".to_vec()),
             "/page" => ("200 OK", PAGE.into()),
             "/next" | "/next?A_b" => ("200 OK", NEXT.into()),
             "/long" => ("200 OK", LONG.into()),
@@ -495,7 +496,7 @@ impl Visitor {
             _ => ("404 Not Found", b"There is nothing here\n".to_vec()),
         };
         self.rude = path == "/rude";
-        self.stays = path.starts_with("/many");
+        self.stays = path.starts_with("/many") || path == "/patient";
         self.curt = matches!(path, "/www" | "/curt");
         let kind = match path {
             _ if is_help => "text/html",
