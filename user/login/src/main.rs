@@ -130,6 +130,7 @@ unsafe extern "C" fn login_check(user: c_int, password: *const c_char) -> c_int 
         match screen.accounts.check(listed.user.name, password) {
             Ok(Answer::Done) => 0,
             Ok(Answer::WrongPassword) => 1,
+            Ok(Answer::TooOften) => 3,
             _ => 2,
         }
     })

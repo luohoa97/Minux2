@@ -3,3 +3,5 @@ program user
 console
 memory
 accounts
+# Before it removes someone, the system asks the user.
+confirm

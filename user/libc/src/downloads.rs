@@ -5,6 +5,10 @@
 //! program can't get at what another one saved by having the same name. It also means that
 //! a new version starts with nothing, because nobody can tell whether it's by the same
 //! people. The file service limits how much is in there.
+//!
+//! The command `hatpak` checked who signed the programs that it installed, so those are known
+//! by that key and their name instead, and a new version finds what the old one saved. See
+//! [`Hatpak`].
 
 use crate::{
     files::{self, Failure, Kind, Name},
@@ -12,11 +16,14 @@ use crate::{
     posix::getenv,
     service,
 };
-use alloc::string::String;
+use alloc::{rc::Rc, string::String, vec::Vec};
 use core::ffi::CStr;
+use hatpak_core::{APP, Installed, NEEDS, PROGRAMS, VERSIONS};
 use rt::files::{HOMES, MAX_NAME, downloads, entry};
 use sha2::{Digest, Sha256};
 
+/// No program can start from this file.
+const ENOEXEC: i32 = 8;
 /// How much of the hash is in the name of the directory, in bytes. Finding another file
 /// with the same is out of reach.
 const ID: usize = 16;
@@ -32,7 +39,18 @@ impl Identity {
         self.0.update(Sha256::digest(file));
     }
 
-    /// Stands for exactly this program, for whoever keeps what the user said about it.
+    /// All versions of a program by the same people.
+    fn signed(key: &[u8; 32], name: &str) -> Self {
+        let mut identity = Self::default();
+        // No file has this hash, so none can be taken for it.
+        identity.0.update(b"hatpak");
+        identity.0.update(key);
+        identity.0.update(name);
+        identity
+    }
+
+    /// Stands for exactly this program, or for all its versions if `hatpak` installed it. For
+    /// whoever keeps what the user said about it.
     pub fn text(&self) -> String {
         let digits = self.0.clone().finalize();
         digits.iter().map(|b| alloc::format!("{b:02x}")).collect()
@@ -72,14 +90,96 @@ pub fn home() -> Option<&'static CStr> {
     (!home.is_null()).then(|| unsafe { CStr::from_ptr(home) })
 }
 
+/// The same, but only for the user themselves. A downloaded program has another one, and could
+/// make up what is in there.
+fn own_home() -> Option<Name> {
+    let home = Name::new(home()?.to_bytes()).ok()?;
+    let homes = HOMES.trim_start_matches('/').as_bytes();
+    (home.parent().get() == homes).then_some(home)
+}
+
+/// A program that `hatpak` installed. Only that writes to where these are, because no program
+/// can ask for hidden directories.
+#[derive(Clone)]
+pub struct Hatpak {
+    pub identity: Identity,
+    pub program: Name,
+    /// What it says that it needs.
+    pub needs: Name,
+    /// Everything that was in its file. It finds that at [`APP`], only to read.
+    pub files: Name,
+    /// Where it's from, for people.
+    pub origin: String,
+}
+
+impl Hatpak {
+    pub const APP: &str = APP;
+
+    /// The directory with the names of installed programs.
+    fn place() -> Option<Name> {
+        let place = own_home()?.join(hatpak_core::DIRECTORY.as_bytes());
+        place.ok()?.join(PROGRAMS.as_bytes()).ok()
+    }
+
+    /// Where a program with this name would be.
+    pub fn path(name: &str) -> Option<Name> {
+        let is_fine = hatpak_core::is_name(name);
+        is_fine.then(|| Self::place()?.join(name.as_bytes()).ok())?
+    }
+
+    /// Whether this is one. Then `read` has to return the text of the file.
+    pub fn find(
+        path: &Name,
+        read: impl FnOnce() -> Result<Rc<Vec<u8>>, i32>,
+    ) -> Result<Option<Self>, i32> {
+        let Some(name) = Self::place().and_then(|place| {
+            let name = str::from_utf8(path.inside(&place)?).ok()?;
+            hatpak_core::is_name(name).then(|| String::from(name))
+        }) else {
+            return Ok(None);
+        };
+        let file = read()?;
+        let installed = str::from_utf8(&file).ok();
+        let installed = installed.and_then(|text| Installed::parse(&name, text));
+        let installed = installed.ok_or(ENOEXEC)?;
+        let paths = || {
+            let place = own_home()?.join(hatpak_core::DIRECTORY.as_bytes()).ok()?;
+            let inside = alloc::format!("{VERSIONS}/{}", installed.files());
+            let files = place.join(inside.as_bytes()).ok()?;
+            let program = files.join(alloc::format!("bin/{name}").as_bytes()).ok()?;
+            let needs = alloc::format!("{NEEDS}/{name}.needs");
+            let needs = files.join(needs.as_bytes()).ok()?;
+            Some((files, program, needs))
+        };
+        let (files, program, needs) = paths().ok_or(ENOEXEC)?;
+        Ok(Some(Self {
+            identity: Identity::signed(&installed.key, &name),
+            program,
+            needs,
+            files,
+            origin: match installed.repository {
+                Some(url) => shorten(url),
+                None => "installed from a file".into(),
+            },
+        }))
+    }
+}
+
+/// The question on the screen shows the end of a long path, but the start of an address says
+/// more.
+fn shorten(url: &str) -> String {
+    const MOST: usize = 56;
+    match url.get(..MOST - 3) {
+        Some(start) if url.len() > MOST => alloc::format!("{start}..."),
+        _ => url.into(),
+    }
+}
+
 /// Finds the directory of a program, or makes it. There is none if this program doesn't
 /// have the user's files itself.
 pub fn directory_for(program: &Name, identity: Identity) -> Option<Name> {
-    let home = Name::new(home()?.to_bytes()).ok()?;
     // Anywhere else, nothing would limit it.
-    if home.parent().get() != HOMES.trim_start_matches('/').as_bytes() {
-        return None;
-    }
+    let home = own_home()?;
     let all = home.join(downloads::NAME).ok()?;
     // It may be there already.
     let _ = paths::make_directory(&all);

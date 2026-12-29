@@ -48,6 +48,18 @@ fn can_want(path: &str) -> bool {
         && !path.split('/').any(|name| name.trim() != name)
 }
 
+/// What every program can read, because it's the same for everyone with this system. A
+/// window can't show text without the fonts.
+const FOR_ALL: &[&str] = &["/usr/share", "/etc/fonts", "/etc/certificates"];
+
+fn is_for_all(path: &str) -> bool {
+    let is_inside = |place: &str| {
+        let rest = path.strip_prefix(place);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    FOR_ALL.iter().any(|place| is_inside(place)) && !path.split('/').any(|name| name == "..")
+}
+
 /// How much of the internet a program needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Network {
@@ -93,6 +105,9 @@ pub struct Needs<'a> {
     pub accounts: bool,
     /// `permissions`: seeing what the user let downloaded programs do, and forgetting it.
     pub permissions: bool,
+    /// `confirm`: asking the user, in front of everything else, whether they want one dangerous
+    /// thing to happen. The service that does it insists on their yes.
+    pub confirm: bool,
     /// `memory`: it may ask for memory while it runs, as much as there is. With a number, it
     /// can have at most so many frames.
     pub memory: Option<u64>,
@@ -145,6 +160,7 @@ impl<'a> Needs<'a> {
             power: false,
             accounts: false,
             permissions: false,
+            confirm: false,
             memory: None,
             network: Network::Nothing,
             sound: false,
@@ -186,6 +202,7 @@ impl<'a> Needs<'a> {
             ("power", "") => self.power = true,
             ("accounts", "") => self.accounts = true,
             ("permissions", "") => self.permissions = true,
+            ("confirm", "") => self.confirm = true,
             ("network", "") => self.network = Network::Named,
             ("network", "www") => self.network = Network::NamedWithWww,
             ("network", "internet") => self.network = Network::Internet,
@@ -251,7 +268,8 @@ impl<'a> Needs<'a> {
     /// What is left of these needs for a program that didn't come with the system. Whoever
     /// made it wrote them, so they are only a question. What nobody gets to say yes to is
     /// gone: the services, the users, the graphics card, starting other programs, private
-    /// networks, files in its arguments, and directories that aren't the user's own.
+    /// networks, files in its arguments, and directories that are neither the user's own nor
+    /// [the same for everyone](FOR_ALL).
     ///
     /// It can have a terminal, windows, sound, some memory and the file picker without
     /// asking, and [`Self::wants`] says what takes a yes.
@@ -260,7 +278,9 @@ impl<'a> Needs<'a> {
         let mut places = only.iter_mut();
         for path in self.only() {
             let wanted = path == "~" || path.strip_prefix("~/").is_some_and(can_want);
-            if wanted && let Some(place) = places.next() {
+            if (wanted || is_for_all(path))
+                && let Some(place) = places.next()
+            {
                 *place = Some(path);
             }
         }
@@ -275,6 +295,7 @@ impl<'a> Needs<'a> {
             power: false,
             accounts: false,
             permissions: false,
+            confirm: false,
             memory: Some(u64::MAX),
             network: match self.network {
                 Network::All => Network::Nothing,
@@ -310,7 +331,9 @@ impl<'a> Needs<'a> {
     pub fn without_wants(self) -> Self {
         Self {
             network: Network::Nothing,
-            only: [None; MAX_DIRECTORIES],
+            only: self
+                .only
+                .map(|path| path.filter(|path| !path.starts_with('~'))),
             ..self
         }
     }

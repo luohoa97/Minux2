@@ -16,6 +16,7 @@ internet = { path = "internet" }
 fatfs = { version = "0.3", default-features = false, features = ["alloc", "std"] }
 homes = { path = "../user/homes" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+hatpak-core = { path = "../user/hatpak/core" }
 memchr = "2"
 object = { version = "0.37", default-features = false, features = ["elf", "read_core", "std"] }
 serde_json = "1"

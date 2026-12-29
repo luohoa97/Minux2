@@ -24,8 +24,10 @@ pub const MAX_PASSWORD: usize = 256;
 pub const FOR_USER: u64 = 1 << 62;
 /// That of the login screen.
 pub const LOGIN_SCREEN: u64 = 1 << 62 | 1;
+/// That of the program that asks the user about [`Action`]s.
+pub const PROMPT: u64 = 1 << 62 | 2;
 /// That of the service with the encrypted home of the user who is logged in.
-pub const HOME: u64 = 1 << 62 | 2;
+pub const HOME: u64 = 1 << 62 | 3;
 
 /// Adds to a password. The words are up to 32 bytes, the label's upper half says how many,
 /// and [`NEW`] may be set too.
@@ -41,11 +43,14 @@ pub const LIST: u64 = 3;
 pub const CHECK: u64 = 4;
 /// Only for the login screen: the user whose password was right last is logged in now.
 pub const ENTER: u64 = 5;
+/// Only for the prompt: whether the one who answers is the user who is logged in, and wants
+/// this [`Action`]. Today that means their password, or nothing if they have none.
+pub const CONFIRM: u64 = 6;
 
 /// Only for the service with the encrypted home: returns one [`PART`] of the user's name and
 /// the key. The first word says which, from 0 on. After the last one, nobody can ask again
 /// until the next login.
-pub const HOME_KEY: u64 = 6;
+pub const HOME_KEY: u64 = 7;
 /// How many bytes a [`HOME_KEY`] returns. The first part is the name with zeros behind it.
 pub const PART: usize = 32;
 /// The key for a home.
@@ -94,12 +99,16 @@ pub enum Answer {
     NotSaved,
     /// The user is gone, but not all of their files.
     HomeStays,
+    /// The user has to say yes to this [`Action`] first, in the prompt.
+    NotConfirmed,
+    /// Too many wrong passwords. The next try only counts after a while.
+    TooOften,
     /// The home is encrypted, so there must be a password.
     NeedsPassword,
 }
 
 impl Answer {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 15] = [
         Self::Done,
         Self::WrongPassword,
         Self::NotAllowed,
@@ -112,6 +121,8 @@ impl Answer {
         Self::IsHere,
         Self::NotSaved,
         Self::HomeStays,
+        Self::NotConfirmed,
+        Self::TooOften,
         Self::NeedsPassword,
     ];
 
@@ -160,6 +171,38 @@ impl Name {
         name.len() <= MAX_NAME
             && name.starts_with(|c: char| c.is_ascii_lowercase())
             && name.chars().all(inside)
+    }
+}
+
+/// Something that a program may only do right after the user said yes, because it can't be
+/// undone or gives away files or power.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub name: Name,
+    /// [`ADD`] or [`REMOVE`].
+    pub what: u64,
+    pub flags: u64,
+}
+
+impl Action {
+    /// Whether the user has to say yes.
+    pub fn is_dangerous(&self) -> bool {
+        self.what != ADD || self.flags & (flags::MANAGES | flags::WITH_HOME) != 0
+    }
+
+    pub fn words(self) -> [u64; 4] {
+        let [a, b] = self.name.words();
+        [a, b, self.what, self.flags]
+    }
+
+    pub fn from_words(words: [u64; 4]) -> Option<Self> {
+        let name = Name::from_words(words);
+        let is_known = matches!(words[2], ADD | REMOVE) && Name::is_fine(name.as_str());
+        is_known.then_some(Self {
+            name,
+            what: words[2],
+            flags: words[3],
+        })
     }
 }
 

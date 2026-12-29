@@ -1,6 +1,7 @@
 extern crate std;
 
-use crate::{Program, Record, list, parse, question};
+use crate::{Program, Record, list, parse, question, question_about};
+use accounts_protocol::{ADD, Action, Name, REMOVE, flags};
 use alloc::{string::String, vec::Vec};
 use std::format;
 
@@ -147,4 +148,21 @@ fn lists_answers() {
         "tool\tno\t~/x\t~/A",
     ];
     assert_eq!(lines, expected);
+}
+
+#[test]
+fn asks_about_actions() {
+    let action = |what, flags| Action {
+        name: Name::new("bob"),
+        what,
+        flags,
+    };
+    let text = question_about(action(REMOVE, flags::WITH_HOME));
+    assert_eq!(text.lines().next(), Some("Remove the user bob?"));
+    assert_eq!(text.lines().count(), 4);
+    assert!(text.contains("all files"));
+    let text = question_about(action(REMOVE, 0));
+    assert_eq!(text.lines().nth(2), Some(""));
+    let text = question_about(action(ADD, flags::MANAGES | flags::WITH_HOME));
+    assert_eq!(text.lines().count(), 6);
 }

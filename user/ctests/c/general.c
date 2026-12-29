@@ -17,10 +17,12 @@
 #include <ftw.h>
 #include <glob.h>
 #include <inttypes.h>
+#include <libintl.h>
 #include <limits.h>
 #include <locale.h>
 #include <math.h>
 #include <netinet/in.h>
+#include <resolv.h>
 #include <search.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -413,6 +415,32 @@ static void test_zones(void) {
     CHECK(localtime(&summer)->tm_hour == 10);
 }
 
+static void test_translations(void) {
+    CHECK(!strcmp(gettext("Open"), "Open"));
+    CHECK(!strcmp(ngettext("%d file", "%d files", 1), "%d file"));
+    CHECK(!strcmp(dngettext(NULL, "%d file", "%d files", 0), "%d files"));
+}
+
+static void test_domain_names(void) {
+    /* The second one ends with a pointer to the first. */
+    static const unsigned char message[] = "\3www\7example\3com\0\4mail\xc0\4";
+    char name[64];
+    const unsigned char *end = message + sizeof message - 1;
+    CHECK(dn_expand(message, end, message, name, sizeof name) == 17);
+    CHECK(!strcmp(name, "www.example.com"));
+    CHECK(dn_expand(message, end, message + 17, name, sizeof name) == 7);
+    CHECK(!strcmp(name, "mail.example.com"));
+}
+
+#ifndef __linux__
+/* What programs with -fstack-protector compare. */
+extern uintptr_t __stack_chk_guard;
+
+static void test_stack_guard(void) {
+    CHECK(__stack_chk_guard != 0 && (__stack_chk_guard & 0xff) == 0);
+}
+#endif
+
 int test_general(void) {
     failures = 0;
     setlocale(LC_ALL, "C.UTF-8");
@@ -427,6 +455,11 @@ int test_general(void) {
     test_signal_jumps();
     test_addresses();
     test_zones();
+    test_translations();
+    test_domain_names();
+#ifndef __linux__
+    test_stack_guard();
+#endif
     printf("general: %d failures\n", failures);
     return failures;
 }

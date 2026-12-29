@@ -14,13 +14,20 @@
 //! Only those that init lets call the services can use [`CONNECT`] and [`Screen`]. A
 //! downloaded program can't, so it can neither ask in another name nor answer.
 //!
+//! The programs of the system have another use for this: before a dangerous
+//! [`Action`](crate::accounts::Action), the user has to say that they want it, see
+//! [`Confirmer`]. That yes doesn't come from here. The program that draws the question gets it
+//! from the service for accounts, which also is the one that insists on it.
+//!
 //! The user may take minutes, so [`ASK`] only sends the question, and [`ANSWER`] says how it
 //! went.
 
 use crate::{
     Endpoint, Extra, Message, Received,
+    accounts::Action,
     object::{Source, delete, make},
     picker::{SHORT, bytes, words},
+    sleep,
 };
 use abi::{Error, kind, rights};
 use core::num::NonZeroU32;
@@ -38,7 +45,7 @@ pub const CONNECT: u64 = 1;
 /// [`label_for`].
 pub const TEXT: u64 = 2;
 /// Asks the user for the thing with the number in the first word. On a [`Screen`], this shows
-/// the text.
+/// the text, and the words are the [`Action`] that it's about, or zeros.
 pub const ASK: u64 = 3;
 /// Returns [`WAITING`] until there is an answer for the number in the first word. With
 /// [`ALLOWED`] comes what the program wanted.
@@ -54,10 +61,13 @@ pub const GIVE: u64 = 7;
 pub const SEAL: u64 = 8;
 /// Only on a [`Screen`]: nobody needs the answer any more.
 pub const CANCEL: u64 = 9;
+/// Asks the user whether they want the [`Action`] in the words. [`ANSWER`] says how it went.
+pub const CONFIRM: u64 = 10;
 
 /// What a connection is for.
 pub const TO_ASK: u64 = 0;
 pub const TO_MANAGE: u64 = 1;
+pub const TO_CONFIRM: u64 = 2;
 
 /// Reply labels.
 pub const OK: u64 = 0;
@@ -212,9 +222,9 @@ pub struct Screen(pub Endpoint);
 impl Screen {
     /// The text has a line each for the title, the program, and a warning that can be empty.
     /// The others say what the program wants.
-    pub fn show(&self, text: &str) -> Result<(), Error> {
+    pub fn show(&self, text: &str, action: Option<Action>) -> Result<(), Error> {
         send_text(self.0, text)?;
-        demand(self.0, ASK, [0; 4])
+        demand(self.0, ASK, action.map_or([0; 4], Action::words))
     }
 
     /// Returns nothing if the user still thinks, or if the program is busy.
@@ -237,6 +247,24 @@ impl Screen {
 
     pub fn cancel(&self) -> Result<(), Error> {
         demand(self.0, CANCEL, [0; 4])
+    }
+}
+
+/// A connection [to confirm](TO_CONFIRM) one action.
+pub struct Confirmer(pub Endpoint);
+
+impl Confirmer {
+    /// Waits until the user answered.
+    pub fn ask(&self, action: Action) -> Result<Answer, Error> {
+        demand(self.0, CONFIRM, action.words())?;
+        loop {
+            match call(self.0, ANSWER, [0; 4])?.label {
+                WAITING => sleep(LOOK_EVERY),
+                ALLOWED => return Ok(Answer::Allowed),
+                DENIED => return Ok(Answer::Denied { is_old: false }),
+                _ => return Ok(Answer::None),
+            }
+        }
     }
 }
 
