@@ -57,15 +57,27 @@ pub struct Movement {
     pub down: i32,
     /// The left, right and middle button, as bits.
     pub buttons: u8,
+    /// How many clicks the wheel turned towards the user.
+    pub wheel: i32,
 }
 
-#[derive(Default)]
 pub struct Packets {
-    bytes: [u8; 3],
+    bytes: [u8; 4],
     length: usize,
+    /// How long a packet is.
+    size: usize,
 }
 
 impl Packets {
+    /// A mouse with a wheel has another byte for it.
+    pub fn new(wheel: bool) -> Self {
+        Self {
+            bytes: [0; 4],
+            length: 0,
+            size: if wheel { 4 } else { 3 },
+        }
+    }
+
     /// Takes the next byte, and returns the movement if it completes one.
     pub fn decode(&mut self, byte: u8) -> Option<Movement> {
         const ALWAYS_SET: u8 = 1 << 3;
@@ -77,11 +89,12 @@ impl Packets {
             return None;
         }
         self.bytes[self.length] = byte;
-        self.length = (self.length + 1) % self.bytes.len();
+        self.length = (self.length + 1) % self.size;
         if self.length != 0 {
             return None;
         }
-        let [flags, x, y] = self.bytes;
+        // Without a wheel, the last one stays 0.
+        let [flags, x, y, wheel] = self.bytes;
         let distance = |low: u8, negative: u8| match flags {
             _ if flags & TOO_FAR != 0 => 0,
             _ if flags & negative != 0 => i32::from(low) - 256,
@@ -91,6 +104,7 @@ impl Packets {
             right: distance(x, LEFT),
             down: -distance(y, DOWN),
             buttons: flags & 0b111,
+            wheel: wheel.cast_signed().into(),
         })
     }
 }
