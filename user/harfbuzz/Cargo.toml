@@ -1,0 +1,21 @@
+[package]
+name = "harfbuzz"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND LicenseRef-MIT-Modern-Variant"
+publish.workspace = true
+links = "harfbuzz"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+freetype = { path = "../freetype" }
+libc-shim = { path = "../libc-shim" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

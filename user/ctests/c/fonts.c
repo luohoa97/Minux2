@@ -7,6 +7,8 @@
 #include <expat.h>
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
+#include <hb-ft.h>
+#include <hb.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -74,6 +76,45 @@ static void test_terminal(cairo_t *cairo) {
     cairo_ft_scaled_font_unlock_face(scaled);
 }
 
+/* HarfBuzz moves letters closer together, and picks other ones where they meet. */
+static void test_shaping(cairo_t *cairo) {
+    cairo_select_font_face(cairo, "sans-serif", CAIRO_FONT_SLANT_NORMAL,
+                           CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cairo, 40);
+    cairo_scaled_font_t *scaled = cairo_get_scaled_font(cairo);
+    FT_Face face = cairo_ft_scaled_font_lock_face(scaled);
+    CHECK(face != NULL);
+    if (!face)
+        return;
+    hb_font_t *font = hb_ft_font_create_referenced(face);
+    static const char *const texts[] = {"AVATAR", "a->b", "\xc3\xa9e\xcc\x81", "\xd8\xa7"};
+    uint32_t hash = 2166136261u;
+    for (int i = 0; i < 4; i++) {
+        hb_buffer_t *buffer = hb_buffer_create();
+        hb_buffer_add_utf8(buffer, texts[i], -1, 0, -1);
+        hb_buffer_guess_segment_properties(buffer);
+        hb_shape(font, buffer, NULL, 0);
+        unsigned count;
+        hb_glyph_info_t *letters = hb_buffer_get_glyph_infos(buffer, &count);
+        hb_glyph_position_t *places = hb_buffer_get_glyph_positions(buffer, &count);
+        if (i == 0) {
+            CHECK(count == 6 && letters[0].codepoint == letters[2].codepoint);
+            int alone = hb_font_get_glyph_h_advance(font, letters[0].codepoint);
+            CHECK(places[0].x_advance < alone);
+        }
+        /* An accent of its own becomes part of the letter. */
+        if (i == 2)
+            CHECK(count == 2 && letters[0].codepoint == letters[1].codepoint);
+        for (unsigned j = 0; j < count; j++)
+            hash = ((hash ^ letters[j].codepoint) * 16777619u ^ (uint32_t)places[j].x_advance) *
+                   16777619u;
+        hb_buffer_destroy(buffer);
+    }
+    printf("shaping %08x\n", hash);
+    hb_font_destroy(font);
+    cairo_ft_scaled_font_unlock_face(scaled);
+}
+
 static void write(cairo_t *cairo, const char *family, int slant, int weight, int y) {
     cairo_select_font_face(cairo, family, slant, weight);
     cairo_set_font_size(cairo, 15);
@@ -88,6 +129,7 @@ int test_fonts(void) {
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, WIDTH, HEIGHT);
     cairo_t *cairo = cairo_create(surface);
     test_terminal(cairo);
+    test_shaping(cairo);
     cairo_set_source_rgb(cairo, 0.1, 0.1, 0.12);
     cairo_paint(cairo);
     cairo_set_source_rgb(cairo, 0.95, 0.95, 0.95);
