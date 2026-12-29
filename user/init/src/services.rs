@@ -1331,7 +1331,7 @@ pub const C_FONTS: &[Service] = &[
     Service {
         name: "ctests",
         loaded: Some("ctests"),
-        argument: 14,
+        argument: 18,
         frames: 3600,
         uses: USES_FILES,
         extras: &[
