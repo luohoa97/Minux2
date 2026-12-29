@@ -7,5 +7,5 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=--orphan-handling=error");
     println!("cargo:rerun-if-changed=../user.ld");
     println!("cargo:rerun-if-changed=../embed.rs");
-    embed(&["snake"]);
+    embed(&["snake", "hang"]);
 }

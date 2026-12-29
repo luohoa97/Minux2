@@ -111,6 +111,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hang"
+version = "0.1.0"
+dependencies = [
+ "rt",
+ "window",
+]
+
+[[package]]
 name = "init"
 version = "0.1.0"
 dependencies = [

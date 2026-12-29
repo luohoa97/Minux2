@@ -10,7 +10,7 @@ use rt::{
     display::{CHARACTER, Color, Rectangle},
     keyboard::Key,
     line,
-    shell::{COMPOSITOR, DISPLAY, HANG, IN_WINDOW, KEYBOARD, MEMORY, SPACE},
+    shell::{COMPOSITOR, DISPLAY, IN_WINDOW, KEYBOARD, MEMORY, SPACE},
 };
 use snake_game::{Direction, Game, Point, Step};
 use window::{Options, Terminal};
@@ -54,11 +54,8 @@ struct Quit;
 
 fn main(argument: usize) -> u64 {
     let argument = argument as u64;
-    let result =
-        open(argument & IN_WINDOW != 0).and_then(|mut terminal| match argument & !IN_WINDOW {
-            HANG => hang(&mut terminal),
-            seed => run(&mut terminal, seed),
-        });
+    let result = open(argument & IN_WINDOW != 0)
+        .and_then(|mut terminal| run(&mut terminal, argument & !IN_WINDOW));
     match result {
         Ok(()) => 0,
         Err(error) => error as u64,
@@ -81,15 +78,6 @@ fn open(in_window: bool) -> Result<Terminal, Error> {
     };
     // SAFETY: this is the only one.
     unsafe { Terminal::open(options) }
-}
-
-/// Uses the CPU, but reads no events.
-fn hang(terminal: &mut Terminal) -> ! {
-    let _ = terminal.print("This program hangs on purpose.");
-    let _ = terminal.read_until(0);
-    loop {
-        core::hint::black_box(());
-    }
 }
 
 fn run(terminal: &mut Terminal, mut seed: u64) -> Result<(), Error> {

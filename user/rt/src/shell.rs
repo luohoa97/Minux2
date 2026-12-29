@@ -10,10 +10,6 @@ use crate::{Endpoint, display::Display, keyboard::Keyboard};
 /// argument is up to the program.
 pub const IN_WINDOW: u64 = 1 << 63;
 
-/// Instead of anything else in the argument: Snake opens its window, and then
-/// never does anything again. Something to try `stop` on.
-pub const HANG: u64 = IN_WINDOW - 1;
-
 pub const DISPLAY: Display = Display(Endpoint(0));
 pub const KEYBOARD: Keyboard = Keyboard(Endpoint(1));
 
