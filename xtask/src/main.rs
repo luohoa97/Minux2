@@ -4993,7 +4993,11 @@ impl Picture {
         rows.len() + 1 == SHELL_HEIGHT && rows.into_iter().all(same)
     }
 
+    /// Outside, it's no color at all. The screen is smaller until the driver sets its size.
     fn pixel(&self, x: usize, y: usize) -> u32 {
+        if x >= self.width || y >= self.height {
+            return u32::MAX;
+        }
         let start = (y * self.width + x) * 3;
         let color = &self.pixels[start..start + 3];
         color.iter().fold(0, |all, c| all << 8 | u32::from(*c))
