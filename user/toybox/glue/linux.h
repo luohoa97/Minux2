@@ -8,7 +8,6 @@
 #include <sys/types.h>
 
 #define ELOOP 40
-#define LC_CTYPE_MASK 1
 #define NSIG 65
 #define SIGSTOP 19
 #define SIGTSTP 20

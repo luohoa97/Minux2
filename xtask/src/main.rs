@@ -1,5 +1,6 @@
 //! Host-side build, image, run and test commands. See the README.
 
+mod clang;
 mod disk;
 mod distro;
 mod fish;
@@ -3119,6 +3120,7 @@ fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
 }
 
 fn build(packages: &[&str]) -> Result<()> {
+    clang::get()?;
     let target = root().join("target");
     check(
         Command::new(env!("CARGO"))
