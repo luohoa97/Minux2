@@ -148,6 +148,9 @@ fn incomplete_services_are_found_too() {
     fails("use files files\n", "use compositor files\n", 24);
     fails("opener shell", "opener nobody", 24);
     fails("memory 4", "memory 64", 7);
+    // So must a driver use its service.
+    fails("log\n", "drives sound\n", 24);
+    assert!(read(&LIST.replace("use files files", "use files files\ndrives files")).is_ok());
     // Whoever has to do with the picker must use it.
     fails("log\n", "picker\n", 24);
     fails("log\n", "ask-for-files\n", 24);

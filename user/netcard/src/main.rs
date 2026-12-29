@@ -1,5 +1,6 @@
 //! The driver for the network card of a virtual machine. It moves packets between the
-//! card and memory that it shares with the network service, and never looks inside.
+//! card and memory that the network service shares, and never looks inside. It calls that
+//! service, which goes on if this driver crashes.
 //!
 //! Since the card writes to memory by itself, this driver could make it write
 //! anywhere. It's as trusted as the kernel, so whatever the internet sends is read
@@ -11,17 +12,19 @@
 use abi::{Error, FRAME_SIZE, kind, rights};
 use core::num::NonZeroU32;
 use rt::{
-    Event, Extra, Message, Notification, Received,
+    Endpoint, Event, Extra, Message, Notification,
     netcard::{
-        BUFFER, CRASH, FRAMES, INFO, MAX_PACKET, OK, PACKETS, PRESENT, RECEIVE, REFUSED, ROOM,
-        SEND, WATCH, arrived,
+        CONNECT, CRASH, EXCHANGE, FRAME, FRAMES, MAX_PACKET, OK, PACKETS, PRESENT, ROOM, describe,
+        parse,
     },
     object::{acknowledge, bind, copy, delete, make},
-    reply_with,
+    reply,
     service::{self, CALLS, EXTRAS},
     start,
 };
-use virtio::{Device, LOCATION, Location, Part, Problem, RING_ROOM, Ring, map_for_device, slots};
+use virtio::{
+    Device, LOCATION, Location, Part, Problem, RING_ROOM, Ring, share_with_device, slots,
+};
 
 rt::entry!(main);
 
@@ -31,6 +34,12 @@ const INTERRUPT: u64 = EXTRAS + 1;
 const DMA: u64 = EXTRAS + 2;
 const SPACE: u64 = EXTRAS + 3;
 const MEMORY: u64 = EXTRAS + 4;
+/// The network service.
+const NET: Endpoint = Endpoint(EXTRAS + 5);
+
+/// Bits of the notification.
+const CARD_BIT: u64 = 1;
+const SERVICE_BIT: u64 = 2;
 
 /// Nothing else here uses addresses like these.
 const REGISTERS_START: u64 = 0x10_0000_0000;
@@ -59,12 +68,10 @@ struct Card {
     arriving: Ring<2>,
     leaving: Ring<2>,
     address: u64,
-    /// The shared frames: handles and physical addresses.
-    frames: [(u64, u64); 2 * FRAMES as usize],
+    /// The physical addresses of the shared frames.
+    frames: [u64; 2 * FRAMES as usize],
     /// Packets that the network service has, as bits.
     lent: u32,
-    /// Who wants to know about packets.
-    watcher: Option<Notification>,
     crashes: bool,
 }
 
@@ -77,94 +84,105 @@ fn main(argument: usize) -> u64 {
 }
 
 fn run(crashes: bool) -> Result<core::convert::Infallible, Problem> {
+    // Also without a card. While they are mapped here, this program ends with the service,
+    // so the next one hears of the card too.
+    let frames = take_frames()?;
     let mut card = match start::variable(LOCATION).and_then(Location::parse) {
-        Some(location) => Some(Card::set_up(location, crashes)?),
+        Some(location) => Some(Card::set_up(location, frames, crashes)?),
         None => None,
     };
-    let interrupts = Notification(make(MEMORY, kind::NOTIFICATION)?);
+    let news = Notification(make(MEMORY, kind::NOTIFICATION)?);
     let mut limit = LOOK_EVERY;
     // Without a line, this is a capability for nothing.
-    if card.is_some() && bind(INTERRUPT, copy(interrupts.0, rights::SEND, 1)?).is_ok() {
+    if card.is_some() && bind(INTERRUPT, copy(news.0, rights::SEND, CARD_BIT)?).is_ok() {
         limit = LOOK_ANYWAY_EVERY;
+    }
+    match &card {
+        Some(card) => {
+            let send = rights::SEND;
+            let wake = copy(news.0, send | rights::GRANT, SERVICE_BIT)?;
+            tell_service(
+                CONNECT,
+                [PRESENT | card.address, 0, 0, 0],
+                Some((wake, send)),
+            )?;
+            delete(wake)?;
+        }
+        None => {
+            tell_service(CONNECT, [0; 4], None)?;
+        }
     }
     service::ready()?;
     loop {
         let limit = card.is_some().then_some(limit);
-        match CALLS.recv_or_wait(true, interrupts, limit) {
+        let event = CALLS.recv_or_wait(true, news, limit);
+        let bits = match event {
+            Ok(Event::Bits(bits)) => bits,
+            Err(Error::TimedOut) => 0,
             Ok(Event::Call(request)) => {
-                let (message, send) = answer(&mut card, request)?;
+                // Only init has something to say, and `CALLS` answers that.
+                if let Some(handle) = request.capability {
+                    delete(handle)?;
+                }
                 // The caller may be gone.
-                let _ = reply_with(
-                    message,
-                    Extra {
-                        send,
-                        accept: false,
-                    },
-                );
-            }
-            Ok(Event::Bits(_)) => {
-                if let Some(card) = &card {
-                    card.device.take_interrupt();
-                    acknowledge(INTERRUPT)?;
-                    card.tell();
-                }
-            }
-            Err(Error::TimedOut) => {
-                if let Some(card) = &card {
-                    card.tell();
-                }
+                let _ = reply(Message {
+                    label: rt::netcard::REFUSED,
+                    ..Message::default()
+                });
+                continue;
             }
             Err(error) => return Err(error.into()),
+        };
+        if let Some(card) = &mut card {
+            if bits & CARD_BIT != 0 {
+                card.device.take_interrupt();
+                acknowledge(INTERRUPT)?;
+            }
+            card.exchange(bits & SERVICE_BIT != 0)?;
         }
     }
 }
 
-fn answer(
-    card: &mut Option<Card>,
-    request: Received,
-) -> Result<(Message, Option<(u64, u8)>), Problem> {
-    let [a, b, ..] = request.message.words;
-    let reply = |words| Message { label: OK, words };
-    let refused = Message {
-        label: REFUSED,
-        ..Message::default()
-    };
-    Ok(match (request.message.label, card, request.capability) {
-        (INFO, card, None) => {
-            let info = card.as_ref().map_or(0, |card| PRESENT | card.address);
-            (reply([info, 0, 0, 0]), None)
-        }
-        (BUFFER, Some(card), None) if a < 2 * FRAMES => {
-            let (frame, _) = card.frames[a as usize];
-            (reply([0; 4]), Some((frame, rights::READ | rights::WRITE)))
-        }
-        (WATCH, Some(card), Some(handle)) => {
-            if let Some(old) = card.watcher.replace(Notification(handle)) {
-                delete(old.0)?;
-            }
-            card.tell();
-            (reply([0; 4]), None)
-        }
-        (RECEIVE, Some(card), None) => (reply(card.receive(a as u32, b)), None),
-        (SEND, Some(card), None) => {
-            if card.can_send(a, b) {
-                card.send(a as usize, b as u32);
-                (reply([0; 4]), None)
-            } else {
-                (refused, None)
-            }
-        }
-        (_, _, capability) => {
-            if let Some(handle) = capability {
-                delete(handle)?;
-            }
-            (refused, None)
-        }
-    })
+/// Calls the network service. It only refuses or is gone if something is very wrong. Then
+/// init starts this driver again.
+fn tell_service(label: u64, words: [u64; 4], send: Option<(u64, u8)>) -> Result<[u64; 4], Error> {
+    let accept = false;
+    let answer = NET.call_with(Message { label, words }, Extra { send, accept })?;
+    match answer.message.label {
+        OK => Ok(answer.message.words),
+        _ => Err(Error::BadArgument),
+    }
+}
+
+/// Maps the frames that the service shares, and returns their physical addresses.
+fn take_frames() -> Result<[u64; 2 * FRAMES as usize], Error> {
+    let mut frames = [0; 2 * FRAMES as usize];
+    for (i, physical) in (0..).zip(&mut frames) {
+        let request = Message {
+            label: FRAME,
+            words: [i, 0, 0, 0],
+        };
+        let extra = Extra {
+            send: None,
+            accept: true,
+        };
+        let answer = NET.call_with(request, extra)?;
+        let frame = answer.capability.ok_or(Error::BadHandle)?;
+        let address = PACKETS_START + i * FRAME_SIZE;
+        // SAFETY: nothing else uses these addresses, and nothing unmaps them. Init resets
+        // the device before it frees this program's memory.
+        *physical = unsafe { share_with_device(SPACE, MEMORY, DMA, frame, address) }?;
+        delete(frame)?;
+    }
+    Ok(frames)
 }
 
 impl Card {
-    fn set_up(location: Location, crashes: bool) -> Result<Self, Problem> {
+    fn set_up(
+        location: Location,
+        frames: [u64; 2 * FRAMES as usize],
+        crashes: bool,
+    ) -> Result<Self, Problem> {
         // SAFETY: nothing else uses these addresses. Init resets the device before this
         // program starts, and before it frees the memory.
         let (device, arriving, leaving) = unsafe {
@@ -176,13 +194,6 @@ impl Card {
             let leaving = device.ring(LEAVING, false, SPACE, MEMORY, DMA, LEAVING_PAGE)?;
             (device, arriving, leaving)
         };
-        let mut frames = [(0, 0); 2 * FRAMES as usize];
-        for (i, frame) in (0..).zip(&mut frames) {
-            // SAFETY: as above.
-            let (physical, handle) =
-                unsafe { map_for_device(SPACE, MEMORY, DMA, PACKETS_START + i * FRAME_SIZE) }?;
-            *frame = (handle, physical);
-        }
         let low = u64::from(device.read_own(0));
         let high = u64::from(device.read_own(4)) & 0xffff;
         let mut card = Self {
@@ -192,7 +203,6 @@ impl Card {
             address: high << 32 | low,
             frames,
             lent: 0,
-            watcher: None,
             crashes,
         };
         for number in 0..PACKETS {
@@ -206,8 +216,7 @@ impl Card {
     /// Where a packet is. Those to send come after those that arrive.
     fn physical(&self, place: usize) -> u64 {
         let place = place * ROOM;
-        let (_, frame) = self.frames[place / FRAME_SIZE as usize];
-        frame + place as u64 % FRAME_SIZE
+        self.frames[place / FRAME_SIZE as usize] + place as u64 % FRAME_SIZE
     }
 
     /// Lets the card fill a packet.
@@ -223,18 +232,44 @@ impl Card {
             device_writes: true,
         };
         // SAFETY: the header is in the ring's page, and the data in frames from
-        // `map_for_device`.
+        // `share_with_device`.
         unsafe { self.arriving.send(number, [header, data]) };
     }
 
-    fn tell(&self) {
-        if let Some(watcher) = self.watcher {
-            // It may be gone. Then the next one watches soon.
-            let _ = watcher.notify();
+    /// Passes packets on in both directions until there are no more. Without any that
+    /// arrived, it only calls the service if that `is_wanted`.
+    fn exchange(&mut self, mut is_wanted: bool) -> Result<(), Error> {
+        loop {
+            let mut words = [0; 4];
+            let mut is_full = true;
+            for word in &mut words[..3] {
+                let Some((number, written)) = self.arriving.take_done() else {
+                    is_full = false;
+                    break;
+                };
+                self.lent |= 1 << number;
+                *word = describe(number, written.saturating_sub(HEADER).min(ROOM));
+            }
+            if words == [0; 4] && !is_wanted {
+                return Ok(());
+            }
+            while self.leaving.take_done().is_some() {}
+            words[3] = self.leaving.busy().into();
+            let [a, b, c, finished] = tell_service(EXCHANGE, words, None)?;
+            self.take_back(finished as u32);
+            for (number, length) in [a, b, c].into_iter().filter_map(parse) {
+                self.send(number, length)?;
+            }
+            if a != 0 {
+                self.leaving.notify();
+            }
+            // There may be more than fits into one call.
+            is_wanted = is_full || c != 0;
         }
     }
 
-    fn receive(&mut self, finished: u32, wanted: u64) -> [u64; 4] {
+    /// Lets the card use packets again that the service is done with.
+    fn take_back(&mut self, finished: u32) {
         let mut left = finished & self.lent;
         if left != 0 {
             self.lent &= !left;
@@ -244,27 +279,13 @@ impl Card {
             }
             self.arriving.notify();
         }
-        while self.leaving.take_done().is_some() {}
-        let mut words = [0, 0, 0, u64::from(self.leaving.busy())];
-        for word in &mut words[..wanted.min(3) as usize] {
-            let Some((number, written)) = self.arriving.take_done() else {
-                break;
-            };
-            self.lent |= 1 << number;
-            *word = arrived(number, written.saturating_sub(HEADER).min(ROOM));
+    }
+
+    fn send(&mut self, number: usize, length: usize) -> Result<(), Error> {
+        if self.leaving.busy() & 1 << number != 0 || !(1..=MAX_PACKET).contains(&length) {
+            return Err(Error::BadArgument);
         }
-        words
-    }
-
-    fn can_send(&mut self, number: u64, length: u64) -> bool {
-        while self.leaving.take_done().is_some() {}
-        number < PACKETS as u64
-            && self.leaving.busy() & 1 << number == 0
-            && (1..=MAX_PACKET as u64).contains(&length)
-    }
-
-    fn send(&mut self, number: usize, length: u32) {
-        if self.crashes && self.ends_with_crash(number, length as usize) {
+        if self.crashes && self.ends_with_crash(number, length) {
             rt::exit(666);
         }
         let header = Part {
@@ -274,12 +295,12 @@ impl Card {
         };
         let data = Part {
             address: self.physical(PACKETS + number),
-            length,
+            length: length as u32,
             device_writes: false,
         };
         // SAFETY: as in `expect`.
         unsafe { self.leaving.send(number, [header, data]) };
-        self.leaving.notify();
+        Ok(())
     }
 
     fn ends_with_crash(&self, number: usize, length: usize) -> bool {

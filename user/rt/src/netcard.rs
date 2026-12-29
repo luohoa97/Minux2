@@ -1,31 +1,33 @@
-//! How to talk to the driver of a network card. It only moves packets. What they
-//! mean is up to the network service, which is the only one that gets to use it.
+//! How the driver of a network card and the network service talk to each other. The
+//! driver only moves packets, and the service knows what they mean.
 //!
-//! The packets are in frames that the driver shares, two in each. Some are for
-//! packets that arrive, and some for those to send. Each belongs to one side at a
-//! time, and the calls below pass it on.
+//! The driver is the one that calls. So the service never waits for it, and if it
+//! crashes, the service and all programs go on: for them it looks like a network that
+//! loses packets for a moment, until init has started the driver again.
+//!
+//! The packets are in frames of the service, two in each. Some are for packets that
+//! arrive, and some for those to send. Each belongs to one side at a time, and
+//! [`EXCHANGE`] passes it on. While the driver has them mapped, their memory can't be
+//! freed, so the card never writes to memory that is used for something else.
 
 use crate::{
-    Endpoint, Extra, Message, Notification,
+    Notification,
     loader::add_tables,
-    object::{copy, delete, map},
+    object::{delete, make, map},
 };
-use abi::{Error, FRAME_SIZE, access, rights};
+use abi::{Error, FRAME_SIZE, access, kind, rights};
 
-/// Returns the card's address in the low 6 bytes, and [`PRESENT`]. That's 0 without a
-/// card.
-pub const INFO: u64 = 1;
-/// The word is the number of a shared frame, which this returns. First come those for
-/// packets that arrive.
-pub const BUFFER: u64 = 2;
-/// Takes a notification, for when packets arrive.
-pub const WATCH: u64 = 3;
-/// The first word has a bit for each packet that the caller is done with. The second
-/// says how many new ones it wants, up to three. Returns those, each as [`arrived`]
-/// or 0, and then a bit for each packet that is still on its way out.
-pub const RECEIVE: u64 = 4;
-/// Words: the number of the packet, and how long it is.
-pub const SEND: u64 = 5;
+/// These are for [`crate::service::DRIVER`]. The word is the number of a shared frame,
+/// which this returns. First come those for packets that arrive.
+pub const FRAME: u64 = 1;
+/// The driver is ready, and starts without any packets to send. The word has the card's
+/// address in the low 6 bytes, and [`PRESENT`]. With that comes a notification, for when
+/// there is something to do. The word is 0 without a card.
+pub const CONNECT: u64 = 2;
+/// First come up to three packets that arrived, each from [`describe`] or 0, and then a
+/// bit for each packet that is still on its way out. Returns up to three packets to send,
+/// and then a bit for each that can be used for others to arrive.
+pub const EXCHANGE: u64 = 3;
 
 /// Reply labels.
 pub const OK: u64 = 0;
@@ -49,116 +51,163 @@ pub const BUFFER_SIZE: u64 = 2 * FRAMES * FRAME_SIZE;
 /// ends like this.
 pub const CRASH: &[u8; 16] = b"crash the driver";
 
-/// Describes a packet that arrived.
-pub const fn arrived(number: usize, length: usize) -> u64 {
+/// Describes a packet.
+pub const fn describe(number: usize, length: usize) -> u64 {
     1 << 32 | (number as u64) << 16 | length as u64
 }
 
-/// Reads that.
-fn parse(word: u64) -> Option<(usize, usize)> {
+/// Reads that: the number and the length.
+pub fn parse(word: u64) -> Option<(usize, usize)> {
     let (number, length) = (word >> 16 & 0xffff, word & 0xffff);
     let is_good = word >> 32 == 1 && number < PACKETS as u64 && length <= ROOM as u64;
     is_good.then_some((number as usize, length as usize))
 }
 
-/// Whether the driver is gone. Then so is the network, until init restarts both.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Broken;
+/// Packets in order, each at most once.
+struct Queue {
+    packets: [(usize, usize); PACKETS],
+    first: usize,
+    count: usize,
+}
 
+impl Queue {
+    const EMPTY: Self = Self {
+        packets: [(0, 0); PACKETS],
+        first: 0,
+        count: 0,
+    };
+
+    fn push(&mut self, packet: (usize, usize)) {
+        assert!(self.count < PACKETS);
+        self.packets[(self.first + self.count) % PACKETS] = packet;
+        self.count += 1;
+    }
+
+    fn pop(&mut self) -> Option<(usize, usize)> {
+        self.count = self.count.checked_sub(1)?;
+        let packet = self.packets[self.first];
+        self.first = (self.first + 1) % PACKETS;
+        Some(packet)
+    }
+}
+
+/// What the service has of the card.
 pub struct Card {
-    driver: Endpoint,
-    /// Where the frames are mapped.
+    /// The shared frames, and where they are mapped.
+    frames: [u64; 2 * FRAMES as usize],
     start: u64,
-    pub address: [u8; 6],
-    /// Packets that arrived and weren't taken yet.
-    waiting: [Option<(usize, usize)>; 3],
-    /// Bits for the packets that the driver can have back.
+    /// How to wake the driver, while there is one.
+    driver: Option<Notification>,
+    /// Whether it was woken since it last called.
+    was_woken: bool,
+    arrived: Queue,
+    /// Bits for the packets that this side has, of those that arrive.
+    held: u32,
+    /// Bits for those of them that the driver can have back.
     finished: u32,
-    /// Bits for those that are on their way out.
+    to_send: Queue,
+    /// Bits for the packets to send that aren't free.
     leaving: u32,
 }
 
 impl Card {
-    /// Returns nothing if there is no card. The driver sends `arrivals` when packets
-    /// come in.
+    /// Makes the frames. There is no driver yet.
     ///
     /// # Safety
     /// Nothing in this program may use the [`BUFFER_SIZE`] bytes from `start` on, ever.
-    pub unsafe fn connect(
-        driver: Endpoint,
-        space: u64,
-        memory: u64,
-        start: u64,
-        arrivals: Notification,
-    ) -> Result<Option<Self>, Error> {
-        let ask = |label, word, send: Option<(u64, u8)>| {
-            let request = Message {
-                label,
-                words: [word, 0, 0, 0],
-            };
-            let accept = send.is_none();
-            driver.call_with(request, Extra { send, accept })
-        };
-        let info = ask(INFO, 0, None)?.message.words[0];
-        if info & PRESENT == 0 {
-            return Ok(None);
-        }
-        for i in 0..2 * FRAMES {
-            let frame = ask(BUFFER, i, None)?.capability.ok_or(Error::BadHandle)?;
-            let address = start + i * FRAME_SIZE;
-            // SAFETY: the caller promises that nothing uses it.
-            let map = || unsafe { map(space, frame, address, access::READ_WRITE) };
-            match map() {
-                Err(Error::NoPageTable) => {
-                    add_tables(memory, space, address)?;
-                    map()?;
-                }
-                result => result?,
-            }
-            delete(frame)?;
-        }
-        // Without a badge, it would set no bits.
-        let arrivals = copy(arrivals.0, rights::SEND | rights::GRANT, 1)?;
-        ask(WATCH, 0, Some((arrivals, rights::SEND)))?;
-        delete(arrivals)?;
-        let [a, b, c, d, e, f, ..] = info.to_le_bytes();
-        Ok(Some(Self {
-            driver,
+    pub unsafe fn new(space: u64, memory: u64, start: u64) -> Result<Self, Error> {
+        let mut frames = [0; 2 * FRAMES as usize];
+        // SAFETY: passed on to the caller.
+        unsafe { make_shared(space, memory, start, &mut frames) }?;
+        Ok(Self {
+            frames,
             start,
-            address: [a, b, c, d, e, f],
-            waiting: [None; 3],
+            driver: None,
+            was_woken: false,
+            arrived: Queue::EMPTY,
+            held: 0,
             finished: 0,
+            to_send: Queue::EMPTY,
             leaving: 0,
-        }))
+        })
     }
 
-    fn call(&self, label: u64, words: [u64; 4]) -> Result<[u64; 4], Broken> {
-        match self.driver.call(Message { label, words }) {
-            Ok(Message { label: OK, words }) => Ok(words),
-            _ => Err(Broken),
-        }
+    /// The frame for [`FRAME`], and the rights to pass on.
+    pub fn frame(&self, number: u64) -> Option<(u64, u8)> {
+        let frame = self.frames.get(usize::try_from(number).ok()?)?;
+        Some((*frame, rights::READ | rights::WRITE))
     }
 
-    fn update(&mut self) -> Result<(), Broken> {
-        let finished = core::mem::take(&mut self.finished);
-        let is_empty = self.waiting == [None; 3];
-        let wanted = if is_empty { 3 } else { 0 };
-        let [a, b, c, leaving] = self.call(RECEIVE, [finished.into(), wanted, 0, 0])?;
-        if is_empty {
-            self.waiting = [a, b, c].map(parse);
-        }
-        self.leaving = leaving as u32;
+    /// For [`CONNECT`]. Init has stopped the card since the last driver, so nothing uses
+    /// the packets any more. Those that were on their way are lost.
+    pub fn connect(&mut self, driver: Option<Notification>) -> Result<(), Error> {
+        self.forget_driver()?;
+        self.driver = driver;
         Ok(())
     }
 
-    /// Takes the next packet that arrived. Give it to [`Self::read`]. When this
-    /// returns nothing, a notification follows once there is more.
-    pub fn receive(&mut self) -> Result<Option<Arrived>, Broken> {
-        if self.waiting == [None; 3] {
-            self.update()?;
+    fn forget_driver(&mut self) -> Result<(), Error> {
+        self.was_woken = false;
+        self.arrived = Queue::EMPTY;
+        self.held = 0;
+        self.finished = 0;
+        self.to_send = Queue::EMPTY;
+        self.leaving = 0;
+        match self.driver.take() {
+            Some(old) => delete(old.0),
+            None => Ok(()),
         }
-        let next = self.waiting.iter_mut().find_map(Option::take);
-        Ok(next.map(|(number, length)| Arrived { number, length }))
+    }
+
+    /// The first half of [`EXCHANGE`]: takes what the driver has.
+    pub fn take(&mut self, [a, b, c, leaving]: [u64; 4]) {
+        for (number, length) in [a, b, c].into_iter().filter_map(parse) {
+            if self.held & 1 << number == 0 {
+                self.held |= 1 << number;
+                self.arrived.push((number, length));
+            }
+        }
+        // It doesn't know about those that wait here.
+        let mut waiting = 0;
+        for i in 0..self.to_send.count {
+            waiting |= 1 << self.to_send.packets[(self.to_send.first + i) % PACKETS].0;
+        }
+        self.leaving &= leaving as u32 | waiting;
+    }
+
+    /// The second half: what the driver gets.
+    pub fn give(&mut self) -> [u64; 4] {
+        self.was_woken = false;
+        let mut next = || self.to_send.pop().map_or(0, |(n, l)| describe(n, l));
+        let packets = [next(), next(), next()];
+        let finished = core::mem::take(&mut self.finished);
+        self.held &= !finished;
+        let [a, b, c] = packets;
+        [a, b, c, finished.into()]
+    }
+
+    /// Wakes the driver if there is something to do for it. If it's gone, so are the
+    /// packets.
+    pub fn wake_driver(&mut self) -> Result<(), Error> {
+        // If there is no room, it has to say which packets left.
+        let is_needed = self.to_send.count > 0 || self.leaving == u32::MAX;
+        if let Some(driver) = self.driver
+            && is_needed
+            && !self.was_woken
+        {
+            // Init stopped the card before it freed this.
+            if driver.notify().is_err() {
+                return self.forget_driver();
+            }
+            self.was_woken = true;
+        }
+        Ok(())
+    }
+
+    /// Takes the next packet that arrived. Give it to [`Self::read`].
+    pub fn receive(&mut self) -> Option<Arrived> {
+        let (number, length) = self.arrived.pop()?;
+        Some(Arrived { number, length })
     }
 
     /// Lets `f` read a packet, and gives it back to the driver.
@@ -172,23 +221,23 @@ impl Card {
     }
 
     /// Whether [`Self::send`] has room.
-    pub fn can_send(&mut self) -> Result<bool, Broken> {
-        if self.leaving == u32::MAX {
-            self.update()?;
-        }
-        Ok(self.leaving != u32::MAX)
+    pub fn can_send(&self) -> bool {
+        self.leaving != u32::MAX
     }
 
-    /// Sends a packet of up to [`MAX_PACKET`] bytes that `f` writes. Needs room.
-    pub fn send<R>(&mut self, length: usize, f: impl FnOnce(&mut [u8]) -> R) -> Result<R, Broken> {
-        assert!(length <= MAX_PACKET && self.leaving != u32::MAX);
+    /// Sends a packet of up to [`MAX_PACKET`] bytes that `f` writes. Needs room. Without
+    /// a driver, the packet is lost, as on any network.
+    pub fn send<R>(&mut self, length: usize, f: impl FnOnce(&mut [u8]) -> R) -> R {
+        assert!(length <= MAX_PACKET && self.can_send());
         let number = self.leaving.trailing_ones() as usize;
         let place = self.start + ((PACKETS + number) * ROOM) as u64;
         // SAFETY: as in `read`. It's not on its way out, so it's this program's.
         let result = f(unsafe { core::slice::from_raw_parts_mut(place as *mut u8, length) });
-        self.leaving |= 1 << number;
-        self.call(SEND, [number as u64, length as u64, 0, 0])?;
-        Ok(result)
+        if self.driver.is_some() {
+            self.leaving |= 1 << number;
+            self.to_send.push((number, length));
+        }
+        result
     }
 }
 
@@ -196,4 +245,31 @@ impl Card {
 pub struct Arrived {
     number: usize,
     length: usize,
+}
+
+/// Makes frames that a service shares with the driver of its device, and maps them one
+/// after the other.
+///
+/// # Safety
+/// Nothing in this program may use those pages from `start` on, ever.
+pub(crate) unsafe fn make_shared(
+    space: u64,
+    memory: u64,
+    start: u64,
+    frames: &mut [u64],
+) -> Result<(), Error> {
+    for (i, frame) in (0..).zip(frames) {
+        *frame = make(memory, kind::FRAME)?;
+        let address = start + i * FRAME_SIZE;
+        // SAFETY: the caller promises that nothing uses it.
+        let map = || unsafe { map(space, *frame, address, access::READ_WRITE) };
+        match map() {
+            Err(Error::NoPageTable) => {
+                add_tables(memory, space, address)?;
+                map()?;
+            }
+            result => result?,
+        }
+    }
+    Ok(())
 }

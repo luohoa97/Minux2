@@ -304,6 +304,7 @@ fn read_line<'a>(
             rest
         }),
         "file" => Extra::File(one(rest)?),
+        "drives" => Extra::Drives(one(rest)?),
         "directory" => {
             let path = next()?;
             if !path.starts_with('/') {

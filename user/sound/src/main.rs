@@ -1,5 +1,6 @@
 //! The sound service. It adds up what several programs play, and passes the result on to
-//! the driver of the sound card.
+//! the driver of the sound card. The driver calls this service and never the other way
+//! round, so this goes on while init restarts it.
 //!
 //! Init and the shell decide who may play. There is no way to listen to anything. A
 //! program can't hold up the others: one that is too slow is silent for a moment.
@@ -9,17 +10,18 @@
 
 mod programs;
 
-use abi::{Error, kind, rights};
+use abi::{Error, rights};
 use core::num::NonZeroU32;
 use programs::{Programs, is_connection};
 use rt::{
-    Event, Extra, Log, Message, Notification, Received, clock,
-    names::look_up,
-    object::{delete, make},
+    Extra, Log, Message, Notification, Received, clock,
+    object::delete,
     reply_with,
-    service::{self, CALLS, EXTRAS},
-    sound::{AT_ONCE, BUFFER, BUSY, CONNECT, MAY_PLAY, NO_CARD, OK, PLAY, REFUSED, TAKE_BACK},
-    soundcard::{Card, PERIOD},
+    service::{self, CALLS, DRIVER, EXTRAS},
+    sound::{
+        AT_ONCE, BUFFER, BUSY, CONNECT, MAY_PLAY, NO_CARD, NOT_YET, OK, PLAY, REFUSED, TAKE_BACK,
+    },
+    soundcard::{self, Card, PERIOD},
 };
 use sound_core::Mixer;
 
@@ -32,7 +34,7 @@ const MEMORY: u64 = EXTRAS + 2;
 /// This program's own endpoint, to make connections from.
 const ENDPOINT: u64 = EXTRAS + 3;
 
-/// Where the driver's memory goes. Nothing else uses addresses like that.
+/// Where the memory for the driver goes. Nothing else uses addresses like that.
 const CARD_START: u64 = 0x20_0000_0000;
 
 /// How many programs can play at once.
@@ -46,6 +48,9 @@ const AHEAD: usize = 4;
 const CHECK_EVERY: u64 = 500;
 /// How long the card stays on without any sound, in milliseconds.
 const REST_AFTER: u64 = 2000;
+/// How long there can be no driver before there is no sound, in milliseconds. Init soon
+/// starts one that crashed, unless that happens too often.
+const PATIENCE: u64 = 10_000;
 
 fn main(_: usize) -> u64 {
     match run() {
@@ -54,10 +59,28 @@ fn main(_: usize) -> u64 {
     }
 }
 
+/// Whether there is something to play sound with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// No driver ever said so, and this is how long to wait for one.
+    Unknown {
+        until: u64,
+    },
+    Missing,
+    Here,
+    /// There is a card, but its driver crashed.
+    Lost {
+        until: u64,
+    },
+}
+
 struct Service {
     mixer: &'static mut Mixer<MAX_PROGRAMS>,
     programs: Programs,
-    has_card: bool,
+    card: Card,
+    state: State,
+    /// When the card last had something to play, while it's on.
+    last_sound: Option<u64>,
 }
 
 fn run() -> Result<(), Error> {
@@ -67,62 +90,127 @@ fn run() -> Result<(), Error> {
     // SAFETY: this function runs once, and nothing else uses it.
     let mixer = unsafe { &mut *mixer };
 
-    let played = Notification(make(MEMORY, kind::NOTIFICATION)?);
-    let driver = look_up("card").map_err(|_| Error::Disconnected)?;
-    // SAFETY: nothing else uses these addresses.
-    let mut card = unsafe { Card::connect(driver, SPACE, MEMORY, CARD_START, played) }?;
-    if card.is_none() {
-        let _ = LOG.line(format_args!("sound: there is no sound card"));
-    }
     let mut service = Service {
         mixer,
         programs: Programs::new()?,
-        has_card: card.is_some(),
+        // SAFETY: nothing else uses these addresses.
+        card: unsafe { Card::new(SPACE, MEMORY, CARD_START) }?,
+        state: State::Unknown {
+            until: clock() + PATIENCE,
+        },
+        last_sound: None,
     };
     service::ready()?;
 
-    let gone = |_| Error::Disconnected;
     let mut next_check = 0;
-    // When the card last had something to play, while it's on.
-    let mut last_sound = None;
     loop {
         if clock() >= next_check {
+            service.card.check_driver()?;
             service.programs.free_dead(service.mixer)?;
             next_check = clock() + CHECK_EVERY;
         }
-        if let Some(card) = &mut card
-            && (last_sound.is_some() || !service.mixer.is_empty())
-        {
-            let waiting = card.waiting().map_err(gone)?;
-            for ahead in waiting..AHEAD {
-                // Some may be about to add more. There is time until the card has
-                // nothing left, so nobody else has to wait.
-                let is_early = ahead > 0 && !service.mixer.all_have(PERIOD);
-                if service.mixer.is_empty() || is_early {
-                    break;
-                }
-                let mut period = [[0; 2]; PERIOD];
-                service.mixer.mix(&mut period);
-                card.play(&period).map_err(gone)?;
-                last_sound = Some(clock());
-            }
-            if waiting == 0 && last_sound.is_some_and(|last| clock() > last + REST_AFTER) {
-                card.rest().map_err(gone)?;
-                last_sound = None;
-            }
-            service.programs.tell_about_room(service.mixer);
-        }
+        service.fill_card();
+        service.card.wake_driver()?;
+        service.check_state();
+        service.programs.tell_about_room(service.mixer);
         let limit = next_check.saturating_sub(clock()) as u32;
         let limit = NonZeroU32::new(limit).unwrap_or(NonZeroU32::MIN);
-        match CALLS.recv_or_wait(true, played, Some(limit)) {
-            Ok(Event::Call(request)) => service.answer(&request)?,
-            Ok(Event::Bits(_)) | Err(Error::TimedOut) => {}
+        match CALLS.recv_for(true, limit) {
+            Ok(request) => service.answer(&request)?,
+            Err(Error::TimedOut) => {}
             Err(error) => return Err(error),
         }
     }
 }
 
 impl Service {
+    /// Mixes enough for the next moment.
+    fn fill_card(&mut self) {
+        if !self.card.has_driver() || (self.last_sound.is_none() && self.mixer.is_empty()) {
+            return;
+        }
+        let waiting = self.card.waiting();
+        for ahead in waiting..AHEAD {
+            // Some may be about to add more. There is time until the card has
+            // nothing left, so nobody else has to wait.
+            let is_early = ahead > 0 && !self.mixer.all_have(PERIOD);
+            if self.mixer.is_empty() || is_early {
+                break;
+            }
+            let mut period = [[0; 2]; PERIOD];
+            self.mixer.mix(&mut period);
+            self.card.play(&period);
+            self.last_sound = Some(clock());
+        }
+        if waiting == 0 && self.last_sound.is_some_and(|l| clock() > l + REST_AFTER) {
+            self.card.rest();
+            self.last_sound = None;
+        }
+    }
+
+    fn check_state(&mut self) {
+        match self.state {
+            State::Here if !self.card.has_driver() => {
+                let until = clock() + PATIENCE;
+                self.state = State::Lost { until };
+            }
+            State::Unknown { until } | State::Lost { until } if clock() >= until => {
+                let _ = LOG.line(format_args!("sound: the driver of the card is gone"));
+                self.state = State::Missing;
+            }
+            _ => {}
+        }
+        if self.state == State::Missing {
+            // Nobody will ever hear this. Those that wait for room find out.
+            for program in 0..MAX_PROGRAMS {
+                self.mixer.clear(program);
+            }
+        }
+    }
+
+    /// Only init says who the driver is.
+    fn on_driver(
+        &mut self,
+        Message { label, words }: Message,
+        capability: &mut Option<u64>,
+    ) -> Result<Option<(Message, Option<(u64, u8)>)>, Error> {
+        let mut answer = Message {
+            label: soundcard::OK,
+            ..Message::default()
+        };
+        let mut send = None;
+        match label {
+            soundcard::FRAME => {
+                send = self.card.frame(words[0]);
+                if send.is_none() {
+                    return Ok(None);
+                }
+            }
+            soundcard::CONNECT => {
+                self.card.connect(capability.take().map(Notification))?;
+                self.last_sound = None;
+                let before = self.state;
+                self.state = if self.card.has_driver() {
+                    State::Here
+                } else {
+                    State::Missing
+                };
+                if self.state == State::Missing {
+                    let _ = LOG.line(format_args!("sound: there is no sound card"));
+                } else if !matches!(before, State::Unknown { .. }) {
+                    let _ = LOG.line(format_args!("sound: the card is back"));
+                }
+            }
+            soundcard::NEXT => {
+                self.card.update(words[0]);
+                self.fill_card();
+                answer.words = self.card.give();
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some((answer, send)))
+    }
+
     fn answer(&mut self, request: &Received) -> Result<(), Error> {
         let Received {
             badge,
@@ -135,9 +223,15 @@ impl Service {
         };
         let mut send = None;
         let mut made = None;
-        if badge == MAY_PLAY && label == CONNECT && unused.is_some() {
-            if !self.has_card {
+        if badge == DRIVER {
+            if let Some(result) = self.on_driver(request.message, &mut unused)? {
+                (answer, send) = result;
+            }
+        } else if badge == MAY_PLAY && label == CONNECT && unused.is_some() {
+            if self.state == State::Missing {
                 answer.label = NO_CARD;
+            } else if matches!(self.state, State::Unknown { .. }) {
+                answer.label = NOT_YET;
             } else if let Some(notification) = unused.take() {
                 let notification = Notification(notification);
                 match self.programs.connect(self.mixer, notification)? {
@@ -153,6 +247,7 @@ impl Service {
             && let Some(program) = self.programs.find(badge)
         {
             match label {
+                PLAY | TAKE_BACK if self.state == State::Missing => answer.label = NO_CARD,
                 BUFFER => {
                     if let Some(frame) = self.programs.add_buffer(program)? {
                         answer.label = OK;

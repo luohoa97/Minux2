@@ -337,6 +337,23 @@ pub unsafe fn map_for_device(
 ) -> Result<(u64, u64), Error> {
     let frame = make(memory, object_kind::FRAME)?;
     // SAFETY: passed on to the caller.
+    let physical = unsafe { share_with_device(space, memory, dma, frame, address) }?;
+    Ok((physical, frame))
+}
+
+/// Maps a frame that another program shares, so that a device can use it. Returns its
+/// physical address. The memory can't be freed as long as it's mapped.
+///
+/// # Safety
+/// As for [`map_for_device`]. It must stay mapped until the device is reset.
+pub unsafe fn share_with_device(
+    space: u64,
+    memory: u64,
+    dma: u64,
+    frame: u64,
+    address: u64,
+) -> Result<u64, Error> {
+    // SAFETY: passed on to the caller.
     let map = || unsafe { map(space, frame, address, access::READ_WRITE) };
     match map() {
         Err(Error::NoPageTable) => {
@@ -345,7 +362,7 @@ pub unsafe fn map_for_device(
         }
         result => result?,
     }
-    Ok((frame_address(dma, frame)?, frame))
+    frame_address(dma, frame)
 }
 
 /// How many parts a request can have.
@@ -436,7 +453,7 @@ impl Queue {
     ///
     /// # Safety
     /// The device will use the memory of all parts. It must be from
-    /// [`map_for_device`], or in the driver's part of this page.
+    /// [`map_for_device`] or [`share_with_device`], or in the driver's part of this page.
     pub unsafe fn send(&mut self, parts: &[Part]) {
         assert!(self.is_done() && (1..=usize::from(SIZE)).contains(&parts.len()));
         for (i, part) in parts.iter().enumerate() {
