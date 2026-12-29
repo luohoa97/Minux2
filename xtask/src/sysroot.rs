@@ -113,6 +113,14 @@ fn compiler_builtins() -> Result<PathBuf> {
     Err(format!("Rust has no library for {RUST_TARGET}").into())
 }
 
+/// The path of one of the tools that come with Rust.
+pub fn rust_tool(name: &str) -> Result<PathBuf> {
+    let version = output(Command::new("rustc").arg("-vV").current_dir(root()))?;
+    let host = version.lines().find_map(|line| line.strip_prefix("host: "));
+    let host = host.ok_or("rustc doesn't say what it runs on")?;
+    Ok(rust_library()?.join(host).join("bin").join(name))
+}
+
 /// Where Rust keeps the libraries of its targets.
 fn rust_library() -> Result<PathBuf> {
     let sysroot = output(
@@ -190,12 +198,6 @@ pub fn library() -> Result<PathBuf> {
     if fs::read_to_string(&made_from).is_ok_and(|old| old == hash) && library.exists() {
         return Ok(dir);
     }
-    let version = output(Command::new("rustc").arg("-vV").current_dir(root()))?;
-    let host = version.lines().find_map(|line| line.strip_prefix("host: "));
-    let targets = rust_library()?;
-    let tools = targets.join(host.ok_or("rustc doesn't say what it runs on")?);
-    let tools = tools.join("bin");
-
     // The linker takes all of these, and from the rest only what they need.
     let parts = dir.join("parts");
     if parts.exists() {
@@ -214,7 +216,7 @@ pub fn library() -> Result<PathBuf> {
     )?;
     let whole = dir.join("whole.o");
     check(
-        Command::new(tools.join("rust-lld"))
+        Command::new(rust_tool("rust-lld")?)
             .current_dir(&parts)
             .args(["-flavor", "gnu", "-r", "-o"])
             .arg(&whole)
@@ -239,7 +241,7 @@ pub fn library() -> Result<PathBuf> {
     fs::write(&renames, renamed.collect::<String>())?;
     let copy = |option: &str, list: &Path, from: &Path, to: &Path| {
         check(
-            Command::new(tools.join("rust-objcopy"))
+            Command::new(rust_tool("rust-objcopy")?)
                 .arg(format!("{option}={}", list.display()))
                 .args([from, to]),
         )
@@ -258,7 +260,7 @@ pub fn library() -> Result<PathBuf> {
             .arg(&object),
     )?;
     // Rust asks for this one too, even if a panic ends the program.
-    let unwind = targets
+    let unwind = rust_library()?
         .join(RUST_TARGET)
         .join("lib/self-contained/libunwind.a");
     fs::copy(unwind, dir.join("libunwind.a"))?;

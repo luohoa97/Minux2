@@ -6,8 +6,10 @@ mod disk;
 mod distro;
 mod fish;
 mod keys;
+mod libraries;
 mod network;
 mod oci;
+mod qt;
 mod sound;
 mod sysroot;
 mod toolchain;
@@ -202,6 +204,8 @@ struct Test {
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
     cxx_test: bool,
+    /// Whether it also has the test of Qt.
+    qt_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -241,6 +245,7 @@ impl Test {
         rust_example: false,
         services: None,
         cxx_test: false,
+        qt_test: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -1151,6 +1156,31 @@ const TESTS: &[Test] = &[
             Serial("cat: nothing: No such file or directory\r\n"),
             Type("rm -f /etc/hostname\r"),
             Serial("rm: "),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // A window from Qt, with its mouse and keyboard.
+        name: "qt",
+        options: WESTON_OPTIONS,
+        qt_test: true,
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Point(1200, 780),
+            Terminal(489, 159, "> _"),
+            Keys("q t minus t e s t ret"),
+            Pixel(841, 250, 0xe0_c0_40),
+            Point(841, 100),
+            Button(true),
+            Button(false),
+            Pixel(841, 250, 0x40_80_e0),
+            Keys("shift-h i spc shift-m i n u x ret"),
+            Pixel(841, 250, 0x40_c0_60),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2924,6 +2954,7 @@ fn main() -> ExitCode {
             Some("console") => run("minux-console", CONSOLE_OPTIONS, cores),
             Some("headless") => run("minux-headless", HEADLESS_OPTIONS, cores),
             Some("blood") => run("minux-blood", BLOOD_OPTIONS, cores),
+            Some("qt") => run_qt(cores),
             Some(file) if file.ends_with(".tar") => run_distro(Path::new(file), cores),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
         },
@@ -2951,7 +2982,7 @@ fn main() -> ExitCode {
         Some("test") => test(argument(1).unwrap_or(""), cores),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
+            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|qt|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
                 .into(),
         ),
     };
@@ -3126,6 +3157,33 @@ fn run(name: &str, options: &str, cores: Option<usize>) -> Result<()> {
     start(&system, versions, options, &root().join("disk.img"), cores)
 }
 
+/// The desktop with one more program: the one that tests Qt.
+fn run_qt(cores: Option<usize>) -> Result<()> {
+    let options = WESTON_OPTIONS;
+    let own = own_programs(options);
+    build_guest(false, true, own)?;
+    let mut usr = usr(true)?;
+    let needs = "user/qt/test/qt-test.needs";
+    add_program(&mut usr, "qt-test", qt::test_program()?, needs)?;
+    let title = format!("Minux with Qt from {}", now()?);
+    let system = system(true, own, usr, None)?;
+    let (system, versions) = install("minux-qt", new_version(options, system, &title)?, "")?;
+    println!("Click the terminal in the panel and type qt-test to open a window from Qt.");
+    start(&system, versions, options, &root().join("disk.img"), cores)
+}
+
+/// Puts a program in `/usr`, with what it needs.
+fn add_program(usr: &mut Vec<Entry>, name: &str, program: PathBuf, needs: &str) -> Result<()> {
+    for (path, file) in [
+        (format!("bin/{name}"), program),
+        (format!("share/needs/{name}.needs"), root().join(needs)),
+    ] {
+        let contents = Some(fs::read(file)?);
+        usr.push(Entry { path, contents });
+    }
+    Ok(())
+}
+
 /// Each distro has its own disk, because the settings on it are for that one.
 fn run_distro(file: &Path, cores: Option<usize>) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
@@ -3213,7 +3271,11 @@ fn verify() -> Result<()> {
 
 /// Runs the tests whose name contains `name`. `cores` overrides how many CPUs each has.
 fn test(name: &str, cores: Option<usize>) -> Result<()> {
-    let tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    let mut tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    if name.is_empty() && !qt::is_built() {
+        println!("Leaving out the test of Qt. `cargo xtask test qt` builds Qt first.");
+        tests.retain(|test| !test.qt_test);
+    }
     check(Command::new(env!("CARGO")).current_dir(root()).args([
         "test",
         "--quiet",
@@ -3334,18 +3396,13 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
-        let mut add_program = |name: &str, program: PathBuf, needs: &str| -> Result<()> {
-            for (path, file) in [
-                (format!("bin/{name}"), program),
-                (format!("share/needs/{name}.needs"), root().join(needs)),
-            ] {
-                let contents = Some(fs::read(file)?);
-                usr.push(Entry { path, contents });
-            }
-            Ok(())
-        };
+        let mut add_program =
+            |name: &str, program: PathBuf, needs: &str| add_program(&mut usr, name, program, needs);
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
+        }
+        if test.qt_test {
+            add_program("qt-test", qt::test_program()?, "user/qt/test/qt-test.needs")?;
         }
         if test.rust_example {
             add_program("words", toolchain::example()?, "examples/rust/words.needs")?;
@@ -4604,7 +4661,8 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     if hash != sha256 {
         return Err(format!("{url} has SHA-256 {hash}, expected {sha256}").into());
     }
-    if url.ends_with(".zip") {
+    // Python packages are those too.
+    if url.ends_with(".zip") || url.ends_with(".whl") {
         ZipArchive::new(fs::File::open(&archive)?)?.extract(dir)?;
     } else {
         check(
