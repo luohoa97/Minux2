@@ -243,7 +243,34 @@ static void test_c11(void) {
     CHECK(thrd_sleep(&(struct timespec){0, 1000000}, NULL) == 0);
 }
 
+/* More threads at once than the whole system could have before. */
+#define MANY 120
+
+static void *wait_for_all(void *barrier) {
+    pthread_barrier_wait(barrier);
+    return barrier;
+}
+
+static void have_many(void) {
+    pthread_t threads[MANY];
+    pthread_barrier_t barrier;
+    pthread_attr_t small;
+    pthread_attr_init(&small);
+    pthread_attr_setstacksize(&small, 16384);
+    CHECK(pthread_barrier_init(&barrier, NULL, MANY + 1) == 0);
+    for (int i = 0; i < MANY; i++)
+        CHECK(pthread_create(&threads[i], &small, wait_for_all, &barrier) == 0);
+    pthread_barrier_wait(&barrier);
+    for (int i = 0; i < MANY; i++) {
+        void *result;
+        CHECK(pthread_join(threads[i], &result) == 0 && result == &barrier);
+    }
+    pthread_attr_destroy(&small);
+    pthread_barrier_destroy(&barrier);
+}
+
 int test_threads(void) {
+    have_many();
     pthread_t threads[THREADS];
     void *result;
     CHECK(pthread_key_create(&key, clean_up) == 0);

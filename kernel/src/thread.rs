@@ -26,7 +26,7 @@ use kcore::{
     schedule::{Schedule, Urgency},
 };
 
-pub const MAX_THREADS: usize = 64;
+pub const MAX_THREADS: usize = 512;
 /// The idle threads come after all others.
 const SLOTS: usize = MAX_THREADS + MAX_CPUS;
 
@@ -151,6 +151,11 @@ struct Scheduler {
     schedule: Schedule<MAX_THREADS>,
     /// Whether a thread became ready that maybe shouldn't wait for the timer.
     woke: bool,
+    /// All slots from this one on are empty, up to the idle threads. So only those before
+    /// need a look.
+    used: usize,
+    /// No thread's deadline comes before this tick.
+    earliest: u64,
     /// The program that the main thread waits for.
     awaited: Option<ObjectId>,
 }
@@ -162,6 +167,8 @@ static mut SCHEDULER: Scheduler = Scheduler {
     cpus: [Cpu::Busy; MAX_CPUS],
     schedule: Schedule::new(),
     woke: false,
+    used: 0,
+    earliest: NEVER,
     awaited: None,
 };
 
@@ -204,6 +211,19 @@ fn threads() -> &'static mut [Thread; SLOTS] {
     &mut scheduler().threads
 }
 
+/// All threads but the idle ones. Some of these slots can be empty, too.
+fn used_threads() -> &'static mut [Thread] {
+    let scheduler = scheduler();
+    &mut scheduler.threads[..scheduler.used]
+}
+
+/// Puts a new thread into an empty or finished slot.
+fn fill_slot(slot: usize, thread: Thread) {
+    let scheduler = scheduler();
+    scheduler.threads[slot] = thread;
+    scheduler.used = scheduler.used.max(slot + 1);
+}
+
 /// The slot of a CPU's idle thread.
 const fn idle_slot(cpu: usize) -> usize {
     MAX_THREADS + cpu
@@ -213,6 +233,21 @@ const fn idle_slot(cpu: usize) -> usize {
 pub fn idle_stack(cpu: usize) -> u64 {
     assert!(cpu < MAX_CPUS);
     stack_top(idle_slot(cpu))
+}
+
+/// Adds the page tables for all stacks, so that [`create`] only needs to map pages.
+pub fn prepare_stacks(memory: &mut Memory) -> Result<(), SpawnError> {
+    /// How much one page table covers.
+    const TABLE: u64 = 512 * FRAME_SIZE;
+    for place in (STACKS..stack_top(SLOTS - 1)).step_by(TABLE as usize) {
+        // The first page is a guard page, and all others here can't be in use yet either,
+        // except for the main thread's. The table stays.
+        let result = memory.map_new_page(place, Access::Read);
+        result.map_err(|_| SpawnError::OutOfMemory)?;
+        // SAFETY: nothing uses it.
+        unsafe { memory.unmap_and_free(place) };
+    }
+    Ok(())
 }
 
 /// Gives a CPU its idle thread. Call this once for each, before it runs any thread.
@@ -377,10 +412,12 @@ pub fn spawn(memory: &mut Memory, entry: Entry, argument: usize) -> Result<usize
     if threads()[slot].state == State::Empty {
         map_stack(memory, slot).map_err(|_| SpawnError::OutOfMemory)?;
     }
-    threads()[slot] = Thread {
-        stack_pointer: prepare_stack(slot, entry, argument),
+    let stack_pointer = prepare_stack(slot, entry, argument);
+    let new = Thread {
+        stack_pointer,
         ..Thread::EMPTY
     };
+    fill_slot(slot, new);
     if slot != MAIN {
         scheduler().schedule.create(slot, MAIN);
     }
@@ -419,16 +456,17 @@ pub fn create(kernel: &mut AddressSpace, slot: usize, object: ObjectId) {
     for page in 0..STACK_PAGES {
         let frame = Frame::number(object.frame().index() + page as usize);
         let address = stack_bottom(slot) + page * FRAME_SIZE;
-        // SAFETY: the object's frames are for this alone. The main thread's
-        // stack is in the same page table, so that exists.
+        // SAFETY: the object's frames are for this alone. `prepare_stacks` made sure that
+        // there is a page table.
         unsafe { kernel.map_with_tables(address, frame, Access::ReadWrite) }
             .expect("mapping a kernel stack");
     }
-    threads()[slot] = Thread {
+    let new = Thread {
         state: State::New,
         object: Some(object),
         ..Thread::EMPTY
     };
+    fill_slot(slot, new);
     scheduler().schedule.create(slot, current());
 }
 
@@ -445,9 +483,16 @@ pub fn destroy(kernel: &mut AddressSpace, object: ObjectId) -> Option<Program> {
     let program = threads()[slot].program;
     let (cycles, cpu_time) = (threads()[slot].cycles, threads()[slot].cpu_time);
     threads()[slot] = Thread::EMPTY;
+    while let Some(Thread {
+        state: State::Empty,
+        ..
+    }) = used_threads().last()
+    {
+        scheduler().used -= 1;
+    }
     // Its program still used that time.
     if let Some(space) = program.map(|program| program.space)
-        && let Some(other) = threads().iter_mut().find(|t| t.is_in(space))
+        && let Some(other) = used_threads().iter_mut().find(|t| t.is_in(space))
     {
         other.cycles += cycles;
         other.cpu_time = other.cpu_time.max(cpu_time);
@@ -504,7 +549,7 @@ pub fn cpu_time(slot: usize) -> u64 {
     count_all_cycles();
     let space = program_of(slot).space;
     let (mut cycles, mut last) = (0, 0);
-    for thread in threads().iter().filter(|thread| thread.is_in(space)) {
+    for thread in used_threads().iter().filter(|thread| thread.is_in(space)) {
         cycles += thread.cycles;
         last = last.max(thread.cpu_time);
     }
@@ -633,7 +678,8 @@ pub fn wait_for_end(object: ObjectId) -> ExitStatus {
 /// The slot of a thread object. It has none after a reset that destroyed the
 /// thread but couldn't free the memory.
 pub fn find(object: ObjectId) -> Option<usize> {
-    threads().iter().position(|t| t.object == Some(object))
+    let mut threads = used_threads().iter();
+    threads.position(|t| t.object == Some(object))
 }
 
 /// The slot of a thread that a program may have started.
@@ -790,13 +836,23 @@ pub fn sleep(milliseconds: u64) {
 
 /// Wakes every thread whose deadline has come.
 pub fn wake_late(now: u64) {
-    for slot in 0..MAX_THREADS {
+    if now < scheduler().earliest {
+        return;
+    }
+    let mut earliest = NEVER;
+    for slot in 0..scheduler().used {
         let thread = &threads()[slot];
-        if thread.state == State::Blocked && thread.deadline <= now {
+        if thread.state != State::Blocked {
+            continue;
+        }
+        if thread.deadline <= now {
             ipc::cancel(slot);
             wake(slot, Err(Error::TimedOut));
+        } else {
+            earliest = earliest.min(thread.deadline);
         }
     }
+    scheduler().earliest = earliest;
 }
 
 fn set_blocked(deadline: u64) {
@@ -805,6 +861,8 @@ fn set_blocked(deadline: u64) {
     thread.deadline = deadline;
     settle();
     scheduler().schedule.leave(current());
+    let earliest = &mut scheduler().earliest;
+    *earliest = deadline.min(*earliest);
 }
 
 fn wake_result() -> Wake {
