@@ -2,7 +2,7 @@
 name = "virtio"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "MIT"
 publish.workspace = true
 
 [lib]

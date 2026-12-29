@@ -29,6 +29,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | Path | Contents |
 | --- | --- |
 | `abi/` | Syscall numbers and errors, shared by the kernel and programs |
+| `elf/` | Reads program files, for the kernel and for programs that start others. Checked by Kani too |
 | `kcore/` | Logic without asm, hardware access or `unsafe`, checked by Kani |
 | `kernel/` | The kernel, for `x86_64-unknown-none` |
 | `wayland/` | The Wayland message format and numbers, for any compositor or client |
@@ -152,4 +153,13 @@ The driver in `user/disk/` only moves blocks. The disk reads and writes memory b
 
 ## License
 
-[GPL-3.0-only](LICENSE), except for the font, Terminus, under the [SIL Open Font License](user/rt/font/OFL.txt), and three libraries under MIT licenses: [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE), with the [keyboard layouts](user/ctests/data/README.md) for its test.
+Minux has two licenses:
+
+- **[GPL-3.0-only](LICENSE)** for the kernel, the services, the drivers, Easton, the shell and the rest, unless listed below.
+- **[MIT](LICENSE-MIT)** for our code that gets built into every kind of program, so that a program can have any license: `abi/`, `elf/`, `wayland/`, `user/rt/`, `user/window/`, `user/virtio/`, `user/files/protocol/`, `user/libc-shim/`, and what we added to the three C libraries below.
+
+Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
+
+- [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses, and so do the [keyboard layouts](user/ctests/data/README.md) for its test. Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
+- The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).
+- For Doom and its data, see [Doom](#doom).

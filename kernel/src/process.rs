@@ -11,9 +11,9 @@ use crate::{
     trap::{self, TrapFrame},
 };
 use abi::{Error, init};
+use elf::Elf;
 use kcore::{
     capability::{Capability, Object, Span},
-    elf::{self, Elf},
     frame::FRAME_SIZE,
     object::{Kind, ObjectId},
 };

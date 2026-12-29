@@ -165,6 +165,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "elf"
+version = "0.1.0"
+dependencies = [
+ "abi",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -315,6 +322,7 @@ name = "kernel"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "elf",
  "kcore",
 ]
 
@@ -438,8 +446,8 @@ name = "rt"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "elf",
  "files-protocol",
- "kcore",
  "start-page",
  "wayland",
 ]

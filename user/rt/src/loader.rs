@@ -6,7 +6,7 @@ use crate::{
 };
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use core::slice;
-use kcore::elf::{self, Elf};
+use elf::Elf;
 use start_page::Builder;
 
 /// The page above the stack stays unmapped, and so does everything between the
