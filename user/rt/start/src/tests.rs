@@ -331,3 +331,21 @@ fn finds_archives_in_arguments() {
     }
     assert_eq!(Needs::parse("arguments tar: current"), Err(1));
 }
+
+#[test]
+fn finds_directories_for_tree() {
+    let needs = include_str!("../../../tree/tree.needs");
+    for (line, expected) in [
+        ("tree", ". Read"),
+        ("tree a b", "a Read, b Read"),
+        ("tree -a -L 2", ". Read"),
+        ("tree -aL2 a", "a Read"),
+        ("tree -I a -P b --sort size", ". Read"),
+        ("tree --sort=size --dirsfirst a", "a Read"),
+        ("tree -o a b", "a Write, b Read"),
+        ("tree --gitfile a", "a Read, . Read"),
+        ("tree -- -a", "-a Read"),
+    ] {
+        assert_eq!(files_of(needs, line), expected, "{line}");
+    }
+}

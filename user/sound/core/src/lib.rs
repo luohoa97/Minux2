@@ -49,6 +49,15 @@ impl<const PROGRAMS: usize> Mixer<PROGRAMS> {
         queue.length - before
     }
 
+    /// Forgets the last samples of a program, except this many that come next. Returns how
+    /// many it forgot.
+    pub fn take_back(&mut self, program: usize, keep: usize) -> usize {
+        let queue = &mut self.queues[program];
+        let before = queue.length;
+        queue.length = before.min(keep);
+        before - queue.length
+    }
+
     /// Forgets what a program wanted to play.
     pub fn clear(&mut self, program: usize) {
         self.queues[program].length = 0;
@@ -137,6 +146,19 @@ mod tests {
         assert_eq!(rest[ROOM - 101], [7, 0]);
         assert_eq!(rest[ROOM - 100], [0, 1]);
         assert_eq!(rest[ROOM - 1], [99, 1]);
+    }
+
+    #[test]
+    fn takes_back_the_last_ones() {
+        let mut mixer = mixer();
+        mixer.add(0, [[1, 1], [2, 2], [3, 3]]);
+        assert_eq!(mixer.take_back(0, 4), 0);
+        assert_eq!(mixer.take_back(0, 1), 2);
+        mixer.add(0, [[5, 5]]);
+        let mut output = [[0; 2]; 3];
+        mixer.mix(&mut output);
+        assert_eq!(output, [[1, 1], [5, 5], [0, 0]]);
+        assert_eq!(mixer.take_back(0, 0), 0);
     }
 
     #[test]

@@ -24,6 +24,9 @@ pub const BUFFER: u64 = 2;
 /// The word is how many samples there are in the buffer. Returns how many of them the
 /// service took, and how many wait now.
 pub const PLAY: u64 = 3;
+/// Takes back what waits, except for as many samples as the word says. Returns how many
+/// that were, and how many wait now.
+pub const TAKE_BACK: u64 = 4;
 
 /// Reply labels.
 pub const OK: u64 = 0;
@@ -128,7 +131,7 @@ impl Sound {
                 // SAFETY: it's inside the buffer, and there are no references to that.
                 unsafe { self.buffer.add(i).write_volatile(*sample) };
             }
-            let count = self.call(part.len())?;
+            let count = self.call(PLAY, part.len())?.min(part.len());
             taken += count;
             if count < part.len() {
                 break;
@@ -137,19 +140,25 @@ impl Sound {
         Ok(taken)
     }
 
-    fn call(&mut self, count: usize) -> Result<usize, Failure> {
+    /// Takes back samples that wait, to play others in their place. The next `keep` stay,
+    /// because it takes a moment to make new ones. Returns how many it took.
+    pub fn take_back(&mut self, keep: usize) -> Result<usize, Failure> {
+        self.call(TAKE_BACK, keep)
+    }
+
+    fn call(&mut self, label: u64, count: usize) -> Result<usize, Failure> {
         let request = Message {
-            label: PLAY,
+            label,
             words: [count as u64, 0, 0, 0],
         };
-        let [taken, waiting, ..] = check(self.connection.call(request)?)?;
+        let [samples, waiting, ..] = check(self.connection.call(request)?)?;
         self.waiting = waiting as usize;
-        Ok((taken as usize).min(count))
+        Ok(samples as usize)
     }
 
     /// How many samples wait to be played.
     pub fn waiting(&mut self) -> Result<usize, Failure> {
-        self.call(0)?;
+        self.call(PLAY, 0)?;
         Ok(self.waiting)
     }
 }
