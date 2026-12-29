@@ -360,8 +360,8 @@ impl Init {
                 return Err(Error::BadArgument);
             }
         }
-        // Reading a program takes a page table for every 2 MB, and there are some above those.
-        // The rest is for init's own objects.
+        // Reading a program takes a page table for every 2 MB, each time with a spare one that
+        // nothing gets back, and there are some above those. The rest is for init's own objects.
         let mut total = 32;
         for (i, service) in services.iter().enumerate() {
             total += service.frames + 2;
@@ -369,7 +369,7 @@ impl Init {
             if let Some(file) = service.loaded.and_then(|name| files.find(name))
                 && is_new
             {
-                total += object::file(file)?.0.div_ceil(2 << 20) + 1;
+                total += 2 * object::file(file)?.0.div_ceil(2 << 20) + 1;
             }
         }
         let Ok(memory) = make_first_region(regions, total) else {

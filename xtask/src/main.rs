@@ -1083,10 +1083,11 @@ const TESTS: &[Test] = &[
             Keys("u s e r ret"),
             Terminal(489, 159, "\n  bob              has a password\n"),
             Keys("l o g o u t ret"),
-            Log("init: login is ready"),
-            Pause(1500),
-            // The other user is the second one.
-            Keys("right n o ret"),
+            // The blue button, once it stopped moving. The other user is the second one.
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("right"),
+            Pixel(655, 303, 0xcc_6b_3d),
+            Keys("n o ret"),
             Log("accounts: wrong password for bob"),
             Keys("h i 1 ret"),
             Log("init: bob is logged in"),
@@ -1112,9 +1113,10 @@ const TESTS: &[Test] = &[
             Keys("r e b o o t ret"),
             Log("init: restarting the computer\r\nMinux "),
             // The log has all else already from before.
-            Pixel(20, 20, 0x17_1c_38),
-            Pause(1500),
-            Keys("right h i 1 ret"),
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("right"),
+            Pixel(655, 303, 0xcc_6b_3d),
+            Keys("h i 1 ret"),
             // The button in the panel asks first.
             Pixel(20, 20, 0x55_55_55),
             Point(86, 16),
