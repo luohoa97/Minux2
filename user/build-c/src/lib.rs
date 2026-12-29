@@ -22,6 +22,8 @@ use std::{
 const FLAGS: &[&str] = &[
     // What the headers and the ports expect, wherever this gets built.
     "--target=x86_64-unknown-linux-gnu",
+    // Nothing of this computer, such as its GCC, which Clang would look for.
+    "--sysroot=/none",
     "-c",
     "-O2",
     "-march=x86-64",
@@ -30,7 +32,7 @@ const FLAGS: &[&str] = &[
     "-fno-pie",
     "-fno-stack-protector",
     "-fno-math-errno",
-    // The C library is written in Rust, which doesn't know the long ones.
+    // Rust doesn't know the long ones, and the C library is one for both.
     "-mlong-double-64",
     "-fcf-protection=none",
     "-fno-asynchronous-unwind-tables",

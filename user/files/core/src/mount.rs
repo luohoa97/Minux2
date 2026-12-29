@@ -47,6 +47,8 @@ pub fn mount<'a, M: Memory, D: Disk>(
         }
         return Err(problem);
     }
+    let mode = disk.inode(ROOT)?.permissions();
+    tree.node_mut(var).set_mode(mode);
     tree.clear(var);
     tree.disk = Some(disk);
     tree.node_mut(var).pending = true;
@@ -206,6 +208,7 @@ fn read_directory<M: Memory, D: Disk>(
             if tree.node(i).is_directory() == is_directory {
                 let node = tree.node_mut(i);
                 node.put_on_disk(inode, found.size());
+                node.set_mode(found.permissions());
                 node.pending = is_directory;
                 continue;
             }
@@ -217,6 +220,7 @@ fn read_directory<M: Memory, D: Disk>(
         };
         let node = tree.node_mut(new);
         node.inode = inode;
+        node.set_mode(found.permissions());
         node.has_default = default.is_some();
         node.pending = is_directory;
         if !is_directory {

@@ -717,6 +717,7 @@ version = "0.1.0"
 dependencies = [
  "build-c",
  "libc-shim",
+ "liblzma",
  "zlib",
 ]
 
@@ -747,6 +748,14 @@ dependencies = [
 
 [[package]]
 name = "libjpeg"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+]
+
+[[package]]
+name = "liblzma"
 version = "0.1.0"
 dependencies = [
  "build-c",
@@ -1770,6 +1779,7 @@ dependencies = [
  "internet",
  "object",
  "serde_json",
+ "service-list",
  "sha2",
  "signed",
  "start-page",
