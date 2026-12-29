@@ -608,6 +608,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "labwc"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "cairo",
+ "glib",
+ "libc-shim",
+ "libpng",
+ "libwayland",
+ "libxml2",
+ "pixman",
+ "rt",
+ "wlroots",
+ "xkbcommon",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

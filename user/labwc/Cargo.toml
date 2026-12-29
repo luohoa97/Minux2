@@ -1,0 +1,30 @@
+[package]
+name = "labwc"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish.workspace = true
+
+[[bin]]
+name = "labwc"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+cairo = { path = "../cairo" }
+glib = { path = "../glib" }
+libc-shim = { path = "../libc-shim" }
+libpng = { path = "../libpng" }
+libwayland = { path = "../libwayland" }
+libxml2 = { path = "../libxml2" }
+pixman = { path = "../pixman" }
+rt = { path = "../rt" }
+wlroots = { path = "../wlroots" }
+xkbcommon = { path = "../xkbcommon" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true
