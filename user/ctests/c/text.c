@@ -85,6 +85,11 @@ static void test_now(void) {
     CHECK(clock_gettime(CLOCK_REALTIME, &now) == 0 && gettimeofday(&same, NULL) == 0);
     CHECK(now.tv_sec > 1767225600); /* 2026 */
     CHECK(same.tv_sec - now.tv_sec <= 1 && time(NULL) - now.tv_sec <= 1);
+    /* Programs that do things in parts count on this. */
+    struct timeval later;
+    while (gettimeofday(&later, NULL) == 0 && !timercmp(&later, &same, >)) {
+    }
+    CHECK(timercmp(&later, &same, >));
 }
 
 static void test_random_numbers(void) {

@@ -1553,6 +1553,9 @@ const TESTS: &[Test] = &[
             ),
             Keys("l o n g ret"),
             Pixel(600, 500, 0x20_30_50),
+            // The JPEG picture there has two halves.
+            Pixel(200, 280, 0x3c_a0_dc),
+            Pixel(200, 380, 0xe6_79_1e),
             Move(0, 200),
             Wheel(30),
             Pixel(600, 500, 0xa0_40_80),
@@ -1581,6 +1584,37 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(139, 159, "minux  > _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "weston-netsurf-large",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Terminal(139, 159, "> _"),
+            Keys("n e t s u r f spc h t t p s shift-semicolon slash slash"),
+            Keys("w w w dot e x a m p l e dot c o m slash m a n y ret"),
+            // The first and the last of 31 pictures, which come over many connections.
+            Pixel(100, 240, 0x3c_a0_dc),
+            Pixel(350, 370, 0xe6_79_1e),
+            // 12000 elements, which took 25 seconds when NetSurf waited for the clock.
+            Move(-600, -675),
+            Button(true),
+            Button(false),
+            Keys("end backspace backspace backspace backspace b u s y ret"),
+            Pixel(820, 180, 0x20_30_50),
+            Move(364, -28),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT

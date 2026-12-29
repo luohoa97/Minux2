@@ -17,7 +17,7 @@ mod programs;
 use abi::{Error, FRAME_SIZE, kind, rights};
 use core::num::NonZeroU32;
 use link::Link;
-use net_core::stack::{Buffers, Stack, Storage};
+use net_core::stack::{Buffers, MAX_STREAMS, Stack, Storage, StreamBuffers};
 use programs::{Programs, is_connection};
 use rt::{
     Event, Extra, Log, Message, Notification, Received, clock,
@@ -118,7 +118,7 @@ fn seed(address: [u8; 6]) -> u64 {
 fn run() -> Result<(), Error> {
     // Too large for the stack.
     static mut STORAGE: Storage = Storage::NEW;
-    static mut BUFFERS: Buffers = Buffers::NEW;
+    static mut BUFFERS: Buffers = [StreamBuffers::NEW; MAX_STREAMS];
     static mut DATA: [u8; BUFFER_SIZE] = [0; BUFFER_SIZE];
     let (storage, buffers, data) = (&raw mut STORAGE, &raw mut BUFFERS, &raw mut DATA);
     // SAFETY: this function runs once, and nothing else uses them.
