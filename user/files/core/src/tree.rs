@@ -68,6 +68,9 @@ pub struct Node {
     /// Whether nobody may change it, or add to it.
     fixed: bool,
     removed: bool,
+    /// Whether this only stands for its name in its parent, where a file may be or not. It
+    /// counts as removed, and keeps its parent open.
+    is_name: bool,
     /// Whether changes to this go to the disk while the rest stays in the image.
     pub(crate) keeps_changes: bool,
     /// Whether the image has something with this name, which would come back if this
@@ -105,6 +108,7 @@ impl Node {
         in_store: false,
         fixed: false,
         removed: false,
+        is_name: false,
         keeps_changes: false,
         has_default: false,
         pending: false,
@@ -179,6 +183,10 @@ impl Node {
 
     pub fn is_removed(&self) -> bool {
         self.removed
+    }
+
+    pub fn is_name(&self) -> bool {
+        self.is_name
     }
 
     pub fn kind(&self) -> u64 {
@@ -385,6 +393,41 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         match self.disk().find(directory, name).map_err(failure)? {
             Some(_) => Err(Failure::Exists),
             None => Ok(()),
+        }
+    }
+
+    /// Makes something that stands for a name in a directory, until nobody has it open.
+    pub fn make_name(&mut self, directory: u32, name: &[u8]) -> Result<u32, Failure> {
+        self.check_changeable(directory)?;
+        let place = self.free_place()?;
+        self.look_at = (place + 1) % self.nodes.len();
+        let number = self.number();
+        let mut node = Node {
+            number,
+            parent: directory,
+            removed: true,
+            is_name: true,
+            name_length: name.len() as u8,
+            ..Node::FREE
+        };
+        node.name[..name.len()].copy_from_slice(name);
+        self.nodes[place] = node;
+        self.open(directory);
+        Ok(place as u32)
+    }
+
+    /// The file that has a name now, if that's what this stands for, or else the same node.
+    pub fn file_of(&self, i: u32) -> Result<u32, Failure> {
+        let node = self.node(i);
+        if !node.is_name {
+            return Ok(i);
+        }
+        let found = self.child(node.parent, node.name());
+        let found = found.ok_or(Failure::NotFound)?;
+        match self.node(found).is_directory {
+            // Someone else made that, and the name was for a file.
+            true => Err(Failure::NotAllowed),
+            false => Ok(found),
         }
     }
 
@@ -747,11 +790,17 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             inode,
             modified,
             owner,
+            is_name,
+            parent,
             ..
         } = *self.node(i)
         else {
             return;
         };
+        if is_name {
+            *self.node_mut(i) = Node::FREE;
+            return self.close(parent);
+        }
         self.pages.cut(&mut content, 0);
         if inode != 0 {
             // If that fails, the room stays taken until someone checks the disk.

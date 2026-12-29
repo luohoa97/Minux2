@@ -6,8 +6,10 @@ mod disk;
 mod distro;
 mod fish;
 mod keys;
+mod libraries;
 mod network;
 mod oci;
+mod qt;
 mod sound;
 mod sysroot;
 mod toolchain;
@@ -202,6 +204,8 @@ struct Test {
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
     cxx_test: bool,
+    /// Whether it also has the test of Qt.
+    qt_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -241,6 +245,7 @@ impl Test {
         rust_example: false,
         services: None,
         cxx_test: false,
+        qt_test: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -817,9 +822,9 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Terminal(139, 159, "\nexample\n"),
+            Terminal(489, 159, "\nexample\n"),
             // Its own background and panel.
             Pixel(100, 700, 0x2f_6f_8f),
             Pixel(600, 16, 0x20_30_40),
@@ -842,9 +847,9 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Terminal(139, 159, "\nnewer\n"),
+            Terminal(489, 159, "\nnewer\n"),
             // Its settings make no sense, so these are the first ones.
             Log("/etc/xdg/weston/weston.ini is missing or makes no sense"),
             Pixel(600, 700, 0x8a_84_81),
@@ -864,7 +869,7 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             // The browser, which needs no terminal.
             Point(54, 16),
             Button(true),
@@ -891,21 +896,52 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("s e r v i c e spc r e s t a r t spc f i l e s ret"),
             Terminal(
-                139,
+                489,
                 159,
                 "service: files could get lost without it, so it has to keep running",
             ),
             Keys("s e r v i c e spc r e s t a r t spc n o p e ret"),
-            Terminal(139, 159, "service: there is no such service"),
+            Terminal(489, 159, "service: there is no such service"),
             Keys("s e r v i c e spc r e s t a r t spc c o m p o s i t o r ret"),
             // Not the old window, which has more in it.
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Pixel(20, 20, 0x55_55_55),
             Keys("s e r v i c e ret"),
-            Terminal(139, 159, "\ncompositor       running\n"),
+            Terminal(489, 159, "\ncompositor       running\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // Someone may restart the panel as often as they like, also right after the start.
+        // Weston itself would end, or stop waiting for the panel.
+        name: "panel-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &["init: restarting panel: someone asked for it"; 8],
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("f o r spc i spc i n spc 1 spc 2 spc 3 spc 4 spc 5 spc 6 spc 7 spc 8 semicolon"),
+            Keys("s e r v i c e spc r e s t a r t spc p a n e l semicolon"),
+            Keys("s l e e p spc 3 semicolon e n d semicolon e c h o spc o v e r ret"),
+            Terminal(489, 159, "\nover\n"),
+            // Where nothing draws, the screen is black. So these are from the last one.
+            Point(600, 750),
+            Pixel(20, 20, 0x55_55_55),
+            Pixel(600, 700, 0x8a_84_81),
+            // And it works.
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Log("init: started terminal-2"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -925,7 +961,7 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("m k d i r spc k e p t ret p o w e r o f f ret"),
         ],
         ..Test::AS_RUN
@@ -942,17 +978,17 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("m k d i r spc k e p t ret r e b o o t ret"),
             Log("init: restarting the computer\r\nMinux "),
             Pixel(20, 20, 0x55_55_55),
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             // Without the colors of `ls`.
             Keys("e c h o spc k shift-8 ret"),
-            Terminal(139, 159, "\nkept\n"),
+            Terminal(489, 159, "\nkept\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -981,7 +1017,7 @@ const TESTS: &[Test] = &[
             Point(90, 72),
             Button(true),
             Button(false),
-            Terminal(240, 170, "> _"),
+            Terminal(280, 170, "> _"),
             Quit,
         ],
         doom: true,
@@ -996,7 +1032,7 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -1009,7 +1045,7 @@ const TESTS: &[Test] = &[
             Pixel(504, 644, 0x30_30_30),
             Keys("f10"),
             Keys("y"),
-            Terminal(139, 159, "minux  > _"),
+            Terminal(489, 159, "minux  > _"),
             Quit,
         ],
         sound: Sound::Doom("DSPISTOL"),
@@ -1120,6 +1156,31 @@ const TESTS: &[Test] = &[
             Serial("cat: nothing: No such file or directory\r\n"),
             Type("rm -f /etc/hostname\r"),
             Serial("rm: "),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // A window from Qt, with its mouse and keyboard.
+        name: "qt",
+        options: WESTON_OPTIONS,
+        qt_test: true,
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Point(1200, 780),
+            Terminal(489, 159, "> _"),
+            Keys("q t minus t e s t ret"),
+            Pixel(841, 250, 0xe0_c0_40),
+            Point(841, 100),
+            Button(true),
+            Button(false),
+            Pixel(841, 250, 0x40_80_e0),
+            Keys("shift-h i spc shift-m i n u x ret"),
+            Pixel(841, 250, 0x40_c0_60),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1268,6 +1329,50 @@ const TESTS: &[Test] = &[
             Type("\x03"),
             Type("echo it ended\r"),
             Serial("it ended\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    // The editor gets the files that it's told about, and no others.
+    Test {
+        name: "fish-nano",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("printf '#!/bin/sh\\nif true\\n' > old.sh; echo secret > private\r"),
+            Type("nano old.sh; echo closed $status\r"),
+            Serial("GNU nano"),
+            // It has colors for this language.
+            Serial("\x1b[32mif"),
+            Type("\x17true\r"),
+            Type("un\x0f"),
+            Serial("Write to File: old.sh"),
+            Type("\r"),
+            Serial("Wrote 2 lines"),
+            Type("\x18"),
+            // What someone types before that is still for the editor.
+            Serial("closed 0\r\n"),
+            Type("cat old.sh; echo it was $status\r"),
+            Serial("if untrue\r\n"),
+            Serial("it was 0\r\n"),
+            // One that isn't there yet.
+            Type("nano new; echo left $status\r"),
+            Serial("New File"),
+            Type("fresh\x0f\r"),
+            Serial("Wrote 1 line"),
+            Type("\ragain\ragain\x0f\r"),
+            Serial("Wrote 3 lines"),
+            // The others in the same directory aren't there for it.
+            Type("\x12private\r"),
+            Serial("not found"),
+            Type("\x18"),
+            Serial("left 0\r\n"),
+            Type("cat new; ls\r"),
+            Serial("fresh\r\nagain\r\nagain\r\nnew  old.sh  private\r\n"),
             Type("exit\r"),
         ],
         system: true,
@@ -1595,7 +1700,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             // The desktop shell picks places at random, but always the same ones.
-            Terminal(139, 159, "for instructions on how to use fish\n"),
+            Terminal(489, 159, "for instructions on how to use fish\n"),
             // The panel, with the icon of its only button, and the background.
             Pixel(600, 16, 0x29_27_26),
             Pixel(20, 20, 0x55_55_55),
@@ -1608,35 +1713,35 @@ const TESTS: &[Test] = &[
             // Drags the window by its title. The program asks for that itself, so it's
             // sure to have started once the program shows a later key.
             Move(-1259, -783),
-            Move(280, 124),
+            Move(630, 124),
             Button(true),
             Keys("spc spc"),
-            Terminal(139, 159, ">   _"),
+            Terminal(489, 159, ">   _"),
             Move(100, 60),
-            Terminal(239, 219, ">   _"),
+            Terminal(589, 219, ">   _"),
             Button(false),
             Move(1000, 1000),
             Keys("e c h o spc shift-h i ret"),
-            Terminal(239, 219, "\nHi\n"),
+            Terminal(589, 219, "\nHi\n"),
             Keys("s n a k e spc 1 2 4 ret"),
             Window(438, 226, "Score: 0     Best: 0     Arrows or WASD steer"),
             // Only the window in front gets keys.
             Keys("up"),
             Window(438, 226, "Score: 1     Best: 1     Game over"),
             Keys("q"),
-            Terminal(239, 219, "minux  > _"),
+            Terminal(589, 219, "minux  > _"),
             // Copies a word, and pastes it into the same window.
-            Move(-1035, -573),
+            Move(-685, -573),
             Button(true),
-            Move(67, 0),
+            Move(60, 0),
             Button(false),
             Keys("ctrl-shift-c"),
             Keys("e c h o spc"),
             Keys("ctrl-shift-v"),
             Keys("ret"),
-            Terminal(239, 219, "\nelcome\n"),
+            Terminal(589, 219, "\nelcome\n"),
             // The button that makes the window as large as the screen.
-            Move(689, -25),
+            Move(616, -25),
             Button(true),
             Button(false),
             Terminal(10, 66, "\nelcome\n"),
@@ -1653,36 +1758,36 @@ const TESTS: &[Test] = &[
         output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(240, 170, "> _"),
+            Terminal(280, 170, "> _"),
             // By its title. The terminal gets the click, and asks labwc to move it.
             Point(640, 151),
             Button(true),
             Pause(500),
             Point(600, 130),
             Point(540, 101),
-            Terminal(140, 120, "> _"),
+            Terminal(180, 120, "> _"),
             Button(false),
             // By its corner. The frame around it is gray.
-            Point(948, 608),
+            Point(908, 608),
             Button(true),
             Pause(500),
             Point(1000, 650),
             Point(1050, 670),
             Pixel(1049, 400, 0xcccccc),
             Button(false),
-            Terminal(140, 120, "> _"),
+            Terminal(180, 120, "> _"),
             // Minimizes it, with the second entry of its menu.
             Keys("alt-spc"),
-            Pixel(133, 200, 0xfcfbfa),
+            Pixel(173, 200, 0xfcfbfa),
             Keys("down ret"),
             Pixel(1049, 400, 0x000000),
             // And back.
             Keys("alt-tab"),
             Pixel(1049, 400, 0xcccccc),
-            Terminal(140, 120, "> _"),
+            Terminal(180, 120, "> _"),
             // Another one, which gets the keys.
             Keys("meta_l-ret"),
-            Terminal(240, 170, "> _"),
+            Terminal(280, 170, "> _"),
             Keys("e x i t ret"),
             Log("init: terminal-2 finished: fish-2 ended"),
             // Its title turns white when the first window gets the keys again.
@@ -1715,19 +1820,19 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Move(-1259, -783),
             Button(true),
             Button(false),
-            Terminal(399, 104, "> _"),
+            Terminal(367, 104, "> _"),
             // Fish's end closes its window, and it stays closed.
             Keys("e x i t ret"),
             Log("init: terminal-2 finished: fish-2 ended"),
             Button(true),
             Button(false),
-            Terminal(43, 170, "> _"),
+            Terminal(397, 170, "> _"),
             // So does the button of the window.
-            Move(834, 136),
+            Move(1108, 136),
             Button(true),
             Button(false),
             Log("init: fish-2 finished: it used terminal-2"),
@@ -1746,14 +1851,14 @@ const TESTS: &[Test] = &[
         output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(399, 104, "> _"),
+            Terminal(367, 104, "> _"),
             Keys("e c h o spc m i n u x ret"),
-            Terminal(399, 104, "\nminux\n"),
-            Point(419, 174),
+            Terminal(367, 104, "\nminux\n"),
+            Point(387, 174),
             Button(true),
             Button(false),
             Button(true),
@@ -1762,36 +1867,37 @@ const TESTS: &[Test] = &[
             RightButton(true),
             RightButton(false),
             // The menu is open.
-            Pixel(590, 200, 0xcc_cc_cc),
-            Point(449, 180),
+            Pixel(558, 200, 0xcc_cc_cc),
+            Point(417, 180),
             Button(true),
             Button(false),
-            Point(250, 400),
+            Point(1150, 400),
             Button(true),
             Button(false),
+            Point(600, 400),
             // This shows what comes in, without the colors that fish has.
             Keys("c a t ret"),
-            Terminal(139, 159, "> cat\n_"),
+            Terminal(489, 159, "> cat\n_"),
             RightButton(true),
             RightButton(false),
             // The menu is open.
-            Pixel(410, 425, 0xcc_cc_cc),
-            Point(280, 418),
+            Pixel(760, 425, 0xcc_cc_cc),
+            Point(630, 418),
             Button(true),
             Button(false),
-            Terminal(139, 159, "\nminux_"),
-            Point(1100, 400),
+            Terminal(489, 159, "\nminux_"),
+            Point(420, 400),
             Button(true),
             Button(false),
             Keys("e x i t ret"),
             Log("init: terminal-2 finished: fish-2 ended"),
-            Point(250, 400),
+            Point(1150, 400),
             Button(true),
             Button(false),
             Keys("ctrl-shift-v"),
-            Terminal(139, 159, "\nminuxminux_"),
+            Terminal(489, 159, "\nminuxminux_"),
             Keys("ctrl-c"),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1807,45 +1913,45 @@ const TESTS: &[Test] = &[
         output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(139, 159, "> _"),
-            Point(131, 131),
+            Terminal(489, 159, "> _"),
+            Point(481, 131),
             Button(true),
-            Point(271, 223),
-            Point(552, 54),
-            Point(486, 167),
-            Point(63, 120),
-            Point(125, 230),
-            Point(490, 166),
-            Point(399, 92),
-            Point(265, 46),
-            Point(231, 248),
-            Point(296, 133),
-            Point(408, 121),
-            Point(83, 111),
-            Point(465, 104),
-            Point(145, 40),
-            Point(15, 147),
-            Point(230, 124),
-            Point(180, 188),
-            Point(331, 141),
-            Point(219, 133),
-            Point(211, 236),
-            Point(315, 51),
-            Point(379, 252),
-            Point(179, 114),
-            Point(280, 73),
-            Point(349, 194),
-            Point(13, 213),
-            Point(77, 198),
-            Point(373, 196),
-            Point(502, 201),
-            Point(199, 286),
-            Point(210, 50),
+            Point(621, 223),
+            Point(902, 54),
+            Point(836, 167),
+            Point(413, 120),
+            Point(475, 230),
+            Point(840, 166),
+            Point(749, 92),
+            Point(615, 46),
+            Point(581, 248),
+            Point(646, 133),
+            Point(758, 121),
+            Point(433, 111),
+            Point(815, 104),
+            Point(495, 40),
+            Point(365, 147),
+            Point(580, 124),
+            Point(530, 188),
+            Point(681, 141),
+            Point(569, 133),
+            Point(561, 236),
+            Point(665, 51),
+            Point(729, 252),
+            Point(529, 114),
+            Point(630, 73),
+            Point(699, 194),
+            Point(363, 213),
+            Point(427, 198),
+            Point(723, 196),
+            Point(852, 201),
+            Point(549, 286),
+            Point(560, 50),
             // Otherwise, Weston moves the window instead of its corner.
-            Terminal(219, 79, "> _"),
+            Terminal(570, 79, "> _"),
             Button(false),
             Keys("spc"),
-            Point(900, 61),
+            Point(1170, 61),
             Button(true),
             Button(false),
             Terminal(10, 66, ">  _"),
@@ -1855,6 +1961,37 @@ const TESTS: &[Test] = &[
             Keys("f11"),
             Keys("e c h o spc o k ret"),
             Terminal(10, 66, "\nok\n"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    // An editor draws everything again when its window has another size.
+    Test {
+        name: "weston-nano",
+        options: "exit argument=18",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Keys("n a n o spc n o t e s ret"),
+            Terminal(489, 159, " Write Out"),
+            Keys("h e y"),
+            Terminal(489, 159, "\nhey"),
+            // There's more to say in a wide one.
+            Keys("f11"),
+            Terminal(5, 0, " Undo"),
+            Terminal(5, 0, "\nhey"),
+            Keys("f11"),
+            Terminal(489, 159, "\nhey"),
+            Keys("spc y o u ctrl-o ret"),
+            Terminal(489, 159, "\nhey you"),
+            Keys("ctrl-x"),
+            Terminal(489, 159, "> _"),
+            Keys("c l e a r semicolon c a t spc n o t e s ret"),
+            Terminal(489, 159, "hey you\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1916,7 +2053,7 @@ const TESTS: &[Test] = &[
             Log("init: ps2 is ready"),
             // To the corner. Weston starts the pointer near the other one.
             Move(1300, 1000),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -1953,7 +2090,7 @@ const TESTS: &[Test] = &[
             Keys("f10"),
             Keys("y"),
             // The next prompt. Doom still gets the keys before that.
-            Terminal(139, 159, "minux  > _"),
+            Terminal(489, 159, "minux  > _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1968,16 +2105,16 @@ const TESTS: &[Test] = &[
         output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Point(900, 300),
             // With all digits that the test layouts of libxkbcommon have words for.
             Keys("s e q spc 6 7 ret"),
-            Terminal(139, 159, "\n66\n67\n  @minux  > _"),
+            Terminal(489, 159, "\n66\n67\n  @minux  > _"),
             // Back to the first line, and down again.
             Wheel(-20),
-            Terminal(139, 159, "Welcome to fish"),
+            Terminal(489, 159, "Welcome to fish"),
             Wheel(20),
-            Terminal(139, 159, "\n66\n67\n  @minux  > _"),
+            Terminal(489, 159, "\n66\n67\n  @minux  > _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1994,7 +2131,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("n e t s u r f spc e x a m p l e dot c o m slash p a g e ret"),
             // The style and the picture come from another host than the page.
             Pixel(600, 500, 0xff_e0_a0),
@@ -2046,7 +2183,9 @@ const TESTS: &[Test] = &[
             Button(false),
             // As large as the screen.
             Move(-47, -666),
-            // Lit up, so the window has settled after the resize.
+            // The close button is in its last place, so the window has settled after the
+            // resize. Then this one lights up, as white as an empty title bar.
+            Pixel(1014, 97, 0xe1_e1_e1),
             Pixel(984, 97, 0xff_ff_ff),
             Button(true),
             Button(false),
@@ -2055,7 +2194,7 @@ const TESTS: &[Test] = &[
             Move(267, -52),
             Button(true),
             Button(false),
-            Terminal(139, 159, "minux  > _"),
+            Terminal(489, 159, "minux  > _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -2073,7 +2212,7 @@ const TESTS: &[Test] = &[
         output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Point(54, 16),
             Button(true),
             Button(false),
@@ -2085,7 +2224,7 @@ const TESTS: &[Test] = &[
             Log("init: browser finished: Exited(0)"),
             // It could make its own directory, though no shell started it.
             Keys("l s spc dot n e t s u r f ret"),
-            Terminal(139, 159, "\nCookies  log\n"),
+            Terminal(489, 159, "\nCookies  log\n"),
             Keys("h e l p ret"),
             Pixel(600, 500, 0x20_50_30),
             // The prompt is back, and works while the page is still open.
@@ -2093,7 +2232,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Keys("e c h o spc shift-h i ret"),
-            Terminal(139, 159, "\nHi\n"),
+            Terminal(489, 159, "\nHi\n"),
             Point(878, 121),
             Button(true),
             Button(false),
@@ -2105,7 +2244,7 @@ const TESTS: &[Test] = &[
             Point(862, 132),
             Button(true),
             Button(false),
-            Terminal(139, 159, "minux  > _"),
+            Terminal(489, 159, "minux  > _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -2122,7 +2261,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("n e t s u r f spc h t t p s shift-semicolon slash slash"),
             Keys("w w w dot e x a m p l e dot c o m slash m a n y ret"),
             // The first and the last of 31 pictures, which come over many connections.
@@ -2137,14 +2276,15 @@ const TESTS: &[Test] = &[
             Move(364, -28),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             // Two at once. The one behind is still there when the other closes.
             Keys("n e t s u r f spc h t t p s shift-semicolon slash slash"),
             Keys("w w w dot e x a m p l e dot c o m slash m a n y spc shift-7 spc"),
             Keys("n e t s u r f spc h t t p s shift-semicolon slash slash"),
             Keys("w w w dot e x a m p l e dot c o m slash m a n y ret"),
-            Pixel(100, 270, 0x3c_a0_dc),
-            Pixel(340, 405, 0xe6_79_1e),
+            // Only the second window reaches this far to the left.
+            Pixel(90, 270, 0x3c_a0_dc),
+            Pixel(90, 405, 0xe6_79_1e),
             Move(-3, 35),
             Button(true),
             Button(false),
@@ -2152,7 +2292,7 @@ const TESTS: &[Test] = &[
             Move(20, -7),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -2168,7 +2308,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("n e t s u r f spc e x a m p l e dot c o m slash f i l e s ret"),
             Pixel(600, 500, 0xff_e0_a0),
             Pixel(300, 240, 0x30_60_c0),
@@ -2195,11 +2335,11 @@ const TESTS: &[Test] = &[
             Move(-274, -582),
             Button(true),
             Button(false),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Keys("c l e a r semicolon l s spc minus shift-a spc shift-d o w n l o a d s ret"),
-            Terminal(139, 159, "hello\\ you.zip\n"),
+            Terminal(489, 159, "hello\\ you.zip\n"),
             Keys("c l e a r semicolon c a t spc shift-d o w n l o a d s slash shift-8 ret"),
-            Terminal(139, 159, "This is a file\n"),
+            Terminal(489, 159, "This is a file\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -2215,7 +2355,7 @@ const TESTS: &[Test] = &[
         output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             // From the panel, so init introduces it to the picker instead of fish.
             Point(54, 16),
             Button(true),
@@ -2251,7 +2391,8 @@ const TESTS: &[Test] = &[
             Point(121, 388),
             Button(true),
             Button(false),
-            Pixel(79, 701, 0x00_00_00),
+            Pixel(82, 701, 0x0e_0e_0e),
+            Pixel(88, 702, 0x0e_0e_0e),
             Point(864, 97),
             Button(true),
             Button(false),
@@ -2259,7 +2400,7 @@ const TESTS: &[Test] = &[
             Keys("c l e a r semicolon c d spc shift-d o w n l o a d s semicolon"),
             Keys("l s spc minus shift-a semicolon w c spc minus c spc shift-8 ret"),
             Terminal(
-                139,
+                489,
                 159,
                 "evil.zip  large.zip\n     17 evil.zip\n 300000 large.zip\n",
             ),
@@ -2277,13 +2418,13 @@ const TESTS: &[Test] = &[
         output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(139, 159, "> _"),
+            Terminal(489, 159, "> _"),
             Point(54, 16),
             Button(true),
             Button(false),
             Log("init: browser can't start: Kernel(OutOfMemory)"),
             Keys("e c h o spc shift-h i ret"),
-            Terminal(139, 159, "\nHi\n"),
+            Terminal(489, 159, "\nHi\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -2865,6 +3006,7 @@ fn main() -> ExitCode {
             Some("console") => run("minux-console", CONSOLE_OPTIONS, cores),
             Some("headless") => run("minux-headless", HEADLESS_OPTIONS, cores),
             Some("blood") => run("minux-blood", BLOOD_OPTIONS, cores),
+            Some("qt") => run_qt(cores),
             Some(file) if file.ends_with(".tar") => run_distro(Path::new(file), cores),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
         },
@@ -2892,7 +3034,7 @@ fn main() -> ExitCode {
         Some("test") => test(argument(1).unwrap_or(""), cores),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
+            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|qt|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
                 .into(),
         ),
     };
@@ -3067,6 +3209,33 @@ fn run(name: &str, options: &str, cores: Option<usize>) -> Result<()> {
     start(&system, versions, options, &root().join("disk.img"), cores)
 }
 
+/// The desktop with one more program: the one that tests Qt.
+fn run_qt(cores: Option<usize>) -> Result<()> {
+    let options = WESTON_OPTIONS;
+    let own = own_programs(options);
+    build_guest(false, true, own)?;
+    let mut usr = usr(true)?;
+    let needs = "user/qt/test/qt-test.needs";
+    add_program(&mut usr, "qt-test", qt::test_program()?, needs)?;
+    let title = format!("Minux with Qt from {}", now()?);
+    let system = system(true, own, usr, None)?;
+    let (system, versions) = install("minux-qt", new_version(options, system, &title)?, "")?;
+    println!("Click the terminal in the panel and type qt-test to open a window from Qt.");
+    start(&system, versions, options, &root().join("disk.img"), cores)
+}
+
+/// Puts a program in `/usr`, with what it needs.
+fn add_program(usr: &mut Vec<Entry>, name: &str, program: PathBuf, needs: &str) -> Result<()> {
+    for (path, file) in [
+        (format!("bin/{name}"), program),
+        (format!("share/needs/{name}.needs"), root().join(needs)),
+    ] {
+        let contents = Some(fs::read(file)?);
+        usr.push(Entry { path, contents });
+    }
+    Ok(())
+}
+
 /// Each distro has its own disk, because the settings on it are for that one.
 fn run_distro(file: &Path, cores: Option<usize>) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
@@ -3154,7 +3323,11 @@ fn verify() -> Result<()> {
 
 /// Runs the tests whose name contains `name`. `cores` overrides how many CPUs each has.
 fn test(name: &str, cores: Option<usize>) -> Result<()> {
-    let tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    let mut tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    if name.is_empty() && !qt::is_built() {
+        println!("Leaving out the test of Qt. `cargo xtask test qt` builds Qt first.");
+        tests.retain(|test| !test.qt_test);
+    }
     check(Command::new(env!("CARGO")).current_dir(root()).args([
         "test",
         "--quiet",
@@ -3275,18 +3448,13 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
-        let mut add_program = |name: &str, program: PathBuf, needs: &str| -> Result<()> {
-            for (path, file) in [
-                (format!("bin/{name}"), program),
-                (format!("share/needs/{name}.needs"), root().join(needs)),
-            ] {
-                let contents = Some(fs::read(file)?);
-                usr.push(Entry { path, contents });
-            }
-            Ok(())
-        };
+        let mut add_program =
+            |name: &str, program: PathBuf, needs: &str| add_program(&mut usr, name, program, needs);
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
+        }
+        if test.qt_test {
+            add_program("qt-test", qt::test_program()?, "user/qt/test/qt-test.needs")?;
         }
         if test.rust_example {
             add_program("words", toolchain::example()?, "examples/rust/words.needs")?;
@@ -3760,7 +3928,7 @@ const PROGRAMS: &[&str] = &[
 
 /// The same, but only in `/usr/bin`, where fish finds them. The bootloader doesn't load them
 /// for our old shell, because each file it loads takes some of init's memory.
-const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip", "tree"];
+const ONLY_IN_USR: &[&str] = &["bsdtar", "bsdunzip", "nano", "tree"];
 
 /// The same, but the shell only has these where Weston runs.
 const DESKTOP: &[&str] = &["netsurf"];
@@ -4032,13 +4200,13 @@ const OWN_FONT: Font = Font {
 /// JetBrains Mono, as Weston's terminal shows it. The file comes from a picture of all
 /// characters there, with the edges that FreeType smooths out made black or white.
 const TERMINAL_FONT: Font = Font {
-    width: 10,
+    width: 9,
     height: 20,
     glyphs: include_bytes!("weston-terminal-font.bin"),
     cursor: &[
-        0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff,
-        0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0,
-        0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0,
+        0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff,
+        0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80,
+        0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80,
     ],
     // Just above that of green text, which would only half be there.
     darkest: 0x5a,
@@ -4545,7 +4713,8 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     if hash != sha256 {
         return Err(format!("{url} has SHA-256 {hash}, expected {sha256}").into());
     }
-    if url.ends_with(".zip") {
+    // Python packages are those too.
+    if url.ends_with(".zip") || url.ends_with(".whl") {
         ZipArchive::new(fs::File::open(&archive)?)?.extract(dir)?;
     } else {
         check(

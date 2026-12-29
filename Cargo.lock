@@ -842,6 +842,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nano"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "libc-shim",
+ "ncurses",
+ "rt",
+]
+
+[[package]]
+name = "ncurses"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+]
+
+[[package]]
 name = "net"
 version = "0.1.0"
 dependencies = [
@@ -884,6 +903,7 @@ dependencies = [
  "build-c",
  "cairo",
  "curl",
+ "freetype",
  "libc-shim",
  "libjpeg",
  "libpng",

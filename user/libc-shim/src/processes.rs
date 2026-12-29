@@ -93,6 +93,9 @@ struct Child {
     has_terminal: bool,
     /// The directory of its own.
     directory: Option<Name>,
+    /// What it has of files that weren't there. Those names are only good while someone has
+    /// them open.
+    names: Vec<ServedFile>,
     /// How it ended, as `waitpid` says it.
     result: Option<i32>,
 }
@@ -477,8 +480,8 @@ fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
     let opened = pool.open(limit).map_err(number_of)?;
     // Everything that it has comes from there, and goes back when it ends.
     let supply = Supply::new(opened.account);
-    let mut ends = Vec::new();
-    let started = start_in(&supply, file, &needs, command, &mut ends);
+    let (mut ends, mut names) = (Vec::new(), Vec::new());
+    let started = start_in(&supply, file, &needs, command, &mut ends, &mut names);
     drop(supply);
     let _ = delete(opened.account.0);
     match started {
@@ -500,6 +503,7 @@ fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
                 ends,
                 has_terminal,
                 directory: command.own_directory().copied(),
+                names,
                 result: None,
             });
             process
@@ -583,6 +587,7 @@ fn start_in(
     needs: &Needs,
     command: &Command,
     ends: &mut Vec<(Rc<Pipe>, Side, u8)>,
+    names: &mut Vec<ServedFile>,
 ) -> Result<(u64, bool), i32> {
     let (space, _) = heap::source();
     let child = loader::Child::load(space, supply, file).map_err(|error| match error {
@@ -679,7 +684,8 @@ fn start_in(
     }
     for (name, rights) in files_for(needs, command)? {
         // It may be gone by now.
-        if let Some(grant) = share_file(&name, rights) {
+        let grant = share_file(&name, rights);
+        if let Some(grant) = grant.or_else(|| share_name(&name, rights, names)) {
             let path = match name.inside(&command.directory) {
                 Some(rest) => [b"./", rest].concat(),
                 None => [b"/", name.get()].concat(),
@@ -815,7 +821,7 @@ fn files_for(needs: &Needs, command: &Command) -> Result<Vec<(Name, u8)>, i32> {
             }
             (Mode::Read, Ok(_)) => add(name, rights::READ),
             (Mode::Read, Err(_)) => {}
-            (Mode::Write, Ok(_)) | (Mode::Into, Ok(true)) => add(name, CHANGE),
+            (Mode::Write, _) | (Mode::Into, Ok(true)) => add(name, CHANGE),
             (Mode::Make, _) => {
                 let mut place = parent;
                 while place.get() != b"" && crate::status::status_of(&place).is_err() {
@@ -869,6 +875,25 @@ fn share_file(name: &Name, rights: u8) -> Option<Endpoint> {
         grant
     };
     service::with(share).ok()
+}
+
+/// Makes a grant for a file that isn't there, so that whoever gets it can make it. It's only
+/// good as long as `names` has it.
+fn share_name(name: &Name, rights: u8, names: &mut Vec<ServedFile>) -> Option<Endpoint> {
+    if rights & rights::WRITE == 0 {
+        return None;
+    }
+    let Ok(Some(Kind::Served(at, rest))) = files::find(name) else {
+        return None;
+    };
+    // This program may have no more than the name itself.
+    if rest.get().is_empty() {
+        return service::with(|files| files.share(at, rights)).ok();
+    }
+    let flags = u64::from(rights) | flags::NAME;
+    let open = service::with(|files| files.open(at, rest.get(), flags)).ok()?;
+    names.push(ServedFile(open));
+    service::with(|files| files.share(open, rights)).ok()
 }
 
 /// The same for a path that a file of needs names. If it's one of the user's own, this
@@ -956,18 +981,21 @@ pub fn look() {
 
 /// Takes back everything that a program had, which ends it if it still runs.
 fn finish(number: usize, result: i32) {
-    let (thread, account, ends, has_terminal, directory) = CHILDREN.with(|children| {
+    let (thread, account, ends, has_terminal, names, directory) = CHILDREN.with(|children| {
         let child = &mut children[number];
         child.result = Some(result);
         let ends = core::mem::take(&mut child.ends);
+        let names = core::mem::take(&mut child.names);
         (
             child.thread,
             child.account,
             ends,
             child.has_terminal,
+            names,
             child.directory.take(),
         )
     });
+    drop(names);
     let _ = delete(thread);
     end_account(account);
     // Only now, because before that it could still have the directory open.

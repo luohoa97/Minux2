@@ -8,6 +8,8 @@ arguments cat cksum comm file rev tac wc: read
 # `text-rwxXst`: in `chmod -x file`, the mode looks like options.
 arguments chmod: text-rwxXst write
 arguments cmp: -n read read text
+# With `-r`, it can be a directory that it makes.
+arguments cp+r cp+R cp+a: -t=write read last-t=into
 arguments cp: -t=write -F?into --remove-destination?into read last-t=write
 arguments cut: -bcfFCOd --regex-fields --output-delimiter read
 arguments diff: -FSLU --unchanged-line-format --old-line-format --new-line-format --starting-file --show-function-line --label --unified read
