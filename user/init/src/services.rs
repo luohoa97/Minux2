@@ -674,7 +674,8 @@ const fn labwc_extras(opens: &'static [&'static str]) -> [Extra; 10] {
 const LABWC: Service = Service {
     loaded: Some("labwc"),
     argument: labwc_argument(1, &[]),
-    frames: 17900,
+    // Newer compilers make its program larger.
+    frames: 18800,
     uses: &[FROM_FILES],
     environment: &[
         ("XDG_RUNTIME_DIR", "/var/run"),
