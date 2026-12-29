@@ -201,12 +201,12 @@ keep answering-slowly
 
 service files
 program files
-frames 6000
+frames 7200
 use disk disk
 use disk-2 disk-2
 log
 space
-memory 4900
+memory 6000
 endpoint
 file files.tar
 file usr.list
@@ -257,7 +257,7 @@ keep answering
 
 service memory
 program memory
-frames 160
+frames 170
 takes-users-along
 log
 endpoint
