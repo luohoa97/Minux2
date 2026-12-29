@@ -18,7 +18,7 @@ use libc_shim::{compositor::use_compositor, files, vfork::use_starter};
 use libwayland as _;
 use pixman as _;
 use rt::{
-    Endpoint, Log, Notification,
+    Endpoint, Log, Notification, launcher,
     names::look_up,
     service::{self, EXTRAS},
 };
@@ -98,8 +98,15 @@ extern "C" fn minux_panel_is_ready() {
     let _ = service::ready();
 }
 
-/// Runs when someone clicks a button. The settings say which program it's for.
+/// Runs when someone clicks a button. The settings say which program it's for. The launcher
+/// starts all but the terminal, if init says that there is one.
 fn start(path: &str) -> bool {
+    if path != "/usr/bin/weston-terminal"
+        && let Some(name) = path.strip_prefix("/usr/bin/")
+        && let Ok(launcher) = look_up("launcher")
+    {
+        return launcher::open(launcher, name) == Ok(launcher::Answer::Started);
+    }
     let opener = match path {
         "/usr/bin/weston-terminal" => TERMINAL,
         "/usr/bin/netsurf" => BROWSER,

@@ -30,7 +30,7 @@ use core::{
     ptr::null_mut,
 };
 use rt::{
-    Endpoint,
+    Endpoint, Notification,
     files::flags,
     loader::{self, LoadError},
     network::{self, MAX_RULES, host_in, www_form},
@@ -476,6 +476,60 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
             end_account(opened.number);
             Err(error)
         }
+    }
+}
+
+/// Why [`start_program`] started nothing.
+pub enum NotStarted {
+    /// No installed program with a window has this name.
+    Unknown,
+    /// The number is an error of C.
+    Failed(i32),
+}
+
+/// Starts an installed program that opens windows, for someone who only knows its name. It
+/// has no terminal and no arguments.
+pub fn start_program(name: &str) -> Result<(), NotStarted> {
+    let _lock = hold();
+    let path = [b"/", PROGRAMS, name.as_bytes()].concat();
+    let path = Name::new(&path).map_err(|_| NotStarted::Unknown)?;
+    let text = needs_of(&path).map_err(|_| NotStarted::Unknown)?;
+    let needs = str::from_utf8(&text).ok().map(Needs::parse);
+    if !matches!(needs, Some(Ok(needs)) if needs.window) {
+        return Err(NotStarted::Unknown);
+    }
+    let nothing = Rc::new(Open::new(What::Null, true, true));
+    let environment = start::page().environment();
+    let command = Command {
+        name: path,
+        arguments: Vec::from([String::from(name)]),
+        environment: environment.filter_map(|v| v.to_str().ok()).collect(),
+        files: (0..3).map(|number| (number, nothing.clone())).collect(),
+        directory: Name::current(),
+        group: Some(0),
+        unknown: None,
+    };
+    spawn(command).map(|_| ()).map_err(NotStarted::Failed)
+}
+
+/// Gets news when a program that this one started ended, for a service that waits for
+/// calls too. Then it should call [`forget_ended`].
+pub fn ended() -> Result<Notification, Error> {
+    news::notification()
+}
+
+/// Takes back what programs had that ended by now, and says their names and how they
+/// ended, like `waitpid` does.
+pub fn forget_ended(mut tell: impl FnMut(&str, i32)) {
+    let _lock = hold();
+    look();
+    let ended: Vec<Child> = CHILDREN.with(|children| {
+        children
+            .extract_if(.., |child| child.result.is_some())
+            .collect()
+    });
+    for child in ended {
+        tell(&child.name, child.result.unwrap_or(0));
     }
 }
 
