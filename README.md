@@ -10,6 +10,7 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
+cargo xtask run labwc # with labwc instead of Weston, the start of a bigger desktop
 cargo xtask run easton # with our own small compositor instead of Weston
 cargo xtask run console # without windows: the shell has the whole screen
 cargo xtask run headless # without a screen: the shell is in your terminal
@@ -84,6 +85,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/libwayland/` | [libwayland](https://wayland.freedesktop.org) 1.26.0, for compositors and windows written in C. For Weston too. Easton and the Rust programs use `wayland/` |
 | `user/weston/` | [Weston](https://gitlab.freedesktop.org/wayland/weston) 16.0.2, the reference compositor for Wayland that shows the desktop. The code in `source/` is unchanged, and `src/` has its backend for the screen, the keyboard and the mouse |
 | `user/build-c/` | Compiles C code for Minux, for build scripts. Needs `cc` and `ar` |
+| `user/labwc/`, `user/wlroots/` | [labwc](https://labwc.github.io) 0.20.3, the compositor that LXQt will run on, and [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.20.2, which does most of its work. `user/wlroots/src/` has the backend for the screen, the keyboard and the mouse, and `user/labwc/src/` decides what each program may do |
+| `user/glib/`, `user/pango/`, `user/fribidi/`, `user/libxml2/` | [GLib](https://docs.gtk.org/glib/) 2.90.3 with GObject, [Pango](https://www.gtk.org/docs/architecture/pango) 1.58.3, which lays out text in any language, [FriBidi](https://github.com/fribidi/fribidi) 1.0.16 for text from right to left, and [libxml2](https://gitlab.gnome.org/GNOME/libxml2) 2.15.4. labwc needs them |
 | `user/ctests/` | Tests the C library, Pixman, Cairo, libxkbcommon and libwayland, with tests written in C |
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
 | `xtask/` | Build, image, run and test commands, and the fake internet for tests |
@@ -139,6 +142,14 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 - The terminal is Weston's own, too. For the programs in it, `forkpty` leads to the endpoint that init hands out as "console", so nothing forks. The first button in the panel opens up to four. Copy and paste work between all windows whose programs support it, with Ctrl+Shift+C and Ctrl+Shift+V or the right-click menu.
 - Only one program can draw the panel and the background, the one that init gave this role. It gets 12 MB for its pictures, which is enough for a screen of 1280 by 800 pixels.
 - There is no Xwayland. The panel can only start the terminal and the browser, because init gave it nothing else. More `[launcher]` sections in `weston.ini` do nothing.
+- It draws with Pixman, on the CPU.
+
+## labwc
+
+`cargo xtask run labwc` starts labwc instead of Weston. LXQt can run on it, which is the plan. Until then there is no panel and no wallpaper. A right click on the desktop opens a menu for a terminal, and so does Super+Enter. Windows can be dragged, resized, maximized and minimized. Alt+Space opens a window's menu, and Alt+Tab goes through the windows and brings back minimized ones. Its settings are `rc.xml` and `menu.xml` in `/etc/xdg/labwc/`, in the format of [labwc-config(5)](https://labwc.github.io/labwc-config.5.html).
+
+- On Linux, every program can ask labwc for screenshots, or for control of all windows. Here a program sees only its own windows, unless init's service list gives it one of three rights: to place panels and other layers, to see and control all windows, or to take screenshots. Nobody can press keys for someone else, or read what others copied without being pasted into. `user/labwc/src/glue.c` has the list.
+- Menus and keys can only start the programs that init knows, for now the terminal.
 - It draws with Pixman, on the CPU.
 
 ## NetSurf
@@ -257,7 +268,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 
 - An image can only have files in `/usr`, `/etc` and `/var`. `/usr` is read-only and checked, like in Minux itself. `/etc` has the default settings, and `/var` what an empty disk starts with.
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
-- `/usr/lib/minux/mode` says what starts: `weston` (the default), `easton`, `console` or `headless`. A distro can't have its own list of services yet, because that list is part of init.
+- `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. A distro can't have its own list of services yet, because that list is part of init.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
 - Wallpapers are PNG files in `/usr/share/backgrounds/`, with up to about 2560x1440 pixels. One that is broken or too large leaves a plain color. Weston, its panel and its terminal can read the settings, and only the panel the wallpapers, but nothing else in `/etc` or `/usr`.
 - Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
@@ -329,6 +340,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 
 - [Fish](https://github.com/fish-shell/fish-shell/blob/4.10.0/COPYING) is under the GPL 2 only, and so is our change to it in `user/fish/minux.patch`. It's a program of its own, and only the parts of Minux with the MIT license are built into it.
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
+- [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
 - [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.
 - LLVM's C++ library, in `user/cxx/source/`, has the [Apache License 2.0 with exceptions](user/cxx/source/libcxx/LICENSE.TXT) that also allow programs under the GPL 2.

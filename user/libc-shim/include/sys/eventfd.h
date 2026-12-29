@@ -3,7 +3,6 @@
 
 #include <stdint.h>
 #include <fcntl.h>
-#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {

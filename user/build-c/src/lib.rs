@@ -52,8 +52,9 @@ const C_FLAGS: &[&str] = &[
 const CPP_FLAGS: &[&str] = &[
     "-std=gnu++17",
     "-nostdinc++",
-    // On most computers, those headers expect glibc.
-    "-D__GLIBC_PREREQ(major,minor)=0",
+    // On most computers, those headers expect glibc. Minux is like version 2.23 in one way: it
+    // has no functions called isinf and isnan, which some compilers look for otherwise.
+    "-D__GLIBC_PREREQ(major,minor)=((minor)==23)",
     "-D__locale_t=locale_t",
 ];
 

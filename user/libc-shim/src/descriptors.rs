@@ -54,7 +54,7 @@ pub enum What {
     Terminal,
     /// Takes everything, and has nothing.
     Null,
-    /// Random bytes from the processor, without an end.
+    /// Takes everything, and has as many random bytes as someone wants.
     Random,
     File(OwnFile),
     Directory,
