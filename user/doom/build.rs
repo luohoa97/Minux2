@@ -10,7 +10,6 @@ fn main() {
 
     // `glue` comes first: it replaces some headers.
     let mut library = Library::new()
-        .flag("-w")
         .flag("-DNORMALUNIX")
         .flag("-DLINUX")
         .include("glue")

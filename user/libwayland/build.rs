@@ -14,7 +14,6 @@ const FILES: &[&str] = &[
 fn main() {
     export_headers(&["source/src", "config/generated"]);
     let library = Library::new()
-        .flag("-w")
         .include("source/src")
         // They look for `../config.h` from here.
         .include("config/generated")

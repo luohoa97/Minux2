@@ -90,9 +90,6 @@ fn main() {
     println!("cargo:rerun-if-changed=../user.ld");
 
     let mut library = Library::new()
-        // Without these, a function that the C library lacks would only be a warning.
-        .flag("-Werror=implicit-function-declaration")
-        .flag("-Werror=int-conversion")
         .include("config")
         .include("config/generated")
         .include("other")

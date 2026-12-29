@@ -29,3 +29,7 @@
 #define PRIuMAX "lu"
 #define PRIxMAX "lx"
 #define PRIXMAX "lX"
+
+static inline intmax_t imaxabs(intmax_t number) {
+    return number < 0 ? -number : number;
+}
