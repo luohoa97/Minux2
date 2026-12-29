@@ -123,6 +123,8 @@ struct Test {
     /// Whether the test stops something in the middle of a change to the disk.
     crashes_disk: bool,
     network: Wire,
+    /// Whether the system trusts the certificates of the fake internet. Only for a CD.
+    trusts_fake: bool,
     /// Whether the disk that it starts from has an older version too.
     versions: bool,
     /// If there is any, it runs a second time with the same disk, and the output must
@@ -147,6 +149,7 @@ impl Test {
         disk: false,
         crashes_disk: false,
         network: Wire::None,
+        trusts_fake: false,
         versions: false,
         second_run: &[],
     };
@@ -1332,6 +1335,45 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "wget-https",
+        options: "exit argument=33",
+        network: Wire::Fake,
+        trusts_fake: true,
+        system: true,
+        output: &["init: shell finished: ", "init: all done"],
+        steps: &[
+            Serial("sh> "),
+            // Its certificate isn't valid in 1970, so this needs the date.
+            Type("wget -O - https://example.com/\r"),
+            Serial("Hello from a tiny internet!\r\n"),
+            // From http to https.
+            Type("wget -O - http://example.com/safe\r"),
+            Serial("Hello from a tiny internet!\r\n"),
+            Type("wget -O - https://old.example.com/host\r"),
+            Serial("old.example.com\x1b"),
+            Type("wget https://example.com/large\r"),
+            Serial("\x1b[?25hsh> "),
+            Type("wc -c large\r"),
+            Serial("300000 large"),
+            Type("wget -O - https://liar.example.com/\r"),
+            Serial("the certificate of liar.example.com: it's for another name\r\n"),
+            Type("wget -O - https://expired.example.com/\r"),
+            Serial("expired.example.com: it's too old, or the date here is wrong\r\n"),
+            Type("wget -O - https://early.example.com/\r"),
+            Serial("early.example.com: it isn't valid yet, or the date here is wrong\r\n"),
+            Type("wget -O - https://stranger.example.com/\r"),
+            Serial("stranger.example.com: nobody trusted vouches for it\r\n"),
+            // Someone cuts it off.
+            Type("wget -O - https://example.com/rude\r"),
+            Serial("the connection ended in the middle\r\n"),
+            // Other commands can't tell whom to trust.
+            Type("toybox wget -O - https://example.com/\r"),
+            Serial("This program may not reach that\r\n"),
+            Type("exit\r"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -1513,7 +1555,10 @@ fn test(name: &str) -> Result<()> {
             let name = format!("test-{}", test.name);
             match test.is_installed() {
                 true => test_disk(&name, test),
-                false => image(&name, test.options, test.doom, test.own_program()),
+                false => {
+                    let trusted = test.trusts_fake.then(internet::authority);
+                    image(&name, test.options, test.doom, test.own_program(), trusted)
+                }
             }
         })
         .collect::<Result<Vec<_>>>()?;
@@ -2185,7 +2230,7 @@ const EMPTY: [&str; 3] = ["var/log", "var/tmp", "var/users"];
 
 /// Packs everything in `image/` except for `usr`. Nothing about this computer gets in, such as who
 /// built it.
-fn files_archive(path: &Path) -> Result<()> {
+fn files_archive(path: &Path, trusted: Option<&str>) -> Result<()> {
     let mut archive = tar::Builder::new(fs::File::create(path)?);
     let mut add = |name: &str, contents: Option<&[u8]>| {
         let (kind, mode) = match contents {
@@ -2206,6 +2251,10 @@ fn files_archive(path: &Path) -> Result<()> {
         if entry.path != "usr" && !entry.path.starts_with("usr/") {
             add(&entry.path, entry.contents.as_deref())?;
         }
+    }
+    if let Some(certificate) = trusted {
+        add("etc/certificates", None)?;
+        add("etc/certificates/test.pem", Some(certificate.as_bytes()))?;
     }
     archive.finish()?;
     Ok(())
@@ -2266,7 +2315,7 @@ fn install(
     title: &str,
     more_settings: &str,
 ) -> Result<(PathBuf, usize)> {
-    let modules = boot_files(name, doom, own)?;
+    let modules = boot_files(name, doom, own, None)?;
     let target = root().join("target");
     let boot = target.join("images").join(name).join("boot");
     let mut files = Vec::new();
@@ -2312,7 +2361,12 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
 
 /// Puts what the bootloader loads for Minux into the `boot` directory of an image. Returns
 /// the names of the files after the kernel, in the order that init expects.
-fn boot_files(name: &str, doom: bool, own: Option<&str>) -> Result<Vec<String>> {
+fn boot_files(
+    name: &str,
+    doom: bool,
+    own: Option<&str>,
+    trusted: Option<&str>,
+) -> Result<Vec<String>> {
     let target = root().join("target");
     let files = target.join("images").join(name);
     fs::create_dir_all(files.join("boot"))?;
@@ -2322,7 +2376,7 @@ fn boot_files(name: &str, doom: bool, own: Option<&str>) -> Result<Vec<String>> 
             files.join("boot").join(name),
         )?;
     }
-    files_archive(&files.join("boot").join(FILES))?;
+    files_archive(&files.join("boot").join(FILES), trusted)?;
     let mut modules: Vec<_> = FIRST_PROGRAMS.iter().map(|name| name.to_string()).collect();
     modules.push(FILES.to_owned());
     fs::copy(
@@ -2356,9 +2410,15 @@ fn boot_files(name: &str, doom: bool, own: Option<&str>) -> Result<Vec<String>> 
     Ok(modules)
 }
 
-/// Packs the built kernel into a bootable ISO.
-fn image(name: &str, options: &str, doom: bool, own: Option<&str>) -> Result<PathBuf> {
-    let modules = boot_files(name, doom, own)?;
+/// Packs the built kernel into a bootable ISO. It can trust one more certificate.
+fn image(
+    name: &str,
+    options: &str,
+    doom: bool,
+    own: Option<&str>,
+    trusted: Option<&str>,
+) -> Result<PathBuf> {
+    let modules = boot_files(name, doom, own, trusted)?;
     let target = root().join("target");
     let limine = limine(&target)?;
     let files = target.join("images").join(name);

@@ -1,8 +1,13 @@
 //! A tiny internet for tests, so that they need no real one and always see the same.
 //! It gives out addresses, knows a few names, answers pings and has a web server at
-//! every address. It can also lose packets and send nonsense.
+//! every address, also with encryption. It can also lose packets and send nonsense.
 
 #![forbid(unsafe_code)]
+
+mod secure;
+
+use secure::Secure;
+pub use secure::authority;
 
 use smoltcp::{
     iface::{Config, Interface, SocketHandle, SocketSet},
@@ -44,6 +49,7 @@ pub struct Trouble {
 fn addresses(name: &str) -> Option<&'static [Ipv4Address]> {
     Some(match name {
         "example.com" => &[EXAMPLE],
+        name if secure::knows(name) => &[EXAMPLE],
         "two.example.com" => &[EXAMPLE, OTHER],
         "silent.example.com" => &[SILENT],
         // Someone points their name into the private network.
@@ -64,8 +70,14 @@ struct Wire {
 
 struct Visitor {
     socket: SocketHandle,
+    port: u16,
+    /// Only on the port for that.
+    secure: Option<Secure>,
     request: Vec<u8>,
-    answer: Option<Vec<u8>>,
+    /// What to send.
+    out: Vec<u8>,
+    /// Whether nothing else comes after that.
+    done: bool,
     /// Hangs up in the middle.
     rude: bool,
 }
@@ -107,12 +119,15 @@ impl Internet {
             sockets.add(socket)
         };
         let (dhcp, names) = (listen(67), listen(53));
-        let visitors = (0..VISITORS).map(|_| {
+        let visitors = (0..2 * VISITORS).map(|i| {
             let buffer = || tcp::SocketBuffer::new(vec![0; 64 << 10]);
             Visitor {
                 socket: sockets.add(tcp::Socket::new(buffer(), buffer())),
+                port: if i < VISITORS { 80 } else { 443 },
+                secure: None,
                 request: Vec::new(),
-                answer: None,
+                out: Vec::new(),
+                done: false,
                 rude: false,
             }
         });
@@ -282,39 +297,50 @@ fn question(data: &[u8]) -> Option<(String, usize)> {
 impl Visitor {
     fn serve(&mut self, socket: &mut tcp::Socket, visits: &mut usize) {
         if !socket.is_open() {
+            self.secure = (self.port == 443).then(Secure::new);
             self.request.clear();
-            self.answer = None;
+            self.out.clear();
+            self.done = false;
             self.rude = false;
             socket.abort();
             socket.set_timeout(Some(Duration::from_secs(20)));
-            socket.listen(80).expect("it's closed");
+            socket.listen(self.port).expect("it's closed");
             return;
         }
-        if self.answer.is_none() {
+        if !self.done {
             let _ = socket.recv(|data| {
-                self.request.extend_from_slice(data);
+                match &mut self.secure {
+                    None => self.request.extend_from_slice(data),
+                    Some(secure) => {
+                        let fine = secure.receive(data, &mut self.request, &mut self.out);
+                        self.done = !fine;
+                    }
+                }
                 (data.len(), ())
             });
             if self.request.ends_with(b"\r\n\r\n") {
-                let request = self.request.clone();
-                self.answer(&String::from_utf8_lossy(&request), visits);
+                let request = core::mem::take(&mut self.request);
+                let answer = self.answer(&String::from_utf8_lossy(&request), visits);
+                match &mut self.secure {
+                    None => self.out = answer,
+                    Some(secure) => secure.send(&answer, !self.rude, &mut self.out),
+                }
+                self.done = true;
             }
         }
-        if let Some(answer) = &mut self.answer {
-            if let Ok(sent) = socket.send_slice(answer) {
-                answer.drain(..sent);
-            }
-            if answer.is_empty() {
-                if !self.rude {
-                    socket.close();
-                } else if socket.send_queue() == 0 {
-                    socket.abort();
-                }
+        if let Ok(sent) = socket.send_slice(&self.out) {
+            self.out.drain(..sent);
+        }
+        if self.done && self.out.is_empty() {
+            if !self.rude {
+                socket.close();
+            } else if socket.send_queue() == 0 {
+                socket.abort();
             }
         }
     }
 
-    fn answer(&mut self, request: &str, visits: &mut usize) {
+    fn answer(&mut self, request: &str, visits: &mut usize) -> Vec<u8> {
         let path = request.split(' ').nth(1).unwrap_or("");
         let host = request.lines().find_map(|line| line.strip_prefix("Host: "));
         // Some have another header after the status.
@@ -328,6 +354,7 @@ impl Visitor {
             }
             "/rude" => ("200 OK", b"This ends in the mid".to_vec()),
             "/moved" => ("301 Moved\r\nLocation: http://example.com/", Vec::new()),
+            "/safe" => ("301 Moved\r\nLocation: https://example.com/", Vec::new()),
             "/away" => ("302 Found\r\nLocation: http://two.example.com/", Vec::new()),
             _ => ("404 Not Found", b"There is nothing here\n".to_vec()),
         };
@@ -336,7 +363,7 @@ impl Visitor {
         let head = format!(
             "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
         );
-        self.answer = Some([head.into_bytes(), body].concat());
+        [head.into_bytes(), body].concat()
     }
 }
 

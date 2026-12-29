@@ -80,7 +80,10 @@ pub fn handle(frame: *mut TrapFrame) {
         }),
         abi::CLOCK => {
             // SAFETY: as above.
-            unsafe { (*frame).rdi = timer::clock() };
+            unsafe {
+                (*frame).rdi = timer::clock();
+                (*frame).rsi = timer::date_at_boot();
+            }
             Ok(())
         }
         abi::SLEEP => {

@@ -29,7 +29,7 @@ use rt::{
         PING, PONG, RECEIVE, RESOLVE, ROOT, SEND, SHARE, STATE,
     },
     object::{copy, delete, make},
-    reply_with,
+    random, reply_with,
     service::{self, CALLS, EXTRAS},
 };
 
@@ -98,23 +98,16 @@ struct Service {
 /// A number that others can't guess, if the CPU can make one. Otherwise it's only
 /// different each time.
 fn seed(address: [u8; 6]) -> u64 {
-    use core::arch::x86_64::{__cpuid, _rdrand64_step, _rdtsc};
-    let mut seed = 0;
-    if __cpuid(1).ecx & 1 << 30 != 0 {
-        // It can fail now and then.
-        for _ in 0..10 {
-            // SAFETY: the CPU has the instruction.
-            if unsafe { _rdrand64_step(&mut seed) } == 1 {
-                return seed;
-            }
-        }
+    let mut seed = [0; 8];
+    if random::fill(&mut seed).is_ok() {
+        return u64::from_le_bytes(seed);
     }
     let _ = LOG.line(format_args!(
         "net: this CPU has no random numbers, so others could guess ours"
     ));
     let [a, b, c, d, e, f] = address;
     // SAFETY: every x86-64 CPU has the instruction.
-    let time = unsafe { _rdtsc() };
+    let time = unsafe { core::arch::x86_64::_rdtsc() };
     // Spreads what differs over all bits, as in SplitMix64.
     let mut mixed = time ^ u64::from_le_bytes([a, b, c, d, e, f, 0, 0]).rotate_left(16) ^ clock();
     mixed = (mixed ^ mixed >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);

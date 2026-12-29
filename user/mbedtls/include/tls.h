@@ -1,0 +1,37 @@
+/* The part of libtls, from LibreSSL, that a simple client needs, on top of Mbed TLS.
+   https://man.openbsd.org/tls_init.3
+
+   Servers must prove who they are, and there is no way to turn that off. Trusted are the
+   certificates in /usr/share/certificates/mozilla.pem and in the files in
+   /etc/certificates, as far as the program can read them. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+struct tls;
+struct tls_config;
+
+#define TLS_PROTOCOL_TLSv1_2 (1 << 3)
+#define TLS_PROTOCOL_TLSv1_3 (1 << 4)
+
+struct tls_config *tls_config_new(void);
+void tls_config_free(struct tls_config *config);
+const char *tls_config_error(struct tls_config *config);
+/* Knows "tlsv1.2", "tlsv1.3", "secure" and "default". Unlike in LibreSSL, "tlsv1.2" is
+   the oldest that is fine, and doesn't rule out 1.3. */
+int tls_config_parse_protocols(uint32_t *protocols, const char *text);
+int tls_config_set_protocols(struct tls_config *config, uint32_t protocols);
+
+struct tls *tls_client(void);
+int tls_configure(struct tls *tls, struct tls_config *config);
+int tls_connect(struct tls *tls, const char *host, const char *port);
+/* Takes a socket that is connected. It stays open after `tls_close`. */
+int tls_connect_socket(struct tls *tls, int socket, const char *name);
+/* `tls_read` returns 0 only if the server said that this is the end. */
+ssize_t tls_read(struct tls *tls, void *to, size_t size);
+ssize_t tls_write(struct tls *tls, const void *from, size_t size);
+int tls_close(struct tls *tls);
+void tls_free(struct tls *tls);
+const char *tls_error(struct tls *tls);

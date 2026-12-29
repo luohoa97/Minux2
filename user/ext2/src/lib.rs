@@ -291,6 +291,12 @@ impl<'a, D: Disk> Ext2<'a, D> {
         Ok(())
     }
 
+    /// Says when this computer started, by a clock that may be wrong. It never goes back
+    /// to before the last use.
+    pub fn set_start_time(&mut self, seconds: u32) {
+        self.start_time = self.start_time.max(seconds);
+    }
+
     fn time(&self, seconds: u32) -> u32 {
         self.start_time.saturating_add(seconds)
     }

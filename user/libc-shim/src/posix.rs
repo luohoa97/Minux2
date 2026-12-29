@@ -6,9 +6,10 @@ use core::{
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
 };
-use rt::{clock, sleep};
+use rt::{now, random, sleep};
 
 const ENOENT: i32 = 2;
+const EIO: i32 = 5;
 pub const EBADF: i32 = 9;
 const EAGAIN: i32 = 11;
 pub const ENOMEM: i32 = 12;
@@ -500,14 +501,22 @@ impl Time {
     }
 }
 
-/// Every clock starts at boot, because Minux doesn't know the date.
+const CLOCK_REALTIME: i32 = 0;
+const CLOCK_REALTIME_COARSE: i32 = 5;
+
+/// Whether this clock knows the date. The others start at boot.
+pub fn has_date(clock: i32) -> bool {
+    matches!(clock, CLOCK_REALTIME | CLOCK_REALTIME_COARSE)
+}
+
 ///
 /// # Safety
 /// `result` must be valid for a write.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn clock_gettime(_clock: i32, result: *mut Time) -> i32 {
+unsafe extern "C" fn clock_gettime(clock: i32, result: *mut Time) -> i32 {
+    let time = if has_date(clock) { now() } else { rt::clock() };
     // SAFETY: the caller guarantees it.
-    unsafe { result.write(Time::from_milliseconds(clock())) };
+    unsafe { result.write(Time::from_milliseconds(time)) };
     0
 }
 
@@ -515,9 +524,26 @@ unsafe extern "C" fn clock_gettime(_clock: i32, result: *mut Time) -> i32 {
 /// `result` must be valid for a write.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gettimeofday(result: *mut [i64; 2], _zone: *mut c_void) -> i32 {
-    let now = clock() as i64;
+    let now = now() as i64;
     // SAFETY: the caller guarantees it.
     unsafe { result.write([now / 1000, now % 1000 * 1000]) };
+    0
+}
+
+/// # Safety
+/// `to` must be valid for writes of `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getentropy(to: *mut u8, size: usize) -> i32 {
+    const MAX: usize = 256;
+    if size > MAX {
+        return set_errno(EIO);
+    }
+    let mut bytes = [0; MAX];
+    if random::fill(&mut bytes[..size]).is_err() {
+        return set_errno(ENOSYS);
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe { to.copy_from_nonoverlapping(bytes.as_ptr(), size) };
     0
 }
 

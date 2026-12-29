@@ -17,6 +17,7 @@ pub mod names;
 pub mod netcard;
 pub mod network;
 pub mod object;
+pub mod random;
 pub mod screen;
 pub mod service;
 pub mod services;
@@ -92,6 +93,20 @@ pub fn yield_now() {
 /// Milliseconds since boot, in steps of [`abi::CLOCK_STEP`].
 pub fn clock() -> u64 {
     object::value(abi::CLOCK, [0; 4]).expect("reading the clock can't fail")
+}
+
+/// When the computer started, in seconds since 1970, or 0 if it doesn't know the date.
+pub fn date_at_boot() -> u64 {
+    // SAFETY: changes nothing in this program.
+    let [_, date, ..] =
+        unsafe { syscall(abi::CLOCK, [0; 6]) }.expect("reading the clock can't fail");
+    date
+}
+
+/// Milliseconds since 1970. Unlike [`clock`], this isn't for measuring time: it can be
+/// wrong, and it's the same as that one if the computer doesn't know the date.
+pub fn now() -> u64 {
+    date_at_boot() * 1000 + clock()
 }
 
 /// Does nothing for at least this many milliseconds.

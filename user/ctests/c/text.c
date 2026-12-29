@@ -7,7 +7,10 @@
 #include <locale.h>
 #include <regex.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 #include <wchar.h>
 #include <wctype.h>
 
@@ -75,7 +78,25 @@ static void test_dates(void) {
     CHECK(date.tm_mon == 1 && date.tm_mday == 29 && date.tm_hour == 7 && date.tm_min == 8);
 }
 
+/* From the computer's own clock. */
+static void test_now(void) {
+    struct timespec now;
+    struct timeval same;
+    CHECK(clock_gettime(CLOCK_REALTIME, &now) == 0 && gettimeofday(&same, NULL) == 0);
+    CHECK(now.tv_sec > 1767225600); /* 2026 */
+    CHECK(same.tv_sec - now.tv_sec <= 1 && time(NULL) - now.tv_sec <= 1);
+}
+
+static void test_random_numbers(void) {
+    unsigned char a[32] = {0}, b[32] = {0}, large[257];
+    CHECK(getentropy(a, sizeof a) == 0 && getentropy(b, sizeof b) == 0);
+    CHECK(memcmp(a, b, sizeof a) != 0);
+    CHECK(getentropy(large, sizeof large) == -1);
+}
+
 int test_unicode_and_dates(void) {
+    test_now();
+    test_random_numbers();
     setlocale(LC_ALL, "C.UTF-8");
     test_patterns();
     test_characters();

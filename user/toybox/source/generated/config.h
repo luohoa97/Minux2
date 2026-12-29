@@ -892,9 +892,9 @@
 #define CFG_WGET 1
 #define USE_WGET(...) __VA_ARGS__
 #define SKIP_WGET(...)
-#define CFG_WGET_LIBTLS 0
-#define USE_WGET_LIBTLS(...)
-#define SKIP_WGET_LIBTLS(...) __VA_ARGS__
+#define CFG_WGET_LIBTLS 1
+#define USE_WGET_LIBTLS(...) __VA_ARGS__
+#define SKIP_WGET_LIBTLS(...)
 #define CFG_DMESG 0
 #define USE_DMESG(...)
 #define SKIP_DMESG(...) __VA_ARGS__
