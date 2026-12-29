@@ -27,6 +27,8 @@ int picker_items(void);
 int picker_cursor(void);
 int picker_selected(void);
 bool picker_is_at_top(void);
+/* Whether it's about a file to open, not one to save in. */
+bool picker_opens(void);
 bool picker_asks_to_replace(void);
 
 void picker_type(const char *text);
@@ -34,7 +36,7 @@ void picker_key(enum picker_key key);
 void picker_go_up(void);
 /* Returns whether that leads to another directory. */
 bool picker_choose(int number);
-/* Saves, or says why not, or asks whether to replace a file. */
+/* Saves or opens, or says why not, or asks whether to replace a file. */
 void picker_save(void);
 void picker_cancel(void);
 /* Answers other programs. */

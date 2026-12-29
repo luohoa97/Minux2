@@ -13,6 +13,8 @@ pub struct Item {
 }
 
 pub struct Dialog {
+    /// Whether it's about a file that is there, instead of one to save in.
+    opens: bool,
     /// Who asks, as the system calls it.
     program: String,
     pub name: Entry,
@@ -26,12 +28,26 @@ pub struct Dialog {
 }
 
 impl Dialog {
-    /// Starts in this directory of the user's own one.
+    /// Asks where to save something. Starts in this directory of the user's own one.
     pub fn new(program: String, suggestion: &[u8], place: &str) -> Self {
+        Self::with_name(program, clean(suggestion), place)
+    }
+
+    /// Asks what to open.
+    pub fn to_open(program: String, place: &str) -> Self {
         Self {
+            opens: true,
+            ..Self::with_name(program, String::new(), place)
+        }
+    }
+
+    fn with_name(program: String, name: String, place: &str) -> Self {
+        let parts = place.split('/').filter(|part| !part.is_empty());
+        Self {
+            opens: false,
             program,
-            name: Entry::new(clean(suggestion)),
-            place: [place.to_string()].into(),
+            name: Entry::new(name),
+            place: parts.map(ToString::to_string).collect(),
             items: Vec::new(),
             message: String::new(),
             asks_to_replace: false,
@@ -40,6 +56,10 @@ impl Dialog {
 
     pub fn program(&self) -> &str {
         &self.program
+    }
+
+    pub fn opens(&self) -> bool {
+        self.opens
     }
 
     pub fn items(&self) -> &[Item] {

@@ -31,6 +31,10 @@ extern "C" {
 #define IPV6_JOIN_GROUP 20
 #define IPV6_LEAVE_GROUP 21
 #define IPV6_V6ONLY 26
+#define IPV6_RECVPKTINFO 49
+#define IPV6_PKTINFO 50
+#define IPV6_RECVHOPLIMIT 51
+#define IPV6_HOPLIMIT 52
 #define IPV6_TCLASS 67
 
 #define INET_ADDRSTRLEN 16
@@ -76,6 +80,11 @@ struct ip_mreq {
 struct ipv6_mreq {
     struct in6_addr ipv6mr_multiaddr;
     unsigned ipv6mr_interface;
+};
+
+struct in6_pktinfo {
+    struct in6_addr ipi6_addr;
+    unsigned ipi6_ifindex;
 };
 
 /* What kind an address is. */

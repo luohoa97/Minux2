@@ -148,6 +148,19 @@ fn walks_through_directories() {
 }
 
 #[test]
+fn opens_what_is_there() {
+    let mut dialog = Dialog::to_open("editor".into(), "");
+    assert!(dialog.opens() && dialog.is_at_top() && dialog.name.text().is_empty());
+    assert_eq!(dialog.file(), None);
+    dialog.show([item("a.txt", false), item("d", true)].into());
+    assert!(dialog.choose(0) && !dialog.choose(1));
+    assert_eq!(dialog.file().unwrap(), "d/a.txt");
+    let dialog = Dialog::to_open("editor".into(), "a/b");
+    assert_eq!(dialog.directory(), "a/b");
+    assert!(!Dialog::new("editor".into(), b"x", "").opens());
+}
+
+#[test]
 fn asks_again_for_another_file() {
     let mut dialog = Dialog::new("netsurf".into(), b"x", "Downloads");
     dialog.show([item("d", true)].into());
