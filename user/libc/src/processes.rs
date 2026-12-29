@@ -358,7 +358,8 @@ fn read_all(name: &Name) -> Result<(u64, Rc<Vec<u8>>), i32> {
     let file = service::with(|files| files.open(at, rest.get(), flags::READ)).map_err(fail)?;
     let mut done = 0;
     let result = loop {
-        let read = |files: &mut rt::files::Files| files.read(file, done as u64, &mut bytes[done..]);
+        let read =
+            |files: &mut rt::files::Services| files.read(file, done as u64, &mut bytes[done..]);
         match service::with(read) {
             Ok(0) => break Ok(()),
             Ok(count) => done += count,
@@ -1324,7 +1325,7 @@ fn share_file(name: &Name, rights: u8) -> Option<Endpoint> {
         // It's only on the way to others.
         return None;
     };
-    let share = |files: &mut rt::files::Files| {
+    let share = |files: &mut rt::files::Services| {
         let status = files.status(at, rest.get())?;
         let limit = rights & WITHOUT_PRIVATE;
         let rights = status.rights & rights;

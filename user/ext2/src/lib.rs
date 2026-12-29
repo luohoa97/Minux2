@@ -23,7 +23,7 @@ mod space;
 
 pub use cache::Slot;
 pub use directory::Entry;
-pub use format::{Label, format};
+pub use format::{Label, format, tables};
 
 use cache::{Cache, Kind, Order};
 use journal::Journal;
@@ -92,6 +92,19 @@ pub trait Disk {
     fn write(&mut self, block: u32, data: &Block) -> Result<(), Broken>;
     /// Makes sure that everything written so far stays, even without power.
     fn flush(&mut self) -> Result<(), Broken>;
+    /// Called before a block that was free gets used. A disk that is only a file on another
+    /// one makes sure here that there is room for it.
+    fn prepare(&mut self, _block: u32) -> Result<Room, Broken> {
+        Ok(Room::Ready)
+    }
+}
+
+/// What [`Disk::prepare`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    Ready,
+    /// There is none for this block, and for all others before that one.
+    NoneBefore(u32),
 }
 
 /// The disk doesn't work.

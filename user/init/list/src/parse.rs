@@ -421,6 +421,7 @@ fn read_line<'a>(
                 "log-in" => Extra::LogIn,
                 "confirm" => Extra::Confirm,
                 "sessions" => Extra::Sessions,
+                "home-key" => Extra::HomeKey,
                 "virtio-interrupt" => Extra::VirtioInterrupt,
                 "dma" => Extra::Dma,
                 "pool" => Extra::Pool,
