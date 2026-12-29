@@ -14,6 +14,7 @@ use alloc::{ffi::CString, format, vec::Vec};
 use cairo as _;
 use core::ffi::{CStr, c_char, c_int};
 use curl as _;
+use freetype as _;
 use libc_shim::{compositor::use_compositor, files, internet::use_network};
 use libjpeg as _;
 use libpng as _;
@@ -89,6 +90,8 @@ fn start() -> Result<u64, Error> {
     for (path, contents) in weston_toolkit::FILES {
         files::add(path, contents).map_err(|_| Error::OutOfMemory)?;
     }
+    // Fontconfig wants to keep what it finds about the fonts. This is only in memory.
+    let _ = files::add("/var/cache/fontconfig/CACHEDIR.TAG", b"");
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
 
     let mut more = Vec::new();

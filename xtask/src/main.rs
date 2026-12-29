@@ -1686,7 +1686,9 @@ const TESTS: &[Test] = &[
             Button(false),
             // As large as the screen.
             Move(-47, -666),
-            // Lit up, so the window has settled after the resize.
+            // The close button is in its last place, so the window has settled after the
+            // resize. Then this one lights up, as white as an empty title bar.
+            Pixel(1009, 97, 0xe1_e1_e1),
             Pixel(984, 97, 0xff_ff_ff),
             Button(true),
             Button(false),

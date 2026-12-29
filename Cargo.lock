@@ -824,6 +824,7 @@ dependencies = [
  "build-c",
  "cairo",
  "curl",
+ "freetype",
  "libc-shim",
  "libjpeg",
  "libpng",

@@ -51,6 +51,22 @@ const NETSURF: &[&str] = &[
     "-DNETSURF_UA_FORMAT_STRING=\"Mozilla/5.0 (%s) NetSurf/%d.%d\"",
     "-DNETSURF_FB_RESPATH=\"/usr/share/netsurf\"",
     "-DNETSURF_FB_FONTPATH=\"/usr/share/fonts\"",
+    "-DFB_USE_FREETYPE",
+];
+
+/// NetSurf's kinds of fonts, and the files for them. There is no font with serifs, and none
+/// for the last two.
+const FONTS: &[(&str, &str)] = &[
+    ("SANS_SERIF", "inter/Inter-Regular.otf"),
+    ("SANS_SERIF_BOLD", "inter/Inter-Bold.otf"),
+    ("SANS_SERIF_ITALIC", "inter/Inter-Italic.otf"),
+    ("SANS_SERIF_ITALIC_BOLD", "inter/Inter-BoldItalic.otf"),
+    ("SERIF", "inter/Inter-Regular.otf"),
+    ("SERIF_BOLD", "inter/Inter-Bold.otf"),
+    ("MONOSPACE", "jetbrains-mono/JetBrainsMono-Regular.ttf"),
+    ("MONOSPACE_BOLD", "jetbrains-mono/JetBrainsMono-Bold.ttf"),
+    ("CURSIVE", "inter/Inter-Italic.otf"),
+    ("FANTASY", "inter/Inter-Bold.otf"),
 ];
 
 fn main() {
@@ -67,6 +83,9 @@ fn main() {
     for flag in NETSURF {
         netsurf = netsurf.flag(flag);
     }
+    for (kind, file) in FONTS {
+        netsurf = netsurf.flag(&format!("-DNETSURF_FB_FONT_{kind}=\"{file}\""));
+    }
     // `glue` has a header that NetSurf's build makes.
     netsurf = netsurf.include("glue").include("generated/netsurf");
     for part in ["", "include", "frontends", "content/handlers"] {
@@ -75,6 +94,7 @@ fn main() {
     netsurf = netsurf
         .include("generated/include")
         .uses("curl")
+        .uses("freetype")
         .uses("jpeg")
         .uses("png")
         .uses("zlib");
