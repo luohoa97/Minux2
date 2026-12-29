@@ -52,6 +52,7 @@ pub enum Extra {
 }
 
 /// Lets a program find another one.
+#[derive(Clone, Copy)]
 pub struct Use {
     /// What the program calls it. This is a role such as "display".
     pub role: &'static str,
@@ -483,6 +484,7 @@ const WESTON: Service = Service {
     // the panel and the background.
     argument: crate::client_badge(1) | crate::client_badge(3) << 32,
     frames: 14700,
+    uses: &[FROM_FILES],
     // It makes a path from this, but there is no such directory.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
     extras: &[
@@ -493,6 +495,7 @@ const WESTON: Service = Service {
         Extra::OwnEndpoint,
         Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
         Extra::Log,
+        WESTON_SETTINGS,
     ],
     ..NAME_SERVER
 };
@@ -507,17 +510,32 @@ const WESTON_INPUT_DRIVER: Service = Service {
     ..INPUT_DRIVER
 };
 
+const FROM_FILES: Use = Use {
+    role: "files",
+    provider: "files",
+};
+
+/// Settings for Weston and its programs.
+const WESTON_SETTINGS: Extra = Extra::Directory("/etc/xdg/weston", rights::READ);
+
 /// Weston's own program for the panel and the background.
 const WESTON_PANEL: Service = Service {
     name: "panel",
     file: &[],
     loaded: Some("weston-panel"),
     argument: 0,
-    frames: 2800,
-    uses: USES_WESTON,
+    // Room for a picture of 2560x1440 pixels as the background.
+    frames: 6800,
+    uses: &[USES_WESTON[0], FROM_FILES],
     // Any directory would do, since a program can't choose its compositor.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
-    extras: &[Extra::OwnSpace, Extra::Memory(2000), Extra::Log],
+    extras: &[
+        Extra::OwnSpace,
+        Extra::Memory(6000),
+        Extra::Log,
+        WESTON_SETTINGS,
+        Extra::Directory("/usr/share/backgrounds", rights::READ),
+    ],
     keep: Keep::Running,
     ..NAME_SERVER
 };
@@ -527,13 +545,14 @@ const WESTON_TERMINAL: Service = Service {
     loaded: Some("weston-terminal"),
     argument: 0,
     frames: 2800,
-    uses: USES_WESTON,
+    uses: &[USES_WESTON[0], FROM_FILES],
     environment: WESTON_PANEL.environment,
     extras: &[
         Extra::OwnSpace,
         Extra::Memory(2000),
         Extra::OwnEndpoint,
         Extra::Log,
+        WESTON_SETTINGS,
     ],
     ..TERMINAL_WINDOW
 };
