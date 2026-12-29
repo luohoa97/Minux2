@@ -148,8 +148,7 @@ fn main() {
         .include("source/gio");
     library = library.file_with(
         "source/glib/libcharset/localcharset.c",
-        // It reads a file that Minux doesn't have, so this is never used.
-        &["-DGLIB_COMPILATION", "-Dfscanf(...)=0"],
+        &["-DGLIB_COMPILATION"],
     );
     for (dir, files, flags) in [
         (

@@ -34,7 +34,6 @@ fn main() {
             Some("main.c") => &["-Dmain=labwc_main"],
             // These are in `src/glue.c`, and say why.
             Some("spawn.c") => &["-Dspawn_async_no_shell=labwc_spawn_async"],
-            Some("img-xpm.c") => &["-Dfscanf(...)=-1"],
             Some("server.c") => &["-Dwl_display_set_global_filter=minux_set_global_filter"],
             _ => &[],
         };

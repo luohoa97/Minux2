@@ -5,7 +5,7 @@ use crate::{
     descriptors::{self, AT_FDCWD, close, fail, name_at, open_path, write_bytes},
     files::Failure,
     heap::{free, malloc, realloc},
-    lock::hold,
+    lock::{self, hold},
     posix::{EINVAL, ENOSYS, errno, output, set_errno, strerror},
     shared::private_memory,
     stdlib::abort,
@@ -15,7 +15,7 @@ use core::{
     ptr::{self, null_mut},
     slice,
 };
-use libc_core::{format, scan};
+use libc_core::format;
 
 const EOF: i32 = -1;
 const ROOM: usize = 1024;
@@ -1045,14 +1045,13 @@ unsafe extern "C" fn __assert_fail(
     abort()
 }
 
-/// # Safety
-/// As in C.
+/// Every file has the same lock.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn sscanf(from: *const c_char, format: *const c_char, mut arguments: ...) -> i32 {
-    let _lock = hold();
-    // SAFETY: the caller guarantees it.
-    unsafe {
-        let from = CStr::from_ptr(from).to_bytes();
-        scan::scan(from, CStr::from_ptr(format), &mut arguments)
-    }
+extern "C" fn flockfile(_stream: *mut Stream) {
+    lock::keep();
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn funlockfile(_stream: *mut Stream) {
+    lock::let_go();
 }

@@ -2,15 +2,15 @@
 #pragma once
 
 #include <locale.h>
-#include <stddef.h>
+#include <bits/alltypes.h>
 
-#ifndef WEOF
-typedef unsigned wint_t;
-#define WEOF 0xffffffffu
+#ifdef __cplusplus
+extern "C" {
 #endif
 
-typedef unsigned long wctype_t;
-typedef const int *wctrans_t;
+#ifndef WEOF
+#define WEOF 0xffffffffu
+#endif
 
 int iswalnum(wint_t c);
 int iswalpha(wint_t c);
@@ -30,3 +30,7 @@ wint_t towlower(wint_t c);
 wint_t towupper(wint_t c);
 wint_t towctrans(wint_t c, wctrans_t change);
 wctrans_t wctrans(const char *name);
+
+#ifdef __cplusplus
+}
+#endif
