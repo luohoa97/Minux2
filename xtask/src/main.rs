@@ -2070,6 +2070,27 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // A program that can't start must not take the others along.
+        name: "weston-cramped",
+        options: "exit argument=50",
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(139, 159, "> _"),
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            Log("init: browser can't start: Kernel(OutOfMemory)"),
+            Keys("e c h o spc shift-h i ret"),
+            Terminal(139, 159, "\nHi\n"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "shaking-window",
         options: "exit argument=10",
         output: &["init: shell finished: ", "init: all done"],
@@ -2892,7 +2913,6 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "files-core",
         "--package",
-        "--package",
         "start-page",
         "--package",
         "ext2",
@@ -2910,6 +2930,7 @@ fn test(name: &str) -> Result<()> {
         "sound-core",
         "--package",
         "build-c",
+        "--package",
         "xtask",
     ]))?;
     let doom = tests.iter().any(|test| test.doom);

@@ -457,7 +457,7 @@ fn makes_paths() {
     assert_eq!(s.make_path(b"/..", 0), Err(NotAllowed));
     assert_eq!(s.make_path(b"var", 0), Err(BadArgument));
     s.make("f", "1");
-    assert_eq!(s.make_path(b"/f/g", 0), Err(NotDirectory));
+    assert_eq!(s.make_path(b"/var/f/g", 0), Err(NotDirectory));
 }
 
 #[test]
