@@ -1,5 +1,5 @@
 //! The driver for the disk of a virtual machine. It moves blocks between the disk and
-//! one page that it shares with the file service.
+//! a few pages that it shares with the file service.
 //!
 //! Since the disk writes to memory by itself, this driver could make it write
 //! anywhere. It's as trusted as the kernel.
@@ -10,7 +10,7 @@
 use abi::{Error, rights};
 use rt::{
     Extra, Message, clock,
-    disk::{BLOCK, BROKEN, BUFFER, CRASH, FLUSH, INFO, OK, READ, REFUSED, WRITE},
+    disk::{BLOCK, BROKEN, BUFFER, CRASH, FLUSH, INFO, OK, PAGES, READ, REFUSED, WRITE},
     reply_with,
     service::{self, CALLS, EXTRAS},
     sleep, start, yield_now,
@@ -28,6 +28,7 @@ const MEMORY: u64 = EXTRAS + 3;
 /// Nothing else here uses addresses like these.
 const REGISTERS_START: u64 = 0x10_0000_0000;
 const QUEUE_PAGE: u64 = 0x10_0010_0000;
+/// The first of the shared pages.
 const DATA_PAGE: u64 = 0x10_0010_1000;
 
 /// The disk can only be read.
@@ -61,9 +62,11 @@ struct Disk {
     blocks: u64,
     read_only: bool,
     can_flush: bool,
-    /// The shared page.
+    /// The shared pages: where the first is, and the frames of all. They're in a row, also for
+    /// the disk.
     data: u64,
-    data_frame: u64,
+    frames: [u64; PAGES],
+    pages: usize,
     crashes: bool,
 }
 
@@ -92,17 +95,28 @@ fn run(crashes: bool) -> Result<core::convert::Infallible, Problem> {
             (INFO, disk) => {
                 answer.label = OK;
                 if let Some(disk) = disk {
-                    answer.words = [disk.blocks, disk.read_only.into(), 0, 0];
+                    let pages = disk.pages as u64;
+                    answer.words = [disk.blocks, disk.read_only.into(), pages, 0];
                 }
             }
             (BUFFER, Some(disk)) => {
-                answer.label = OK;
-                extra.send = Some((disk.data_frame, rights::READ | rights::WRITE));
+                let page = usize::try_from(request.message.words[0]).unwrap_or(PAGES);
+                if let Some(frame) = disk.frames[..disk.pages].get(page) {
+                    answer.label = OK;
+                    extra.send = Some((*frame, rights::READ | rights::WRITE));
+                }
             }
-            (label @ (READ | WRITE), Some(disk)) => {
-                let (block, write) = (request.message.words[0], label == WRITE);
-                if block < disk.blocks && !(write && disk.read_only) {
-                    answer.label = disk.transfer(block, write)?;
+            (READ, Some(disk)) => {
+                let [block, count, page, _] = request.message.words;
+                let fits = |from: u64, room: u64| from < room && count <= room - from;
+                if count > 0 && fits(block, disk.blocks) && fits(page, disk.pages as u64) {
+                    answer.label = disk.transfer(block, count, page, false)?;
+                }
+            }
+            (WRITE, Some(disk)) => {
+                let block = request.message.words[0];
+                if block < disk.blocks && !disk.read_only {
+                    answer.label = disk.transfer(block, 1, 0, true)?;
                 }
             }
             (FLUSH, Some(disk)) => answer.label = disk.flush()?,
@@ -117,13 +131,28 @@ impl Disk {
     fn set_up(location: Location, crashes: bool) -> Result<Self, Problem> {
         // SAFETY: nothing else uses these addresses. Init resets the device before this
         // program starts, and before it frees the memory.
-        let (device, queue, data, data_frame, features) = unsafe {
+        let (device, queue, data, frame, features) = unsafe {
             let device = Device::map(REGISTERS, SPACE, MEMORY, REGISTERS_START, location)?;
             let features = device.negotiate(READ_ONLY | CAN_FLUSH)?;
             let queue = device.queue(0, SPACE, MEMORY, DMA, QUEUE_PAGE)?;
             let (data, frame) = map_for_device(SPACE, MEMORY, DMA, DATA_PAGE)?;
             (device, queue, data, frame, features)
         };
+        let mut frames = [frame; PAGES];
+        let mut pages = 1;
+        while pages < PAGES {
+            let address = DATA_PAGE + pages as u64 * BLOCK as u64;
+            // SAFETY: as above.
+            let Ok(next) = (unsafe { map_for_device(SPACE, MEMORY, DMA, address) }) else {
+                // It also works with less memory.
+                break;
+            };
+            if next.0 != data + pages as u64 * BLOCK as u64 {
+                break;
+            }
+            frames[pages] = next.1;
+            pages += 1;
+        }
         device.start();
         let sectors = u64::from(device.read_own(0)) | u64::from(device.read_own(4)) << 32;
         Ok(Self {
@@ -132,16 +161,18 @@ impl Disk {
             read_only: features & READ_ONLY != 0,
             can_flush: features & CAN_FLUSH != 0,
             data,
-            data_frame,
+            frames,
+            pages,
             crashes,
         })
     }
 
-    fn transfer(&mut self, block: u64, write: bool) -> Result<u64, Problem> {
+    /// Moves `count` blocks from or to the shared pages from `page` on. All must exist.
+    fn transfer(&mut self, block: u64, count: u64, page: u64, write: bool) -> Result<u64, Problem> {
         let crash = write && self.crashes && self.starts_with_crash();
         let data = Part {
-            address: self.data,
-            length: BLOCK as u32,
+            address: self.data + page * BLOCK as u64,
+            length: count as u32 * BLOCK as u32,
             device_writes: !write,
         };
         let kind = if write { DISK_WRITE } else { DISK_READ };
@@ -183,8 +214,8 @@ impl Disk {
             length: 1,
             device_writes: true,
         };
-        // SAFETY: the header and the result are in the queue's page, and the data is
-        // the page from `map_for_device`.
+        // SAFETY: the header and the result are in the queue's page, and the data is in
+        // the pages from `map_for_device`.
         unsafe {
             match data {
                 Some(data) => self.queue.send(&[header, data, result]),
