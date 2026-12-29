@@ -548,11 +548,34 @@ const PICKER: Service = Service {
     ..NAME_SERVER
 };
 
-/// Asks the user what a downloaded program may do, and remembers the answers. Only shells can
-/// make it ask, and only the compositor knows that it may cover everything else. What it has
-/// lets it neither see the user's files nor give anyone anything.
+/// Decides what a downloaded program gets beyond what it starts with, and remembers what the
+/// user said. Shells hand it what that could be, and it has nothing else to give.
 const PERMISSIONS: Service = Service {
     name: PERMISSION_SERVICE,
+    file: &[],
+    loaded: Some("give-permission"),
+    argument: 0,
+    frames: 400,
+    uses: &[FROM_FILES, FROM_POOL],
+    environment: &[],
+    extras: &[
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::OwnEndpoint,
+        Extra::Log,
+        // No shell has this one, so no program can write an answer there.
+        Extra::Directory("/var/lib/permissions", READ_WRITE),
+        Extra::Calls(QUESTIONS.name),
+        Extra::Pool,
+    ],
+    keep: Keep::AnsweringSlowly,
+    ..NAME_SERVER
+};
+
+/// Draws the questions of [`PERMISSIONS`]. Only the compositor knows that it may cover
+/// everything else. It has nothing to give, and only says what the user chose.
+const QUESTIONS: Service = Service {
+    name: "ask-permission",
     file: &[],
     loaded: Some("ask-permission"),
     argument: 0,
@@ -562,10 +585,7 @@ const PERMISSIONS: Service = Service {
     extras: &[
         Extra::OwnSpace,
         Extra::Memory(64),
-        Extra::OwnEndpoint,
         Extra::Log,
-        // No shell has this one, so no program can write an answer there.
-        Extra::Directory("/var/lib/permissions", READ_WRITE),
         FONTS,
         FONT_SETTINGS,
         Extra::Pool,
@@ -574,7 +594,7 @@ const PERMISSIONS: Service = Service {
     ..NAME_SERVER
 };
 
-/// The argument of a compositor where the service at this place is [`PERMISSIONS`].
+/// The argument of a compositor where the service at this place is [`QUESTIONS`].
 const fn with_prompts(compositor: Service, place: usize) -> u64 {
     compositor.argument | prompt_badge(client_badge(place))
 }
@@ -688,7 +708,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     Service {
-        argument: with_prompts(WESTON, 20),
+        argument: with_prompts(WESTON, 21),
         ..WESTON
     },
     Service {
@@ -747,6 +767,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     PICKER,
     PERMISSIONS,
+    QUESTIONS,
     LAUNCHER,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
@@ -757,7 +778,7 @@ pub const LABWC_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     Service {
-        argument: with_prompts(LABWC, 19),
+        argument: with_prompts(LABWC, 20),
         ..LABWC
     },
     Service {
@@ -807,6 +828,7 @@ pub const LABWC_DESKTOP: &[Service] = &[
     },
     PICKER,
     PERMISSIONS,
+    QUESTIONS,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
 ];
@@ -816,7 +838,7 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     Service {
-        argument: with_prompts(WESTON, 14),
+        argument: with_prompts(WESTON, 15),
         ..WESTON
     },
     Service {
@@ -842,6 +864,7 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     SOUND_CARD_DRIVER,
     PICKER,
     PERMISSIONS,
+    QUESTIONS,
     LAUNCHER,
     MEMORY_SERVICE,
     SCREEN_DRIVER,

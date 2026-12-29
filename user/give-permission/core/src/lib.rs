@@ -6,10 +6,12 @@
 
 extern crate alloc;
 
+mod program;
 mod question;
 mod record;
 #[cfg(test)]
 mod tests;
 
-pub use question::Question;
+pub use program::{Program, parse};
+pub use question::question;
 pub use record::{Record, list};

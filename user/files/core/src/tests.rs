@@ -9,7 +9,7 @@ use abi::rights;
 use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, ROOT, Slot};
 use files_protocol::{
     Failure::{self, *},
-    downloads, entry, flags, node,
+    WITHOUT_PRIVATE, downloads, entry, flags, node,
 };
 use std::{
     boxed::Box,
@@ -555,6 +555,72 @@ fn reads_and_writes() {
     assert_eq!(s.put(f, u64::MAX - 1, b"xyz"), Err(NoSpace));
     s.put(f, MAX_SIZE - 1, b"x").unwrap();
     assert_eq!(s.get(0, f, MAX_SIZE - 2, 10).unwrap(), b"\0x");
+}
+
+#[test]
+fn a_home_hides_what_is_private() {
+    let mut server = server();
+    for path in ["me", "me/.ssh", "me/Programs", "me/Docs", "me/Docs/.git"] {
+        server.dir(path).unwrap();
+    }
+    server.make("me/.ssh/key", "secret");
+    server.make("me/Programs/save", "secret");
+    server.make("me/Docs/.git/config", "fine");
+    server.make("me/letter", "fine");
+    let home = server.o(0, "me", RW | flags::DIRECTORY).unwrap();
+    let grant = server.share(0, home, BOTH | WITHOUT_PRIVATE).unwrap();
+    let grant = Grant::unpack(grant.pack());
+    let first = server.adopt(1, grant).unwrap();
+
+    // Neither opening it again nor handing it on brings more.
+    let again = server.open(1, first, b".", RW | flags::DIRECTORY, 5);
+    let around = server.open(1, first, b"Docs/..", R | flags::DIRECTORY, 5);
+    let passed = server.share(1, first, BOTH).unwrap();
+    let passed = server.adopt(1, Grant::unpack(passed.pack())).unwrap();
+    for home in [first, again.unwrap(), around.unwrap(), passed] {
+        let mut names = Vec::new();
+        let list = |_: usize, part: &[u8]| names.push(part[entry::NAME..].to_vec());
+        server.list(1, home, 0, 1000, list).unwrap();
+        assert_eq!(names.len(), 2);
+        assert!(names[0].starts_with(b"Docs") && names[1].starts_with(b"letter"));
+        for path in [
+            ".ssh",
+            "./.ssh/key",
+            "Docs/../.ssh",
+            "Programs/save",
+            "//Programs/",
+        ] {
+            let path = path.as_bytes();
+            assert_eq!(server.open(1, home, path, R, 5), Err(NotAllowed));
+            assert_eq!(server.status(1, home, path), Err(NotAllowed));
+        }
+        for path in ["letter", "Docs/.git/config"] {
+            assert!(server.open(1, home, path.as_bytes(), R, 5).is_ok());
+        }
+    }
+    let no = Err(NotAllowed);
+    assert_eq!(server.make_directory(1, first, b".config", 5), no);
+    assert_eq!(server.open(1, first, b".profile", NEW, 5), Err(NotAllowed));
+    assert_eq!(
+        server.open(1, first, b".x", RW | flags::NAME, 5),
+        Err(NotAllowed)
+    );
+    assert_eq!(server.remove(1, first, b"Programs/save", node::FILE, 5), no);
+    assert_eq!(server.set_mode(1, first, b".ssh/key", 0, 5), no);
+    assert_eq!(
+        server.rename(1, (first, b".ssh/key"), (first, b"key"), 5),
+        no
+    );
+    assert_eq!(
+        server.rename(1, (first, b"letter"), (first, b".profile"), 5),
+        no
+    );
+    assert_eq!(
+        server.rename(1, (first, b"letter"), (first, b"Docs/.x"), 5),
+        Ok(())
+    );
+    // The rights are only the usual ones.
+    assert_eq!(server.status(1, first, b"").unwrap().rights, BOTH);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 extern crate std;
 
-use crate::{Builder, Environment, Full, Needs, Network, Page, Path, SIZE, Unclear, Words};
+use crate::{Builder, Environment, Full, Needs, Network, Page, Path, SIZE, Unclear, Want, Words};
 use std::{format, string::String, string::ToString, vec::Vec};
 
 fn texts<'a>(all: impl Iterator<Item = &'a core::ffi::CStr>) -> Vec<&'a str> {
@@ -407,6 +407,9 @@ fn hides_no_directory() {
             assert_eq!(needs.for_download().wants().count(), 0, "{path:?}");
         }
     }
+    let home = Needs::parse("directory ~").unwrap().for_download();
+    assert!(home.wants().eq([Want::Directory("")]));
+    assert_eq!(home.wants().next().unwrap().to_string(), "directory ~");
     let needs = Needs::parse("network all").unwrap().for_download();
     assert_eq!(needs.wants().count(), 0);
 }

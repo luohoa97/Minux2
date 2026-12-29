@@ -5,7 +5,7 @@
 //! Of the files in its arguments, it gets those that the needs say it uses, and no others.
 //! One that didn't come with the system gets only the terminal, some memory, and a directory
 //! of its own to save things in. See [`downloads`]. The file of needs beside such a program
-//! is only a question, which this asks the user before it starts, see [`rt::permissions`].
+//! is only a list of what the program can ask the user for, see [`rt::permissions`].
 //! Nothing else reaches it, so what C code calls "inherited" is only that.
 //!
 //! The other program finds its open files on the start page, among the capabilities. The
@@ -25,7 +25,7 @@ use crate::{
     posix::{EBADF, EINVAL, ENOSYS, getenv, set_errno},
     service, signals,
     system::{self, Usage},
-    terminal, threads,
+    terminal, threads, wants,
 };
 use abi::{Error, FRAME_SIZE, kind, rights};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
@@ -36,7 +36,7 @@ use core::{
 };
 use rt::{
     Endpoint, Notification, bus,
-    files::flags,
+    files::{WITHOUT_PRIVATE, flags},
     launcher::{self, Answer},
     loader::{self, LoadError},
     names::look_up,
@@ -48,7 +48,7 @@ use rt::{
         self, BUS, CALLS, COMPOSITOR, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY, NETWORK,
         PERMISSIONS, PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
     },
-    start::{self, Builder, Full, Mode, Needs, Network},
+    start::{self, Builder, Full, Mode, Needs, Network, Want},
 };
 
 const ENOENT: i32 = 2;
@@ -518,53 +518,61 @@ fn tell(command: &Command, text: &str) {
     }
 }
 
-/// Asks the user whether a program can have what it wants, and waits for the answer. The
-/// user can have given it long ago.
-fn may_have(command: &Command, unknown: &Unknown, needs: &Needs) -> Result<bool, i32> {
-    let wants: Vec<_> = needs
-        .wants()
-        .map(|want| alloc::format!("{want}\n"))
-        .collect();
-    if wants.is_empty() {
-        return Ok(true);
+/// Lets a program ask the user for what it wants, once it needs that. `give` gets the name and
+/// the handle of each way to ask.
+fn offer_wants(
+    command: &Command,
+    unknown: &Unknown,
+    needs: &Needs,
+    supply: &Supply,
+    mut give: impl FnMut(&str, u64) -> Result<(), i32>,
+) -> Result<(), i32> {
+    if needs.wants().next().is_none() {
+        return Ok(());
     }
-    let wants = wants.concat();
-    let name = downloads::label(&unknown.first);
-    let id = unknown.identity.question(&wants);
-    let path = path_for_people(&unknown.first);
-    let text = alloc::format!("id {id}\nname {name}\npath {path}\n{wants}");
-    let why = match start::capability(PERMISSIONS) {
-        Err(_) => String::from("nothing here can ask you"),
-        Ok(service) => match ask(Endpoint(service), &text)? {
-            permissions::Answer::Allowed => return Ok(true),
-            permissions::Answer::Denied { is_old: false } => return Ok(false),
-            permissions::Answer::Denied { is_old: true } => {
-                alloc::format!("you said no. To be asked again: permissions forget {name}")
+    let label = downloads::label(&unknown.first);
+    let mut offered = Vec::new();
+    for want in needs.wants() {
+        // This program may not have it itself, or it isn't there. Nobody has to answer a
+        // question about that.
+        let (path, grant) = match want {
+            Want::Network(network) => {
+                let grant = grant_network(network, &command.arguments, supply);
+                (None, grant.unwrap_or(None))
             }
-            permissions::Answer::None => "nobody answered".into(),
-        },
+            Want::Directory(path) => match share_own(path) {
+                Some((path, grant)) => (Some(path), Some(grant.0)),
+                None => (None, None),
+            },
+        };
+        offered.extend(grant.map(|grant| (alloc::format!("{want}\n"), path, grant)));
+    }
+    let id = unknown.identity.text();
+    let path = path_for_people(&unknown.first);
+    let mut text = alloc::format!("id {id}\nname {label}\npath {path}\n");
+    text.extend(offered.iter().map(|(want, ..)| want.as_str()));
+    let handles: Vec<u64> = offered.iter().map(|(.., grant)| *grant).collect();
+    let asker = match handles.is_empty() {
+        true => None,
+        false => wants::offer(&text, &handles, supply),
     };
-    let text = alloc::format!("{name} got nothing extra: {why}");
-    tell(command, &text);
-    Ok(false)
-}
-
-fn ask(service: Endpoint, text: &str) -> Result<permissions::Answer, i32> {
-    let pool = heap::pool().ok_or(ENOSYS)?;
-    // Only for the question, so that the service forgets this when it's over.
-    let opened = pool.open(8 + USABLE).map_err(number_of)?;
-    let supply = Supply::new(opened.account);
-    let result = permissions::connect(service, permissions::TO_ASK, &supply).and_then(|own| {
-        let question = permissions::Question(Endpoint(own));
-        let answer = question.ask(text).and_then(|()| question.answer());
-        let _ = delete(own);
-        answer
-    });
-    drop(supply);
-    let _ = delete(opened.account.0);
-    end_account(opened.number);
-    // Without the service, the program can still start with nothing.
-    Ok(result.unwrap_or(permissions::Answer::None))
+    for handle in handles {
+        let _ = delete(handle);
+    }
+    let Some(asker) = asker else {
+        if start::capability(PERMISSIONS).is_err() {
+            let text = alloc::format!("{label} gets nothing extra: nothing here can ask you");
+            tell(command, &text);
+        }
+        return Ok(());
+    };
+    let mut result = Ok(());
+    for (number, (_, path, _)) in offered.iter().enumerate() {
+        let name = wants::name_for(number, &label, path.as_deref());
+        result = result.and_then(|()| give(&name, asker));
+    }
+    let _ = delete(asker);
+    result
 }
 
 /// A path as one line, from the user's own directory if it's in there. Only the end of a
@@ -639,12 +647,8 @@ fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Re
     if own > limit {
         return Err(ENOMEM);
     }
-    // Only now, because nobody should answer questions about a program that can't start.
-    if let Some(unknown) = &command.unknown {
+    if command.unknown.is_some() {
         needs = needs.for_download();
-        if !may_have(command, unknown, &needs)? {
-            needs = needs.without_wants();
-        }
     }
     let opened = pool.open(limit).map_err(number_of)?;
     // Everything that it has comes from there, and goes back when it ends.
@@ -963,6 +967,16 @@ fn start_in(
         // The rest comes when it asks.
         give(POOL, supply.account.0, rights::SEND)?;
     }
+    if let Some(unknown) = &command.unknown {
+        offer_wants(command, unknown, needs, supply, |name, asker| {
+            give(name, asker, rights::SEND)
+        })?;
+    }
+    // From here on, only what it gets without a question.
+    let needs = match command.unknown {
+        None => needs,
+        Some(_) => &needs.without_wants(),
+    };
     if let Some(grant) = grant_network(needs.network, &command.arguments, supply)? {
         let result = give(NETWORK, grant, rights::SEND);
         let _ = delete(grant);
@@ -1228,6 +1242,7 @@ fn share_file(name: &Name, rights: u8) -> Option<Endpoint> {
     };
     let share = |files: &mut rt::files::Files| {
         let status = files.status(at, rest.get())?;
+        let limit = rights & WITHOUT_PRIVATE;
         let rights = status.rights & rights;
         let kind = if status.is_directory {
             flags::DIRECTORY
@@ -1235,7 +1250,7 @@ fn share_file(name: &Name, rights: u8) -> Option<Endpoint> {
             0
         };
         let open = files.open(at, rest.get(), u64::from(rights) | kind)?;
-        let grant = files.share(open, rights);
+        let grant = files.share(open, rights | limit);
         files.close(open)?;
         grant
     };
@@ -1271,9 +1286,22 @@ fn share_only(path: &str) -> Option<(String, Endpoint)> {
             let _ = paths::make_directory(&Name::new(path.as_bytes()).ok()?);
             path
         }
+        None if path == "~" => return share_own(""),
         None => String::from(path),
     };
     let grant = share_directory(&Name::new(path.as_bytes()).ok()?)?;
+    Some((path, grant))
+}
+
+/// Shares one of the user's own directories by its path in there, if it's there. All of it is
+/// everything but what is private.
+fn share_own(path: &str) -> Option<(String, Endpoint)> {
+    let home = downloads::home()?.to_str().ok()?;
+    let (path, rights) = match path {
+        "" => (String::from(home), CHANGE | WITHOUT_PRIVATE),
+        path => (alloc::format!("{home}/{path}"), CHANGE),
+    };
+    let grant = share_file(&Name::new(path.as_bytes()).ok()?, rights)?;
     Some((path, grant))
 }
 
