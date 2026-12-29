@@ -355,7 +355,7 @@ Commands such as `cat` get only the files in their arguments, so `cat file.txt` 
 
 - A file is only to read, unless the line says that the command changes it. For a directory, that includes what is in it.
 - A command that writes to a file that isn't there yet, such as `nano new.txt`, `touch new.txt` or `tee new.txt`, gets only that name. It can make the file, and still knows nothing about the rest of the directory.
-- To remove or rename a file is to change its directory. So `rm a`, `mv a b`, `sed -i` and `cp a b`, if there's no `b` yet, get the directory that the file is in.
+- To remove or rename a file is to change its directory. So `rm a`, `mv a b`, `sed -i` and `cp -r a b`, if there's no `b` yet, get the directory that it's in.
 - `ls`, `find`, `du` and `grep -r` without files get the current directory, only to read. `md5sum -c` gets it too, because the files to check are only named in another file.
 - Fish replaces `*.txt` with the names before that, so those are files like any others. 96 are the most for one command.
 - What a script for `sed` names with `r` or `w` isn't in the arguments, so that doesn't work. `find -delete` empties a directory, but can't remove that directory itself.
