@@ -80,7 +80,7 @@ static int plays(void) {
 }
 
 void minux_music_update(void) {
-    static int16_t samples[MINUX_MUSIC_AHEAD][2];
+    static int16_t samples[MINUX_SOUND_AHEAD][2];
     if (!plays()) {
         return;
     }
