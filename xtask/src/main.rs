@@ -412,6 +412,65 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "shell",
+        options: "exit argument=8",
+        output: &["init: shell finished: Exited(0)", "init: all done"],
+        steps: &[
+            Screen("Type help for a list of commands.\nsh> _"),
+            Keys("h e l p ret"),
+            Screen("exit          end this shell\nsh> _"),
+            Keys("c l e a r ret"),
+            // Wrong letters, fixed in the middle and at both ends.
+            Keys("x c h o spc h i x home delete e end backspace shift-1"),
+            Keys("left left left shift-o shift-h spc ret"),
+            Screen("sh> echo OH hi!\nOH hi!\nsh> _"),
+            // The draft comes back after a look at the history.
+            Keys("e c h o spc 2 up down 3 ret"),
+            Screen("sh> echo 23\n23\nsh> _"),
+            Keys("up up ret"),
+            Screen("23\nsh> echo OH hi!\nOH hi!\nsh> _"),
+            Keys("n o ctrl-c n o p e ret"),
+            Screen("sh> no^C\nsh> nope\nnope: no such command. Try help\nsh> _"),
+            Keys("s t a t u s ret"),
+            Screen("Minux has been running for 0 min"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "snake",
+        options: "exit argument=8",
+        output: &["init: shell finished: Exited(0)", "init: all done"],
+        steps: &[
+            Screen("sh> _"),
+            // With this number, the first food is right above the snake.
+            Keys("s n a k e spc 1 2 4 ret"),
+            Screen("Score: 0     Best: 0     Arrows or WASD steer"),
+            Pixel(657, 310, 0xff_50_50),
+            Keys("up"),
+            Screen("Score: 1     Best: 1     Game over"),
+            // The head is at the top wall.
+            Pixel(657, 65, 0x9c_ff_70),
+            Keys("ret"),
+            Screen("Score: 0     Best: 1     Arrows or WASD steer"),
+            Keys("s p"),
+            Screen("Paused"),
+            // It turns left and hits a wall. When it turns isn't always the same,
+            // so it may eat on the way.
+            Keys("a"),
+            Screen("Game over"),
+            Keys("esc"),
+            Screen("sh> _"),
+            // The memory of the first one must be free again.
+            Keys("s n a k e ret"),
+            Screen("Arrows or WASD steer"),
+            Keys("q"),
+            Screen("sh> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -429,9 +488,9 @@ fn main() -> ExitCode {
             Some("blood") => run(true),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
         },
-        Some("test") => test(),
+        Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
-        _ => Err("usage: cargo xtask <build|run [blood]|test|verify>".into()),
+        _ => Err("usage: cargo xtask <build|run [blood]|test [name]|verify>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -487,21 +546,25 @@ fn verify() -> Result<()> {
     ]))
 }
 
-fn test() -> Result<()> {
+/// Runs the tests whose name contains `name`.
+fn test(name: &str) -> Result<()> {
+    let tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
     check(Command::new(env!("CARGO")).current_dir(root()).args([
         "test",
         "--quiet",
         "--package",
         "kcore",
+        "--package",
+        "snake-game",
     ]))?;
     build_guest(true)?;
-    let isos = TESTS
+    let isos = tests
         .iter()
         .map(|test| image(&format!("test-{}", test.name), test.options))
         .collect::<Result<Vec<_>>>()?;
     // Each test is its own single-CPU virtual machine, so they run in parallel.
     let results: Vec<Result<()>> = thread::scope(|scope| {
-        let running: Vec<_> = TESTS
+        let running: Vec<_> = tests
             .iter()
             .zip(&isos)
             .map(|(test, iso)| scope.spawn(|| run_test(test, iso)))
@@ -512,7 +575,7 @@ fn test() -> Result<()> {
             .collect()
     });
     let mut failed = 0;
-    for (test, result) in TESTS.iter().zip(results) {
+    for (test, result) in tests.iter().zip(results) {
         let result = result.and_then(|()| match test.name.ends_with(slow!()) {
             true => compare_paths(test.name),
             false => Ok(()),
@@ -526,9 +589,9 @@ fn test() -> Result<()> {
         }
     }
     if failed > 0 {
-        return Err(format!("{failed} of {} tests failed", TESTS.len()).into());
+        return Err(format!("{failed} of {} tests failed", tests.len()).into());
     }
-    println!("{} tests passed", TESTS.len());
+    println!("{} tests passed", tests.len());
     Ok(())
 }
 
@@ -635,7 +698,7 @@ fn root() -> &'static Path {
 
 /// Programs that others contain, so they get built first.
 const EMBEDDED: &[&str] = &[
-    "adder", "demo", "display", "ipc", "keyboard", "names", "probe", "serial",
+    "adder", "demo", "display", "ipc", "keyboard", "names", "probe", "serial", "shell",
 ];
 
 /// Programs that the kernel can start first.
@@ -645,6 +708,8 @@ const TARGET: &str = "x86_64-unknown-none";
 
 /// Builds the kernel and the user programs.
 fn build_guest(blood: bool) -> Result<()> {
+    // The shell includes it.
+    build(&["snake"])?;
     build(EMBEDDED)?;
     if blood {
         blood_library()?;
@@ -812,12 +877,13 @@ impl Picture {
     }
 
     /// The text on it, without spaces at the end of lines. Anything that isn't a
-    /// character of the display's font becomes `\u{fffd}`.
+    /// character of the display's font becomes `\u{fffd}`. The cursor becomes `_`.
     fn text(&self) -> String {
         const FONT: &[u8] = include_bytes!("../../user/display/font/ter-u16n.psf");
         // The same layout that the display driver relies on.
         let glyphs = FONT[32 + 16..].chunks(16).zip(' '..='~');
-        let glyphs: HashMap<&[u8], char> = glyphs.collect();
+        const CURSOR: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
+        let glyphs: HashMap<&[u8], char> = glyphs.chain([(CURSOR, '_')]).collect();
         let cell = |column: usize, row: usize| {
             let line = |y| {
                 (0..8).fold(0, |bits: u8, x| {

@@ -34,6 +34,9 @@ impl Key {
     pub const END: Self = Self(0x105);
     pub const DELETE: Self = Self(0x106);
 
+    /// Control and C.
+    pub const INTERRUPT: Self = Self::control(b'c');
+
     /// A letter together with the control key.
     pub const fn control(letter: u8) -> Self {
         Self((letter & 0x1f) as u64)

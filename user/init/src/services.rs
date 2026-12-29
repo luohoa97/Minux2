@@ -33,10 +33,22 @@ pub struct Service {
     pub frames: u64,
     /// It starts once all of these are ready.
     pub uses: &'static [Use],
+    /// Whether it may pass those on to programs that it starts itself.
+    pub shares: bool,
     /// Handles from [`rt::service::EXTRAS`] on, in this order.
     pub extras: &'static [Extra],
-    /// Whether it should always run. Otherwise it runs once.
-    pub restart: bool,
+    pub keep: Keep,
+}
+
+/// What init does when a program ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    /// Nothing. It runs once.
+    Once,
+    /// Starts it again.
+    Running,
+    /// Starts it again, and also if it stops answering calls.
+    Answering,
 }
 
 const NAMES: &[u8] = include_bytes!(env!("PROGRAM_NAMES"));
@@ -51,8 +63,9 @@ const NAME_SERVER: Service = Service {
     argument: 0,
     frames: 64,
     uses: &[],
+    shares: false,
     extras: &[],
-    restart: true,
+    keep: Keep::Answering,
 };
 
 const ADDER_SERVICE: Service = Service {
@@ -77,8 +90,9 @@ const DEMO_CLIENT: Service = Service {
             provider: "serial",
         },
     ],
+    shares: false,
     extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(8)],
-    restart: false,
+    keep: Keep::Once,
 };
 
 const GREETER: &[u8] = include_bytes!(env!("PROGRAM_GREETER"));
@@ -121,23 +135,53 @@ const KEYBOARD_DRIVER: Service = Service {
     ..NAME_SERVER
 };
 
-/// What people get. Type, and see it on the screen.
-pub const CONSOLE: &[Service] = &[
+const SHELL: &[u8] = include_bytes!(env!("PROGRAM_SHELL"));
+
+const USES_CONSOLE: &[Use] = &[
+    Use {
+        role: "display",
+        provider: "screen",
+    },
+    Use {
+        role: "keyboard",
+        provider: "ps2",
+    },
+];
+
+const SHELL_PROGRAM: Service = Service {
+    name: "shell",
+    file: SHELL,
+    argument: 0,
+    frames: 256,
+    uses: USES_CONSOLE,
+    shares: true,
+    // The programs it starts get their memory from its own.
+    extras: &[Extra::OwnSpace, Extra::Memory(136)],
+    keep: Keep::Running,
+};
+
+/// What people get.
+pub const CONSOLE: &[Service] = &[NAME_SERVER, DISPLAY_DRIVER, KEYBOARD_DRIVER, SHELL_PROGRAM];
+
+/// The same, but it ends with the shell.
+pub const ONE_SHELL: &[Service] = &[
+    NAME_SERVER,
+    DISPLAY_DRIVER,
+    KEYBOARD_DRIVER,
+    Service {
+        keep: Keep::Once,
+        ..SHELL_PROGRAM
+    },
+];
+
+/// Shows what is typed.
+pub const TYPING: &[Service] = &[
     NAME_SERVER,
     DISPLAY_DRIVER,
     KEYBOARD_DRIVER,
     Service {
         argument: 6,
-        uses: &[
-            Use {
-                role: "display",
-                provider: "screen",
-            },
-            Use {
-                role: "keyboard",
-                provider: "ps2",
-            },
-        ],
+        uses: USES_CONSOLE,
         ..DEMO_CLIENT
     },
 ];
@@ -193,7 +237,7 @@ pub const CRASHES: &[Service] = &[
         name: "hopeless",
         argument: 2,
         uses: &[],
-        restart: true,
+        keep: Keep::Answering,
         ..DEMO_CLIENT
     },
 ];

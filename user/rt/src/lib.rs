@@ -6,10 +6,12 @@
 pub mod display;
 pub mod greeter;
 pub mod keyboard;
+pub mod line;
 pub mod loader;
 pub mod names;
 pub mod object;
 pub mod service;
+pub mod shell;
 pub mod text;
 
 use abi::Error;

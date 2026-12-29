@@ -216,8 +216,9 @@ fn keep_thread_pointer(seed: u64) -> u64 {
             rt::yield_now();
         } else {
             // Long enough to get interrupted now and then.
-            for _ in 0..100_000 {
-                core::hint::spin_loop();
+            // `spin_loop` would take QEMU a hundred times as long.
+            for i in 0..1_000_000 {
+                core::hint::black_box(i);
             }
         }
         if read() != seed {

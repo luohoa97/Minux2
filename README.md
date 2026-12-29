@@ -1,6 +1,6 @@
 # Minux
 
-A small x86-64 microkernel in Rust. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, and drivers run the screen, the keyboard and the second serial port. There is also a service written in [Blood](https://github.com/anomalyco/blood).
+A small x86-64 microkernel in Rust, with a shell and Snake. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, and drivers run the screen, the keyboard and the second serial port, and a shell starts Snake. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
 
@@ -14,7 +14,10 @@ cargo xtask run blood # the same, with the Blood service (x86-64 Linux only)
 cargo xtask test   # boot once per test and check the output and exit code (needs Blood too)
 cargo xtask verify # run the Kani proofs (takes several minutes)
 cargo xtask build  # only build target/images/minux.iso
+cargo xtask test snake # only the tests with this in their name
 ```
+
+`run` boots into the shell. Type `help` for its commands, or `snake` to play. Without a graphical session there is no window, only the log.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -31,6 +34,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/init/` | The first program. Its service list in `src/services.rs` says what runs and what each program may use |
 | `user/names/`, `user/serial/` | The name server and the serial driver |
 | `user/display/`, `user/keyboard/` | The drivers for the screen (text and rectangles) and a PS/2 keyboard (US layout) |
+| `user/shell/`, `user/snake/` | The shell, and Snake, which gets only the screen and the keyboard. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/libc-shim/` | The C functions that Blood's runtime needs, on top of Minux. Not a whole libc |
@@ -61,6 +65,12 @@ Each proof starts from any valid state and shows that one operation is correct a
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
 The proofs don't cover asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+
+## Limits of the shell
+
+- There are no files yet. The shell contains the programs it can start, and it forgets its history when you leave it.
+- It waits for a program to end. Nothing can stop one that hangs, short of restarting Minux.
+- US keyboard layout only.
 
 ## Limits of the Blood service
 

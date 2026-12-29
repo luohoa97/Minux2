@@ -66,13 +66,19 @@ pub fn look_up(name: &str) -> Result<Endpoint, LookupError> {
     }
 }
 
-/// Lets the client with a certain badge find `service` under a name. Needs the
-/// [`ADMIN`] badge.
-pub fn register(names: Endpoint, client: u64, name: &str, service: u64) -> Result<(), Error> {
+/// Lets the client with a certain badge find `service` under a name, and also
+/// pass it on to others if `share` is set. Needs the [`ADMIN`] badge.
+pub fn register(
+    names: Endpoint,
+    client: u64,
+    name: &str,
+    service: u64,
+    share: bool,
+) -> Result<(), Error> {
     let Name([a, b]) = Name::new(name);
     let request = Message {
         label: REGISTER,
-        words: [a, b, client, 0],
+        words: [a, b, client, share.into()],
     };
     let extra = Extra {
         send: Some((service, abi::rights::SEND | abi::rights::GRANT)),
