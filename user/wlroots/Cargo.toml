@@ -1,0 +1,25 @@
+[package]
+name = "wlroots"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish.workspace = true
+links = "wlroots"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+abi = { path = "../../abi" }
+libc-shim = { path = "../libc-shim" }
+libwayland = { path = "../libwayland" }
+pixman = { path = "../pixman" }
+rt = { path = "../rt" }
+xkbcommon = { path = "../xkbcommon" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

@@ -500,10 +500,13 @@ pub const TWO_SHELLS: &[Service] = &[
     },
 ];
 
+/// Weston or labwc. The programs for a desktop run with either.
+const DESKTOP_COMPOSITOR: &str = "compositor";
+
 /// Weston, which can take Easton's place. Its program is only in the images that use
 /// it.
 const WESTON: Service = Service {
-    name: "weston",
+    name: DESKTOP_COMPOSITOR,
     file: &[],
     loaded: Some("weston"),
     // As for Easton, and in the upper half the badge of the fourth service, which draws
@@ -528,7 +531,7 @@ const WESTON: Service = Service {
 
 const USES_WESTON: &[Use] = &[Use {
     role: "compositor",
-    provider: "weston",
+    provider: DESKTOP_COMPOSITOR,
 }];
 
 const WESTON_INPUT_DRIVER: Service = Service {
@@ -650,7 +653,7 @@ macro_rules! uses_terminal {
             },
             Use {
                 role: "compositor",
-                provider: "weston",
+                provider: DESKTOP_COMPOSITOR,
             },
             Use {
                 role: "files",
@@ -678,6 +681,60 @@ const ONLINE_WESTON_SHELL: Service = Service {
     frames: 34900,
     extras: &desktop_shell_extras(34600),
     ..SHELL_WITH_DOOM
+};
+
+/// Which programs may do more in labwc than show their own windows, by their places in the
+/// list. `input` is the driver for the keyboard and the mouse.
+const fn labwc_argument(input: usize, programs: &[(usize, u8)]) -> u64 {
+    assert!(programs.len() <= 4);
+    let mut argument = crate::client_badge(input);
+    let mut i = 0;
+    while i < programs.len() {
+        let (place, rights) = programs[i];
+        let badge = crate::client_badge(place);
+        assert!(badge < 32 && rights < 8);
+        argument |= (badge | (rights as u64) << 5) << (32 + 8 * i);
+        i += 1;
+    }
+    argument
+}
+
+/// Place panels, backgrounds and notifications.
+const PLACE_LAYERS: u8 = 1;
+/// See all windows by name, and control them.
+const CONTROL_WINDOWS: u8 = 2;
+/// See what's on the screen.
+const TAKE_SCREENSHOTS: u8 = 4;
+
+const fn labwc_extras(opens: &'static [&'static str]) -> [Extra; 10] {
+    [
+        Extra::Screen,
+        Extra::OwnSpace,
+        Extra::Memory(16000),
+        Extra::OwnEndpoint,
+        Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
+        Extra::Log,
+        Extra::Directory("/etc/xdg/labwc", rights::READ),
+        Extra::Opener(opens),
+        FONTS,
+        FONT_SETTINGS,
+    ]
+}
+
+/// labwc, which can take Weston's place. Its program is only in the images that use it.
+const LABWC: Service = Service {
+    loaded: Some("labwc"),
+    argument: labwc_argument(1, &[]),
+    // Newer compilers make its program larger.
+    frames: 18800,
+    uses: &[FROM_FILES],
+    environment: &[
+        ("XDG_RUNTIME_DIR", "/var/run"),
+        // There is no graphics card, so it doesn't have to look for one.
+        ("WLR_RENDERER", "pixman"),
+    ],
+    extras: &labwc_extras(TERMINALS),
+    ..WESTON
 };
 
 /// The terminals that the panel can open, each with a fish that waits for it. All have
@@ -748,6 +805,58 @@ pub const WESTON_DESKTOP: &[Service] = &[
     BROWSER,
 ];
 
+/// The same with labwc. A right click opens a menu for terminals.
+pub const LABWC_DESKTOP: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    LABWC,
+    Service {
+        keep: Keep::WhenAsked,
+        ..WESTON_TERMINAL
+    },
+    Service {
+        keep: Keep::WhenAsked,
+        ..WESTON_FISH
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+    SOUND_CARD_DRIVER,
+    SOUND_SERVICE,
+    Service {
+        name: "terminal-2",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-2",
+        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound"),
+        keep: Keep::WhenAsked,
+        ..WESTON_FISH
+    },
+    Service {
+        name: "terminal-3",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-3",
+        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound"),
+        keep: Keep::WhenAsked,
+        ..WESTON_FISH
+    },
+    Service {
+        name: "terminal-4",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-4",
+        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound"),
+        keep: Keep::WhenAsked,
+        ..WESTON_FISH
+    },
+];
+
 /// The same, but it ends with fish, and has only one.
 pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
@@ -779,6 +888,91 @@ pub const WESTON_ONCE: &[Service] = &[
     WESTON_INPUT_DRIVER,
     WESTON,
     WESTON_PANEL,
+    WESTON_TERMINAL,
+    Service {
+        keep: Keep::Once,
+        ..OFFLINE_WESTON_FISH
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    Service {
+        name: "terminal-2",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-2",
+        uses: uses_terminal!("terminal-2"),
+        keep: Keep::WhenAsked,
+        ..OFFLINE_WESTON_FISH
+    },
+    Service {
+        name: "terminal-3",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-3",
+        uses: uses_terminal!("terminal-3"),
+        keep: Keep::WhenAsked,
+        ..OFFLINE_WESTON_FISH
+    },
+    Service {
+        name: "terminal-4",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-4",
+        uses: uses_terminal!("terminal-4"),
+        keep: Keep::WhenAsked,
+        ..OFFLINE_WESTON_FISH
+    },
+];
+
+/// labwc with a program like any other, one with the rights of a panel, and one that may only
+/// take screenshots. All of them check that this is what they can do.
+pub const LABWC_RIGHTS: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    Service {
+        argument: labwc_argument(
+            1,
+            &[(4, PLACE_LAYERS | CONTROL_WINDOWS), (5, TAKE_SCREENSHOTS)],
+        ),
+        extras: &labwc_extras(&["ordinary"]),
+        ..LABWC
+    },
+    RIGHTS_TEST,
+    Service {
+        name: "panel",
+        argument: 20 + (PLACE_LAYERS | CONTROL_WINDOWS) as u64,
+        ..RIGHTS_TEST
+    },
+    Service {
+        name: "camera",
+        argument: 20 + TAKE_SCREENSHOTS as u64,
+        ..RIGHTS_TEST
+    },
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+];
+
+/// The argument is 20 and the rights that it should have.
+const RIGHTS_TEST: Service = Service {
+    name: "ordinary",
+    loaded: Some("ctests"),
+    argument: 20,
+    frames: 4600,
+    uses: USES_WESTON,
+    environment: WESTON_PANEL.environment,
+    extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(2048)],
+    ..DEMO_CLIENT
+};
+
+/// labwc without internet. It ends with the first fish.
+pub const LABWC_ONCE: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    LABWC,
     WESTON_TERMINAL,
     Service {
         keep: Keep::Once,
@@ -1469,7 +1663,7 @@ pub const C_FILES: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 5,
-        frames: 2600,
+        frames: 3600,
         uses: USES_FILES,
         extras: &[
             Extra::Log,
@@ -1491,7 +1685,7 @@ pub const C_FONTS: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 18,
-        frames: 3600,
+        frames: 4600,
         uses: USES_FILES,
         extras: &[
             Extra::Log,
@@ -1508,7 +1702,7 @@ const C_PROGRAMS_SERVICE: Service = Service {
     name: "ctests",
     loaded: Some("ctests"),
     argument: 12,
-    frames: 8300,
+    frames: 9300,
     uses: USES_FILES,
     extras: &[
         Extra::Log,
@@ -1552,7 +1746,7 @@ pub const C_NETWORK: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 9,
-        frames: 3600,
+        frames: 4600,
         uses: USES_NETWORK_AND_FILES,
         extras: &[
             Extra::Log,
