@@ -1718,6 +1718,9 @@ const TESTS: &[Test] = &[
             Point(878, 121),
             Button(true),
             Button(false),
+            // The background is back, and then the terminal has the keyboard.
+            Pixel(500, 115, 0x7d_76_73),
+            Terminal(139, 159, "\nHi\n  @minux  > _"),
             // Its memory is free again, and fish said nothing about the end.
             Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
             Pixel(600, 500, 0x20_30_50),
