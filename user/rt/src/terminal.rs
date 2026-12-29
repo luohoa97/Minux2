@@ -4,7 +4,8 @@
 //! difference.
 //!
 //! The shell has the terminal, and shares it with the programs that it starts.
-//! Those can read and write, but only the shell learns about control and C.
+//! Those can write, but only the shell learns about control and C, and it says which of
+//! them may read. Nobody else gets what someone types, whatever they ask for.
 
 use crate::{
     Endpoint, Extra, Message, Notification, Received, clock,
@@ -21,21 +22,28 @@ pub const READ: u64 = 32;
 /// Returns how many columns and rows there are.
 pub const SIZE: u64 = 33;
 /// Sends a notification that tells the program about new input, instead of the one
-/// from before. Comes at once if there is some already.
+/// from before. Comes at once if there is some already. Before the program may read,
+/// nothing comes.
 pub const LISTEN: u64 = 34;
 /// Sends a notification for control and C, which is then no input any more.
 /// Without a notification, it is again.
 pub const INTERRUPT: u64 = 35;
 /// Returns an endpoint for a program that may only do the things above, except for
-/// [`INTERRUPT`].
+/// [`INTERRUPT`]. The first word is a number for its group, which isn't zero.
 pub const SHARE: u64 = 36;
 /// The shell is done, so a terminal in a window closes.
 pub const END: u64 = 37;
 /// Sends a notification for when the size changes, instead of the one from before.
 pub const WATCH_SIZE: u64 = 38;
+/// Only this group of programs can read from now on, until the shell reads or listens
+/// again.
+pub const PASS: u64 = 39;
 
-/// Marks the callers that a terminal is shared with. Init's badges are smaller.
-const SHARED: u64 = 1 << 32;
+/// The badges of programs that a terminal is shared with have their group from this bit on.
+/// Init's badges are smaller.
+const GROUP_SHIFT: u32 = 32;
+/// The shell's own group, which nobody else gets.
+const SHELL: u32 = 0;
 
 /// Bits of the notification that [`Terminal`] uses. The others are for the program.
 const INPUT: u64 = 1 << 0;
@@ -97,7 +105,7 @@ impl Terminal {
         if on {
             self.send_notification(INTERRUPT, INTERRUPTED)
         } else {
-            self.call(INTERRUPT, Extra::default()).map(|_| ())
+            self.call(INTERRUPT, 0, Extra::default()).map(|_| ())
         }
     }
 
@@ -107,30 +115,36 @@ impl Terminal {
             send: Some((theirs, rights::SEND)),
             accept: false,
         };
-        let result = self.call(label, extra).map(|_| ());
+        let result = self.call(label, 0, extra).map(|_| ());
         delete(theirs)?;
         result
     }
 
-    /// An endpoint for another program, with the grant right.
-    pub fn share(&self) -> Result<u64, Error> {
+    /// An endpoint for another program, with the grant right. It can read once
+    /// [`Self::pass_to`] names its group, which can't be zero.
+    pub fn share(&self, group: u32) -> Result<u64, Error> {
         let extra = Extra {
             send: None,
             accept: true,
         };
-        self.call(SHARE, extra)?
+        self.call(SHARE, group, extra)?
             .capability
             .ok_or(Error::BadArgument)
     }
 
-    pub fn end(&self) -> Result<(), Error> {
-        self.call(END, Extra::default()).map(|_| ())
+    /// Lets these programs read, and no others, until this one reads or listens again.
+    pub fn pass_to(&self, group: u32) -> Result<(), Error> {
+        self.call(PASS, group, Extra::default()).map(|_| ())
     }
 
-    fn call(&self, label: u64, extra: Extra) -> Result<Received, Error> {
+    pub fn end(&self) -> Result<(), Error> {
+        self.call(END, 0, Extra::default()).map(|_| ())
+    }
+
+    fn call(&self, label: u64, group: u32, extra: Extra) -> Result<Received, Error> {
         let message = Message {
             label,
-            ..Message::default()
+            words: [group.into(), 0, 0, 0],
         };
         let reply = self.endpoint.call_with(message, extra)?;
         match reply.message.label as u32 as u64 {
@@ -149,14 +163,14 @@ impl Terminal {
 
     /// Columns and rows, both at least 1.
     pub fn size(&self) -> Result<(usize, usize), Error> {
-        let [columns, rows, ..] = self.call(SIZE, Extra::default())?.message.words;
+        let [columns, rows, ..] = self.call(SIZE, 0, Extra::default())?.message.words;
         Ok((columns.max(1) as usize, rows.max(1) as usize))
     }
 
     /// Takes some of the input as it is, without waiting. Returns how many bytes that
     /// are. Don't use this together with the functions that return keys.
     pub fn read_bytes(&self) -> Result<([u8; text::SHORT], usize), Error> {
-        let reply = self.call(READ, Extra::default())?.message;
+        let reply = self.call(READ, 0, Extra::default())?.message;
         let words = reply.words.map(u64::to_le_bytes);
         let mut bytes = [0; text::SHORT];
         bytes.copy_from_slice(words.as_flattened());
@@ -242,12 +256,17 @@ impl Terminal {
 }
 
 const ROOM: usize = 512;
+/// How many groups of programs can wait for input.
+const LISTENERS: usize = 8;
 
 /// The side of the terminal. It keeps the input until a program takes it.
 pub struct Input {
     bytes: [u8; ROOM],
     length: usize,
-    listener: Option<Notification>,
+    /// The group that gets the input.
+    reader: u32,
+    /// Whom to tell about input, by their groups.
+    listeners: [Option<(u32, Notification)>; LISTENERS],
     interrupt: Option<Notification>,
     /// Who wants to know about a new size.
     watcher: Option<Notification>,
@@ -269,7 +288,8 @@ impl Input {
         Self {
             bytes: [0; ROOM],
             length: 0,
-            listener: None,
+            reader: SHELL,
+            listeners: [None; LISTENERS],
             interrupt: None,
             watcher: None,
         }
@@ -304,19 +324,55 @@ impl Input {
     }
 
     fn tell(&mut self) {
-        if self.length > 0
-            && let Some(notification) = self.listener
-            && notification.notify().is_err()
-        {
-            replace(&mut self.listener, None);
+        if self.length > 0 {
+            let reader = self.reader;
+            self.wake(|group| group == reader);
         }
+    }
+
+    /// Forgets those that are gone.
+    fn wake(&mut self, is_meant: impl Fn(u32) -> bool) {
+        for place in &mut self.listeners {
+            if let Some((group, notification)) = *place
+                && is_meant(group)
+                && notification.notify().is_err()
+            {
+                let _ = delete(notification.0);
+                *place = None;
+            }
+        }
+    }
+
+    fn listen(&mut self, group: u32, handle: u64) -> bool {
+        let is_own = |place: &Option<(u32, Notification)>| place.is_some_and(|(g, _)| g == group);
+        let mut place = self.listeners.iter().position(is_own);
+        for is_full in [false, true] {
+            if is_full && place.is_none() {
+                // Waking one for nothing does no harm.
+                self.wake(|_| true);
+            }
+            place = place.or_else(|| self.listeners.iter().position(Option::is_none));
+        }
+        let Some(place) = place else {
+            return false;
+        };
+        if let Some((_, old)) = self.listeners[place].replace((group, Notification(handle))) {
+            let _ = delete(old.0);
+        }
+        self.tell();
+        true
     }
 
     /// Answers what has to do with the input. `own` is the terminal's endpoint, to
     /// share it, with the send and the grant right. This takes the request's
     /// capability, except with [`Answer::Other`].
     pub fn answer(&mut self, request: &Received, own: u64) -> Answer {
-        let shell = request.badge & SHARED == 0;
+        let group = (request.badge >> GROUP_SHIFT) as u32;
+        let shell = group == SHELL;
+        if shell && matches!(request.message.label, READ | LISTEN) {
+            self.reader = SHELL;
+        }
+        let word = u32::try_from(request.message.words[0]).unwrap_or(SHELL);
         let refuse = || {
             if let Some(handle) = request.capability {
                 let _ = delete(handle);
@@ -326,7 +382,10 @@ impl Input {
         let done = Answer::Reply(message(OK, [0; 4]), Extra::default());
         match (request.message.label, request.capability) {
             (READ, None) => {
-                let count = self.length.min(text::SHORT);
+                let count = match group == self.reader {
+                    true => self.length.min(text::SHORT),
+                    false => 0,
+                };
                 let mut bytes = [0; text::SHORT];
                 bytes[..count].copy_from_slice(&self.bytes[..count]);
                 self.bytes.copy_within(count..self.length, 0);
@@ -336,8 +395,12 @@ impl Input {
                 Answer::Reply(message(OK | (count as u64) << 32, words), Extra::default())
             }
             (SIZE, None) => Answer::Size,
-            (LISTEN, Some(handle)) => {
-                replace(&mut self.listener, Some(handle));
+            (LISTEN, Some(handle)) => match self.listen(group, handle) {
+                true => done,
+                false => refuse(),
+            },
+            (PASS, None) if shell && word != SHELL => {
+                self.reader = word;
                 self.tell();
                 done
             }
@@ -349,9 +412,9 @@ impl Input {
                 replace(&mut self.interrupt, handle);
                 done
             }
-            (SHARE, None) if shell => {
+            (SHARE, None) if shell && word != SHELL => {
                 let keep = rights::SEND | rights::GRANT;
-                match copy(own, keep, SHARED | request.badge) {
+                match copy(own, keep, u64::from(word) << GROUP_SHIFT | request.badge) {
                     Ok(handle) => {
                         let extra = Extra {
                             send: Some((handle, keep)),
@@ -364,11 +427,13 @@ impl Input {
             }
             (END, None) if shell => {
                 replace(&mut self.interrupt, None);
-                replace(&mut self.listener, None);
+                for (_, listener) in self.listeners.iter_mut().filter_map(Option::take) {
+                    let _ = delete(listener.0);
+                }
                 replace(&mut self.watcher, None);
                 Answer::End
             }
-            (READ..=WATCH_SIZE, _) => refuse(),
+            (READ..=PASS, _) => refuse(),
             _ => Answer::Other,
         }
     }

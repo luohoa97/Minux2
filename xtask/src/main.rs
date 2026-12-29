@@ -1375,6 +1375,40 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // What a program could do to the shell through their terminal.
+    Test {
+        name: "fish-terminal-rights",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("cat /usr/bin/cat > cat\r"),
+            Serial("\x1b]133;D;0"),
+            // It wants everything that someone types, and gets nothing before its turn.
+            Type("./cat /dev/tty &\r"),
+            Serial("click_events=1\x1b\\\x1b[92mme"),
+            Pause(500),
+            Type("echo one-(uname)\r"),
+            Serial("one-Minux\r\n"),
+            Type("echo two-(uname) | cat\r"),
+            Serial("two-Minux\r\n"),
+            Type("jobs; fg\r"),
+            Serial("running\t./cat /dev/tty &"),
+            Serial("Send job 1 (./cat /dev/tty &) to foreground"),
+            Pause(500),
+            Type("its turn\r"),
+            Serial("its turn\r\nits turn\r\n"),
+            Type("\x03"),
+            Pause(500),
+            Type("echo three-(uname)\r"),
+            Serial("three-Minux\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
     // Our own programs print where the shell says, and problems go somewhere else.
     Test {
         name: "fish-pipes",
@@ -1582,9 +1616,9 @@ const TESTS: &[Test] = &[
             Type("cat /usr/bin/strings > strings\r"),
             Type("echo | ./strings -n 4000000; echo little $status\r"),
             Serial("little 0\r\n"),
-            Type("echo | ./strings -n 24000000; echo copy $status\r"),
+            Type("echo | ./strings -n 14000000; echo copy $status\r"),
             Serial("copy 1\r\n"),
-            Type("echo | strings -n 24000000; echo real $status\r"),
+            Type("echo | strings -n 14000000; echo real $status\r"),
             Serial("real 0\r\n"),
             Type("exit\r"),
         ],
@@ -2055,6 +2089,30 @@ const TESTS: &[Test] = &[
             Keys("e x i t ret"),
         ],
         graphics_card: false,
+        ..Test::DEFAULT
+    },
+    Test {
+        // The terminal doesn't type what a program put into the window's title.
+        name: "weston-title",
+        options: "exit argument=18",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            // The title is "typed" and Enter.
+            Keys("p r i n t f spc apostrophe backslash e bracket_right 2 semicolon"),
+            Keys("t y p e d backslash r backslash a backslash e bracket_left 2 1 t apostrophe"),
+            Keys("semicolon spc c a t ret"),
+            // Only the answer around it.
+            Pause(1000),
+            Keys("o k ret"),
+            Terminal(489, 159, "]l\\ok\n"),
+            Keys("ctrl-d"),
+            Keys("e x i t ret"),
+        ],
         ..Test::DEFAULT
     },
     Test {
@@ -2578,6 +2636,37 @@ const TESTS: &[Test] = &[
             Button(false),
             Pixel(356, 395, 0xe6_79_1e),
             Move(20, -7),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "weston-netsurf-local",
+        slow: true,
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            // A file that NetSurf can read, and would show in red.
+            Keys("m k d i r spc minus p spc dot n e t s u r f semicolon"),
+            Keys("e c h o spc apostrophe shift-comma b o d y spc b g c o l o r equal r e d"),
+            Keys("shift-dot apostrophe spc shift-dot spc dot n e t s u r f slash a ret"),
+            // A web page puts it into its first frame, and a directory into the second.
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash l o c a l ret"),
+            Pixel(600, 500, 0x20_30_50),
+            Pause(3000),
+            Pixel(200, 240, 0xff_ff_ff),
+            Pixel(390, 160, 0xff_ff_ff),
+            Point(864, 97),
             Button(true),
             Button(false),
             Terminal(489, 159, "> _"),
