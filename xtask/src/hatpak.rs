@@ -206,16 +206,13 @@ pub fn for_tests(fish: &[u8], snake: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
         path: path.to_owned(),
         contents: Some(contents.to_vec()),
     };
-    let hop = |version: &str, more: &str| {
+    let hop = |version: &str| {
         let about =
             format!("name hop\nversion {version}\nrepository {URL}/\nsummary Hops around\n");
         [
             file("about", about.as_bytes()),
             file("bin/hop", fish),
-            file(
-                "share/needs/hop.needs",
-                format!("console\nmemory\n{more}").as_bytes(),
-            ),
+            file("share/needs/hop.needs", b"console\nmemory\ndirectory ~/D\n"),
             file("share/hop/text", format!("this is {version}\n").as_bytes()),
         ]
     };
@@ -238,24 +235,21 @@ pub fn for_tests(fish: &[u8], snake: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
             &fs::read(crate::root().join("image/usr/share/netsurf/netsurf.png"))?,
         ),
     ];
-    let new = make(&hop("2", "network internet\n"), &PRIVATE, 2)?;
+    let new = make(&hop("2"), &PRIVATE, 2)?;
     let jump = make(&jump, &PRIVATE, 1)?;
     let good = vec![
         ("hop-2.hatpak".to_owned(), new.clone()),
         ("jump-1.hatpak".to_owned(), jump),
     ];
     // Someone else made these, who says that they belong to the good repository.
-    let theirs = make(&hop("3", ""), &OTHER, 3)?;
+    let theirs = make(&hop("3"), &OTHER, 3)?;
     let bad = vec![("hop-3.hatpak".to_owned(), theirs)];
     let mut damaged = new;
     let middle = damaged.len() / 2;
     damaged[middle] ^= 1;
 
     let mut all = vec![
-        (
-            "/hop-1.hatpak".to_owned(),
-            make(&hop("1", ""), &PRIVATE, 1)?,
-        ),
+        ("/hop-1.hatpak".to_owned(), make(&hop("1"), &PRIVATE, 1)?),
         ("/damaged.hatpak".to_owned(), damaged),
     ];
     for (place, files, private, title) in [

@@ -49,13 +49,10 @@ impl Identity {
         identity
     }
 
-    /// Stands for exactly this program with exactly these [wants](rt::start::Want). When
-    /// either changes, a yes from before means nothing any more.
-    pub fn question(&self, wants: &str) -> String {
-        let mut all = Sha256::new();
-        all.update(self.0.clone().finalize());
-        all.update(wants);
-        let digits = all.finalize();
+    /// Stands for exactly this program, or for all its versions if `hatpak` installed it. For
+    /// whoever keeps what the user said about it.
+    pub fn text(&self) -> String {
+        let digits = self.0.clone().finalize();
         digits.iter().map(|b| alloc::format!("{b:02x}")).collect()
     }
 

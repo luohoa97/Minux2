@@ -1412,7 +1412,8 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
-    // A program that the user installs is in the menu right away, and asks once it starts.
+    // A program that the user installs is in the menu right away, and an update keeps what the
+    // user allowed.
     Test {
         name: "lxqt-hatpak",
         options: WESTON_OPTIONS,
@@ -1437,6 +1438,25 @@ const TESTS: &[Test] = &[
                 "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
             ),
             Terminal(280, 157, "Installed jump 1. Type jump to start it"),
+            Keys(
+                "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash h o p minus 1 dot h a t p a k semicolon spc c l e a r ret",
+            ),
+            Keys(
+                "e c h o spc apostrophe r e a d spc y spc shift-comma spc shift-d slash l semicolon spc e c h o spc shift-4 y apostrophe spc shift-backslash spc h o p ret",
+            ),
+            // The question comes once it opens the file, and not before.
+            Pixel(678, 458, 0x1a_1a_1a),
+            Keys("tab ret"),
+            Terminal(280, 157, "yes\n"),
+            // The new version is by the same people, so it still may.
+            Keys(
+                "h a t p a k spc u p d a t e semicolon spc c l e a r semicolon spc e c h o spc apostrophe r e a d spc y spc shift-comma spc shift-d slash l semicolon spc e c h o spc a g a i n spc shift-4 y apostrophe spc shift-backslash spc h o p semicolon spc p e r m i s s i o n s ret",
+            ),
+            Terminal(
+                280,
+                157,
+                "again yes\nhop     yes     https://example.com/programs",
+            ),
             // The panel looks for new programs about once a second.
             Pause(5000),
             Point(14, 784),
@@ -1452,9 +1472,7 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            // The question, once its buttons work.
-            Pixel(678, 458, 0x1a_1a_1a),
-            Keys("tab ret"),
+            // It asks for the internet only when it uses that.
             Log("launcher: started jump"),
             Quit,
         ],
@@ -1882,6 +1900,7 @@ const TESTS: &[Test] = &[
             Type(
                 "echo private > ~/list; echo 'read x < /app/share/hop/text; echo got $x; echo saved $x >> ~/note; echo b > /app/b; echo b > /etc/fonts/b; echo w $status; read y < /var/home/me/list; echo then (count $y)' | hop\r",
             ),
+            Serial("hop gets nothing extra: nothing here can ask you\r\n"),
             Serial("got this is 1\r\n"),
             // Everyone can read the fonts, but nobody gets to change them.
             Serial("w 1\r\n"),
@@ -1896,12 +1915,10 @@ const TESTS: &[Test] = &[
             Serial("c 1\r\n"),
             Type("hatpak update\r"),
             Serial("Updated hop from 1 to hop 2\r\n"),
-            // The new version finds what the old one saved. It wants more, and nothing here can
-            // ask for that.
+            // The new version finds what the old one saved.
             Type(
                 "echo 'read x < /app/share/hop/text; echo got $x; read y < ~/note; echo $y' | hop\r",
             ),
-            Serial("hop got nothing extra: nothing here can ask you\r\n"),
             Serial("got this is 2\r\n"),
             Serial("saved this is 1\r\n"),
             Type("hatpak update; hatpak install hop-1.hatpak\r"),
@@ -1954,7 +1971,7 @@ const TESTS: &[Test] = &[
             Serial("private\r\n"),
             // It wants more, but there is no desktop here that could ask. Then a mistake.
             Type("echo network internet > ls.needs; ./ls -d /\r"),
-            Serial("ls got nothing extra: nothing here can ask you\r\n"),
+            Serial("ls gets nothing extra: nothing here can ask you\r\n"),
             Type("echo network everything > ls.needs; ./ls -d /\r"),
             Serial("ls.needs has a mistake in line 1, so it means nothing\r\n"),
             // It can't take more than a quarter of the memory, and the real one can.
@@ -3141,7 +3158,8 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
-        // A downloaded program asks for a directory. The question covers everything.
+        // A downloaded program asks for a directory when it opens something there. The
+        // question covers everything.
         name: "weston-permission",
         slow: true,
         options: "exit argument=37",
@@ -3167,7 +3185,7 @@ const TESTS: &[Test] = &[
             Terminal(
                 489,
                 159,
-                "cat got nothing extra: nobody answered\ncat: D/l: No such file",
+                "cat: D/l: Permission denied\ncat: o: No such file",
             ),
             Keys("up ret"),
             Pixel(678, 458, 0x1a_1a_1a),
@@ -3186,15 +3204,45 @@ const TESTS: &[Test] = &[
             Point(670, 456),
             Button(true),
             Button(false),
-            Terminal(489, 159, "cat: D/l: No such file"),
+            Terminal(489, 159, "cat: D/l: Permission denied\n"),
             Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l ret"),
             Terminal(
                 489,
                 159,
-                "cat got nothing extra: you said no. To be asked again: permissions forget cat\ncat: ",
+                "cat: you said no to this before. To be asked again: permissions forget cat\ncat: ",
             ),
             Keys("c l e a r semicolon spc p e r m i s s i o n s ret"),
             Terminal(489, 159, "cat     no      ~/cat   ~/D\n"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // One yes to the home is one to all directories in there, but not to hidden ones.
+        name: "weston-permission-home",
+        slow: true,
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Keys(
+                "m k d i r spc a spc b spc dot h semicolon spc e c h o spc o n e spc shift-dot spc a slash f semicolon spc e c h o spc t w o spc shift-dot spc b slash f semicolon spc e c h o spc n o spc shift-dot spc dot h slash f ret",
+            ),
+            Keys(
+                "c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent apostrophe spc shift-dot spc c a t dot n e e d s ret",
+            ),
+            Keys(
+                "c l e a r semicolon spc dot slash c a t spc a slash f spc b slash f spc dot h slash f ret",
+            ),
+            Pixel(678, 469, 0x1a_1a_1a),
+            Keys("tab ret"),
+            Terminal(489, 159, "one\ntwo\ncat: .h/f: Permission denied"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -3223,9 +3271,9 @@ const TESTS: &[Test] = &[
                 "n e t s u r f spc shift-7 spc dot slash c u r l spc minus s spc e x a m p l e dot c o m slash f i l e s spc shift-dot spc l semicolon spc p e r m i s s i o n s spc shift-dot shift-dot spc l ret",
             ),
             // Long enough for that window.
-            Pixel(678, 486, 0x1a_1a_1a),
+            Pixel(678, 458, 0x1a_1a_1a),
             Pause(8000),
-            Pixel(678, 486, 0x1a_1a_1a),
+            Pixel(678, 458, 0x1a_1a_1a),
             Keys("tab ret"),
             // The browser has the keys now.
             Pixel(700, 260, 0xff_ff_ff),
@@ -3233,10 +3281,9 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pause(500),
-            Keys(
-                "c l e a r semicolon spc c a t spc l semicolon spc l s spc minus d spc shift-d spc shift-backslash spc c a t ret",
-            ),
-            Terminal(489, 159, "curl    yes     ~/curl  the internet, ~/D\nD\n"),
+            Keys("c l e a r semicolon spc c a t spc l ret"),
+            // It never needed the directory, so nobody asked about that.
+            Terminal(489, 159, "curl    yes     ~/curl  the internet\n"),
             // Fish says first that the browser still runs.
             Keys("e x i t ret"),
             Keys("e x i t ret"),
@@ -5157,6 +5204,7 @@ const WESTON: &[&str] = &[
     "fish",
     "picker",
     "ask-permission",
+    "give-permission",
     "launcher",
 ];
 
@@ -5169,6 +5217,7 @@ const LABWC: &[&str] = &[
     "weston-terminal",
     "picker",
     "ask-permission",
+    "give-permission",
     "fish",
 ];
 /// The same with LXQt, whose panel is built by [`lxqt`].
@@ -5177,6 +5226,7 @@ const LXQT: &[&str] = &[
     "launcher",
     "picker",
     "ask-permission",
+    "give-permission",
     "weston-terminal",
     "fish",
 ];
@@ -5189,6 +5239,7 @@ const DISTRO: &[&str] = &[
     "weston-terminal",
     "picker",
     "ask-permission",
+    "give-permission",
     "labwc",
     "launcher",
     "fish",
