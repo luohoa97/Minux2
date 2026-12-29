@@ -245,7 +245,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         wanted: u64,
         now: u64,
     ) -> Result<u64, Failure> {
-        const ALL: u64 = flags::DIRECTORY << 1;
+        const ALL: u64 = flags::NAME << 1;
         let at = self.handle(client, at)?;
         let has = |flag| wanted & flag != 0;
         let rights = wanted as u8 & RIGHTS;
@@ -253,6 +253,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
             || rights == 0
             || has(flags::TRUNCATE) && !has(flags::WRITE)
             || has(flags::DIRECTORY) && has(flags::CREATE | flags::TRUNCATE)
+            || has(flags::NAME) && wanted & !u64::from(RIGHTS) != flags::NAME
         {
             return Err(Failure::BadArgument);
         }
@@ -260,8 +261,17 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
             return Err(Failure::NotAllowed);
         }
         let i = self.free_handle(client)?;
-        let node = match self.tree.walk(at.node, path) {
+        if has(flags::NAME) {
+            let node = self.name(at, path)?;
+            return Ok(self.add(client, i, node, rights));
+        }
+        let node = match self.walk(at.node, path) {
             Ok(_) if has(flags::CREATE) && has(flags::EXCLUSIVE) => return Err(Failure::Exists),
+            Err(Failure::NotFound) if has(flags::CREATE) && self.tree.node(at.node).is_name() => {
+                may_write(at)?;
+                let name = *self.tree.node(at.node);
+                self.tree.create(name.parent(), name.name(), false, now)?
+            }
             Err(Failure::NotFound) if has(flags::CREATE) => {
                 let last = self.tree.walk_to_last(at.node, path)?;
                 if last.must_be_directory {
@@ -288,6 +298,23 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         Ok(self.add(client, i, node, rights))
     }
 
+    /// Follows a path. With an empty one from a name, that's the file with that name.
+    fn walk(&self, start: u32, path: &[u8]) -> Result<u32, Failure> {
+        let found = self.tree.walk(start, path)?;
+        self.tree.file_of(found)
+    }
+
+    /// Makes something that stands for the last part of a path.
+    fn name(&mut self, at: Handle, path: &[u8]) -> Result<u32, Failure> {
+        may_write(at)?;
+        let last = self.tree.walk_to_last(at.node, path)?;
+        let found = self.tree.child(last.directory, last.name);
+        if last.must_be_directory || found.is_some_and(|i| self.tree.node(i).is_directory()) {
+            return Err(Failure::IsDirectory);
+        }
+        self.tree.make_name(last.directory, last.name)
+    }
+
     pub fn close(&mut self, client: usize, open: u64) -> Result<(), Failure> {
         let handle = self.handle(client, open)?;
         self.clients[client].0[open as usize] = CLOSED;
@@ -309,6 +336,10 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         let node = self.tree.node(handle.node);
         if node.is_directory() {
             return Err(Failure::IsDirectory);
+        }
+        // It has to be opened first, like any path.
+        if node.is_name() {
+            return Err(Failure::BadArgument);
         }
         if handle.rights & right == 0 || right == WRITE && node.is_fixed() {
             return Err(Failure::NotAllowed);
@@ -364,7 +395,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     ) -> Result<(), Failure> {
         let at = self.handle(client, at)?;
         may_write(at)?;
-        let node = self.tree.walk(at.node, path)?;
+        let node = self.walk(at.node, path)?;
         if self.tree.node(node).is_fixed() {
             return Err(Failure::NotAllowed);
         }
@@ -376,7 +407,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         if !path.is_empty() {
             may_read(at)?;
         }
-        let i = self.tree.walk(at.node, path)?;
+        let i = self.walk(at.node, path)?;
         let node = self.tree.node(i);
         let lost = match node.is_fixed() && i != TOP {
             true => WRITE,

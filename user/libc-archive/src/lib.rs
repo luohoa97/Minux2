@@ -9,8 +9,8 @@
 use abi::Error;
 use core::ffi::{c_char, c_int, c_void};
 use libc_shim::{
-    files::keep_none, internet::use_network, processes::share_compositor, terminal::use_terminal,
-    threads,
+    compositor::use_compositor, files::keep_none, internet::use_network,
+    processes::share_compositor, terminal::use_terminal, threads,
 };
 use rt::{
     Endpoint,
@@ -29,6 +29,7 @@ unsafe extern "C" {
     fn main(count: c_int, arguments: *mut *mut c_char, environment: *mut *mut c_char) -> c_int;
     fn exit(code: c_int) -> !;
     fn chdir(path: *const c_char) -> c_int;
+    fn setenv(name: *const c_char, value: *const c_char, replace: c_int) -> c_int;
     fn getenv(name: *const c_char) -> *const c_char;
     fn mkdir(path: *const c_char, mode: u32) -> c_int;
     fn strdup(text: *const c_char) -> *mut c_char;
@@ -55,6 +56,10 @@ fn start() -> Result<Error, Error> {
     }
     if let Some(compositor) = find("compositor", COMPOSITOR) {
         share_compositor(compositor);
+        use_compositor(compositor);
+        // Programs look for its socket there, but any address leads to the compositor.
+        // SAFETY: these are C strings.
+        unsafe { setenv(c"XDG_RUNTIME_DIR".as_ptr(), c"/run".as_ptr(), 0) };
     }
     keep_none();
     if let Ok(grant) = capability(NETWORK) {
