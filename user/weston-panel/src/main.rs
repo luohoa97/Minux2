@@ -58,6 +58,10 @@ const FILES: &[(&str, &[u8])] = &[
         "/usr/share/weston/icon_netsurf.png",
         include_bytes!("../icon_netsurf.png"),
     ),
+    (
+        "/usr/share/weston/icon_leave.png",
+        include_bytes!("../icon_leave.png"),
+    ),
 ];
 
 fn main(_: usize) -> u64 {

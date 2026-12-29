@@ -27,6 +27,23 @@
 -    complete -c su -s f -d "Do not read the shell startup files"
 -    complete -c su -s m -d "Preserve environment"
 -end
+--- /dev/null
++++ b/share/completions/logout.fish
+@@ -0,0 +1,2 @@
++# Minux's own `logout` takes no arguments.
++complete -c logout -f
+--- /dev/null
++++ b/share/completions/user.fish
+@@ -0,0 +1,9 @@
++# Minux's own `user`: alone it lists the users, and it adds and removes them.
++complete -c user -f
++complete -c user -n "__fish_is_nth_token 1" -a add -d "Add a user"
++complete -c user -n "__fish_is_nth_token 1" -a remove -d "Remove a user"
++complete -c user -n "__fish_is_nth_token 1" -a password -d "Change your password"
++complete -c user -n "__fish_seen_subcommand_from remove; and __fish_is_nth_token 2" -a "(command user 2>/dev/null | string match -rg '^[ *] (\S+)')"
++complete -c user -n "__fish_seen_subcommand_from add" -l manages -d "May add and remove users, too"
++complete -c user -n "__fish_seen_subcommand_from add" -l with-home -d "Gets the home that is there already"
++complete -c user -n "__fish_seen_subcommand_from remove" -l with-home -d "Removes their files, too"
 --- a/src/complete.rs
 +++ b/src/complete.rs
 @@ -2536,6 +2536,10 @@

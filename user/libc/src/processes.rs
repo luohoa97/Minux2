@@ -45,8 +45,8 @@ use rt::{
     permissions, picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, CALLS, COMPOSITOR, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY, NETWORK, PERMISSIONS,
-        PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
+        self, ACCOUNTS, CALLS, COMPOSITOR, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY, NETWORK,
+        PERMISSIONS, PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
     },
     start::{self, Builder, Directory, Full, Mode, Needs, Network, Want},
 };
@@ -833,7 +833,8 @@ type Lists<'a> = (
 
 /// What a shell gets from the one that starts it, besides all directories. It may hand these
 /// on, as its commands need them.
-const FOR_SHELLS: [&str; 8] = [
+const FOR_SHELLS: [&str; 9] = [
+    ACCOUNTS,
     SERVICES,
     RESTART,
     POWER,
@@ -934,6 +935,7 @@ fn start_in(
         (SERVICES, needs.services, rights::READ),
         (RESTART, needs.restart, rights::SEND),
         (POWER, needs.power, rights::SEND),
+        (ACCOUNTS, needs.accounts, rights::SEND),
     ] {
         // Without it, the program can say best what it misses.
         if needed && let Ok(handle) = start::capability(name) {

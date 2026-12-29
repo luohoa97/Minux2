@@ -67,6 +67,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
+| `user/accounts/` | The service that knows the users and checks their passwords. Its rules and its file are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
+| `user/login/`, `user/leave/`, `user/user/` | The login screen, the window behind the button to log out, and the commands `user` and `logout` |
 | `user/ask-permission/` | The [question](#permissions) whether a downloaded program may use the internet or a directory of yours, only the drawing. `protocol/` is how it gets in front of everything, and `shared/` the blur for both compositors |
 | `user/give-permission/` | The service `permissions`, which decides what to ask, keeps the answers and hands over what you allowed. What the question says and how answers are kept is in `core/`, with unit tests that run on your computer |
 | `user/permissions/` | The command `permissions`, which shows the answers and forgets them |
@@ -309,7 +311,7 @@ A program can play sound if it was handed a capability for that. In the shell, t
 | `/etc` | Settings. The image has the defaults |
 | `/var` | Everything that changes, such as `/var/home`, `/var/log` and `/var/tmp` |
 
-Each user has a home in `/var/home`. So far there is one user, who is called `me`. `USER` in `user/init/list/src/lib.rs` is the only place that says so, and everything else gets the name and the home from `USER` and `HOME` in its environment.
+Each [user](#users) has a home in `/var/home`. Programs get the name and the home from `USER` and `HOME` in their environment.
 
 No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
 
@@ -340,7 +342,7 @@ Homes were in `/var/users` in older versions, and the first start of a newer one
 `disk.img` has an ext3 file system, so Linux can open it while Minux isn't running:
 
 ```sh
-debugfs -R 'ls -l /users' disk.img      # look inside
+debugfs -R 'ls -l /home' disk.img       # look inside
 sudo mount -o loop disk.img /mnt        # or mount it
 ```
 
@@ -399,6 +401,7 @@ Nothing asks when it starts. Once it opens a file in such a directory or connect
 
 - A yes to a directory is one to everything in it. `directory ~` is all of your home, except hidden files and directories and `~/Programs`, which have other programs' private data.
 - An answer is for that exact file, so a new version asks again.
+- Each [user](#users) has their own answers.
 - What isn't in the list fails without a question. The same goes for a directory that doesn't exist when the program starts.
 - `permissions` lists the answers, and `permissions forget thing` makes Minux ask again when it starts next. Neither that command nor any other program can allow something.
 - Programs in `/usr/bin` never ask. What they get is up to whoever made the system.
@@ -469,6 +472,26 @@ Services have a fixed amount of memory, which the service list says. Everything 
 - `mmap` takes all of its memory right away, not when the program first touches it. So a program that reserves much more than it uses doesn't work yet.
 - If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
 
+## Users
+
+A new disk has one user, `me`, without a password. As long as that's the only one, Minux starts straight into the desktop. With a password, or a second user, it shows a login screen first. Pick a user with the mouse or the arrow keys, type the password and press Enter.
+
+| Command | What it does |
+| --- | --- |
+| `user` | Shows all users |
+| `user add NAME` | Asks for a password and adds a user with an empty home. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already |
+| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too |
+| `user password` | Changes your own password. An empty one means none |
+| `logout` | Ends all your programs and shows the login screen. So does the last button in the panel, which asks first |
+
+- There is no root and no administrator. A user is a name, a home, and what init hands to their programs when they log in. That's one home and nobody else's, and a program can't even see that there are others.
+- Only one user is logged in at a time. To switch, log out first.
+- The accounts service, `user/accounts/`, has the list of users, in `/var/lib/accounts`, where no program of a user can reach it. Of a password, it only keeps an Argon2id hash. It decides who may do what, and init only starts the desktop when it says so.
+- Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home, by removing its user and adding the name again `--with-home`. Only encryption will stop that.
+- Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
+- If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
+- **Homes aren't encrypted yet.** Whoever has `disk.img` can read all of them. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
+
 ## Services
 
 Init starts every service, gives each only what its list says, and starts it again if it crashes. In a shell:
@@ -488,7 +511,7 @@ Each of our own commands explains itself with `--help`. To add an option to one,
 
 Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
 
-A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
+A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
 
 ## The shell and its limits
 

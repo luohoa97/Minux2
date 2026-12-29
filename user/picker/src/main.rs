@@ -27,7 +27,7 @@ use pixman as _;
 use programs::{Answer, Programs};
 use rt::{
     Endpoint, Extra, Log, Message, Notification, Received,
-    files::{Failure, HOMES},
+    files::Failure,
     names::look_up,
     object::delete,
     picker::{
@@ -36,7 +36,6 @@ use rt::{
     },
     reply_with,
     service::{self, CALLS, EXTRAS},
-    start,
 };
 
 rt::entry!(main);
@@ -47,8 +46,8 @@ const MEMORY: u64 = EXTRAS + 1;
 /// This program's own endpoint, to make connections from.
 const ENDPOINT: u64 = EXTRAS + 2;
 const LOG: Log = Log(EXTRAS + 3);
-/// The directory with those of all users, to read and write.
-const ALL_HOMES: Endpoint = Endpoint(EXTRAS + 4);
+/// The user's own directory, to read and write.
+const HOME: Endpoint = Endpoint(EXTRAS + 4);
 /// The directories with the fonts and with their settings, only to read.
 const FONTS: Endpoint = Endpoint(EXTRAS + 5);
 const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 6);
@@ -112,9 +111,7 @@ fn run() -> Result<(), Error> {
     }
     fontconfig::use_fonts(FONTS, FONT_SETTINGS);
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
-    let home = start::variable("HOME").and_then(|home| home.strip_prefix(HOMES)?.strip_prefix('/'));
-    let home = home.ok_or(Error::BadArgument)?;
-    let home = Home::new(ALL_HOMES, home, SPACE, MEMORY).map_err(|_| Error::Disconnected)?;
+    let home = Home::new(HOME, SPACE, MEMORY).map_err(|_| Error::Disconnected)?;
     *PICKER.0.borrow_mut() = Some(Picker {
         programs: Programs::default(),
         home,
