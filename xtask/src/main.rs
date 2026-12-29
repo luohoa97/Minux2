@@ -1,6 +1,7 @@
 //! Host-side build, image, run and test commands. See the README.
 
 mod clang;
+mod cxx;
 mod disk;
 mod distro;
 mod fish;
@@ -178,6 +179,8 @@ struct Test {
     trusts_fake: bool,
     /// Whether it also has the program in `examples/c/`, built with nothing but the sysroot.
     c_example: bool,
+    /// Whether it also has the C++ test.
+    cxx_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -210,6 +213,7 @@ impl Test {
         sound: Sound::None,
         trusts_fake: false,
         c_example: false,
+        cxx_test: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -928,6 +932,19 @@ const TESTS: &[Test] = &[
             Serial("cat: nothing: No such file or directory\r\n"),
             Type("rm -f /etc/hostname\r"),
             Serial("rm: "),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "cxx",
+        options: HEADLESS_OPTIONS,
+        cxx_test: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("cxx-test\r"),
+            Serial("the end\r\n-global\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2738,17 +2755,25 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
-        if test.c_example {
-            let needs = root().join("examples/c/hello.needs");
+        let mut add_program = |name: &str, program: PathBuf, needs: &str| -> Result<()> {
             for (path, file) in [
-                ("bin/hello", sysroot::example()?),
-                ("share/needs/hello.needs", needs),
+                (format!("bin/{name}"), program),
+                (format!("share/needs/{name}.needs"), root().join(needs)),
             ] {
-                usr.push(Entry {
-                    path: path.to_owned(),
-                    contents: Some(fs::read(file)?),
-                });
+                let contents = Some(fs::read(file)?);
+                usr.push(Entry { path, contents });
             }
+            Ok(())
+        };
+        if test.c_example {
+            add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
+        }
+        if test.cxx_test {
+            add_program(
+                "cxx-test",
+                sysroot::cxx_test()?,
+                "user/cxx/test/cxx-test.needs",
+            )?;
         }
         for entry in &mut usr {
             if entry.path == "lib/os-release"
