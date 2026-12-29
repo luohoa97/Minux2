@@ -47,7 +47,7 @@ use compositor compositor
 use files files
 use memory memory
 env LANG C.UTF-8
-env WALLPAPER /usr/share/backgrounds/waves-logo.png
+env WALLPAPER /usr/share/backgrounds/default.png
 window
 space
 memory 64
