@@ -20,6 +20,7 @@ cargo xtask verify # run the Kani proofs (takes several minutes)
 cargo xtask build  # only build target/images/minux.img
 cargo xtask base   # make the container images that distros start from, see below
 cargo xtask sysroot # make what compilers need to build C programs for Minux, see below
+cargo xtask toolchain # the same for programs in Rust
 cargo xtask test snake # only the tests with this in their name
 ```
 
@@ -41,7 +42,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `kernel/` | The kernel, for `x86_64-unknown-none` |
 | `wayland/` | The Wayland message format and numbers, for any compositor or client |
 | `user/rt/` | Runtime library for programs: syscalls, the program loader, and how to talk to the services |
-| `user/init/` | The first program. Its service list in `src/services.rs` says what runs and what each program may use |
+| `user/init/` | The first program. Its service list in `src/services.rs` says what runs and what each program may use. `list/` reads one from a file, and `acpi/` finds out how to turn the computer off |
 | `user/names/`, `user/serial/` | The name server and the serial driver, which can be the shell's terminal too |
 | `user/easton/` | The compositor. Its rules for windows, input and drawing are in `core/`, with unit tests that run on your computer |
 | `user/terminal/` | The terminal: draws text in a window or on the whole screen, and takes the keys for the shell and its programs. What escape codes do is in `user/rt/vt/`, with unit tests that run on your computer |
@@ -57,6 +58,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
+| `examples/rust/` | A small program in Rust, to start your own from. `xtask/src/toolchain.rs` has the target |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
@@ -64,14 +66,16 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/fish/` | What changes in fish, and what it needs. The build downloads the rest |
 | `user/shell/`, `user/snake/` | Our own shell, which only tests use now, and Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
+| `user/memory/` | Has all memory that no service has for itself, and gives it to programs while they run. Who has what is in `core/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they have memory for programs, and connect them with pipes. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
+| `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they were handed that directory, and connect them with pipes. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
+| `user/libarchive/` | [libarchive](https://libarchive.org) 3.8.9, which reads and writes archives. `user/bsdtar/` and `user/bsdunzip/` are its commands `tar` and `unzip`. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/netsurf/` | [NetSurf](https://www.netsurf-browser.org), the browser, with the libraries it comes with. What is in `source/` is unchanged, `generated/` has what their build makes, and `import.sh` brings a newer version. `glue/` gives it a window |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
@@ -156,7 +160,7 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 
 The round button in the panel opens it, or `netsurf example.com` in the shell. It only runs with Weston, where it's also the default browser: `BROWSER` says so, and fish's `help` opens its pages there. `browser example.com` does the same as `netsurf`, but the prompt comes right back.
 
-- The button opens one, and each terminal can have one more, because every NetSurf takes 128 MB. Those from a terminal close together with it.
+- The button opens one window, and terminals can open more. They take memory while they need it, as [Memory](#memory) explains. Those from a terminal close together with it.
 - The button gives it the same as `netsurf.needs`. That's `BROWSER` in `user/init/src/services.rs`.
 
 - There is no JavaScript, so it's for simple pages. Pictures can be JPEG, PNG, GIF or BMP, but not WebP or SVG.
@@ -246,9 +250,23 @@ clang --config=$config hello.c -o hello
 
 With Make and most `configure` scripts, `CC="clang --config=$config"` is enough. CMake takes `-DCMAKE_TOOLCHAIN_FILE=.../share/cmake/minux.cmake`, and Meson `--cross-file .../share/meson/minux.ini`. `examples/c/` has a program with files for all three. Lua, bzip2, bc, expat and PCRE2 build and run without changes.
 
-A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goes a file `/usr/share/needs/NAME.needs` that says what it gets, since it can't have anything else. `console` lets it write in the terminal, and `memory 2048` gives it 8 MiB, which is about the least for a C program. Files need an `arguments` line, as in `user/toybox/toybox.needs`.
+A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goes a file `/usr/share/needs/NAME.needs` that says what it gets, since it can't have anything else. `console` lets it write in the terminal, and `memory` lets it have as much as it needs, which every C program should have. Files need an `arguments` line, as in `user/toybox/toybox.needs`.
 
 Not there: `fork`, dynamic libraries, `popen`, `wordexp`, and languages other than English in messages. A C++ program needs a C++ library of its own.
+
+## Programs in Rust
+
+Minux is a target for Rust too, also called `x86_64-unknown-minux`, with the whole standard library: files, threads, `HashMap`, TCP and so on. `cargo xtask toolchain` makes `target/toolchain`, which is your installed Rust plus that target. Tell rustup about it once, and then build like for any other system:
+
+```fish
+rustup toolchain link minux (cargo xtask toolchain | tail -1)
+cd examples/rust
+cargo +minux build --release --target x86_64-unknown-minux
+```
+
+Run `cargo xtask toolchain` again after a change in the C library or to another version of Rust, and `cargo clean` in your program, because Cargo doesn't notice a new C library. The standard library is Rust's own, unchanged, on top of our C library. That one has the names and types of musl, so crates see `target_os = "linux"` and `target_env = "musl"`, and most build as they are. What asks the Linux kernel directly, without the C library, doesn't work. Code only for Minux can check for `target_vendor = "minux"`.
+
+The program goes to `/usr/bin` with a file of needs, as in C. A panic ends the whole program, since nothing here can unwind.
 
 ## Making a distro
 
@@ -268,7 +286,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 
 - An image can only have files in `/usr`, `/etc` and `/var`. `/usr` is read-only and checked, like in Minux itself. `/etc` has the default settings, and `/var` what an empty disk starts with.
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
-- `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. A distro can't have its own list of services yet, because that list is part of init.
+- `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. With `weston`, a distro can also bring its own list of services as `/usr/lib/minux/services`, to start more, fewer or others, and to decide what each may use. It replaces the whole list, so start from a copy of `/usr/lib/minux/services.default` in the base image. [Services](#services) has the rest. `image` and `run` refuse a list with a mistake, and say in which line it is. The list only knows programs that are part of init or in `/usr/lib/minux/boot/`.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
 - Wallpapers are PNG files in `/usr/share/backgrounds/`, with up to about 2560x1440 pixels. One that is broken or too large leaves a plain color. Weston, its panel and its terminal can read the settings, and only the panel the wallpapers, but nothing else in `/etc` or `/usr`.
 - Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
@@ -297,6 +315,35 @@ cargo xtask run example.tar
 - This is about updates. Someone who can write to the disk directly can still change everything, the trusted key too, because nothing checks the bootloader.
 - Minux itself, with a plain `cargo xtask run`, isn't signed.
 
+## Memory
+
+Services have a fixed amount of memory, which the service list says. Everything else is in one pool, and programs take it from there when they need it. So a browser can have nearly all of the computer's memory, and it goes back when the browser ends.
+
+- The memory service in `user/memory/` has the pool. It hands out pieces of 512 KB, and never sees what's in them. The kernel only knows regions, as before.
+- A program needs a capability for its account there, which a line `memory` in its needs file asks for. With a number behind it, as in `memory 4096`, it can have only that many pages of 4 KB. All limits together can be more than there is.
+- What a program takes also counts for the one that started it. When a program ends, everything goes back, together with the programs that it started.
+- In C, `malloc` and `mmap` fail when nothing is left, and nobody else has to end for that. A thirty-second of the pool is only for services such as the desktop.
+- `free` and `munmap` give blocks of 1 MB or more back at once. Smaller ones stay with the program, which uses them again.
+- `mmap` takes all of its memory right away, not when the program first touches it. So a program that reserves much more than it uses doesn't work yet.
+- If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
+
+## Services
+
+Init starts every service, gives each only what its list says, and starts it again if it crashes. In a shell:
+
+| Command | What it does |
+| --- | --- |
+| `service` | Shows all services and how they are |
+| `pstree` | The services that run, and the programs that you started from this shell |
+| `service restart NAME` | Ends one and starts it again. After `service restart compositor`, the panel and the terminals come back, but all open windows are gone. The file service and the disk drivers refuse, because files could get lost |
+| `poweroff`, `reboot` | End all programs, write everything to the disk, and only then turn the computer off or restart it |
+
+The computer's power button, or `system_powerdown` in QEMU's monitor, does the same as `poweroff`. Programs get no warning, so save first.
+
+Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
+
+A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only a shell on the whole screen, without files.
+
 ## The shell and its limits
 
 Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/share/needs` says what it needs, and it gets that and nothing more, out of what fish itself was handed by init. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which is made if it's missing. A program can have four of those. A program also gets the open files of its redirections and pipes, whatever its needs say, because you typed those. Environment variables are only settings. They never let a program do anything.
@@ -310,8 +357,11 @@ Commands such as `cat` get only the files in their arguments, so `cat file.txt` 
 - What a script for `sed` names with `r` or `w` isn't in the arguments, so that doesn't work. `find -delete` empties a directory, but can't remove that directory itself.
 - `ls -l` shows what `ls` may do with a file, which is only to read it.
 
+`unzip album.zip` and `tar xf album.tar.gz` can only read the archive, and change the current directory or the one after `-d` or `-C`. So whatever names are in an archive, nothing lands anywhere else. To only list one, with `unzip -l` or `tar tf`, takes no directory. `tar czf album.tar.gz album` makes one, and `tar xf` reads zip files too.
+
 The limits of all that:
 
+- `tar` and `unzip` know gzip and what most zip files use, but not xz, bzip2 or zstd. Links in archives can't be unpacked, and files get the present as their date. If the directory after `-d` isn't there yet, `unzip` can change the one that it will be in. `tar` needs its action as a letter: `x`, not `--extract`.
 - `wget` and `curl` get the whole current directory, to save files there.
 - Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.
 - There is no `kill` command, because a program can't reach others that it didn't start. Use `fg` and then Ctrl-C.
@@ -349,6 +399,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), its regular expressions the 2-clause BSD license, and some of its mathematics a similar one from Sun.
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).
 - [Toybox](user/toybox/source/LICENSE) has the 0BSD license.
+- [libarchive](user/libarchive/source/COPYING) has the BSD 2-Clause license, and a few of its files have similar ones or are in the public domain.
 - [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.
 - [NetSurf](user/netsurf/source/netsurf/COPYING) has the GPL, version 2 only. The libraries it comes with, beside it in `user/netsurf/source/`, are under the MIT license, and so is what we added. Its picture in the panel is cut out of `netsurf.png` and has the MIT license too, like all of NetSurf's artwork.
 - [libjpeg-turbo](user/libjpeg/source/LICENSE.md) has the license of the Independent JPEG Group and the 3-clause BSD license. This software is based in part on the work of the Independent JPEG Group.

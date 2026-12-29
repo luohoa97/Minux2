@@ -18,6 +18,7 @@ int test_files(void);
 int test_fonts(void);
 int test_layout(void);
 int test_keyboard(void);
+int test_memory(void);
 int test_unicode_and_dates(void);
 int test_waiting(void);
 int test_threads(void);

@@ -1,5 +1,6 @@
 [toolchain]
 channel = "1.101.0"
-components = ["rustfmt", "clippy"]
-# Fish uses the standard library of the second one.
+components = ["rustfmt", "clippy", "rust-src"]
+# The second one has parts that every C library needs. Programs on Minux use a target of
+# our own, and its standard library is built from `rust-src`.
 targets = ["x86_64-unknown-none", "x86_64-unknown-linux-musl"]

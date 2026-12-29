@@ -8,7 +8,7 @@ use rt::{
     object::{
         Status, acknowledge, bind, copy, copy_to, delete, frame_address, make, make_region, map,
         map_registers, map_table, narrow, port_read, port_read_32, port_write, port_write_16,
-        port_write_32, reset, status, unmap, watch,
+        port_write_32, region_at, reset, status, unmap, watch,
     },
     syscall,
 };
@@ -82,7 +82,21 @@ pub fn regions(t: &mut Tests) {
     ok(unsafe { unmap(init::SPACE, WINDOW) });
     let inner = ok(make_region(region, 4));
     let nested = ok(make(inner, kind::NOTIFICATION));
+    // The frame is at 1, and this region after it.
+    let found = ok(region_at(region, 2));
+    ok(make(found, kind::FRAME));
+    for (outer, offset, error) in [
+        (region, 0, Error::BadArgument),
+        (region, 1, Error::BadArgument),
+        (region, 3, Error::BadArgument),
+        (region, u64::MAX, Error::BadArgument),
+        (read_only, 2, Error::MissingRight),
+        (nested, 1, Error::BadHandle),
+    ] {
+        check(region_at(outer, offset), Err(error));
+    }
     ok(reset(region));
+    check(make(found, kind::FRAME), Err(Error::BadHandle));
 
     // Every old handle is dead, even for the same memory and kind.
     let mut text = [1; 6];

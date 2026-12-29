@@ -335,9 +335,9 @@ impl Drop for End {
     }
 }
 
-/// Whether this program makes such pipes.
+/// Whether this program makes such pipes. Only those that can start others need them.
 pub fn are_shared() -> bool {
-    rt::start::capability(rt::shell::PROGRAM_MEMORY).is_ok()
+    crate::processes::can_start()
 }
 
 /// Makes a pipe, and returns where to read and where to write.

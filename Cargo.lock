@@ -7,6 +7,10 @@ name = "abi"
 version = "0.1.0"
 
 [[package]]
+name = "acpi"
+version = "0.1.0"
+
+[[package]]
 name = "adder"
 version = "0.1.0"
 dependencies = [
@@ -102,6 +106,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
 dependencies = [
  "generic-array",
+]
+
+[[package]]
+name = "bsdtar"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "libarchive",
+ "libc-shim",
+ "rt",
+]
+
+[[package]]
+name = "bsdunzip"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "libarchive",
+ "libc-shim",
+ "rt",
 ]
 
 [[package]]
@@ -591,7 +617,9 @@ name = "init"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "acpi",
  "rt",
+ "service-list",
  "virtio",
 ]
 
@@ -684,6 +712,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
+name = "libarchive"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+ "zlib",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -766,6 +803,19 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "memory"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "memory-core",
+ "rt",
+]
+
+[[package]]
+name = "memory-core"
+version = "0.1.0"
 
 [[package]]
 name = "minimal-lexical"
@@ -1146,6 +1196,21 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "rt",
+]
+
+[[package]]
+name = "service"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
+
+[[package]]
+name = "service-list"
+version = "0.1.0"
+dependencies = [
+ "abi",
 ]
 
 [[package]]
@@ -1706,6 +1771,7 @@ dependencies = [
  "internet",
  "object",
  "serde_json",
+ "service-list",
  "sha2",
  "signed",
  "start-page",
