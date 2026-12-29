@@ -28,8 +28,8 @@ use rt::{
     Extra, Log, Message, Received, clock, date_at_boot,
     files::{
         ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, LIST,
-        MAKE_DIRECTORY, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT, SAVE, SET_MODE, SHARE,
-        STATUS, WRITE,
+        MAKE_DIRECTORY, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT, SAVE, SET_MODE,
+        SHARE, STATUS, WRITE,
     },
     loader::map_whole_file,
     object::{copy, delete},
