@@ -1,0 +1,225 @@
+//! Builds LXQt for Minux, with the Qt from [`qt`].
+//!
+//! Each package gets installed into a directory that looks like the root of a system, where
+//! the next one finds it. An image gets what its programs read from there.
+
+use crate::{Distro, Entry, Result, add_missing, entries, qt, root};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// What to build, in this order, with the settings of each.
+const PACKAGES: &[(&str, &[&str])] = &[
+    (
+        "kf6-extra-cmake-modules",
+        &["-DBUILD_DOC=OFF", "-DBUILD_TESTING=OFF"],
+    ),
+    ("lxqt-build-tools", &[]),
+    ("lxqt-menu-data", &[]),
+    ("qt6-svg", &[]),
+    (
+        "kf6-kwindowsystem",
+        &[
+            "-DBUILD_TESTING=OFF",
+            "-DKF_IGNORE_PLATFORM_CHECK=ON",
+            "-DKWINDOWSYSTEM_QML=OFF",
+            "-DKWINDOWSYSTEM_WAYLAND=OFF",
+            "-DKWINDOWSYSTEM_X11=OFF",
+        ],
+    ),
+    ("layer-shell-qt", &["-DBUILD_TESTING=OFF"]),
+    ("libqtxdg", &[]),
+    (
+        "liblxqt",
+        &[
+            "-DBUILD_BACKLIGHT_LINUX_BACKEND=OFF",
+            "-DMINUX_FIND=GuiPrivate",
+        ],
+    ),
+    ("lxqt-globalkeys", &["-DMINUX_FIND=GuiPrivate"]),
+    ("lxqt-themes", &[]),
+    (
+        "lxqt-panel",
+        &[
+            "-DMINUX_FIND=GuiPrivate;WaylandClientPrivate;Concurrent;Svg",
+            "-DBACKLIGHT_PLUGIN=No",
+            "-DCOLORPICKER_PLUGIN=No",
+            "-DCPULOAD_PLUGIN=No",
+            "-DCUSTOMCOMMAND_PLUGIN=No",
+            "-DDIRECTORYMENU_PLUGIN=No",
+            "-DDOM_PLUGIN=No",
+            "-DKBINDICATOR_PLUGIN=No",
+            "-DMOUNT_PLUGIN=No",
+            "-DNETWORKMONITOR_PLUGIN=No",
+            "-DQEYES_PLUGIN=No",
+            "-DSENSORS_PLUGIN=No",
+            "-DSTATUSNOTIFIER_PLUGIN=No",
+            "-DSYSSTAT_PLUGIN=No",
+            "-DTRAY_PLUGIN=No",
+            "-DVOLUME_PLUGIN=No",
+        ],
+    ),
+];
+
+/// What init starts, in place of its own list.
+pub const SERVICES: &str = include_str!("../services/lxqt");
+
+/// What programs read from `/usr/share`. The rest is for building other programs.
+const SHARED: &[&str] = &["applications", "desktop-directories", "icons", "lxqt"];
+
+/// Everything that LXQt adds to an image.
+pub struct Parts {
+    pub usr: Vec<Entry>,
+    pub etc: Vec<Entry>,
+    /// The programs that init starts, with their files.
+    programs: Vec<(&'static str, PathBuf)>,
+}
+
+impl Parts {
+    pub fn add_to_usr(&self, usr: &mut Vec<Entry>) -> Result<()> {
+        add_missing(usr, &self.usr);
+        // The panel looks for its own path there, to find the theme for its name.
+        for (name, program) in &self.programs {
+            usr.push(Entry {
+                path: format!("bin/{name}"),
+                contents: Some(fs::read(program)?),
+            });
+        }
+        Ok(())
+    }
+
+    pub fn add_to_system(&self, system: &mut Distro) -> Result<()> {
+        add_missing(&mut system.rest, &self.etc);
+        // Init only has what the bootloader loaded.
+        for (name, program) in &self.programs {
+            system.boot.push(((*name).to_owned(), fs::read(program)?));
+        }
+        Ok(())
+    }
+}
+
+/// Builds what is missing.
+pub fn parts() -> Result<Parts> {
+    let tools = qt::tools()?;
+    let ours = root().join("user/lxqt");
+    let source = source(&ours)?;
+    // Beside the Qt that it's built with.
+    let place = tools.qt.with_file_name("lxqt").join(hash_of(&source));
+    let tree = place.join("root");
+    let prefix = tree.join("usr");
+    // The second one has a stand-in for a package that we don't build.
+    let packages = format!("{};{}", prefix.display(), ours.join("glue").display());
+    for (package, settings) in PACKAGES {
+        let build = place.join(package);
+        if !build.join("configured").exists() {
+            println!("Building {package}");
+            let mut all = vec![
+                "-DBUILD_SHARED_LIBS=OFF".to_owned(),
+                "-DCMAKE_INSTALL_PREFIX=/usr".to_owned(),
+                format!("-DCMAKE_PREFIX_PATH={packages}"),
+                format!("-DCMAKE_FIND_ROOT_PATH={packages}"),
+                format!("-DQT_ADDITIONAL_PACKAGES_PREFIX_PATH={packages}"),
+                format!("-DMINUX_GLUE={}", ours.join("glue").display()),
+                format!(
+                    "-DCMAKE_PROJECT_INCLUDE={}",
+                    ours.join("glue/find.cmake").display()
+                ),
+                format!(
+                    "-DWaylandProtocols_DATADIR={}",
+                    source.join("wayland-protocols").display()
+                ),
+            ];
+            all.extend(settings.iter().map(|&setting| setting.to_owned()));
+            tools.configure_program(&source.join(package), &build, &all)?;
+            fs::write(build.join("configured"), "")?;
+        }
+        if *package == "lxqt-panel" {
+            tools.forget_old(&build.join("panel/lxqt-panel"))?;
+        }
+        tools.install(&build, &tree)?;
+    }
+
+    let build = place.join("swaybg");
+    if !build.join("configured").exists() {
+        let protocols = source.join("wayland-protocols");
+        let setting = format!("-DWaylandProtocols_DATADIR={}", protocols.display());
+        tools.configure_program(&root().join("user/swaybg"), &build, &[setting])?;
+        fs::write(build.join("configured"), "")?;
+    }
+    tools.forget_old(&build.join("swaybg"))?;
+    tools.build(&build, &[])?;
+
+    let mut programs = Vec::new();
+    for (name, program) in [
+        ("lxqt-panel", prefix.join("bin/lxqt-panel")),
+        ("swaybg", build.join("swaybg")),
+    ] {
+        let stripped = place.join(name).with_extension("stripped");
+        qt::strip(&program, &stripped)?;
+        programs.push((name, stripped));
+    }
+    let mut usr = below("share/", entries(&prefix.join("share"))?);
+    usr.retain(|entry| {
+        let directory = entry.path.split('/').nth(1).unwrap_or_default();
+        SHARED.contains(&directory)
+    });
+    let mut etc = below("etc/", entries(&tree.join("etc"))?);
+    // Our own settings come before those of LXQt.
+    replace(&mut usr, entries(&ours.join("files/usr"))?);
+    replace(&mut etc, below("etc/", entries(&ours.join("files/etc"))?));
+    Ok(Parts { usr, etc, programs })
+}
+
+fn below(directory: &str, mut entries: Vec<Entry>) -> Vec<Entry> {
+    for entry in &mut entries {
+        entry.path.insert_str(0, directory);
+    }
+    entries
+}
+
+fn replace(all: &mut Vec<Entry>, new: Vec<Entry>) {
+    all.retain(|old| new.iter().all(|new| new.path != old.path));
+    all.extend(new);
+    // Directories before what's in them.
+    all.sort_by(|a, b| a.path.cmp(&b.path));
+}
+
+/// Copies the sources and makes the changes of `minux.patch` in the copy. Its name says
+/// what is in it.
+fn source(ours: &Path) -> Result<PathBuf> {
+    let patch = ours.join("minux.patch");
+    let mut files = entries(&ours.join("source"))?;
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut hash = Sha256::new();
+    hash.update(fs::read(&patch)?);
+    for file in &files {
+        hash.update(&file.path);
+        hash.update(file.contents.as_deref().unwrap_or_default());
+    }
+    let hash = format!("{:x}", hash.finalize());
+    let source = root().join("target/lxqt").join(&hash[..8]);
+    if source.exists() {
+        return Ok(source);
+    }
+    let new = source.with_extension("new");
+    if new.exists() {
+        fs::remove_dir_all(&new)?;
+    }
+    fs::create_dir_all(&new)?;
+    for file in &files {
+        let path = new.join(&file.path);
+        match &file.contents {
+            Some(contents) => fs::write(path, contents)?,
+            None => fs::create_dir_all(path)?,
+        }
+    }
+    qt::apply(&patch, &new)?;
+    fs::rename(new, &source)?;
+    Ok(source)
+}
+
+fn hash_of(source: &Path) -> &Path {
+    Path::new(source.file_name().unwrap_or_default())
+}

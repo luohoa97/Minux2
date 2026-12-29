@@ -1,0 +1,711 @@
+diff --git a/layer-shell-qt/CMakeLists.txt b/layer-shell-qt/CMakeLists.txt
+index ba42ef6..e521e91 100644
+--- a/layer-shell-qt/CMakeLists.txt
++++ b/layer-shell-qt/CMakeLists.txt
+@@ -30,11 +30,10 @@ include(FeatureSummary)
+ include(GenerateExportHeader)
+ include(KDEClangFormat)
+ include(ECMQtDeclareLoggingCategory)
+-include(ECMQmlModule)
+ include(KDEGitCommitHooks)
+ include(ECMGenerateExportHeader)
+ 
+-find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS WaylandClient Qml)
++find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS WaylandClient)
+ 
+ if (Qt6WaylandClient_VERSION VERSION_GREATER_EQUAL "6.10.0")
+     find_package(Qt6WaylandClientPrivate ${QT_MIN_VERSION} REQUIRED NO_MODULE)
+@@ -42,7 +41,6 @@ endif()
+ 
+ find_package(WaylandScanner REQUIRED)
+ find_package(Wayland 1.3 COMPONENTS Client Server)
+-find_package(WaylandProtocols REQUIRED)
+ find_package(PkgConfig REQUIRED)
+ 
+ pkg_check_modules(XKBCOMMON xkbcommon REQUIRED IMPORTED_TARGET)
+@@ -66,7 +64,6 @@ ecm_set_disabled_deprecation_versions(QT 6.8.1
+ )
+ 
+ add_subdirectory(src)
+-add_subdirectory(tests)
+ 
+ set(CMAKECONFIG_INSTALL_DIR ${KDE_INSTALL_CMAKEPACKAGEDIR}/LayerShellQt)
+ install(EXPORT LayerShellQtTargets
+diff --git a/layer-shell-qt/src/CMakeLists.txt b/layer-shell-qt/src/CMakeLists.txt
+index e0c16d3..5b06d93 100644
+--- a/layer-shell-qt/src/CMakeLists.txt
++++ b/layer-shell-qt/src/CMakeLists.txt
+@@ -46,12 +46,6 @@ set_target_properties(LayerShellQtInterface PROPERTIES VERSION   ${LAYERSHELLQT_
+                                                        EXPORT_NAME Interface
+ )
+ 
+-add_library(layer-shell SHARED qwaylandlayershellintegrationplugin.cpp)
+-target_link_libraries(layer-shell LayerShellQtInterface Qt::WaylandClient Qt::WaylandClientPrivate Wayland::Client PkgConfig::XKBCOMMON)
+-if (TARGET Qt::XkbCommonSupportPrivate)
+-    target_link_libraries(layer-shell Qt::XkbCommonSupportPrivate)
+-endif()
+-
+ ecm_generate_headers(LayerShellQt_HEADERS
+     HEADER_NAMES
+         Shell
+@@ -69,9 +63,6 @@ ecm_generate_export_header(LayerShellQtInterface
+     DEPRECATION_VERSIONS 6.6
+ )
+ 
+-install(TARGETS layer-shell
+-        LIBRARY DESTINATION ${KDE_INSTALL_QTPLUGINDIR}/wayland-shell-integration)
+-
+ install(TARGETS LayerShellQtInterface EXPORT LayerShellQtTargets ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+ 
+ install(FILES
+@@ -79,5 +70,3 @@ install(FILES
+     ${CMAKE_CURRENT_BINARY_DIR}/LayerShellQt/layershellqt_export.h
+     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/LayerShellQt COMPONENT Devel
+ )
+-
+-add_subdirectory(declarative)
+diff --git a/liblxqt/CMakeLists.txt b/liblxqt/CMakeLists.txt
+index 2593bfe..c2ccd4c 100644
+--- a/liblxqt/CMakeLists.txt
++++ b/liblxqt/CMakeLists.txt
+@@ -45,9 +45,6 @@ find_package(KF6WindowSystem ${KF6_MINIMUM_VERSION} REQUIRED)
+ if (BUILD_BACKLIGHT_LINUX_BACKEND)
+     find_package(PolkitQt6-1 REQUIRED)
+ endif (BUILD_BACKLIGHT_LINUX_BACKEND)
+-if (NOT APPLE)
+-    find_package(X11 REQUIRED)
+-endif()
+ message(STATUS "Building ${PROJECT_NAME} with Qt ${Qt6Core_VERSION}")
+ 
+ include(CMakePackageConfigHelpers)
+@@ -274,7 +271,7 @@ configure_package_config_file(
+ #************************************************
+ # Create installable build infrastructure
+ #************************************************
+-set(CFG_LXQT_TARGETS_FILE "${LXQT_INSTALL_CMAKE_DIR}/${LXQT_LIBRARY_NAME}/${LXQT_LIBRARY_NAME}-targets.cmake")
++set(CFG_LXQT_TARGETS_FILE "\${CMAKE_CURRENT_LIST_DIR}/${LXQT_LIBRARY_NAME}-targets.cmake")
+ 
+ configure_package_config_file(
+     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/lxqt-config.cmake.in"
+diff --git a/liblxqt/lxqtapplication.cpp b/liblxqt/lxqtapplication.cpp
+index 2917c29..7584e44 100644
+--- a/liblxqt/lxqtapplication.cpp
++++ b/liblxqt/lxqtapplication.cpp
+@@ -60,6 +60,11 @@ Application::Application(int &argc, char** argv)
+     setWindowIcon(QIcon(QFile::decodeName(LXQT_GRAPHICS_DIR) + "/lxqt_logo.png"_L1));
+     connect(Settings::globalSettings(), &GlobalSettings::lxqtThemeChanged, this, &Application::updateTheme);
+     updateTheme();
++    // Elsewhere, LXQt's plugin for Qt does this.
++    QIcon::setThemeName(Settings::globalSettings()->value("icon_theme"_L1).toString());
++    connect(Settings::globalSettings(), &GlobalSettings::iconThemeChanged, this, [] {
++        QIcon::setThemeName(Settings::globalSettings()->value("icon_theme"_L1).toString());
++    });
+ }
+ 
+ Application::Application(int &argc, char** argv, bool handleQuitSignals)
+diff --git a/liblxqt/lxqtprogramfinder.cpp b/liblxqt/lxqtprogramfinder.cpp
+index d2de1b9..ab5cf5b 100644
+--- a/liblxqt/lxqtprogramfinder.cpp
++++ b/liblxqt/lxqtprogramfinder.cpp
+@@ -23,9 +23,9 @@
+  * END_COMMON_COPYRIGHT_HEADER */
+ 
+ #include "lxqtprogramfinder.h"
+-#include <wordexp.h>
+ #include <QDir>
+ #include <QFileInfo>
++#include <QProcess>
+ 
+ using namespace LXQt;
+ 
+@@ -60,9 +60,6 @@ LXQT_API QStringList ProgramFinder::findPrograms(const QStringList& commands)
+ 
+ LXQT_API QString ProgramFinder::programName(const QString& command)
+ {
+-    wordexp_t we;
+-    if (wordexp(command.toLocal8Bit().constData(), &we, WRDE_NOCMD) == 0)
+-        if (we.we_wordc > 0)
+-            return QString::fromLocal8Bit(we.we_wordv[0]);
+-    return QString();
++    // There is no shell that could expand anything in it.
++    return QProcess::splitCommand(command).value(0);
+ }
+diff --git a/libqtxdg/CMakeLists.txt b/libqtxdg/CMakeLists.txt
+index e8760d2..f00a690 100644
+--- a/libqtxdg/CMakeLists.txt
++++ b/libqtxdg/CMakeLists.txt
+@@ -24,7 +24,6 @@ set(GLIB_MINIMUM_VERSION "2.41.0") # Mime Apps new implementation
+ 
+ find_package(lxqt2-build-tools ${LXQTBT_MINIMUM_VERSION} REQUIRED)
+ find_package(Qt6 ${QT_MINIMUM_VERSION} CONFIG REQUIRED Widgets Svg Xml DBus)
+-find_package(GLIB ${GLIB_MINIMUM_VERSION} REQUIRED COMPONENTS gobject gio gio-unix)
+ find_package(XTerm)
+ find_package(Qt6GuiPrivate ${QT_MINIMUM_VERSION} REQUIRED)
+ 
+diff --git a/libqtxdg/src/qtxdg/CMakeLists.txt b/libqtxdg/src/qtxdg/CMakeLists.txt
+index 02aa3c0..e2e37d1 100644
+--- a/libqtxdg/src/qtxdg/CMakeLists.txt
++++ b/libqtxdg/src/qtxdg/CMakeLists.txt
+@@ -59,7 +59,7 @@ set(libqtxdg_CPP_FILES
+     xdgmimetype.cpp
+     xdgmimeapps.cpp
+     xdgmimeappsbackendinterface.cpp
+-    xdgmimeappsglibbackend.cpp
++    ${MINUX_GLUE}/xdgmimeapps.cpp
+     xdgdefaultapps.cpp
+ )
+ 
+diff --git a/libqtxdg/src/xdgiconloader/CMakeLists.txt b/libqtxdg/src/xdgiconloader/CMakeLists.txt
+index 1bcae06..b6ba931 100644
+--- a/libqtxdg/src/xdgiconloader/CMakeLists.txt
++++ b/libqtxdg/src/xdgiconloader/CMakeLists.txt
+@@ -34,6 +34,10 @@ configure_file(
+ target_compile_definitions(${QTXDGX_ICONLOADER_LIBRARY_NAME}
+     PRIVATE
+         "QT_NO_KEYWORDS"
++        # Copies of parts of Qt, which is in the same program.
++        "QIconCacheGtkReader=XdgIconCacheGtkReader"
++        "PixmapEntry=XdgPixmapEntry"
++        "ScalableEntry=XdgScalableEntry"
+ )
+ 
+ target_include_directories(${QTXDGX_ICONLOADER_LIBRARY_NAME}
+@@ -63,7 +67,6 @@ set_target_properties(${QTXDGX_ICONLOADER_LIBRARY_NAME}
+         SOVERSION ${QTXDG_MAJOR_VERSION}
+ )
+ 
+-add_subdirectory(plugin)
+ 
+ install(TARGETS
+     ${QTXDGX_ICONLOADER_LIBRARY_NAME} DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+diff --git a/libqtxdg/src/xdgiconloader/xdgiconloader.cpp b/libqtxdg/src/xdgiconloader/xdgiconloader.cpp
+index e1abd93..7748f5b 100644
+--- a/libqtxdg/src/xdgiconloader/xdgiconloader.cpp
++++ b/libqtxdg/src/xdgiconloader/xdgiconloader.cpp
+@@ -78,7 +78,7 @@ static QString fallbackTheme()
+ }
+ 
+ #ifdef QT_NO_LIBRARY
+-static bool gSupportsSvg = false;
++static bool gSupportsSvg = true; // Its plugin is linked in.
+ #else
+ static bool gSupportsSvg = true;
+ #endif //QT_NO_LIBRARY
+diff --git a/lxqt-build-tools/cmake/FindInstallConfigPath.cmake b/lxqt-build-tools/cmake/FindInstallConfigPath.cmake
+index 4ea6552..363c6e0 100644
+--- a/lxqt-build-tools/cmake/FindInstallConfigPath.cmake
++++ b/lxqt-build-tools/cmake/FindInstallConfigPath.cmake
+@@ -1,35 +1,2 @@
+-# XDG standards expects system-wide configuration files in the /etc/xdg/lxqt location.
+-# Unfortunately QSettings we are using internally can be overriden in the Qt compilation
+-# time to use different path for system-wide configs. (for example configure ... -sysconfdir /etc/settings ...)
+-# This path can be found calling Qt qmake:
+-#   qtpaths --query QT_INSTALL_CONFIGURATION
+-#
+-
+-find_package(Qt6 ${LXQTBT_QT_MINIMUM_VERSION} REQUIRED)
+-find_package(Qt6CoreTools ${LXQTBT_QT_MINIMUM_VERSION} REQUIRED)
+-
+-macro(print_set_lxqt_etc_xdg_dir_info)
+-    message(STATUS "You can set it manually with -DLXQT_ETC_XDG_DIR=<value>")
+-    message(STATUS "")
+-endmacro()
+-
+-include(${PROJECT_SOURCE_DIR}/cmake/modules/LXQtQueryQt.cmake)
+-
+-if(NOT DEFINED LXQT_ETC_XDG_DIR)
+-    set(qt_variable "QT_INSTALL_CONFIGURATION")
+-    lxqt_query_qt(output_path ${qt_variable} IGNORE_ERRORS)
+-    if (output_path STREQUAL "")
+-        set(output_path "/etc/xdg")
+-        set(LXQT_ETC_XDG_DIR ${output_path}
+-            CACHE FILEPATH "Location of the LXQt XDG system-wide configuration files")
+-        message(STATUS "Got nothing from: ${QUERY_EXECUTABLE} --query \"${qt_variable}\"")
+-        message(STATUS "Unable to autodetect LXQT_ETC_XDG_DIR. LXQT_ETC_XDG_DIR will be set to '/etc/xdg'")
+-    else()
+-        set(LXQT_ETC_XDG_DIR ${output_path}
+-            CACHE FILEPATH "Location of the LXQt XDG system-wide configuration files")
+-        message(STATUS "LXQT_ETC_XDG_DIR autodetected as '${LXQT_ETC_XDG_DIR}'")
+-    endif()
+-
+-    print_set_lxqt_etc_xdg_dir_info()
+-endif()
+-
++# Always the same place on Minux.
++set(LXQT_ETC_XDG_DIR "/etc/xdg" CACHE FILEPATH "Location of the LXQt XDG system-wide configuration files")
+diff --git a/lxqt-build-tools/cmake/modules/LXQtTranslateDesktop.cmake b/lxqt-build-tools/cmake/modules/LXQtTranslateDesktop.cmake
+index 0a6d8b6..890a014 100644
+--- a/lxqt-build-tools/cmake/modules/LXQtTranslateDesktop.cmake
++++ b/lxqt-build-tools/cmake/modules/LXQtTranslateDesktop.cmake
+@@ -32,7 +32,6 @@
+ #       USE_YAML Flag if *.desktop.yaml translation should be used.
+ #=============================================================================
+ 
+-find_package(Perl REQUIRED)
+ 
+ function(lxqt_translate_desktop _RESULT)
+     # Parse arguments ***************************************
+@@ -81,24 +80,11 @@ function(lxqt_translate_desktop _RESULT)
+         #.......................................
+         set(_outFile "${CMAKE_CURRENT_BINARY_DIR}/${_fileName}.${_fileExt}")
+ 
+-        if (_ARGS_USE_YAML)
+-            add_custom_command(OUTPUT ${_outFile}
+-                COMMAND ${PERL_EXECUTABLE} ${LXQT_CMAKE_MODULES_DIR}/LXQtTranslateDesktopYaml.pl ${_inFile} ${_fileName} ${_translationDir}/${_fileName}[_.]*${_fileExt}.yaml >> ${_outFile}
+-                VERBATIM
+-                COMMENT "Generating ${_fileName}.${_fileExt}"
+-            )
+-        else ()
+-            add_custom_command(OUTPUT ${_outFile}
+-                COMMAND ${LXQT_CMAKE_MODULES_DIR}/LXQtTranslateDesktop.sh
+-                    ${_outFile}
+-                    ${_inFile}
+-                    ${_fileName}
+-                    ${_fileExt}
+-                    ${_translationDir}
+-                COMMENT "Generating ${_fileName}.${_fileExt}"
+-                USES_TERMINAL
+-            )
+-        endif ()
++        # Only the English texts.
++        file(STRINGS ${_inFile} _lines ENCODING UTF-8)
++        list(FILTER _lines EXCLUDE REGEX "#TRANSLATIONS_DIR=")
++        list(JOIN _lines "\n" _text)
++        file(CONFIGURE OUTPUT ${_outFile} CONTENT "${_text}\n" @ONLY)
+ 
+         set(__result ${__result} ${_outFile})
+     endforeach()
+diff --git a/lxqt-build-tools/cmake/modules/LXQtTranslateTs.cmake.in b/lxqt-build-tools/cmake/modules/LXQtTranslateTs.cmake.in
+index 9482889..9e1d9f6 100644
+--- a/lxqt-build-tools/cmake/modules/LXQtTranslateTs.cmake.in
++++ b/lxqt-build-tools/cmake/modules/LXQtTranslateTs.cmake.in
+@@ -58,72 +58,7 @@
+ #                   present. Defaults to "Runtime".
+ #
+ 
+-# See https://bugreports.qt.io/browse/QTBUG-95791
+-find_package(Qt6 "@LXQT_MIN_LINGUIST_VERSION@" REQUIRED COMPONENTS LinguistTools)
+-
++# Only the English texts.
+ function(lxqt_translate_ts qmFiles)
+-    set(oneValueArgs
+-        UPDATE_TRANSLATIONS
+-        TEMPLATE
+-        TRANSLATION_DIR
+-        INSTALL_DIR
+-        COMPONENT
+-    )
+-    set(multiValueArgs SOURCES UPDATE_OPTIONS)
+-    cmake_parse_arguments(TR "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+-
+-    if (NOT DEFINED TR_UPDATE_TRANSLATIONS)
+-        set(TR_UPDATE_TRANSLATIONS "No")
+-    endif()
+-
+-    if (NOT DEFINED TR_UPDATE_OPTIONS)
+-        set(TR_UPDATE_OPTIONS "")
+-    endif()
+-
+-
+-    if(NOT DEFINED TR_TEMPLATE)
+-        set(TR_TEMPLATE "${PROJECT_NAME}")
+-    endif()
+-
+-    if (NOT DEFINED TR_TRANSLATION_DIR)
+-        set(TR_TRANSLATION_DIR "translations")
+-    endif()
+-    get_filename_component(TR_TRANSLATION_DIR "${TR_TRANSLATION_DIR}" ABSOLUTE)
+-
+-    if (EXISTS "${TR_TRANSLATION_DIR}")
+-        file(GLOB tsFiles "${TR_TRANSLATION_DIR}/${TR_TEMPLATE}_*.ts")
+-        set(templateFile "${TR_TRANSLATION_DIR}/${TR_TEMPLATE}.ts")
+-    endif ()
+-
+-    if (TR_UPDATE_TRANSLATIONS)
+-        qt6_create_translation(QMS
+-            ${TR_SOURCES}
+-            ${templateFile}
+-            OPTIONS ${TR_UPDATE_OPTIONS}
+-        )
+-        qt6_create_translation(QM
+-            ${TR_SOURCES}
+-            ${tsFiles}
+-            OPTIONS ${TR_UPDATE_OPTIONS}
+-        )
+-    else()
+-        qt6_add_translation(QM ${tsFiles})
+-    endif()
+-
+-    if(TR_UPDATE_TRANSLATIONS)
+-        add_custom_target("update_${TR_TEMPLATE}_ts" ALL DEPENDS ${QMS})
+-    endif()
+-
+-    if(DEFINED TR_INSTALL_DIR)
+-        if(NOT DEFINED TR_COMPONENT)
+-            set(TR_COMPONENT "Runtime")
+-        endif()
+-
+-        install(FILES ${QM}
+-            DESTINATION "${TR_INSTALL_DIR}"
+-            COMPONENT "${TR_COMPONENT}"
+-        )
+-    endif()
+-
+-    set(${qmFiles} ${QM} PARENT_SCOPE)
++    set(${qmFiles} "" PARENT_SCOPE)
+ endfunction()
+diff --git a/lxqt-globalkeys/CMakeLists.txt b/lxqt-globalkeys/CMakeLists.txt
+index f13b3f3..ed6cd85 100644
+--- a/lxqt-globalkeys/CMakeLists.txt
++++ b/lxqt-globalkeys/CMakeLists.txt
+@@ -84,8 +84,6 @@ write_basic_package_version_file(
+ #************************************************
+ 
+ set(LXQT_GLOBALKEYS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+-add_subdirectory(daemon)
+-add_subdirectory(config)
+ add_subdirectory(client)
+ add_subdirectory(ui)
+ 
+@@ -102,6 +100,4 @@ install(FILES
+ )
+ 
+ # merged from lxqt-common
+-add_subdirectory(autostart)
+-add_subdirectory(xdg)
+ 
+diff --git a/lxqt-panel/cmake/BuildPlugin.cmake b/lxqt-panel/cmake/BuildPlugin.cmake
+index de73f23..bc2bc89 100644
+--- a/lxqt-panel/cmake/BuildPlugin.cmake
++++ b/lxqt-panel/cmake/BuildPlugin.cmake
+@@ -52,6 +52,7 @@ MACRO (BUILD_LXQT_PLUGIN NAME)
+         install(TARGETS ${NAME} DESTINATION ${PLUGIN_DIR}) # install the *.so file
+     else() # static
+         add_library(${NAME} STATIC ${SRC}) # build statically linked lib
++        target_compile_definitions(${NAME} PRIVATE QT_STATICPLUGIN)
+     endif()
+     target_link_libraries(${NAME}
+         Qt6::Widgets
+diff --git a/lxqt-panel/panel/CMakeLists.txt b/lxqt-panel/panel/CMakeLists.txt
+index 99b1af1..05f10d1 100644
+--- a/lxqt-panel/panel/CMakeLists.txt
++++ b/lxqt-panel/panel/CMakeLists.txt
+@@ -32,6 +32,7 @@ set(PUB_HEADERS
+ )
+ 
+ set(SOURCES
++    ${MINUX_GLUE}/messages.c
+     main.cpp
+     panelpluginsmodel.cpp
+     windownotifier.cpp
+@@ -108,6 +109,11 @@ target_link_libraries(${PROJECT}
+     KF6::WindowSystem
+     LayerShellQt::Interface
+     ${STATIC_PLUGINS}
++    wmbackend_wlroots
++    Qt6::QSvgIconPlugin
++    Qt6::QSvgIconPlugin_init
++    Qt6::QSvgPlugin
++    Qt6::QSvgPlugin_init
+     lxqt-panel-backend-common
+ )
+ 
+diff --git a/lxqt-panel/panel/backends/CMakeLists.txt b/lxqt-panel/panel/backends/CMakeLists.txt
+index 3c47cc9..a60c3a3 100644
+--- a/lxqt-panel/panel/backends/CMakeLists.txt
++++ b/lxqt-panel/panel/backends/CMakeLists.txt
+@@ -16,4 +16,3 @@ target_link_libraries(lxqt-panel-backend-common
+ )
+ 
+ add_subdirectory(wayland)
+-add_subdirectory(xcb)
+diff --git a/lxqt-panel/panel/backends/wayland/CMakeLists.txt b/lxqt-panel/panel/backends/wayland/CMakeLists.txt
+index 4d64a48..66ea4f1 100644
+--- a/lxqt-panel/panel/backends/wayland/CMakeLists.txt
++++ b/lxqt-panel/panel/backends/wayland/CMakeLists.txt
+@@ -1,3 +1 @@
+-add_subdirectory(kwin_wayland)
+ add_subdirectory(wlroots)
+-add_subdirectory(wayfire)
+diff --git a/lxqt-panel/panel/backends/wayland/wlroots/CMakeLists.txt b/lxqt-panel/panel/backends/wayland/wlroots/CMakeLists.txt
+index c8eafe9..280fea1 100644
+--- a/lxqt-panel/panel/backends/wayland/wlroots/CMakeLists.txt
++++ b/lxqt-panel/panel/backends/wayland/wlroots/CMakeLists.txt
+@@ -26,8 +26,8 @@ set(
+     workspace.cpp workspace.hpp
+ )
+ 
+-add_library(${NAME} MODULE ${SRC}) # build dynamically loadable modules
+-install(TARGETS ${NAME} DESTINATION ${PLUGIN_DIR}/${BACKEND}) # install the *.so file
++add_library(${NAME} STATIC ${SRC})
++target_compile_definitions(${NAME} PRIVATE QT_STATICPLUGIN)
+ 
+ target_link_libraries(${NAME} ${QTX_LIBRARIES} Qt6::Concurrent Qt6Xdg)
+ 
+diff --git a/lxqt-panel/panel/lxqtpanelapplication.cpp b/lxqt-panel/panel/lxqtpanelapplication.cpp
+index 51a3237..252ed22 100644
+--- a/lxqt-panel/panel/lxqtpanelapplication.cpp
++++ b/lxqt-panel/panel/lxqtpanelapplication.cpp
+@@ -38,119 +38,10 @@
+ #include <QtDebug>
+ #include <LXQt/Settings>
+ 
+-#include <QPluginLoader>
+ #include <QDir>
+ #include <QProcessEnvironment>
+ 
+-#include "backends/lxqtdummywmbackend.h"
+-
+-static inline QMap<QString, int> getBackendScoreMap( QString compositor )
+-{
+-    QStringList dirs;
+-    dirs << QProcessEnvironment::systemEnvironment().value(QStringLiteral("LXQTPANEL_PLUGIN_PATH")).split(QStringLiteral(":"));
+-    dirs << QStringLiteral(PLUGIN_DIR);
+-
+-    QMap<QString, int> backendScoreMap;
+-
+-    for(const QString& dir : std::as_const(dirs))
+-    {
+-        QDir backendsDir(dir);
+-        if ( QFile::exists( dir + QStringLiteral("/backend") ) ) {
+-            backendsDir.cd(QLatin1String("backend"));
+-        }
+-
+-        const auto entryList = backendsDir.entryInfoList(QStringList() << QStringLiteral("*.so"), QDir::Files|QDir::System|QDir::Readable);
+-        for(QFileInfo info: entryList)
+-        {
+-            QPluginLoader loader(info.absoluteFilePath());
+-            if(!loader.load())
+-            {
+-                QString err = loader.errorString();
+-                qWarning() << "Backend error:" << err;
+-            }
+-
+-            QObject *plugin = loader.instance();
+-            if(!plugin)
+-                continue;
+-
+-            ILXQtWMBackendLibrary *backend = qobject_cast<ILXQtWMBackendLibrary *>(plugin);
+-            if(backend)
+-            {
+-                backendScoreMap[ info.fileName() ] = backend->getBackendScore( compositor );
+-            }
+-            loader.unload();
+-        }
+-    }
+-
+-    return backendScoreMap;
+-}
+-
+-static inline QString getBackendFilePath( QString name )
+-{
+-    // If we do not have a full library name, line lib_labwc_backend.so,
+-    // then build a name based on default heuristic: libwmbackend_<name>.so
+-    if (!name.startsWith(QStringLiteral("lib")) || !name.endsWith(QStringLiteral(".so")))
+-    {
+-        if ( !name.startsWith( QStringLiteral("libwmbackend_") ) )
+-        {
+-            name = QString( QStringLiteral("libwmbackend_%1") ).arg( name );
+-        }
+-        if ( !name.endsWith( QStringLiteral(".so") ) )
+-        {
+-            name = QString( QStringLiteral("%1.so") ).arg( name );
+-        }
+-    }
+-
+-    QStringList dirs;
+-    dirs << QProcessEnvironment::systemEnvironment().value(QStringLiteral("LXQTPANEL_PLUGIN_PATH")).split(QStringLiteral(":"));
+-    dirs << QStringLiteral(PLUGIN_DIR);
+-
+-    QMap<QString, int> backendScoreMap;
+-
+-    for(const QString& dir : std::as_const(dirs))
+-    {
+-        QDir backendsDir(dir);
+-        if ( QFile::exists( dir + QStringLiteral("/backend") ) ) {
+-            backendsDir.cd(QLatin1String("backend"));
+-        }
+-
+-        if ( backendsDir.exists( name ) )
+-        {
+-            return backendsDir.absoluteFilePath( name );
+-        }
+-    }
+-
+-    return QString();
+-}
+-
+-static inline bool testBackend( QString backendName )
+-{
+-    QString backendPath = getBackendFilePath( backendName );
+-
+-    QPluginLoader loader(backendPath);
+-    if(!loader.load())
+-    {
+-        qWarning() << "Backend error:" << loader.errorString();
+-        return false;
+-    }
+-
+-    QObject *plugin = loader.instance();
+-    if(!plugin) {
+-        qWarning() << "Failed to create the plugin instance";
+-        return false;
+-    }
+-
+-    ILXQtWMBackendLibrary *backend = qobject_cast<ILXQtWMBackendLibrary *>(plugin);
+-    bool okay = false;
+-    if(backend)
+-    {
+-        okay = true;
+-    }
+-
+-    loader.unload();
+-
+-    return okay;
+-}
++#include "backends/wayland/wlroots/lxqtwmbackend_wlr.h"
+ 
+ LXQtPanelApplicationPrivate::LXQtPanelApplicationPrivate(LXQtPanelApplication *q)
+     : mSettings(nullptr)
+@@ -190,129 +81,8 @@ ILXQtPanel::Position LXQtPanelApplicationPrivate::computeNewPanelPosition(const
+ 
+ void LXQtPanelApplicationPrivate::loadBackend()
+ {
+-    /**
+-     * 1. Get the XDG_CURRENT_DESKTOP. It's a colon separate list.
+-     * 2. Get the preferredBackend. It's a comma separated list.
+-     * 3. First attempt to match some value in XDG_CURRENT_DESKTOP with any value in preferredBackend.
+-     * 4. If it matches, end of story. Else, we attempt to deduce the backend based on XDG_CURRENT_DESKTOP:
+-     *    a. X11 -> xcb
+-     *    b. kwin_wayland -> plasma
+-     *    c. wayfire -> wayfire
+-     *    d. wayland -> wlroots
+-     *    e. other -> dummy
+-     */
+-
+-    // Get and split XDG_CURRENT_DESKTOP.
+-    QStringList xdgCurrentDesktops = qEnvironmentVariable( "XDG_CURRENT_DESKTOP" ).split( QStringLiteral(":") );
+-
+-    // Get and split XDG_SESSION_TYPE.
+-    QString xdgSessionType = qEnvironmentVariable( "XDG_SESSION_TYPE" );
+-
+-    // Get the preferred backends
+-    QStringList preferredBackends = mSettings->value(QStringLiteral("preferred_backend")).toStringList();
+-
+-    // The preferred backend
+-    QString preferredBackend;
+-
+-	for ( QString xdgCurrentDesktop: xdgCurrentDesktops )
+-	{
+-		for ( QString backend: preferredBackends )
+-		{
+-			QStringList parts = backend.split(QStringLiteral(":"));
+-            // Invalid format
+-            if (parts.count() != 2)
+-            {
+-                continue;
+-            }
+-
+-			if (parts[0].compare(xdgCurrentDesktop, Qt::CaseInsensitive) == 0 && testBackend(parts[1]))
+-			{
+-				preferredBackend = parts[1];
+-				break;
+-			}
+-		}
+-	}
+-
+-    /** No special considerations. Attempt auto-detection of the platform */
+-    if ( preferredBackend.isEmpty() ) {
+-        qDebug() << "No user preferences available. Attempting auto-detection.";
+-
+-        // It's XCB/X11
+-        if ( xdgSessionType == QStringLiteral("x11") ) {
+-            preferredBackend = QStringLiteral("xcb");
+-        }
+-
+-        // It's wayland
+-        else {
+-            int bestScore = 0;
+-            for ( QString xdgCurrentDesktop: xdgCurrentDesktops )
+-        	{
+-                QMap<QString, int> backendScoreMap = getBackendScoreMap( xdgCurrentDesktop );
+-                for( QString backend: backendScoreMap.keys() )
+-                {
+-                    if ( backendScoreMap[ backend ] > bestScore )
+-                    {
+-                        bestScore = backendScoreMap[ backend ];
+-                        // No need to call testBackend().
+-                        // We can be sure the plugin can be loaded.
+-                        // Because we have a score.
+-                        preferredBackend = backend;
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    if (preferredBackend.isEmpty() && xdgCurrentDesktops.contains(QStringLiteral("wlroots"), Qt::CaseInsensitive))
+-    {
+-        qDebug() << "Specialized backend unavailable. Falling back to generic wlroots";
+-        preferredBackend = QStringLiteral("wlroots");
+-    }
+-
+-    QPluginLoader loader;
+-
+-    // We now have the preferred backend.
+-    // We have taken into consideration, the user's choice.
+-    // In case it was unavailable, a default one has been chosen.
+-    if(!preferredBackend.isEmpty())
+-    {
+-        loader.setFileName(getBackendFilePath(preferredBackend));
+-        if (loader.load())
+-        {
+-            QObject *plugin = loader.instance();
+-            ILXQtWMBackendLibrary *backend = qobject_cast<ILXQtWMBackendLibrary *>(plugin);
+-            if(backend)
+-            {
+-                mWMBackend = backend->instance();
+-            }
+-            else
+-            {
+-                // Plugin not valid
+-                loader.unload();
+-            }
+-        }
+-        else
+-        {
+-            qWarning() << loader.errorString();
+-        }
+-    }
+-
+-    if(mWMBackend)
+-    {
+-        qDebug() << "\nPanel backend:" << preferredBackend << "\n";
+-    }
+-    else
+-    {
+-        // If no backend can be found fall back to dummy backend
+-        loader.unload();
+-        mWMBackend = new LXQtDummyWMBackend;
+-
+-        qWarning() << "\n"
+-                   << "ERROR: Could not create a backend for window managment operations.\n"
+-                   << "Falling back to dummy backend. Some functions will not be available.\n"
+-                   << "\n";
+-    }
+-
++    // Nothing gets loaded into a running program here, so the one for labwc is built in.
++    mWMBackend = LXQtWMBackendWlrootsLibrary().instance();
+     mWMBackend->setParent(q_ptr);
+ }
+ 
+diff --git a/lxqt-themes/CMakeLists.txt b/lxqt-themes/CMakeLists.txt
+index 4189a8e..64b9ed3 100644
+--- a/lxqt-themes/CMakeLists.txt
++++ b/lxqt-themes/CMakeLists.txt
+@@ -22,5 +22,4 @@ include(LXQtConfigVars)
+ install(DIRECTORY "graphics/" DESTINATION "${LXQT_GRAPHICS_DIR}")
+ add_subdirectory(themes)
+ add_subdirectory(icons)
+-add_subdirectory(wallpapers)
+ add_subdirectory(palettes)

@@ -2,3 +2,5 @@ window
 memory
 directory /usr/share/fonts
 directory /etc/fonts
+directory /usr/bin
+directory /usr/share/needs
