@@ -3,7 +3,8 @@
 
 #include <sys/types.h>
 
-/* Programs can handle signals, but nobody can send any. */
+/* Signals only come from control and C, from programs that this one started, and from the
+ * program itself. */
 
 #define SIGHUP 1
 #define SIGINT 2
@@ -23,6 +24,11 @@
 #define SIGCHLD 17
 #define SIGCONT 18
 #define SIGSTOP 19
+#define SIGTSTP 20
+#define SIGTTIN 21
+#define SIGTTOU 22
+#define SIGWINCH 28
+#define NSIG 65
 
 #define SIG_DFL ((void (*)(int))0)
 #define SIG_IGN ((void (*)(int))1)
@@ -49,6 +55,7 @@ typedef struct {
     int si_code;
     pid_t si_pid;
     void *si_addr;
+    int unused[24];
 } siginfo_t;
 
 struct sigaction {
@@ -61,21 +68,12 @@ struct sigaction {
     void (*sa_restorer)(void);
 };
 
-static inline int sigemptyset(sigset_t *set) {
-    *set = (sigset_t){{0}};
-    return 0;
-}
-
-static inline int sigfillset(sigset_t *set) {
-    __builtin_memset(set, 0xff, sizeof *set);
-    return 0;
-}
-
-static inline int sigaddset(sigset_t *set, int number) {
-    set->bits[0] |= 1ul << (number - 1);
-    return 0;
-}
-
+int sigemptyset(sigset_t *set);
+int sigfillset(sigset_t *set);
+int sigaddset(sigset_t *set, int number);
+int sigdelset(sigset_t *set, int number);
+int sigismember(const sigset_t *set, int number);
+int sigpending(sigset_t *set);
 int sigaction(int number, const struct sigaction *action, struct sigaction *old);
 void (*signal(int number, void (*handler)(int)))(int);
 int sigprocmask(int how, const sigset_t *set, sigset_t *old);

@@ -4,6 +4,7 @@ use crate::{
     descriptors::{AT_FDCWD, What, close, fail, get, name_at, open_path},
     files::{self, Failure},
     heap::{free, malloc},
+    lock::hold,
     service,
 };
 use core::{ffi::c_char, ptr::null_mut};
@@ -32,6 +33,7 @@ pub struct Listing {
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn opendir(name: *const c_char) -> *mut Listing {
+    let _lock = hold();
     const O_DIRECTORY: i32 = 0o200000;
     // SAFETY: the caller guarantees it.
     let name = unsafe { name_at(AT_FDCWD, name) };
@@ -53,6 +55,7 @@ unsafe extern "C" fn opendir(name: *const c_char) -> *mut Listing {
 /// Lists an open directory. The number belongs to the listing after that.
 #[unsafe(no_mangle)]
 extern "C" fn fdopendir(number: i32) -> *mut Listing {
+    let _lock = hold();
     let check = || {
         let open = get(number)?;
         match &open.what {
@@ -109,6 +112,7 @@ impl Entry {
 /// It must come from [`opendir`] or [`fdopendir`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn readdir(listing: *mut Listing) -> *mut Entry {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let listing = unsafe { &mut *listing };
     match listing.next() {
@@ -155,6 +159,7 @@ impl Listing {
 /// It must come from [`opendir`] or [`fdopendir`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rewinddir(listing: *mut Listing) {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { (*listing).place = 0 };
 }
@@ -163,6 +168,7 @@ unsafe extern "C" fn rewinddir(listing: *mut Listing) {
 /// It must come from [`opendir`] or [`fdopendir`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn dirfd(listing: *mut Listing) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe { (*listing).number }
 }
@@ -171,6 +177,7 @@ unsafe extern "C" fn dirfd(listing: *mut Listing) -> i32 {
 /// It must come from [`opendir`] or [`fdopendir`], and nothing may use it any more.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn closedir(listing: *mut Listing) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     unsafe {
         let number = (*listing).number;

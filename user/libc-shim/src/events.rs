@@ -1,15 +1,17 @@
 //! Waiting for many things at once: `epoll` and `poll`, and two things to wait for,
 //! `eventfd` and `timerfd`.
 //!
-//! There is one thread, so nothing in here changes while a program does something else.
+//! Programs with one thread have nothing that changes while they do something else.
 //! Waiting means to look at everything, and then to wait for calls from others, up to
 //! the first timer.
 
 use crate::{
-    connections,
+    compositor, connections,
     descriptors::{Open, What, add_new, fail, get},
     files::Failure,
+    lock::{self, hold},
     posix::{EINVAL, Time, has_date, set_errno},
+    threads::{self, changed},
 };
 use alloc::{
     rc::{Rc, Weak},
@@ -79,7 +81,7 @@ fn next(open: &Open) -> Option<u64> {
 
 /// Runs `look` until it finds something, or it's too late. `next` says when to look
 /// again.
-fn wait<R>(
+pub fn wait<R>(
     end: Option<u64>,
     mut look: impl FnMut() -> Option<R>,
     next: impl Fn() -> Option<u64>,
@@ -93,7 +95,12 @@ fn wait<R>(
             return None;
         }
         let until = [end, next()].into_iter().flatten().min();
-        connections::wait_for_others(until.map(|until| until.saturating_sub(now)));
+        let limit = until.map(|until| until.saturating_sub(now));
+        if lock::is_on() {
+            threads::wait_for_change(compositor::tidy(limit));
+        } else {
+            connections::wait_for_others(limit);
+        }
     }
 }
 
@@ -141,7 +148,10 @@ impl Counter {
         let more = u64::from_le_bytes(*from.first_chunk().ok_or(Failure::BadArgument)?);
         let count = self.count.get().checked_add(more);
         match count.filter(|count| *count < u64::MAX) {
-            Some(count) => self.count.set(count),
+            Some(count) => {
+                self.count.set(count);
+                changed();
+            }
             None if more == u64::MAX => return Err(Failure::BadArgument),
             // Only this thread could make room.
             None => return Err(Failure::TryAgain),
@@ -153,6 +163,7 @@ impl Counter {
 
 #[unsafe(no_mangle)]
 extern "C" fn eventfd(count: u32, flags: i32) -> i32 {
+    let _lock = hold();
     const EFD_SEMAPHORE: i32 = 1;
     let counter = Counter {
         count: Cell::new(count.into()),
@@ -198,6 +209,7 @@ struct TimerTimes {
 
 #[unsafe(no_mangle)]
 extern "C" fn timerfd_create(clock: i32, flags: i32) -> i32 {
+    let _lock = hold();
     let timer = Timer {
         next: Cell::new(None),
         interval: Cell::new(0),
@@ -215,6 +227,7 @@ unsafe extern "C" fn timerfd_settime(
     new: *const TimerTimes,
     old: *mut TimerTimes,
 ) -> i32 {
+    let _lock = hold();
     const TFD_TIMER_ABSTIME: i32 = 1;
     let open = match get(number) {
         Ok(open) => open,
@@ -250,6 +263,7 @@ unsafe extern "C" fn timerfd_settime(
     };
     timer.next.set((next > 0).then_some(due));
     timer.interval.set(interval);
+    changed();
     0
 }
 
@@ -322,6 +336,7 @@ impl Poller {
 
 #[unsafe(no_mangle)]
 extern "C" fn epoll_create1(_flags: i32) -> i32 {
+    let _lock = hold();
     let poller = Poller {
         watched: RefCell::new(Vec::new()),
     };
@@ -330,6 +345,7 @@ extern "C" fn epoll_create1(_flags: i32) -> i32 {
 
 #[unsafe(no_mangle)]
 extern "C" fn epoll_create(_size: i32) -> i32 {
+    let _lock = hold();
     epoll_create1(0)
 }
 
@@ -342,6 +358,7 @@ unsafe extern "C" fn epoll_ctl(
     number: i32,
     event: *const Event,
 ) -> i32 {
+    let _lock = hold();
     const ADD: i32 = 1;
     const REMOVE: i32 = 2;
     const CHANGE: i32 = 3;
@@ -383,6 +400,7 @@ unsafe extern "C" fn epoll_ctl(
         (CHANGE, Some(place)) => watched[place].event = unsafe { event.read() },
         _ => return set_errno(EINVAL),
     }
+    changed();
     0
 }
 
@@ -390,6 +408,7 @@ unsafe extern "C" fn epoll_ctl(
 /// `events` must have room for `room` of them.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn epoll_wait(poller: i32, events: *mut Event, room: i32, timeout: i32) -> i32 {
+    let _lock = hold();
     let open = match get(poller) {
         Ok(open) => open,
         Err(why) => return fail(why),
@@ -416,6 +435,7 @@ struct Polled {
 /// There must be `count` of them.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn poll(polled: *mut Polled, count: u64, timeout: i32) -> i32 {
+    let _lock = hold();
     const NOT_OPEN: i16 = 0x20;
     let polled = match count {
         0 => &mut [],
@@ -450,6 +470,7 @@ unsafe extern "C" fn ppoll(
     timeout: *const Time,
     _mask: *const u64,
 ) -> i32 {
+    let _lock = hold();
     // SAFETY: the caller guarantees it.
     let timeout = match unsafe { timeout.as_ref() } {
         None => -1,

@@ -4,7 +4,7 @@ use crate::{
     Local,
     heap::{free, malloc},
     posix::{EINVAL, set_errno},
-    stdio,
+    stdio, threads,
 };
 use core::{
     ffi::{CStr, c_char, c_void},
@@ -39,7 +39,7 @@ pub extern "C" fn exit(code: i32) -> ! {
         function();
     }
     stdio::flush_all();
-    rt::exit(code as u64)
+    threads::end_program(code as u64)
 }
 
 #[unsafe(no_mangle)]
@@ -165,11 +165,11 @@ pub unsafe extern "C" fn atof(text: *const c_char) -> f64 {
     unsafe { read_double(text, null_mut()) }
 }
 
-/// There are no signals, so this just ends the program, with the code that a shell
+/// Handlers for this make no difference. It just ends the program, with the code that a shell
 /// on Linux shows.
 #[unsafe(no_mangle)]
 pub extern "C" fn abort() -> ! {
-    rt::exit(134)
+    threads::end_program(134)
 }
 
 // Sorting and searching.

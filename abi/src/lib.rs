@@ -79,9 +79,9 @@ pub const UNMAP: u64 = 15;
 /// next for address `rdx`. Needs the write right on both.
 pub const MAP_TABLE: u64 = 16;
 /// Starts the thread in `rdi` with the space in `rsi`, the capability table in
-/// `rdx`, the entry point in `r10`, the stack pointer in `r8`, and `r9` as its
-/// argument. Works once per thread. The two
-/// addresses must be below the kernel's half. Needs the write right on all three.
+/// `rdx` or [`OWN_TABLE`], the entry point in `r10`, the stack pointer in `r8`, and
+/// `r9` as its argument. Works once per thread. The two addresses must be below the
+/// kernel's half. Needs the write right on all three.
 pub const START: u64 = 17;
 /// Notifies the notification in `rsi` when the thread in `rdi` ends, or now if
 /// it has. Needs the read right on the thread and the send right.

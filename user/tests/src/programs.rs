@@ -2,10 +2,15 @@
 
 use crate::{Grant, PROBE, Tests, check, fail, log, ok};
 use abi::{Error, init, kind, rights};
+use core::{
+    cell::UnsafeCell,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+};
 use rt::{
+    Notification,
     loader::{Child, LoadError},
-    object::{Status, make, make_region, reset},
-    yield_now,
+    object::{Status, make, make_region, reset, status, watch},
+    syscall, yield_now,
 };
 
 const LOG: Grant = (init::LOG, rights::WRITE, 0);
@@ -139,4 +144,36 @@ pub fn bad_files(t: &mut Tests) {
         let result = Child::load(init::SPACE, region, file);
         check(result, Err(LoadError::BadProgram));
     }
+}
+
+/// Another thread of this program, with the same memory and capabilities.
+pub fn second_thread(t: &mut Tests) {
+    static VALUE: AtomicU64 = AtomicU64::new(0);
+    /// The stack is aligned as for a function that was called.
+    #[repr(align(16))]
+    struct Stack(UnsafeCell<[u8; 4096]>);
+    // SAFETY: only the new thread uses it.
+    unsafe impl Sync for Stack {}
+    static STACK: Stack = Stack(UnsafeCell::new([0; 4096]));
+
+    extern "C" fn second(argument: u64) -> ! {
+        VALUE.store(argument, Relaxed);
+        // Works only with this program's handles.
+        log!("hello from the second thread");
+        rt::exit(argument + 1)
+    }
+
+    let thread = ok(make(t.memory, kind::THREAD));
+    ok(watch(thread, t.ended));
+    let start = |table| {
+        let stack = STACK.0.get() as u64 + 4096 - 8;
+        let entry = second as extern "C" fn(u64) -> ! as u64;
+        // SAFETY: the function only uses its own stack and what it may share.
+        unsafe { syscall(abi::START, [thread, init::SPACE, table, entry, stack, 41]) }.map(|_| ())
+    };
+    check(start(init::SPACE), Err(Error::BadHandle));
+    ok(start(abi::OWN_TABLE));
+    ok(Notification(t.events).wait());
+    check(status(thread), Ok(Status::Exited(42)));
+    check(VALUE.load(Relaxed), 41);
 }
