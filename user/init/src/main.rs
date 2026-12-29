@@ -1115,10 +1115,13 @@ impl Init {
                 let called = self.running[called.expect("checked before")];
                 let endpoint = called.expect("every service has one").endpoint;
                 let badge = client_badge(i);
-                (
-                    copy(endpoint, rights::SEND | rights::GRANT, badge)?,
-                    rights::SEND,
-                )
+                let all = rights::SEND | rights::GRANT;
+                // A shell hands it to those in the terminals that it opens.
+                let keep = match name {
+                    PERMISSIONS => all,
+                    _ => rights::SEND,
+                };
+                (copy(endpoint, all, badge)?, keep)
             }
             Extra::Gpu(name) => {
                 let driver = self.services.iter().position(|s| s.name == name);

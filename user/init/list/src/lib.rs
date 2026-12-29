@@ -80,7 +80,7 @@ pub const MAX_USES: usize = 192;
 /// How many openers a whole list can have.
 pub const MAX_OPENERS: usize = 8;
 /// How many extras a service can have.
-pub const MAX_EXTRAS: usize = 16;
+pub const MAX_EXTRAS: usize = 24;
 /// The role of the service that has the directories.
 pub const FILES: &str = "files";
 /// The role of the one that has the internet.

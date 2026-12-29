@@ -50,8 +50,9 @@ use rt::{
 };
 use wayland::wire::{HEADER, Header, MAX_MESSAGE};
 
-/// How many programs can be connected at once.
-const MAX_PROGRAMS: usize = 8;
+/// How many programs can be connected at once. The addresses from [`START`] have room for 64,
+/// with the one of [`EXPECTED`].
+const MAX_PROGRAMS: usize = 48;
 /// How much memory each can share at most, in frames. That's enough for eight buffers of
 /// 1920 by 1080 pixels. The pool only counts it as this program's own, so there has to be
 /// some limit.
