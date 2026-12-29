@@ -835,7 +835,7 @@ const TESTS: &[Test] = &[
         options: WESTON_OPTIONS,
         output: &[
             "init: panel is ready",
-            "init: restarting weston: someone asked for it",
+            "init: restarting compositor: someone asked for it",
             "init: panel is ready",
         ],
         steps: &[
@@ -853,12 +853,12 @@ const TESTS: &[Test] = &[
             ),
             Keys("s e r v i c e spc r e s t a r t spc n o p e ret"),
             Terminal(139, 159, "service: there is no such service"),
-            Keys("s e r v i c e spc r e s t a r t spc w e s t o n ret"),
+            Keys("s e r v i c e spc r e s t a r t spc c o m p o s i t o r ret"),
             // Not the old window, which has more in it.
             Terminal(139, 159, "> _"),
             Pixel(20, 20, 0x55_55_55),
             Keys("s e r v i c e ret"),
-            Terminal(139, 159, "\nweston           running\n"),
+            Terminal(139, 159, "\ncompositor       running\n"),
             Quit,
         ],
         ..Test::AS_RUN

@@ -317,7 +317,7 @@ Init starts every service, gives each only what its list says, and starts it aga
 | --- | --- |
 | `service` | Shows all services and how they are |
 | `pstree` | The services that run, and the programs that you started from this shell |
-| `service restart NAME` | Ends one and starts it again. After `service restart weston`, the panel and the terminals come back, but all open windows are gone. The file service and the disk drivers refuse, because files could get lost |
+| `service restart NAME` | Ends one and starts it again. After `service restart compositor`, the panel and the terminals come back, but all open windows are gone. The file service and the disk drivers refuse, because files could get lost |
 | `poweroff`, `reboot` | End all programs, write everything to the disk, and only then turn the computer off or restart it |
 
 The computer's power button, or `system_powerdown` in QEMU's monitor, does the same as `poweroff`. Programs get no warning, so save first.
