@@ -49,7 +49,14 @@ fn help<const N: usize>(region: u64, entry: extern "C" fn(u64) -> !) -> Helpers<
     let threads = [(); N].map(|()| {
         let thread = ok(make(region, kind::THREAD));
         let stack = STACKS.0.get() as u64 + 4096 * (i + 1) - 8;
-        let arguments = [thread, init::SPACE, abi::OWN_TABLE, entry as u64, stack, i];
+        let arguments = [
+            thread,
+            init::SPACE,
+            abi::OWN_TABLE,
+            entry as usize as u64,
+            stack,
+            i,
+        ];
         // SAFETY: the function only uses its own stack and what it may share.
         ok(unsafe { syscall(abi::START, arguments) });
         i += 1;
@@ -115,7 +122,7 @@ fn at_the_same_time(t: &mut Tests) {
             if turn >= TURNS {
                 break true;
             }
-            if turn % (N as u64 + 1) == 0 {
+            if turn.is_multiple_of(N as u64 + 1) {
                 TURN.store(turn + 1, SeqCst);
                 if clock() >= end {
                     break false;

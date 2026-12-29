@@ -679,7 +679,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "fish-memory-restart",
-        options: "exit argument=45",
+        options: "exit argument=51",
         system: true,
         output: &[
             "init: restarting fish: it used memory",
@@ -1820,6 +1820,8 @@ const TESTS: &[Test] = &[
             Keys("ctrl-shift-c"),
             Keys("e c h o spc"),
             Keys("ctrl-shift-v"),
+            // The text comes a little after the key, and moves the cursor here.
+            Pixel(474, 329, 0xeb_eb_eb),
             Keys("ret"),
             Terminal(589, 219, "\nelcome\n"),
             // The button that makes the window as large as the screen.
@@ -2377,7 +2379,8 @@ const TESTS: &[Test] = &[
             Pixel(600, 500, 0),
             Pause(500),
             // Its memory is free again, and fish said nothing about the end.
-            Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
+            // The first keys can get lost while the terminal gets them back.
+            Keys("spc spc spc n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
             Pixel(600, 500, 0x20_30_50),
             Point(862, 132),
             Button(true),
