@@ -39,6 +39,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/window/` | A library for programs that run in a window, or on the whole screen |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
+| `user/hang/` | Opens a window and hangs, to try the shell's `stop` on |
 | `user/shell/`, `user/snake/` | The shell, and Snake, which gets only a way to open windows, or the screen and the keyboard. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |

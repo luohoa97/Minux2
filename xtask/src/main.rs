@@ -1012,7 +1012,7 @@ const TARGET: &str = "x86_64-unknown-none";
 /// Builds the kernel and the user programs.
 fn build_guest(blood: bool) -> Result<()> {
     // The shell includes it.
-    build(&["snake"])?;
+    build(&["snake", "hang"])?;
     build(EMBEDDED)?;
     if blood {
         blood_library()?;

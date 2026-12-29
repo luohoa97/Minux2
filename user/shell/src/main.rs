@@ -30,6 +30,7 @@ const SPACE: u64 = EXTRAS;
 const MEMORY: u64 = EXTRAS + 1;
 
 const SNAKE: &[u8] = include_bytes!(env!("PROGRAM_SNAKE"));
+const HANG: &[u8] = include_bytes!(env!("PROGRAM_HANG"));
 
 /// Of the window: 80 columns and 30 rows.
 const WINDOW_SIZE: (u32, u32) = (640, 480);
@@ -130,7 +131,7 @@ fn execute(terminal: &mut Terminal, programs: &mut Programs, line: &str) -> Resu
             Err(_) => terminal.print("snake: that isn't a number\n")?,
         },
         "hang" if programs.have_windows() => {
-            programs.run(terminal, "hang", SNAKE, rt::shell::HANG)?;
+            programs.run(terminal, "hang", HANG, 0)?;
         }
         "programs" if programs.have_windows() => programs.list(terminal)?,
         "stop" if programs.have_windows() => {
