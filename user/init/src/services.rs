@@ -1509,7 +1509,7 @@ pub const C_PROGRAMS_WITH_THREADS: &[Service] = &[
 pub const WITH_POOL: &[Service] = &[
     NAME_SERVER,
     Service {
-        argument: 21,
+        argument: 22,
         uses: &[FROM_POOL],
         extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(8), Extra::Pool],
         ..DEMO_CLIENT
@@ -1523,7 +1523,7 @@ pub const C_MEMORY: &[Service] = &[
     Service {
         name: "ctests",
         loaded: Some("ctests"),
-        argument: 14,
+        argument: 19,
         frames: 1800,
         uses: &[FROM_POOL],
         extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],

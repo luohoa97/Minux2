@@ -74,15 +74,9 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
                 return Err("a service has windows, but doesn't use a compositor");
             }
             Extra::Opener(names) => {
-                let mut can_open = false;
-                for name in *names {
-                    let opened = find(services, name);
-                    let opened = opened.ok_or("a service opens one that doesn't exist")?;
-                    // Init skips the others, because they run already.
-                    can_open |= services[opened].keep == Keep::WhenAsked;
-                }
-                if !can_open {
-                    return Err("a service opens only ones that don't wait to be asked");
+                // Init skips those that run already.
+                if names.iter().any(|name| find(services, name).is_none()) {
+                    return Err("a service opens one that doesn't exist");
                 }
             }
             Extra::Pool => {

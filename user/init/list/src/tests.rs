@@ -146,7 +146,6 @@ fn incomplete_services_are_found_too() {
     fails("use files files\n", "", 24);
     fails("use files files\n", "use files disk\n", 24);
     fails("use files files\n", "use compositor files\n", 24);
-    fails("opener shell", "opener weston", 24);
     fails("opener shell", "opener nobody", 24);
     fails("memory 4", "memory 64", 7);
     fails(

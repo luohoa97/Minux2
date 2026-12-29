@@ -97,7 +97,7 @@ fn main(argument: usize) -> u64 {
             use_fonts(Endpoint(EXTRAS + 3), Endpoint(EXTRAS + 4));
             test_fonts()
         }
-        14 => test_memory(),
+        19 => test_memory(),
         9 => {
             let Ok(grant) = capability(shell::NETWORK) else {
                 return 5;

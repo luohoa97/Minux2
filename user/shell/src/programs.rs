@@ -9,8 +9,7 @@ use rt::{
     object::{Source, Status, copy, delete, status, watch},
     pool::{Account, FOREVER, NO_LIMIT, Supply},
     shell::{
-        COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, POOL, POWER, RESTART, SERVICES,
-        SOUND, SPACE,
+        COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
     },
     start::{self, Builder, Environment, Full, Needs, Network, Page, Words, capability},
     terminal::{FIRST_FREE_BIT, Terminal},
@@ -213,7 +212,10 @@ impl Programs {
     }
 
     /// Returns the new program's thread.
-    #[expect(clippy::too_many_arguments, reason = "all of them come from the command")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "all of them come from the command"
+    )]
     fn start(
         &self,
         supply: &Supply,

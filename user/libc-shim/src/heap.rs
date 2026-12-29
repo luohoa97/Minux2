@@ -254,9 +254,7 @@ impl Pages {
         // SAFETY: the callers know that nothing uses this address.
         let map = || unsafe { map(self.space, frame, address, access::READ_WRITE) };
         let result = match map() {
-            Err(Error::NoPageTable) => {
-                add_tables(Memory, self.space, address).and_then(|()| map())
-            }
+            Err(Error::NoPageTable) => add_tables(Memory, self.space, address).and_then(|()| map()),
             result => result,
         };
         delete(frame)?;

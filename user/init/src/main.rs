@@ -380,7 +380,10 @@ impl Init {
             };
         }
         let mut pool = [None; MAX_POOL_REGIONS];
-        if services.iter().any(|s| s.extras.contains(&Extra::AllMemory)) {
+        if services
+            .iter()
+            .any(|s| s.extras.contains(&Extra::AllMemory))
+        {
             let regions = init::FIRST_REGION..init::FIRST_REGION + regions;
             for (place, rest) in pool.iter_mut().zip(regions.filter_map(take_rest)) {
                 *place = Some(rest);
@@ -524,9 +527,8 @@ impl Init {
         let runs =
             |init: &mut Self, i| matches!(init.running(i).state, State::Starting | State::Ready);
         // All that use it would end with this one.
-        let has_memory = |init: &Self, i: usize| {
-            init.services[i].extras.contains(&Extra::AllMemory)
-        };
+        let has_memory =
+            |init: &Self, i: usize| init.services[i].extras.contains(&Extra::AllMemory);
         // Those that use others mostly come after them.
         let all = || (1..self.services.len()).rev();
         for i in all() {
@@ -694,10 +696,7 @@ impl Init {
 
     /// Asks the services that have files, the internet and memory for what a program gets of
     /// those, in the places of its extras. Returns nothing if one doesn't answer.
-    fn ask_for_grants(
-        &mut self,
-        i: usize,
-    ) -> Result<Option<[Option<u64>; MAX_EXTRAS]>, Error> {
+    fn ask_for_grants(&mut self, i: usize) -> Result<Option<[Option<u64>; MAX_EXTRAS]>, Error> {
         let service = &self.services[i];
         let mut grants = [None; MAX_EXTRAS];
         let mut result = Ok(());

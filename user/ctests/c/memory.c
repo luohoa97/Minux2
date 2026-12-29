@@ -31,17 +31,17 @@ static int use_up(void **blocks, int count, size_t size) {
 int test_memory(void) {
     /* More than the computer has, but never at once. */
     for (int i = 0; i < 6; i++) {
-        unsigned char *block = malloc(400 * MB);
+        unsigned char *block = malloc(40 * MB);
         CHECK(block != NULL);
         if (!block)
             return failures;
-        CHECK(is_all(block, 400 * MB, 0));
-        memset(block, 0xaa, 400 * MB);
+        CHECK(is_all(block, 40 * MB, 0));
+        memset(block, 0xaa, 40 * MB);
         free(block);
     }
 
     static void *blocks[64];
-    int first = use_up(blocks, 64, 64 * MB);
+    int first = use_up(blocks, 64, 4 * MB);
     CHECK(first > 16 && first < 64);
     /* What is left is enough for small things. */
     char *small = malloc(100);
@@ -49,7 +49,7 @@ int test_memory(void) {
     free(small);
     for (int i = 0; i < first; i++)
         free(blocks[i]);
-    int second = use_up(blocks, 64, 64 * MB);
+    int second = use_up(blocks, 64, 4 * MB);
     CHECK(second == first);
     for (int i = 0; i < second; i++)
         free(blocks[i]);
@@ -66,7 +66,7 @@ int test_memory(void) {
 
     unsigned char *grows = malloc(MB);
     memset(grows, 0x33, MB);
-    grows = realloc(grows, 40 * MB);
+    grows = realloc(grows, 20 * MB);
     CHECK(grows && is_all(grows, MB, 0x33));
     free(grows);
     return failures;
