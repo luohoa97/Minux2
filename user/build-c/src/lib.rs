@@ -1,10 +1,18 @@
 //! Compiles C code for Minux, against the headers in `libc-shim`. For build
 //! scripts.
 
+mod record;
+
+use record::Record;
 use std::{
+    collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
 };
 
@@ -94,7 +102,8 @@ impl Library {
         self
     }
 
-    /// Compiles everything, and links it into whatever uses this crate.
+    /// Compiles everything, and links it into whatever uses this crate. Files that
+    /// come out the same as last time aren't compiled again, see [`record`].
     pub fn compile(self, name: &str) {
         println!("cargo:rerun-if-env-changed=CC");
         println!("cargo:rerun-if-env-changed=AR");
@@ -112,37 +121,53 @@ impl Library {
         for dir in &includes {
             println!("cargo:rerun-if-changed={}", dir.display());
         }
+        let version = Command::new(&compiler).arg("--version").output().unwrap();
+        let setup = record::setup(&version.stdout, &includes);
         includes.push(own.trim().into());
 
-        let object = |i: usize, file: &Path| {
-            let name = file.file_stem().unwrap().to_str().unwrap();
-            out.join(format!("{i}-{name}.o"))
-        };
-        let compile = |i: usize, (file, flags): &(PathBuf, Vec<String>)| {
-            let mut command = Command::new(&compiler);
-            command.args(FLAGS).args(&self.flags).args(flags);
-            for include in &includes {
-                command.arg("-isystem").arg(include);
-            }
-            let status = command.arg(file).arg("-o").arg(object(i, file)).status();
-            assert!(
-                status.unwrap().success(),
-                "can't compile {}",
-                file.display()
-            );
-        };
-        let files: Vec<_> = self.files.iter().enumerate().collect();
-        for (_, (file, _)) in &files {
+        let mut objects = Vec::new();
+        for (file, flags) in &self.files {
             println!("cargo:rerun-if-changed={}", file.display());
+            let mut arguments: Vec<_> = FLAGS.iter().map(|flag| (*flag).into()).collect();
+            arguments.extend(self.flags.iter().chain(flags).cloned());
+            for include in &includes {
+                arguments.extend(["-isystem".into(), path_text(include)]);
+            }
+            arguments.push(path_text(file));
+            let record = Record::new(&setup, &arguments);
+            let stem = path_text(file.file_stem().unwrap().as_ref());
+            let object = out.join(format!("{stem}-{}.o", record.id()));
+            objects.push((object, record, arguments));
         }
+        let headers = Mutex::new(BTreeSet::new());
+        let compile = |(object, record, arguments): &(PathBuf, Record, Vec<String>)| {
+            let used = record.up_to_date(object).unwrap_or_else(|| {
+                record.compile(object, |list| {
+                    let mut command = Command::new(&compiler);
+                    command.args(arguments).arg("-o").arg(object);
+                    let status = command.arg("-MD").arg("-MF").arg(list).status();
+                    let file = arguments.last().unwrap();
+                    assert!(status.unwrap().success(), "can't compile {file}");
+                })
+            });
+            headers.lock().unwrap().extend(used);
+        };
         let jobs = env::var("NUM_JOBS").ok().and_then(|n| n.parse().ok());
         let jobs = jobs.unwrap_or(1_usize).max(1);
-        let compile = &compile;
+        let next = AtomicUsize::new(0);
         thread::scope(|scope| {
-            for part in files.chunks(files.len().div_ceil(jobs).max(1)) {
-                scope.spawn(move || part.iter().for_each(|(i, file)| compile(*i, file)));
+            for _ in 0..jobs.min(objects.len()) {
+                scope.spawn(|| {
+                    while let Some(object) = objects.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        compile(object);
+                    }
+                });
             }
         });
+        // Those beside the source too, which aren't in any of the directories above.
+        for header in headers.into_inner().unwrap() {
+            println!("cargo:rerun-if-changed={header}");
+        }
 
         let library = out.join(format!("lib{name}.a"));
         // It would keep files that are gone.
@@ -151,7 +176,7 @@ impl Library {
         let status = Command::new(&archiver)
             .arg("crs")
             .arg(&library)
-            .args(files.iter().map(|(i, (file, _))| object(*i, file)))
+            .args(objects.iter().map(|(object, ..)| object))
             .status()
             .unwrap_or_else(|e| panic!("{name} needs {archiver}: {e}"));
         assert!(status.success(), "{archiver} can't make {name}");
@@ -175,6 +200,12 @@ fn refuse_silence(flag: &str) {
         flag != "-w",
         "turn off single warnings with -Wno- instead of all with -w"
     );
+}
+
+fn path_text(path: &Path) -> String {
+    let text = path.to_str();
+    text.unwrap_or_else(|| panic!("{path:?} isn't UTF-8"))
+        .into()
 }
 
 fn variable(name: &str) -> String {

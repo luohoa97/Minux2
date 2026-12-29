@@ -161,7 +161,7 @@ A default directory can't be renamed or moved, only copied.
 
 ### Going back to an older version
 
-When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. Minux starts the newest right away. To start an older version, hold a key while the computer starts, until the menu opens. Then pick one with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var` and the changes to `/etc`.
+When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. With more than one version, the menu shows for 3 seconds. Enter starts the newest at once. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var` and the changes to `/etc`.
 
 `run weston`, `run console`, `run headless` and `run blood` each have their own disk with their own versions. `run headless` has no screen to show the menu on, so it always starts the newest. `cargo clean` deletes all of these disks, but not `disk.img`.
 
