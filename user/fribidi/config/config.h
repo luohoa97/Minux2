@@ -1,0 +1,12 @@
+/* What FriBidi's own build would find on Minux. */
+#pragma once
+
+#define FRIBIDI_NO_DEPRECATED
+#define HAVE_MEMMOVE 1
+#define HAVE_MEMSET 1
+#define HAVE_STDLIB_H 1
+#define HAVE_STRDUP 1
+#define HAVE_STRINGIZE 1
+#define HAVE_STRINGS_H 1
+#define HAVE_STRING_H 1
+#define STDC_HEADERS 1
