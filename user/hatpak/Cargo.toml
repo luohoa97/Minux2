@@ -1,0 +1,33 @@
+[package]
+name = "hatpak"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hatpak"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+commands = { path = "../commands" }
+curl = { path = "../curl" }
+hatpak-core = { path = "core" }
+libarchive = { path = "../libarchive" }
+minux-libc = { path = "../libc" }
+rt = { path = "../rt" }
+signed = { path = "../signed" }
+
+# As in the C library: programs can't use the CPU's own instructions for this.
+[dependencies.sha2]
+version = "0.10"
+default-features = false
+features = ["force-soft"]
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true
