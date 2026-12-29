@@ -46,8 +46,7 @@ directory /etc/fonts read
 pool
 calls gpu
 forgets
-# A busy computer can hold it up, and with a new one all windows are gone.
-keep answering-slowly
+keep answering
 
 service background
 program swaybg
