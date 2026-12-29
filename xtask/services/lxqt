@@ -27,7 +27,7 @@ argument caller ps2
 prompts ask-permission
 allow lxqt-panel 3
 allow lxqt-notificationd 1
-allow background 1
+allow pcmanfm-qt 1
 frames 7200
 urgency high
 use files files
@@ -48,21 +48,6 @@ gpu gpu
 forgets
 # A busy computer can hold it up, and with a new one all windows are gone.
 keep answering-slowly
-
-service background
-program swaybg
-frames 1600
-use compositor compositor
-use files files
-use memory memory
-env LANG C.UTF-8
-env WALLPAPER /usr/share/backgrounds/default.png
-window
-space
-memory 64
-pool
-directory /usr/share/backgrounds read
-keep running
 
 service launcher
 program launcher
@@ -145,6 +130,38 @@ directory ~/.local/hatpak read
 directory ~/.config/lxqt write
 directory ~/.cache write
 bus own org.lxqt.lxqt-panel, own org.kde.StatusNotifierWatcher, talk org.lxqt.*, talk org.freedesktop.Notifications, talk org.kde.*
+keep running
+
+# The wallpaper, the icons on it, and the windows of the file manager. So it sees all files
+# of the user.
+service pcmanfm-qt
+program pcmanfm-qt
+frames 9000
+use compositor compositor
+use bus bus
+use files files
+use memory memory
+use launcher launcher
+user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env DESKTOP_PROFILE lxqt
+env PATH /usr/bin
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP LXQt:labwc
+env XDG_SESSION_TYPE wayland
+env XDG_MENU_PREFIX lxqt-
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS ~/.local/hatpak/share:/usr/share
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME lxqt
+window
+space
+memory 128
+pool
+directory /usr read
+directory /etc read
+directory ~ write
+bus own org.pcmanfm.PCManFM, own org.freedesktop.FileManager1, talk org.lxqt.*, talk org.freedesktop.Notifications
 keep running
 
 service lxqt-notificationd
@@ -455,6 +472,7 @@ use memory memory
 log
 directory /var/lib/accounts write
 directory /var/home write
+directory /var/lib/homes write
 space
 memory 64
 pool
@@ -480,3 +498,18 @@ pool
 log-in
 power
 keep running
+
+service home
+program files
+argument 1
+frames 7300
+use files files
+use accounts accounts
+user
+log
+space
+memory 6000
+endpoint
+directory /var/lib/homes write
+home-key
+keep answering-slowly

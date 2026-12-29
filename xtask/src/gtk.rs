@@ -547,7 +547,8 @@ const CMAKE_SETTINGS: &[&str] = &[
 ];
 
 /// Builds what is missing.
-fn gtk() -> Result<Gtk> {
+/// Builds what is missing of `packages`, the first ones of [`PACKAGES`].
+fn gtk(packages: &[&Package]) -> Result<Gtk> {
     let tools = qt::prepare()?;
     let target = root().join("target");
     // `meson.py` starts it.
@@ -598,7 +599,7 @@ fn gtk() -> Result<Gtk> {
     }
     gtk.build_messages()?;
     gtk.write_cross_file()?;
-    for package in PACKAGES {
+    for package in packages {
         let build = gtk.place.join("build").join(package.name);
         let configured = build.join("configured");
         if !configured.exists() {
@@ -646,7 +647,7 @@ const SHARED: &[&str] = &["applications", "gtksourceview-5", "icons", "licenses"
 
 /// Adds programs with GTK, and what they need, to what is in `/usr`.
 pub fn add_to_usr(usr: &mut Vec<Entry>) -> Result<()> {
-    let gtk = gtk()?;
+    let gtk = gtk(PACKAGES)?;
     let share = gtk.tree().join("usr/share");
     let mut all = Vec::new();
     for name in SHARED {
@@ -718,8 +719,13 @@ fn directory(name: &str) -> Entry {
     }
 }
 
+/// Only GLib, with GIO, for programs that don't use GTK. Returns the root of its system.
+pub fn glib() -> Result<PathBuf> {
+    Ok(gtk(&[&PCRE2, &GLIB])?.tree())
+}
+
 pub fn build() -> Result<()> {
-    let gtk = gtk()?;
+    let gtk = gtk(PACKAGES)?;
     println!("{}", gtk.tree().display());
     Ok(())
 }

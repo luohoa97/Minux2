@@ -1,0 +1,211 @@
+//! The encrypted home of a user: an ext2 file system in a LUKS2 container, which is a file on
+//! the disk of the whole system.
+//!
+//! The container says that it's as large as the disk, but only takes room when something in
+//! it needs that. Room that it has once stays its own, also when files in it are removed. So
+//! the disk tells how much was in a home at most, and nothing about the files in there: no
+//! names, no sizes, no dates, and not how many there are.
+//!
+//! Linux can open one while Minux isn't running:
+//!
+//! ```sh
+//! sudo cryptsetup open NAME.luks home
+//! sudo mount /dev/mapper/home /mnt
+//! ```
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
+
+#[cfg(feature = "files")]
+pub mod file;
+#[cfg(test)]
+mod tests;
+
+use alloc::{vec, vec::Vec};
+use core::ops::Range;
+use ext2::{Block, Broken, Disk, Ext2, Label, Room, Slot};
+use luks::{BLOCK, Contents};
+pub use luks::{
+    CONTENTS, Cost, Failure, KEY, Key, Problem, Random, Storage, change_password, destroy, unlock,
+};
+
+/// Where containers are, each called like its user with [`ENDING`] behind it.
+pub const PLACE: &str = "/var/lib/homes";
+pub const ENDING: &str = ".luks";
+
+/// How many blocks a new home can have, which is 256 MB like the disk.
+pub const BLOCKS: u32 = 65536;
+
+/// How large the file must be for that.
+pub const SIZE: u64 = CONTENTS + BLOCKS as u64 * BLOCK as u64;
+
+/// How many blocks get their room at once.
+const PART: u32 = 16;
+
+/// The disk in a container.
+pub struct Container<S> {
+    storage: S,
+    contents: Contents,
+    blocks: u32,
+    /// Which parts surely have room, one bit for each.
+    ready: Vec<u8>,
+}
+
+impl<S: Storage> Container<S> {
+    /// Opens a container in a file of that size. The key must be the right one.
+    pub fn open(mut storage: S, size: u64, key: &Key) -> Result<Self, Problem> {
+        let contents = luks::open(&mut storage, key)?;
+        let blocks = size.saturating_sub(contents.place(0)) / BLOCK as u64;
+        let blocks = u32::try_from(blocks).unwrap_or(u32::MAX);
+        Ok(Self {
+            storage,
+            contents,
+            blocks,
+            ready: vec![0; blocks.div_ceil(PART).div_ceil(8) as usize],
+        })
+    }
+
+    pub fn blocks(&self) -> u32 {
+        self.blocks
+    }
+
+    fn check(&self, block: u32) -> Result<u64, Broken> {
+        match block < self.blocks {
+            true => Ok(self.contents.place(block)),
+            false => Err(Broken),
+        }
+    }
+
+    /// Fills those blocks of a part with zeros that have never been written. Encrypted ones
+    /// aren't zeros any more, so those that were can be told apart.
+    fn fill(&mut self, part: u32) -> Result<(), Failure> {
+        let blocks = part * PART..((part + 1) * PART).min(self.blocks);
+        let place = self.contents.place(blocks.start);
+        let mut data = vec![0; blocks.len() * BLOCK];
+        self.storage.read(place, &mut data)?;
+        let (all, _) = data.as_chunks_mut::<BLOCK>();
+        let mut empty: Option<Range<usize>> = None;
+        let mut runs = Vec::new();
+        for (i, (block, data)) in blocks.zip(all).enumerate() {
+            if data.iter().any(|byte| *byte != 0) {
+                runs.extend(empty.take());
+                continue;
+            }
+            self.contents.encrypt(block, data);
+            empty = Some(empty.map_or(i, |run| run.start)..i + 1);
+        }
+        runs.extend(empty);
+        for run in runs {
+            let (start, end) = (run.start * BLOCK, run.end * BLOCK);
+            self.storage
+                .write(place + start as u64, &data[start..end])?;
+        }
+        Ok(())
+    }
+
+    fn prepare_part(&mut self, part: u32) -> Result<(), Failure> {
+        let (byte, bit) = ((part / 8) as usize, 1 << (part % 8));
+        if self.ready[byte] & bit == 0 {
+            self.fill(part)?;
+            self.ready[byte] |= bit;
+        }
+        Ok(())
+    }
+}
+
+impl<S: Storage> Disk for Container<S> {
+    fn read(&mut self, block: u32, data: &mut Block) -> Result<(), Broken> {
+        let place = self.check(block)?;
+        self.storage.read(place, data).map_err(|_| Broken)?;
+        self.contents.decrypt(block, data);
+        Ok(())
+    }
+
+    fn write(&mut self, block: u32, data: &Block) -> Result<(), Broken> {
+        let place = self.check(block)?;
+        let mut data = *data;
+        self.contents.encrypt(block, &mut data);
+        self.storage.write(place, &data).map_err(|_| Broken)
+    }
+
+    fn flush(&mut self) -> Result<(), Broken> {
+        self.storage.flush().map_err(|_| Broken)
+    }
+
+    fn prepare(&mut self, block: u32) -> Result<Room, Broken> {
+        self.check(block)?;
+        match self.prepare_part(block / PART) {
+            Ok(()) => Ok(Room::Ready),
+            Err(Failure::Full) => Ok(Room::NoneBefore((block / PART + 1) * PART)),
+            Err(Failure::Broken) => Err(Broken),
+        }
+    }
+}
+
+/// Makes a new, empty home. The storage must be a new file of [`SIZE`] bytes that are all
+/// zeros. If this fails, remove it.
+pub fn create(
+    storage: &mut impl Storage,
+    password: &[u8],
+    cost: Cost,
+    time: u32,
+    random: Random,
+) -> Result<Key, Problem> {
+    let key = luks::create(storage, password, cost, random)?;
+    let mut disk = Container::open(Borrowed(storage), SIZE, &key)?;
+    for tables in ext2::tables(BLOCKS) {
+        for part in tables.start / PART..tables.end.div_ceil(PART) {
+            disk.prepare_part(part)?;
+        }
+    }
+    let mut id = [0; 16];
+    random(&mut id)?;
+    // Marks it as a random UUID.
+    id[6] = id[6] & 0x0f | 0x40;
+    id[8] = id[8] & 0x3f | 0x80;
+    let label = Label {
+        name: "home",
+        id,
+        time,
+    };
+    ext2::format(&mut disk, BLOCKS, &label).map_err(|Broken| Problem::Broken)?;
+    let mut slots = Vec::new();
+    slots
+        .try_reserve_exact(SLOTS)
+        .map_err(|_| Problem::NoMemory)?;
+    slots.resize(SLOTS, Slot::EMPTY);
+    let mut files = Ext2::open(disk, BLOCKS, &mut slots).map_err(why)?;
+    files.add_journal().map_err(why)?;
+    files.settle(0).map_err(why)?;
+    Ok(key)
+}
+
+const SLOTS: usize = 96;
+
+fn why(problem: ext2::Problem) -> Problem {
+    match problem {
+        ext2::Problem::Full => Problem::Full,
+        ext2::Problem::Broken => Problem::Broken,
+        _ => Problem::Damaged,
+    }
+}
+
+impl<S: Storage + ?Sized> Storage for Borrowed<'_, S> {
+    fn read(&mut self, at: u64, to: &mut [u8]) -> Result<(), Failure> {
+        self.0.read(at, to)
+    }
+
+    fn write(&mut self, at: u64, from: &[u8]) -> Result<(), Failure> {
+        self.0.write(at, from)
+    }
+
+    fn flush(&mut self) -> Result<(), Failure> {
+        self.0.flush()
+    }
+}
+
+struct Borrowed<'a, S: ?Sized>(&'a mut S);

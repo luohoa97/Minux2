@@ -5,6 +5,7 @@ use crate::{
     INODES_START, LARGE_FILES, MAGIC, MAX_GROUPS, ROOT, SECTORS, SUPER, directory::first_block,
     put16, put32,
 };
+use core::ops::Range;
 
 /// What tells a disk apart from others.
 pub struct Label<'a> {
@@ -58,15 +59,30 @@ impl Layout {
     }
 }
 
-/// Makes an empty file system. The disk must be all zeros, and have at least 1024
+/// How much of a disk gets used.
+fn usable(blocks: u32) -> u32 {
+    // A small rest isn't worth the tables it would need.
+    match blocks % BITS {
+        rest @ ..1024 => blocks - rest,
+        _ => blocks,
+    }
+}
+
+/// The blocks that are taken on a disk of that size from the start. [`format()`] only writes
+/// some of them, and needs zeros in the others.
+pub fn tables(blocks: u32) -> impl Iterator<Item = Range<u32>> {
+    let blocks = usable(blocks);
+    (0..blocks.div_ceil(BITS)).map(move |group| {
+        let layout = Layout::new(group, blocks);
+        let more = if group == 0 { 1 + LOST_BLOCKS } else { 0 };
+        layout.first..layout.first + layout.taken + more
+    })
+}
+
+/// Makes an empty file system. The disk must have zeros in all [`tables`], and at least 1024
 /// blocks and at most [`MAX_GROUPS`] groups of 32768. A few at the end may stay unused.
 pub fn format(disk: &mut impl Disk, blocks: u32, label: &Label) -> Result<(), Broken> {
-    // A small rest isn't worth the tables it would need.
-    let rest = blocks % BITS;
-    let blocks = match rest {
-        ..1024 => blocks - rest,
-        _ => blocks,
-    };
+    let blocks = usable(blocks);
     let groups = blocks.div_ceil(BITS);
     assert!((1..=MAX_GROUPS).contains(&groups));
 

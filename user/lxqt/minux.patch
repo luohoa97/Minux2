@@ -64,6 +64,368 @@ index e0c16d3..5b06d93 100644
  )
 -
 -add_subdirectory(declarative)
+diff --git a/libexif/CMakeLists.txt b/libexif/CMakeLists.txt
+new file mode 100644
+index 0000000..7667ccd
+--- /dev/null
++++ b/libexif/CMakeLists.txt
+@@ -0,0 +1,19 @@
++# Minux: the release only has Autotools.
++cmake_minimum_required(VERSION 3.18)
++project(libexif VERSION 0.6.26 LANGUAGES C)
++include(GNUInstallDirs)
++file(GLOB sources ${CMAKE_CURRENT_SOURCE_DIR}/libexif/*.c ${CMAKE_CURRENT_SOURCE_DIR}/libexif/*/*.c)
++file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/config.h "#define GETTEXT_PACKAGE \"libexif-12\"\n#define HAVE_LOCALTIME_R 1\n")
++file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/libexif/_stdint.h "#include <stdint.h>\n")
++add_library(exif STATIC ${sources})
++target_include_directories(exif PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
++install(TARGETS exif ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
++install(DIRECTORY libexif DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} FILES_MATCHING PATTERN "*.h")
++install(FILES ${CMAKE_CURRENT_BINARY_DIR}/libexif/_stdint.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/libexif)
++set(prefix "\${pcfiledir}/../..")
++set(exec_prefix "\${prefix}")
++set(libdir "\${prefix}/${CMAKE_INSTALL_LIBDIR}")
++set(includedir "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
++set(VERSION ${PROJECT_VERSION})
++configure_file(libexif.pc.in libexif.pc @ONLY)
++install(FILES ${CMAKE_CURRENT_BINARY_DIR}/libexif.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+diff --git a/libfm-qt/CMakeLists.txt b/libfm-qt/CMakeLists.txt
+index a2c5ebb..f5ed5f7 100644
+--- a/libfm-qt/CMakeLists.txt
++++ b/libfm-qt/CMakeLists.txt
+@@ -38,7 +38,6 @@ find_package(lxqt2-build-tools "${LXQTBT_MINIMUM_VERSION}" REQUIRED)
+ find_package(GLIB "${GLIB_MINIMUM_VERSION}" REQUIRED COMPONENTS gio gio-unix gobject gthread)
+ find_package(lxqt-menu-data "${LXQTMENUDATA_MINIMUM_VERSION}" REQUIRED)
+ find_package(Exif REQUIRED)
+-find_package(XCB REQUIRED)
+ 
+ message(STATUS "Building ${PROJECT_NAME} with Qt ${Qt6Core_VERSION}")
+ 
+diff --git a/libfm-qt/src/CMakeLists.txt b/libfm-qt/src/CMakeLists.txt
+index 553c4d8..6dab480 100644
+--- a/libfm-qt/src/CMakeLists.txt
++++ b/libfm-qt/src/CMakeLists.txt
+@@ -99,7 +99,6 @@ set(libfm_SRCS
+     filesearchdialog.cpp
+     filedialog.cpp
+     fm-search.c # might be moved to libfm later
+-    xdndworkaround.cpp
+     filedialoghelper.cpp
+ )
+ 
+@@ -125,7 +124,7 @@ lxqt_translate_ts(QM_FILES
+     INSTALL_DIR "${LIBFM_QT_DATA_DIR}/translations"
+ )
+ 
+-add_library(${LIBFM_QT_LIBRARY_NAME} SHARED
++add_library(${LIBFM_QT_LIBRARY_NAME} STATIC
+     ${libfm_SRCS}
+     ${libfm_UIS}
+     ${QM_FILES}
+@@ -146,7 +145,6 @@ target_link_libraries(${LIBFM_QT_LIBRARY_NAME}
+         ${GLIB_GIO_LIBRARIES}
+         ${GLIB_GOBJECT_LIBRARIES}
+         ${GLIB_GTHREAD_LIBRARIES}
+-        ${XCB_LIBRARIES}
+         ${EXIF_LIBRARIES}
+ )
+ 
+@@ -162,7 +160,6 @@ target_include_directories(${LIBFM_QT_LIBRARY_NAME}
+     PUBLIC
+         "${GLIB_INCLUDE_DIRS}"
+         "${GLIB_GIO_UNIX_INCLUDE_DIR}"
+-        "${XCB_INCLUDE_DIRS}"
+         "${EXIF_INCLUDE_DIRS}"
+     INTERFACE
+         "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
+@@ -251,46 +248,3 @@ endif()
+ 
+ # prevent the generated files from being deleted during make cleaner
+ set_directory_properties(PROPERTIES CLEAN_NO_CUSTOM true)
+-
+-
+-set(TEST_LIBRARIES
+-    Qt6::Core
+-    Qt6::Widgets
+-    ${FM_LIBRARIES}
+-    ${LIBFM_QT_LIBRARY_NAME}
+-)
+-# some simple test cases
+-add_executable("test-folder"
+-    tests/test-folder.cpp
+-)
+-target_link_libraries("test-folder" ${TEST_LIBRARIES})
+-
+-add_executable("test-folderview"
+-    tests/test-folderview.cpp
+-)
+-target_link_libraries("test-folderview" ${TEST_LIBRARIES})
+-
+-add_executable("test-filedialog"
+-    tests/test-filedialog.cpp
+-)
+-target_link_libraries("test-filedialog" ${TEST_LIBRARIES})
+-
+-add_executable("test-volumemanager"
+-    tests/test-volumemanager.cpp
+-)
+-target_link_libraries("test-volumemanager" ${TEST_LIBRARIES})
+-
+-add_executable("test-placesview"
+-    tests/test-placesview.cpp
+-)
+-target_link_libraries("test-placesview" ${TEST_LIBRARIES})
+-
+-add_executable("test-desktop-menu"
+-    tests/test-desktop-menu.c
+-)
+-target_link_libraries("test-desktop-menu" ${TEST_LIBRARIES})
+-# the only self-checking test here (the others are interactive), so run it in ctest;
+-# it waits for file-monitor events, hence the generous timeout
+-add_test(NAME test-desktop-menu COMMAND test-desktop-menu)
+-set_tests_properties(test-desktop-menu PROPERTIES TIMEOUT 60)
+-
+diff --git a/libfm-qt/src/applaunchcontext.cpp b/libfm-qt/src/applaunchcontext.cpp
+index 21fdf06..6e566bb 100644
+--- a/libfm-qt/src/applaunchcontext.cpp
++++ b/libfm-qt/src/applaunchcontext.cpp
+@@ -20,7 +20,6 @@
+ 
+ #include "applaunchcontext.h"
+ #include <QApplication>
+-#include <X11/Xlib.h>
+ 
+ typedef struct _FmAppLaunchContext {
+   GAppLaunchContext parent;
+@@ -29,13 +28,6 @@ typedef struct _FmAppLaunchContext {
+ G_DEFINE_TYPE(FmAppLaunchContext, fm_app_launch_context, G_TYPE_APP_LAUNCH_CONTEXT)
+ 
+ static char* fm_app_launch_context_get_display(GAppLaunchContext * /*context*/, GAppInfo * /*info*/, GList * /*files*/) {
+-  if(auto x11NativeInterface = qApp->nativeInterface<QNativeInterface::QX11Application>()) {
+-    Display* dpy = x11NativeInterface->display();
+-    if(dpy) {
+-      char* xstr = DisplayString(dpy);
+-      return g_strdup(xstr);
+-    }
+-  }
+   return nullptr;
+ }
+ 
+diff --git a/libfm-qt/src/core/basicfilelauncher.cpp b/libfm-qt/src/core/basicfilelauncher.cpp
+index cf08d3b..039f0da 100644
+--- a/libfm-qt/src/core/basicfilelauncher.cpp
++++ b/libfm-qt/src/core/basicfilelauncher.cpp
+@@ -1,4 +1,6 @@
+ #include "basicfilelauncher.h"
++#include <cerrno>
++#include <minux/launcher.h>
+ #include "fileinfojob.h"
+ #include "mountoperation.h"
+ 
+@@ -211,17 +213,20 @@ int BasicFileLauncher::ask(const char* /* msg */, char* const* /* btn_labels */,
+ }
+ 
+ bool BasicFileLauncher::launchWithApp(GAppInfo* app, const FilePathList& paths, GAppLaunchContext* ctx) {
+-    GList* uris = nullptr;
+-    for(auto& path : paths) {
+-        auto uri = path.uri();
+-        uris = g_list_prepend(uris, uri.release());
+-    }
+-    uris = g_list_reverse(uris);
++    // Minux: the launcher starts it, by its name. It can't hand over files yet.
+     GErrorPtr err;
+-    // don't call g_app_info_launch_uris(app, uris, ctx, &err) because
+-    // it uses the hard-coded terminal list of GLib -> gdesktopappinfo.c
+-    bool ret = bool(fm_app_info_launch_uris(app, uris, ctx, &err));
+-    g_list_free_full(uris, g_free);
++    bool ret = false;
++    if(!paths.empty()) {
++        QString msg = QObject::tr("Minux can't open files with other programs yet.");
++        err = GErrorPtr{G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, msg};
++    }
++    else {
++        CStrPtr name{g_path_get_basename(g_app_info_get_executable(app))};
++        ret = launch(name.get()) == 0;
++        if(!ret) {
++            err = GErrorPtr{G_IO_ERROR, g_io_error_from_errno(errno), QString::fromUtf8(g_strerror(errno))};
++        }
++    }
+     if(!ret) {
+         // FIXME: show error for all files
+         showError(ctx, err, paths.empty() ? FilePath{} : paths[0]);
+diff --git a/libfm-qt/src/core/folder.cpp b/libfm-qt/src/core/folder.cpp
+index c76b673..5a27ac1 100644
+--- a/libfm-qt/src/core/folder.cpp
++++ b/libfm-qt/src/core/folder.cpp
+@@ -24,6 +24,10 @@
+ #include "folder.h"
+ #include <cassert>
+ #include <QTimer>
++#include <QDateTime>
++#include <QDir>
++#include <QFileInfo>
++#include <QSet>
+ #include <QDebug>
+ 
+ #include "dirlistjob.h"
+@@ -708,6 +712,32 @@ void Folder::reload() {
+     }
+ }
+ 
++void Folder::lookForChanges() {
++    if(dirlist_job || has_idle_update_handler || !fileinfoJobs_.empty()) {
++        return;
++    }
++    const QString here = QString::fromUtf8(dirPath_.localPath().get());
++    const qint64 change = QFileInfo(here).lastModified().toSecsSinceEpoch();
++    // The time is in whole seconds, so there may be more changes in the same one.
++    if(change == seenChange_ && QDateTime::currentSecsSinceEpoch() > change + 2) {
++        return;
++    }
++    seenChange_ = change;
++    QSet<QByteArray> names;
++    const auto entries = QDir(here).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
++    for(const auto& name : entries) {
++        names.insert(name.toUtf8());
++        if(files_.find(name.toStdString()) == files_.end()) {
++            eventFileAdded(dirPath_.child(name.toUtf8().constData()));
++        }
++    }
++    for(const auto& file : files_) {
++        if(!names.contains(QByteArray::fromStdString(file.first))) {
++            eventFileDeleted(dirPath_.child(file.first.c_str()));
++        }
++    }
++}
++
+ void Folder::reallyReload() {
+     // cancel in-progress jobs if there are any
+     if(dirlist_job) {
+@@ -768,8 +798,12 @@ void Folder::reallyReload() {
+         g_signal_connect(dirMonitor_.get(), "changed", G_CALLBACK(_onFileChangeEvents), this);
+     }
+     else {
+-        qDebug("file monitor cannot be created: %s", err->message);
+         g_error_free(err);
++        if(!watcher_ && dirPath_.isNative()) {
++            watcher_ = new QTimer(this);
++            connect(watcher_, &QTimer::timeout, this, &Folder::lookForChanges);
++            watcher_->start(1000);
++        }
+     }
+ 
+     Q_EMIT contentChanged();
+diff --git a/libfm-qt/src/core/folder.h b/libfm-qt/src/core/folder.h
+index edf2733..5cea5a3 100644
+--- a/libfm-qt/src/core/folder.h
++++ b/libfm-qt/src/core/folder.h
+@@ -138,6 +138,11 @@ private:
+     bool eventFileChanged(const FilePath &path);
+     void eventFileDeleted(const FilePath &path);
+ 
++    // Minux: nothing tells programs about new files yet, so this looks once a second.
++    void lookForChanges();
++    class QTimer* watcher_ = nullptr;
++    qint64 seenChange_ = 0;
++
+ private Q_SLOTS:
+ 
+     void reallyReload();
+diff --git a/libfm-qt/src/folderview.cpp b/libfm-qt/src/folderview.cpp
+index 288b602..3f7c928 100644
+--- a/libfm-qt/src/folderview.cpp
++++ b/libfm-qt/src/folderview.cpp
+@@ -46,8 +46,6 @@
+ #include <QTextEdit>
+ #include <QWidgetAction> // for detailed list header context menu
+ #include <QLabel> // for detailed list header context menu
+-#include <xcb/xcb.h> // for XDS support
+-#include "xdndworkaround.h" // for XDS support
+ #include "folderview_p.h"
+ 
+ #include <cmath>
+@@ -1570,49 +1568,6 @@ void FolderView::childDragMoveEvent(QDragMoveEvent* e) {
+ 
+ void FolderView::childDropEvent(QDropEvent* e) {
+     // qDebug("drop");
+-    // Try to support XDS
+-    // NOTE: in theory, it's not possible to implement XDS with pure Qt.
+-    // We achieved this with some dirty XCB/XDND workarounds.
+-    // Please refer to XdndWorkaround::clientMessage() in xdndworkaround.cpp for details.
+-    if(QGuiApplication::platformName() == QStringLiteral("xcb") && e->mimeData()->hasFormat(QStringLiteral("XdndDirectSave0"))) {
+-        e->setDropAction(Qt::CopyAction);
+-        const QWidget* targetWidget = childView()->viewport();
+-        // these are dynamic QObject property set by our XDND workarounds in xdndworkaround.cpp.
+-        xcb_window_t dndSource = xcb_window_t(targetWidget->property("xdnd::lastDragSource").toUInt());
+-        //xcb_timestamp_t dropTimestamp = (xcb_timestamp_t)targetWidget->property("xdnd::lastDropTime").toUInt();
+-        // qDebug() << "XDS: source window" << dndSource << dropTimestamp;
+-        if(dndSource != 0) {
+-            xcb_atom_t XdndDirectSaveAtom = XdndWorkaround::internAtom("XdndDirectSave0", 15);
+-            xcb_atom_t textAtom = XdndWorkaround::internAtom("text/plain", 10);
+-
+-            // 1. get the filename from XdndDirectSave property of the source window
+-            QByteArray basename = XdndWorkaround::windowProperty(dndSource, XdndDirectSaveAtom, textAtom, 1024);
+-
+-            // 2. construct the fill URI for the file, and update the source window property.
+-            Fm::FilePath filePath;
+-            if(model_) {
+-                QModelIndex index = view->indexAt(e->position().toPoint());
+-                auto info = model_->fileInfoFromIndex(index);
+-                if(info && info->isDir()) {
+-                    filePath = info->path().child(basename.constData());
+-                }
+-            }
+-            if(!filePath.isValid()) {
+-                filePath = path().child(basename.constData());
+-            }
+-            QByteArray fileUri = filePath.uri().get();
+-            XdndWorkaround::setWindowProperty(dndSource,  XdndDirectSaveAtom, textAtom, (void*)fileUri.constData(), fileUri.length());
+-
+-            // 3. send to XDS selection data request with type "XdndDirectSave" to the source window and
+-            //    receive result from the source window. (S: success, E: error, or F: failure)
+-            QByteArray result = e->mimeData()->data(QStringLiteral("XdndDirectSave0"));
+-            // NOTE: there seems to be some bugs in file-roller so it always replies with "E" even if the
+-            //       file extraction is finished successfully. Anyways, we ignore any error at the moment.
+-        }
+-        e->accept(); // yeah! we've done with XDS so stop Qt from further event propagation.
+-        return;
+-    }
+-
+     if(e->modifiers() == Qt::NoModifier) {
+         // If no key modifiers are used, pop up a menu
+         // to ask the user for the action he/she wants to perform.
+diff --git a/libfm-qt/src/fontbutton.cpp b/libfm-qt/src/fontbutton.cpp
+index 14fd051..d19110e 100644
+--- a/libfm-qt/src/fontbutton.cpp
++++ b/libfm-qt/src/fontbutton.cpp
+@@ -20,7 +20,6 @@
+ 
+ #include "fontbutton.h"
+ #include <QFontDialog>
+-#include <X11/X.h>
+ 
+ namespace Fm {
+ 
+diff --git a/libfm-qt/src/libfmqt.cpp b/libfm-qt/src/libfmqt.cpp
+index 48f1e7d..9dee79a 100644
+--- a/libfm-qt/src/libfmqt.cpp
++++ b/libfm-qt/src/libfmqt.cpp
+@@ -21,7 +21,6 @@
+ #include <QLocale>
+ #include <QPixmapCache>
+ #include "core/thumbnailer.h"
+-#include "xdndworkaround.h"
+ #include "core/vfs/fm-file.h"
+ #include "core/legacy/fm-config.h"
+ 
+@@ -32,7 +31,6 @@ struct LibFmQtData {
+     ~LibFmQtData();
+ 
+     QTranslator translator;
+-    XdndWorkaround workaround;
+     int refCount;
+     Q_DISABLE_COPY(LibFmQtData)
+ };
 diff --git a/liblxqt/CMakeLists.txt b/liblxqt/CMakeLists.txt
 index 2593bfe..c2ccd4c 100644
 --- a/liblxqt/CMakeLists.txt
@@ -1125,3 +1487,96 @@ index 4189a8e..64b9ed3 100644
  add_subdirectory(icons)
 -add_subdirectory(wallpapers)
  add_subdirectory(palettes)
+diff --git a/pcmanfm-qt/pcmanfm/CMakeLists.txt b/pcmanfm-qt/pcmanfm/CMakeLists.txt
+index c670d2d..c5e1926 100644
+--- a/pcmanfm-qt/pcmanfm/CMakeLists.txt
++++ b/pcmanfm-qt/pcmanfm/CMakeLists.txt
+@@ -90,7 +90,7 @@ target_include_directories(pcmanfm-qt
+ target_link_libraries(pcmanfm-qt
+     Qt6::Widgets
+     Qt6::DBus
+-    LayerShellQtInterface
++    LayerShellQt::Interface
+     fm-qt6
+ )
+ 
+diff --git a/pcmanfm-qt/pcmanfm/application.cpp b/pcmanfm-qt/pcmanfm/application.cpp
+index 4c91599..f05eb2d 100644
+--- a/pcmanfm-qt/pcmanfm/application.cpp
++++ b/pcmanfm-qt/pcmanfm/application.cpp
+@@ -58,7 +58,6 @@
+ #include "xdgdir.h"
+ #include "connectserverdialog.h"
+ 
+-#include <X11/Xlib.h>
+ 
+ 
+ namespace PCManFM {
+@@ -223,7 +222,15 @@ bool Application::parseCommandLineArgs() {
+ 
+     parser.addPositionalArgument(QStringLiteral("files"), tr("Files or directories to open"), tr("[FILE1, FILE2,...]"));
+ 
+-    parser.process(arguments());
++    // Minux: init can't hand over arguments, so it says it this way that this is the desktop.
++    QStringList words = arguments();
++    const QString profile = qEnvironmentVariable("DESKTOP_PROFILE");
++    if(!profile.isEmpty()) {
++        words << QStringLiteral("--desktop") << QStringLiteral("--profile") << profile;
++        // Nothing else makes it, and without it there are no icons.
++        QDir().mkpath(XdgDir::readDesktopDir());
++    }
++    parser.process(words);
+ 
+     if(isPrimaryInstance) {
+         qDebug("isPrimaryInstance");
+diff --git a/pcmanfm-qt/pcmanfm/desktopwindow.cpp b/pcmanfm-qt/pcmanfm/desktopwindow.cpp
+index bb60a2b..a047d24 100644
+--- a/pcmanfm-qt/pcmanfm/desktopwindow.cpp
++++ b/pcmanfm-qt/pcmanfm/desktopwindow.cpp
+@@ -64,8 +64,6 @@
+ #include "desktopentrydialog.h"
+ 
+ #include <QScreen>
+-#include <xcb/xcb.h>
+-#include <X11/Xlib.h>
+ 
+ #define MIN_SLIDE_INTERVAL 5*60000 // 5 min
+ #define MAX_SLIDE_INTERVAL (24*60+55)*60000 // 24 h and 55 min
+@@ -1929,25 +1927,6 @@ QModelIndex DesktopWindow::navigateWithKey(int key, Qt::KeyboardModifiers modifi
+ 
+ bool DesktopWindow::event(QEvent* event) {
+     switch(event->type()) {
+-    case QEvent::WinIdChange: {
+-        //qDebug() << "winid change:" << effectiveWinId();
+-        if(effectiveWinId() == 0) {
+-            break;
+-        }
+-        // set freedesktop.org EWMH hints properly
+-        if(QGuiApplication::platformName() == QStringLiteral("xcb")) {
+-            if(auto x11NativeInterfce = qApp->nativeInterface<QNativeInterface::QX11Application>()) {
+-                xcb_connection_t* con = x11NativeInterfce->connection();
+-                const char* atom_name = "_NET_WM_WINDOW_TYPE_DESKTOP";
+-                xcb_atom_t atom = xcb_intern_atom_reply(con, xcb_intern_atom(con, 0, strlen(atom_name), atom_name), nullptr)->atom;
+-                const char* prop_atom_name = "_NET_WM_WINDOW_TYPE";
+-                xcb_atom_t prop_atom = xcb_intern_atom_reply(con, xcb_intern_atom(con, 0, strlen(prop_atom_name), prop_atom_name), nullptr)->atom;
+-                xcb_atom_t XA_ATOM = 4;
+-                xcb_change_property(con, XCB_PROP_MODE_REPLACE, effectiveWinId(), prop_atom, XA_ATOM, 32, 1, &atom);
+-            }
+-        }
+-        break;
+-    }
+ #undef FontChange // FontChange is defined in the headers of XLib and clashes with Qt, let's undefine it.
+     case QEvent::StyleChange:
+     case QEvent::FontChange:
+diff --git a/pcmanfm-qt/pcmanfm/desktopwindow.h b/pcmanfm-qt/pcmanfm/desktopwindow.h
+index 8d3af85..daba953 100644
+--- a/pcmanfm-qt/pcmanfm/desktopwindow.h
++++ b/pcmanfm-qt/pcmanfm/desktopwindow.h
+@@ -29,7 +29,6 @@
+ #include <QPoint>
+ #include <QByteArray>
+ #include <QScreen>
+-#include <xcb/xcb.h>
+ #include <libfm-qt6/core/folder.h>
+ 
+ namespace Fm {

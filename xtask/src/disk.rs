@@ -212,3 +212,70 @@ pub fn check(path: &Path, was_in_use: bool) -> Result<()> {
         _ => Err(format!("e2fsck: {text}").into()),
     }
 }
+
+/// Makes sure that none of these texts is anywhere on a disk, not even in what is free there.
+pub fn check_hidden(path: &Path, hidden: &[&str]) -> Result<()> {
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    let disk = fs::read(path)?;
+    for text in hidden {
+        if memchr::memmem::find(&disk, text.as_bytes()).is_some() {
+            return Err(format!("{text:?} is on the disk for everyone to read").into());
+        }
+    }
+    Ok(())
+}
+
+/// Reads the container of someone's encrypted home.
+struct Home<'a> {
+    disk: Ext2<'a, Image>,
+    file: u32,
+}
+
+impl homes::Storage for Home<'_> {
+    fn read(&mut self, at: u64, to: &mut [u8]) -> std::result::Result<(), homes::Failure> {
+        let length = to.len();
+        let copy = |at: usize, part: &[u8]| to[at..][..part.len()].copy_from_slice(part);
+        match self.disk.read(self.file, at, length, copy) {
+            Ok(count) if count == length => Ok(()),
+            _ => Err(homes::Failure::Broken),
+        }
+    }
+
+    fn write(&mut self, _: u64, _: &[u8]) -> std::result::Result<(), homes::Failure> {
+        Err(homes::Failure::Broken)
+    }
+
+    fn flush(&mut self) -> std::result::Result<(), homes::Failure> {
+        Err(homes::Failure::Broken)
+    }
+}
+
+/// The key for a home on a disk that may be in use.
+pub fn home_key(path: &Path, user: &str, password: &str) -> Result<homes::Key> {
+    let failed = |problem| format!("can't find the home of {user}: {problem:?}");
+    let copy = path.with_extension("key");
+    fs::copy(path, &copy)?;
+    let file = File::options().read(true).write(true).open(&copy)?;
+    fs::remove_file(copy)?;
+    let mut slots = vec![Slot::EMPTY; 256];
+    let mut disk = Ext2::open(Image::new(file, 0), BLOCKS, &mut slots).map_err(failed)?;
+    let mut place = ROOT;
+    for name in ["lib", "homes", &format!("{user}{}", homes::ENDING)] {
+        let found = disk.find(place, name.as_bytes()).map_err(failed)?;
+        place = found.ok_or_else(|| format!("there is no {name}"))?;
+    }
+    let mut home = Home { disk, file: place };
+    let key = homes::unlock(&mut home, password.as_bytes());
+    Ok(key.map_err(|problem| format!("can't unlock the home of {user}: {problem:?}"))?)
+}
+
+/// Where a part of a secret is in a copy of the computer's memory. A quarter of a key would
+/// already help someone.
+pub fn find_parts(memory: &[u8], secret: &[u8]) -> Vec<usize> {
+    let parts = secret.chunks_exact(16);
+    parts
+        .flat_map(|part| memchr::memmem::find_iter(memory, part).collect::<Vec<_>>())
+        .collect()
+}

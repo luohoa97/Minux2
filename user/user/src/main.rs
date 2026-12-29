@@ -20,6 +20,11 @@ use zeroize::Zeroize;
 
 rt::entry!(main);
 
+const ENCRYPTS: &str =
+    "The password encrypts the user's files. Without it, nobody can ever read them
+again. Minux can't reset it, so write it down somewhere safe.
+";
+
 unsafe extern "C" {
     fn read(file: c_int, to: *mut c_void, length: usize) -> isize;
     fn tcgetattr(file: c_int, modes: *mut Modes) -> c_int;
@@ -91,7 +96,15 @@ fn show(accounts: Accounts, results: Text) -> Outcome {
             ""
         };
         let name = listed.user.name;
-        let line = line!("{here} {:MAX_NAME$} {password}{manages}\n", name.as_str());
+        let encrypted = if has(flags::ENCRYPTED) {
+            ", encrypted home"
+        } else {
+            ""
+        };
+        let line = line!(
+            "{here} {:MAX_NAME$} {password}{encrypted}{manages}\n",
+            name.as_str()
+        );
         let _ = results.print(line.as_str().as_bytes());
     }
     if any {
@@ -113,6 +126,7 @@ fn add(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
     if accounts.list().any(|listed| listed.user.name == name) {
         return explain(Ok(Answer::Exists));
     }
+    let _ = problems.print(ENCRYPTS.as_bytes());
     let password = new_password(problems)?;
     let what = ADD;
     with_yes(Action { name, what, flags }, || {
@@ -155,6 +169,11 @@ fn change_password(accounts: Accounts, problems: Text) -> Outcome {
         0 => Password::EMPTY,
         _ => Password::ask("Password now: ", problems)?,
     };
+    let about = match me.flags & flags::ENCRYPTED {
+        0 => "This only guards the login. Your files are not encrypted.\n",
+        _ => ENCRYPTS,
+    };
+    let _ = problems.print(about.as_bytes());
     let new = new_password(problems)?;
     explain(accounts.set_password(old.bytes(), new.bytes()))
 }
@@ -277,6 +296,7 @@ fn explain(answer: Result<Answer, abi::Error>) -> Outcome {
         Ok(Answer::NotConfirmed) => "nothing here can ask you whether you want that",
         Ok(Answer::TooOften) => "too many wrong passwords. Try it again later",
         Ok(Answer::HomeStays) => "the user is gone, but some of their files are still there",
+        Ok(Answer::NeedsPassword) => "your files are encrypted, so there must be a password",
         Err(_) => "the service for accounts doesn't answer",
     })
 }

@@ -1,6 +1,8 @@
 //! Which blocks and inodes are taken.
 
-use crate::{BITS, Disk, Ext2, INODES_START, Problem, Result, cache::Kind, get16, get32, put16};
+use crate::{
+    BITS, Disk, Ext2, INODES_START, Problem, Result, Room, cache::Kind, get16, get32, put16,
+};
 
 /// Where the parts of a group of blocks are.
 #[derive(Clone, Copy)]
@@ -88,12 +90,17 @@ impl<D: Disk> Ext2<'_, D> {
         for i in 0..=self.groups {
             let group = (self.look_at / size + i) % self.groups;
             let first = group * size;
-            let start = if i == 0 { self.look_at % size } else { 0 };
+            let mut start = if i == 0 { self.look_at % size } else { 0 };
             let end = size.min(self.blocks - first);
             let map = self.group(group)?.block_map;
-            if let Some(bit) = self.take(map, start, end)? {
-                self.count(group, FREE_BLOCKS, -1)?;
+            while let Some(bit) = self.take(map, start, end)? {
                 let block = first + bit;
+                if let Room::NoneBefore(next) = self.cache.disk.prepare(block)? {
+                    self.give_back(map, bit)?;
+                    start = next.saturating_sub(first).max(bit + 1);
+                    continue;
+                }
+                self.count(group, FREE_BLOCKS, -1)?;
                 self.look_at = (block + 1) % self.blocks;
                 return Ok(block);
             }
