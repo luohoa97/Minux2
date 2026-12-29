@@ -369,6 +369,8 @@ space
 memory 64
 network internet
 directory /usr/share/netsurf read
+directory /usr/share/fonts read
+directory /etc/fonts read
 directory /usr/share/certificates read
 directory /etc/certificates read
 directory /var/users/me/.netsurf write
