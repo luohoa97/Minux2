@@ -230,7 +230,8 @@ pub struct Service<'a> {
     /// `file` doesn't count.
     pub loaded: Option<&'a str>,
     pub argument: u64,
-    /// Everything it has comes from this many frames, its extra memory included.
+    /// Everything it has comes from this many frames, its extra memory included. Only its
+    /// table of handles comes on top.
     pub frames: u64,
     /// It starts once all of these are ready.
     pub uses: &'a [Use<'a>],
