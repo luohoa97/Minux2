@@ -200,9 +200,10 @@ pub const ACCEPT_CAPABILITY: u64 = 1 << 8;
 pub const OWN_TABLE: u64 = u64::MAX;
 
 /// How many handles a program has.
-pub const HANDLES: usize = 128;
+pub const HANDLES: usize = 256;
 pub const FRAME_SIZE: u64 = 4096;
-/// How many frames a thread takes. Every other object but untyped memory takes one.
+/// How many frames a thread takes. A table of capabilities takes two, and every other
+/// object but untyped memory one.
 pub const THREAD_FRAMES: u64 = 4;
 
 pub const MAX_LOG: usize = 256;

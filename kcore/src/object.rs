@@ -52,6 +52,20 @@ pub enum Kind {
 /// A thread's frames hold its kernel stack.
 pub const THREAD_FRAMES: u32 = 4;
 
+/// A table of capabilities has room for 256 of them.
+pub const TABLE_FRAMES: u32 = 2;
+
+impl Kind {
+    /// How many frames an object takes. Regions of untyped memory have any size.
+    pub const fn frames(self) -> u32 {
+        match self {
+            Self::Thread => THREAD_FRAMES,
+            Self::Capabilities => TABLE_FRAMES,
+            _ => 1,
+        }
+    }
+}
+
 /// The smallest region: its own frame, and one to use.
 const SMALLEST_REGION: u32 = 2;
 
@@ -153,8 +167,7 @@ impl<'a> Objects<'a> {
         let frames = match kind {
             Kind::Untyped if size < SMALLEST_REGION => return Err(RetypeError::BadSize),
             Kind::Untyped => size,
-            Kind::Thread => THREAD_FRAMES,
-            _ => 1,
+            _ => kind.frames(),
         };
         let (size, used) = self.region(region);
         if frames > size - used {
@@ -172,7 +185,7 @@ impl<'a> Objects<'a> {
             },
             _ => Use::Object { kind, bits: 0 },
         };
-        if kind == Kind::Thread {
+        if kind != Kind::Untyped {
             for rest in first + 1..first + frames {
                 self.records[rest as usize].what = Use::Rest;
             }
@@ -472,10 +485,7 @@ mod proofs {
     fn extent(record: &Record) -> usize {
         match record.what {
             Use::Untyped { size, .. } => size as usize,
-            Use::Object {
-                kind: Kind::Thread, ..
-            } => THREAD_FRAMES as usize,
-            Use::Object { .. } => 1,
+            Use::Object { kind, .. } => kind.frames() as usize,
             Use::Reserved | Use::Unused | Use::Rest => 0,
         }
     }
@@ -503,19 +513,17 @@ mod proofs {
                     }
                 }
                 Use::Object {
-                    kind: Kind::Thread, ..
-                } => {
-                    if !valid {
-                        return false;
-                    }
-                    for j in i + 1..i + THREAD_FRAMES as usize {
-                        valid &= records[j].what == Use::Rest;
-                    }
-                }
-                Use::Object {
                     kind: Kind::Untyped,
                     ..
                 } => valid = false,
+                Use::Object { kind, .. } => {
+                    if !valid {
+                        return false;
+                    }
+                    for j in i + 1..i + kind.frames() as usize {
+                        valid &= records[j].what == Use::Rest;
+                    }
+                }
                 _ => {}
             }
         }

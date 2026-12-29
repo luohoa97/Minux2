@@ -11,12 +11,12 @@ use abi::Error;
 use kcore::{
     capability::{Capability, CopyError, LookupError, Object, Rights, Span, Table, TableFull},
     frame::{FRAME_SIZE, Frame},
-    object::{Kind, ObjectId, Objects, ResetError, RetypeError, THREAD_FRAMES},
+    object::{Kind, ObjectId, Objects, ResetError, RetypeError, TABLE_FRAMES},
 };
 
 pub type Capabilities = Table<{ abi::HANDLES }>;
 
-const _: () = assert!(size_of::<Capabilities>() <= FRAME_SIZE as usize);
+const _: () = assert!(size_of::<Capabilities>() <= TABLE_FRAMES as usize * FRAME_SIZE as usize);
 
 /// Where the pixels of the screen are.
 #[derive(Clone, Copy)]
@@ -134,20 +134,20 @@ impl Kernel {
             })?;
         // Zeros, so that no program sees what was there before, and so that
         // page tables start out empty.
-        let frames = if kind == Kind::Thread {
-            THREAD_FRAMES
-        } else {
-            1
-        };
+        let frames = kind.frames();
         let start = self.memory.pointer::<u8>(id.frame());
         // SAFETY: the frames were unused, and the direct map covers them.
         unsafe { start.write_bytes(0, frames as usize * FRAME_SIZE as usize) };
         match kind {
             // SAFETY: the frame is new and all zeros.
             Kind::Space => unsafe { self.space.prepare_user(id.frame()) },
-            // SAFETY: the frame is new, and large and aligned enough.
+            // SAFETY: the frames are new, and large and aligned enough.
             Kind::Capabilities => unsafe {
-                start.cast::<Capabilities>().write(Table::new());
+                // A copy of that, because a table is large for a kernel stack.
+                static EMPTY: Capabilities = Table::new();
+                start
+                    .cast::<Capabilities>()
+                    .copy_from_nonoverlapping(&EMPTY, 1);
             },
             _ => {}
         }

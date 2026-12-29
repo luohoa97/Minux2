@@ -49,7 +49,7 @@ pub struct Child {
 
 /// How much memory [`Child::load`] takes at most, in frames.
 pub fn frames_for(file: &[u8]) -> Result<u64, LoadError> {
-    const REGISTERS_AND_TABLES: u64 = 24;
+    const REGISTERS_AND_TABLES: u64 = 25;
     let elf = Elf::parse(file).map_err(|_| LoadError::BadProgram)?;
     let pages = |range: core::ops::Range<u64>| (range.end - range.start).div_ceil(FRAME_SIZE);
     let pages: u64 = elf.segments().map(|segment| pages(segment.pages())).sum();
