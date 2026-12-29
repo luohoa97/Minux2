@@ -9,6 +9,7 @@
 #![no_std]
 
 pub mod files;
+mod float;
 mod heap;
 mod jump;
 mod posix;

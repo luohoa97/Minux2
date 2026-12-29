@@ -1,0 +1,23 @@
+[package]
+name = "ctests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ctests"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+libc-shim = { path = "../libc-shim" }
+pixman = { path = "../pixman" }
+rt = { path = "../rt" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

@@ -38,6 +38,12 @@ int fprintf(FILE *file, const char *format, ...) __attribute__((format(printf, 2
 int dprintf(int file, const char *format, ...) __attribute__((format(printf, 2, 3)));
 int snprintf(char *to, size_t size, const char *format, ...)
     __attribute__((format(printf, 3, 4)));
+int sprintf(char *to, const char *format, ...) __attribute__((format(printf, 2, 3)));
+int asprintf(char **result, const char *format, ...) __attribute__((format(printf, 2, 3)));
+int vprintf(const char *format, va_list arguments);
+int vdprintf(int file, const char *format, va_list arguments);
+int vsprintf(char *to, const char *format, va_list arguments);
+int vasprintf(char **result, const char *format, va_list arguments);
 int vfprintf(FILE *file, const char *format, va_list arguments);
 int vsnprintf(char *to, size_t size, const char *format, va_list arguments);
 int sscanf(const char *from, const char *format, ...) __attribute__((format(scanf, 2, 3)));

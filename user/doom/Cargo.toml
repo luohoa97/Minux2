@@ -16,5 +16,8 @@ libc-shim = { path = "../libc-shim" }
 rt = { path = "../rt" }
 window = { path = "../window" }
 
+[build-dependencies]
+build-c = { path = "../build-c" }
+
 [lints]
 workspace = true

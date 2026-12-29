@@ -1,5 +1,5 @@
-//! `printf`: flags, widths and precisions with `d i u o x X c s p f F %`. There is
-//! no `e`, `g`, `a` or `n`.
+//! `printf`: flags, widths and precisions with `d i u o x X c s p f F e E g G %`.
+//! There is no `a`, `n` or `long double`.
 
 use core::{
     ffi::{CStr, VaList, c_char},
@@ -160,7 +160,9 @@ unsafe fn directive(out: Output, rest: &mut &[u8], arguments: &mut VaList) -> Re
                 spec.integer(out, prefix, value, base, kind == b'X');
             }
             b'p' => spec.integer(out, b"0x", arguments.next_arg::<u64>(), 16, false),
-            b'f' | b'F' => spec.fraction(out, arguments.next_arg::<f64>()),
+            b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => {
+                spec.fraction(out, arguments.next_arg::<f64>(), kind);
+            }
             _ => return Err(Unknown),
         }
     }
@@ -209,27 +211,21 @@ impl Spec {
         );
     }
 
-    fn fraction(&self, out: Output, value: f64) {
-        /// The longest number has 309 digits before the point.
-        const ROOM: usize = 512;
-        struct Text([u8; ROOM], usize);
-        impl Write for Text {
-            fn write_str(&mut self, text: &str) -> core::fmt::Result {
-                let place = self.0.get_mut(self.1..self.1 + text.len());
-                place
-                    .ok_or(core::fmt::Error)?
-                    .copy_from_slice(text.as_bytes());
-                self.1 += text.len();
-                Ok(())
-            }
-        }
+    fn fraction(&self, out: Output, value: f64, kind: u8) {
+        let size = value.abs();
         let mut text = Text([0; ROOM], 0);
         let digits = self.precision.unwrap_or(6).min(100);
-        let _ = match value.abs() {
-            size if size.is_nan() => write!(text, "nan"),
-            size if size.is_infinite() => write!(text, "inf"),
-            size => write!(text, "{size:.digits$}"),
+        // All of these fit.
+        let _ = match kind.to_ascii_lowercase() {
+            _ if size.is_nan() => write!(text, "nan"),
+            _ if size.is_infinite() => write!(text, "inf"),
+            b'f' => self.plain(&mut text, size, digits),
+            b'e' => self.scientific(&mut text, size, digits),
+            _ => self.shorter(&mut text, size, digits.max(1)),
         };
+        if kind.is_ascii_uppercase() {
+            text.0[..text.1].make_ascii_uppercase();
+        }
         let sign = if value.is_sign_negative() {
             Some(b'-')
         } else {
@@ -238,6 +234,86 @@ impl Spec {
         let zeros = self.zeros && value.is_finite();
         self.pad(out, sign.as_slice(), &text.0[..text.1], zeros);
     }
+
+    /// `%f`
+    fn plain(&self, text: &mut Text, size: f64, digits: usize) -> core::fmt::Result {
+        write!(text, "{size:.digits$}")?;
+        if self.alternate && digits == 0 {
+            text.write_str(".")?;
+        }
+        Ok(())
+    }
+
+    /// `%e`
+    fn scientific(&self, text: &mut Text, size: f64, digits: usize) -> core::fmt::Result {
+        let power = write_power_of_ten(text, size, digits)?;
+        if self.alternate && digits == 0 {
+            text.write_str(".")?;
+        }
+        let sign = if power < 0 { '-' } else { '+' };
+        write!(text, "e{sign}{:02}", power.abs())
+    }
+
+    /// `%g`: whichever of the other two is better for this size, without zeros at
+    /// the end.
+    fn shorter(&self, text: &mut Text, size: f64, digits: usize) -> core::fmt::Result {
+        // Rounding can lead to one digit more, so this has to round first.
+        let power = write_power_of_ten(text, size, digits - 1)?;
+        let is_scientific = power < -4 || power >= digits as i32;
+        if !is_scientific {
+            text.1 = 0;
+            let digits = (digits as i32 - 1 - power) as usize;
+            write!(text, "{size:.digits$}")?;
+        }
+        let has_point = text.0[..text.1].contains(&b'.');
+        if self.alternate {
+            if !has_point {
+                text.write_str(".")?;
+            }
+        } else if has_point {
+            while text.0[text.1 - 1] == b'0' {
+                text.1 -= 1;
+            }
+            if text.0[text.1 - 1] == b'.' {
+                text.1 -= 1;
+            }
+        }
+        if is_scientific {
+            let sign = if power < 0 { '-' } else { '+' };
+            write!(text, "e{sign}{:02}", power.abs())?;
+        }
+        Ok(())
+    }
+}
+
+/// The longest number has 309 digits before the point.
+const ROOM: usize = 512;
+
+struct Text([u8; ROOM], usize);
+
+impl Write for Text {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        let place = self.0.get_mut(self.1..self.1 + text.len());
+        place
+            .ok_or(core::fmt::Error)?
+            .copy_from_slice(text.as_bytes());
+        self.1 += text.len();
+        Ok(())
+    }
+}
+
+/// Writes a number between 1 and 10 to the empty text. Returns the power of ten
+/// that it must be multiplied with.
+fn write_power_of_ten(text: &mut Text, size: f64, digits: usize) -> Result<i32, core::fmt::Error> {
+    // Rust writes 1500 as `1.5e3`.
+    write!(text, "{size:.digits$e}")?;
+    let all = &text.0[..text.1];
+    let at = all.iter().position(|b| *b == b'e');
+    let at = at.ok_or(core::fmt::Error)?;
+    let power = str::from_utf8(&all[at + 1..]).ok();
+    let power = power.and_then(|power| power.parse().ok());
+    text.1 = at;
+    power.ok_or(core::fmt::Error)
 }
 
 fn repeat(out: Output, byte: u8, mut count: usize) {

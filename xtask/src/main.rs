@@ -95,6 +95,10 @@ impl Test {
         absolute_mouse: false,
         doom: false,
     };
+
+    fn has_c_tests(&self) -> bool {
+        self.options.contains("init=ctests")
+    }
 }
 
 /// A test in the `tests` program, by its number there.
@@ -131,6 +135,18 @@ macro_rules! ipc_test {
             name: concat!($name, slow!()),
             options: concat!("init=tests exit slow-ipc argument=", $number),
             output: &["all as expected", "\n0 fast switches"],
+            ..Test::DEFAULT
+        }
+    };
+}
+
+/// A test in the `ctests` program, by its number there.
+macro_rules! c_test {
+    ($name:literal, $number:literal $(, $output:literal)*) => {
+        Test {
+            name: $name,
+            options: concat!("init=ctests exit argument=", $number),
+            output: &[$($output,)* "all as expected"],
             ..Test::DEFAULT
         }
     };
@@ -354,6 +370,23 @@ const TESTS: &[Test] = &[
     program_test!("devices", 23),
     program_test!("screen", 24),
     program_test!("files", 25),
+    c_test!(
+        "c-library",
+        1,
+        "printf says 42 0.50 ok",
+        "fprintf says 42 0.50 ok"
+    ),
+    // The checksums are what Pixman 0.46.4 gets on Linux.
+    c_test!(
+        "c-pixman",
+        2,
+        "operators a3c2c39d",
+        "transforms e19a77d0",
+        "linear 950ce47d",
+        "radial 58be9385",
+        "conical fc594450",
+        "shapes efa8c586"
+    ),
     Test {
         name: "services",
         options: "exit argument=1",
@@ -785,7 +818,7 @@ fn normal_image(name: &str, options: &str) -> Result<PathBuf> {
     // The other two don't have windows.
     let doom = options.is_empty();
     build_guest(options == BLOOD_OPTIONS, doom)?;
-    image(name, options, doom)
+    image(name, options, doom, false)
 }
 
 /// Whether QEMU can run Minux directly on this computer's CPU. Tests never do, so
@@ -853,9 +886,15 @@ fn test(name: &str) -> Result<()> {
         "libc-core",
     ]))?;
     build_guest(true, tests.iter().any(|test| test.doom))?;
+    if tests.iter().any(|test| test.has_c_tests()) {
+        build(&[C_TESTS])?;
+    }
     let isos = tests
         .iter()
-        .map(|test| image(&format!("test-{}", test.name), test.options, test.doom))
+        .map(|test| {
+            let name = format!("test-{}", test.name);
+            image(&name, test.options, test.doom, test.has_c_tests())
+        })
         .collect::<Result<Vec<_>>>()?;
     // Each test is its own single-CPU virtual machine, so they run in parallel.
     // No more than there are CPUs, or the time limit would measure how busy this
@@ -1064,6 +1103,9 @@ const EMBEDDED: &[&str] = &[
 
 /// Programs that the kernel can start first.
 const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
+
+/// The same, but only in the images of its own tests, because it's large.
+const C_TESTS: &str = "ctests";
 
 const TARGET: &str = "x86_64-unknown-none";
 
@@ -1330,7 +1372,7 @@ impl Picture {
 }
 
 /// Packs the built kernel into a bootable ISO.
-fn image(name: &str, options: &str, doom: bool) -> Result<PathBuf> {
+fn image(name: &str, options: &str, doom: bool, c_tests: bool) -> Result<PathBuf> {
     let target = root().join("target");
     let limine = limine(&target)?;
     let files = target.join("images").join(name);
@@ -1342,6 +1384,11 @@ fn image(name: &str, options: &str, doom: bool) -> Result<PathBuf> {
         )?;
     }
     let mut modules = FIRST_PROGRAMS.to_vec();
+    if c_tests {
+        let program = target.join(TARGET).join("release").join(C_TESTS);
+        fs::copy(program, files.join("boot").join(C_TESTS))?;
+        modules.push(C_TESTS);
+    }
     if doom {
         let program = target.join(TARGET).join("release/doom");
         fs::copy(program, files.join("boot/doom"))?;

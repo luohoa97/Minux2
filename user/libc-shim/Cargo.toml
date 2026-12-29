@@ -12,6 +12,7 @@ doctest = false
 [dependencies]
 abi = { path = "../../abi" }
 libc-core = { path = "core" }
+libm = { version = "0.2", default-features = false }
 rt = { path = "../rt" }
 
 [lints]

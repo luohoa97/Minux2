@@ -1,0 +1,77 @@
+//! Runs instead of init, to test the C library and the C libraries on top of it.
+//! The argument picks a test. Exit code 0 means that it passed.
+//!
+//! The tests are C code in `c/`, because C code passes some values in other
+//! registers than Rust code here. It also builds on Linux, see `c/tests.h`.
+
+#![no_std]
+#![no_main]
+
+use abi::init;
+use core::cell::RefCell;
+use pixman as _;
+use rt::{Log, object::make_region};
+
+rt::entry!(main);
+
+const LOG: Log = Log(init::LOG);
+/// Memory for the C library, in frames.
+const MEMORY: u64 = 4096;
+
+unsafe extern "C" {
+    safe fn test_library() -> i32;
+    safe fn test_pictures() -> i32;
+}
+
+fn main(argument: usize) -> u64 {
+    let regions = argument as u64 >> 32 & 0xffff;
+    let mut handles = init::FIRST_REGION..init::FIRST_REGION + regions;
+    let Some(memory) = handles.find_map(|region| make_region(region, MEMORY).ok()) else {
+        return 2;
+    };
+    // SAFETY: nothing called a C function yet, and there is one thread.
+    if unsafe { libc_shim::init(init::SPACE, memory, print) }.is_err() {
+        return 3;
+    }
+    let failed = match argument as u32 {
+        1 => test_library(),
+        2 => test_pictures(),
+        _ => return 1,
+    };
+    if failed == 0 {
+        let _ = LOG.line(format_args!("all as expected"));
+    }
+    failed as u64
+}
+
+struct Line {
+    text: [u8; 200],
+    length: usize,
+}
+
+struct Shared(RefCell<Line>);
+
+// SAFETY: there is only one thread.
+unsafe impl Sync for Shared {}
+
+static LINE: Shared = Shared(RefCell::new(Line {
+    text: [0; 200],
+    length: 0,
+}));
+
+/// Logs whole lines. What is too long goes on in the next one.
+fn print(text: &[u8]) {
+    let mut line = LINE.0.borrow_mut();
+    for byte in text {
+        if *byte != b'\n' {
+            let end = line.length;
+            line.text[end] = *byte;
+            line.length += 1;
+        }
+        if *byte == b'\n' || line.length == line.text.len() {
+            let text = str::from_utf8(&line.text[..line.length]);
+            let _ = LOG.line(format_args!("{}", text.unwrap_or("not UTF-8")));
+            line.length = 0;
+        }
+    }
+}
