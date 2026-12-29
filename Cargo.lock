@@ -660,6 +660,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libjpeg"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+]
+
+[[package]]
 name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -766,6 +774,7 @@ dependencies = [
  "cairo",
  "curl",
  "libc-shim",
+ "libjpeg",
  "libpng",
  "libwayland",
  "pixman",

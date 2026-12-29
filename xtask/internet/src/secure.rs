@@ -51,6 +51,16 @@ const HOSTS: &[Host] = &[
         ..GOOD
     },
     Host {
+        name: "styles.example.com",
+        certificate_for: "styles.example.com",
+        ..GOOD
+    },
+    Host {
+        name: "pictures.example.com",
+        certificate_for: "pictures.example.com",
+        ..GOOD
+    },
+    Host {
         name: "old.example.com",
         certificate_for: "old.example.com",
         is_old: true,

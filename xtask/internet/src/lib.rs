@@ -57,6 +57,7 @@ const NEXT: &str = r#"<!DOCTYPE html>
 const LONG: &str = r#"<!DOCTYPE html>
 <html><head><title>A long page</title></head>
 <body style="background: #203050; color: white"><h1>Look below</h1>
+<p><img src="/picture.jpg" width="200" height="200"></p>
 <div style="height: 1500px"></div>
 <div style="height: 1500px; background: #a04080">Here is the end.</div></body></html>
 "#;
@@ -66,6 +67,38 @@ const STYLE: &str = "body { background: #ffe0a0 } .big { display: block; backgro
 const PICTURE: &[u8] =
     b"GIF89a\x01\0\x01\0\x80\0\0\xe0\x20\x30\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
 
+/// A page with many files from three hosts, as most pages have.
+fn many() -> String {
+    let mut page = "<!DOCTYPE html>\n<html><head><title>Many files</title>\n".to_owned();
+    for i in 0..3 {
+        page += &format!(
+            "<link rel=\"stylesheet\" href=\"https://styles.example.com/many/{i}.css\">\n"
+        );
+    }
+    page += "</head><body><h1>Many files</h1>\n<p>";
+    for i in 0..30 {
+        let host = ["www", "pictures"][i % 2];
+        page += &format!(
+            "<img src=\"https://{host}.example.com/many/{i}.jpg\" width=\"60\" height=\"60\">\n"
+        );
+    }
+    page += "<img src=\"https://pictures.example.com/many/large.jpg\" width=\"60\" height=\"60\">";
+    page + "</p></body></html>\n"
+}
+
+/// A page with as many tags as a long article.
+fn busy() -> String {
+    let mut page = LONG.split_once("<p>").expect("it has some").0.to_owned();
+    for i in 0..300 {
+        page += "<p>";
+        for j in 0..20 {
+            page += &format!("<b>{i}</b> <a href=\"/{j}\">{j}</a> ");
+        }
+        page += "</p>\n";
+    }
+    page + "</body></html>\n"
+}
+
 /// How to make things harder.
 #[derive(Clone, Copy, Default)]
 pub struct Trouble {
@@ -73,6 +106,8 @@ pub struct Trouble {
     pub lose_one_of: usize,
     /// Sends broken packets in between.
     pub nonsense: bool,
+    /// How long everything beyond the router takes there and back, in milliseconds.
+    pub delay: u64,
 }
 
 /// What `name` leads to, or nothing if there is no such name.
@@ -89,13 +124,15 @@ fn addresses(name: &str) -> Option<&'static [Ipv4Address]> {
 }
 
 const ADDRESS: EthernetAddress = EthernetAddress([0x52, 0x55, 10, 0, 2, 2]);
-const VISITORS: usize = 8;
+const VISITORS: usize = 32;
 
 /// The packets on the wire.
 #[derive(Default)]
 struct Wire {
     to_router: VecDeque<Vec<u8>>,
     to_guest: VecDeque<Vec<u8>>,
+    /// Those that are still on their way, and when they arrive.
+    late: VecDeque<(u64, Vec<u8>)>,
 }
 
 struct Visitor {
@@ -108,6 +145,8 @@ struct Visitor {
     out: Vec<u8>,
     /// Whether nothing else comes after that.
     done: bool,
+    /// Waits for another request after the answer.
+    stays: bool,
     /// Hangs up in the middle.
     rude: bool,
     /// Hangs up without saying over TLS that this was all.
@@ -122,6 +161,7 @@ pub struct Internet {
     names: SocketHandle,
     visitors: Vec<Visitor>,
     trouble: Trouble,
+    now: u64,
     packets: usize,
     visits: usize,
     /// How many times a guest asked for the address of anything.
@@ -152,14 +192,21 @@ impl Internet {
         };
         let (dhcp, names) = (listen(67), listen(53));
         let visitors = (0..2 * VISITORS).map(|i| {
-            let buffer = || tcp::SocketBuffer::new(vec![0; 64 << 10]);
+            let buffer = || tcp::SocketBuffer::new(vec![0; 256 << 10]);
+            let mut socket = tcp::Socket::new(buffer(), buffer());
+            // Real servers start faster than smoltcp does when it's careful. But it has to
+            // be, if packets get lost.
+            if trouble.lose_one_of == 0 {
+                socket.set_congestion_control(tcp::CongestionControl::None);
+            }
             Visitor {
-                socket: sockets.add(tcp::Socket::new(buffer(), buffer())),
+                socket: sockets.add(socket),
                 port: if i < VISITORS { 80 } else { 443 },
                 secure: None,
                 request: Vec::new(),
                 out: Vec::new(),
                 done: false,
+                stays: false,
                 rude: false,
                 curt: false,
             }
@@ -173,6 +220,7 @@ impl Internet {
             names,
             visitors,
             trouble,
+            now: 0,
             packets: 0,
             visits: 0,
             questions: 0,
@@ -198,7 +246,11 @@ impl Internet {
     /// Returns a packet for the guest.
     pub fn receive(&mut self) -> Option<Vec<u8>> {
         loop {
-            let packet = self.wire.to_guest.pop_front()?;
+            let late = &mut self.wire.late;
+            let packet = match late.pop_front_if(|(due, _)| *due <= self.now) {
+                Some((_, packet)) => packet,
+                None => self.wire.to_guest.pop_front()?,
+            };
             if !self.loses() {
                 return Some(packet);
             }
@@ -207,6 +259,7 @@ impl Internet {
 
     /// Answers everything. Call this now and then, with the time in milliseconds.
     pub fn poll(&mut self, now: u64) {
+        self.now = now;
         let now = Instant::from_millis(now as i64);
         self.interface.poll(now, &mut self.wire, &mut self.sockets);
         self.give_addresses();
@@ -215,6 +268,16 @@ impl Internet {
             visitor.serve(self.sockets.get_mut(visitor.socket), &mut self.visits);
         }
         self.interface.poll(now, &mut self.wire, &mut self.sockets);
+        if self.trouble.delay > 0 {
+            let due = self.now + self.trouble.delay;
+            let is_far = |packet: &Vec<u8>| packet[12..14] == [8, 0];
+            let all = core::mem::take(&mut self.wire.to_guest);
+            let (far, near): (VecDeque<_>, _) = all.into_iter().partition(is_far);
+            self.wire.to_guest = near;
+            self.wire
+                .late
+                .extend(far.into_iter().map(|packet| (due, packet)));
+        }
         if self.trouble.nonsense && self.packets.is_multiple_of(5) {
             self.packets += 1;
             self.send_nonsense();
@@ -334,12 +397,17 @@ impl Visitor {
             self.request.clear();
             self.out.clear();
             self.done = false;
+            self.stays = false;
             self.rude = false;
             self.curt = false;
             socket.abort();
             socket.set_timeout(Some(Duration::from_secs(20)));
             socket.listen(self.port).expect("it's closed");
             return;
+        }
+        if self.stays && !socket.may_recv() {
+            // The other side hung up.
+            self.done = true;
         }
         if !self.done {
             let _ = socket.recv(|data| {
@@ -356,13 +424,13 @@ impl Visitor {
                 let request = core::mem::take(&mut self.request);
                 let answer = self.answer(&String::from_utf8_lossy(&request), visits);
                 match &mut self.secure {
-                    None => self.out = answer,
+                    None => self.out.extend(answer),
                     Some(secure) => {
-                        let says_so = !self.rude && !self.curt;
+                        let says_so = !self.rude && !self.curt && !self.stays;
                         secure.send(&answer, says_so, &mut self.out);
                     }
                 }
-                self.done = true;
+                self.done = !self.stays;
             }
         }
         if let Ok(sent) = socket.send_slice(&self.out) {
@@ -406,21 +474,42 @@ impl Visitor {
             _ if is_help => ("200 OK", NEXT.into()),
             "/style.css" => ("200 OK", STYLE.into()),
             "/picture.gif" => ("200 OK", PICTURE.into()),
+            "/picture.jpg" => ("200 OK", include_bytes!("picture.jpg").into()),
             "/away" => ("302 Found\r\nLocation: http://two.example.com/", Vec::new()),
+            "/many" => ("200 OK", many().into()),
+            "/busy" => ("200 OK", busy().into()),
+            "/many/large.jpg" => {
+                // What follows the end of a picture means nothing.
+                let mut picture = include_bytes!("picture.jpg").to_vec();
+                picture.resize(LARGE, 0);
+                ("200 OK", picture)
+            }
+            many if many.starts_with("/many/") && many.ends_with(".css") => {
+                ("200 OK", STYLE.repeat(100).into())
+            }
+            many if many.starts_with("/many/") => {
+                let mut picture = include_bytes!("picture.jpg").to_vec();
+                picture.resize(15_000, 0);
+                ("200 OK", picture)
+            }
             _ => ("404 Not Found", b"There is nothing here\n".to_vec()),
         };
         self.rude = path == "/rude";
+        self.stays = path.starts_with("/many");
         self.curt = matches!(path, "/www" | "/curt");
         let kind = match path {
-            "/page" | "/long" | "/next" | "/next?A_b" => "text/html",
             _ if is_help => "text/html",
-            "/style.css" => "text/css",
-            "/picture.gif" => "image/gif",
+            "/page" | "/busy" | "/long" | "/next" | "/next?A_b" => "text/html",
+            "/many" => "text/html",
+            path if path.ends_with(".css") => "text/css",
+            path if path.ends_with(".gif") => "image/gif",
+            path if path.ends_with(".jpg") => "image/jpeg",
             _ => "text/plain",
         };
         let length = body.len() + if self.rude { 100 } else { 0 };
+        let connection = if self.stays { "keep-alive" } else { "close" };
         let head = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nConnection: {connection}\r\n\r\n"
         );
         [head.into_bytes(), body].concat()
     }
