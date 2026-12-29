@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<!-- How labwc works on Minux. See labwc-config(5). -->
+<labwc_config>
+  <theme>
+    <cornerRadius>6</cornerRadius>
+    <font name="sans" size="10" />
+  </theme>
+  <keyboard>
+    <default />
+    <keybind key="W-Return">
+      <action name="Execute" command="/usr/bin/weston-terminal" />
+    </keybind>
+  </keyboard>
+</labwc_config>

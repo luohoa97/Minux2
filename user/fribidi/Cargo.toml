@@ -1,0 +1,20 @@
+[package]
+name = "fribidi"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND LGPL-2.1-or-later"
+publish.workspace = true
+links = "fribidi"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+libc-shim = { path = "../libc-shim" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

@@ -1,0 +1,26 @@
+[package]
+name = "pango"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND LGPL-2.0-or-later"
+publish.workspace = true
+links = "pango"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+cairo = { path = "../cairo" }
+fontconfig = { path = "../fontconfig" }
+freetype = { path = "../freetype" }
+fribidi = { path = "../fribidi" }
+glib = { path = "../glib" }
+harfbuzz = { path = "../harfbuzz" }
+libc-shim = { path = "../libc-shim" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true
