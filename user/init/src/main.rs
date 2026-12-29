@@ -166,7 +166,7 @@ fn main(argument: usize) -> u64 {
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
-        26 => services::WITH_BUSY_DISK,
+        40 => services::WITH_BUSY_DISK,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
@@ -286,7 +286,7 @@ impl Init {
             List::create(list::ADDRESS, services.iter().map(|s| s.name))
         };
         let first = init::FIRST_REGION + regions;
-        let files = Files::new(first..first + files, memory)?;
+        let mut files = Files::new(first..first + files, memory)?;
         let mut devices = [None; MAX_SERVICES];
         for (service, device) in services.iter().zip(&mut devices) {
             let kinds = service.extras.iter().filter_map(|extra| match extra {
@@ -330,6 +330,7 @@ impl Init {
                 }
             };
         }
+        files.keep_only_extras(services)?;
         Ok(Self {
             services,
             programs,
@@ -979,6 +980,21 @@ impl Files {
             }
         }
         Ok(files)
+    }
+
+    /// Gives up the files that nobody gets, once init has mapped its services' programs. A
+    /// long list of services needs the handles.
+    fn keep_only_extras(&mut self, services: &[Service]) -> Result<(), Error> {
+        for (i, handle) in (0..MAX_FILES).zip(self.first..) {
+            let file = name(&self.names[i]);
+            let mut extras = services.iter().flat_map(|service| service.extras);
+            let is_extra = extras.any(|extra| matches!(extra, Extra::File(name) if *name == file));
+            if !file.is_empty() && !is_extra && !self.for_programs[i] {
+                delete(handle)?;
+                self.names[i] = [0; abi::FILE_NAME];
+            }
+        }
+        Ok(())
     }
 
     fn find(&self, wanted: &str) -> Option<u64> {
