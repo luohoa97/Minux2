@@ -46,6 +46,7 @@ pool
 calls gpu
 gpu gpu
 forgets
+# A busy computer can hold it up, and with a new one all windows are gone.
 keep answering-slowly
 
 service background

@@ -45,9 +45,12 @@ pub fn make(files: &[Entry], private: &[u8; 32], number: u64) -> Result<Vec<u8>>
         let needs = str::from_utf8(needs.contents.as_deref().unwrap_or_default())?;
         let needs = Needs::parse(needs);
         let needs = needs.map_err(|line| format!("{name}.needs: line {line} makes no sense"))?;
-        for path in needs.only() {
-            if needs.for_download().only().all(|other| other != path) {
-                println!("Nobody can allow a program from a file to use {path}, so it won't");
+        for place in needs.only() {
+            if needs.for_download().only().all(|other| other != place) {
+                println!(
+                    "Nobody can allow a program from a file to use {}, so it won't",
+                    place.path
+                );
             }
         }
     }
