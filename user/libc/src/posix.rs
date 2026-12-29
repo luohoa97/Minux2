@@ -541,6 +541,7 @@ unsafe extern "C" fn syscall(
     const FUTEX: i64 = 202;
     const GETTID: i64 = 186;
     const GETRANDOM: i64 = 318;
+    const EXIT_GROUP: i64 = 231;
     const WAIT: i32 = 0;
     const WAKE: i32 = 1;
     const WAIT_BITS: i32 = 9;
@@ -556,6 +557,9 @@ unsafe extern "C" fn syscall(
     }
     if number == GETTID {
         return gettid().into();
+    }
+    if number == EXIT_GROUP {
+        _exit(address.addr() as i32);
     }
     if number != FUTEX {
         return set_errno(ENOSYS).into();

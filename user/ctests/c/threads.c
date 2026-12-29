@@ -283,11 +283,11 @@ static void test_kinds(void) {
     priority.sched_priority = 1;
     CHECK(pthread_setschedparam(pthread_self(), SCHED_RR, &priority) == EPERM);
 
-    unsigned char random[64] = {0};
+    unsigned char random[1000] = {0};
     int filled = 0;
     CHECK(syscall(LINUX_GETRANDOM, random, sizeof random, 0) == sizeof random);
     for (size_t i = 0; i < sizeof random; i++) filled += random[i] != 0;
-    CHECK(filled > 32);
+    CHECK(filled > 900);
 }
 
 int test_threads(void) {

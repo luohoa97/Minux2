@@ -34,6 +34,8 @@ extern "C" {
 
 #define MFD_CLOEXEC 1u
 #define MFD_ALLOW_SEALING 2u
+/* Only on Minux: programs with windows share all other memory with the compositor. */
+#define MFD_MINUX_OWN 0x40000000u
 
 /* A mapped file is a copy, except for memory from memfd_create or shm_open. Other memory
  * only takes room once the program uses it. Nothing is writable and executable at once. */

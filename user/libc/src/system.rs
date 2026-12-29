@@ -501,14 +501,22 @@ unsafe extern "C" fn times(result: *mut [i64; 4]) -> i64 {
 /// `to` must have room for `size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn getrandom(to: *mut u8, size: usize, _flags: u32) -> isize {
+    // As on Linux, programs can count on getting all of it.
     let mut bytes = [0; 256];
-    let bytes = &mut bytes[..size.min(256)];
-    if random::fill(bytes).is_err() {
-        return set_errno(ENOSYS) as isize;
+    let mut done = 0;
+    while done < size {
+        let part = &mut bytes[..(size - done).min(256)];
+        if random::fill(part).is_err() {
+            return set_errno(ENOSYS) as isize;
+        }
+        // SAFETY: the caller guarantees it.
+        unsafe {
+            to.add(done)
+                .copy_from_nonoverlapping(part.as_ptr(), part.len())
+        };
+        done += part.len();
     }
-    // SAFETY: the caller guarantees it.
-    unsafe { to.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
-    bytes.len() as isize
+    size as isize
 }
 
 /// Nobody can watch files yet.
