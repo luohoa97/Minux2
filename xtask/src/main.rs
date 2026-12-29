@@ -12,11 +12,15 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use zip::ZipArchive;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const LIMINE_VERSION: &str = "12.12.0";
 const LIMINE_SHA256: &str = "c79f417dbda8f431c6907f1306da83205fe4200130d7d5011786d290e860ff40";
+
+const FREEDOOM_VERSION: &str = "0.13.0";
+const FREEDOOM_SHA256: &str = "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59";
 
 const BLOOD_VERSION: &str = "0.0.26";
 const BLOOD_SHA256: &str = "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6";
@@ -73,6 +77,8 @@ struct Test {
     /// Whether QEMU says where the mouse is, as it does for people. Otherwise it
     /// says how far it moved, as a real PS/2 mouse does.
     absolute_mouse: bool,
+    /// Whether the image has Doom.
+    doom: bool,
 }
 
 impl Test {
@@ -85,6 +91,7 @@ impl Test {
         second_output: &[],
         steps: &[],
         absolute_mouse: false,
+        doom: false,
     };
 }
 
@@ -344,6 +351,7 @@ const TESTS: &[Test] = &[
     program_test!("mappings", 22),
     program_test!("devices", 23),
     program_test!("screen", 24),
+    program_test!("files", 25),
     Test {
         name: "services",
         options: "exit argument=1",
@@ -559,6 +567,20 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "doom",
+        options: "exit argument=12",
+        doom: true,
+        output: &["init: shell finished: Exited(0)", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Window(SHELL.0, SHELL.1, "sh> _"),
+            Keys("d o o m ret"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "desktop",
         options: "exit argument=10",
         output: &["init: shell finished: Exited(0)", "init: all done"],
@@ -733,8 +755,10 @@ fn main() -> ExitCode {
 /// An image for people. Blood takes a large download, so it's only in there if
 /// they ask.
 fn normal_image(name: &str, options: &str) -> Result<PathBuf> {
-    build_guest(options == BLOOD_OPTIONS)?;
-    image(name, options)
+    // The other two don't have windows.
+    let doom = options.is_empty();
+    build_guest(options == BLOOD_OPTIONS, doom)?;
+    image(name, options, doom)
 }
 
 /// Whether QEMU can run Minux directly on this computer's CPU. Tests never do, so
@@ -798,11 +822,13 @@ fn test(name: &str) -> Result<()> {
         "easton-core",
         "--package",
         "snake-game",
+        "-p",
+        "libc-core",
     ]))?;
-    build_guest(true)?;
+    build_guest(true, tests.iter().any(|test| test.doom))?;
     let isos = tests
         .iter()
-        .map(|test| image(&format!("test-{}", test.name), test.options))
+        .map(|test| image(&format!("test-{}", test.name), test.options, test.doom))
         .collect::<Result<Vec<_>>>()?;
     // Each test is its own single-CPU virtual machine, so they run in parallel.
     // No more than there are CPUs, or the time limit would measure how busy this
@@ -1010,13 +1036,16 @@ const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 const TARGET: &str = "x86_64-unknown-none";
 
 /// Builds the kernel and the user programs.
-fn build_guest(blood: bool) -> Result<()> {
+fn build_guest(blood: bool, doom: bool) -> Result<()> {
     // The shell includes it.
     build(&["snake", "hang"])?;
     build(EMBEDDED)?;
     if blood {
         blood_library()?;
         build(&["greeter"])?;
+    }
+    if doom {
+        build(&["doom"])?;
     }
     build(&[&["kernel"], FIRST_PROGRAMS].concat())
 }
@@ -1269,7 +1298,7 @@ impl Picture {
 }
 
 /// Packs the built kernel into a bootable ISO.
-fn image(name: &str, options: &str) -> Result<PathBuf> {
+fn image(name: &str, options: &str, doom: bool) -> Result<PathBuf> {
     let target = root().join("target");
     let limine = limine(&target)?;
     let files = target.join("images").join(name);
@@ -1280,10 +1309,17 @@ fn image(name: &str, options: &str) -> Result<PathBuf> {
             files.join("boot").join(name),
         )?;
     }
+    let mut modules = FIRST_PROGRAMS.to_vec();
+    if doom {
+        let program = target.join(TARGET).join("release/doom");
+        fs::copy(program, files.join("boot/doom"))?;
+        fs::copy(freedoom(&target)?, files.join("boot").join(DOOM_DATA))?;
+        modules.extend(["doom", DOOM_DATA]);
+    }
     for file in ["limine-bios.sys", "limine-bios-cd.bin"] {
         fs::copy(limine.join(file), files.join("boot").join(file))?;
     }
-    let modules: String = FIRST_PROGRAMS
+    let modules: String = modules
         .iter()
         .map(|name| format!("    module_path: boot():/boot/{name}\n    module_string: {name}\n"))
         .collect();
@@ -1339,6 +1375,26 @@ fn limine(target: &Path) -> Result<PathBuf> {
 }
 
 /// Downloads the pinned Blood release once and returns the compiler's path.
+/// The free game data for Doom, under the name that the shell and Doom look for.
+const DOOM_DATA: &str = "freedoom1.wad";
+
+fn freedoom(target: &Path) -> Result<PathBuf> {
+    let dir = target.join(format!("freedoom-{FREEDOOM_VERSION}"));
+    if !dir.exists() {
+        println!("Downloading Freedoom {FREEDOOM_VERSION}, about 24 MB");
+    }
+    let dir = download(
+        &dir,
+        &format!(
+            "https://github.com/freedoom/freedoom/releases/download/v{FREEDOOM_VERSION}/freedoom-{FREEDOOM_VERSION}.zip"
+        ),
+        FREEDOOM_SHA256,
+    )?;
+    Ok(dir
+        .join(format!("freedoom-{FREEDOOM_VERSION}"))
+        .join(DOOM_DATA))
+}
+
 fn blood(target: &Path) -> Result<PathBuf> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("building the Blood service needs x86-64 Linux".into());
@@ -1364,7 +1420,7 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
         return Ok(dir.into());
     }
     fs::create_dir_all(dir)?;
-    let archive = dir.join("archive.tar.gz");
+    let archive = dir.join("archive");
     check(
         Command::new("curl")
             .args(["-fsSL", "-o"])
@@ -1375,13 +1431,17 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     if hash != sha256 {
         return Err(format!("{url} has SHA-256 {hash}, expected {sha256}").into());
     }
-    check(
-        Command::new("tar")
-            .arg("-xzf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(dir),
-    )?;
+    if url.ends_with(".zip") {
+        ZipArchive::new(fs::File::open(&archive)?)?.extract(dir)?;
+    } else {
+        check(
+            Command::new("tar")
+                .arg("-xzf")
+                .arg(&archive)
+                .arg("-C")
+                .arg(dir),
+        )?;
+    }
     fs::remove_file(archive)?;
     fs::write(done, "")?;
     Ok(dir.into())

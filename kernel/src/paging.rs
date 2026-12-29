@@ -10,9 +10,9 @@ const UNCACHED: u64 = 1 << 3 | 1 << 4;
 /// Entry 5 of the page attribute table, which Limine sets up. The CPU may
 /// combine writes, which is fast and fine for pixels.
 const WRITE_COMBINING: u64 = 1 << 3 | 1 << 7;
-/// The CPU ignores this bit. It marks memory that isn't RAM, so no object is
-/// there and the direct map doesn't cover it.
-const NOT_RAM: u64 = 1 << 9;
+/// The CPU ignores this bit. It marks memory that no object is made of, so nothing
+/// counts its uses. The direct map may not cover it.
+const NO_OBJECT: u64 = 1 << 9;
 const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
 
@@ -36,6 +36,8 @@ pub enum Access {
     Device,
     /// Pixels, for programs.
     Screen,
+    /// Files loaded with the kernel, for programs.
+    File,
 }
 
 impl Access {
@@ -46,7 +48,8 @@ impl Access {
                 Self::ReadWrite => WRITABLE | NO_EXECUTE,
                 Self::Execute => 0,
                 Self::Device => WRITABLE | UNCACHED | NO_EXECUTE,
-                Self::Screen => WRITABLE | WRITE_COMBINING | NOT_RAM | NO_EXECUTE,
+                Self::Screen => WRITABLE | WRITE_COMBINING | NO_OBJECT | NO_EXECUTE,
+                Self::File => NO_OBJECT | NO_EXECUTE,
             }
     }
 }
@@ -162,7 +165,7 @@ impl AddressSpace {
                 entry.write_volatile(0);
             }
             // Tables never have this bit.
-            if value & NOT_RAM == 0 {
+            if value & NO_OBJECT == 0 {
                 f(frame);
             }
         }
@@ -262,17 +265,17 @@ impl AddressSpace {
         }
         // SAFETY: the entry is in a table this owns.
         let value = unsafe { self.last_entry(address)?.read_volatile() };
-        if value & NOT_RAM != 0 {
+        if value & NO_OBJECT != 0 {
             return None;
         }
         Some((value & ADDRESS) + address % FRAME_SIZE)
     }
 
-    /// Whether a page of the screen is mapped there.
-    pub fn is_screen(&self, page: u64) -> bool {
+    /// Whether something is mapped there that isn't an object.
+    pub fn is_foreign(&self, page: u64) -> bool {
         // SAFETY: the entry is in a table this owns.
         self.last_entry(page)
-            .is_some_and(|entry| unsafe { entry.read_volatile() } & NOT_RAM != 0)
+            .is_some_and(|entry| unsafe { entry.read_volatile() } & NO_OBJECT != 0)
     }
 
     /// The last-level entry of a mapped address.

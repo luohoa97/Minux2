@@ -17,6 +17,29 @@ use window::Terminal;
 const FRAMES: u64 = 160;
 /// How many can run at the same time in windows.
 const MAX: usize = 3;
+/// The same for a large program. There can be one more of those.
+const LARGE_FRAMES: u64 = 5500;
+
+#[derive(Clone, Copy)]
+pub struct Program {
+    pub name: &'static str,
+    pub file: &'static [u8],
+    /// Untyped memory for the program to use, in frames.
+    pub memory: u64,
+    /// A file to hand over, which makes this a large program.
+    pub data: Option<u64>,
+}
+
+impl Program {
+    pub const fn small(name: &'static str, file: &'static [u8]) -> Self {
+        Self {
+            name,
+            file,
+            memory: MEMORY_FRAMES,
+            data: None,
+        }
+    }
+}
 
 /// What programs get.
 #[derive(Clone, Copy)]
@@ -43,28 +66,40 @@ pub struct Programs {
     mode: Mode,
     /// Gets the bit `1 + i` when program `i` ends. The first is the window's.
     ended: Notification,
-    slots: [Option<Slot>; MAX],
+    /// The last one is for a large program.
+    slots: [Option<Slot>; MAX + 1],
 }
 
 impl Programs {
     pub fn on_screen(display: Display, keyboard: Keyboard) -> Result<Self, Error> {
         let ended = Notification(make(MEMORY, kind::NOTIFICATION)?);
-        Self::new(Mode::Screen(display, keyboard), ended, 1)
+        Self::new(Mode::Screen(display, keyboard), ended, 1, false)
     }
 
-    pub fn in_windows(terminal: &Terminal, compositor: Endpoint) -> Result<Self, Error> {
+    /// Needs [`LARGE_FRAMES`] more memory for a large program.
+    pub fn in_windows(
+        terminal: &Terminal,
+        compositor: Endpoint,
+        large: bool,
+    ) -> Result<Self, Error> {
         let ended = terminal.notification().ok_or(Error::BadArgument)?;
-        Self::new(Mode::Windows(compositor), ended, MAX)
+        Self::new(Mode::Windows(compositor), ended, MAX, large)
     }
 
-    fn new(mode: Mode, ended: Notification, count: usize) -> Result<Self, Error> {
-        let mut slots = [None; MAX];
-        for slot in &mut slots[..count] {
-            *slot = Some(Slot {
-                region: make_region(MEMORY, FRAMES)?,
+    fn new(mode: Mode, ended: Notification, count: usize, large: bool) -> Result<Self, Error> {
+        let new = |frames| {
+            Ok::<_, Error>(Slot {
+                region: make_region(MEMORY, frames)?,
                 running: None,
                 ended: None,
-            });
+            })
+        };
+        let mut slots = [None; MAX + 1];
+        for slot in &mut slots[..count] {
+            *slot = Some(new(FRAMES)?);
+        }
+        if large {
+            slots[MAX] = Some(new(LARGE_FRAMES)?);
         }
         Ok(Self { mode, ended, slots })
     }
@@ -77,17 +112,32 @@ impl Programs {
     pub fn run(
         &mut self,
         terminal: &mut Terminal,
-        name: &'static str,
-        file: &[u8],
+        program: Program,
         argument: u64,
     ) -> Result<(), Error> {
+        let name = program.name;
+        let fitting = match program.data {
+            None => 0..MAX,
+            Some(_) => MAX..MAX + 1,
+        };
         let mut slots = self.slots.iter_mut().enumerate();
+        let mut slots = slots.by_ref().filter(|(i, _)| fitting.contains(i));
         let free = slots
             .find_map(|(i, slot)| Some((i, slot.as_mut()?)).filter(|(_, s)| s.running.is_none()));
         let Some((i, slot)) = free else {
-            return terminal.print("Too many programs. Stop one first\n");
+            return match program.data {
+                None => terminal.print("Too many programs. Stop one first\n"),
+                Some(_) => terminal.print(line!("{name}: already running\n").as_str()),
+            };
         };
-        match start(self.mode, slot.region, file, argument, self.ended, 2 << i) {
+        match start(
+            self.mode,
+            slot.region,
+            program,
+            argument,
+            self.ended,
+            2 << i,
+        ) {
             Ok(thread) => slot.running = Some(Running { name, thread }),
             Err(error) => {
                 reset(slot.region)?;
@@ -178,12 +228,12 @@ impl Slot {
 fn start(
     mode: Mode,
     region: u64,
-    file: &[u8],
+    program: Program,
     argument: u64,
     ended: Notification,
     bit: u64,
 ) -> Result<u64, LoadError> {
-    let child = Child::load(SPACE, region, file)?;
+    let child = Child::load(SPACE, region, program.file)?;
     // What `rt::shell` expects, in this order.
     let argument = match mode {
         Mode::Screen(display, keyboard) => {
@@ -194,9 +244,12 @@ fn start(
         Mode::Windows(compositor) => {
             child.grant(compositor.0, rights::SEND, 0)?;
             child.grant(child.space, rights::WRITE, 0)?;
-            let memory = make_region(region, MEMORY_FRAMES)?;
+            let memory = make_region(region, program.memory)?;
             child.grant(memory, rights::WRITE, 0)?;
             delete(memory)?;
+            if let Some(data) = program.data {
+                child.grant(data, rights::READ, 0)?;
+            }
             argument | IN_WINDOW
         }
     };

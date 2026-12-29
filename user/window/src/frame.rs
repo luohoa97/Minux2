@@ -80,15 +80,40 @@ impl Buffers {
             return;
         };
         for y in damage.top..damage.top + damage.height {
-            for x in damage.left..damage.left + damage.width {
+            let from = self.row(front, damage.left, y, damage.width);
+            let to = self.row(self.back, damage.left, y, damage.width);
+            for x in 0..damage.width as usize {
                 // SAFETY: both pixels are inside their buffers, which `new`
                 // promises are mapped.
-                unsafe {
-                    let color = self.pixel(front, x, y).read_volatile();
-                    self.pixel(self.back, x, y).write_volatile(color);
-                }
+                unsafe { to.add(x).write_volatile(from.add(x).read_volatile()) };
             }
         }
+    }
+
+    /// Where a part of a row starts, all of which is inside the buffer.
+    fn row(&self, buffer: u64, x: u32, y: u32, width: u32) -> *mut Color {
+        assert!(width > 0 && x + width <= self.width);
+        self.pixel(buffer, x, y)
+    }
+
+    /// Fills the program's part with a picture of the same size.
+    pub fn draw_picture(&mut self, picture: &[Color]) {
+        let (width, height) = self.size();
+        assert!(picture.len() == width as usize * height as usize);
+        for (y, colors) in (TITLE..).zip(picture.chunks(width as usize)) {
+            let row = self.row(self.back, BORDER, y, width);
+            for (x, color) in colors.iter().enumerate() {
+                // SAFETY: the row is inside the buffer, which `new` promises is
+                // mapped.
+                unsafe { row.add(x).write_volatile(*color) };
+            }
+        }
+        self.changed(Rectangle {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        });
     }
 
     pub fn draw_frame(&mut self, title: &str, active: bool) {

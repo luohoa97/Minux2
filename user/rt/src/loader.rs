@@ -1,7 +1,7 @@
 //! Loads other programs, with memory and capabilities that this one holds.
 
 use crate::{
-    object::{copy_to, delete, make, map, map_table, unmap},
+    object::{self, copy_to, delete, make, map, map_table, unmap},
     syscall,
 };
 use abi::{Error, FRAME_SIZE, access, kind, rights};
@@ -184,3 +184,32 @@ pub fn write_shared(own_space: u64, frame: u64, data: &[u8]) -> Result<(), Error
 
 /// The rights a reader of shared memory needs.
 pub const SHARE_READ_ONLY: u8 = rights::READ;
+
+/// Maps a whole file that was loaded with the kernel, with page tables from
+/// `memory`.
+///
+/// # Safety
+/// Nothing in this program may use the addresses from `start` on that the file
+/// needs, ever.
+pub unsafe fn map_whole_file(
+    file: u64,
+    space: u64,
+    memory: u64,
+    start: u64,
+) -> Result<&'static [u8], Error> {
+    let (length, _) = object::file(file)?;
+    for page in 0..length.div_ceil(FRAME_SIZE) {
+        let address = start + page * FRAME_SIZE;
+        // SAFETY: passed on to the caller.
+        let map = || unsafe { object::map_file(space, file, address, page) };
+        match map() {
+            Err(Error::NoPageTable) => {
+                add_tables(memory, space, address)?;
+                map()?;
+            }
+            result => result?,
+        }
+    }
+    // SAFETY: it's mapped now, and never changes.
+    Ok(unsafe { core::slice::from_raw_parts(start as *const u8, length as usize) })
+}

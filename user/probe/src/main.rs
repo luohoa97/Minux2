@@ -45,6 +45,7 @@ fn main(what: usize) -> u64 {
             15 => asm!("rdmsr", in("ecx") 0x1b, out("eax") _, out("edx") _),
             16 => return u64::from(Log(0).write("hello from userspace\n").is_err()),
             17 => asm!("mov {}, fs:[0]", out(reg) _),
+            18 => asm!("mov byte ptr [{}], 0", in(reg) rt::loader::WINDOW),
             THREAD_POINTER.. => return keep_thread_pointer(what as u64),
             SSE.. => return keep_sse_state(what as u64),
             _ => {}

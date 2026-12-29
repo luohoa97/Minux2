@@ -14,6 +14,8 @@ pub enum Object {
     Interrupts(Span),
     /// The screen's pixels.
     Screen,
+    /// A file that was loaded with the kernel, by its number.
+    File(u8),
     /// Anything made from untyped memory.
     Memory(ObjectId),
 }

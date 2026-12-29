@@ -7,12 +7,12 @@
 mod services;
 
 use abi::{Error, init, kind, rights};
-use core::{fmt, num::NonZeroU32};
+use core::{fmt, num::NonZeroU32, ops::Range};
 use rt::{
     Endpoint, Log, Message, Notification, clock,
     loader::{Child, LoadError, WINDOW, add_tables},
     names,
-    object::{Status, copy, delete, make, make_region, narrow, reset, status, watch},
+    object::{self, Status, copy, delete, make, make_region, narrow, reset, status, watch},
     service::PING,
 };
 use services::{Extra, Keep, Service};
@@ -79,18 +79,22 @@ struct Init {
     services: &'static [Service],
     running: [Option<Running>; MAX_SERVICES],
     events: u64,
+    /// The files loaded with the kernel, as handles.
+    files: Range<u64>,
 }
 
 /// The lower half of the argument picks the service list. Init ends
 /// when all programs that run once have, except with lists 0, 5 and 9, which are for
 /// people to watch.
 fn main(argument: usize) -> u64 {
-    let (regions, list) = (argument as u64 >> 32, argument as u32);
+    let argument = argument as u64;
+    let (files, regions, list) = (argument >> 48, argument >> 32 & 0xffff, argument as u32);
     let services = match list {
         0 => services::DESKTOP,
         9 => services::CONSOLE,
         10 => services::ONE_WINDOW,
         11 => services::FRAGILE,
+        12 => services::DESKTOP_ONCE,
         1 => services::NORMAL,
         2 => services::CRASHES,
         4 | 5 => services::BLOOD,
@@ -103,7 +107,7 @@ fn main(argument: usize) -> u64 {
         log!("init: not starting anything: {problem}");
         return 1;
     }
-    let result = Init::new(services, regions)
+    let result = Init::new(services, regions, files)
         .map_err(LoadError::from)
         .and_then(|mut init| init.run(!matches!(list, 0 | 5 | 9)));
     match result {
@@ -149,7 +153,7 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
 }
 
 impl Init {
-    fn new(services: &'static [Service], regions: u64) -> Result<Self, Error> {
+    fn new(services: &'static [Service], regions: u64, files: u64) -> Result<Self, Error> {
         let total = services.iter().map(|s| s.frames + 2).sum::<u64>() + 16;
         let memory = (init::FIRST_REGION..init::FIRST_REGION + regions)
             .find_map(|region| make_region(region, total).ok())
@@ -172,6 +176,7 @@ impl Init {
             services,
             running,
             events: make(memory, kind::NOTIFICATION)?,
+            files: init::FIRST_REGION + regions..init::FIRST_REGION + regions + files,
         })
     }
 
@@ -247,7 +252,7 @@ impl Init {
         child.grant(self.events, rights::SEND, 1 << (READY + i))?;
         child.grant(endpoint, rights::RECV, 0)?;
         for extra in service.extras {
-            grant_extra(child, region, endpoint, *extra)?;
+            grant_extra(child, region, endpoint, &self.files, *extra)?;
         }
         let ended = copy(self.events, rights::SEND, 1 << i)?;
         watch(child.thread, ended)?;
@@ -432,7 +437,13 @@ const fn client_badge(i: usize) -> u64 {
     i as u64 + 1
 }
 
-fn grant_extra(child: Child, region: u64, endpoint: u64, extra: Extra) -> Result<(), Error> {
+fn grant_extra(
+    child: Child,
+    region: u64,
+    endpoint: u64,
+    files: &Range<u64>,
+    extra: Extra,
+) -> Result<(), Error> {
     let read_write = rights::READ | rights::WRITE;
     let (handle, keep) = match extra {
         Extra::Log => (copy(init::LOG, rights::ALL, 0)?, rights::WRITE),
@@ -441,6 +452,16 @@ fn grant_extra(child: Child, region: u64, endpoint: u64, extra: Extra) -> Result
         Extra::Screen => (copy(init::SCREEN, rights::ALL, 0)?, read_write),
         Extra::OwnSpace => (copy(child.space, rights::ALL, 0)?, rights::WRITE),
         Extra::Memory(frames) => (make_region(region, frames)?, rights::WRITE),
+        Extra::File(wanted) => {
+            let is_it = |file: &u64| {
+                let name = object::file(*file).map(|(_, name)| name);
+                name.is_ok_and(|name| name.split(|b| *b == 0).next() == Some(wanted.as_bytes()))
+            };
+            match files.clone().find(is_it) {
+                Some(file) => (copy(file, rights::ALL, 0)?, rights::READ | rights::GRANT),
+                None => (copy(init::LOG, 0, 0)?, 0),
+            }
+        }
         Extra::OwnEndpoint => (
             copy(endpoint, rights::ALL, 0)?,
             rights::SEND | rights::GRANT,

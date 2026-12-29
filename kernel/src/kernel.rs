@@ -38,6 +38,10 @@ impl Screen {
     }
 }
 
+/// The files loaded with the kernel, as names and contents. Each contents start on
+/// a page of their own.
+pub type Files = [Option<([u8; abi::FILE_NAME], &'static [u8])>; 8];
+
 /// Everything the kernel needs to manage memory after boot.
 pub struct Kernel {
     pub objects: Objects<'static>,
@@ -46,6 +50,7 @@ pub struct Kernel {
     space: AddressSpace,
     memory: DirectMap,
     screen: Option<Screen>,
+    files: Files,
 }
 
 static mut KERNEL: Option<Kernel> = None;
@@ -60,7 +65,12 @@ pub fn with<T>(f: impl FnOnce(&mut Kernel) -> T) -> T {
 
 /// Ends the boot allocator, and turns all free memory into regions of untyped
 /// memory. Calls `region` with each.
-pub fn take_over(memory: Memory, screen: Option<Screen>, mut region: impl FnMut(ObjectId, usize)) {
+pub fn take_over(
+    memory: Memory,
+    screen: Option<Screen>,
+    files: Files,
+    mut region: impl FnMut(ObjectId, usize),
+) {
     /// Smaller pieces aren't worth a handle. They stay unused.
     const WORTH_IT: usize = 64;
     let mut objects = Objects::new(memory.records);
@@ -77,6 +87,7 @@ pub fn take_over(memory: Memory, screen: Option<Screen>, mut region: impl FnMut(
         space: memory.space,
         memory: memory.direct_map,
         screen,
+        files,
     };
     // SAFETY: as in `with`.
     unsafe { (&raw mut KERNEL).write(Some(kernel)) };
@@ -216,10 +227,10 @@ impl Kernel {
             return Err(Error::BadArgument);
         }
         let mut space = self.space(space);
-        let screen = space.is_screen(page);
+        let foreign = space.is_foreign(page);
         // SAFETY: it's a program's page, so the kernel doesn't use it.
         let frame = unsafe { space.unmap(page) }.ok_or(Error::BadArgument)?;
-        if !screen {
+        if !foreign {
             self.release_frame(frame);
         }
         Ok(())
@@ -250,6 +261,38 @@ impl Kernel {
                 .map_with_tables(page, frame, Access::Screen)
         }
         .map_err(map_error)
+    }
+
+    /// The file that a capability of the current program is for.
+    pub fn file(&self, handle: u64) -> Result<([u8; abi::FILE_NAME], &'static [u8]), Error> {
+        let mut number = 0;
+        self.check_device(handle, Rights::READ, |object| match object {
+            Object::File(n) => {
+                number = n;
+                true
+            }
+            _ => false,
+        })?;
+        let file = self.files.get(usize::from(number)).copied().flatten();
+        file.ok_or(Error::NoDevice)
+    }
+
+    /// Maps a page of a file for a program.
+    pub fn map_file(
+        &mut self,
+        space: ObjectId,
+        file: &'static [u8],
+        page: u64,
+        number: u64,
+    ) -> Result<(), Error> {
+        if !paging::is_user_page(page) || number >= (file.len() as u64).div_ceil(FRAME_SIZE) {
+            return Err(Error::BadArgument);
+        }
+        let start = file.as_ptr() as u64 - self.memory.address(0);
+        let frame = Frame::containing(start + number * FRAME_SIZE);
+        // SAFETY: the bootloader keeps files apart from usable memory, and
+        // nobody can write to them.
+        unsafe { self.space(space).map_with_tables(page, frame, Access::File) }.map_err(map_error)
     }
 
     pub fn map_table(

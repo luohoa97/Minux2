@@ -9,3 +9,4 @@ mod terminal;
 mod window;
 
 pub use terminal::{Options, Terminal};
+pub use window::{Input, Window};

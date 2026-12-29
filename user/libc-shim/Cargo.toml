@@ -11,6 +11,7 @@ doctest = false
 
 [dependencies]
 abi = { path = "../../abi" }
+libc-core = { path = "core" }
 rt = { path = "../rt" }
 
 [lints]

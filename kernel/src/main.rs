@@ -21,6 +21,7 @@ mod thread;
 mod timer;
 mod trap;
 
+use kernel::Files;
 use thread::{ExitStatus, Progress};
 
 /// Entry point. Limine enters here in 64-bit mode with interrupts off, on a
@@ -95,15 +96,15 @@ impl Cmdline {
     }
 }
 
-/// The program files loaded with the kernel.
-pub struct Programs([Option<(Name, &'static [u8])>; 8]);
+/// The files loaded with the kernel. Some are programs.
+pub struct Programs(Files);
 
-type Name = [u8; 16];
+type Name = [u8; abi::FILE_NAME];
 
 impl Programs {
     /// Copies the list out of the bootloader's memory. The files stay in place.
     fn collect() -> Self {
-        let mut programs = [None; 8];
+        let mut programs = Files::default();
         for (i, (name, file)) in limine::modules().enumerate() {
             let mut copy = Name::default();
             copy[..name.len()].copy_from_slice(name.as_bytes());
@@ -145,7 +146,7 @@ extern "C" fn main_thread(_: usize) {
 
     let file = programs.get(option("init=").unwrap_or("init"));
     let argument = option("argument=").map_or(0, |a| a.parse().expect("a number"));
-    let init = process::start_init(memory, screen, file, argument);
+    let init = process::start_init(memory, screen, programs.0, file, argument);
     let status = loop {
         if let Some(Progress::Ended(status)) = thread::progress(init) {
             break status;

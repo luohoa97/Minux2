@@ -302,3 +302,63 @@ pub fn screen(t: &mut Tests) {
     ok(reset(region));
     ok(make(region, kind::SPACE));
 }
+
+/// The first of these handles, and how many there are.
+pub fn files(t: &mut Tests, first: u64, count: u64) {
+    let find = |wanted: &[u8]| {
+        (first..first + count)
+            .find(|handle| ok(rt::object::file(*handle)).1.starts_with(wanted))
+            .expect("every image has it")
+    };
+    let mine = find(b"tests\0");
+    let (length, _) = ok(rt::object::file(mine));
+    check(rt::object::file(init::SCREEN), Err(Error::BadHandle));
+    let blind = ok(copy(mine, rights::ALL & !rights::READ, 0));
+    check(rt::object::file(blind), Err(Error::MissingRight));
+
+    // SAFETY: nothing else uses the window here.
+    let map = |space, file, page| unsafe { rt::object::map_file(space, file, WINDOW, page) };
+    check(map(init::SPACE, blind, 0), Err(Error::MissingRight));
+    let pages = length.div_ceil(abi::FRAME_SIZE);
+    check(map(init::SPACE, mine, pages), Err(Error::BadArgument));
+    check(map(init::SPACE, mine, u64::MAX), Err(Error::BadArgument));
+    ok(map(init::SPACE, mine, 0));
+    check(map(init::SPACE, mine, 0), Err(Error::AlreadyMapped));
+    // SAFETY: it's mapped, and nobody can change it.
+    check(unsafe { (WINDOW as *const [u8; 4]).read() }, *b"\x7fELF");
+    // SAFETY: nothing uses the page anymore.
+    ok(unsafe { unmap(init::SPACE, WINDOW) });
+
+    // A program can end with it still mapped, and its memory comes back.
+    let region = ok(make_region(t.memory, 16));
+    let space = ok(make(region, kind::SPACE));
+    ok(rt::loader::add_tables(region, space, WINDOW));
+    ok(map(space, mine, pages - 1));
+    ok(reset(region));
+
+    // Nobody can write to one.
+    let child = ok(Child::load(
+        init::SPACE,
+        ok(make_region(t.memory, 128)),
+        PROBE,
+    ));
+    ok(rt::loader::add_tables(t.memory, child.space, WINDOW));
+    ok(map(child.space, mine, 0));
+    ok(child.start(18));
+    let ended = loop {
+        match ok(rt::object::status(child.thread)) {
+            Status::Running => rt::sleep(10),
+            ended => break ended,
+        }
+    };
+    check(
+        matches!(
+            ended,
+            Status::Killed {
+                address: WINDOW,
+                ..
+            }
+        ),
+        true,
+    );
+}

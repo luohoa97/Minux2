@@ -20,3 +20,5 @@ pub const SPACE: u64 = 1;
 /// [`MEMORY_FRAMES`] of untyped memory.
 pub const MEMORY: u64 = 2;
 pub const MEMORY_FRAMES: u64 = 16;
+/// Only for Doom, which also gets more memory: the file with its data.
+pub const DATA: u64 = 3;
