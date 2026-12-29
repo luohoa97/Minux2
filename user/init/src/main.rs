@@ -114,7 +114,7 @@ const fn place(i: usize) -> u64 {
 }
 
 /// The lower half of the argument picks the service list. Init ends
-/// when all programs that run once have, except with lists 0, 5, 9 and 19, which are for
+/// when all programs that run once have, except with lists 0, 5, 9, 19 and 21, which are for
 /// people to watch.
 fn main(argument: usize) -> u64 {
     let argument = argument as u64;
@@ -122,6 +122,8 @@ fn main(argument: usize) -> u64 {
     let services = match list {
         0 => services::DESKTOP,
         9 => services::CONSOLE,
+        21 => services::HEADLESS,
+        22 => services::HEADLESS_ONCE,
         10 => services::ONE_WINDOW,
         11 => services::FRAGILE,
         12 => services::DESKTOP_ONCE,
@@ -146,7 +148,7 @@ fn main(argument: usize) -> u64 {
     }
     let result = Init::new(services, regions, files)
         .map_err(LoadError::from)
-        .and_then(|mut init| init.run(!matches!(list, 0 | 5 | 9 | 19)));
+        .and_then(|mut init| init.run(!matches!(list, 0 | 5 | 9 | 19 | 21)));
     match result {
         Ok(()) => 0,
         Err(error) => {
@@ -599,12 +601,14 @@ impl Init {
     /// Frees what a program used, and starts it again if it should always run.
     fn clean_up(&mut self, i: usize, why: fmt::Arguments) -> Result<(), Error> {
         let exited = status(self.running(i).thread)? == Status::Exited(0);
-        let keep = self.services[i].keep;
+        let service = &self.services[i];
+        let keep = service.keep;
         let running = self.running(i);
         let next = match keep {
             Keep::Once => Next::Stop,
-            // Someone left the shell, for example. That's no crash.
+            // Someone left the shell or closed the terminal. That's no crash.
             Keep::Running if exited => Next::Restart,
+            _ if exited && service.takes_users_along => Next::Restart,
             _ if running.restarts == MAX_RESTARTS => Next::GiveUp,
             _ => {
                 running.restarts += 1;
@@ -617,6 +621,7 @@ impl Init {
     fn end(&mut self, i: usize, next: Next, why: fmt::Arguments) -> Result<(), Error> {
         let name = self.services[i].name;
         let running = *self.running(i);
+        let on_purpose = status(running.thread)? == Status::Exited(0);
         delete(running.thread)?;
         if let Some(device) = &self.devices[i]
             && !device.stop()?
@@ -627,14 +632,16 @@ impl Init {
             log!("init: giving up on {name}: its device doesn't stop");
             return Ok(());
         }
-        match reset(running.region) {
-            Err(Error::InUse) => {
-                // Others have its memory mapped, like the windows of a
-                // compositor. They can't go on without it.
-                self.end_users(i)?;
-                reset(running.region)?;
-            }
-            result => result?,
+        let result = reset(running.region);
+        // Others may have its memory mapped, like the windows of a compositor. They
+        // can't go on without it.
+        if self.services[i].takes_users_along || result == Err(Error::InUse) {
+            // First, because its users can use each other.
+            self.running(i).state = State::Stopped;
+            self.end_users(i, on_purpose)?;
+            reset(running.region)?;
+        } else {
+            result?;
         }
         self.running(i).state = match next {
             Next::Restart => State::Waiting,
@@ -657,16 +664,20 @@ impl Init {
     }
 
     /// Ends all programs that use a service.
-    fn end_users(&mut self, i: usize) -> Result<(), Error> {
+    fn end_users(&mut self, i: usize, on_purpose: bool) -> Result<(), Error> {
         let provider = self.services[i].name;
         for (user, service) in self.services.iter().enumerate() {
             let state = self.running(user).state;
             if matches!(state, State::Starting | State::Ready)
                 && service.uses.iter().any(|used| used.provider == provider)
             {
-                // That's not its fault, and even one that runs once hasn't
-                // finished.
-                self.end(user, Next::Restart, format_args!("it used {provider}"))?;
+                let next = match service.keep {
+                    Keep::Once if on_purpose => Next::Stop,
+                    // That's not its fault, and even one that runs once hasn't
+                    // finished.
+                    _ => Next::Restart,
+                };
+                self.end(user, next, format_args!("it used {provider}"))?;
             }
         }
         Ok(())

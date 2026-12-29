@@ -114,7 +114,7 @@ fn puts_values_into_text() {
 #[test]
 fn reads_needs() {
     let needs = Needs::parse("# Doom\nwindow\n\n memory 4900 \nfile a.wad\nfile b\n").unwrap();
-    assert!(needs.window && !needs.screen);
+    assert!(needs.window && !needs.console);
     assert_eq!(needs.memory, 4900);
     assert_eq!(needs.files().collect::<Vec<_>>(), ["a.wad", "b"]);
     assert_eq!(Needs::parse("window\ndisk\n"), Err(2));

@@ -14,7 +14,10 @@ use abi::Error;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use kcore::{
     capability::Rights,
-    ipc::{CallOutcome, Notifier, ReceiveOutcome, Receiver, ReplyPending, Router, WaitOutcome},
+    ipc::{
+        CallOutcome, EitherOutcome, Notifier, ReceiveOutcome, Receiver, ReplyPending, Router,
+        WaitOutcome, Woken,
+    },
     object::ObjectId,
 };
 
@@ -64,6 +67,31 @@ pub fn receive(handle: u64) -> Result<(), Error> {
     take_call(from).unwrap_or_else(|Blocked| thread::block(deadline()))
 }
 
+/// Takes a call or the bits of a notification, whichever comes first.
+pub fn receive_or_wait(endpoint: u64, notification: u64) -> Result<(), Error> {
+    let server = thread::current();
+    let from = find_receiver(endpoint)?;
+    let outcome = kernel::with(|kernel| {
+        let on = kernel.look_up(|objects, table| objects.waiter(table, notification))?;
+        let pending = kernel.objects.bits(on.notification());
+        let pending = pending.expect("it was just looked up");
+        with_router(|router| router.receive_or_wait(server, from, on, pending))
+            .map_err(|ReplyPending| Error::ReplyPending)
+    })?;
+    match outcome {
+        EitherOutcome::Deliver { caller, badge } => {
+            copy_message(caller, server);
+            set_value(server, badge);
+            Ok(())
+        }
+        EitherOutcome::Ready { bits } => {
+            set_value(server, bits);
+            Err(Error::Notified)
+        }
+        EitherOutcome::Block => thread::block(deadline()),
+    }
+}
+
 pub fn reply() -> Result<(), Error> {
     let server = thread::current();
     check_capability(server)?;
@@ -106,9 +134,19 @@ pub fn signal(to: Notifier) {
         let pending = kernel.objects.bits(to.notification())?;
         with_router(|router| router.notify(to, pending))
     });
-    if let Some((thread, bits)) = woken {
+    if let Some(Woken {
+        thread,
+        bits,
+        received,
+    }) = woken
+    {
         set_value(thread, bits);
-        thread::wake(thread, Ok(()));
+        let result = if received {
+            Err(Error::Notified)
+        } else {
+            Ok(())
+        };
+        thread::wake(thread, result);
     }
 }
 

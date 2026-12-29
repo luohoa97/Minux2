@@ -4,9 +4,8 @@
 
 /// A way to open windows.
 pub const COMPOSITOR: &str = "compositor";
-/// The whole screen, where there are no windows.
-pub const DISPLAY: &str = "display";
-pub const KEYBOARD: &str = "keyboard";
+/// The shell's own terminal. See [`crate::terminal`].
+pub const CONSOLE: &str = "console";
 /// The program's own address space.
 pub const SPACE: &str = "space";
 /// Untyped memory.

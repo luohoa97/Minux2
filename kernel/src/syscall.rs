@@ -33,6 +33,7 @@ pub fn handle(frame: *mut TrapFrame) {
         abi::LOG => log(a, b, c),
         abi::CALL => ipc::call(a),
         abi::RECV => ipc::receive(a),
+        abi::RECV_OR_WAIT => ipc::receive_or_wait(a, b),
         abi::REPLY => ipc::reply(),
         abi::REPLY_RECV => ipc::reply_receive(a),
         abi::NOTIFY => ipc::notify(a),

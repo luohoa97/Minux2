@@ -13,12 +13,13 @@ use abi::{Error, kind, rights};
 use core::num::NonZeroU32;
 use decode::{Decoder, Packets};
 use rt::{
-    Endpoint, Message, Notification, clock,
+    Endpoint, Event, Message, Notification, clock,
     compositor::{BUTTON, INPUT, KEY, MOTION, POSITION},
-    keyboard::{Key, MAX_WAIT, NOTHING, OK, READ, REFUSED},
+    keyboard::{Key, LISTEN, MAX_WAIT, NOTHING, OK, READ, REFUSED},
     layout::{self, Modifiers},
     names::look_up,
-    object::{acknowledge, bind, copy, make, port_read, port_write},
+    object::{acknowledge, bind, copy, delete, make, port_read, port_write},
+    reply,
     service::{self, CALLS, EXTRAS},
     sleep,
 };
@@ -72,7 +73,12 @@ struct Keyboard {
     interrupts: Notification,
     decoder: Decoder,
     modifiers: Modifiers,
+    /// Keys that wait, oldest first.
+    keys: [Key; MAX_KEYS],
+    count: usize,
 }
+
+const MAX_KEYS: usize = 64;
 
 /// Where a byte came from.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -94,24 +100,64 @@ fn main(argument: usize) -> u64 {
 
 fn answer_programs() -> Result<(), Error> {
     let mut keyboard = Keyboard::set_up()?;
+    let mut listener = None;
     service::ready()?;
-    let mut next = CALLS.recv()?;
     loop {
-        let Message {
-            label,
-            words: [limit, ..],
-        } = next.message;
-        let (label, key) = match label {
-            READ => match keyboard.read(limit.min(MAX_WAIT))? {
+        let old = keyboard.count;
+        keyboard.collect()?;
+        if keyboard.count > old {
+            tell_listener(&mut listener);
+        }
+        let request = match CALLS.recv_or_wait(true, keyboard.interrupts, None)? {
+            Event::Call(request) => request,
+            // An interrupt that comes before this isn't lost. The controller
+            // delivers it now.
+            Event::Bits(_) => {
+                acknowledge(INTERRUPT)?;
+                continue;
+            }
+        };
+        let [limit, ..] = request.message.words;
+        let (label, key) = match (request.message.label, request.capability) {
+            (READ, None) => match keyboard.read(limit.min(MAX_WAIT))? {
                 Some(Key(key)) => (OK, key),
                 None => (NOTHING, 0),
             },
-            _ => (REFUSED, 0),
+            (LISTEN, Some(handle)) => {
+                if let Some(Notification(old)) = listener.replace(Notification(handle)) {
+                    delete(old)?;
+                }
+                if keyboard.count > 0 {
+                    tell_listener(&mut listener);
+                }
+                (OK, 0)
+            }
+            (_, capability) => {
+                if let Some(handle) = capability {
+                    delete(handle)?;
+                }
+                (REFUSED, 0)
+            }
         };
-        next = CALLS.reply_recv(Message {
+        let answer = Message {
             label,
             words: [key, 0, 0, 0],
-        })?;
+        };
+        match reply(answer) {
+            // The program ended meanwhile.
+            Ok(()) | Err(Error::NoCaller) => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn tell_listener(listener: &mut Option<Notification>) {
+    if let Some(notification) = *listener
+        && notification.notify().is_err()
+    {
+        // Nobody has it any more.
+        let _ = delete(notification.0);
+        *listener = None;
     }
 }
 
@@ -225,31 +271,47 @@ impl Keyboard {
             interrupts: set_up(false)?,
             decoder: Decoder::default(),
             modifiers: Modifiers::default(),
+            keys: [Key(0); MAX_KEYS],
+            count: 0,
         })
+    }
+
+    /// Turns everything that the hardware has into keys. They get lost if there are
+    /// too many.
+    fn collect(&mut self) -> Result<(), Error> {
+        while let Some((from, byte)) = take_byte()? {
+            if from == Source::Keyboard
+                && let Some((number, down)) = self.decoder.decode(byte)
+            {
+                self.modifiers.update(number, down);
+                let key = layout::key(number, self.modifiers.bits());
+                if let Some(key) = key.filter(|_| down)
+                    && let Some(free) = self.keys.get_mut(self.count)
+                {
+                    *free = key;
+                    self.count += 1;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Waits up to a number of milliseconds for a key.
     fn read(&mut self, limit: u64) -> Result<Option<Key>, Error> {
         let end = clock() + limit;
         loop {
-            while let Some((from, byte)) = take_byte()? {
-                if from == Source::Keyboard
-                    && let Some((number, down)) = self.decoder.decode(byte)
-                {
-                    self.modifiers.update(number, down);
-                    let key = layout::key(number, self.modifiers.bits());
-                    if let Some(key) = key.filter(|_| down) {
-                        return Ok(Some(key));
-                    }
-                }
+            self.collect()?;
+            if self.count > 0 {
+                let first = self.keys[0];
+                self.keys.copy_within(1..self.count, 0);
+                self.count -= 1;
+                return Ok(Some(first));
             }
             let left = end.saturating_sub(clock()) as u32;
             let Some(left) = NonZeroU32::new(left) else {
                 return Ok(None);
             };
             match self.interrupts.wait_for(left) {
-                // An interrupt that comes before this isn't lost. The controller
-                // delivers it now.
                 Ok(_) => acknowledge(INTERRUPT)?,
                 Err(Error::TimedOut) => {}
                 Err(error) => return Err(error),

@@ -1,4 +1,4 @@
-# A window, or else the whole screen and the keyboard.
+# A window, or else the shell's terminal.
 window
-screen
+console
 memory 16

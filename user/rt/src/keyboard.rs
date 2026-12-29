@@ -1,12 +1,16 @@
 //! How to talk to the keyboard driver. Keys wait in the keyboard until a program
 //! asks for them, and each goes to only one.
 
-use crate::{Endpoint, Message, clock};
-use abi::Error;
+use crate::{Endpoint, Extra, Message, clock};
+use abi::{Error, rights};
 
 /// Waits for a key for as many milliseconds as the first word says, but at most
 /// [`MAX_WAIT`]. Returns it in the first word.
 pub const READ: u64 = 1;
+
+/// Sends a notification that tells this program about new keys, instead of the one
+/// from before. Comes at once if a key waits already.
+pub const LISTEN: u64 = 2;
 
 pub const OK: u64 = 0;
 /// No key came in time.
@@ -17,40 +21,7 @@ pub const REFUSED: u64 = 2;
 /// hangs. Ask again instead.
 pub const MAX_WAIT: u64 = 500;
 
-/// A key that was pressed. Most are the ASCII character they type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Key(pub u64);
-
-impl Key {
-    pub const BACKSPACE: Self = Self(0x08);
-    pub const TAB: Self = Self(0x09);
-    pub const ENTER: Self = Self(0x0a);
-    pub const ESCAPE: Self = Self(0x1b);
-    pub const UP: Self = Self(0x100);
-    pub const DOWN: Self = Self(0x101);
-    pub const LEFT: Self = Self(0x102);
-    pub const RIGHT: Self = Self(0x103);
-    pub const HOME: Self = Self(0x104);
-    pub const END: Self = Self(0x105);
-    pub const DELETE: Self = Self(0x106);
-    /// Not a key: someone clicked on the window's close button.
-    pub const CLOSE: Self = Self(0x107);
-
-    /// Control and C.
-    pub const INTERRUPT: Self = Self::control(b'c');
-
-    /// A letter together with the control key.
-    pub const fn control(letter: u8) -> Self {
-        Self((letter & 0x1f) as u64)
-    }
-
-    /// The character, if it's one that can be printed.
-    pub fn character(self) -> Option<u8> {
-        u8::try_from(self.0)
-            .ok()
-            .filter(|c| c.is_ascii_graphic() || *c == b' ')
-    }
-}
+pub use vt::Key;
 
 /// The keyboard driver.
 #[derive(Clone, Copy)]
@@ -66,6 +37,22 @@ impl Keyboard {
         }
     }
 
+    /// Notifies this when there are keys. It needs the send and the grant right.
+    pub fn listen(self, notification: u64) -> Result<(), Error> {
+        let message = Message {
+            label: LISTEN,
+            ..Message::default()
+        };
+        let extra = Extra {
+            send: Some((notification, rights::SEND)),
+            accept: false,
+        };
+        match self.0.call_with(message, extra)?.message.label {
+            OK => Ok(()),
+            _ => Err(Error::BadArgument),
+        }
+    }
+
     /// Waits for the next key until the clock reaches a time.
     pub fn read_until(self, end: u64) -> Result<Option<Key>, Error> {
         loop {
@@ -77,7 +64,8 @@ impl Keyboard {
         }
     }
 
-    fn read_once(self, limit: u64) -> Result<Option<Key>, Error> {
+    /// Waits up to a number of milliseconds for a key.
+    pub fn read_once(self, limit: u64) -> Result<Option<Key>, Error> {
         let request = Message {
             label: READ,
             words: [limit, 0, 0, 0],

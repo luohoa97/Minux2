@@ -1,8 +1,8 @@
 //! The shell: reads commands and runs them. The line editor and the commands
 //! come from the shell of the first Minux.
 //!
-//! The argument says where it runs. With 0 it has the whole screen, and lends it
-//! to one program at a time. With 1 it has a window, and so can each program.
+//! It only reads and writes text. Whether its terminal is a window, the whole screen
+//! or a serial port is up to init's service list, and the shell can't tell.
 //!
 //! It knows no programs. Those that init handed over are on its start page, each
 //! with a file that says what the program needs.
@@ -13,29 +13,27 @@
 mod editor;
 mod programs;
 
-use abi::{Error, access};
+use abi::{Error, access, kind};
 use editor::Editor;
-use programs::{Outcome, Programs};
+use programs::Programs;
 use rt::{
-    clock,
-    display::Display,
-    keyboard::Keyboard,
-    line,
+    Notification, clock, line,
     names::{LookupError, look_up},
-    object, service,
+    object::{self, make},
+    service,
     services::{self, List, State},
     shell::{MEMORY, SERVICES, SPACE},
     start::{self, Environment, capability},
+    terminal::Terminal,
 };
-use window::{Options, Terminal};
 
 rt::entry!(main);
 
-/// Of the window: 80 columns and 30 rows.
-const WINDOW_SIZE: (u32, u32) = (640, 480);
-
 const SYSTEM: &str = "Minux";
 const MACHINE: &str = "x86_64";
+
+/// Moves the cursor to the top left and clears everything.
+const CLEAR: &str = "\x1b[H\x1b[2J";
 
 const DEFAULT_PROMPT: &str = "sh> ";
 
@@ -60,40 +58,25 @@ struct Shell {
     services: &'static List,
 }
 
-fn main(argument: usize) -> u64 {
-    match run(argument != 0) {
+fn main(_: usize) -> u64 {
+    match run() {
         Ok(()) => 0,
         Err(error) => error as u64,
     }
 }
 
-fn run(in_window: bool) -> Result<(), Error> {
-    let find = |role| {
-        look_up(role).map_err(|error| match error {
-            LookupError::NotFound => Error::BadArgument,
-            LookupError::Ipc(error) => error,
-        })
+fn run() -> Result<(), Error> {
+    let find = |role| match look_up(role) {
+        Ok(endpoint) => Ok(Some(endpoint)),
+        Err(LookupError::NotFound) => Ok(None),
+        Err(LookupError::Ipc(error)) => Err(error),
     };
     let space = capability(SPACE)?;
-    let (terminal, programs) = if in_window {
-        let compositor = find("compositor")?;
-        let options = Options {
-            compositor,
-            space,
-            memory: capability(MEMORY)?,
-            title: "Shell",
-            size: WINDOW_SIZE,
-        };
-        // SAFETY: this is the only one.
-        let terminal = unsafe { Terminal::open(options) }?;
-        let programs = Programs::in_windows(&terminal, compositor)?;
-        (terminal, programs)
-    } else {
-        let display = Display(find("display")?);
-        let keyboard = Keyboard(find("keyboard")?);
-        let programs = Programs::on_screen(display, keyboard)?;
-        (Terminal::Screen { display, keyboard }, programs)
-    };
+    let console = find("console")?.ok_or(Error::BadArgument)?;
+    let events = make(capability(MEMORY)?, kind::NOTIFICATION)?;
+    let terminal = Terminal::new(console, Notification(events))?;
+    // Without windows, there is no such thing.
+    let programs = Programs::new(events, find("compositor")?)?;
     // SAFETY: nothing else here uses that page, and it stays.
     let services = unsafe {
         object::map(
@@ -123,18 +106,14 @@ fn run(in_window: bool) -> Result<(), Error> {
 
 impl Shell {
     fn run(&mut self) -> Result<(), Error> {
-        self.terminal.show_cursor(true)?;
-        self.terminal.clear()?;
+        self.terminal.print(CLEAR)?;
         self.terminal
             .print("Welcome to Minux. Type help for a list of commands.\n")?;
         let mut editor = Editor::new();
         let mut room = [0; 1024];
         loop {
             let prompt = self.environment.get("PROMPT").unwrap_or(DEFAULT_PROMPT);
-            self.terminal.print(prompt)?;
-            let Some(line) = editor.read_line(&mut self.terminal)? else {
-                break;
-            };
+            let line = editor.read_line(&mut self.terminal, prompt)?;
             let Ok(line) = self.environment.expand(line, &mut room) else {
                 self.terminal.print("That gets too long\n")?;
                 continue;
@@ -143,7 +122,7 @@ impl Shell {
                 break;
             }
         }
-        self.terminal.close()
+        self.terminal.end()
     }
 
     /// Returns whether to go on.
@@ -165,7 +144,7 @@ impl Shell {
                 self.terminal.print(argument)?;
                 self.terminal.print("\n")?;
             }
-            "clear" => self.terminal.clear()?,
+            "clear" => self.terminal.print(CLEAR)?,
             "status" => {
                 let seconds = clock() / 1000;
                 let (minutes, seconds) = (seconds / 60, seconds % 60);
@@ -206,10 +185,8 @@ impl Shell {
             "unset" => self.environment.remove(argument),
             "exit" => return Ok(false),
             name => {
-                let outcome =
-                    self.programs
-                        .run(&mut self.terminal, name, argument, &self.environment)?;
-                return Ok(outcome != Outcome::Closed);
+                self.programs
+                    .run(&mut self.terminal, name, argument, &self.environment)?;
             }
         }
         Ok(true)

@@ -463,19 +463,25 @@ impl Server {
         self.all(client, kind).iter().len() < MAX_DEVICES
     }
 
-    /// Moves a new window to a free-looking place, and shows it.
+    /// Moves a new window to the first place where none is yet, and shows it.
     pub(super) fn show(&mut self, window: Window) {
         let Some(buffer) = self.surface(window).buffer else {
             return;
         };
         if let Role::Toplevel(_) = self.surface(window).role {
-            let place = self.placed % 8;
-            self.placed += 1;
             let fits = |at: i32, size: i32, all: i32| at.min(all - size).max(0);
-            let x = fits(40 + place * 56, buffer.width, self.width);
-            let y = fits(40 + place * 40, buffer.height, self.height);
+            let place = |i: i32| {
+                let x = fits(40 + i * 56, buffer.width, self.width);
+                let y = fits(40 + i * 40, buffer.height, self.height);
+                (x, y)
+            };
+            let is_free = |at: &(i32, i32)| {
+                let mut others = self.windows.iter().map(|other| self.surface(other));
+                !others.any(|other| (other.x, other.y) == *at)
+            };
+            let at = (0..8).map(place).find(is_free).unwrap_or(place(0));
             let surface = self.surface_mut(window);
-            (surface.x, surface.y) = (x, y);
+            (surface.x, surface.y) = at;
         }
         self.raise(window);
     }

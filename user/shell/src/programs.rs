@@ -1,17 +1,14 @@
 //! The programs that the shell starts, one at a time.
 
-use abi::{Error, kind, rights};
+use abi::{Error, rights};
 use rt::{
-    Endpoint, Notification,
-    display::Display,
-    keyboard::{Key, Keyboard},
-    line,
+    Endpoint, line,
     loader::{Child, LoadError, map_whole_file},
-    object::{Status, copy, delete, make, make_region, reset, status, watch},
-    shell::{COMPOSITOR, DISPLAY, KEYBOARD, MEMORY, NEEDS, PROGRAM_MEMORY, SPACE},
+    object::{Status, copy, delete, make_region, reset, status, watch},
+    shell::{COMPOSITOR, CONSOLE, MEMORY, NEEDS, PROGRAM_MEMORY, SPACE},
     start::{self, Builder, Environment, Full, Needs, Page, capability},
+    terminal::{FIRST_FREE_BIT, Terminal},
 };
-use window::Terminal;
 
 /// Where program files go, and how much room there is for each. Nothing else here
 /// uses addresses like that.
@@ -20,31 +17,23 @@ const FILE_ROOM: u64 = 1 << 26;
 /// The handles of files must be below this.
 const MAX_HANDLES: usize = 64;
 
-/// Set when the program ended. The first bit is the window's.
-const ENDED: u64 = 2;
+/// Set when the program ended.
+const ENDED: u64 = FIRST_FREE_BIT;
 
-/// Where programs draw.
-#[derive(Clone, Copy)]
-enum Mode {
-    Screen(Display, Keyboard),
-    Windows(Endpoint),
-}
-
-#[derive(PartialEq, Eq)]
-pub enum Outcome {
-    Ended,
-    /// Someone closed the shell's window meanwhile.
-    Closed,
-}
+/// Undoes what a program may have done to the terminal: colors and a hidden cursor.
+const TIDY: &str = "\x1b[0m\x1b[?25h";
+/// Leaves the second screen, if the program couldn't do that itself.
+const FIRST_SCREEN: &str = "\x1b[?1047l";
 
 pub struct Programs {
-    mode: Mode,
+    /// Opens windows, if there are any.
+    compositor: Option<Endpoint>,
     space: u64,
     memory: u64,
     /// Each program gets everything from this, and gives it back at the end.
     region: u64,
     /// Gets [`ENDED`].
-    events: Notification,
+    events: u64,
     /// The files that are mapped, by handle.
     files: [Option<&'static [u8]>; MAX_HANDLES],
 }
@@ -56,19 +45,10 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 }
 
 impl Programs {
-    pub fn on_screen(display: Display, keyboard: Keyboard) -> Result<Self, Error> {
-        let events = make(capability(MEMORY)?, kind::NOTIFICATION)?;
-        Self::new(Mode::Screen(display, keyboard), Notification(events))
-    }
-
-    pub fn in_windows(terminal: &Terminal, compositor: Endpoint) -> Result<Self, Error> {
-        let events = terminal.notification().ok_or(Error::BadArgument)?;
-        Self::new(Mode::Windows(compositor), events)
-    }
-
-    fn new(mode: Mode, events: Notification) -> Result<Self, Error> {
+    /// `events` is the notification that the terminal uses too.
+    pub fn new(events: u64, compositor: Option<Endpoint>) -> Result<Self, Error> {
         Ok(Self {
-            mode,
+            compositor,
             space: capability(SPACE)?,
             memory: capability(MEMORY)?,
             region: capability(PROGRAM_MEMORY)?,
@@ -91,18 +71,17 @@ impl Programs {
         Ok(new)
     }
 
-    /// Runs a program until it ends, or until someone presses control and C here.
+    /// Runs a program until it ends, or until someone presses control and C.
     pub fn run(
         &mut self,
         terminal: &mut Terminal,
         name: &str,
         arguments: &str,
         environment: &Environment,
-    ) -> Result<Outcome, Error> {
-        let mut say = |text: &str| {
+    ) -> Result<(), Error> {
+        let say = |text: &str| {
             terminal.print(name)?;
-            terminal.print(text)?;
-            Ok(Outcome::Ended)
+            terminal.print(text)
         };
         let needs = start::file(line!("{name}{NEEDS}").as_str());
         let (Ok(file), Ok(needs)) = (start::file(name), needs) else {
@@ -113,64 +92,49 @@ impl Programs {
             Ok(needs) => needs,
             Err(line) => return say(line!("{NEEDS}: line {line} makes no sense\n").as_str()),
         };
-        let takes_screen = match self.mode {
-            Mode::Screen(..) if needs.screen => true,
-            Mode::Screen(..) if needs.window => return say(" needs windows\n"),
-            _ => false,
-        };
+        if needs.window && !needs.console && self.compositor.is_none() {
+            return say(" needs windows\n");
+        }
         let file = self.open(file)?;
-        let thread = match self.start(file, &needs, name, arguments, environment) {
+        terminal.catch_interrupts(true)?;
+        let thread = match self.start(terminal, file, &needs, name, arguments, environment) {
             Ok(thread) => thread,
             Err(error) => {
                 reset(self.region)?;
+                terminal.catch_interrupts(false)?;
                 return match error {
                     LoadError::Kernel(Error::OutOfMemory) => say(": not enough memory\n"),
                     error => say(line!(": can't start it: {error:?}\n").as_str()),
                 };
             }
         };
-        let outcome = self.wait(terminal, thread)?;
+        let interrupted = wait(terminal, thread)?;
         let how = status(thread)?;
         delete(thread)?;
         // This ends the program too, if it still runs.
         reset(self.region)?;
-        if takes_screen {
-            terminal.show_cursor(true)?;
-            terminal.clear()?;
+        terminal.catch_interrupts(false)?;
+        // It could come at the last moment.
+        terminal.take_interrupt();
+        if needs.console {
+            if !matches!(how, Status::Exited(_)) {
+                terminal.print(FIRST_SCREEN)?;
+            }
+            terminal.print(TIDY)?;
+            terminal.listen()?;
         }
-        if !matches!(how, Status::Running | Status::Exited(0)) {
+        if interrupted {
+            terminal.print("^C\n")?;
+        } else if how != Status::Exited(0) {
             terminal.print(line!("{name}: {how:?}\n").as_str())?;
         }
-        Ok(outcome)
-    }
-
-    fn wait(&self, terminal: &mut Terminal, thread: u64) -> Result<Outcome, Error> {
-        loop {
-            match self.mode {
-                Mode::Screen(..) => {
-                    self.events.wait()?;
-                }
-                Mode::Windows(_) => match terminal.read_or_wake()? {
-                    Some(Key::INTERRUPT) => {
-                        terminal.print("^C\n")?;
-                        return Ok(Outcome::Ended);
-                    }
-                    Some(Key::CLOSE) => return Ok(Outcome::Closed),
-                    Some(_) => {}
-                    None => {
-                        terminal.take_other();
-                    }
-                },
-            }
-            if status(thread)? != Status::Running {
-                return Ok(Outcome::Ended);
-            }
-        }
+        Ok(())
     }
 
     /// Returns the new program's thread.
     fn start(
         &self,
+        terminal: &Terminal,
         file: &[u8],
         needs: &Needs,
         name: &str,
@@ -191,13 +155,14 @@ impl Programs {
             fits = fits.and(page.capability(name, handle));
             Ok::<_, Error>(())
         };
-        match self.mode {
-            Mode::Windows(compositor) if needs.window => {
+        match self.compositor {
+            Some(compositor) if needs.window => {
                 give(&mut page, COMPOSITOR, compositor.0, rights::SEND)?;
             }
-            Mode::Screen(display, keyboard) if needs.screen => {
-                give(&mut page, DISPLAY, display.0.0, rights::SEND)?;
-                give(&mut page, KEYBOARD, keyboard.0.0, rights::SEND)?;
+            _ if needs.console => {
+                let shared = terminal.share()?;
+                give(&mut page, CONSOLE, shared, rights::SEND)?;
+                delete(shared)?;
             }
             _ => {}
         }
@@ -213,11 +178,26 @@ impl Programs {
         }
         fits.map_err(|Full| Error::TooLong)?;
         child.describe(self.space, &page)?;
-        let ended = copy(self.events.0, rights::SEND, ENDED)?;
+        let ended = copy(self.events, rights::SEND, ENDED)?;
         watch(child.thread, ended)?;
         delete(ended)?;
         child.start(0)?;
         child.forget_all_but_thread()?;
         Ok(child.thread)
+    }
+}
+
+/// Waits until the program ends, or for control and C. Returns whether it was that.
+fn wait(terminal: &mut Terminal, thread: u64) -> Result<bool, Error> {
+    loop {
+        terminal.wait_for_other()?;
+        if terminal.take_interrupt() {
+            return Ok(true);
+        }
+        // This may still be from the program before.
+        terminal.take_other();
+        if status(thread)? != Status::Running {
+            return Ok(false);
+        }
     }
 }

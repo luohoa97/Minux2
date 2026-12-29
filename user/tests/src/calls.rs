@@ -5,9 +5,9 @@ use crate::{Grant, IPC, Tests, check, let_others_run, log, ok};
 use abi::{Error, kind, rights};
 use core::num::NonZeroU32;
 use rt::{
-    Endpoint, Extra, Message, Notification, clock,
+    Endpoint, Event, Extra, Message, Notification, clock,
     object::{Status, copy, make, make_region, reset, status},
-    sleep,
+    reply, sleep,
 };
 
 /// Roles of the `ipc` program.
@@ -234,6 +234,34 @@ pub fn time_limits(t: &mut Tests) {
     check(result, Err(Error::TimedOut));
     let result = takes(50, || endpoint.recv_for(false, SHORT));
     check(result, Err(Error::TimedOut));
+
+    // Calls and bits at once.
+    let next = |limit| endpoint.recv_or_wait(false, notification, limit);
+    let result = takes(50, || next(Some(SHORT)));
+    check(result, Err(Error::TimedOut));
+    // Bits that were there before.
+    ok(Notification(ok(copy(raw, rights::ALL, 4))).notify());
+    check(next(Some(SHORT)), Ok(Event::Bits(4)));
+    // Bits that come while it waits.
+    let sleeper = t.start(IPC, SLEEP_AND_NOTIFY, &[send(raw, 2)]);
+    check(next(None), Ok(Event::Bits(2)));
+    check(t.wait(sleeper), Status::Exited(0));
+    // A call, which must be answered before anything else.
+    let caller = t.start(IPC, CALL_ONCE, &[send(raw_endpoint, 7)]);
+    let call = ok(next(None));
+    let Event::Call(call) = call else {
+        panic!("it got {call:?}");
+    };
+    check(call.badge, 7);
+    check(next(Some(SHORT)), Err(Error::ReplyPending));
+    ok(reply(call.message));
+    log!("result: {:?}", t.wait(caller));
+    // Without the notification there is nothing to wait for.
+    let region = ok(make_region(t.memory, 2));
+    let gone = Notification(ok(make(region, kind::NOTIFICATION)));
+    ok(reset(region));
+    let result = endpoint.recv_or_wait(false, gone, None);
+    check(result, Err(Error::BadHandle));
 
     // Now a server takes the call, and answers much later. That answer must not
     // end the next call.

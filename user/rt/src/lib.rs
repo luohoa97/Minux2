@@ -20,6 +20,7 @@ pub mod service;
 pub mod services;
 pub mod shell;
 pub mod start;
+pub mod terminal;
 pub mod text;
 
 use abi::Error;
@@ -173,6 +174,14 @@ pub struct Received {
     pub capability: Option<u64>,
 }
 
+/// What a server gets that also waits for a notification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    Call(Received),
+    /// These bits were set.
+    Bits(u64),
+}
+
 /// Makes an IPC syscall. The time limit is in milliseconds, or [`FOREVER`].
 fn ipc(
     number: u64,
@@ -181,6 +190,18 @@ fn ipc(
     extra: Extra,
     limit: u32,
 ) -> Result<Received, Error> {
+    let (result, received) = raw_ipc(number, handle, message, extra, limit);
+    result.map(|()| received)
+}
+
+/// Also returns what is in the registers after an error.
+fn raw_ipc(
+    number: u64,
+    handle: u64,
+    message: Message,
+    extra: Extra,
+    limit: u32,
+) -> (Result<(), Error>, Received) {
     let Message { mut label, words } = message;
     let [mut a, mut b, mut c, mut d] = words;
     let mut badge = handle;
@@ -210,11 +231,12 @@ fn ipc(
         );
     }
     let words = [a, b, c, d];
-    to_result(result).map(|()| Received {
+    let received = Received {
         badge,
         message: Message { label, words },
         capability: (capability != abi::NO_CAPABILITY).then_some(capability),
-    })
+    };
+    (to_result(result), received)
 }
 
 /// A handle to an endpoint.
@@ -262,6 +284,28 @@ impl Endpoint {
     pub fn recv_for(self, accept: bool, limit: NonZeroU32) -> Result<Received, Error> {
         let extra = Extra { send: None, accept };
         ipc(abi::RECV, self.0, Message::default(), extra, limit.get())
+    }
+
+    /// Waits for a call or for bits of a notification. Bits come first. Gives up
+    /// like [`Self::call_for`] if there is a limit.
+    pub fn recv_or_wait(
+        self,
+        accept: bool,
+        notification: Notification,
+        limit: Option<NonZeroU32>,
+    ) -> Result<Event, Error> {
+        let message = Message {
+            label: notification.0,
+            ..Message::default()
+        };
+        let extra = Extra { send: None, accept };
+        let limit = limit.map_or(FOREVER, NonZeroU32::get);
+        let (result, received) = raw_ipc(abi::RECV_OR_WAIT, self.0, message, extra, limit);
+        match result {
+            Ok(()) => Ok(Event::Call(received)),
+            Err(Error::Notified) => Ok(Event::Bits(received.badge)),
+            Err(error) => Err(error),
+        }
     }
 
     /// Answers the current caller, if any, and waits for the next.

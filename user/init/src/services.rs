@@ -71,6 +71,9 @@ pub struct Service {
     /// Handles from [`rt::service::EXTRAS`] on, in this order.
     pub extras: &'static [Extra],
     pub keep: Keep,
+    /// Whether the programs that use it end when it does, because the next one knows
+    /// nothing about them. If it ends on purpose, those that run once have finished.
+    pub takes_users_along: bool,
 }
 
 /// What init does when a program ends.
@@ -103,6 +106,7 @@ const NAME_SERVER: Service = Service {
     environment: &[],
     extras: &[],
     keep: Keep::Answering,
+    takes_users_along: false,
 };
 
 const ADDER_SERVICE: Service = Service {
@@ -132,6 +136,7 @@ const DEMO_CLIENT: Service = Service {
     environment: &[],
     extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(8)],
     keep: Keep::Once,
+    takes_users_along: false,
 };
 
 const GREETER: &[u8] = include_bytes!(env!("PROGRAM_GREETER"));
@@ -186,16 +191,56 @@ const fn shell_extras(program_frames: u64) -> [Extra; 5] {
     ]
 }
 
-const USES_CONSOLE: &[Use] = &[
-    Use {
-        role: "display",
-        provider: "screen",
-    },
-    Use {
+const TERMINAL: &[u8] = include_bytes!(env!("PROGRAM_TERMINAL"));
+
+/// A terminal in a window.
+const TERMINAL_WINDOW: Service = Service {
+    name: "terminal",
+    file: TERMINAL,
+    argument: 1,
+    frames: 420,
+    uses: &[Use {
+        role: "compositor",
+        provider: "easton",
+    }],
+    extras: &[Extra::OwnSpace, Extra::Memory(32), Extra::OwnEndpoint],
+    takes_users_along: true,
+    ..NAME_SERVER
+};
+
+/// The same on the whole screen.
+const TERMINAL_SCREEN: Service = Service {
+    argument: 0,
+    uses: &[Use {
         role: "keyboard",
         provider: "ps2",
-    },
-];
+    }],
+    extras: &[
+        Extra::OwnSpace,
+        Extra::Memory(32),
+        Extra::OwnEndpoint,
+        Extra::Screen,
+    ],
+    ..TERMINAL_WINDOW
+};
+
+/// The serial port as a terminal.
+const TERMINAL_SERIAL: Service = Service {
+    extras: &[
+        Extra::Ports(0x2f8, 0x2ff),
+        Extra::Interrupt(3),
+        Extra::OwnSpace,
+        Extra::Memory(4),
+        Extra::OwnEndpoint,
+    ],
+    takes_users_along: true,
+    ..SERIAL_DRIVER
+};
+
+const USES_TERMINAL: &[Use] = &[Use {
+    role: "console",
+    provider: "terminal",
+}];
 
 const SHELL_PROGRAM: Service = Service {
     name: "shell",
@@ -203,11 +248,12 @@ const SHELL_PROGRAM: Service = Service {
     loaded: None,
     argument: 0,
     frames: 450,
-    uses: USES_CONSOLE,
+    uses: USES_TERMINAL,
     shares: true,
     environment: &[("PROMPT", "sh> ")],
     extras: &shell_extras(200),
     keep: Keep::Running,
+    takes_users_along: false,
 };
 
 const EASTON: &[u8] = include_bytes!(env!("PROGRAM_EASTON"));
@@ -251,12 +297,18 @@ const INPUT_DRIVER: Service = Service {
     ..KEYBOARD_DRIVER
 };
 
+/// Its programs can open windows. The shell itself has no use for that.
 const WINDOWED_SHELL: Service = Service {
-    argument: 1,
-    uses: &[Use {
-        role: "compositor",
-        provider: "easton",
-    }],
+    uses: &[
+        Use {
+            role: "console",
+            provider: "terminal",
+        },
+        Use {
+            role: "compositor",
+            provider: "easton",
+        },
+    ],
     ..SHELL_PROGRAM
 };
 
@@ -272,6 +324,7 @@ pub const DESKTOP: &[Service] = &[
     NAME_SERVER,
     INPUT_DRIVER,
     COMPOSITOR,
+    TERMINAL_WINDOW,
     SHELL_WITH_DOOM,
     DISK_DRIVER,
     FILE_SERVICE_ON_DISK,
@@ -282,6 +335,7 @@ pub const DESKTOP_ONCE: &[Service] = &[
     NAME_SERVER,
     INPUT_DRIVER,
     COMPOSITOR,
+    TERMINAL_WINDOW,
     Service {
         keep: Keep::Once,
         ..SHELL_WITH_DOOM
@@ -293,6 +347,7 @@ pub const ONE_WINDOW: &[Service] = &[
     NAME_SERVER,
     INPUT_DRIVER,
     COMPOSITOR,
+    TERMINAL_WINDOW,
     Service {
         keep: Keep::Once,
         ..WINDOWED_SHELL
@@ -305,9 +360,10 @@ pub const TWO_SHELLS: &[Service] = &[
     NAME_SERVER,
     INPUT_DRIVER,
     COMPOSITOR,
+    TERMINAL_WINDOW,
     WINDOWED_SHELL,
     Service {
-        name: "other",
+        name: "second",
         uses: &[
             Use {
                 role: "compositor",
@@ -316,6 +372,20 @@ pub const TWO_SHELLS: &[Service] = &[
             Use {
                 role: "first",
                 provider: "shell",
+            },
+        ],
+        ..TERMINAL_WINDOW
+    },
+    Service {
+        name: "other",
+        uses: &[
+            Use {
+                role: "console",
+                provider: "second",
+            },
+            Use {
+                role: "compositor",
+                provider: "easton",
             },
         ],
         keep: Keep::Once,
@@ -356,15 +426,32 @@ const WESTON_INPUT_DRIVER: Service = Service {
     ..INPUT_DRIVER
 };
 
+const WESTON_TERMINAL: Service = Service {
+    uses: USES_WESTON,
+    ..TERMINAL_WINDOW
+};
+
+const WESTON_SHELL: Service = Service {
+    uses: &[
+        Use {
+            role: "console",
+            provider: "terminal",
+        },
+        Use {
+            role: "compositor",
+            provider: "weston",
+        },
+    ],
+    ..SHELL_WITH_DOOM
+};
+
 /// What people get, with Weston instead of Easton.
 pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     WESTON,
-    Service {
-        uses: USES_WESTON,
-        ..SHELL_WITH_DOOM
-    },
+    WESTON_TERMINAL,
+    WESTON_SHELL,
     DISK_DRIVER,
     FILE_SERVICE_ON_DISK,
 ];
@@ -374,10 +461,10 @@ pub const WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     WESTON,
+    WESTON_TERMINAL,
     Service {
-        uses: USES_WESTON,
         keep: Keep::Once,
-        ..SHELL_WITH_DOOM
+        ..WESTON_SHELL
     },
 ];
 
@@ -389,23 +476,46 @@ pub const FRAGILE: &[Service] = &[
         argument: COMPOSITOR.argument | 88 << 32,
         ..COMPOSITOR
     },
+    TERMINAL_WINDOW,
     Service {
         keep: Keep::Once,
         ..WINDOWED_SHELL
     },
 ];
 
-/// Without windows: the shell has the whole screen.
-pub const CONSOLE: &[Service] = &[NAME_SERVER, DISPLAY_DRIVER, KEYBOARD_DRIVER, SHELL_PROGRAM];
+const SHELL_ONCE: Service = Service {
+    keep: Keep::Once,
+    ..SHELL_PROGRAM
+};
+
+/// Without windows: the terminal has the whole screen.
+pub const CONSOLE: &[Service] = &[NAME_SERVER, KEYBOARD_DRIVER, TERMINAL_SCREEN, SHELL_PROGRAM];
 
 /// The same, but it ends with the shell.
-pub const ONE_SHELL: &[Service] = &[
+pub const ONE_SHELL: &[Service] = &[NAME_SERVER, KEYBOARD_DRIVER, TERMINAL_SCREEN, SHELL_ONCE];
+
+const USES_SERIAL: &[Use] = &[Use {
+    role: "console",
+    provider: "serial",
+}];
+
+/// Without any screen: the shell is at the serial port.
+pub const HEADLESS: &[Service] = &[
     NAME_SERVER,
-    DISPLAY_DRIVER,
-    KEYBOARD_DRIVER,
+    TERMINAL_SERIAL,
     Service {
-        keep: Keep::Once,
+        uses: USES_SERIAL,
         ..SHELL_PROGRAM
+    },
+];
+
+/// The same, but it ends with the shell.
+pub const HEADLESS_ONCE: &[Service] = &[
+    NAME_SERVER,
+    TERMINAL_SERIAL,
+    Service {
+        uses: USES_SERIAL,
+        ..SHELL_ONCE
     },
 ];
 
@@ -416,7 +526,16 @@ pub const TYPING: &[Service] = &[
     KEYBOARD_DRIVER,
     Service {
         argument: 6,
-        uses: USES_CONSOLE,
+        uses: &[
+            Use {
+                role: "display",
+                provider: "screen",
+            },
+            Use {
+                role: "keyboard",
+                provider: "ps2",
+            },
+        ],
         ..DEMO_CLIENT
     },
 ];

@@ -1,0 +1,20 @@
+[package]
+name = "terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "terminal"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+rt = { path = "../rt" }
+vt = { path = "../rt/vt" }
+window = { path = "../window" }
+
+[lints]
+workspace = true
