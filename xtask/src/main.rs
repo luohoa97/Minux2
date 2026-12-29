@@ -1174,6 +1174,7 @@ const TESTS: &[Test] = &[
     Test {
         // A window from Qt, with its mouse and keyboard.
         name: "qt",
+        slow: true,
         options: WESTON_OPTIONS,
         qt_test: true,
         steps: &[
@@ -2095,6 +2096,42 @@ const TESTS: &[Test] = &[
         system: true,
         disk: true,
         ..Test::DEFAULT
+    },
+    // The launcher starts a program as often as someone clicks, and each ends by itself.
+    Test {
+        name: "weston-launcher",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        absolute_mouse: true,
+        services: Some(include_str!("../services/launcher")),
+        output: &["init: using the service list of this image"],
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            Log("launcher: started netsurf"),
+            Pixel(300, 300, 0xff_ff_ff),
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            // Only the second window is that far to the right.
+            Pixel(857, 500, 0xff_ff_ff),
+            Point(864, 97),
+            Button(true),
+            Button(false),
+            Log("launcher: netsurf ended"),
+            // The first one has the keyboard again, and still works.
+            Pixel(60, 300, 0xff_ff_ff),
+            Point(834, 87),
+            Button(true),
+            Button(false),
+            // The wallpaper, which both windows covered here.
+            Pixel(600, 700, 0x8a_84_81),
+            Quit,
+        ],
+        ..Test::AS_RUN
     },
     Test {
         name: "missing-program",
@@ -3590,7 +3627,10 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         // So that the test sees the menu.
         let settings = "serial: yes\n";
         let trusted = test.trusts_fake.then(internet::authority);
-        let system = system(test.own_programs(), usr, trusted)?;
+        let mut system = system(test.own_programs(), usr, trusted)?;
+        if let Some(services) = test.services {
+            system.boot.push((SERVICES.to_owned(), services.into()));
+        }
         install(name, new_version(test.options, system, title)?, settings)
     };
     if test.versions {
@@ -4009,6 +4049,7 @@ const WESTON: &[&str] = &[
     "weston-terminal",
     "fish",
     "picker",
+    "launcher",
 ];
 
 /// The other compositor, with the same terminal and shell.
@@ -4021,6 +4062,7 @@ const DISTRO: &[&str] = &[
     "weston-terminal",
     "picker",
     "labwc",
+    "launcher",
     "fish",
 ];
 
