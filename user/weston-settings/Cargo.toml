@@ -1,0 +1,17 @@
+[package]
+name = "weston-settings"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish.workspace = true
+
+[lib]
+test = false
+bench = false
+
+[dependencies]
+libc-shim = { path = "../libc-shim" }
+rt = { path = "../rt" }
+
+[lints]
+workspace = true

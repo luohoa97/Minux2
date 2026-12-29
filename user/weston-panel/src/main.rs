@@ -18,7 +18,7 @@ use libc_shim::{compositor::use_compositor, files};
 use libwayland as _;
 use pixman as _;
 use rt::{
-    Log,
+    Endpoint, Log,
     names::look_up,
     service::{self, EXTRAS},
 };
@@ -29,6 +29,9 @@ rt::entry!(main);
 const SPACE: u64 = EXTRAS;
 const MEMORY: u64 = EXTRAS + 1;
 const LOG: Log = Log(EXTRAS + 2);
+/// The directories with the settings and with pictures for the background, only to read.
+const SETTINGS: Endpoint = Endpoint(EXTRAS + 3);
+const BACKGROUNDS: Endpoint = Endpoint(EXTRAS + 4);
 
 unsafe extern "C" {
     fn desktop_shell_main(count: c_int, arguments: *mut *mut c_char) -> c_int;
@@ -36,10 +39,6 @@ unsafe extern "C" {
 
 /// Files that it reads, only in the memory of this program.
 const FILES: &[(&str, &[u8])] = &[
-    (
-        "/etc/xdg/weston/weston.ini",
-        include_bytes!("../../weston/weston.ini"),
-    ),
     (
         "/usr/share/weston/pattern.png",
         include_bytes!("../../weston/source/data/pattern.png"),
@@ -67,6 +66,10 @@ fn run() -> Result<i32, Error> {
     for (path, contents) in FILES.iter().chain(weston_toolkit::FILES) {
         files::add(path, contents).map_err(|_| Error::OutOfMemory)?;
     }
+    // SAFETY: it's ready, and there is one thread. Weston itself says if they are bad.
+    unsafe { weston_settings::find(SETTINGS) }.map_err(|_| Error::OutOfMemory)?;
+    // Without it, the background is a pattern or a color.
+    let _ = files::mount("/usr/share/backgrounds", BACKGROUNDS);
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
     service::ready()?;
     let mut name = *b"weston-desktop-shell\0";

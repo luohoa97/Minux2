@@ -66,8 +66,8 @@ const MODES: [(&str, &str); 4] = [
 const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "128M";
-/// Weston and its panel keep several pictures as large as the screen.
-const WESTON_MEMORY: &str = "192M";
+/// Weston and its panel keep several pictures as large as the screen, and fish is large.
+const WESTON_MEMORY: &str = "320M";
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
@@ -199,7 +199,7 @@ impl Test {
         match self.name.split('-').next() {
             Some("c") => C_TESTS,
             Some("fish") => FISH,
-            Some("weston") => WESTON,
+            Some("weston") => DESKTOP,
             _ => own_programs(self.options),
         }
     }
@@ -664,6 +664,9 @@ const TESTS: &[Test] = &[
             Terminal(586, 98, "> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
             Terminal(586, 98, "\nexample\n"),
+            // Its own background and panel.
+            Pixel(100, 700, 0x2f_6f_8f),
+            Pixel(600, 16, 0x20_30_40),
             Quit,
         ],
         doom: true,
@@ -677,6 +680,9 @@ const TESTS: &[Test] = &[
             Terminal(586, 98, "> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
             Terminal(586, 98, "\nnewer\n"),
+            // Its settings make no sense, so these are the first ones.
+            Log("/etc/xdg/weston/weston.ini is missing or makes no sense"),
+            Pixel(600, 700, 0x8a_84_81),
             Quit,
         ],
         doom: true,
@@ -851,6 +857,11 @@ const TESTS: &[Test] = &[
             // Backspace is 127 here, and enter is 13.
             Type("echp\x7fo hi\r"),
             Serial("o hi\r\nhi\r\nsh> "),
+            Type("sudo ls\r"),
+            Serial("sudo ls\r\nwho?\r\n"),
+            Type("su\r"),
+            Serial("su\r\nit's just us here\r\n"),
+            Serial("sh> "),
             // The arrow keys, home and end are several characters.
             Type("ho 7\x1b[Hc\x1b[De\x1b[C\x1b[F\x1b[D\x1b[3~8\r"),
             Serial("\r\n8\r\nsh> "),
@@ -1063,11 +1074,11 @@ const TESTS: &[Test] = &[
         options: "exit argument=18",
         system: true,
         disk: true,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             // The desktop shell picks places at random, but always the same ones.
-            Terminal(586, 98, "Type help for a list of commands.\nsh> _"),
+            Terminal(586, 98, "for instructions on how to use fish\n"),
             // The panel, with the icon of its only button, and the background.
             Pixel(600, 16, 0x29_27_26),
             Pixel(20, 20, 0x55_55_55),
@@ -1086,21 +1097,21 @@ const TESTS: &[Test] = &[
             // sure to have started once the program shows a later key.
             Move(730, 62),
             Button(true),
-            Keys("e"),
-            Terminal(586, 98, "sh> e_"),
+            Keys("spc spc"),
+            Terminal(586, 98, ">   _"),
             Move(-150, 80),
-            Terminal(436, 178, "sh> e_"),
+            Terminal(436, 178, ">   _"),
             Button(false),
             Move(1000, 1000),
-            Keys("c h o spc shift-h i ret"),
-            Terminal(436, 178, "sh> echo Hi\nHi\nsh> _"),
+            Keys("e c h o spc shift-h i ret"),
+            Terminal(436, 178, "\nHi\n"),
             Keys("s n a k e spc 1 2 4 ret"),
             Window(438, 226, "Score: 0     Best: 0     Arrows or WASD steer"),
             // Only the window in front gets keys.
             Keys("up"),
             Window(438, 226, "Score: 1     Best: 1     Game over"),
             Keys("q"),
-            Terminal(436, 178, "sh> snake 124\nsh> _"),
+            Terminal(436, 178, "124\n"),
             // Copies a word, but nothing can be pasted yet.
             Move(-839, -614),
             Button(true),
@@ -1113,7 +1124,7 @@ const TESTS: &[Test] = &[
             Move(538, -24),
             Button(true),
             Button(false),
-            Terminal(11, 61, "sh> snake 124\nsh> _"),
+            Terminal(11, 61, "124\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1124,11 +1135,11 @@ const TESTS: &[Test] = &[
         doom: true,
         system: true,
         disk: true,
-        output: &["init: shell finished: ", "init: all done"],
+        output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Terminal(586, 98, "sh> _"),
+            Terminal(586, 98, "> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -1136,7 +1147,7 @@ const TESTS: &[Test] = &[
             Pixel(778, 530, 0x80_01_01),
             Keys("f10"),
             Keys("y"),
-            Terminal(586, 98, "sh> doom\nsh> _"),
+            Terminal(586, 98, "> doom\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1969,7 +1980,11 @@ fn example_distro(name: &str) -> Result<PathBuf> {
         distro_image(&file, "serial: yes\n")
     };
     add(&layers)?;
-    let change = [("etc/hostname".to_owned(), node("newer\n"))];
+    let change = [
+        ("etc/hostname", "newer\n"),
+        ("etc/xdg/weston/weston.ini", "[shell\n"),
+    ]
+    .map(|(path, text)| (path.to_owned(), node(text)));
     layers.push(change.into());
     let (disk, versions, _) = add(&layers)?;
     if versions != 2 {
@@ -2030,7 +2045,7 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
     let socket = control_socket(iso);
     let memory = match test.own_programs() {
         _ if test.as_run => MEMORY,
-        programs if programs == WESTON => WESTON_MEMORY,
+        programs if programs == DESKTOP => WESTON_MEMORY,
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
@@ -2264,7 +2279,6 @@ const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 /// These are only in the images of their own tests, because they're large.
 const C_TESTS: &[&str] = &["ctests"];
 /// The compositor, and its program for the panel and the background.
-const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal"];
 const FISH: &[&str] = &["fish"];
 /// The desktop that people get.
 const DESKTOP: &[&str] = &["weston", "weston-panel", "weston-terminal", "fish"];
@@ -2280,7 +2294,7 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
-const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox", "ping"];
+const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox", "ping", "sudo"];
 
 /// Commands that another program does, but with needs of their own.
 const COMMANDS: &[(&str, &str)] = &[("toybox", "wget")];
@@ -2820,7 +2834,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
             all.push(Entry { path, contents });
         }
     };
-    for directory in ["bin", "share", "share/needs"] {
+    for directory in ["bin", "share", "share/needs", "share/backgrounds"] {
         add(directory.to_owned(), None);
     }
     let user = root().join("user");
@@ -2835,9 +2849,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
             .commands()
             .map(|name| (name, needs.clone()))
             .collect();
-        if names.is_empty() {
-            names.push((name, needs.clone()));
-        }
+        names.push((name, needs.clone()));
         for (_, command) in COMMANDS.iter().filter(|(program, _)| *program == name) {
             let needs = user.join(name).join(format!("{command}.needs"));
             names.push((command, fs::read_to_string(needs)?));

@@ -15,7 +15,7 @@ use libc_shim::{compositor::use_compositor, files, pty::use_console};
 use libwayland as _;
 use pixman as _;
 use rt::{
-    Log,
+    Endpoint, Log,
     names::look_up,
     service::{self, CALLS, EXTRAS},
 };
@@ -27,6 +27,8 @@ const SPACE: u64 = EXTRAS;
 const MEMORY: u64 = EXTRAS + 1;
 const OWN_ENDPOINT: u64 = EXTRAS + 2;
 const LOG: Log = Log(EXTRAS + 3);
+/// The directory with the settings, only to read.
+const SETTINGS: Endpoint = Endpoint(EXTRAS + 4);
 
 unsafe extern "C" {
     fn terminal_main(count: c_int, arguments: *mut *mut c_char) -> c_int;
@@ -50,6 +52,8 @@ fn run() -> Result<i32, Error> {
     for (path, contents) in weston_toolkit::FILES {
         files::add(path, contents).map_err(|_| Error::OutOfMemory)?;
     }
+    // SAFETY: it's ready, and there is one thread. Weston itself says if they are bad.
+    unsafe { weston_settings::find(SETTINGS) }.map_err(|_| Error::OutOfMemory)?;
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
     service::ready()?;
     let mut name = *b"weston-terminal\0";

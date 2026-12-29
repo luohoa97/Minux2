@@ -109,7 +109,8 @@ fn write_and_move(files: &mut Files, settings: Open, temporary: Open) -> Option<
     let mut space = [0; entry::size(MAX_NAME)];
     let mut entries = files.list(settings, 0, &mut space).ok()?;
     let mut is_next = |name: &[u8]| entries.next().is_some_and(|entry| entry.name == name);
-    let right = is_next(b"hostname") && is_next(b"large") && entries.next().is_none();
+    let names = [&b"hostname"[..], b"xdg", b"large"];
+    let right = names.into_iter().all(&mut is_next) && entries.next().is_none();
     expect("the list", right)?;
     files.remove_directory(temporary, b"work").ok()?;
     files.remove_file(settings, b"large").ok()?;
