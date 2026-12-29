@@ -4381,9 +4381,14 @@ fn verify() -> Result<()> {
     ]))
 }
 
-/// Runs the tests whose name contains `name`. `cores` overrides how many CPUs each has.
+/// Runs the tests whose name contains `name`, or the only one that is called `=name`. `cores`
+/// overrides how many CPUs each has.
 fn test(name: &str, cores: Option<usize>) -> Result<()> {
-    let mut tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    let is_wanted = |test: &&Test| match name.strip_prefix('=') {
+        Some(name) => test.name == name,
+        None => test.name.contains(name),
+    };
+    let mut tests: Vec<_> = TESTS.iter().filter(is_wanted).collect();
     if name.is_empty() && !qt::is_built() {
         println!("Leaving out the test of Qt. `cargo xtask test qt` builds Qt first.");
         tests.retain(|test| !test.qt_test);
