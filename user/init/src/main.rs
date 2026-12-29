@@ -147,6 +147,7 @@ fn main(argument: usize) -> u64 {
         31 => services::WITH_FRAGILE_NETWORK,
         32 => services::WITH_REAL_NETWORK,
         33 => services::ONLINE_ONCE,
+        23 => services::WITH_VERSIONS,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {

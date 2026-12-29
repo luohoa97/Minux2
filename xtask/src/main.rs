@@ -2,6 +2,7 @@
 
 mod disk;
 mod network;
+mod versions;
 
 use disk::Entry;
 use network::Wire;
@@ -10,6 +11,7 @@ use std::{
     collections::HashMap,
     env, fs,
     io::{self, BufRead, BufReader, Write},
+    iter,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
@@ -114,6 +116,8 @@ struct Test {
     /// Whether the test stops something in the middle of a change to the disk.
     crashes_disk: bool,
     network: Wire,
+    /// Whether the disk that it starts from has an older version too.
+    versions: bool,
     /// If there is any, it runs a second time with the same disk, and the output must
     /// contain these.
     second_run: &'static [&'static str],
@@ -136,6 +140,7 @@ impl Test {
         disk: false,
         crashes_disk: false,
         network: Wire::None,
+        versions: false,
         second_run: &[],
     };
 
@@ -149,6 +154,11 @@ impl Test {
         network: Wire::Fake,
         ..Self::DEFAULT
     };
+
+    /// Whether it starts from a disk, as for people. The others use a CD.
+    fn is_installed(&self) -> bool {
+        self.as_run || self.versions
+    }
 
     /// The large program that only the image of this test has, if any.
     fn own_program(&self) -> Option<&'static str> {
@@ -1094,6 +1104,21 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "versions-newest",
+        options: "exit argument=23",
+        output: &["demo: VERSION=after", "init: demo finished: Exited(0)"],
+        versions: true,
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "versions-rollback",
+        options: "exit argument=23",
+        steps: &[Log("Minux before"), Keys("down ret")],
+        output: &["demo: VERSION=before", "init: demo finished: Exited(0)"],
+        versions: true,
+        ..Test::DEFAULT
+    },
+    Test {
         name: "file-service-read-only",
         options: "exit argument=13",
         output: &[
@@ -1243,7 +1268,7 @@ const TESTS: &[Test] = &[
 fn main() -> ExitCode {
     let command = env::args().nth(1);
     let result = match command.as_deref() {
-        Some("build") => normal_image("minux", "").map(|iso| println!("{}", iso.display())),
+        Some("build") => normal_image("minux", "").map(|(disk, _)| println!("{}", disk.display())),
         Some("run") => match env::args().nth(2).as_deref() {
             None => run("minux", ""),
             Some("console") => run("minux-console", CONSOLE_OPTIONS),
@@ -1270,7 +1295,7 @@ fn main() -> ExitCode {
 
 /// An image for people. Blood takes a large download, so it's only in there if
 /// they ask.
-fn normal_image(name: &str, options: &str) -> Result<PathBuf> {
+fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let weston = options == WESTON_OPTIONS;
     // The others don't have windows.
     let doom = weston || options.is_empty();
@@ -1278,7 +1303,11 @@ fn normal_image(name: &str, options: &str) -> Result<PathBuf> {
     if weston {
         build(&[WESTON])?;
     }
-    image(name, options, doom, weston.then_some(WESTON))
+    // In the person's own time zone, which only this knows.
+    let date = Command::new("date").arg("+%Y-%m-%d %H:%M:%S").output()?;
+    let title = format!("Minux from {}", str::from_utf8(&date.stdout)?.trim());
+    let own = weston.then_some(WESTON);
+    install(name, options, doom, own, usr()?, &title, "")
 }
 
 /// Whether QEMU can run Minux directly on this computer's CPU. Tests never do, so
@@ -1294,17 +1323,17 @@ fn can_open_windows() -> bool {
 }
 
 fn run(name: &str, options: &str) -> Result<()> {
-    let iso = normal_image(name, options)?;
+    let (system, versions) = normal_image(name, options)?;
     let disk = root().join("disk.img");
     if !disk.exists() {
         disk::create(&disk)?;
         println!("Made an empty disk for Minux: {}", disk.display());
     }
     let mut qemu = qemu(
-        &iso,
+        None,
         MEMORY,
         true,
-        &[Drive::writable(&disk), Drive::read_only(&system_disk())],
+        &[Drive::writable(&disk), Drive::bootable(&system)],
     );
     network::add_real(&mut qemu);
     if can_use_kvm() {
@@ -1314,7 +1343,7 @@ fn run(name: &str, options: &str) -> Result<()> {
         println!("This computer's KVM isn't available, so QEMU emulates the CPU. That's slower.");
     }
     if options == HEADLESS_OPTIONS {
-        let log = iso.with_extension("log");
+        let log = system.with_extension("log");
         println!("Booting Minux without a screen. Press Ctrl-A then X to quit.");
         println!("The kernel's log is in {}.", log.display());
         return check(
@@ -1332,6 +1361,11 @@ fn run(name: &str, options: &str) -> Result<()> {
     }
     if can_open_windows() {
         println!("Booting Minux. Close its window to quit.");
+        if versions > 1 {
+            println!(
+                "To start one of the last {versions} versions, press an arrow key in the boot menu."
+            );
+        }
     } else {
         println!("Booting Minux without a window. Press Ctrl-A then X to quit.");
         qemu.args(["-display", "none"]);
@@ -1388,6 +1422,7 @@ fn test(name: &str) -> Result<()> {
         "store",
         "--package",
         "net-core",
+        "xtask",
     ]))?;
     build_guest(true, tests.iter().any(|test| test.doom))?;
     for program in [C_TESTS, WESTON] {
@@ -1399,7 +1434,10 @@ fn test(name: &str) -> Result<()> {
         .iter()
         .map(|test| {
             let name = format!("test-{}", test.name);
-            image(&name, test.options, test.doom, test.own_program())
+            match test.is_installed() {
+                true => test_disk(&name, test),
+                false => image(&name, test.options, test.doom, test.own_program()),
+            }
         })
         .collect::<Result<Vec<_>>>()?;
     // Each test is its own single-CPU virtual machine, so they run in parallel.
@@ -1449,6 +1487,33 @@ fn test(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The disk that a test starts from.
+fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
+    let disk = root().join("target/images").join(format!("{name}.img"));
+    let _ = fs::remove_file(&disk);
+    let add = |title, change: &str| {
+        let mut usr = usr()?;
+        for entry in &mut usr {
+            if entry.path == "lib/os-release"
+                && let Some(contents) = &mut entry.contents
+            {
+                contents.extend(change.as_bytes());
+            }
+        }
+        let own = test.own_program();
+        // So that the test sees the menu.
+        let settings = "serial: yes\n";
+        install(name, test.options, test.doom, own, usr, title, settings)
+    };
+    if test.versions {
+        add("Minux before", "VERSION=before\n")?;
+        add("Minux after", "VERSION=after\n")?;
+    } else {
+        add("Minux", "")?;
+    }
+    Ok(disk)
+}
+
 fn run_test(test: &Test, iso: &Path) -> Result<()> {
     let disk = iso.with_extension("disk");
     let _ = fs::remove_file(&disk);
@@ -1459,7 +1524,9 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
         disks.push(Drive::writable(&disk));
     }
     let system = system_disk();
-    if test.damages_system {
+    if test.is_installed() {
+        disks.push(Drive::bootable(iso));
+    } else if test.damages_system {
         let release = fs::read(root().join("image/usr/lib/os-release"))?;
         disk::copy_with_damage(&system, &damaged, &release)?;
         disks.push(Drive::read_only(&damaged));
@@ -1495,7 +1562,8 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
     }
     let socket = control_socket(iso);
     let memory = if test.as_run { MEMORY } else { TEST_MEMORY };
-    let mut qemu = qemu(iso, memory, test.absolute_mouse, disks);
+    let cd = (!test.is_installed()).then_some(iso);
+    let mut qemu = qemu(cd, memory, test.absolute_mouse, disks);
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
@@ -1634,6 +1702,7 @@ fn point(iso: &Path, x: u32, y: u32) -> Result<()> {
 struct Drive<'a> {
     path: &'a Path,
     read_only: bool,
+    boots: bool,
 }
 
 impl<'a> Drive<'a> {
@@ -1641,19 +1710,29 @@ impl<'a> Drive<'a> {
         Self {
             path,
             read_only: false,
+            boots: false,
         }
     }
 
     /// QEMU makes sure that nothing changes it.
     fn read_only(path: &'a Path) -> Self {
         Self {
-            path,
             read_only: true,
+            ..Self::writable(path)
+        }
+    }
+
+    /// The computer starts from this. Nothing can change it either.
+    fn bootable(path: &'a Path) -> Self {
+        Self {
+            boots: true,
+            ..Self::read_only(path)
         }
     }
 }
 
-fn qemu(iso: &Path, memory: &str, absolute_mouse: bool, disks: &[Drive]) -> Command {
+/// Starts from the CD if there is one, and otherwise from the disk that is bootable.
+fn qemu(iso: Option<&Path>, memory: &str, absolute_mouse: bool, disks: &[Drive]) -> Command {
     let mut command = Command::new("qemu-system-x86_64");
     command
         .args([
@@ -1671,19 +1750,29 @@ fn qemu(iso: &Path, memory: &str, absolute_mouse: bool, disks: &[Drive]) -> Comm
             "-m",
             memory,
         ])
-        .args(["-no-reboot", "-net", "none", "-cdrom"])
-        .arg(iso);
-    for (i, Drive { path, read_only }) in disks.iter().enumerate() {
+        .args(["-no-reboot", "-net", "none"]);
+    if let Some(iso) = iso {
+        command.arg("-cdrom").arg(iso);
+    }
+    for (i, drive) in disks.iter().enumerate() {
+        let Drive {
+            path,
+            read_only,
+            boots,
+        } = drive;
         // A comma in the path would end it otherwise.
         let path = path.display().to_string().replace(',', ",,");
         let read_only = if *read_only { "on" } else { "off" };
+        let boots = if *boots { ",bootindex=0" } else { "" };
         command
             .arg("-drive")
             .arg(format!(
                 "file={path},if=none,id=disk{i},format=raw,readonly={read_only}"
             ))
             .arg("-device")
-            .arg(format!("virtio-blk-pci,drive=disk{i},disable-legacy=on"));
+            .arg(format!(
+                "virtio-blk-pci,drive=disk{i},disable-legacy=on{boots}"
+            ));
     }
     command
 }
@@ -2047,7 +2136,7 @@ const USR_LIST: &str = "usr.list";
 fn make_system_disk() -> Result<()> {
     let disk = system_disk();
     fs::create_dir_all(disk.parent().expect("it's in a directory"))?;
-    let list = disk::create_system(&disk, &entries(&root().join("image/usr"))?)?;
+    let list = disk::create_system(&disk, &usr()?)?;
     fs::write(disk.with_file_name(USR_LIST), list)?;
     Ok(())
 }
@@ -2079,10 +2168,49 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
     Ok(all)
 }
 
-/// Packs the built kernel into a bootable ISO.
-fn image(name: &str, options: &str, doom: bool, own: Option<&str>) -> Result<PathBuf> {
+/// Puts a version of the system on the disk of an image, in front of older ones. Returns
+/// the disk, and how many versions there are.
+fn install(
+    name: &str,
+    options: &str,
+    doom: bool,
+    own: Option<&str>,
+    usr: Vec<Entry>,
+    title: &str,
+    more_settings: &str,
+) -> Result<(PathBuf, usize)> {
+    let modules = boot_files(name, doom, own)?;
     let target = root().join("target");
-    let limine = limine(&target)?;
+    let boot = target.join("images").join(name).join("boot");
+    let mut files = Vec::new();
+    for name in iter::once("kernel").chain(modules.iter().map(String::as_str)) {
+        files.push((name.to_owned(), fs::read(boot.join(name))?));
+    }
+    if doom {
+        files.push((DOOM_LICENSE.to_owned(), fs::read(boot.join(DOOM_LICENSE))?));
+    }
+    let version = versions::Version::new(title, options, files, modules.len(), usr)?;
+    let disk = target.join("images").join(format!("{name}.img"));
+    let count = versions::install(&disk, version, &limine(&target)?, |count| {
+        // The menu is only there if there's a choice.
+        let wait = if count > 1 { MENU_SECONDS } else { 0 };
+        format!("timeout: {wait}\ninterface_branding: Minux\n{more_settings}")
+    })?;
+    Ok((disk, count))
+}
+
+/// How long the boot menu waits for a key before it starts the newest version.
+const MENU_SECONDS: u32 = 3;
+
+/// The files of `/usr`.
+fn usr() -> Result<Vec<Entry>> {
+    entries(&root().join("image/usr"))
+}
+
+/// Puts what the bootloader loads for Minux into the `boot` directory of an image. Returns
+/// the names of the files after the kernel, in the order that init expects.
+fn boot_files(name: &str, doom: bool, own: Option<&str>) -> Result<Vec<String>> {
+    let target = root().join("target");
     let files = target.join("images").join(name);
     fs::create_dir_all(files.join("boot"))?;
     for name in ["kernel"].iter().chain(FIRST_PROGRAMS) {
@@ -2121,30 +2249,30 @@ fn image(name: &str, options: &str, doom: bool, own: Option<&str>) -> Result<Pat
         fs::copy(&data, files.join("boot").join(DOOM_DATA))?;
         fs::copy(
             data.with_file_name("COPYING.txt"),
-            files.join("boot/freedoom-license.txt"),
+            files.join("boot").join(DOOM_LICENSE),
         )?;
         modules.push(DOOM_DATA.to_owned());
     }
+    Ok(modules)
+}
+
+/// Packs the built kernel into a bootable ISO.
+fn image(name: &str, options: &str, doom: bool, own: Option<&str>) -> Result<PathBuf> {
+    let modules = boot_files(name, doom, own)?;
+    let target = root().join("target");
+    let limine = limine(&target)?;
+    let files = target.join("images").join(name);
     for file in ["limine-bios.sys", "limine-bios-cd.bin"] {
         fs::copy(limine.join(file), files.join("boot").join(file))?;
     }
-    let modules: String = modules
-        .iter()
-        .map(|name| format!("    module_path: boot():/boot/{name}\n    module_string: {name}\n"))
+    let names: Vec<_> = iter::once("kernel")
+        .chain(modules.iter().map(String::as_str))
+        .map(|name| (name, String::new()))
         .collect();
-    let cmdline = if options.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "    cmdline: {options}
-"
-        )
-    };
+    let entry = versions::entry("Minux", "boot", options, &names);
     fs::write(
         files.join("boot/limine.conf"),
-        format!(
-            "timeout: 0\n\n/Minux\n    protocol: limine\n    path: boot():/boot/kernel\n{cmdline}{modules}"
-        ),
+        format!("timeout: 0\n\n{entry}"),
     )?;
 
     let iso = target.join("images").join(format!("{name}.iso"));
@@ -2186,6 +2314,7 @@ fn limine(target: &Path) -> Result<PathBuf> {
 /// Downloads the pinned Blood release once and returns the compiler's path.
 /// The free game data for Doom, under the name that the shell and Doom look for.
 const DOOM_DATA: &str = "freedoom1.wad";
+const DOOM_LICENSE: &str = "freedoom-license.txt";
 
 fn freedoom(target: &Path) -> Result<PathBuf> {
     let dir = target.join(format!("freedoom-{FREEDOOM_VERSION}"));

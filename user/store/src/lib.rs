@@ -34,6 +34,26 @@ pub type Hash = [u8; 32];
 /// What a disk with a store is called.
 pub const LABEL: &str = "minux-system";
 
+/// What the table of partitions says about the one with the store.
+pub const PARTITION_KIND: u8 = 0x83;
+
+/// Where the partition with the store is, from the first block of the disk: its first
+/// block, and how many there are. Returns nothing if there is none, because the store can
+/// also have a disk to itself.
+pub fn find_partition(first: &Block) -> Option<(u32, u32)> {
+    if first[510..512] != [0x55, 0xaa] {
+        return None;
+    }
+    // An ext2 file system leaves these bytes free, so it could have such a table. It
+    // would have to be there on purpose, though.
+    let (table, _) = first[446..510].as_chunks::<16>();
+    let entry = table.iter().find(|entry| entry[4] == PARTITION_KIND)?;
+    let (numbers, _) = entry[8..].as_chunks::<4>();
+    let [start, count] = [numbers[0], numbers[1]].map(u32::from_le_bytes);
+    const SECTORS: u32 = BLOCK as u32 / 512;
+    (start != 0 && start.is_multiple_of(SECTORS)).then_some((start / SECTORS, count / SECTORS))
+}
+
 const FILES: &[u8] = b"files";
 const TREES: &[u8] = b"trees";
 
