@@ -5163,6 +5163,7 @@ fn boot_test(
 ) -> Result<()> {
     let log = iso.with_extension("log");
     let second_log = iso.with_extension("second.log");
+    let complaints = iso.with_extension("qemu.log");
     // QEMU empties them too, but `Log` could read the last run's before that.
     for log in [&log, &second_log] {
         fs::write(log, "")?;
@@ -5232,6 +5233,7 @@ fn boot_test(
         .args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
+        .stderr(fs::File::create(&complaints)?)
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
     let once = match test.doom || test.slow {
@@ -5266,12 +5268,20 @@ fn boot_test(
     let _ = fs::remove_file(serial_socket(iso));
     let _ = fs::remove_file(viewer_socket(iso));
     let output = String::from_utf8_lossy(&fs::read(&log)?).into_owned();
-    steps.map_err(|error| format!("{error}, serial output:\n{output}"))?;
+    let complaints = String::from_utf8_lossy(&fs::read(&complaints)?).into_owned();
+    // If QEMU ended, that's why nothing else happened, and only QEMU says what was wrong.
+    let ended = status.map_or(String::new(), |status| {
+        format!(
+            "QEMU ended with {status}, and said {:?}; ",
+            complaints.trim()
+        )
+    });
+    steps.map_err(|error| format!("{ended}{error}, serial output:\n{output}"))?;
     let Some(status) = status else {
         return Err(format!("timed out, serial output:\n{output}").into());
     };
     if status.code() != Some(test.exit) {
-        return Err(format!("{status}, expected {}, serial output:\n{output}", test.exit).into());
+        return Err(format!("{ended}expected {}, serial output:\n{output}", test.exit).into());
     }
     contains_in_order(&output, expected)?;
     let second = String::from_utf8_lossy(&fs::read(&second_log)?).into_owned();

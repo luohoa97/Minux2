@@ -224,7 +224,7 @@ The triangle is a real program from Weston, which knows nothing about Minux. Esc
 - All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
 - If the driver crashes, programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
 
-The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` runs the triangle. All need a GPU or Xvfb, and are left out otherwise.
+The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` runs the triangle. All need a GPU or Xvfb, and are left out otherwise. The first two also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
 
 ## labwc
 
