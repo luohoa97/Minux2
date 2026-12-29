@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["kernel", "xtask"]
+members = ["kcore", "kernel", "xtask"]
 # The kernel only builds for x86_64-unknown-none, so plain `cargo build` skips it.
-default-members = ["xtask"]
+default-members = ["kcore", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"

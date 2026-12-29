@@ -3,6 +3,8 @@
 
 mod gdt;
 mod limine;
+mod memory;
+mod paging;
 mod panic;
 mod port;
 mod qemu;
@@ -29,14 +31,16 @@ extern "C" fn kmain() -> ! {
 
     // SAFETY: this is the only call to each, in the order they need, and Limine
     // enters the kernel with interrupts off.
-    unsafe {
+    let mut memory = unsafe {
         gdt::init();
         trap::init();
-        timer::init();
-    }
+        let mut memory = memory::init();
+        timer::init(&mut memory);
+        memory
+    };
 
     if let Some(name) = limine::cmdline().and_then(|c| c.strip_prefix("test=")) {
-        selftest::run(name);
+        selftest::run(name, &mut memory);
     }
 
     while timer::ticks() < timer::TICKS_PER_SECOND {

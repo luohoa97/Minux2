@@ -1,10 +1,15 @@
 //! Tests that run inside the booted kernel, picked with `test=<name>` on the
 //! kernel command line. `xtask` checks the serial output and exit code.
 
-use crate::{println, qemu, timer, trap};
+use crate::{
+    memory::Memory,
+    paging::{Access, MapError},
+    println, qemu, timer, trap,
+};
 use core::arch::asm;
+use kcore::frame::{FRAME_SIZE, Frame};
 
-pub fn run(name: &str) -> ! {
+pub fn run(name: &str, memory: &mut Memory) -> ! {
     match name {
         "boot" => {}
         "format" => println!("dec={} hex={:#x} str={}", -42, 0xdead_beef_u32, "ok"),
@@ -32,6 +37,35 @@ pub fn run(name: &str) -> ! {
             // SAFETY: never returns to code that needs the old stack.
             unsafe { asm!("mov rsp, {}", "push 0", "ud2", in(reg) UNMAPPED, options(noreturn)) }
         }
+        "frames" => every_frame_is_distinct(memory),
+        "paging" => map_and_unmap(memory),
+        "read-unmapped" => {
+            map_test_page(memory, Access::ReadWrite);
+            // Use the page first, so the CPU has the mapping cached.
+            // SAFETY: the page is mapped. After unmapping, the read faults, on
+            // purpose, and the kernel panics.
+            unsafe {
+                TEST_PAGE.write_volatile(1);
+                memory.space.unmap(TEST_PAGE as u64);
+                TEST_PAGE.read_volatile();
+            }
+        }
+        "write-readonly" => {
+            map_test_page(memory, Access::Read);
+            // SAFETY: faults on purpose, and the kernel panics.
+            unsafe { TEST_PAGE.write_volatile(1) }
+        }
+        "execute-data" => {
+            map_test_page(memory, Access::ReadWrite);
+            // SAFETY: faults on purpose, and the kernel panics.
+            unsafe { asm!("jmp {}", in(reg) TEST_PAGE, options(noreturn)) }
+        }
+        "write-code" => {
+            let code = breakpoint as fn() as *mut u8;
+            println!("code at {code:p}");
+            // SAFETY: faults on purpose, and the kernel panics.
+            unsafe { code.write_volatile(0) }
+        }
         _ => panic!("unknown test {name:?}"),
     }
     println!("test {name}: ok");
@@ -40,6 +74,94 @@ pub fn run(name: &str) -> ! {
 
 /// An address nothing maps.
 const UNMAPPED: u64 = 0x1234_5000;
+
+/// A page no other mapping uses.
+const TEST_PAGE: *mut u64 = 0xffff_fe00_0000_0000 as *mut u64;
+
+fn map_test_page(memory: &mut Memory, access: Access) -> Frame {
+    let frame = memory.frames.allocate().expect("no free frames");
+    // SAFETY: the page is unused and the frame was free.
+    unsafe {
+        memory
+            .space
+            .map(&mut memory.frames, TEST_PAGE as u64, frame, access)
+    }
+    .expect("mapping the test page");
+    frame
+}
+
+/// Takes all free memory and writes to every frame. If two frames overlapped,
+/// or one was in use, a marker would be wrong or the kernel would crash.
+fn every_frame_is_distinct(memory: &mut Memory) {
+    let free = memory.frames.count_free();
+    // Each frame holds its own address and the address of the one before it.
+    let mut last = 0u64;
+    let mut taken = 0;
+    while let Some(frame) = memory.frames.allocate() {
+        let words = memory.direct_map.pointer::<[u64; 2]>(frame);
+        // SAFETY: the frame was free, and the direct map covers it.
+        unsafe { words.write_volatile([frame.address(), last]) };
+        last = frame.address();
+        taken += 1;
+    }
+    assert_eq!(taken, free);
+
+    while last != 0 {
+        let frame = Frame::containing(last);
+        let words = memory.direct_map.pointer::<[u64; 2]>(frame);
+        // SAFETY: as above.
+        let [own, previous] = unsafe { words.read_volatile() };
+        assert_eq!(own, last, "two frames overlap");
+        memory.frames.free(frame).expect("frame was allocated");
+        last = previous;
+        taken -= 1;
+    }
+    assert_eq!(taken, 0);
+    assert_eq!(memory.frames.count_free(), free);
+    println!("checked {free} frames");
+}
+
+fn map_and_unmap(memory: &mut Memory) {
+    let frame = map_test_page(memory, Access::ReadWrite);
+    let direct = memory.direct_map.pointer::<u64>(frame);
+    let page = TEST_PAGE as u64;
+    let second = page + FRAME_SIZE;
+    // SAFETY: the test owns the frame, and only touches it through volatile
+    // accesses to pages that are mapped at the time.
+    unsafe {
+        TEST_PAGE.write_volatile(0x1234);
+        assert_eq!(direct.read_volatile(), 0x1234);
+
+        // Two pages can share a frame.
+        let frames = &mut memory.frames;
+        let space = &mut memory.space;
+        assert_eq!(space.map(frames, second, frame, Access::Read), Ok(()));
+        direct.write_volatile(0x5678);
+        assert_eq!((second as *const u64).read_volatile(), 0x5678);
+
+        assert_eq!(
+            space.map(frames, page, frame, Access::Read),
+            Err(MapError::AlreadyMapped)
+        );
+        for bad in [page + 1, 0x0000_8000_0000_0000] {
+            assert_eq!(
+                space.map(frames, bad, frame, Access::Read),
+                Err(MapError::BadAddress)
+            );
+        }
+
+        assert_eq!(space.unmap(page), Some(frame));
+        assert_eq!(space.unmap(page), None);
+        assert_eq!((second as *const u64).read_volatile(), 0x5678);
+        assert_eq!(space.unmap(second), Some(frame));
+
+        // A new mapping of the same page must not show the old frame.
+        let other = map_test_page(memory, Access::ReadWrite);
+        assert_ne!(other, frame);
+        TEST_PAGE.write_volatile(0x9abc);
+        assert_eq!(direct.read_volatile(), 0x5678);
+    }
+}
 
 /// A trap must return to the next instruction with every register intact.
 fn breakpoint() {
