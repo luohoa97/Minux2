@@ -172,6 +172,8 @@ pub struct Screen<const COLUMNS: usize, const ROWS: usize> {
     /// The rows that scroll.
     region: Range<usize>,
     parser: Parser,
+    /// For a program that wants it again.
+    last: char,
     shows_cursor: bool,
     wrapping: bool,
     application: bool,
@@ -191,6 +193,7 @@ impl<const COLUMNS: usize, const ROWS: usize> Screen<COLUMNS, ROWS> {
             before: None,
             region: 0..ROWS,
             parser: Parser::new(),
+            last: ' ',
             shows_cursor: true,
             wrapping: true,
             application: false,
@@ -250,6 +253,7 @@ impl<const COLUMNS: usize, const ROWS: usize> Screen<COLUMNS, ROWS> {
     }
 
     fn print(&mut self, character: char) {
+        self.last = character;
         if self.cursor.wraps {
             self.cursor.column = 0;
             self.line_feed();
@@ -357,6 +361,16 @@ impl<const COLUMNS: usize, const ROWS: usize> Screen<COLUMNS, ROWS> {
                     self.scroll_up(rows, count);
                 }
                 self.move_to(0, row);
+            }
+            (0, b'Z') => {
+                let stop = column.div_ceil(TAB).saturating_sub(count);
+                self.move_to(stop * TAB, row);
+            }
+            // More would only fill the screen again.
+            (0, b'b') => {
+                for _ in 0..count.min(self.columns * self.rows) {
+                    self.print(self.last);
+                }
             }
             (0, b'S') => self.scroll_up(self.region.clone(), count),
             (0, b'T') => self.scroll_down(self.region.clone(), count),

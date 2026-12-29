@@ -18,6 +18,8 @@ fn main() {
             "../weston/source/clients/terminal.c",
             &[
                 "-Dmain=terminal_main",
+                // It rounds up here and again later, so letters came out too far apart.
+                "-Dhowmany(all,count)=((double)(all)/(count))",
                 "-Dwindow_set_minimized=minux_keep_window",
                 "-Dwindow_show_menu=minux_show_menu",
                 "-Dwindow_get_title=minux_no_title",

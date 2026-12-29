@@ -64,6 +64,21 @@ fn moving() {
 }
 
 #[test]
+fn backwards_through_tabs() {
+    check("\x1b[10Gx\x1b[Zy", "        yx||||", (9, 0));
+    check("\x1b[9G\x1b[Zx", "x||||", (1, 0));
+    check("\x1b[9G\x1b[5Zx", "x||||", (1, 0));
+}
+
+#[test]
+fn again() {
+    check("ab\x1b[3bc", "abbbbc||||", (6, 0));
+    check("a\x1b[b", "aa||||", (2, 0));
+    // It goes on in the next line.
+    check("a\x1b[11b", "aaaaaaaaaa|aa|||", (2, 1));
+}
+
+#[test]
 fn clearing() {
     let full = "aaaa\nbbbb\ncccc\x1b[2;3H";
     let after = |code: &str| {

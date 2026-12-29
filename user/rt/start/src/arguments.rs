@@ -42,8 +42,8 @@
 pub enum Mode {
     /// Only reads it, and what is in it if that's a directory.
     Read,
-    /// Changes it. If it isn't there yet, the command makes it, which takes the directory
-    /// that it will be in.
+    /// Changes it. If it isn't there yet, the command can make it, but nothing else in that
+    /// directory.
     Write,
     /// Removes or renames it, or makes some whose names start like that. All of it takes
     /// the directory that it's in.

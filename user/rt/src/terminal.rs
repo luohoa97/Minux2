@@ -33,9 +33,11 @@ pub const INTERRUPT: u64 = 35;
 pub const SHARE: u64 = 36;
 /// The shell is done, so a terminal in a window closes.
 pub const END: u64 = 37;
+/// Sends a notification for when the size changes, instead of the one from before.
+pub const WATCH_SIZE: u64 = 38;
 /// Only this group of programs can read from now on, until the shell reads or listens
 /// again.
-pub const PASS: u64 = 38;
+pub const PASS: u64 = 39;
 
 /// The badges of programs that a terminal is shared with have their group from this bit on.
 /// Init's badges are smaller.
@@ -90,6 +92,12 @@ impl Terminal {
     /// Call this again after another program used the terminal.
     pub fn listen(&self) -> Result<(), Error> {
         self.send_notification(LISTEN, INPUT)
+    }
+
+    /// Asks for this bit of the notification whenever the size changes. As for
+    /// [`Self::listen`], call it again after another program used the terminal.
+    pub fn watch_size(&self, bit: u64) -> Result<(), Error> {
+        self.send_notification(WATCH_SIZE, bit)
     }
 
     /// Whether [`Self::take_interrupt`] gets control and C, instead of being a key.
@@ -260,6 +268,8 @@ pub struct Input {
     /// Whom to tell about input, by their groups.
     listeners: [Option<(u32, Notification)>; LISTENERS],
     interrupt: Option<Notification>,
+    /// Who wants to know about a new size.
+    watcher: Option<Notification>,
 }
 
 /// What a terminal does with a request.
@@ -281,6 +291,16 @@ impl Input {
             reader: SHELL,
             listeners: [None; LISTENERS],
             interrupt: None,
+            watcher: None,
+        }
+    }
+
+    /// Call this when the size changed.
+    pub fn resized(&mut self) {
+        if let Some(notification) = self.watcher
+            && notification.notify().is_err()
+        {
+            replace(&mut self.watcher, None);
         }
     }
 
@@ -384,6 +404,10 @@ impl Input {
                 self.tell();
                 done
             }
+            (WATCH_SIZE, Some(handle)) => {
+                replace(&mut self.watcher, Some(handle));
+                done
+            }
             (INTERRUPT, handle) if shell => {
                 replace(&mut self.interrupt, handle);
                 done
@@ -406,6 +430,7 @@ impl Input {
                 for (_, listener) in self.listeners.iter_mut().filter_map(Option::take) {
                     let _ = delete(listener.0);
                 }
+                replace(&mut self.watcher, None);
                 Answer::End
             }
             (READ..=PASS, _) => refuse(),
