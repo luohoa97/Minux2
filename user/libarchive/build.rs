@@ -7,6 +7,7 @@ fn main() {
         .flag("-DHAVE_CONFIG_H")
         .include("config")
         .include("source/libarchive")
+        .uses("lzma")
         .uses("zlib");
     let root = env::var("CARGO_MANIFEST_DIR").unwrap();
     for part in ["libarchive", "libarchive_fe"] {
