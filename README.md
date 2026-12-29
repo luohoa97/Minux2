@@ -118,14 +118,14 @@ A program can't see the screen, other windows or keys that go to other windows, 
 Which program is the compositor is up to init's service list, so another one can take its place.
 
 - Up to eight programs, each with 4 MB of shared memory.
-- Windows choose their own size. They can't be resized, maximized or minimized.
+- Windows choose their own size. Unlike in Weston, they can't be resized, maximized or minimized.
 - No popups, subsurfaces, clipboard, or cursors that programs draw themselves.
 - There is no keymap. Programs get Linux key numbers, and `user/rt/src/layout.rs` has the US layout.
 - Linux programs don't run on Minux. They also need a C library, and a `libwayland` that uses this transport.
 
 ## Weston
 
-This is what `cargo xtask run` starts. Programs don't notice whether Weston or Easton shows their windows, and init's service list decides which one runs. It's the desktop shell, so windows can be dragged by their titles. The panel and the background come from Weston's own program for that, which init starts like any other. Its settings are in `user/weston/weston.ini`, which is part of the program. It has these limits:
+This is what `cargo xtask run` starts. Programs don't notice whether Weston or Easton shows their windows, and init's service list decides which one runs. It's the desktop shell, so windows can be dragged by their titles, resized by their edges, and maximized with the button or a double click on the title. F11 gives a window the full screen. Programs only ask for these, and Weston decides on the size and the place. Snake and other windows with a fixed size leave them out, and there is no button to minimize our own windows, because nothing in the panel could bring them back. The panel and the background come from Weston's own program for that, which init starts like any other. Its settings are in `user/weston/weston.ini`, which is part of the program. It has these limits:
 
 - The terminal is Weston's own, too. For the programs in it, `forkpty` leads to the endpoint that init hands out as "console", so nothing forks. There is only one terminal, and text can be selected but not pasted yet.
 - The button in the panel does nothing yet. It should start a terminal, but Weston's program for the panel would need `fork` for that.
@@ -145,9 +145,9 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 
 ## Doom
 
-The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7 change the weapon, Escape opens the menu and F10 quits.
+The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7 change the weapon, Escape opens the menu and F10 quits. The mouse turns, and its left button shoots. The pointer has a position and no more, so at the left and right side of the window Doom keeps turning. In a larger window, the picture grows with it.
 
-- There is no sound, and the mouse does nothing in the game.
+- There is no sound.
 - Saved games and settings are in `~/.doom`, on `disk.img`, so they are still there after a restart. `doom -loadgame 0` starts with the first one.
 - Its data is in `/usr/share/doom`, and Doom reads what it needs from the disk while it runs. Those two directories are all that it can reach.
 - Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is beside it in `/usr/share/doom`.

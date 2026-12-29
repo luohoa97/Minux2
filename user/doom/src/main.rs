@@ -47,9 +47,18 @@ const MAX_TEXT: usize = 600;
 /// character at a time, and a compositor can take a whole frame for each.
 const TEXT_EVERY: u64 = 50;
 
+/// How far Doom turns, in its own unit, when the mouse goes from one side of the picture
+/// to the other. That's all the way around.
+const WHOLE_TURN: i32 = 8192;
+/// The mouse can't go past the edge of the screen. In this part of the picture at each
+/// side, Doom goes on turning instead: one of so many parts.
+const SIDE: i32 = 12;
+/// How long a whole turn takes there, in milliseconds. It's slower further inside.
+const SIDE_TURN: i32 = 1500;
+
 unsafe extern "C" {
     fn minux_start(count: c_int, arguments: *const *const c_char, quit: extern "C" fn());
-    fn minux_button(down: c_int);
+    fn minux_mouse(down: c_int, right: c_int);
     fn doomgeneric_Tick();
     fn chdir(path: *const c_char) -> c_int;
     fn atexit(function: extern "C" fn()) -> c_int;
@@ -62,11 +71,49 @@ struct Game {
     playing: bool,
     /// Whether Doom just heard of a key that went down.
     pressed: bool,
+    button: bool,
+    mouse: Mouse,
     /// When the window last showed new text.
     shown: u64,
     /// The last text that Doom printed.
     text: [u8; MAX_TEXT],
     length: usize,
+}
+
+/// Turns places of the mouse into turns of the player.
+#[derive(Default)]
+struct Mouse {
+    last: Option<i32>,
+    /// Whether it moved since it came. Someone who only uses the keyboard may have left
+    /// it at the side.
+    moved: bool,
+    time: u64,
+}
+
+impl Mouse {
+    /// `place` is how far it is from the left, and the width of the picture. Returns how
+    /// far to turn right since the last call.
+    fn turn(&mut self, place: Option<(i32, i32)>, now: u64) -> i32 {
+        let passed = (now - core::mem::replace(&mut self.time, now)).min(100) as i32;
+        let Some((x, width)) = place else {
+            *self = Self {
+                time: now,
+                ..Self::default()
+            };
+            return 0;
+        };
+        let distance = self.last.replace(x).map_or(0, |last| x - last);
+        self.moved |= distance != 0;
+        let side = width / SIDE;
+        // Negative on the left.
+        let depth = (x - side).min(0) + (x + 1 - (width - side)).max(0);
+        let mut turn = distance * WHOLE_TURN / width;
+        // Not on the way back.
+        if self.moved && side > 0 && distance * depth >= 0 {
+            turn += WHOLE_TURN * passed / SIDE_TURN * depth / side;
+        }
+        turn
+    }
 }
 
 /// Doom's code calls back without saying for whom, so there is one for all.
@@ -99,11 +146,14 @@ fn start() -> Result<(), Error> {
     let compositor = Endpoint(capability(COMPOSITOR)?);
     let (space, memory) = (capability(SPACE)?, capability(MEMORY)?);
     // SAFETY: this is the only one.
-    let window = unsafe { Window::open(compositor, space, memory, "Doom", (WIDTH, HEIGHT)) }?;
+    let mut window = unsafe { Window::open(compositor, space, memory, "Doom", (WIDTH, HEIGHT)) }?;
+    window.allow_resize()?;
     let new = Game {
         window,
         playing: false,
         pressed: false,
+        button: false,
+        mouse: Mouse::default(),
         shown: 0,
         text: [0; MAX_TEXT],
         length: 0,
@@ -222,15 +272,15 @@ extern "C" fn DG_SetWindowTitle(_title: *const c_char) {}
 /// Both must be valid for writes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
-    let next = loop {
-        match next_input() {
-            // SAFETY: Doom is ready for events when it asks for keys.
-            Some(Event::Button(down)) => unsafe { minux_button(down.into()) },
-            Some(Event::Key(code, down)) => break Some((code, down)),
-            None => break None,
-        }
+    let Some((code, down)) = next_key() else {
+        let (button, turn) = game(|game| {
+            let place = game.window.pointer();
+            Ok((game.button, game.mouse.turn(place, clock())))
+        });
+        // SAFETY: Doom is ready for events when it asks for keys.
+        unsafe { minux_mouse(button.into(), turn) };
+        return 0;
     };
-    let Some((code, down)) = next else { return 0 };
     // SAFETY: the caller guarantees it.
     unsafe {
         pressed.write(down.into());
@@ -239,16 +289,9 @@ unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
     1
 }
 
-/// What Doom wants to know about.
-enum Event {
-    /// By Doom's number.
-    Key(u8, bool),
-    /// The left mouse button.
-    Button(bool),
-}
-
-/// Doom asks until there are no more, and then moves the game on by one step.
-fn next_input() -> Option<Event> {
+/// Doom asks until there are no more, and then moves the game on by one step. Returns
+/// Doom's own number for a key, and whether it's down.
+fn next_key() -> Option<(u8, bool)> {
     game(|game| {
         // If this also went up by then, it would do nothing.
         if core::mem::take(&mut game.pressed) {
@@ -258,8 +301,9 @@ fn next_input() -> Option<Event> {
             match game.window.next_input()? {
                 None => return Ok(None),
                 Some(Input::Button(down)) => {
-                    game.pressed = down;
-                    return Ok(Some(Event::Button(down)));
+                    game.button = down;
+                    // This is part of what the step ends with.
+                    return Ok(None);
                 }
                 Some(Input::Close) => {
                     game.window.close()?;
@@ -268,7 +312,7 @@ fn next_input() -> Option<Event> {
                 Some(Input::Key(number, down)) => {
                     if let Some(key) = doom_key(number) {
                         game.pressed = down;
-                        return Ok(Some(Event::Key(key, down)));
+                        return Ok(Some((key, down)));
                     }
                 }
             }

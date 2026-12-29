@@ -49,13 +49,19 @@ numbers! {
     output_event: u16 { GEOMETRY = 0, MODE = 1, DONE = 2, SCALE = 3, }
     wm_base_event: u16 { PING = 0, }
     xdg_surface_event: u16 { CONFIGURE = 0, }
-    toplevel_event: u16 { CONFIGURE = 0, CLOSE = 1, }
+    toplevel_event: u16 {
+        CONFIGURE = 0, CLOSE = 1, CONFIGURE_BOUNDS = 2, WM_CAPABILITIES = 3,
+    }
     popup_event: u16 { POPUP_DONE = 1, }
 
     /// Pixel formats. Both have blue in the lowest byte.
     format: u32 { ARGB = 0, XRGB = 1, }
     /// The state of a toplevel.
-    state: u32 { ACTIVATED = 4, }
+    state: u32 { MAXIMIZED = 1, FULLSCREEN = 2, ACTIVATED = 4, }
+    /// What a compositor can do with windows.
+    capability: u32 { MAXIMIZE = 2, FULLSCREEN = 3, }
+    /// The edges of a window that someone drags, as bits.
+    edge: u32 { TOP = 1, BOTTOM = 2, LEFT = 4, RIGHT = 8, }
     /// Modifier keys, as bits. They have the usual places, because there is no
     /// keymap that says where they are.
     modifier: u32 { SHIFT = 1 << 0, CAPS_LOCK = 1 << 1, CONTROL = 1 << 2, ALT = 1 << 3, }
