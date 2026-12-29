@@ -1,7 +1,7 @@
 //! Everything that a compiler needs to build ordinary C programs for Minux: headers, the
 //! C library and settings, in one directory. It can be copied to anywhere.
 
-use crate::{Result, TARGET, built, check, clang, cxx, fish::output, root};
+use crate::{Result, TARGET, built, check, clang, cxx, fish::output, libraries, root};
 use build_c::clang::tool;
 use sha2::{Digest, Sha256};
 use std::{
@@ -151,6 +151,28 @@ pub fn cxx_test() -> Result<PathBuf> {
             .arg(format!("--config={}", settings.display()))
             .args(["-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror"])
             .arg(root().join("user/cxx/test/test.cc"))
+            .arg("-o")
+            .arg(&program),
+    )?;
+    Ok(program)
+}
+
+/// Builds the program in `user/dbus/test/`, and returns where it is.
+pub fn bus_test() -> Result<PathBuf> {
+    let sysroot = make()?;
+    libraries::add(&sysroot)?;
+    let program = root().join("target/bus-test");
+    check(
+        Command::new(tool("clang"))
+            .arg(format!(
+                "--config={}",
+                sysroot.join("etc/x86_64-unknown-minux.cfg").display()
+            ))
+            .arg("-I")
+            .arg(sysroot.join("include/dbus-1.0"))
+            .args(["-O2", "-Wall", "-Wextra", "-Werror"])
+            .arg(root().join("user/dbus/test/bus-test.c"))
+            .arg("-ldbus-1")
             .arg("-o")
             .arg(&program),
     )?;

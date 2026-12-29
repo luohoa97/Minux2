@@ -90,7 +90,7 @@ fn check(reply: Message) -> Result<(), Failure> {
     }
 }
 
-/// The opposite of [`bytes`], with zeros at the end. The text is at most [`SHORT`].
+/// The opposite of [`bytes`], with zeros at the end, for at most [`SHORT`] bytes.
 pub fn words(text: &[u8]) -> [u64; 4] {
     let mut bytes = [0; SHORT];
     bytes[..text.len()].copy_from_slice(text);
