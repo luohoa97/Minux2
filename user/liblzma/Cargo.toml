@@ -1,0 +1,20 @@
+[package]
+name = "liblzma"
+version.workspace = true
+edition.workspace = true
+license = "0BSD AND MIT"
+publish.workspace = true
+links = "lzma"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+libc-shim = { path = "../libc-shim" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

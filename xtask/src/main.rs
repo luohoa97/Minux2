@@ -2558,6 +2558,16 @@ const TESTS: &[Test] = &[
                 "tar xf a.tar.gz; tar -xzf a.tar.gz -C d album/songs; echo is (cat d/album/songs/one.txt) (wc -l album/numbers.txt)\r",
             ),
             Serial("is la la la 2000 album/numbers.txt\r\n"),
+            // One from Linux whose directory of words takes 64 MB to read, as with `xz -9`,
+            // and one made here.
+            Type(
+                "rm -r album; curl -sO https://example.com/example.tar.xz; tar xf example.tar.xz; echo is (cat album/songs/one.txt)\r",
+            ),
+            Serial("is la la la\r\n"),
+            Type(
+                "tar cJf b.tar.xz album; rm -r album; tar xf b.tar.xz; echo is (wc -l album/numbers.txt)\r",
+            ),
+            Serial("is 2000 album/numbers.txt\r\n"),
             // It reads zip files, too.
             Type("rm -r album; tar xf example.zip; echo is (cat album/songs/one.txt)\r"),
             Serial("is la la la\r\n"),
