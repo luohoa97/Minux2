@@ -19,9 +19,11 @@ fribidi = { path = "../fribidi" }
 glib = { path = "../glib" }
 harfbuzz = { path = "../harfbuzz" }
 minux-libc = { path = "../libc" }
+libdrm = { path = "../libdrm" }
 libpng = { path = "../libpng" }
 libwayland = { path = "../libwayland" }
 libxml2 = { path = "../libxml2" }
+mesa = { path = "../mesa" }
 pango = { path = "../pango" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }

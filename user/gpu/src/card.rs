@@ -51,6 +51,7 @@ const GET_SET: u32 = 0x109;
 const CONTEXT_CREATE: u32 = 0x200;
 const CONTEXT_DESTROY: u32 = 0x201;
 const CONTEXT_ATTACH: u32 = 0x202;
+const CONTEXT_DETACH: u32 = 0x203;
 const CREATE_3D: u32 = 0x204;
 const TO_CARD_3D: u32 = 0x205;
 const FROM_CARD_3D: u32 = 0x206;
@@ -479,6 +480,24 @@ impl Card {
     }
 }
 
+impl Card {
+    /// Shows a part of a program's resource, which is on the card already. Switches to it
+    /// before if `switch` says so.
+    pub fn show(
+        &mut self,
+        number: u32,
+        (width, height): (u32, u32),
+        area: Area,
+        switch: bool,
+    ) -> Result<bool, Late> {
+        let show = Command::new(SHOW, &[0, 0, width, height, 0, number]);
+        let [x, y] = [area.left, area.top].map(u32::from);
+        let [w, h] = [area.right - area.left, area.bottom - area.top].map(u32::from);
+        let flush = Command::new(FLUSH, &[x, y, w, h, number, 0]);
+        self.run(switch.then_some(show).into_iter().chain([flush]))
+    }
+}
+
 /// Writes the command that tells the card where a picture or a resource is in our memory.
 /// Returns how long it is.
 fn put_list(page: &Page, number: u32, pieces: &Pieces) -> usize {
@@ -659,6 +678,21 @@ impl Card {
     }
 
     pub const RESOURCE_SLOTS: usize = 3;
+
+    /// Lets another context use a resource as well, or not any more.
+    pub fn start_lending(&mut self, context: u32, number: u32, starts: bool) -> Slot {
+        let kind = if starts {
+            CONTEXT_ATTACH
+        } else {
+            CONTEXT_DETACH
+        };
+        self.start_shared(Command::new(kind, &[number, 0]).in_context(context))
+    }
+
+    /// Lets the card forget where a resource is in our memory. It keeps the rest.
+    pub fn start_detaching(&mut self, number: u32) -> Slot {
+        self.start_shared(Command::new(DETACH, &[number, 0]))
+    }
 
     /// Lets the card forget a resource, also where it is in our memory.
     pub fn start_forgetting(&mut self, number: u32) -> Slot {

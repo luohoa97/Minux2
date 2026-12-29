@@ -15,6 +15,7 @@ use crate::{
     descriptors::{Open, What, add, add_new, fail, get},
     events::{ERROR, HANG_UP, IN, OUT},
     files::Failure,
+    gpu::Picture,
     heap, internet,
     lock::hold,
     news,
@@ -39,8 +40,8 @@ use core::{
 use rt::{
     Extra, Message, Notification, Received, clock,
     compositor::{
-        CLOSE, CONNECT, FRAME, INPUT, OK, POOL, READ, RECEIVE, REFUSED, RING_FRAMES, Receiver,
-        STREAM, Sender, WAKE, WRITE, compositor_side, memories_sent,
+        CLOSE, CONNECT, FRAME, INPUT, OK, PICTURE, POOL, READ, RECEIVE, REFUSED, RING_FRAMES,
+        Receiver, STREAM, Sender, WAKE, WRITE, compositor_side, memories_sent,
     },
     loader::add_tables,
     object::{copy, delete, make, map, unmap},
@@ -211,8 +212,8 @@ pub struct Connection {
 enum Named {
     /// The first frame of a pool, and how many there are.
     Pool(u64, u64),
-    /// What others write to.
-    Stream(Rc<Open>),
+    /// What others write to, or a picture on the graphics card.
+    Open(Rc<Open>),
 }
 
 enum Sent {
@@ -272,7 +273,7 @@ impl Connection {
         for this in named {
             let (first, count) = match this {
                 Named::Pool(first, count) => (first, count),
-                Named::Stream(open) => {
+                Named::Open(open) => {
                     with.push(open);
                     continue;
                 }
@@ -318,6 +319,7 @@ impl Connection {
         for open in with {
             match &open.what {
                 What::Memory(memory) => self.announce(|| Sent::Memory(memory.clone())),
+                What::Picture(_) => return Err(Failure::NotSupported),
                 _ if open.can_write => {
                     self.announce(|| Sent::Stream(self.streams.send(open.clone())));
                 }
@@ -368,8 +370,25 @@ impl Connection {
         }
         self.next_pool.set(None);
         let (number, open) = self.streams.receive();
-        named.push(Named::Stream(open));
+        named.push(Named::Open(open));
         Some(number)
+    }
+
+    /// Takes what the program drew on the graphics card. It stays from here on, even if the
+    /// program is done with it before anyone reads the request.
+    fn name_picture(&self, capability: u64) -> bool {
+        // This lets go of the capability if it fails.
+        let Ok(picture) = Picture::receive(capability) else {
+            return false;
+        };
+        let mut named = self.named.borrow_mut();
+        if named.len() == MOST_NAMED {
+            return false;
+        }
+        self.next_pool.set(None);
+        let open = Open::new(What::Picture(picture), true, false);
+        named.push(Named::Open(Rc::new(open)));
+        true
     }
 
     /// Where the frame is that a program wants to use for a stream.
@@ -623,6 +642,13 @@ impl Listening {
                 result.0 = number.unwrap_or(0);
                 number.is_some()
             }
+            PICTURE => match (self.find(badge), unused.take()) {
+                (Some(connection), Some(capability)) => connection.name_picture(capability),
+                (_, other) => {
+                    unused = other;
+                    false
+                }
+            },
             label @ (READ | WRITE) => {
                 let moved = self.find(badge).and_then(|c| match label {
                     READ => c.read_stream(first, second),

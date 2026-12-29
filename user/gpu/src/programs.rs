@@ -5,18 +5,25 @@
 //! The frames are the programs' own. This has them mapped, so that nothing else can end up
 //! in them while the card could still use them. When a program ends, this lets the card
 //! forget its resources, and then lets go of them.
+//!
+//! A program can hand over a resource. For everyone who took it, there is a [`Loan`], and the
+//! card keeps the resource as long as there is one. If a program names a resource that is
+//! gone, the card ignores that program from then on, so an owner must not be able to take it
+//! away from the compositor.
 
 use abi::{Error, FRAME_SIZE, access, rights};
 use rt::{
     Message, Notification, clock,
+    gpu::Area,
     gpu3d::{
-        BUSY, CONNECT, DESCRIBE, FORGET, FROM_CARD, IS_DONE, LEAVE, MAKE, MAY_DRAW, MOST_AT_ONCE,
-        MOST_PAGES, MOST_RESOURCES, NO_CARD, OK, Part, REFUSED, RUN, SHARE, Shape, TAKE_BACK,
-        TO_CARD,
+        BUSY, CONNECT, DESCRIBE, EXPECT, FORGET, FROM_CARD, GIVE, HAND_OVER, HANDED_OVER, IS_DONE,
+        LEAVE, MAKE, MAY_DRAW, MOST_AT_ONCE, MOST_PAGES, MOST_RESOURCES, NO_CARD, OK, Part,
+        REFUSED, RUN, SHARE, Shape, TAKE_BACK, TO_CARD,
     },
     loader::add_tables,
     object::{copy, delete, frame_address, make, map, unmap},
     pool::Supply,
+    random,
 };
 
 use crate::{
@@ -45,12 +52,23 @@ const CONNECTION: u64 = 1 << 63;
 /// How often to look for programs that are gone, in milliseconds.
 const CHECK_EVERY: u64 = 500;
 
+/// How many resources can be lent at once, and how many of them can be from one program. A
+/// window has up to four pictures.
+const MOST_LOANS: usize = 512;
+const MOST_LOANS_EACH: usize = 64;
+
+/// The badge of a resource that was handed over has [`HANDED_OVER`], the card's number for it,
+/// and above that a number that no other one ever has.
+const NUMBER_BITS: u32 = 17;
+const _: () = assert!((MAX_PROGRAMS + 1) * MOST_RESOURCES <= 1 << NUMBER_BITS);
+
 pub fn is_for_programs(badge: u64) -> bool {
-    badge == MAY_DRAW || badge & CONNECTION != 0
+    badge == MAY_DRAW || badge & (CONNECTION | HANDED_OVER) != 0
 }
 
-/// The answer to a program: the label, the words, and maybe a new capability to hand over.
-pub type Answer = (Message, Option<u64>);
+/// The answer to a program: the label, the words, and maybe a new capability to hand over,
+/// with its rights.
+pub type Answer = (Message, Option<Sent>);
 
 /// A list in memory that only gets there, page by page, once it's used. It stays there for
 /// the next program.
@@ -152,6 +170,8 @@ impl Range {
 struct Resource {
     state: Stage,
     range: Range,
+    /// The number in the badge for whoever gets it, or 0 if it wasn't handed over.
+    handed_over: u64,
 }
 
 /// The first one has to be all zeros, as new memory is.
@@ -163,6 +183,27 @@ enum Stage {
     Used = 1,
     /// The card still has to forget it.
     Going = 2,
+    /// Its owner is done with it, but someone else isn't, and that one may even lend it to
+    /// more connections of its own. It has no memory any more, only the size of what it had.
+    Lent = 3,
+}
+
+/// Who took a resource.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Taker {
+    Program(usize),
+    Screen,
+}
+
+/// A capability in an answer, and the rights that it gets there.
+type Sent = (u64, u8);
+
+/// Someone who uses a resource of another program.
+#[derive(Clone, Copy)]
+struct Loan {
+    owner: usize,
+    place: usize,
+    taker: Taker,
 }
 
 /// What the card does in a slot.
@@ -204,11 +245,24 @@ struct Program {
     resources: Table<Resource>,
     /// No resource after this many places is there.
     places: usize,
+    /// How many are [`Stage::Lent`].
+    lent: usize,
+    /// What [`EXPECT`] returned, until someone uses it.
+    ticket: Option<u64>,
 }
 
 pub struct Programs {
     programs: [Program; MAX_PROGRAMS],
     work: [Option<Work>; SHARED_SLOTS],
+    loans: [Option<Loan>; MOST_LOANS],
+    /// Whether a loan ended, so that something could be over for good.
+    loan_ended: bool,
+    /// What [`Self::expect_for_screen`] returned, until someone uses it.
+    screen_ticket: Option<u64>,
+    /// The resource that the screen shows, and whether the compositor is done with that.
+    shown: Option<u32>,
+    shown_is_over: bool,
+    handed_over: u64,
     connections: u64,
     last_number: u64,
     next_check: u64,
@@ -232,6 +286,8 @@ impl Programs {
                     end: 0,
                     resources: Table::new(0),
                     places: 0,
+                    lent: 0,
+                    ticket: None,
                 }
             }; MAX_PROGRAMS];
             let mut i = 0;
@@ -244,6 +300,12 @@ impl Programs {
             programs
         },
         work: [None; SHARED_SLOTS],
+        loans: [None; MOST_LOANS],
+        loan_ended: false,
+        screen_ticket: None,
+        shown: None,
+        shown_is_over: false,
+        handed_over: 0,
         connections: 0,
         last_number: 0,
         next_check: 0,
@@ -258,19 +320,23 @@ impl Programs {
         // for anyone else, so the numbers never start over: there can't be that many within a
         // millisecond.
         self.connections = clock() << 16;
+        self.handed_over = clock() << 12;
     }
 
     /// How long this can wait for calls, in milliseconds. The card doesn't say when it's done,
     /// because it shares its interrupt line with other devices.
     pub fn patience(&self) -> Option<u32> {
         let is_there = |state| self.programs.iter().any(|p| p.state == state);
+        // Without that, only others can let it go on.
+        let is_leaving = |p: &Program| p.state == State::Leaving && p.lent == 0;
         if self.work.iter().any(Option::is_some)
-            || is_there(State::Leaving)
+            || self.loan_ended
+            || self.programs.iter().any(is_leaving)
             || is_there(State::Ending)
         {
             Some(1)
         } else {
-            is_there(State::Connected).then_some(CHECK_EVERY as u32)
+            (is_there(State::Connected) || is_there(State::Leaving)).then_some(CHECK_EVERY as u32)
         }
     }
 
@@ -302,6 +368,9 @@ impl Programs {
                 }
             }
         }
+        if self.loan_ended {
+            self.end_lent(card)?;
+        }
         for i in 0..MAX_PROGRAMS {
             if matches!(self.programs[i].state, State::Leaving | State::Ending) {
                 self.leave(i, card)?;
@@ -313,17 +382,24 @@ impl Programs {
     /// Lets the card forget what a program had, as far as that's possible now.
     fn leave(&mut self, i: usize, card: &mut Card) -> Result<(), Error> {
         if self.programs[i].state == State::Leaving {
-            while self.programs[i].places > 0 {
-                let place = self.programs[i].places - 1;
+            // Its context is over soon, and with that what the context could use.
+            self.end_loans(|loan| loan.taker == Taker::Program(i));
+            // The others can come after one that waits for someone else.
+            let mut end = self.programs[i].places;
+            while end > 0 {
+                let place = end - 1;
                 match self.programs[i].resources.get(place).state {
-                    Stage::Free => self.programs[i].places -= 1,
-                    // Later.
-                    Stage::Going => break,
+                    Stage::Free if end == self.programs[i].places => {
+                        self.programs[i].places -= 1;
+                    }
                     Stage::Used if card.free_slots() == 0 => break,
                     Stage::Used => {
                         self.forget(i, place, card)?;
                     }
+                    // Later.
+                    Stage::Free | Stage::Going | Stage::Lent => {}
                 }
+                end = place;
             }
             let program = &self.programs[i];
             if program.places > 0 || program.busy > 0 || card.free_slots() == 0 {
@@ -364,17 +440,216 @@ impl Programs {
         self.last_number
     }
 
+    /// Ends a resource for its owner, and for the card too once nobody else uses it. Its
+    /// memory is free after what this starts.
     fn forget(&mut self, i: usize, place: usize, card: &mut Card) -> Result<u64, Error> {
+        let mut loans = self.loans.iter().flatten();
+        let is_lent = loans.any(|loan| (loan.owner, loan.place) == (i, place));
         let program = &mut self.programs[i];
+        let old = program.resources.get(place);
         let resource = Resource {
-            state: Stage::Going,
-            ..program.resources.get(place)
+            state: if is_lent { Stage::Lent } else { Stage::Going },
+            range: match old.state {
+                Stage::Lent => Range::default(),
+                _ => old.range,
+            },
+            handed_over: if is_lent { old.handed_over } else { 0 },
         };
         let supply = self.supply.as_ref().expect("set up before");
         program.resources.set(place, resource, supply)?;
-        let slot = card.start_forgetting(number_of(i, place));
+        program.lent -= usize::from(old.state == Stage::Lent);
+        program.lent += usize::from(is_lent);
+        let number = number_of(i, place);
+        let (slot, range, forgets) = if is_lent {
+            // Until that's done, the memory is still in use.
+            (card.start_detaching(number), old.range, None)
+        } else {
+            (card.start_forgetting(number), Range::default(), Some(place))
+        };
         card.notify();
-        Ok(self.add_work(slot, i, Range::default(), Some(place)))
+        Ok(self.add_work(slot, i, range, forgets))
+    }
+
+    fn end_loans(&mut self, is_over: impl Fn(&Loan) -> bool) {
+        for loan in &mut self.loans {
+            if loan.as_ref().is_some_and(&is_over) {
+                *loan = None;
+                self.loan_ended = true;
+            }
+        }
+    }
+
+    /// Lets the card forget what only others used, and now nobody does.
+    fn end_lent(&mut self, card: &mut Card) -> Result<(), Error> {
+        for i in 0..MAX_PROGRAMS {
+            let mut left = self.programs[i].lent;
+            let mut place = 0;
+            while left > 0 && place < self.programs[i].places {
+                if self.programs[i].resources.get(place).state == Stage::Lent {
+                    left -= 1;
+                    let mut loans = self.loans.iter().flatten();
+                    if !loans.any(|loan| (loan.owner, loan.place) == (i, place)) {
+                        if card.free_slots() == 0 {
+                            // The next look goes on.
+                            return Ok(());
+                        }
+                        self.forget(i, place, card)?;
+                    }
+                }
+                place += 1;
+            }
+        }
+        self.loan_ended = false;
+        Ok(())
+    }
+
+    /// Makes a capability for a resource.
+    fn hand_over(&mut self, i: usize, number: u64) -> Result<u64, Failure> {
+        let place = self.place_of(i, number)?;
+        let program = &mut self.programs[i];
+        let mut resource = program.resources.get(place);
+        if resource.handed_over == 0 {
+            self.handed_over += 1;
+            resource.handed_over = self.handed_over;
+            let supply = self.supply.as_ref().expect("set up before");
+            program.resources.set(place, resource, supply)?;
+        }
+        let badge = HANDED_OVER | resource.handed_over << NUMBER_BITS | number;
+        Ok(copy(ENDPOINT, rights::SEND | rights::GRANT, badge)?)
+    }
+
+    /// Lends the resource that a badge from [`Self::hand_over`] names.
+    fn give(&mut self, badge: u64, ticket: u64, card: &mut Card) -> Result<[u64; 4], Failure> {
+        let number = badge & ((1 << NUMBER_BITS) - 1);
+        let owner = (number as usize / MOST_RESOURCES).checked_sub(1);
+        let owner = owner
+            .filter(|i| *i < MAX_PROGRAMS)
+            .ok_or(Failure::Refused)?;
+        let place = number as usize % MOST_RESOURCES;
+        let resource = self.programs[owner].resources.get(place);
+        let handed_over = (badge & !HANDED_OVER) >> NUMBER_BITS;
+        // If the owner is done with it, someone who has it can still pass it on.
+        let is_there = match resource.state {
+            Stage::Used => self.programs[owner].state == State::Connected,
+            Stage::Lent => true,
+            Stage::Free | Stage::Going => false,
+        };
+        if !is_there || resource.handed_over != handed_over {
+            return Err(Failure::Refused);
+        }
+        let taker = if self.screen_ticket == Some(ticket) {
+            Taker::Screen
+        } else {
+            let is_it = |p: &Program| p.state == State::Connected && p.ticket == Some(ticket);
+            let i = self.programs.iter().position(is_it);
+            Taker::Program(i.ok_or(Failure::Refused)?)
+        };
+        let is_from_owner = |loan: &&Loan| loan.owner == owner;
+        let is_same = |loan: &Loan| (loan.owner, loan.place, loan.taker) == (owner, place, taker);
+        let is_there = taker == Taker::Program(owner) || self.loans.iter().flatten().any(is_same);
+        if !is_there {
+            if self.loans.iter().flatten().filter(is_from_owner).count() == MOST_LOANS_EACH {
+                return Err(Failure::Refused);
+            }
+            let free = self.loans.iter().position(Option::is_none);
+            let free = free.ok_or(Failure::Refused)?;
+            if let Taker::Program(i) = taker {
+                if card.free_slots() == 0 {
+                    return Err(Failure::Busy);
+                }
+                let slot = card.start_lending(context(i), number as u32, true);
+                card.notify();
+                self.add_work(slot, i, Range::default(), None);
+            }
+            self.loans[free] = Some(Loan {
+                owner,
+                place,
+                taker,
+            });
+        }
+        match taker {
+            Taker::Screen => self.screen_ticket = None,
+            Taker::Program(i) => self.programs[i].ticket = None,
+        }
+        let bytes = u64::from(resource.range.count) * FRAME_SIZE;
+        Ok([number, bytes, 0, 0])
+    }
+
+    /// Whether someone may use this resource of another program.
+    fn is_lent_to(&self, taker: Taker, number: u64) -> bool {
+        let mut loans = self.loans.iter().flatten();
+        loans.any(|loan| loan.taker == taker && number == number_of(loan.owner, loan.place).into())
+    }
+
+    fn give_back(&mut self, i: usize, number: u64, card: &mut Card) -> u64 {
+        let slot = card.start_lending(context(i), number as u32, false);
+        card.notify();
+        let work = self.add_work(slot, i, Range::default(), None);
+        let is_it = |loan: &Loan| number == number_of(loan.owner, loan.place).into();
+        self.end_loans(|loan| loan.taker == Taker::Program(i) && is_it(loan));
+        work
+    }
+
+    /// Returns a number with which the screen can take a resource.
+    pub fn expect_for_screen(&mut self) -> Result<u64, Failure> {
+        let ticket = new_ticket()?;
+        self.screen_ticket = Some(ticket);
+        Ok(ticket)
+    }
+
+    /// Shows a resource that the screen took.
+    pub fn show(
+        &mut self,
+        number: u64,
+        size: (u32, u32),
+        area: Area,
+        card: &mut Card,
+    ) -> Result<(), Failure> {
+        let is_inside = u32::from(area.right) <= size.0 && u32::from(area.bottom) <= size.1;
+        if !self.is_lent_to(Taker::Screen, number) || area.is_empty() || !is_inside {
+            return Err(Failure::Refused);
+        }
+        let number = number as u32;
+        if !card.show(number, size, area, self.shown != Some(number))? {
+            return Err(Failure::Refused);
+        }
+        if self.shown != Some(number) {
+            self.hide();
+            self.shown = Some(number);
+        }
+        Ok(())
+    }
+
+    /// The screen shows something else now.
+    pub fn hide(&mut self) {
+        if let Some(old) = self.shown.take()
+            && core::mem::take(&mut self.shown_is_over)
+        {
+            self.end_screen_loan(old.into());
+        }
+    }
+
+    fn end_screen_loan(&mut self, number: u64) {
+        let is_it = |loan: &Loan| number == number_of(loan.owner, loan.place).into();
+        self.end_loans(|loan| loan.taker == Taker::Screen && is_it(loan));
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    /// The compositor is done with a resource. The screen may still show it, until there is
+    /// something else.
+    pub fn forget_for_screen(&mut self, number: u64) -> Result<(), Failure> {
+        if !self.is_lent_to(Taker::Screen, number) {
+            return Err(Failure::Refused);
+        }
+        if self.shown.is_some_and(|shown| number == shown.into()) {
+            self.shown_is_over = true;
+        } else {
+            self.end_screen_loan(number);
+        }
+        Ok(())
     }
 
     /// Answers a call, whose badge [`is_for_programs`]. Takes the capability if it needs it.
@@ -397,9 +672,18 @@ impl Programs {
                     Err(Failure::Refused)
                 }
             }
+        } else if badge & CONNECTION == 0 {
+            match label {
+                GIVE => self.give(badge, words[0], card).map(|words| (words, None)),
+                _ => Err(Failure::Refused),
+            }
         } else {
             let is_it = |p: &Program| p.state == State::Connected && p.badge == badge;
             match self.programs.iter().position(is_it) {
+                Some(i) if label == HAND_OVER => self
+                    .hand_over(i, words[0])
+                    // It's for others.
+                    .map(|picture| ([0; 4], Some((picture, rights::SEND | rights::GRANT)))),
                 Some(i) => self
                     .answer_program(i, label, words, *capability, card)
                     .map(|words| (words, None)),
@@ -417,7 +701,7 @@ impl Programs {
         &mut self,
         notification: Notification,
         card: &mut Card,
-    ) -> Result<([u64; 4], Option<u64>), Failure> {
+    ) -> Result<([u64; 4], Option<Sent>), Failure> {
         let kind = card.kind().ok_or(Failure::Refused)?;
         let free = self.programs.iter().position(|p| p.state == State::Free);
         let Some(i) = free.filter(|_| card.free_slots() > 0) else {
@@ -441,11 +725,12 @@ impl Programs {
         program.notification = notification;
         program.wants_news = false;
         program.refused = 0;
+        program.ticket = None;
         let slot = card.start_context(context(i));
         card.notify();
         self.add_work(slot, i, Range::default(), None);
         let words = [kind.set, kind.version, kind.size, 0].map(u64::from);
-        Ok((words, Some(connection)))
+        Ok((words, Some((connection, rights::SEND))))
     }
 
     fn answer_program(
@@ -457,7 +742,7 @@ impl Programs {
         card: &mut Card,
     ) -> Result<[u64; 4], Failure> {
         let slots = match label {
-            SHARE | TAKE_BACK | IS_DONE | LEAVE => 0,
+            SHARE | TAKE_BACK | IS_DONE | LEAVE | EXPECT => 0,
             MAKE => Card::RESOURCE_SLOTS,
             _ => 1,
         };
@@ -477,6 +762,14 @@ impl Programs {
                 let range = range.ok_or(Failure::Refused)?;
                 self.make(i, Shape::from_words([a, b, c]), range, card)
                     .and_then(|number| one(number.into()))
+            }
+            EXPECT => {
+                let ticket = new_ticket()?;
+                self.programs[i].ticket = Some(ticket);
+                one(ticket)
+            }
+            FORGET if self.is_lent_to(Taker::Program(i), words[0]) => {
+                one(self.give_back(i, words[0], card))
             }
             FORGET => {
                 let place = self.place_of(i, words[0])?;
@@ -553,11 +846,13 @@ impl Programs {
         let program = &mut self.programs[i];
         for place in 0..program.places {
             let resource = program.resources.get(place);
-            if resource.state != Stage::Free && resource.range.overlaps(range) {
-                return Err(match resource.state {
-                    Stage::Going => Failure::Busy,
-                    _ => Failure::Refused,
-                });
+            let failure = match resource.state {
+                Stage::Free | Stage::Lent => continue,
+                Stage::Used => Failure::Refused,
+                Stage::Going => Failure::Busy,
+            };
+            if resource.range.overlaps(range) {
+                return Err(failure);
             }
         }
         let supply = self.supply.as_ref().expect("set up before");
@@ -595,6 +890,7 @@ impl Programs {
         let resource = Resource {
             state: Stage::Used,
             range,
+            handed_over: 0,
         };
         let supply = self.supply.as_ref().expect("set up before");
         program.resources.set(place, resource, supply)?;
@@ -631,6 +927,13 @@ impl Program {
         }
         Ok(())
     }
+}
+
+/// Nobody can guess it, so whoever knows it got it from the one that asked.
+fn new_ticket() -> Result<u64, Failure> {
+    let mut bytes = [0; 8];
+    random::fill(&mut bytes).map_err(|_| Failure::Refused)?;
+    Ok(u64::from_le_bytes(bytes))
 }
 
 /// Where a program's frame is mapped.
