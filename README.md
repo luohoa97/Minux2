@@ -78,6 +78,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/liblzma/` | [liblzma](https://tukaani.org/xz/) 5.8.5 from XZ Utils, for `.xz` files. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/libarchive/` | [libarchive](https://libarchive.org) 3.8.9, which reads and writes archives. `user/bsdtar/` and `user/bsdunzip/` are its commands `tar` and `unzip`. What is in `source/` is unchanged, and `import.sh` brings a newer version |
+| `user/nano/`, `user/ncurses/` | [nano](https://www.nano-editor.org) 9.4, the editor, and [ncurses](https://invisible-island.net/ncurses/) 6.6, which it draws with. What is in `source/` is unchanged, `generated/` has what their own scripts find out about Minux, and `import.sh` brings a newer version. The colors for languages are in `image/usr/share/nano/` |
 | `user/tree/` | [tree](https://github.com/Old-Man-Programmer/tree) 2.3.2, which prints directories as a tree. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/netsurf/` | [NetSurf](https://www.netsurf-browser.org), the browser, with the libraries it comes with. What is in `source/` is unchanged, `generated/` has what their build makes, and `import.sh` brings a newer version. `glue/` gives it a window |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
@@ -376,7 +377,8 @@ Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/
 Commands such as `cat` get only the files in their arguments, so `cat file.txt` can read that file, and can't even find the one beside it. Lines with `arguments` in `user/toybox/toybox.needs` say which arguments are files and what the command does with them, and [`arguments.rs`](user/rt/start/src/arguments.rs) explains how to write those. A command without such a line gets no files. The C library does this when a program starts another one, so it's the same for every shell, and fish knows nothing about it.
 
 - A file is only to read, unless the line says that the command changes it. For a directory, that includes what is in it.
-- To make, remove or rename a file is to change its directory. So `rm a`, `mv a b`, `sed -i` and `cp a b`, if there's no `b` yet, get the directory that the file is in.
+- A command that writes to a file that isn't there yet, such as `nano new.txt`, `touch new.txt` or `tee new.txt`, gets only that name. It can make the file, and still knows nothing about the rest of the directory.
+- To remove or rename a file is to change its directory. So `rm a`, `mv a b`, `sed -i` and `cp -r a b`, if there's no `b` yet, get the directory that it's in.
 - `ls`, `tree`, `find`, `du` and `grep -r` without files get the current directory, only to read. `md5sum -c` gets it too, because the files to check are only named in another file.
 - Fish replaces `*.txt` with the names before that, so those are files like any others. 96 are the most for one command.
 - What a script for `sed` names with `r` or `w` isn't in the arguments, so that doesn't work. `find -delete` empties a directory, but can't remove that directory itself.
@@ -391,6 +393,7 @@ The limits of all that:
 - `tar` and `unzip` know gzip, xz and what most zip files use, but not bzip2 or zstd. Links in archives can't be unpacked, and files get the present as their date. If the directory after `-d` isn't there yet, `unzip` can change the one that it will be in. `tar` needs its action as a letter: `x`, not `--extract`.
 - `tree` needs a value right after its letter or as the next argument, so `tree -aL 2` works and `tree -La 2` doesn't. `--gitignore` only sees the `.gitignore` files in the directories that `tree` shows, not those above.
 - `wget` and `curl` get the whole current directory, to save files there.
+- `nano` can only save to the files that you started it with. Another name, inserting another file and browsing for one don't work, and neither does running commands from it. Your own settings go to `~/.config/nano/nanorc`.
 - Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.
 - There is no `kill` command, because a program can't reach others that it didn't start. Use `fg` and then Ctrl-C.
 - Its manuals and translations aren't built in, and `help` has no browser to open.
@@ -427,6 +430,8 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).
 - [Toybox](user/toybox/source/LICENSE) has the 0BSD license.
 - [liblzma](user/liblzma/source/COPYING) has the 0BSD license.
+- [nano](user/nano/source/COPYING) is under the GPL 3 or later, and the part of [Gnulib](https://www.gnu.org/software/gnulib/) that comes with it under the LGPL or the GPL. Its settings and colors in `image/` belong to it.
+- [ncurses](user/ncurses/source/COPYING) has a license like the MIT one, which also asks not to use the authors' names in advertising.
 - [libarchive](user/libarchive/source/COPYING) has the BSD 2-Clause license, and a few of its files have similar ones or are in the public domain.
 - [tree](user/tree/source/LICENSE) has the GPL, version 2 or later.
 - [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.

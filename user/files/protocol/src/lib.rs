@@ -94,6 +94,11 @@ pub mod flags {
     /// Fails if it isn't a directory. Without this, a directory can only be opened
     /// to read. To write to one means to make, remove and rename what is in it.
     pub const DIRECTORY: u64 = 1 << 5;
+    /// Opens the name itself, whether there is a file or not. It can be shared, and whoever
+    /// gets it can make a file with that name and open it, but learns nothing about the rest
+    /// of the directory. Only goes together with the first two, and needs the right to write.
+    /// The name is only good for as long as someone has it open.
+    pub const NAME: u64 = 1 << 6;
 }
 
 const _: () = assert!(flags::READ == rights::READ as u64 && flags::WRITE == rights::WRITE as u64);

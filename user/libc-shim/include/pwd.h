@@ -20,6 +20,10 @@ struct passwd {
 
 struct passwd *getpwnam(const char *name);
 struct passwd *getpwuid(uid_t user);
+// The list is empty.
+struct passwd *getpwent(void);
+void setpwent(void);
+void endpwent(void);
 int getpwnam_r(const char *name, struct passwd *to, char *space, size_t size,
                struct passwd **result);
 int getpwuid_r(uid_t user, struct passwd *to, char *space, size_t size,
