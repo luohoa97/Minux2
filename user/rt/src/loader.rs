@@ -7,6 +7,7 @@ use crate::{
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use core::slice;
 use kcore::elf::{self, Elf};
+use start_page::Builder;
 
 /// The page above the stack stays unmapped, and so does everything between the
 /// stack and the program, which catches overflows.
@@ -16,6 +17,9 @@ const STACK_PAGES: u64 = 16;
 /// Where a program maps memory for a moment. The loader adds page tables for
 /// this to every program, so that one page here always works.
 pub const WINDOW: u64 = 0x7fff_ff00_0000;
+
+/// The page tables for the window are enough for this too.
+const _: () = assert!(WINDOW >> 21 == abi::START_PAGE >> 21 && WINDOW != abi::START_PAGE);
 
 const _: () = assert!(WINDOW > elf::LOAD_RANGE.end);
 const _: () = assert!(WINDOW < STACK_TOP - (STACK_PAGES + 1) * FRAME_SIZE);
@@ -38,6 +42,8 @@ pub struct Child {
     pub thread: u64,
     pub space: u64,
     pub capabilities: u64,
+    /// The frame of its start page.
+    page: u64,
     entry: u64,
 }
 
@@ -69,12 +75,22 @@ impl Child {
             delete(frame)?;
         }
         add_tables(region, space, WINDOW)?;
+        let page = make(region, kind::FRAME)?;
+        // SAFETY: the other program isn't running yet.
+        unsafe { map(space, page, abi::START_PAGE, access::READ) }?;
         Ok(Self {
             thread: make(region, kind::THREAD)?,
             space,
             capabilities: make(region, kind::CAPABILITIES)?,
+            page,
             entry: elf.entry(),
         })
+    }
+
+    /// Fills in what the program can read about how it was started. Without this,
+    /// it finds nothing there.
+    pub fn describe(self, own_space: u64, page: &Builder) -> Result<(), Error> {
+        fill(own_space, self.page, 0, page.bytes())
     }
 
     /// Gives the program a copy of a capability. Its handles count up from 0.
@@ -105,6 +121,12 @@ impl Child {
     /// Deletes the handles to it. The program itself carries on.
     pub fn forget(self) -> Result<(), Error> {
         delete(self.thread)?;
+        self.forget_all_but_thread()
+    }
+
+    /// The same, but keeps the thread to see when it ends.
+    pub fn forget_all_but_thread(self) -> Result<(), Error> {
+        delete(self.page)?;
         delete(self.space)?;
         delete(self.capabilities)
     }

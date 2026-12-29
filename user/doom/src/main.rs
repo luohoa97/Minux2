@@ -1,8 +1,8 @@
 //! Doom, in a window. The game itself is C code in `source/`, unchanged. This
 //! gives it a screen, a keyboard and a clock.
 //!
-//! See [`rt::shell`] for the capabilities it gets. The levels, pictures and so on
-//! are in a file that the shell hands over.
+//! `doom.needs` says what it gets from the shell. That includes a file with the
+//! levels, pictures and so on.
 
 #![no_std]
 #![no_main]
@@ -14,10 +14,11 @@ use core::{
     slice,
 };
 use rt::{
-    clock, layout,
+    Endpoint, clock, layout,
     loader::map_whole_file,
-    shell::{COMPOSITOR, DATA, MEMORY, SPACE},
+    shell::{COMPOSITOR, MEMORY, SPACE},
     sleep,
+    start::{self, capability},
 };
 use window::{Input, Window};
 
@@ -30,7 +31,8 @@ const HEIGHT: u32 = 400;
 /// Where the game's data goes. The heap ends before this.
 const DATA_START: u64 = 0x40_0000_0000;
 
-/// How much memory Doom manages itself, in megabytes, is in the arguments.
+/// More can follow. How much memory Doom manages itself, in megabytes, is one of
+/// them.
 const ARGUMENTS: [&CStr; 6] = [
     c"doom",
     c"-iwad",
@@ -39,6 +41,8 @@ const ARGUMENTS: [&CStr; 6] = [
     c"16",
     c"-nogui",
 ];
+
+const MAX_ARGUMENTS: usize = 32;
 
 /// How much text to keep for when something goes wrong.
 const MAX_TEXT: usize = 600;
@@ -88,8 +92,10 @@ fn main(_: usize) -> u64 {
 }
 
 fn start() -> Result<(), Error> {
+    let compositor = Endpoint(capability(COMPOSITOR)?);
+    let (space, memory) = (capability(SPACE)?, capability(MEMORY)?);
     // SAFETY: this is the only one.
-    let window = unsafe { Window::open(COMPOSITOR, SPACE, MEMORY, "Doom", (WIDTH, HEIGHT)) }?;
+    let window = unsafe { Window::open(compositor, space, memory, "Doom", (WIDTH, HEIGHT)) }?;
     let new = Game {
         window,
         playing: false,
@@ -100,20 +106,24 @@ fn start() -> Result<(), Error> {
     // SAFETY: nothing uses it yet.
     unsafe { *GAME.0.get() = Some(new) };
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
+    unsafe { libc_shim::init(space, memory, print) }?;
     // SAFETY: nothing else uses addresses from there on.
-    let data = unsafe { map_whole_file(DATA, SPACE, MEMORY, DATA_START) }?;
+    let data = unsafe { map_whole_file(start::file("freedoom1.wad")?, space, memory, DATA_START) }?;
     libc_shim::files::add("freedoom1.wad", data).map_err(|_| Error::OutOfMemory)?;
 
-    let mut arguments = [core::ptr::null(); ARGUMENTS.len() + 1];
-    for (pointer, argument) in arguments.iter_mut().zip(ARGUMENTS) {
-        *pointer = argument.as_ptr();
+    // The one after the last must stay null.
+    let mut arguments = [core::ptr::null(); MAX_ARGUMENTS + 1];
+    let mut count = 0;
+    let given = start::page().arguments().skip(1);
+    for argument in ARGUMENTS.into_iter().chain(given).take(MAX_ARGUMENTS) {
+        arguments[count] = argument.as_ptr();
+        count += 1;
     }
     // SAFETY: the arguments stay until this function returns, which it never does,
     // and Doom doesn't change them.
     unsafe {
         atexit(failed);
-        minux_start(ARGUMENTS.len() as c_int, arguments.as_ptr(), quit);
+        minux_start(count as c_int, arguments.as_ptr(), quit);
         loop {
             doomgeneric_Tick();
         }

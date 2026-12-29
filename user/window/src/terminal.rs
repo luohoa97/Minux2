@@ -6,6 +6,8 @@ use rt::{
     Endpoint, Notification,
     display::{Display, Rectangle},
     keyboard::{Key, Keyboard},
+    shell,
+    start::capability,
     text,
 };
 
@@ -47,6 +49,29 @@ impl Terminal {
         } = options;
         // SAFETY: the caller promises that there is only one.
         unsafe { Window::open(compositor, space, memory, title, size) }.map(Self::Window)
+    }
+
+    /// Opens a window with what the shell gave this program. Without windows, this
+    /// is the whole screen.
+    ///
+    /// # Safety
+    /// A program may only ever open one.
+    pub unsafe fn from_shell(title: &'static str, size: (u32, u32)) -> Result<Self, Error> {
+        let Ok(compositor) = capability(shell::COMPOSITOR) else {
+            return Ok(Self::Screen {
+                display: Display(Endpoint(capability(shell::DISPLAY)?)),
+                keyboard: Keyboard(Endpoint(capability(shell::KEYBOARD)?)),
+            });
+        };
+        let options = Options {
+            compositor: Endpoint(compositor),
+            space: capability(shell::SPACE)?,
+            memory: capability(shell::MEMORY)?,
+            title,
+            size,
+        };
+        // SAFETY: the caller promises that there is only one.
+        unsafe { Self::open(options) }
     }
 
     /// Width and height in pixels.

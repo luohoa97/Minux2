@@ -1,24 +1,20 @@
-//! What the shell gives the programs it starts. They have no name server to ask
-//! for more.
-//!
-//! With [`IN_WINDOW`] in the argument, a program gets a way to open windows.
-//! Without, it gets the whole screen and the keyboard.
+//! What a program gets from the shell. It has no name server to ask for more.
+//! The capabilities have these names on the [start page](crate::start), and only
+//! those that the program's file of needs asks for are there.
 
-use crate::{Endpoint, display::Display, keyboard::Keyboard};
-
-/// Set in the argument of programs that should open a window. The rest of the
-/// argument is up to the program.
-pub const IN_WINDOW: u64 = 1 << 63;
-
-pub const DISPLAY: Display = Display(Endpoint(0));
-pub const KEYBOARD: Keyboard = Keyboard(Endpoint(1));
-
-/// With [`IN_WINDOW`], these instead.
-pub const COMPOSITOR: Endpoint = Endpoint(0);
+/// A way to open windows.
+pub const COMPOSITOR: &str = "compositor";
+/// The whole screen, where there are no windows.
+pub const DISPLAY: &str = "display";
+pub const KEYBOARD: &str = "keyboard";
 /// The program's own address space.
-pub const SPACE: u64 = 1;
-/// [`MEMORY_FRAMES`] of untyped memory.
-pub const MEMORY: u64 = 2;
-pub const MEMORY_FRAMES: u64 = 16;
-/// Only for Doom, which also gets more memory: the file with its data.
-pub const DATA: u64 = 3;
+pub const SPACE: &str = "space";
+/// Untyped memory.
+pub const MEMORY: &str = "memory";
+/// Comes after the name of a program, and makes that the file of its needs.
+pub const NEEDS: &str = ".needs";
+
+/// Only shells get these. The first is memory for the programs that they start.
+pub const PROGRAM_MEMORY: &str = "program-memory";
+/// See [`crate::services`].
+pub const SERVICES: &str = "services";

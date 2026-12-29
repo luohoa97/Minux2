@@ -18,6 +18,8 @@ pub enum Extra {
     OwnSpace,
     /// Untyped memory of its own, in frames.
     Memory(u64),
+    /// The same, for the programs that it starts.
+    ProgramMemory(u64),
     /// A file that was loaded with the kernel, only to read. Without that file, the
     /// program gets a capability that can't do anything, so that the ones after it
     /// stay in place.
@@ -26,6 +28,11 @@ pub enum Extra {
     /// or write there. The program must use the role "files". If it doesn't exist,
     /// this is like a missing [`Self::File`].
     Directory(&'static str, u8),
+    /// Every program that was loaded with the kernel, with the files that those
+    /// need, only to read.
+    Programs,
+    /// The list of services and how they are, only to read.
+    Services,
     /// The endpoint where others call it. With this it can make copies that tell
     /// callers apart, and hand them out.
     OwnEndpoint,
@@ -49,6 +56,8 @@ pub struct Service {
     pub uses: &'static [Use],
     /// Whether it may pass those on to programs that it starts itself.
     pub shares: bool,
+    /// Environment variables. They are only settings.
+    pub environment: &'static [(&'static str, &'static str)],
     /// Handles from [`rt::service::EXTRAS`] on, in this order.
     pub extras: &'static [Extra],
     pub keep: Keep,
@@ -78,6 +87,7 @@ const NAME_SERVER: Service = Service {
     frames: 64,
     uses: &[],
     shares: false,
+    environment: &[],
     extras: &[],
     keep: Keep::Answering,
 };
@@ -105,6 +115,7 @@ const DEMO_CLIENT: Service = Service {
         },
     ],
     shares: false,
+    environment: &[],
     extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(8)],
     keep: Keep::Once,
 };
@@ -151,6 +162,16 @@ const KEYBOARD_DRIVER: Service = Service {
 
 const SHELL: &[u8] = include_bytes!(env!("PROGRAM_SHELL"));
 
+const fn shell_extras(program_frames: u64) -> [Extra; 5] {
+    [
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::ProgramMemory(program_frames),
+        Extra::Services,
+        Extra::Programs,
+    ]
+}
+
 const USES_CONSOLE: &[Use] = &[
     Use {
         role: "display",
@@ -166,11 +187,11 @@ const SHELL_PROGRAM: Service = Service {
     name: "shell",
     file: SHELL,
     argument: 0,
-    frames: 300,
+    frames: 450,
     uses: USES_CONSOLE,
     shares: true,
-    // The programs it starts get their memory from its own.
-    extras: &[Extra::OwnSpace, Extra::Memory(180)],
+    environment: &[("PROMPT", "sh> ")],
+    extras: &shell_extras(200),
     keep: Keep::Running,
 };
 
@@ -217,27 +238,21 @@ const INPUT_DRIVER: Service = Service {
 
 const WINDOWED_SHELL: Service = Service {
     argument: 1,
-    frames: 700,
     uses: &[Use {
         role: "compositor",
         provider: "easton",
     }],
-    extras: &[Extra::OwnSpace, Extra::Memory(560)],
     ..SHELL_PROGRAM
 };
 
-/// What people get.
-/// The same, with Doom.
+/// The same, with enough memory for Doom.
 const SHELL_WITH_DOOM: Service = Service {
-    frames: 6300,
-    extras: &[
-        Extra::OwnSpace,
-        Extra::Memory(6100),
-        Extra::File("doom"),
-        Extra::File("freedoom1.wad"),
-    ],
+    frames: 5750,
+    extras: &shell_extras(5500),
     ..WINDOWED_SHELL
 };
+
+/// What people get.
 pub const DESKTOP: &[Service] = &[NAME_SERVER, INPUT_DRIVER, COMPOSITOR, SHELL_WITH_DOOM];
 
 /// The same, but it ends with the shell.
@@ -262,7 +277,31 @@ pub const ONE_WINDOW: &[Service] = &[
     },
 ];
 
-/// The same, but the compositor crashes when someone presses F12.
+/// One shell that comes back, and one that ends all this. The second waits for the
+/// first, so that their windows always open in the same order.
+pub const TWO_SHELLS: &[Service] = &[
+    NAME_SERVER,
+    INPUT_DRIVER,
+    COMPOSITOR,
+    WINDOWED_SHELL,
+    Service {
+        name: "other",
+        uses: &[
+            Use {
+                role: "compositor",
+                provider: "easton",
+            },
+            Use {
+                role: "first",
+                provider: "shell",
+            },
+        ],
+        keep: Keep::Once,
+        ..WINDOWED_SHELL
+    },
+];
+
+/// That of one shell, but the compositor crashes when someone presses F12.
 pub const FRAGILE: &[Service] = &[
     NAME_SERVER,
     INPUT_DRIVER,

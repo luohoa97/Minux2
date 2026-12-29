@@ -512,7 +512,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Screen("Type help for a list of commands.\nsh> _"),
             Keys("h e l p ret"),
-            Screen("exit          end this shell\nsh> _"),
+            Screen("Ctrl-C ends a program.\nPrograms: snake hang\nsh> _"),
             Keys("c l e a r ret"),
             // Wrong letters, fixed in the middle and at both ends.
             Keys("x c h o spc h i x home delete e end backspace shift-1"),
@@ -527,6 +527,21 @@ const TESTS: &[Test] = &[
             Screen("sh> no^C\nsh> nope\nnope: no such command. Try help\nsh> _"),
             Keys("s t a t u s ret"),
             Screen("Minux has been running for 0 min"),
+            Keys("u n a m e ret u n a m e spc minus a ret"),
+            Screen(concat!(
+                "sh> uname\nMinux\nsh> uname -a\nMinux ",
+                env!("CARGO_PKG_VERSION"),
+                " x86_64\nsh> _"
+            )),
+            Keys("c l e a r ret p s t r e e ret"),
+            Screen("sh> pstree\ninit\n|-names\n|-screen\n|-ps2\n`-shell\nsh> _"),
+            Keys("e x p o r t spc shift-a equal h i spc y o u ret"),
+            Keys("e c h o spc shift-4 shift-a shift-1 ret e n v ret"),
+            Screen("\nhi you!\nsh> env\nPROMPT=sh>\nA=hi you\nsh> _"),
+            Keys("u n s e t spc shift-a ret e n v ret"),
+            Screen("sh> env\nPROMPT=sh>\nsh> _"),
+            Keys("h a n g ret"),
+            Screen("sh> hang\nhang needs windows\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -628,17 +643,14 @@ const TESTS: &[Test] = &[
             Keys("y"),
             // The window is gone, and there was no error.
             Pixel(700, 300, 0x2b_3a_4a),
-            Keys("p r o g r a m s ret"),
-            Window(
-                SHELL.0,
-                SHELL.1,
-                "sh> doom\nsh> programs\nNothing is running\nsh> _",
-            ),
-            // The memory is free again. This one ends with the shell.
+            Window(SHELL.0, SHELL.1, "sh> doom\nsh> _"),
+            // The memory is free again. The shell can end it, too.
             Keys("d o o m ret"),
             Pixel(418 + 56, 300 + 40, 0x28_54_1c),
             Keys("alt-tab"),
-            Window(SHELL.0, SHELL.1, "Nothing is running\nsh> doom\nsh> _"),
+            Keys("ctrl-c"),
+            Window(SHELL.0, SHELL.1, "sh> doom\n^C\nsh> _"),
+            Pixel(700, 560, 0x2b_3a_4a),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -668,12 +680,9 @@ const TESTS: &[Test] = &[
             Move(-1229, -499),
             Button(true),
             Button(false),
-            Keys("p r o g r a m s ret"),
-            Window(
-                SHELL.0,
-                SHELL.1,
-                "sh> snake 124\nsh> programs\n1  snake\nsh> _",
-            ),
+            // It waits, and takes no commands meanwhile.
+            Keys("x ret"),
+            Window(SHELL.0, SHELL.1, "sh> snake 124\n_"),
             Keys("alt-tab ret"),
             Window(
                 SNAKE.0,
@@ -694,8 +703,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(900, 600, 0x2b_3a_4a),
-            Keys("p r o g r a m s ret"),
-            Window(SHELL.0, SHELL.1, "sh> programs\nNothing is running\nsh> _"),
+            Window(SHELL.0, SHELL.1, "sh> snake 124\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -730,19 +738,47 @@ const TESTS: &[Test] = &[
             Move(-1229, -499),
             Button(true),
             Button(false),
-            Keys("p r o g r a m s ret"),
-            Window(SHELL.0, SHELL.1, "sh> hang\nsh> programs\n1  hang\nsh> _"),
-            Keys("s t o p spc 1 ret p r o g r a m s ret"),
-            Window(
-                SHELL.0,
-                SHELL.1,
-                "sh> stop 1\nsh> programs\nNothing is running\nsh> _",
-            ),
+            Window(SHELL.0, SHELL.1, "sh> hang\n_"),
+            Keys("ctrl-c"),
+            Window(SHELL.0, SHELL.1, "sh> hang\n^C\nsh> _"),
             // Its memory and its place are free again.
             Keys("s n a k e ret"),
             Window(SNAKE.0 + 56, SNAKE.1 + 40, "Arrows or WASD steer"),
             Keys("q"),
             Window(SHELL.0, SHELL.1, "sh> snake\nsh> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "closed-shell",
+        options: "exit argument=14",
+        output: &[
+            "init: other is ready",
+            "init: restarting shell: Exited(0)",
+            "init: other finished: Exited(0)",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Window(SHELL.0 + 56, SHELL.1 + 40, "sh> _"),
+            // Bring the first one to the front, and start something there.
+            Move(-1179, -747),
+            Button(true),
+            Button(false),
+            Keys("h a n g ret"),
+            Window(SNAKE.0 + 56, SNAKE.1 + 40, "This program hangs on purpose."),
+            // Close that shell. Its program must go, too.
+            Move(572, 0),
+            Button(true),
+            Button(false),
+            Log("init: restarting shell"),
+            Window(SHELL.0 + 3 * 56, SHELL.1 + 3 * 40, "sh> _"),
+            Pixel(300, 130, 0),
+            Move(-562, 40),
+            Button(true),
+            Button(false),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -912,8 +948,10 @@ fn test(name: &str) -> Result<()> {
         "snake-game",
         "--package",
         "files-core",
-        "-p",
+        "--package",
         "libc-core",
+        "--package",
+        "start-page",
     ]))?;
     build_guest(true, tests.iter().any(|test| test.doom))?;
     if tests.iter().any(|test| test.has_c_tests()) {
@@ -1138,12 +1176,15 @@ const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 /// The same, but only in the images of its own tests, because it's large.
 const C_TESTS: &str = "ctests";
 
+/// Programs that the shell can start. Beside the source of each is a file that says
+/// what it needs. Doom is another one, but not in every image.
+const PROGRAMS: &[&str] = &["snake", "hang"];
+
 const TARGET: &str = "x86_64-unknown-none";
 
 /// Builds the kernel and the user programs.
 fn build_guest(blood: bool, doom: bool) -> Result<()> {
-    // The shell includes it.
-    build(&["snake", "hang"])?;
+    build(PROGRAMS)?;
     build(EMBEDDED)?;
     if blood {
         blood_library()?;
@@ -1459,23 +1500,33 @@ fn image(name: &str, options: &str, doom: bool, c_tests: bool) -> Result<PathBuf
         )?;
     }
     files_archive(&files.join("boot").join(FILES))?;
-    let mut modules = FIRST_PROGRAMS.to_vec();
-    modules.push(FILES);
+    let mut modules: Vec<_> = FIRST_PROGRAMS.iter().map(|name| name.to_string()).collect();
+    modules.push(FILES.to_owned());
+    let mut programs = PROGRAMS.to_vec();
+    if doom {
+        programs.push("doom");
+    }
+    for name in programs {
+        let needs = format!("{name}.needs");
+        let program = target.join(TARGET).join("release").join(name);
+        fs::copy(program, files.join("boot").join(name))?;
+        let source = root().join("user").join(name).join(&needs);
+        fs::copy(source, files.join("boot").join(&needs))?;
+        modules.extend([name.to_owned(), needs]);
+    }
     if c_tests {
         let program = target.join(TARGET).join("release").join(C_TESTS);
         fs::copy(program, files.join("boot").join(C_TESTS))?;
-        modules.push(C_TESTS);
+        modules.push(C_TESTS.to_owned());
     }
     if doom {
-        let program = target.join(TARGET).join("release/doom");
-        fs::copy(program, files.join("boot/doom"))?;
         let data = freedoom(&target)?;
         fs::copy(&data, files.join("boot").join(DOOM_DATA))?;
         fs::copy(
             data.with_file_name("COPYING.txt"),
             files.join("boot/freedoom-license.txt"),
         )?;
-        modules.extend(["doom", DOOM_DATA]);
+        modules.push(DOOM_DATA.to_owned());
     }
     for file in ["limine-bios.sys", "limine-bios-cd.bin"] {
         fs::copy(limine.join(file), files.join("boot").join(file))?;

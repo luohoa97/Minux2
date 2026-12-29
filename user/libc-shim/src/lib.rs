@@ -37,6 +37,7 @@ pub unsafe fn init(space: u64, memory: u64, output: Output) -> Result<(), Error>
     unsafe {
         heap::init(space, memory);
         posix::set_output(output);
+        posix::set_environment();
         tls::init()
     }
 }

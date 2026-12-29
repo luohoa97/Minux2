@@ -1,24 +1,16 @@
-//! Opens a window, and then never does anything again. Something to try the
-//! shell's `stop` on.
+//! Opens a window, and then never does anything again. Something to try Ctrl-C in
+//! the shell on.
 
 #![no_std]
 #![no_main]
 
-use rt::shell::{COMPOSITOR, MEMORY, SPACE};
-use window::{Options, Terminal};
+use window::Terminal;
 
 rt::entry!(main);
 
 fn main(_: usize) -> u64 {
-    let options = Options {
-        compositor: COMPOSITOR,
-        space: SPACE,
-        memory: MEMORY,
-        title: "Hang",
-        size: (560, 392),
-    };
     // SAFETY: this is the only one.
-    match unsafe { Terminal::open(options) } {
+    match unsafe { Terminal::from_shell("Hang", (560, 392)) } {
         Ok(mut terminal) => {
             let _ = terminal.print("This program hangs on purpose.");
             let _ = terminal.read_until(0);

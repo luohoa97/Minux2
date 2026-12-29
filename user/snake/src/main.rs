@@ -1,5 +1,5 @@
-//! Snake. The argument decides where the food is, and says whether it runs in a
-//! window. See [`rt::shell`].
+//! Snake, in a window or on the whole screen. A number as the argument decides
+//! where the food is.
 
 #![no_std]
 #![no_main]
@@ -9,11 +9,10 @@ use rt::{
     clock,
     display::{CHARACTER, Color, Rectangle},
     keyboard::Key,
-    line,
-    shell::{COMPOSITOR, DISPLAY, IN_WINDOW, KEYBOARD, MEMORY, SPACE},
+    line, start,
 };
 use snake_game::{Direction, Game, Point, Step};
-use window::{Options, Terminal};
+use window::Terminal;
 
 rt::entry!(main);
 
@@ -52,32 +51,22 @@ struct Layout {
 
 struct Quit;
 
-fn main(argument: usize) -> u64 {
-    let argument = argument as u64;
-    let result = open(argument & IN_WINDOW != 0)
-        .and_then(|mut terminal| run(&mut terminal, argument & !IN_WINDOW));
+fn main(_: usize) -> u64 {
+    // Without a number, every game is different.
+    let mut seed = clock();
+    if let Some(text) = start::page().arguments().nth(1) {
+        match text.to_str().map(str::parse) {
+            Ok(Ok(number)) => seed = number,
+            _ => return Error::BadArgument as u64,
+        }
+    }
+    // SAFETY: this is the only one.
+    let result = unsafe { Terminal::from_shell("Snake", WINDOW_SIZE) }
+        .and_then(|mut terminal| run(&mut terminal, seed));
     match result {
         Ok(()) => 0,
         Err(error) => error as u64,
     }
-}
-
-fn open(in_window: bool) -> Result<Terminal, Error> {
-    if !in_window {
-        return Ok(Terminal::Screen {
-            display: DISPLAY,
-            keyboard: KEYBOARD,
-        });
-    }
-    let options = Options {
-        compositor: COMPOSITOR,
-        space: SPACE,
-        memory: MEMORY,
-        title: "Snake",
-        size: WINDOW_SIZE,
-    };
-    // SAFETY: this is the only one.
-    unsafe { Terminal::open(options) }
 }
 
 fn run(terminal: &mut Terminal, mut seed: u64) -> Result<(), Error> {

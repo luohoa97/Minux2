@@ -6,14 +6,17 @@
 
 mod services;
 
-use abi::{Error, init, kind, rights};
+use abi::{Error, access, init, kind, rights};
 use core::{fmt, num::NonZeroU32, ops::Range};
 use rt::{
     Endpoint, Log, Message, Notification, clock, files,
-    loader::{Child, LoadError, WINDOW, add_tables},
+    loader::{Child, LoadError, WINDOW, add_tables, map_whole_file},
     names,
     object::{self, Status, copy, delete, make, make_region, narrow, reset, status, watch},
     service::PING,
+    services::{self as list, List, State},
+    shell,
+    start::{Builder, Full, Needs},
 };
 use services::{Extra, Keep, Service};
 
@@ -21,7 +24,7 @@ rt::entry!(main);
 
 const LOG: Log = Log(init::LOG);
 
-const MAX_SERVICES: usize = 16;
+const MAX_SERVICES: usize = list::MAX;
 /// How many extras a service can have.
 const MAX_EXTRAS: usize = 16;
 /// The role of the service that has the directories.
@@ -46,15 +49,6 @@ macro_rules! log {
         // Without its log, init can still do its job.
         let _ = LOG.line(format_args!($($arg)*));
     };
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum State {
-    Waiting,
-    Starting,
-    Ready,
-    /// Ran once, or crashed too often.
-    Stopped,
 }
 
 /// What happens to a service that ended.
@@ -83,9 +77,21 @@ struct Init {
     services: &'static [Service],
     running: [Option<Running>; MAX_SERVICES],
     events: u64,
-    /// The files loaded with the kernel, as handles.
-    files: Range<u64>,
+    /// The files loaded with the kernel.
+    files: Files,
+    /// What everyone who may see it can read about the services.
+    list: &'static List,
+    /// The frame with that.
+    list_frame: u64,
 }
+
+/// The kernel accepts no more.
+const MAX_FILES: usize = 16;
+
+/// Where init reads some of the files, and how much room there is for each.
+/// Nothing else uses addresses like that.
+const FILES_START: u64 = 0x40_0000_0000;
+const FILE_ROOM: u64 = 1 << 26;
 
 /// The lower half of the argument picks the service list. Init ends
 /// when all programs that run once have, except with lists 0, 5 and 9, which are for
@@ -99,6 +105,7 @@ fn main(argument: usize) -> u64 {
         10 => services::ONE_WINDOW,
         11 => services::FRAGILE,
         12 => services::DESKTOP_ONCE,
+        14 => services::TWO_SHELLS,
         1 => services::NORMAL,
         2 => services::CRASHES,
         4 | 5 => services::BLOOD,
@@ -169,7 +176,7 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
 
 impl Init {
     fn new(services: &'static [Service], regions: u64, files: u64) -> Result<Self, Error> {
-        let total = services.iter().map(|s| s.frames + 2).sum::<u64>() + 16;
+        let total = services.iter().map(|s| s.frames + 2).sum::<u64>() + 48;
         let memory = (init::FIRST_REGION..init::FIRST_REGION + regions)
             .find_map(|region| make_region(region, total).ok())
             .ok_or(Error::OutOfMemory)?;
@@ -187,11 +194,20 @@ impl Init {
                 restarts: 0,
             });
         }
+        let list_frame = make(memory, kind::FRAME)?;
+        // SAFETY: it's a new frame, and nothing else here uses that page.
+        let list = unsafe {
+            object::map(init::SPACE, list_frame, list::ADDRESS, access::READ_WRITE)?;
+            List::create(list::ADDRESS, services.iter().map(|s| s.name))
+        };
+        let first = init::FIRST_REGION + regions;
         Ok(Self {
             services,
             running,
             events: make(memory, kind::NOTIFICATION)?,
-            files: init::FIRST_REGION + regions..init::FIRST_REGION + regions + files,
+            files: Files::new(first..first + files, memory)?,
+            list,
+            list_frame,
         })
     }
 
@@ -210,6 +226,9 @@ impl Init {
         let mut next_check = clock() + u64::from(CHECK_EVERY);
         loop {
             self.start_what_can()?;
+            for (i, running) in self.running.iter().flatten().enumerate() {
+                self.list.update(i, running.state, running.restarts);
+            }
             let busy = |r: &Running| r.state != State::Stopped;
             let mut once = self.services.iter().zip(&self.running);
             let done = once.all(|(s, r)| s.keep != Keep::Once || !r.as_ref().is_some_and(busy));
@@ -270,17 +289,24 @@ impl Init {
         child.grant(names, rights::SEND, client_badge(i))?;
         child.grant(self.events, rights::SEND, 1 << (READY + i))?;
         child.grant(endpoint, rights::RECV, 0)?;
-        for (extra, directory) in service.extras.iter().zip(directories) {
-            grant_extra(child, region, endpoint, &self.files, directory, *extra)?;
+        let mut page = Builder::new();
+        let mut fits = page.argument(service.name);
+        for (name, value) in service.environment {
+            fits = fits.and(page.variable(name, value));
         }
+        for (extra, directory) in service.extras.iter().zip(directories) {
+            let grant = self.grant_extra(child, region, endpoint, directory, *extra, &mut page);
+            fits = fits.and(grant?);
+        }
+        fits.map_err(|Full| Error::TooLong)?;
+        child.describe(init::SPACE, &page)?;
         let ended = copy(self.events, rights::SEND, 1 << i)?;
         watch(child.thread, ended)?;
         delete(ended)?;
         child.start(service.argument)?;
         log!("init: started {}", service.name);
 
-        delete(child.space)?;
-        delete(child.capabilities)?;
+        child.forget_all_but_thread()?;
         let running = self.running(i);
         running.thread = child.thread;
         running.started = clock();
@@ -325,6 +351,62 @@ impl Init {
             }
         }
         Ok(answers.then_some(directories))
+    }
+
+    /// Also writes down what the program's new handle is called, where its number
+    /// isn't enough. That can fail to fit.
+    fn grant_extra(
+        &self,
+        child: Child,
+        region: u64,
+        endpoint: u64,
+        directory: Option<u64>,
+        extra: Extra,
+        page: &mut Builder,
+    ) -> Result<Result<(), Full>, Error> {
+        let read_write = rights::READ | rights::WRITE;
+        let (handle, keep) = match extra {
+            Extra::Log => (copy(init::LOG, rights::ALL, 0)?, rights::WRITE),
+            Extra::Ports(first, last) => (narrow(init::PORTS, first, last)?, read_write),
+            Extra::Interrupt(line) => (narrow(init::INTERRUPTS, line, line)?, rights::WRITE),
+            Extra::Screen => (copy(init::SCREEN, rights::ALL, 0)?, read_write),
+            Extra::OwnSpace => (copy(child.space, rights::ALL, 0)?, rights::WRITE),
+            Extra::Memory(frames) | Extra::ProgramMemory(frames) => {
+                (make_region(region, frames)?, rights::WRITE)
+            }
+            Extra::File(wanted) => match self.files.find(wanted) {
+                Some(file) => (copy(file, rights::ALL, 0)?, rights::READ | rights::GRANT),
+                None => (copy(init::LOG, rights::GRANT, 0)?, 0),
+            },
+            Extra::Directory(..) => match directory {
+                Some(directory) => (directory, rights::SEND | rights::GRANT),
+                None => (copy(init::LOG, rights::GRANT, 0)?, 0),
+            },
+            Extra::Services => (copy(self.list_frame, rights::ALL, 0)?, rights::READ),
+            Extra::OwnEndpoint => (
+                copy(endpoint, rights::ALL, 0)?,
+                rights::SEND | rights::GRANT,
+            ),
+            Extra::Programs => {
+                let mut fits = Ok(());
+                for (file, name) in self.files.for_programs() {
+                    let handle = child.grant(file, rights::READ | rights::GRANT, 0)?;
+                    fits = fits.and(page.file(name, handle));
+                }
+                return Ok(fits);
+            }
+        };
+        let granted = child.grant(handle, keep, 0)?;
+        delete(handle)?;
+        let name = match extra {
+            Extra::OwnSpace => shell::SPACE,
+            Extra::Memory(_) => shell::MEMORY,
+            Extra::ProgramMemory(_) => shell::PROGRAM_MEMORY,
+            Extra::Services => shell::SERVICES,
+            Extra::Directory(path, _) if directory.is_some() => path,
+            _ => return Ok(Ok(())),
+        };
+        Ok(page.capability(name, granted))
     }
 
     /// Restarts one service that stopped answering, if there is any.
@@ -495,41 +577,73 @@ const fn client_badge(i: usize) -> u64 {
     i as u64 + 1
 }
 
-fn grant_extra(
-    child: Child,
-    region: u64,
-    endpoint: u64,
-    files: &Range<u64>,
-    directory: Option<u64>,
-    extra: Extra,
-) -> Result<(), Error> {
-    let read_write = rights::READ | rights::WRITE;
-    let (handle, keep) = match extra {
-        Extra::Log => (copy(init::LOG, rights::ALL, 0)?, rights::WRITE),
-        Extra::Ports(first, last) => (narrow(init::PORTS, first, last)?, read_write),
-        Extra::Interrupt(line) => (narrow(init::INTERRUPTS, line, line)?, rights::WRITE),
-        Extra::Screen => (copy(init::SCREEN, rights::ALL, 0)?, read_write),
-        Extra::OwnSpace => (copy(child.space, rights::ALL, 0)?, rights::WRITE),
-        Extra::Memory(frames) => (make_region(region, frames)?, rights::WRITE),
-        Extra::File(wanted) => {
-            let is_it = |file: &u64| {
-                let name = object::file(*file).map(|(_, name)| name);
-                name.is_ok_and(|name| name.split(|b| *b == 0).next() == Some(wanted.as_bytes()))
+/// The files that were loaded with the kernel.
+struct Files {
+    names: [[u8; abi::FILE_NAME]; MAX_FILES],
+    first: u64,
+    /// Which of them a shell needs: programs, what those need, and the files that
+    /// say so. The others, like init itself, are nobody's business.
+    for_programs: [bool; MAX_FILES],
+}
+
+impl Files {
+    fn new(handles: Range<u64>, memory: u64) -> Result<Self, Error> {
+        let mut files = Self {
+            names: [[0; abi::FILE_NAME]; MAX_FILES],
+            first: handles.start,
+            for_programs: [false; MAX_FILES],
+        };
+        for (name, handle) in files.names.iter_mut().zip(handles) {
+            *name = object::file(handle)?.1;
+        }
+        for i in 0..MAX_FILES {
+            let names = files.names;
+            let Some(program) = name(&names[i]).strip_suffix(shell::NEEDS) else {
+                continue;
             };
-            match files.clone().find(is_it) {
-                Some(file) => (copy(file, rights::ALL, 0)?, rights::READ | rights::GRANT),
-                None => (copy(init::LOG, rights::GRANT, 0)?, 0),
+            let start = FILES_START + i as u64 * FILE_ROOM;
+            // SAFETY: nothing else is there.
+            let text =
+                unsafe { map_whole_file(files.first + i as u64, init::SPACE, memory, start) }?;
+            let text = str::from_utf8(text).unwrap_or("");
+            let needs = match Needs::parse(text) {
+                Ok(needs) => needs,
+                Err(line) => {
+                    log!(
+                        "init: {program}{} makes no sense in line {line}",
+                        shell::NEEDS
+                    );
+                    continue;
+                }
+            };
+            files.for_programs[i] = true;
+            for wanted in needs.files().chain([program]) {
+                match names.iter().position(|other| name(other) == wanted) {
+                    Some(found) => files.for_programs[found] = true,
+                    None => {
+                        log!("init: {program} needs {wanted}, which isn't there");
+                    }
+                }
             }
         }
-        Extra::Directory(..) => match directory {
-            Some(directory) => (directory, rights::SEND | rights::GRANT),
-            None => (copy(init::LOG, rights::GRANT, 0)?, 0),
-        },
-        Extra::OwnEndpoint => (
-            copy(endpoint, rights::ALL, 0)?,
-            rights::SEND | rights::GRANT,
-        ),
-    };
-    child.grant(handle, keep, 0)?;
-    delete(handle)
+        Ok(files)
+    }
+
+    fn find(&self, wanted: &str) -> Option<u64> {
+        let mut all = (self.first..).zip(&self.names);
+        all.find_map(|(handle, text)| (name(text) == wanted).then_some(handle))
+    }
+
+    /// Handles and names.
+    fn for_programs(&self) -> impl Iterator<Item = (u64, &str)> {
+        let all = (self.first..).zip(&self.names).zip(self.for_programs);
+        all.filter(|(_, wanted)| *wanted)
+            .map(|((handle, text), _)| (handle, name(text)))
+    }
+}
+
+/// The part before the zeros.
+fn name(bytes: &[u8]) -> &str {
+    let length = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+    str::from_utf8(&bytes[..length]).unwrap_or("")
 }
