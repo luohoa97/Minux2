@@ -1947,9 +1947,9 @@ const TESTS: &[Test] = &[
             Point(172, 772),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Terminal(280, 153, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
-            Terminal(280, 157, "\nhi"),
+            Terminal(280, 153, "\nhi"),
             Quit,
         ],
         ..Test::AS_RUN
