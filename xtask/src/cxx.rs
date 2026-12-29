@@ -2,9 +2,10 @@
 //! exceptions. All of it ends up in one archive.
 
 use crate::{Result, check, root};
+use build_c::clang::tool;
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs, io,
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicUsize, Ordering},
@@ -39,7 +40,12 @@ pub fn add(sysroot: &Path) -> Result<()> {
 
     let settings = sysroot.join("etc/x86_64-unknown-minux.cfg");
     let mut hash = Sha256::new();
-    hash.update(Command::new("clang").arg("--version").output()?.stdout);
+    hash.update(
+        Command::new(tool("clang"))
+            .arg("--version")
+            .output()?
+            .stdout,
+    );
     hash.update(include_bytes!("cxx.rs"));
     hash.update(fs::read(&settings)?);
     for file in files(&source)?
@@ -107,9 +113,8 @@ fn build(source: &Path, settings: &Path, built: &Path, archive: &Path) -> Result
         }
         Result::Ok(())
     })?;
-    let archiver = env::var("AR").unwrap_or_else(|_| "ar".into());
     check(
-        Command::new(archiver)
+        Command::new(tool("llvm-ar"))
             .arg("crs")
             .arg(archive)
             .args(&objects),
@@ -123,7 +128,7 @@ fn build(source: &Path, settings: &Path, built: &Path, archive: &Path) -> Result
 /// The compiler with the options for one file.
 fn compiler(source: &Path, settings: &Path, file: &Path) -> Command {
     let is_cpp = file.extension().is_some_and(|e| e == "cpp");
-    let mut command = Command::new(if is_cpp { "clang++" } else { "clang" });
+    let mut command = Command::new(tool(if is_cpp { "clang++" } else { "clang" }));
     command
         .arg(format!("--config={}", settings.display()))
         .args(["-O2", "-DNDEBUG", "-ffunction-sections", "-fdata-sections"])

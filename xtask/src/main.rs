@@ -1,5 +1,6 @@
 //! Host-side build, image, run and test commands. See the README.
 
+mod clang;
 mod cxx;
 mod disk;
 mod distro;
@@ -1977,7 +1978,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "disk-cuts",
-        options: "exit argument=29",
+        options: "exit argument=40",
         exit: 0,
         output: &["files: /var is on the disk", "demo: found", "demo: saved"],
         steps: &[Log("demo: saved"), Quit],
@@ -3120,6 +3121,7 @@ fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
 }
 
 fn build(packages: &[&str]) -> Result<()> {
+    clang::get()?;
     let target = root().join("target");
     check(
         Command::new(env!("CARGO"))

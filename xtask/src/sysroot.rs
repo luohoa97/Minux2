@@ -1,11 +1,12 @@
 //! Everything that a compiler needs to build ordinary C programs for Minux: headers, the
 //! C library and settings, in one directory. It can be copied to anywhere.
 
-use crate::{Result, TARGET, built, check, cxx, fish::output, root};
+use crate::{Result, TARGET, built, check, clang, cxx, fish::output, root};
+use build_c::clang::tool;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
-    env, fs, io,
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -26,6 +27,7 @@ const PARTS: &[&str] = &["m", "pthread", "rt", "dl", "util"];
 
 /// Makes `target/sysroot`, and returns its path.
 pub fn make() -> Result<PathBuf> {
+    clang::get()?;
     let target = root().join("target");
     check(
         Command::new(env!("CARGO"))
@@ -135,7 +137,7 @@ pub fn cxx_test() -> Result<PathBuf> {
     let settings = make()?.join("etc/x86_64-unknown-minux.cfg");
     let program = root().join("target/cxx-test");
     check(
-        Command::new("clang++")
+        Command::new(tool("clang++"))
             .arg(format!("--config={}", settings.display()))
             .args(["-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror"])
             .arg(root().join("user/cxx/test/test.cc"))
@@ -155,7 +157,11 @@ pub fn example() -> Result<PathBuf> {
     }
     copy(&root().join("examples/c"), &place)?;
     let settings = sysroot.join("etc/x86_64-unknown-minux.cfg");
-    let compiler = format!("CC=clang --config={}", settings.display());
+    let compiler = format!(
+        "CC={} --config={}",
+        tool("clang").display(),
+        settings.display()
+    );
     check(
         Command::new("make")
             .current_dir(&place)
@@ -191,7 +197,7 @@ pub fn library() -> Result<PathBuf> {
         fs::remove_dir_all(&parts)?;
     }
     fs::create_dir_all(&parts)?;
-    let archiver = env::var("AR").unwrap_or_else(|_| "ar".into());
+    let archiver = tool("llvm-ar");
     let members = output(Command::new(&archiver).arg("t").arg(&archive))?;
     let members: Vec<_> = members.lines().filter(|name| is_ours(name)).collect();
     check(
