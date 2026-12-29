@@ -29,4 +29,34 @@ fn main() {
         }
     }
     library.compile("curl");
+    build_command();
+}
+
+/// The command. Its `main` has another name, because other programs link this too.
+fn build_command() {
+    let root = env::var("CARGO_MANIFEST_DIR").unwrap();
+    println!("cargo:rustc-link-arg-bins=-T{root}/../user.ld");
+    // A section the script leaves out would end up outside the ranges it marks.
+    println!("cargo:rustc-link-arg-bins=--orphan-handling=error");
+    println!("cargo:rerun-if-changed=../user.ld");
+    let mut command = Library::new()
+        .flag("-DHAVE_CONFIG_H")
+        .flag("-DCURL_STATICLIB")
+        .flag("-Dmain=curl_main")
+        .include("config")
+        .include("source/include")
+        .include("source/lib")
+        .include("source/src");
+    for part in ["", "toolx"] {
+        let all = fs::read_dir(Path::new(&root).join("source/src").join(part)).unwrap();
+        let mut files: Vec<_> = all.map(|file| file.unwrap().path()).collect();
+        files.retain(|path| path.extension().is_some_and(|e| e == "c"));
+        // Only for making others.
+        files.retain(|path| !path.ends_with("curlinfo.c"));
+        files.sort();
+        for file in files {
+            command = command.file(file);
+        }
+    }
+    command.compile("curl_command");
 }

@@ -100,6 +100,13 @@ static void test_streams(void) {
     free(made);
     CHECK(fclose(file) == 0);
     CHECK(fopen(PLACE "/none", "r") == NULL && errno == ENOENT);
+
+    file = fopen(PLACE "/b", "r");
+    CHECK(getc(file) == 'l' && freopen(PLACE "/c", "w", file) == file);
+    CHECK(fputs("another", file) >= 0 && freopen(PLACE "/c", "r", file) == file);
+    CHECK(fgets(line, sizeof line, file) && strcmp(line, "another") == 0);
+    CHECK(freopen(PLACE "/none", "r", file) == NULL && errno == ENOENT);
+    CHECK(remove(PLACE "/c") == 0);
 }
 
 static int by_name(const void *a, const void *b) {
