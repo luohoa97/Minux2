@@ -12,6 +12,7 @@ doctest = false
 
 [dependencies]
 libc-shim = { path = "../libc-shim" }
+liblzma = { path = "../liblzma" }
 zlib = { path = "../zlib" }
 
 [build-dependencies]
