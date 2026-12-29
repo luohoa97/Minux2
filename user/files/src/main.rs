@@ -29,7 +29,7 @@ use rt::{
     files::{
         ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, LIST, MAKE,
         MAKE_DIRECTORY, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT, SAVE, SET_MODE,
-        SHARE, STATUS, SYNC, WRITE,
+        SHARE, STATUS, SYNC, WRITE, node,
     },
     loader::map_whole_file,
     object::{copy, delete},
@@ -372,6 +372,10 @@ impl Service {
             }
             REMOVE => {
                 let length = path(0, a)?;
+                if b == node::UNUSED_DIRECTORY {
+                    // The one that used it may have just ended.
+                    programs.free_dead(server)?;
+                }
                 server.remove(client, open, &paths[..length], b, now)?;
                 [0; 2]
             }
