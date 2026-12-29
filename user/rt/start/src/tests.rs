@@ -176,6 +176,8 @@ fn reads_needs() {
     assert!(!needs.sound && Needs::parse("sound").unwrap().sound);
     assert!(!needs.picker && Needs::parse("picker").unwrap().picker);
     assert_eq!(Needs::parse("picker all"), Err(1));
+    assert!(!needs.gpu && Needs::parse("gpu").unwrap().gpu);
+    assert_eq!(Needs::parse("gpu all"), Err(1));
     assert!(!needs.launcher && Needs::parse("launcher").unwrap().launcher);
     assert_eq!(needs.commands().count(), 0);
     let needs = Needs::parse("commands ls cat").unwrap();
@@ -342,13 +344,15 @@ fn finds_directories_for_tree() {
 
 #[test]
 fn limits_downloads() {
-    let all = "window\nservices\nprograms\nend\nrestart\npower\npermissions\nlauncher\nsound\n\
+    let all = "window\nservices\nprograms\nend\nrestart\npower\npermissions\nlauncher\ngpu\nsound\n\
         picker\nnetwork internet\ndirectory\narguments cat: read\ndirectory ~/Documents\n\
         directory /etc\ndirectory ~/Pictures/Two words";
     let needs = Needs::parse(all).unwrap().for_download();
     assert!(needs.window && needs.console && needs.sound && needs.picker);
     assert!(!needs.services && !needs.programs && !needs.end && !needs.restart);
-    assert!(!needs.power && !needs.permissions && !needs.launcher && !needs.directory);
+    assert!(
+        !needs.power && !needs.permissions && !needs.launcher && !needs.gpu && !needs.directory
+    );
     let wants: Vec<_> = needs.wants().map(|want| want.to_string()).collect();
     let expected = [
         "network internet",

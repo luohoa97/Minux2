@@ -1,5 +1,8 @@
-//! The driver for the screen. It shows the pictures of the compositor, as [`rt::gpu`] says,
-//! and nobody else can call it.
+//! The driver for the screen and the graphics card. It shows the pictures of the compositor,
+//! as [`rt::gpu`] says, and nobody else can do that.
+//!
+//! If the card has 3D commands, [other programs](programs) can use those, as [`rt::gpu3d`]
+//! says. They can't see or change anything on the screen.
 //!
 //! With the graphics card of a virtual machine, it uses [that](card), and the picture gets as
 //! large as the window that someone looks at it in. Otherwise it uses the
@@ -13,10 +16,13 @@
 
 mod card;
 mod plain;
+mod programs;
 
-use abi::{Error, FRAME_SIZE, access};
+use abi::{Error, FRAME_SIZE, access, rights};
 use card::{Card, Late, Pieces};
+use core::num::NonZeroU32;
 use plain::Plain;
+use programs::{FIRST_PICTURE, Programs, is_for_programs};
 use rt::{
     Extra, Log, Message, Received,
     display::Color,
@@ -25,6 +31,8 @@ use rt::{
     },
     loader::add_tables,
     object::{delete, frame_address, map, unmap},
+    pool::{Account, Supply},
+    reply_with,
     service::{self, CALLS, EXTRAS},
     start,
 };
@@ -40,6 +48,9 @@ const FLIP_PORTS: u64 = EXTRAS + 3;
 const SPACE: u64 = EXTRAS + 4;
 const MEMORY: u64 = EXTRAS + 5;
 const LOG: Log = Log(EXTRAS + 6);
+/// This program's own endpoint, to make connections from.
+const ENDPOINT: u64 = EXTRAS + 7;
+const POOL: Account = Account(EXTRAS + 8);
 
 /// Where pictures are mapped, one after another. Nothing else here uses addresses from here
 /// on.
@@ -49,6 +60,7 @@ const fn address(place: u64, page: u64) -> u64 {
     PICTURES + (place * MOST_FRAMES + page) * FRAME_SIZE
 }
 
+#[expect(clippy::large_enum_variant, reason = "there is only one")]
 enum Output {
     Card(Card),
     Plain(Plain),
@@ -112,32 +124,30 @@ fn run() -> Result<core::convert::Infallible, Error> {
         size: possible_size(size.0, size.1),
         picture: None,
         old: None,
-        last_number: 0,
+        last_number: FIRST_PICTURE,
         place: 0,
         mapped: [0; 2],
         pieces,
     };
+    static mut PROGRAMS: Programs = Programs::EMPTY;
+    let programs = &raw mut PROGRAMS;
+    // SAFETY: as above.
+    let programs = unsafe { &mut *programs };
+    programs.set_up(Supply::new(POOL));
     service::ready()?;
-    let mut next = CALLS.recv_with(true)?;
     loop {
-        let (label, [a, b, c]) = match driver.answer(&next) {
-            Ok(words) => (OK, words),
-            Err(Failure::Refused) => (REFUSED, [0; 3]),
-            Err(Failure::Busy) => (BUSY, [0; 3]),
+        let next = match programs.patience().and_then(NonZeroU32::new) {
+            Some(limit) => CALLS.recv_for(true, limit),
+            None => CALLS.recv_with(true),
         };
-        if let Some(handle) = next.capability {
-            // Frames are mapped by now.
-            delete(handle)?;
+        match next {
+            Ok(request) => driver.reply(request, programs)?,
+            Err(Error::TimedOut) => {}
+            Err(error) => return Err(error),
         }
-        let reply = Message {
-            label,
-            words: [a, b, c, 0],
-        };
-        let extra = Extra {
-            send: None,
-            accept: true,
-        };
-        next = CALLS.reply_recv_with(reply, extra)?;
+        if let Output::Card(card) = &mut driver.output {
+            programs.look(card)?;
+        }
     }
 }
 
@@ -150,7 +160,12 @@ fn find_output() -> Result<(Output, (u32, u32)), Error> {
         });
         match card {
             Ok((card, size)) => {
-                let _ = LOG.line(format_args!("gpu: using the graphics card"));
+                let more = if card.kind().is_some() {
+                    ", also for 3D"
+                } else {
+                    ""
+                };
+                let _ = LOG.line(format_args!("gpu: using the graphics card{more}"));
                 // Nobody looks yet.
                 return Ok((Output::Card(card), size.unwrap_or((1280, 800))));
             }
@@ -168,6 +183,36 @@ fn find_output() -> Result<(Output, (u32, u32)), Error> {
 }
 
 impl Driver {
+    fn reply(&mut self, mut request: Received, programs: &mut Programs) -> Result<(), Error> {
+        let (message, send) = if is_for_programs(request.badge) {
+            let card = match &mut self.output {
+                Output::Card(card) => Some(card),
+                Output::Plain(_) => None,
+            };
+            let Received { badge, message, .. } = request;
+            programs.answer(badge, message, &mut request.capability, card)
+        } else {
+            let (label, [a, b, c]) = match self.answer(&request) {
+                Ok(words) => (OK, words),
+                Err(Failure::Refused) => (REFUSED, [0; 3]),
+                Err(Failure::Busy) => (BUSY, [0; 3]),
+            };
+            let words = [a, b, c, 0];
+            (Message { label, words }, None)
+        };
+        let extra = Extra {
+            send: send.map(|handle| (handle, rights::SEND)),
+            accept: false,
+        };
+        // The caller may be gone.
+        let _ = reply_with(message, extra);
+        // Frames are mapped by now.
+        for handle in [request.capability, send].into_iter().flatten() {
+            delete(handle)?;
+        }
+        Ok(())
+    }
+
     fn answer(&mut self, request: &Received) -> Result<[u64; 3], Failure> {
         let Message { label, words } = request.message;
         match (label, request.capability) {
@@ -259,8 +304,8 @@ impl Driver {
         self.picture = None;
         self.free(self.place)?;
         self.place = place;
-        // Never 0, which means that there is none.
-        self.last_number = self.last_number.wrapping_add(1).max(1);
+        // Never 0, which means that there is none, and never one of a program's resources.
+        self.last_number = self.last_number.wrapping_add(1).max(FIRST_PICTURE);
         self.picture = Some(Picture {
             number: self.last_number,
             size,

@@ -93,6 +93,9 @@ pub struct Needs<'a> {
     pub network: Network,
     /// `sound`: a way to play sound. Nothing can listen.
     pub sound: bool,
+    /// `gpu`: the 3D commands of the graphics card. It can't see the screen with them, or
+    /// what others draw.
+    pub gpu: bool,
     /// `picker`: a way to ask the user where to save something. The program gets only the
     /// file that they pick.
     pub picker: bool,
@@ -128,6 +131,7 @@ impl<'a> Needs<'a> {
             memory: None,
             network: Network::Nothing,
             sound: false,
+            gpu: false,
             picker: false,
             launcher: false,
             directory: false,
@@ -150,6 +154,7 @@ impl<'a> Needs<'a> {
             ("window", "") => self.window = true,
             ("console", "") => self.console = true,
             ("sound", "") => self.sound = true,
+            ("gpu", "") => self.gpu = true,
             ("picker", "") => self.picker = true,
             ("launcher", "") => self.launcher = true,
             ("services", "") => self.services = true,
@@ -210,7 +215,7 @@ impl<'a> Needs<'a> {
 
     /// What is left of these needs for a program that didn't come with the system. Whoever
     /// made it wrote them, so they are only a question. What nobody gets to say yes to is
-    /// gone: the services, starting other programs, private networks, files in its arguments, and
+    /// gone: the services, the graphics card, starting other programs, private networks, files in its arguments, and
     /// directories that aren't the user's own.
     ///
     /// It can have a terminal, windows, sound, some memory and the file picker without
@@ -242,6 +247,7 @@ impl<'a> Needs<'a> {
             sound: self.sound,
             picker: self.picker,
             launcher: false,
+            gpu: false,
             directory: false,
             text: "",
             only,
