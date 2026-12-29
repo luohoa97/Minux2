@@ -1,7 +1,7 @@
 //! Disks for the virtual machine.
 
 use crate::Result;
-use ext2::{BLOCK, Block, Broken, Disk, Label};
+use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, Slot};
 use std::{
     fs::{self, File},
     io::{Read, Write},
@@ -36,6 +36,57 @@ impl Disk for Image {
 
 /// Makes a disk with an empty ext2 file system. There must be none yet.
 pub fn create(path: &Path) -> Result<()> {
+    // Only a finished one gets the name.
+    let new = path.with_extension("img.new");
+    format(&new, "minux")?;
+    fs::rename(new, path)?;
+    Ok(())
+}
+
+/// A file for `/usr`, or a directory if it has no contents.
+pub struct Entry {
+    pub path: String,
+    pub contents: Option<Vec<u8>>,
+}
+
+/// Makes the disk with the contents of `/usr`, in place of an older one. Returns the list
+/// for the file service. Directories must come before what is in them.
+pub fn create_system(path: &Path, entries: &[Entry]) -> Result<String> {
+    let new = path.with_extension("img.new");
+    let image = format(&new, store::LABEL)?;
+    let mut slots = vec![Slot::EMPTY; 256];
+    let failed = |problem| format!("can't write {}: {problem:?}", new.display());
+    let mut disk = Ext2::open(image, BLOCKS, &mut slots).map_err(failed)?;
+    let mut list = store::list::START.to_owned();
+    for Entry { path, contents } in entries {
+        if path.contains('\n') {
+            return Err(format!("the list can't have a file called {path:?}").into());
+        }
+        list += &match contents {
+            None => format!("directory {path}\n"),
+            Some(contents) => {
+                let file = store::make::add(&mut disk, contents).map_err(failed)?;
+                let hash = store::digits(&file.hash);
+                format!("file {} {} {path}\n", str::from_utf8(&hash)?, file.size)
+            }
+        };
+    }
+    disk.settle(0).map_err(failed)?;
+    fs::rename(&new, path)?;
+    Ok(list)
+}
+
+/// Copies a disk, and changes one byte in a block that starts like this.
+pub fn copy_with_damage(from: &Path, to: &Path, start: &[u8]) -> Result<()> {
+    let mut data = fs::read(from)?;
+    let mut blocks = data.chunks_mut(BLOCK);
+    let block = blocks.find(|block| block.starts_with(start));
+    block.ok_or("the disk doesn't have that")?[0] ^= 1;
+    fs::write(to, data)?;
+    Ok(())
+}
+
+fn format(path: &Path, name: &str) -> Result<Image> {
     let mut id = [0; 16];
     File::open("/dev/urandom")?.read_exact(&mut id)?;
     // Marks it as a random UUID.
@@ -43,18 +94,21 @@ pub fn create(path: &Path) -> Result<()> {
     id[8] = id[8] & 0x3f | 0x80;
     let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let label = Label {
-        name: "minux",
+        name,
         id,
         time: u32::try_from(time)?,
     };
-    // Only a finished one gets the name.
-    let new = path.with_extension("img.new");
-    let file = File::create(&new)?;
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
     file.set_len(place(BLOCKS))?;
-    ext2::format(&mut Image(file), BLOCKS, &label)
-        .map_err(|Broken| format!("can't write {}", new.display()))?;
-    fs::rename(new, path)?;
-    Ok(())
+    let mut image = Image(file);
+    ext2::format(&mut image, BLOCKS, &label)
+        .map_err(|Broken| format!("can't write {}", path.display()))?;
+    Ok(image)
 }
 
 /// Has Linux's own tool look for mistakes, if this computer has it. After a crash, some

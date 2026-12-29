@@ -154,6 +154,18 @@ impl Inode {
     }
 }
 
+/// The name from the [`Label`] of a disk, with zeros after it. All zeros if it isn't
+/// ext2.
+pub fn read_name(disk: &mut impl Disk) -> Result<[u8; 16], Broken> {
+    let mut block = [0; BLOCK];
+    disk.read(0, &mut block)?;
+    let sb = &block[SUPER..];
+    Ok(match get16(sb, 56) {
+        MAGIC => core::array::from_fn(|i| sb[120 + i]),
+        _ => [0; 16],
+    })
+}
+
 pub struct Ext2<'a, D> {
     cache: Cache<'a, D>,
     blocks: u32,

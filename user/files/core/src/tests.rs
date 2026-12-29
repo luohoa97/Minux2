@@ -1016,3 +1016,63 @@ fn too_many_files_on_a_disk() {
     assert_eq!(s.o(0, "19", NEW), Err(Exists));
     assert_eq!(s.mv("2", "19"), Err(Exists));
 }
+
+#[test]
+fn a_store_for_usr() {
+    use store::{Store, list::START, make::add};
+    let disk = new_disk();
+    let mut fs = open(&disk);
+    let large = "0123456789abcdef".repeat(1000);
+    let list = {
+        let mut line = |path: &str, contents: &str| {
+            let file = add(&mut fs, contents.as_bytes()).unwrap();
+            let hash = String::from_utf8(store::digits(&file.hash).to_vec()).unwrap();
+            format!("file {hash} {} {path}\n", file.size)
+        };
+        let files = [line("lib/a", "one"), line("lib/b/c", &large)].concat();
+        let bad = line("../etc/x", "bad");
+        format!("{START}directory lib\ndirectory lib/none\n{files}{bad}oops\n")
+    };
+    let start = || {
+        let (mut s, _) = server_with(archive(&[("etc/kept", b'0', b"yes")]), 64, 64);
+        let store = Store::new(open(&disk), vec![store::Slot::EMPTY; 8].leak());
+        let mut problems = Vec::new();
+        let list = list.clone().into_bytes().leak();
+        s.add_store(store, list, |name, problem| {
+            problems.push((String::from_utf8(name.to_vec()).unwrap(), problem));
+        });
+        let expected = [
+            ("../etc/x".into(), Problem::Unsupported),
+            (String::new(), Problem::Damaged),
+        ];
+        assert_eq!(problems, expected);
+        let usr = s.grant(b"/usr", BOTH).unwrap();
+        let usr = s.adopt(0, usr).unwrap();
+        (s, usr)
+    };
+
+    let (mut s, usr) = start();
+    assert_eq!(s.ls(usr, "lib"), ["none", "a", "b"]);
+    assert_eq!(s.contents(usr, "lib/a").unwrap(), "one");
+    assert_eq!(s.contents(usr, "lib/b/c").unwrap(), large);
+    assert_eq!(s.open(0, usr, b"lib/a", RW, 0), Err(NotAllowed));
+    assert_eq!(s.contents(1, "kept").unwrap(), "yes");
+    assert_eq!(s.take_damaged(), None);
+
+    // Someone changes the second block of the large file.
+    let mut data = disk.data.borrow_mut();
+    let blocks = data.chunks_mut(BLOCK);
+    let blocks: Vec<_> = blocks
+        .filter(|block| **block == large.as_bytes()[..BLOCK])
+        .collect();
+    let mut blocks = blocks.into_iter();
+    blocks.nth(1).unwrap()[7] ^= 1;
+    drop(data);
+    let (mut s, usr) = start();
+    let file = s.open(0, usr, b"lib/b/c", R, 0).unwrap();
+    assert!(s.get(0, file, 0, 10).is_ok());
+    assert_eq!(s.get(0, file, 5000, 10).unwrap_err(), Failure::Broken);
+    assert_eq!(s.take_damaged(), Some(&b"c"[..]));
+    assert_eq!(s.take_damaged(), None);
+    assert_eq!(s.contents(usr, "lib/a").unwrap(), "one");
+}

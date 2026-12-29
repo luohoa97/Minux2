@@ -261,3 +261,15 @@ pub fn only_read_settings() -> Option<()> {
     expect("no grants", result == Ok::<_, Error>(None))?;
     LOG.line(format_args!("demo: only saw the settings")).ok()
 }
+
+/// Something changed one of the files in `/usr`, behind the back of the file service.
+pub fn read_damaged() -> Option<()> {
+    let (mut files, system) = connect(SYSTEM, MEMORY, FIRST).ok()?;
+    let release = files.open(system, b"lib/os-release", flags::READ).ok()?;
+    let mut text = [0; 1000];
+    let result = files.read(release, 0, &mut text);
+    expect("an error", result == Err(Failure::Broken))?;
+    expect("nothing to see", text == [0; 1000])?;
+    LOG.line(format_args!("demo: the damage didn't get through"))
+        .ok()
+}

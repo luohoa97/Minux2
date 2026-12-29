@@ -60,8 +60,8 @@ fn command(slot: u32, value: u32) -> Result<(), Error> {
     port_write_32(init::PORTS, DATA, value)
 }
 
-/// Finds the first device of a kind. Only looks at the first bus, where QEMU puts them.
-pub fn find(kind: u16) -> Result<Option<Found>, Error> {
+/// Finds a device of a kind, after skipping some. Only looks at the first bus, where QEMU puts them.
+pub fn find(kind: u16, mut skip: u8) -> Result<Option<Found>, Error> {
     for slot in 0..32 {
         let id = read(slot, 0)?;
         let number = id >> 16;
@@ -75,7 +75,10 @@ pub fn find(kind: u16) -> Result<Option<Found>, Error> {
         if this == u32::from(kind)
             && let Some(location) = locate(slot)?
         {
-            return Ok(Some(Found { slot, location }));
+            match skip.checked_sub(1) {
+                Some(left) => skip = left,
+                None => return Ok(Some(Found { slot, location })),
+            }
         }
     }
     Ok(None)

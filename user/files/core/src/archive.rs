@@ -1,12 +1,13 @@
-//! Reads the files of the image. They come in a `tar` archive, so any computer can
-//! make one.
+//! Reads the names of the files that are there from the start. Most come in a `tar`
+//! archive, so any computer can make one. Those of `/usr` can be in a list instead.
 
 use crate::{
     content::Memory,
-    tree::{TOP, Tree},
+    tree::{Contents, TOP, Tree},
 };
 use ext2::Disk;
 use files_protocol::{Failure, MAX_NAME};
+use store::list::{Entry, entries};
 
 const BLOCK: usize = 512;
 
@@ -21,7 +22,7 @@ pub enum Problem {
     /// Two files have the same name, or one is also a directory.
     Twice,
     TooMany,
-    /// The archive is damaged from here on.
+    /// The archive or the list is damaged from here on.
     Damaged,
 }
 
@@ -60,7 +61,7 @@ pub fn load<M: Memory, D: Disk>(tree: &mut Tree<M, D>, mut report: impl FnMut(&[
                 continue;
             }
             _ if core::mem::take(&mut skip) => Err(Problem::Unsupported),
-            0 | b'0' => add(tree, path, Some((start, size))),
+            0 | b'0' => add(tree, path, Some(Contents::Image { start, size })),
             b'5' => add(tree, path, None),
             _ => Err(Problem::Unsupported),
         };
@@ -70,6 +71,29 @@ pub fn load<M: Memory, D: Disk>(tree: &mut Tree<M, D>, mut report: impl FnMut(&[
     }
     if at != image.len() {
         report(b"", Problem::Damaged);
+    }
+}
+
+/// Adds everything in a list to `/usr`, like [`load`].
+pub fn load_list<M: Memory, D: Disk>(
+    tree: &mut Tree<M, D>,
+    list: &[u8],
+    mut report: impl FnMut(&[u8], Problem),
+) {
+    let usr = tree.child(TOP, b"usr").expect("every tree has it");
+    for entry in entries(list) {
+        let (path, contents) = match entry {
+            Ok(Entry::Directory { path }) => (path, None),
+            Ok(Entry::File {
+                path,
+                size,
+                hash_at,
+            }) => (path, Some(Contents::Store { hash_at, size })),
+            Err(_) => return report(b"", Problem::Damaged),
+        };
+        if let Err(problem) = add_below(tree, usr, path, contents) {
+            report(path, problem);
+        }
     }
 }
 
@@ -126,14 +150,22 @@ fn read_path<'b>(header: &[u8], buffer: &'b mut [u8; 256]) -> &'b [u8] {
 fn add<M: Memory, D: Disk>(
     tree: &mut Tree<M, D>,
     path: &[u8],
-    contents: Option<(usize, usize)>,
+    contents: Option<Contents>,
 ) -> Result<(), Problem> {
-    let mut names = path.split(|b| *b == b'/');
-    let mut names = names
-        .by_ref()
+    add_below(tree, TOP, path, contents)
+}
+
+fn add_below<M: Memory, D: Disk>(
+    tree: &mut Tree<M, D>,
+    top: u32,
+    path: &[u8],
+    contents: Option<Contents>,
+) -> Result<(), Problem> {
+    let mut names = path
+        .split(|b| *b == b'/')
         .filter(|name| !name.is_empty() && *name != b".")
         .peekable();
-    let mut here = TOP;
+    let mut here = top;
     while let Some(name) = names.next() {
         if name == b".." || name.len() > MAX_NAME {
             return Err(Problem::Unsupported);
@@ -144,10 +176,8 @@ fn add<M: Memory, D: Disk>(
         }
         let too_many = |_: Failure| Problem::TooMany;
         here = match (found, contents) {
-            (None, Some((start, size))) if names.peek().is_none() => {
-                return tree
-                    .add_from_image(here, name, start, size)
-                    .map_err(too_many);
+            (None, Some(contents)) if names.peek().is_none() => {
+                return tree.add_file(here, name, contents).map_err(too_many);
             }
             (None, _) => tree.add_directory(here, name).map_err(too_many)?,
             (Some(found), _) if tree.node(found).is_directory() => found,

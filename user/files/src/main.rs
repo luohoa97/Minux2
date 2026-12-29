@@ -1,5 +1,6 @@
 //! The file service. It keeps files in memory, and `/var` on the disk if there is one.
-//! The first files come from an archive in the image. What programs may do with
+//! The first files come from an archive in the image, and those of `/usr` from another
+//! disk, which is checked against a list in the image. What programs may do with
 //! them is decided in `files-core`. This half moves names and contents between
 //! that and the programs, as [`rt::files`] describes.
 //!
@@ -44,9 +45,12 @@ const MEMORY: u64 = EXTRAS + 2;
 /// This program's own endpoint, to make grants and connections from.
 const ENDPOINT: u64 = EXTRAS + 3;
 const IMAGE: u64 = EXTRAS + 4;
+/// The list of what is in `/usr`.
+const USR_LIST: u64 = EXTRAS + 5;
 
 /// Where the image's files go. Nothing else here uses addresses like that.
 const IMAGE_START: u64 = 0x40_0000_0000;
+const USR_LIST_START: u64 = 0x48_0000_0000;
 
 /// How often it looks for programs that are gone, and makes sure that changes stay on
 /// the disk, in milliseconds.
@@ -114,7 +118,22 @@ fn run() -> Result<(), Error> {
         let name = name.utf8_chunks().next().map_or("", |chunk| chunk.valid());
         let _ = LOG.line(format_args!("files: left out {name:?}: {problem:?}"));
     });
-    if let Some(disk) = disk::open() {
+    let disks = disk::open();
+    // SAFETY: nothing else uses these addresses.
+    let list = unsafe { map_whole_file(USR_LIST, SPACE, MEMORY, USR_LIST_START) };
+    match (disks.usr, list) {
+        (Some(store), Ok(list)) => server.add_store(store, list, |name, problem| {
+            let name = name.utf8_chunks().next().map_or("", |chunk| chunk.valid());
+            let _ = LOG.line(format_args!("files: left out /usr/{name}: {problem:?}"));
+        }),
+        (None, Ok(_)) => {
+            let _ = LOG.line(format_args!("files: there is no disk with /usr"));
+        }
+        (_, Err(_)) => {
+            let _ = LOG.line(format_args!("files: the image has no list of /usr"));
+        }
+    }
+    if let Some(disk) = disks.var {
         let mounted = server.mount(disk, |name, why| {
             let name = name.utf8_chunks().next().map_or("", |chunk| chunk.valid());
             let _ = LOG.line(format_args!(
@@ -148,7 +167,13 @@ fn run() -> Result<(), Error> {
             next_check = clock() + u64::from(CHECK_EVERY.get());
         }
         match CALLS.recv_for(true, CHECK_EVERY) {
-            Ok(request) => service.answer(&request)?,
+            Ok(request) => {
+                service.answer(&request)?;
+                if let Some(name) = service.server.take_damaged() {
+                    let name = name.utf8_chunks().next().map_or("", |chunk| chunk.valid());
+                    let _ = LOG.line(format_args!("files: {name:?} in /usr is damaged"));
+                }
+            }
             Err(Error::TimedOut) => {}
             Err(error) => return Err(error),
         }

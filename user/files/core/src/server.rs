@@ -9,6 +9,7 @@ use crate::{
 use abi::rights::{READ, WRITE};
 use ext2::{Disk, Ext2};
 use files_protocol::{Failure, flags, node};
+use store::Store;
 
 /// How much one program can have open.
 pub const MAX_OPEN: usize = 128;
@@ -99,6 +100,24 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     /// Adds the files of the image. See [`archive::load`].
     pub fn load(&mut self, report: impl FnMut(&[u8], Problem)) {
         archive::load(&mut self.tree, report);
+    }
+
+    /// Has the files of `/usr` in a store from now on. The list says which, and must be
+    /// the right one. See [`archive::load_list`].
+    pub fn add_store(
+        &mut self,
+        store: Store<'a, D>,
+        list: &'a [u8],
+        report: impl FnMut(&[u8], Problem),
+    ) {
+        self.tree.set_store(store, list);
+        archive::load_list(&mut self.tree, list, report);
+    }
+
+    /// Returns the name of a file in the store that turned out to be damaged, once.
+    pub fn take_damaged(&mut self) -> Option<&[u8]> {
+        let file = self.tree.take_damaged()?;
+        Some(self.tree.node(file).name())
     }
 
     /// Has `/var` on a disk from now on. See [`mount::mount`].

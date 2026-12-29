@@ -9,6 +9,10 @@ publish.workspace = true
 abi = { path = "../../../abi" }
 ext2 = { path = "../../ext2" }
 files-protocol = { path = "../protocol" }
+store = { path = "../../store" }
+
+[dev-dependencies]
+store = { path = "../../store", features = ["make"] }
 
 [lints]
 workspace = true

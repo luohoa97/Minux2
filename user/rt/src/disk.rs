@@ -8,8 +8,8 @@ use crate::{
 };
 use abi::{Error, FRAME_SIZE, access};
 
-/// Returns how many blocks there are. That's 0 without a disk, or if nobody can write
-/// to it.
+/// Returns how many blocks there are, or 0 without a disk. The second word is 1 if
+/// nobody can write to it.
 pub const INFO: u64 = 1;
 /// Returns the frame that the calls below use.
 pub const BUFFER: u64 = 2;
@@ -40,6 +40,7 @@ pub struct Disk {
     driver: Endpoint,
     buffer: *mut [u8; BLOCK],
     blocks: u64,
+    read_only: bool,
 }
 
 impl Disk {
@@ -64,7 +65,7 @@ impl Disk {
             };
             driver.call_with(request, extra)
         };
-        let blocks = ask(INFO)?.message.words[0];
+        let [blocks, read_only, ..] = ask(INFO)?.message.words;
         if blocks == 0 {
             return Ok(None);
         }
@@ -83,11 +84,16 @@ impl Disk {
             driver,
             buffer: address as *mut _,
             blocks,
+            read_only: read_only != 0,
         }))
     }
 
     pub fn blocks(&self) -> u64 {
         self.blocks
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     fn call(&self, label: u64, block: u64) -> Result<(), Broken> {

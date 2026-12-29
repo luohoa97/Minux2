@@ -4,12 +4,15 @@
 //! `/usr`, or add to the top. Files from the image stay where the bootloader put
 //! them until someone writes to them.
 //!
+//! What is in `/usr` can be in a [`store::Store`], which checks everything it reads.
+//!
 //! What is in `/var` can be on a disk. The tree then still knows every name, and only
 //! reads contents from there. Each change goes to the disk first.
 
 use crate::content::{Content, MAX_SIZE, Memory, Pages};
 use ext2::{Disk, Ext2, Problem};
 use files_protocol::{Failure, MAX_NAME, entry, node};
+use store::{Store, list};
 
 /// More than fit in a [`crate::server::Grant`] make no sense.
 pub const MAX_NODES: usize = 4096;
@@ -35,7 +38,8 @@ pub struct Node {
     place: u64,
     modified: u64,
     size: u64,
-    /// Where it starts in the image, if it's still in there.
+    /// Where it starts in the image, if it's still in there, or where its hash is in
+    /// the list of the store's files.
     image_start: usize,
     content: Content,
     parent: u32,
@@ -49,6 +53,7 @@ pub struct Node {
     opens: u32,
     is_directory: bool,
     in_image: bool,
+    in_store: bool,
     /// Whether nobody may change it, or add to it.
     fixed: bool,
     removed: bool,
@@ -74,6 +79,7 @@ impl Node {
         opens: 0,
         is_directory: false,
         in_image: false,
+        in_store: false,
         fixed: false,
         removed: false,
         pending: false,
@@ -130,12 +136,23 @@ impl Node {
     }
 }
 
+/// Where the contents of a new file are.
+#[derive(Clone, Copy)]
+pub(crate) enum Contents {
+    /// At a place in the image.
+    Image { start: usize, size: usize },
+    /// In the store, with the hash at a place in its list.
+    Store { hash_at: usize, size: u64 },
+}
+
 pub struct Tree<'a, M, D> {
     nodes: &'a mut [Node],
     pages: Pages<M>,
     /// Has the nodes with an inode.
     pub(crate) disk: Option<Ext2<'a, D>>,
     image: &'a [u8],
+    /// Has the files that are `in_store`, and the list of them.
+    store: Option<(Store<'a, D>, &'a [u8])>,
     next_number: u64,
     /// Where to look for a free node first.
     look_at: usize,
@@ -151,6 +168,7 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             pages: Pages::new(memory),
             disk: None,
             image,
+            store: None,
             next_number: first_number.max(1),
             look_at: 0,
         };
@@ -339,19 +357,43 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         Ok(place as u32)
     }
 
-    /// Adds a file from the image. Its contents are at a place in there.
-    pub(crate) fn add_from_image(
+    /// Adds a file that someone else made.
+    pub(crate) fn add_file(
         &mut self,
         directory: u32,
         name: &[u8],
-        start: usize,
-        size: usize,
+        contents: Contents,
     ) -> Result<(), Failure> {
         let file = self.make(directory, name, false, 0)?;
         let file = self.node_mut(file);
-        file.in_image = true;
-        (file.image_start, file.size) = (start, size as u64);
+        match contents {
+            Contents::Image { start, size } => {
+                file.in_image = true;
+                (file.image_start, file.size) = (start, size as u64);
+            }
+            Contents::Store { hash_at, size } => {
+                file.in_store = true;
+                (file.image_start, file.size) = (hash_at, size);
+            }
+        }
         Ok(())
+    }
+
+    /// Has files from a store from now on. `list` says which.
+    pub(crate) fn set_store(&mut self, store: Store<'a, D>, list: &'a [u8]) {
+        self.store = Some((store, list));
+    }
+
+    /// Returns a file of the store that was damaged, once.
+    pub(crate) fn take_damaged(&mut self) -> Option<u32> {
+        let (store, list) = self.store.as_mut()?;
+        let hash = store.take_damaged()?;
+        let mut files = (0..).zip(self.nodes.iter());
+        let found = files.find(|(_, node)| {
+            let file = || list::read_hash(list, node.image_start, node.size);
+            node.in_store && file().is_some_and(|file| file.hash == hash)
+        });
+        found.map(|(i, _)| i)
     }
 
     pub(crate) fn add_directory(&mut self, parent: u32, name: &[u8]) -> Result<u32, Failure> {
@@ -529,6 +571,12 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
                 .disk()
                 .read(inode, offset, length, out)
                 .map_err(failure);
+        }
+        if file.in_store {
+            let (store, list) = self.store.as_mut().ok_or(Failure::Broken)?;
+            let file = list::read_hash(list, file.image_start, file.size);
+            let file = file.ok_or(Failure::Broken)?;
+            return store.read(&file, offset, length, out).map_err(failure);
         }
         if file.in_image {
             let start = file.image_start + offset as usize;
