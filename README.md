@@ -10,6 +10,7 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
+cargo xtask run --gpu # programs can draw on your GPU, see below
 cargo xtask run lxqt # with LXQt instead of Weston, see below
 cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston
@@ -25,6 +26,14 @@ cargo xtask sysroot # make what compilers need to build C programs for Minux, se
 cargo xtask toolchain # the same for programs in Rust
 cargo xtask test snake # only the tests with this in their name
 ```
+
+`cargo xtask --help` lists all of this, and `cargo xtask run --help` what `run` can start. For completions in fish, also of the names of all tests, run this once, and again when there is something new:
+
+```fish
+cargo xtask completions >~/.config/fish/conf.d/minux.fish
+```
+
+To add an option to `cargo xtask`, add a field to the types in `xtask/src/cli.rs`. The help, the errors and the completions come from those.
 
 `run` gives Minux 2 GB of memory and four CPUs, or as many as your computer has if that's fewer, and boots into fish in a window. Type `snake` or `doom` to play, or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Programs get your computer's time zone in the environment variable `TZ`, unless `/etc/localtime` is missing. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
@@ -64,7 +73,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `examples/rust/` | A small program in Rust, to start your own from. `xtask/src/toolchain.rs` has the target |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
-| `user/gpu/` | The driver for the screen of Weston and labwc. It uses virtio-gpu, the graphics card of virtual machines, or else the picture that the bootloader set up |
+| `user/gpu/` | The driver for the screen of Weston and labwc. It uses virtio-gpu, the graphics card of virtual machines, or else the picture that the bootloader set up. It also passes on the 3D commands of programs |
+| `user/gpu-test/` | A cube that your computer's GPU draws, or the reason why it can't |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
 | `user/hang/`, `user/printenv/`, `user/ping/`, `user/sudo/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, asks other computers to answer, and asks who you think you are |
 | `user/fish/` | What changes in fish, and what it needs. The build downloads the rest |
@@ -176,9 +186,28 @@ Weston and labwc don't touch the screen themselves. They draw a whole frame in t
 - With QEMU's virtio-gpu, the desktop is as large as QEMU's window, and follows it when you change its size. `cargo xtask run` uses it if your QEMU has `virtio-vga`, which some systems keep in a package of its own.
 - Without it, the driver uses the picture that the bootloader set up through VESA or UEFI. That works on every computer, but the size stays the same.
 - Only the compositor can call the driver, and the driver never tells anyone what is on the screen. If it crashes, or after `service restart gpu`, the compositor hands it a new picture and all programs go on.
-- There is no 3D yet. Everything is drawn on the CPU.
+- The desktop itself is drawn on the CPU. Programs can draw in 3D, see below.
 
 Easton and the modes without windows still use the bootloader's picture directly.
+
+### 3D
+
+Programs can draw on the GPU of the computer that QEMU runs on. Try it with a cube:
+
+```fish
+cargo xtask run --gpu
+gpu-test # in the terminal in Minux
+```
+
+The window's title says which GPU draws. This takes QEMU's `virtio-vga-gl`, which Fedora has in the package `qemu-device-display-virtio-vga-gl`, and OpenGL on your computer. Without `--gpu`, nothing changes, and `gpu-test` says that there is no 3D.
+
+- The commands are those of [virgl](https://docs.mesa3d.org/drivers/virgl.html): OpenGL, more or less. The driver passes them on to QEMU, which gives them to your computer's OpenGL. `user/rt/src/gpu3d.rs` has the calls. OpenGL itself comes later, with Mesa, so only programs that write such commands themselves can use this now.
+- A program needs a line `gpu` in its `.needs` file. Each one has a connection of its own, and can't reach the pictures or the memory of others. When it ends, the driver throws away everything it had.
+- The commands go through your computer's virglrenderer, which has to read them safely. That is more trust than the 2D screen needs, and one reason why it's off unless you ask for it.
+- All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
+- If the driver crashes, programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
+
+The test `fish-gpu` checks what the card draws, and `weston-gpu` restarts the driver while a window uses it. Both need a GPU or Xvfb, and are left out otherwise.
 
 ## labwc
 

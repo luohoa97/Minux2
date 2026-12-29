@@ -44,8 +44,8 @@ use rt::{
     picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, CALLS, COMPOSITOR, CONSOLE, ENDPOINT, LAUNCHER, MEMORY, NETWORK, PICKER, POOL, POWER,
-        RESTART, SERVICES, SOUND, SPACE,
+        self, CALLS, COMPOSITOR, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY, NETWORK, PICKER, POOL,
+        POWER, RESTART, SERVICES, SOUND, SPACE,
     },
     start::{self, Builder, Full, Mode, Needs, Network},
 };
@@ -707,7 +707,7 @@ type Lists<'a> = (
 
 /// What a shell gets from the one that starts it, besides all directories. It may hand these
 /// on, as its commands need them.
-const FOR_SHELLS: [&str; 6] = [SERVICES, RESTART, POWER, NETWORK, SOUND, PICKER];
+const FOR_SHELLS: [&str; 7] = [SERVICES, RESTART, POWER, NETWORK, SOUND, PICKER, GPU];
 
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
 fn start_in(
@@ -834,6 +834,11 @@ fn start_in(
         && let Ok(sound) = start::capability(SOUND)
     {
         give(SOUND, sound, rights::SEND)?;
+    }
+    if needs.gpu
+        && let Ok(gpu) = start::capability(GPU)
+    {
+        give(GPU, gpu, rights::SEND)?;
     }
     if needs.launcher
         && let Some(Endpoint(launcher)) = LAUNCHER_TO_SHARE.with(|shared| *shared)
