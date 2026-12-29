@@ -1,21 +1,26 @@
-//! How a shell asks the user what a downloaded program may do. The service for that shows
-//! the question in front of everything else, and remembers the answer.
+//! How a program that didn't come with the system gets more than it starts with. It asks when
+//! it needs that, the user says yes or no, and the service `permissions` remembers it.
 //!
-//! The answer is only a yes or a no. Nothing goes from the service to the program: whoever
-//! starts it has what it asks for, and hands it over or doesn't. So the service itself can
-//! neither read files nor reach the internet.
+//! Whoever starts the program decides what it can ask for at all. It makes a connection, hands
+//! the service exactly what the program would get, see [`Offer`], and closes the connection
+//! for good with [`SEAL`]. From then on it can only ask, so the program gets it, see [`Asker`].
+//! After a yes, the service hands over what it was given for that. So it never has more
+//! than what the shell offered, and only until the program ends.
 //!
-//! Only those that init lets call the service can use [`CONNECT`]. A program that a shell
-//! started can't, so it can't ask for itself, and it can't answer either.
+//! The question itself is on the screen of another program, `ask-permission`. That one only
+//! draws what it's told and says what the user chose, see [`Screen`]. It has nothing that it
+//! could give anyone.
 //!
-//! The user may take minutes, so [`Question::ask`] only sends the question, and
-//! [`Question::answer`] says how it went.
+//! Only those that init lets call the services can use [`CONNECT`] and [`Screen`]. A
+//! downloaded program can't, so it can neither ask in another name nor answer.
+//!
+//! The user may take minutes, so [`ASK`] only sends the question, and [`ANSWER`] says how it
+//! went.
 
 use crate::{
-    Endpoint, Extra, Message,
+    Endpoint, Extra, Message, Received,
     object::{Source, delete, make},
     picker::{SHORT, bytes, words},
-    sleep,
 };
 use abi::{Error, kind, rights};
 use core::num::NonZeroU32;
@@ -32,15 +37,23 @@ pub const CONNECT: u64 = 1;
 /// The others are for connections. This adds to the text. The bytes are in the words, see
 /// [`label_for`].
 pub const TEXT: u64 = 2;
-/// Asks the user what the text says, see [`Question::ask`].
+/// Asks the user for the thing with the number in the first word. On a [`Screen`], this shows
+/// the text.
 pub const ASK: u64 = 3;
-/// Returns [`WAITING`] until there is an answer.
+/// Returns [`WAITING`] until there is an answer for the number in the first word. With
+/// [`ALLOWED`] comes what the program wanted.
 pub const ANSWER: u64 = 4;
 /// Returns a part of the list of answers from the byte in the first word on, with a label
 /// like for [`TEXT`]. With 0, the list gets made again.
 pub const LIST: u64 = 5;
 /// Forgets the answers for programs with the name in the text. Returns how many.
 pub const FORGET: u64 = 6;
+/// Takes what the program gets after a yes, for the number in the first word.
+pub const GIVE: u64 = 7;
+/// Takes the text as it is, and from then on only [`ASK`] and [`ANSWER`].
+pub const SEAL: u64 = 8;
+/// Only on a [`Screen`]: nobody needs the answer any more.
+pub const CANCEL: u64 = 9;
 
 /// What a connection is for.
 pub const TO_ASK: u64 = 0;
@@ -56,7 +69,7 @@ pub const DENIED: u64 = 4;
 /// The user closed the question, or nothing can show it.
 pub const NO_ANSWER: u64 = 5;
 
-/// How long the text of a question can be.
+/// How long a text can be.
 pub const MAX_TEXT: usize = 2048;
 
 /// A label for so many bytes that belong to this place of a text. Whoever sends the same
@@ -73,10 +86,10 @@ pub fn split_label(label: u64) -> (u64, usize, usize) {
 
 /// How long each call waits before it looks whether to go on, in milliseconds.
 const PATIENCE: NonZeroU32 = NonZeroU32::new(1000).unwrap();
-/// How often [`connect`] tries. The service can still be loading.
+/// How often a call tries that. The service can still be loading.
 const TRIES: usize = 30;
-/// How often to look for the answer, in milliseconds.
-const LOOK_EVERY: u64 = 50;
+/// How long to wait before looking for an answer again, in milliseconds.
+pub const LOOK_EVERY: u64 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -113,56 +126,117 @@ pub fn connect(service: Endpoint, purpose: u64, region: impl Source) -> Result<u
 }
 
 /// Also goes on if the service is busy, for example with drawing.
-fn call(service: Endpoint, label: u64, words: [u64; 4]) -> Result<Message, Error> {
-    loop {
-        match service.call_for(Message { label, words }, PATIENCE) {
-            // Init restarts it if it never answers, and then this fails.
+fn call_with(
+    service: Endpoint,
+    label: u64,
+    words: [u64; 4],
+    send: Option<(u64, u8)>,
+) -> Result<Received, Error> {
+    for _ in 0..TRIES {
+        let extra = Extra { send, accept: true };
+        match service.call_with_for(Message { label, words }, extra, PATIENCE) {
             Err(Error::TimedOut) => {}
             result => return result,
         }
+    }
+    Err(Error::TimedOut)
+}
+
+fn call(service: Endpoint, label: u64, words: [u64; 4]) -> Result<Message, Error> {
+    call_with(service, label, words, None).map(|reply| reply.message)
+}
+
+/// Turns anything but [`OK`] into an error.
+fn demand(service: Endpoint, label: u64, words: [u64; 4]) -> Result<(), Error> {
+    match call(service, label, words)?.label {
+        OK => Ok(()),
+        _ => Err(Error::BadArgument),
     }
 }
 
 fn send_text(service: Endpoint, text: &str) -> Result<(), Error> {
     for (i, part) in text.as_bytes().chunks(SHORT).enumerate() {
-        let label = label_for(TEXT, part.len(), i * SHORT);
-        if call(service, label, words(part))?.label != OK {
-            return Err(Error::TooLong);
-        }
+        demand(service, label_for(TEXT, part.len(), i * SHORT), words(part))?;
     }
     Ok(())
 }
 
-/// A connection [to ask](TO_ASK), for one question.
-pub struct Question(pub Endpoint);
+/// A connection [to ask](TO_ASK), as whoever starts a program has it.
+pub struct Offer(pub Endpoint);
 
-impl Question {
-    /// The text has a line `id` with a hash of the program and of what it wants, a line
-    /// `name`, a line `path`, and then one for each [`Want`](crate::start::Want).
-    pub fn ask(&self, text: &str) -> Result<(), Error> {
+impl Offer {
+    /// The text has a line `id` with a hash of the program, a line `name`, a line `path`,
+    /// and then one for each [`Want`](crate::start::Want), with the numbers from 0 on. The
+    /// handles are what the program gets for each. They need the right to be handed on.
+    ///
+    /// After that, the program can have the connection.
+    pub fn make(&self, text: &str, handles: &[u64]) -> Result<(), Error> {
         send_text(self.0, text)?;
-        match call(self.0, ASK, [0; 4])?.label {
-            OK => Ok(()),
-            _ => Err(Error::BadArgument),
+        for (number, handle) in handles.iter().enumerate() {
+            let send = Some((*handle, rights::SEND | rights::GRANT));
+            let reply = call_with(self.0, GIVE, [number as u64, 0, 0, 0], send)?;
+            if reply.message.label != OK {
+                return Err(Error::BadArgument);
+            }
         }
+        demand(self.0, SEAL, [0; 4])
+    }
+}
+
+/// The same connection, as the program has it.
+#[derive(Clone, Copy)]
+pub struct Asker(pub Endpoint);
+
+impl Asker {
+    pub fn ask(&self, number: u64) -> Result<(), Error> {
+        demand(self.0, ASK, [number, 0, 0, 0])
     }
 
-    /// Waits for as long as the user needs.
-    pub fn answer(&self) -> Result<Answer, Error> {
-        loop {
-            let reply = call(self.0, ANSWER, [0; 4])?;
-            return Ok(match reply.label {
-                WAITING => {
-                    sleep(LOOK_EVERY);
-                    continue;
-                }
+    /// Returns nothing if the user still thinks. Ask again after [`LOOK_EVERY`].
+    pub fn answer(&self, number: u64) -> Result<Option<Result<u64, Answer>>, Error> {
+        let reply = call_with(self.0, ANSWER, [number, 0, 0, 0], None)?;
+        Ok(Some(match reply.message.label {
+            WAITING => return Ok(None),
+            ALLOWED => Ok(reply.capability.ok_or(Error::Disconnected)?),
+            DENIED => Err(Answer::Denied {
+                is_old: reply.message.words[0] == 1,
+            }),
+            _ => Err(Answer::None),
+        }))
+    }
+}
+
+/// The program that draws the question, for the service. It shows one at a time.
+pub struct Screen(pub Endpoint);
+
+impl Screen {
+    /// The text has a line each for the title, the program, and a warning that can be empty.
+    /// The others say what the program wants.
+    pub fn show(&self, text: &str) -> Result<(), Error> {
+        send_text(self.0, text)?;
+        demand(self.0, ASK, [0; 4])
+    }
+
+    /// Returns nothing if the user still thinks, or if the program is busy.
+    pub fn answer(&self) -> Result<Option<Answer>, Error> {
+        let request = Message {
+            label: ANSWER,
+            ..Message::default()
+        };
+        Ok(Some(match self.0.call_for(request, PATIENCE) {
+            Err(Error::TimedOut) => return Ok(None),
+            Err(error) => return Err(error),
+            Ok(reply) => match reply.label {
+                WAITING => return Ok(None),
                 ALLOWED => Answer::Allowed,
-                DENIED => Answer::Denied {
-                    is_old: reply.words[0] == 1,
-                },
+                DENIED => Answer::Denied { is_old: false },
                 _ => Answer::None,
-            });
-        }
+            },
+        }))
+    }
+
+    pub fn cancel(&self) -> Result<(), Error> {
+        demand(self.0, CANCEL, [0; 4])
     }
 }
 
@@ -188,8 +262,8 @@ impl Manager {
         }
     }
 
-    /// The programs with this name ask again when they start next. Returns how many answers
-    /// that were.
+    /// The programs with this name ask again when they start next. Returns how many
+    /// there were.
     pub fn forget(&self, name: &str) -> Result<u64, Error> {
         send_text(self.0, name)?;
         let reply = call(self.0, FORGET, [0; 4])?;

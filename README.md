@@ -69,7 +69,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
 | `user/accounts/` | The service that knows the users and checks their passwords. Its rules and its file are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
 | `user/login/`, `user/leave/`, `user/user/` | The login screen, the window behind the button to log out, and the commands `user` and `logout` |
-| `user/ask-permission/` | The [question](#permissions) whether a downloaded program may use the internet or a directory of yours. What it says and how answers are kept is in `core/`, with unit tests. `protocol/` is how it gets in front of everything, and `shared/` the blur for both compositors |
+| `user/ask-permission/` | The [question](#permissions) whether a downloaded program may use the internet or a directory of yours, only the drawing. `protocol/` is how it gets in front of everything, and `shared/` the blur for both compositors |
+| `user/give-permission/` | The service `permissions`, which decides what to ask, keeps the answers and hands over what you allowed. What the question says and how answers are kept is in `core/`, with unit tests that run on your computer |
 | `user/permissions/` | The command `permissions`, which shows the answers and forgets them |
 | `user/picker/` | The file picker, which asks the user where to save something, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
@@ -368,26 +369,28 @@ The program goes to `/usr/bin` with a file of needs, as in C. A panic ends the w
 
 ### Permissions
 
-A downloaded program can say what else it needs, in a file beside it: `thing.needs` for `./thing`, in the same format as those in `/usr/share/needs`. There, such a file decides. Here, it's only a question, because whoever made the program wrote it.
+A downloaded program starts with next to nothing, and Minux asks you when it first reaches for more, like Android and macOS do. What it may ask for at all is in a file beside it: `thing.needs` for `./thing`, in the same format as those in `/usr/share/needs`. There, such a file decides. Here, it's only a question, because whoever made the program wrote it.
 
 | Lines | What happens |
 | --- | --- |
 | `window`, `sound`, `picker` | It gets them without a question. A window sees only its own keys, sound can't listen, and with the [picker](#the-file-picker) you choose each file yourself |
-| `network internet`, `network`, `directory ~/Documents` | Minux asks you before the program starts |
+| `network internet`, `network`, `directory ~/Documents`, `directory ~` | Minux asks you when the program first uses that |
 | Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, `~/Programs`, and anything that isn't yours |
 
-The question covers the whole screen, with your blurred desktop behind it. "Allow" gives the program exactly what the question says, and "Don't Allow" starts it without any of that. Minux remembers both. Escape is "not now": it starts without, and asks again the next time.
+Nothing asks when it starts. Once it opens a file in such a directory or connects to something, the question covers the whole screen, with your blurred desktop behind it, and the program waits. "Allow" gives it that one thing, and "Don't Allow" is an ordinary error for it, like a file that it may not open. Minux remembers both. Escape is "not now": it gets the error too, but asks again after the next start.
 
-- An answer is for that exact file and exactly what it wanted. If either changes, Minux asks again.
+- A yes to a directory is one to everything in it. `directory ~` is all of your home, except hidden files and directories and `~/Programs`, which have other programs' private data.
+- An answer is for that exact file, so a new version asks again.
 - Each [user](#users) has their own answers.
-- `permissions` lists the answers, and `permissions forget thing` makes Minux ask again. Neither that command nor any other program can allow something.
+- What isn't in the list fails without a question. The same goes for a directory that doesn't exist when the program starts.
+- `permissions` lists the answers, and `permissions forget thing` makes Minux ask again when it starts next. Neither that command nor any other program can allow something.
 - Programs in `/usr/bin` never ask. What they get is up to whoever made the system.
-- Only one service can show the question. The compositor knows which one from init's list, hides from all others that this is possible, and gives that one all keys and clicks until you answer. So a program can't cover the question or answer it. It could draw a window that looks similar, but your answer there would give it nothing, and it can't see your desktop to blur it. The service gets only the blurred picture too.
+- Only one program can show the question. The compositor knows which one from init's list, hides from all others that this is possible, and gives that one all keys and clicks until you answer. So a program can't cover the question or answer it. It could draw a window that looks similar, but your answer there would give it nothing, and it can't see your desktop to blur it. It gets only the blurred picture too.
 - The buttons don't work for the first 0.7 seconds, so what you were typing isn't an answer.
-- The service only says yes or no. The [C library](user/libc/src/processes.rs) in your shell, which starts the program, has what the program wants and hands it over. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
+- Three parts work together, and none has more than it needs. The [C library](user/libc/src/processes.rs) in your shell starts the program and leaves exactly what is on its list with the service `permissions`. That one keeps your answers, and after a yes hands over that one thing. It has nothing else to give, and only until the program ends. `ask-permission` draws the question and says what you chose. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
 - A program finds your directories through `USER_HOME`, because `HOME` is its own.
-- It can only ask before it starts, and for everything at once. Without a desktop, in Easton and at the serial port, nothing can ask, so it starts without what it wanted.
-- A list of services needs the service `permissions`, a line `prompts permissions` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
+- Without a desktop, in Easton and at the serial port, nothing can ask, so what is on the list fails too.
+- A list of services needs the services `permissions` and `ask-permission`, a line `prompts ask-permission` for the compositor and `calls permissions` for each shell. A distro with a list of its own has to add them.
 
 ## Making a distro
 

@@ -22,7 +22,7 @@ program labwc
 # The panel may place itself at the edge of the screen (1), and see and control windows (2).
 argument caller ps2
 # In front of everything, and nobody else can answer.
-prompts permissions
+prompts ask-permission
 allow lxqt-panel 3
 allow background 1
 frames 2950
@@ -358,6 +358,21 @@ pool
 keep answering-slowly
 
 service permissions
+program give-permission
+frames 400
+use files files
+use memory memory
+user
+space
+memory 64
+endpoint
+log
+directory /var/lib/permissions write
+calls ask-permission
+pool
+keep answering-slowly
+
+service ask-permission
 program ask-permission
 frames 1600
 use compositor compositor
@@ -367,9 +382,7 @@ user
 env XDG_RUNTIME_DIR /var/run
 space
 memory 64
-endpoint
 log
-directory /var/lib/permissions write
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
