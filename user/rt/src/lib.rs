@@ -6,6 +6,7 @@
 pub mod compositor;
 pub mod console;
 pub mod display;
+pub mod files;
 pub mod greeter;
 pub mod keyboard;
 pub mod layout;
@@ -232,6 +233,16 @@ impl Endpoint {
     /// can't be zero. The server may have done what the message asks even then.
     pub fn call_for(self, message: Message, limit: NonZeroU32) -> Result<Message, Error> {
         ipc(abi::CALL, self.0, message, Extra::default(), limit.get()).map(|reply| reply.message)
+    }
+
+    /// Both of the above.
+    pub fn call_with_for(
+        self,
+        message: Message,
+        extra: Extra,
+        limit: NonZeroU32,
+    ) -> Result<Received, Error> {
+        ipc(abi::CALL, self.0, message, extra, limit.get())
     }
 
     /// Waits for a call.
