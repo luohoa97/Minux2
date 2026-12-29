@@ -420,6 +420,30 @@ pub fn write_bytes(number: i32, mut bytes: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Leaves the place where the next `write` goes as it was.
+///
+/// # Safety
+/// `from` must have `length` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pwrite(number: i32, from: *const u8, length: usize, offset: i64) -> isize {
+    let _lock = hold();
+    let Ok(offset) = usize::try_from(offset) else {
+        return set_errno(EINVAL) as isize;
+    };
+    let open = match get(number) {
+        Ok(open) => open,
+        Err(why) => return fail(why) as isize,
+    };
+    if !matches!(open.what, What::File(_) | What::Served(_) | What::Memory(_)) {
+        return fail(Failure::NotSeekable) as isize;
+    }
+    let before = open.position.replace(offset);
+    // SAFETY: the caller guarantees it.
+    let result = unsafe { write(number, from, length) };
+    open.position.set(before);
+    result
+}
+
 /// Returns how many bytes it wrote. That's less if there is no more room.
 fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
     let open = get(number)?;
@@ -429,6 +453,11 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
     if bytes.is_empty() {
         return Ok(0);
     }
+    write_to(&open, bytes)
+}
+
+/// The same for something that can be written to, with at least one byte.
+pub fn write_to(open: &Open, bytes: &[u8]) -> Result<usize, Failure> {
     let position = &open.position;
     match &open.what {
         What::Terminal => {
@@ -436,7 +465,7 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
             Ok(bytes.len())
         }
         What::Null => Ok(bytes.len()),
-        What::Pipe(end) => end.write(&open, bytes),
+        What::Pipe(end) => end.write(open, bytes),
         What::File(file) => {
             if open.appends.get() {
                 position.set(files::length(file.0));
@@ -459,11 +488,11 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
             position.set(position.get() + count);
             Ok(count)
         }
-        What::Counter(counter) => counter.write(&open, bytes),
-        What::Socket(socket) => socket.write(&open, bytes),
+        What::Counter(counter) => counter.write(open, bytes),
+        What::Socket(socket) => socket.write(open, bytes),
         What::Program(program) => program.send(&[bytes], &[]),
-        What::Stream(stream) => stream.write(&open, bytes, true),
-        What::Compositor(client) => client.send(&open, &[bytes], &[], open.is_impatient.get()),
+        What::Stream(stream) => stream.write(open, bytes, true),
+        What::Compositor(client) => client.send(open, &[bytes], &[], open.is_impatient.get()),
         What::Master(master) => Ok(master.write(bytes)),
         _ => Err(Failure::BadArgument),
     }

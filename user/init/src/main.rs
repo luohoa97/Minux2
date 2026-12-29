@@ -38,6 +38,7 @@ const MAX_EXTRAS: usize = 16;
 const FILES: &str = "files";
 /// The role of the one that has the internet.
 const NETWORK: &str = "network";
+const SOUND: &str = "sound";
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
 
@@ -152,8 +153,11 @@ fn main(argument: usize) -> u64 {
         34 => services::C_NETWORK,
         35 => services::C_PROGRAMS,
         36 => services::C_PROGRAMS_WITH_THREADS,
-        37 => services::FISH_ONCE,
+        37 => services::ONLINE_WESTON_ONCE,
+        38 => services::FISH_ONCE,
         23 => services::WITH_VERSIONS,
+        24 => services::WITH_SOUND,
+        25 => services::WITHOUT_SOUND,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
@@ -212,6 +216,9 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
         if !has(NETWORK) && service.extras.iter().any(wants_network) {
             return Err("a service has internet, but doesn't use the network");
         }
+        if !has(SOUND) && service.extras.contains(&Extra::Sound) {
+            return Err("a service may play sound, but doesn't use the sound service");
+        }
     }
     // Start them in theory, until nothing changes.
     let mut started = [false; MAX_SERVICES];
@@ -229,7 +236,8 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
 
 impl Init {
     fn new(services: &'static [Service], regions: u64, files: u64) -> Result<Self, Error> {
-        let total = services.iter().map(|s| s.frames + 2).sum::<u64>() + 48;
+        // The rest is mostly for page tables to read programs, one for every 2 MB.
+        let total = services.iter().map(|s| s.frames + 2).sum::<u64>() + 64;
         let memory = (init::FIRST_REGION..init::FIRST_REGION + regions)
             .find_map(|region| make_region(region, total).ok());
         let Some(memory) = memory else {
@@ -272,6 +280,19 @@ impl Init {
             for (kind, skip) in kinds {
                 *device = pci::find(kind, skip)?;
             }
+        }
+        // Devices can share an interrupt line. Then a driver would hear of the other
+        // device's interrupts, and couldn't stop them. So only the first one gets the line,
+        // and the drivers of the others look by themselves.
+        let mut taken = [None; MAX_SERVICES];
+        for (i, service) in services.iter().enumerate() {
+            let Some(device) = &mut devices[i] else {
+                continue;
+            };
+            if taken.contains(&device.line) || !service.extras.contains(&Extra::VirtioInterrupt) {
+                device.line = None;
+            }
+            taken[i] = device.line;
         }
         let mut programs = [&[][..]; MAX_SERVICES];
         for (i, service) in services.iter().enumerate() {
@@ -427,7 +448,7 @@ impl Init {
                 self.running(i).state = State::Stopped;
                 return Ok(());
             }
-            device.allow(service.extras.contains(&Extra::VirtioInterrupt))?;
+            device.allow(device.line.is_some())?;
         }
         let child = Child::load(init::SPACE, region, self.programs[i])?;
         // What `rt::service` expects, in this order.
@@ -570,6 +591,18 @@ impl Init {
             },
             Extra::Dma => (copy(init::DMA, rights::ALL, 0)?, rights::READ),
             Extra::Services => (copy(self.list_frame, rights::ALL, 0)?, rights::READ),
+            Extra::Sound => {
+                let service = &self.services[i];
+                let mut uses = service.uses.iter();
+                let used = uses
+                    .find(|used| used.role == SOUND)
+                    .expect("checked before");
+                let provider = self.services.iter().position(|s| s.name == used.provider);
+                let provider = self.running[provider.expect("checked before")];
+                let provider = provider.expect("every service has one").endpoint;
+                let keep = rights::SEND | rights::GRANT;
+                (copy(provider, keep, rt::sound::MAY_PLAY)?, keep)
+            }
             Extra::OwnEndpoint => (
                 copy(endpoint, rights::ALL, 0)?,
                 rights::SEND | rights::GRANT,
@@ -596,6 +629,7 @@ impl Init {
             Extra::Services => shell::SERVICES,
             Extra::Directory(path, _) if granted.is_some() => path,
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
+            Extra::Sound => shell::SOUND,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));

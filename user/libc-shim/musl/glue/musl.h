@@ -17,5 +17,6 @@ struct minux_locale {
 extern hidden const struct minux_locale minux_locale;
 #define locale_t struct minux_locale *
 
+#define __strchrnul strchrnul
 #define __tm_gmtoff tm_gmtoff
 #define __tm_zone tm_zone

@@ -1,9 +1,8 @@
 use build_c::{Library, export_headers};
 
-/// Without the parts for `.gz` files, which nothing needs yet.
 const FILES: &[&str] = &[
-    "adler32", "compress", "crc32", "deflate", "inffast", "inflate", "inftrees", "trees",
-    "uncompr", "zutil",
+    "adler32", "compress", "crc32", "deflate", "gzclose", "gzlib", "gzread", "gzwrite", "inffast",
+    "inflate", "inftrees", "trees", "uncompr", "zutil",
 ];
 
 fn main() {

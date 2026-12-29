@@ -16,6 +16,7 @@ use crate::{
     heap, news,
     shared::Memory,
     sockets::Queue,
+    streams::Streams,
 };
 use abi::{Error, FRAME_SIZE, access, rights};
 use alloc::{
@@ -29,8 +30,8 @@ use core::{
 use rt::{
     Endpoint, Extra, Message, clock,
     compositor::{
-        CONNECT, FRAME, OK, POOL, RECEIVE, RING_FRAMES, Receiver, Sender, WAKE, memories_sent,
-        program_side,
+        CONNECT, FRAME, OK, POOL, RECEIVE, RING_FRAMES, Receiver, STREAM, Sender, WAKE,
+        memories_sent, program_side,
     },
     loader::add_tables,
     object::{copy, delete, map},
@@ -207,7 +208,7 @@ impl Pages {
         self.release(self.page(start), (length as u64).div_ceil(FRAME_SIZE));
     }
 
-    fn page(&self, start: *mut u8) -> u64 {
+    pub fn page(&self, start: *mut u8) -> u64 {
         (start as u64 - self.start) / FRAME_SIZE
     }
 }
@@ -228,6 +229,7 @@ struct Link {
     incoming: RefCell<Queue>,
     /// Requests that the ring had no room for.
     outgoing: RefCell<Vec<u32>>,
+    streams: Streams,
     next_check: Cell<u64>,
     is_gone: Cell<bool>,
 }
@@ -289,6 +291,7 @@ impl Link {
             taken: Cell::new(0),
             incoming: RefCell::default(),
             outgoing: RefCell::default(),
+            streams: Streams::default(),
             next_check: Cell::new(0),
             is_gone: Cell::new(false),
         });
@@ -299,13 +302,13 @@ impl Link {
         Ok(link)
     }
 
-    fn call(&self, label: u64, words: [u64; 2]) -> Result<Message, Failure> {
+    fn call(&self, label: u64, words: [u64; 3]) -> Result<[u64; 2], Failure> {
         let request = Message {
             label,
-            words: [words[0], words[1], 0, 0],
+            words: [words[0], words[1], words[2], 0],
         };
         match self.pages.endpoint.call(request) {
-            Ok(answer) if answer.label == OK => Ok(answer),
+            Ok(answer) if answer.label == OK => Ok([answer.words[0], answer.words[1]]),
             // The compositor never refuses what it can do.
             _ => {
                 self.is_gone.set(true);
@@ -314,13 +317,23 @@ impl Link {
         }
     }
 
-    /// Gets memory that the compositor sent, as a copy that belongs to this program.
-    fn take_memory(&self) -> Result<Memory, Failure> {
-        let size = self.call(RECEIVE, [0, 0])?.words[0] as usize;
+    /// Gets what the compositor sent: a copy of memory that belongs to this program, or
+    /// a stream to write to.
+    fn take(&self) -> Result<Rc<Open>, Failure> {
+        let [size, number] = self.call(RECEIVE, [0; 3])?;
+        let size = size as usize;
+        if size == 0 {
+            return Ok(self.streams.writer(number));
+        }
         let start = self.pages.allocate(size).ok_or(Failure::NoMemory)?;
         let first = self.pages.page(start);
-        self.call(RECEIVE, [first, (size as u64).div_ceil(FRAME_SIZE)])?;
-        Ok(Memory::shared(start, size, self.pages.clone()))
+        self.call(RECEIVE, [first, (size as u64).div_ceil(FRAME_SIZE), 0])?;
+        let memory = Memory::shared(start, size, self.pages.clone());
+        Ok(Rc::new(Open::new(
+            What::Memory(Rc::new(memory)),
+            true,
+            true,
+        )))
     }
 
     /// Takes over all events, so that the compositor has room for more.
@@ -345,14 +358,10 @@ impl Link {
         // The compositor counted it before it sent the event, so this sees it in time.
         let mut with = Vec::new();
         while self.taken.get() != self.sent.load(Ordering::Acquire) && !self.is_gone.get() {
-            match self.take_memory() {
-                Ok(memory) => {
+            match self.take() {
+                Ok(open) => {
                     self.taken.update(|taken| taken.wrapping_add(1));
-                    with.push(Rc::new(Open::new(
-                        What::Memory(Rc::new(memory)),
-                        true,
-                        true,
-                    )));
+                    with.push(open);
                 }
                 // Without it, the event makes no sense.
                 Err(_) => self.is_gone.set(true),
@@ -381,7 +390,7 @@ impl Link {
             }
             outgoing.drain(..done);
             // Even if nothing fit, the compositor may make room now.
-            if self.call(WAKE, [0, 0]).is_err() || done == 0 {
+            if self.call(WAKE, [0; 3]).is_err() || done == 0 {
                 break;
             }
         }
@@ -427,12 +436,18 @@ impl Link {
             return Err(Failure::BadArgument);
         }
         for open in with {
-            let What::Memory(memory) = &open.what else {
-                return Err(Failure::NotSupported);
+            let memory = match &open.what {
+                What::Memory(memory) => memory,
+                _ if open.can_write => {
+                    let [number, _] = self.call(STREAM, [0; 3])?;
+                    self.streams.read_to(number, open.clone());
+                    continue;
+                }
+                _ => return Err(Failure::NotSupported),
             };
             let start = memory.start_in(&self.pages).ok_or(Failure::NotSupported)?;
             let count = (memory.size() as u64).div_ceil(FRAME_SIZE);
-            self.call(POOL, [self.pages.page(start), count])?;
+            self.call(POOL, [self.pages.page(start), count, 0])?;
         }
         let words = words.iter().map(|word| u32::from_le_bytes(*word));
         self.outgoing.borrow_mut().extend(words);
@@ -444,7 +459,7 @@ impl Link {
     fn check(&self, now: u64) {
         if now >= self.next_check.get() {
             self.next_check.set(now + CHECK_EVERY);
-            let _ = self.call(WAKE, [0, 0]);
+            let _ = self.call(WAKE, [0; 3]);
         }
     }
 }
@@ -508,13 +523,19 @@ impl Client {
 }
 
 /// Looks after the connections, and returns how long it's fine to wait, in
-/// milliseconds.
+/// milliseconds. It's 0 if something changed that the program may wait for.
 pub fn tidy(limit: Option<u64>) -> Option<u64> {
     let all: Vec<_> = ALL.with(|all| all.iter().filter_map(Weak::upgrade).collect());
     let now = clock();
     let limits = all.iter().map(|link| {
         link.check(now);
-        match link.outgoing.borrow().is_empty() {
+        if link
+            .streams
+            .pump(&link.pages, &|label, words| link.call(label, words))
+        {
+            return 0;
+        }
+        match link.outgoing.borrow().is_empty() && !link.streams.is_stuck() {
             true => CHECK_EVERY,
             false => RETRY_AFTER,
         }

@@ -1,0 +1,22 @@
+[package]
+name = "curl"
+version.workspace = true
+edition.workspace = true
+license = "curl AND MIT"
+publish.workspace = true
+links = "curl"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+libc-shim = { path = "../libc-shim" }
+mbedtls = { path = "../mbedtls" }
+zlib = { path = "../zlib" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

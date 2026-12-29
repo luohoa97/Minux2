@@ -23,7 +23,7 @@ cargo xtask test snake # only the tests with this in their name
 
 `run` gives Minux 2 GB of memory, and boots into fish in a window. Type `snake` or `doom` to play, or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
-`run` also connects Minux to the internet, through QEMU. Try `ping example.com` or `wget -O - https://example.com/` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but it can't follow a link to any other. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it.
+`run` also connects Minux to the internet, through QEMU. Try `ping example.com`, `wget -O - https://example.com/` or `netsurf example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but it can't follow a link to any other. The browser, `netsurf`, can reach every public computer, but none in your own network. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -51,6 +51,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/netcard/` | The driver for the network card, which only moves packets |
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
+| `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
+| `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
@@ -61,13 +63,15 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
-| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
+| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys, sound and a clock |
 | `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they have memory for programs, and connect them with pipes. There is no `fork`. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. Regular expressions, UTF-8 and dates come from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
+| `user/curl/` | [curl](https://curl.se) 8.24.0, only the library and only for `http://` and `https://`. NetSurf needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version |
+| `user/netsurf/` | [NetSurf](https://www.netsurf-browser.org), the browser, with the libraries it comes with. What is in `source/` is unchanged, `generated/` has what their build makes, and `import.sh` brings a newer version. `glue/` gives it a window |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
-| `user/zlib/`, `user/libpng/` | [zlib](https://zlib.net) 1.3.1 and [libpng](http://www.libpng.org/pub/png/libpng.html) 1.6.57, for PNG pictures. Cairo needs them |
+| `user/zlib/`, `user/libpng/` | [zlib](https://zlib.net) 1.3.1 and [libpng](http://www.libpng.org/pub/png/libpng.html) 1.6.57, for PNG pictures. Cairo and NetSurf need them |
 | `user/weston-settings/` | Finds Weston's settings, or the first ones if those are bad |
 | `user/weston-toolkit/`, `user/weston-panel/`, `user/weston-terminal/` | What Weston's own programs share, the one that draws the panel and the background, and the terminal. Their code is in `user/weston/source/` |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
@@ -117,29 +121,47 @@ A program can't see the screen, other windows or keys that go to other windows, 
 Which program is the compositor is up to init's service list, so another one can take its place.
 
 - Up to eight programs, each with 4 MB of shared memory.
-- Windows choose their own size. They can't be resized, maximized or minimized.
+- Windows choose their own size. Unlike in Weston, they can't be resized, maximized or minimized.
 - No popups, subsurfaces, clipboard, or cursors that programs draw themselves.
 - There is no keymap. Programs get Linux key numbers, and `user/rt/src/layout.rs` has the US layout.
 - Linux programs don't run on Minux. They also need a C library, and a `libwayland` that uses this transport.
 
 ## Weston
 
-This is what `cargo xtask run` starts. Programs don't notice whether Weston or Easton shows their windows, and init's service list decides which one runs. It's the desktop shell, so windows can be dragged by their titles. The panel and the background come from Weston's own program for that, which init starts like any other. Its settings are in `user/weston/weston.ini`, which is part of the program. It has these limits:
+This is what `cargo xtask run` starts. Programs don't notice whether Weston or Easton shows their windows, and init's service list decides which one runs. It's the desktop shell, so windows can be dragged by their titles, resized by their edges, and maximized with the button or a double click on the title. F11 gives a window the full screen. Programs only ask for these, and Weston decides on the size and the place. Snake and other windows with a fixed size leave them out, and there is no button to minimize our own windows, because nothing in the panel could bring them back. The panel and the background come from Weston's own program for that, which init starts like any other. Its settings are in `user/weston/weston.ini`, which is part of the program. It has these limits:
 
-- The terminal is Weston's own, too. For the programs in it, `forkpty` leads to the endpoint that init hands out as "console", so nothing forks. There is only one terminal, and text can be selected but not pasted yet.
-- The button in the panel does nothing yet. It should start a terminal, but Weston's program for the panel would need `fork` for that.
+- The terminal is Weston's own, too. For the programs in it, `forkpty` leads to the endpoint that init hands out as "console", so nothing forks. The button in the panel opens up to four. Copy and paste work between all windows whose programs support it, with Ctrl+Shift+C and Ctrl+Shift+V or the right-click menu.
 - Only one program can draw the panel and the background, the one that init gave this role. It gets 12 MB for its pictures, which is enough for a screen of 1280 by 800 pixels.
 - There is no Xwayland, and nothing to start programs from except the shell.
 - It draws with Pixman, on the CPU.
 
+## NetSurf
+
+`netsurf example.com` opens a web page in a window. It only runs with Weston.
+
+- There is no JavaScript, so it's for simple pages. Pictures can be PNG, GIF or BMP, but not JPEG, WebP or SVG.
+- It has a few built-in fonts made of pixels, and the scroll wheel does nothing yet, because the mouse driver doesn't pass it on. Use the scroll bar or the keys.
+- Its needs say `network internet`. That is every public address, and none in a private network: a web page can't make it talk to your router. No other program has this.
+- From your files, it can only reach `~/.netsurf`. Cookies are there, and `log` in there says what went wrong if it doesn't start. It can't save pages.
+- NetSurf is under the GPL, version 2 only, so nothing under the GPL 3 or only under the Apache License may be built into it.
+
 ## Doom
 
-The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7 change the weapon, Escape opens the menu and F10 quits.
+The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7 change the weapon, Escape opens the menu and F10 quits. The mouse turns, and its left button shoots. The pointer has a position and no more, so at the left and right side of the window Doom keeps turning. In a larger window, the picture grows with it.
 
-- There is no sound, and the mouse does nothing in the game.
+- There is no sound.
 - Saved games and settings are in `~/.doom`, on `disk.img`, so they are still there after a restart. `doom -loadgame 0` starts with the first one.
 - Its data is in `/usr/share/doom`, and Doom reads what it needs from the disk while it runs. Those two directories are all that it can reach.
 - Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is beside it in `/usr/share/doom`.
+
+## Sound
+
+A program can play sound if it was handed a capability for that. In the shell, that takes a line `sound` in its `.needs` file. Up to eight programs can play at the same time, in stereo with 48000 samples in a second. Nothing in Minux can listen: there is no way to ask for it, and QEMU gets a sound card without a microphone.
+
+`cargo xtask run` tries which way of playing sound works in your QEMU: PipeWire, PulseAudio, ALSA or SDL. If none does, it says so, and Minux is silent. On Fedora, QEMU needs the package `qemu-audio-pipewire` or `qemu-audio-pa` for that.
+
+- Doom has sound effects, but no music yet.
+- There is no volume control inside Minux.
 
 ## Files
 
@@ -285,5 +307,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).
 - [Toybox](user/toybox/source/LICENSE) has the 0BSD license.
 - [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.
+- [NetSurf](user/netsurf/source/netsurf/COPYING) has the GPL, version 2 only. The libraries it comes with, beside it in `user/netsurf/source/`, are under the MIT license, and so is what we added.
+- [curl](user/curl/source/COPYING) has its own license, much like the MIT one.
 - The [list of trusted certificates](image/usr/share/certificates/README) is Mozilla's, under the Mozilla Public License 2.0.
 - For Doom and its data, see [Doom](#doom).

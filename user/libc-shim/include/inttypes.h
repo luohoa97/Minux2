@@ -30,6 +30,19 @@
 #define PRIxMAX "lx"
 #define PRIXMAX "lX"
 
+#define SCNd8 "hhd"
+#define SCNu8 "hhu"
+#define SCNx8 "hhx"
+#define SCNd16 "hd"
+#define SCNu16 "hu"
+#define SCNx16 "hx"
+#define SCNd32 "d"
+#define SCNu32 "u"
+#define SCNx32 "x"
+#define SCNd64 "ld"
+#define SCNu64 "lu"
+#define SCNx64 "lx"
+
 static inline intmax_t imaxabs(intmax_t number) {
     return number < 0 ? -number : number;
 }

@@ -81,6 +81,16 @@ impl Queue {
 }
 
 impl Socket {
+    /// Two that lead to each other.
+    pub fn pair() -> [Self; 2] {
+        let queues: [Rc<RefCell<Queue>>; 2] = Default::default();
+        let [there, back] = &queues;
+        [(back, there), (there, back)].map(|(incoming, outgoing)| Self {
+            incoming: incoming.clone(),
+            outgoing: outgoing.clone(),
+        })
+    }
+
     /// One that only reads what someone in here adds to the queue.
     pub fn reading(incoming: Rc<RefCell<Queue>>) -> Self {
         // As if the other end were there.
@@ -174,16 +184,7 @@ unsafe extern "C" fn socketpair(
     if family != AF_UNIX || kind & 0xf != SOCK_STREAM {
         return set_errno(EINVAL);
     }
-    let queues: [Rc<RefCell<Queue>>; 2] = Default::default();
-    let [there, back] = &queues;
-    let end = |incoming: &Rc<RefCell<Queue>>, outgoing: &Rc<RefCell<Queue>>| {
-        let (incoming, outgoing) = (incoming.clone(), outgoing.clone());
-        add_new(
-            What::Socket(Socket { incoming, outgoing }),
-            kind & O_NONBLOCK,
-        )
-    };
-    let (one, other) = (end(back, there), end(there, back));
+    let [one, other] = Socket::pair().map(|end| add_new(What::Socket(end), kind & O_NONBLOCK));
     if one < 0 || other < 0 {
         if one >= 0 {
             close(one);
@@ -449,6 +450,43 @@ unsafe extern "C" fn recv(number: i32, to: *mut u8, length: usize, flags: i32) -
     let piece = Piece { start: to, length };
     // SAFETY: the caller guarantees it.
     unsafe { recvmsg(number, &mut envelope(&piece), flags) }
+}
+
+/// Connected sockets ignore the address, and there are no others.
+///
+/// # Safety
+/// As for [`send`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sendto(
+    number: i32,
+    from: *mut u8,
+    length: usize,
+    flags: i32,
+    _address: *const c_void,
+    _address_length: u32,
+) -> isize {
+    // SAFETY: the caller guarantees it.
+    unsafe { send(number, from, length, flags) }
+}
+
+/// # Safety
+/// As for [`recv`], and `address_length` must be null or valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn recvfrom(
+    number: i32,
+    to: *mut u8,
+    length: usize,
+    flags: i32,
+    _address: *mut c_void,
+    address_length: *mut u32,
+) -> isize {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        if let Some(length) = address_length.as_mut() {
+            *length = 0;
+        }
+        recv(number, to, length, flags)
+    }
 }
 
 /// Says who is at the other end, which never has a user.

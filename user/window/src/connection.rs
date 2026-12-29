@@ -3,7 +3,7 @@
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use rt::{
     Endpoint, Extra, Message, Notification,
-    compositor::{CONNECT, FRAME, OK, RING_FRAMES, Receiver, Sender, WAKE, program_side},
+    compositor::{CONNECT, FRAME, OK, POOL, RING_FRAMES, Receiver, Sender, WAKE, program_side},
     loader::add_tables,
     object::{copy, delete, make, map},
 };
@@ -15,6 +15,17 @@ const START: u64 = 0x30_0000_0000;
 /// The bit of the notification that says that there are new events.
 pub const EVENTS: u64 = 1 << 0;
 
+/// How many separate parts of the shared memory can be free.
+const MAX_FREE: usize = 8;
+
+/// Some of the shared frames, by their numbers. They are mapped in this order from
+/// [`START`] on.
+#[derive(Clone, Copy, Default)]
+struct Frames {
+    first: u64,
+    count: u64,
+}
+
 /// Memory shared with the compositor.
 struct Shared {
     /// The connection.
@@ -22,6 +33,8 @@ struct Shared {
     space: u64,
     memory: u64,
     end: u64,
+    /// What was shared before and nobody uses.
+    free: [Frames; MAX_FREE],
 }
 
 pub struct Connection {
@@ -53,6 +66,7 @@ impl Connection {
             space,
             memory,
             end: START,
+            free: Default::default(),
         };
         let address = shared.add(RING_FRAMES)?;
         // SAFETY: the frames were just mapped there, nothing unmaps them, and
@@ -73,12 +87,30 @@ impl Connection {
         Notification(self.notification)
     }
 
-    /// Maps zeroed memory that the compositor can read. The next
+    /// Maps memory that the compositor can read, with anything in it. The next
     /// `wl_shm.create_pool` is for all of it. Returns the address.
     pub fn share(&mut self, bytes: u64) -> Result<u64, Error> {
         // What was sent before must not take these frames.
         self.flush()?;
-        self.shared.add(bytes.div_ceil(FRAME_SIZE))
+        let count = bytes.div_ceil(FRAME_SIZE);
+        let first = self.shared.take(count)?;
+        // Easton refuses this and takes the newest frames. That's the same as long as
+        // nothing was given back, which only happens when a window changes its size, and
+        // Easton's don't.
+        self.shared.endpoint.call(Message {
+            label: POOL,
+            words: [first, count, 0, 0],
+        })?;
+        Ok(START + first * FRAME_SIZE)
+    }
+
+    /// Takes back what [`Self::share`] returned, for the next time. The compositor must
+    /// not need it once it has handled all requests.
+    pub fn unshare(&mut self, address: u64, bytes: u64) {
+        self.shared.give_back(Frames {
+            first: (address - START) / FRAME_SIZE,
+            count: bytes.div_ceil(FRAME_SIZE),
+        });
     }
 
     pub fn send(&mut self, mut request: Writer) -> Result<(), Error> {
@@ -117,6 +149,45 @@ impl Connection {
 }
 
 impl Shared {
+    /// Finds this many frames in a row that nobody uses, and maps new ones if there are
+    /// too few. Returns the first one.
+    fn take(&mut self, count: u64) -> Result<u64, Error> {
+        if let Some(free) = self.free.iter_mut().find(|free| free.count >= count) {
+            let first = free.first;
+            free.first += count;
+            free.count -= count;
+            return Ok(first);
+        }
+        // New ones can follow free ones.
+        let end = (self.end - START) / FRAME_SIZE;
+        let last = self.free.iter_mut();
+        let last = last
+            .into_iter()
+            .find(|f| f.count > 0 && f.first + f.count == end);
+        let Frames { first, count: old } = last.map(core::mem::take).unwrap_or(Frames {
+            first: end,
+            count: 0,
+        });
+        self.add(count - old)?;
+        Ok(first)
+    }
+
+    fn give_back(&mut self, mut frames: Frames) {
+        // Joins what is next to each other.
+        for free in &mut self.free {
+            if free.count > 0 && free.first + free.count == frames.first {
+                frames.first = free.first;
+            } else if free.count == 0 || frames.first + frames.count != free.first {
+                continue;
+            }
+            frames.count += core::mem::take(free).count;
+        }
+        // Without a place, they stay unused until the program ends.
+        if let Some(place) = self.free.iter_mut().find(|free| free.count == 0) {
+            *place = frames;
+        }
+    }
+
     /// Maps more frames after the others.
     fn add(&mut self, frames: u64) -> Result<u64, Error> {
         let start = self.end;

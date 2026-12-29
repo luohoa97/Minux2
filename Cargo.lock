@@ -202,6 +202,17 @@ dependencies = [
  "pixman",
  "rt",
  "xkbcommon",
+ "zlib",
+]
+
+[[package]]
+name = "curl"
+version = "0.1.0"
+dependencies = [
+ "build-c",
+ "libc-shim",
+ "mbedtls",
+ "zlib",
 ]
 
 [[package]]
@@ -713,6 +724,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "netsurf"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "cairo",
+ "curl",
+ "libc-shim",
+ "libpng",
+ "libwayland",
+ "pixman",
+ "rt",
+ "weston-toolkit",
+ "xkbcommon",
+ "zlib",
+]
+
+[[package]]
 name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1069,6 +1098,28 @@ dependencies = [
 [[package]]
 name = "snake-game"
 version = "0.1.0"
+
+[[package]]
+name = "sound"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "sound-core",
+]
+
+[[package]]
+name = "sound-core"
+version = "0.1.0"
+
+[[package]]
+name = "soundcard"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "virtio",
+]
 
 [[package]]
 name = "stable_deref_trait"

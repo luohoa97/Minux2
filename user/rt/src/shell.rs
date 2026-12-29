@@ -12,6 +12,8 @@ pub const SPACE: &str = "space";
 pub const MEMORY: &str = "memory";
 /// A grant of the [network](crate::network).
 pub const NETWORK: &str = "network";
+/// Lets the program play [sound](crate::sound).
+pub const SOUND: &str = "sound";
 /// Comes after the name of a program, and makes that the file of its needs.
 pub const NEEDS: &str = ".needs";
 

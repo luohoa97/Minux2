@@ -18,11 +18,11 @@ fn main() {
             "../weston/source/clients/terminal.c",
             &[
                 "-Dmain=terminal_main",
-                "-Dinput_receive_selection_data_to_fd=minux_paste",
                 "-Dwindow_set_minimized=minux_keep_window",
-                "-Dinput_receive_drag_data_to_fd=minux_paste",
+                "-Dwindow_show_menu=minux_show_menu",
             ],
         )
-        .file("src/paste.c")
+        .file("src/colors.c")
+        .file("src/menu.c")
         .compile("weston-terminal");
 }

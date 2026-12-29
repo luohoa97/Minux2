@@ -24,3 +24,6 @@ int dirfd(DIR *directory);
 void rewinddir(DIR *directory);
 struct dirent *readdir(DIR *directory);
 int closedir(DIR *directory);
+int alphasort(const struct dirent **a, const struct dirent **b);
+int scandir(const char *path, struct dirent ***result, int (*wanted)(const struct dirent *),
+            int (*compare)(const struct dirent **, const struct dirent **));

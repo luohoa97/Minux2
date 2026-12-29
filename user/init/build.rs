@@ -8,7 +8,21 @@ fn main() {
     println!("cargo:rerun-if-changed=../user.ld");
     println!("cargo:rerun-if-changed=../embed.rs");
     embed(&[
-        "names", "serial", "adder", "demo", "greeter", "display", "keyboard", "shell", "easton",
-        "files", "disk", "terminal", "netcard", "net",
+        "names",
+        "serial",
+        "adder",
+        "demo",
+        "greeter",
+        "display",
+        "keyboard",
+        "shell",
+        "easton",
+        "files",
+        "disk",
+        "terminal",
+        "netcard",
+        "net",
+        "soundcard",
+        "sound",
     ]);
 }

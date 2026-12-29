@@ -37,12 +37,14 @@ pub enum Extra {
     /// of that kind come before it. The start page says where they are. Without that device, this is like a missing
     /// [`Self::File`]. Only one program may have it.
     Virtio(u16, u8),
-    /// The interrupt line of that device. Without one, it's like a missing
-    /// [`Self::File`].
+    /// The interrupt line of that device. If there is none, or another service's device
+    /// shares it, this is like a missing [`Self::File`].
     VirtioInterrupt,
     /// Some of the internet, by the [rules](rt::network#rules) for that. The program
     /// must use the role "network".
     Network(&'static str),
+    /// Lets the program play sound. It must use the role "sound".
+    Sound,
     /// Lets the program find out where its memory is, to tell a device. The device can
     /// use any memory, so this program is as trusted as the kernel.
     Dma,
@@ -211,6 +213,12 @@ const fn shell_extras(program_frames: u64) -> [Extra; 5] {
     ]
 }
 
+/// The same with sound, for a desktop.
+const fn desktop_shell_extras(program_frames: u64) -> [Extra; 11] {
+    let [a, b, c, d, e, f, g, h, i, j] = online_shell_extras(program_frames);
+    [a, b, c, d, e, f, g, h, i, j, Extra::Sound]
+}
+
 const READ_WRITE: u8 = rights::READ | rights::WRITE;
 
 /// Everything but `/var` belongs to the system. Settings change with another image.
@@ -376,12 +384,16 @@ const ONLINE_SHELL: Service = Service {
             provider: "net",
         },
         Use {
+            role: "sound",
+            provider: "sound",
+        },
+        Use {
             role: "files",
             provider: "files",
         },
     ],
     environment: SHELL_ENVIRONMENT,
-    extras: &online_shell_extras(5500),
+    extras: &desktop_shell_extras(5500),
     ..SHELL_WITH_DOOM
 };
 
@@ -397,6 +409,8 @@ pub const DESKTOP: &[Service] = &[
     FILE_SERVICE_ON_DISKS,
     CARD_DRIVER,
     NETWORK_SERVICE,
+    SOUND_CARD_DRIVER,
+    SOUND_SERVICE,
 ];
 
 /// The same, but it ends with the shell.
@@ -598,11 +612,12 @@ const WESTON_SHELL: Service = Service {
     ..SHELL_WITH_DOOM
 };
 
-/// That with internet too.
+/// That with internet too, and enough memory for a browser.
 const ONLINE_WESTON_SHELL: Service = Service {
-    uses: uses_terminal!("terminal", "network": "net"),
+    uses: uses_terminal!("terminal", "network": "net", "sound": "sound"),
     environment: SHELL_ENVIRONMENT,
-    extras: &online_shell_extras(5500),
+    frames: 34900,
+    extras: &desktop_shell_extras(34600),
     ..SHELL_WITH_DOOM
 };
 
@@ -636,13 +651,15 @@ pub const WESTON_DESKTOP: &[Service] = &[
     FILE_SERVICE_ON_DISKS,
     CARD_DRIVER,
     NETWORK_SERVICE,
+    SOUND_CARD_DRIVER,
+    SOUND_SERVICE,
     Service {
         name: "terminal-2",
         ..MORE_TERMINAL
     },
     Service {
         name: "fish-2",
-        uses: uses_terminal!("terminal-2", "network": "net"),
+        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
@@ -652,7 +669,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-3",
-        uses: uses_terminal!("terminal-3", "network": "net"),
+        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
@@ -662,13 +679,42 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "fish-4",
-        uses: uses_terminal!("terminal-4", "network": "net"),
+        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound"),
         keep: Keep::WhenAsked,
         ..WESTON_FISH
     },
 ];
 
-/// The same, but it ends with fish.
+/// The same, but it ends with fish, and has only one.
+pub const ONLINE_WESTON_ONCE: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    WESTON,
+    Service {
+        extras: &[
+            Extra::OwnSpace,
+            Extra::Memory(6000),
+            Extra::Log,
+            WESTON_SETTINGS,
+            Extra::Directory("/usr/share/backgrounds", rights::READ),
+        ],
+        ..WESTON_PANEL
+    },
+    WESTON_TERMINAL,
+    Service {
+        keep: Keep::Once,
+        ..WESTON_FISH
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+    SOUND_CARD_DRIVER,
+    SOUND_SERVICE,
+];
+
+/// That without internet, and with more terminals.
 pub const WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
@@ -677,9 +723,7 @@ pub const WESTON_ONCE: &[Service] = &[
     WESTON_TERMINAL,
     Service {
         keep: Keep::Once,
-        uses: WESTON_SHELL.uses,
-        extras: &fish_extras_offline(10000, 5500),
-        ..WESTON_FISH
+        ..OFFLINE_WESTON_FISH
     },
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
@@ -692,8 +736,7 @@ pub const WESTON_ONCE: &[Service] = &[
         name: "fish-2",
         uses: uses_terminal!("terminal-2"),
         keep: Keep::WhenAsked,
-        extras: &fish_extras_offline(10000, 5500),
-        ..WESTON_FISH
+        ..OFFLINE_WESTON_FISH
     },
     Service {
         name: "terminal-3",
@@ -703,8 +746,7 @@ pub const WESTON_ONCE: &[Service] = &[
         name: "fish-3",
         uses: uses_terminal!("terminal-3"),
         keep: Keep::WhenAsked,
-        extras: &fish_extras_offline(10000, 5500),
-        ..WESTON_FISH
+        ..OFFLINE_WESTON_FISH
     },
     Service {
         name: "terminal-4",
@@ -714,8 +756,7 @@ pub const WESTON_ONCE: &[Service] = &[
         name: "fish-4",
         uses: uses_terminal!("terminal-4"),
         keep: Keep::WhenAsked,
-        extras: &fish_extras_offline(10000, 5500),
-        ..WESTON_FISH
+        ..OFFLINE_WESTON_FISH
     },
 ];
 
@@ -785,6 +826,12 @@ const fn fish_extras(memory: u64, program_frames: u64) -> [Extra; 8] {
     [a, b, c, d, e, f, g, Extra::Network("*")]
 }
 
+/// The same with sound, for a desktop.
+const fn desktop_fish_extras(memory: u64, program_frames: u64) -> [Extra; 9] {
+    let [a, b, c, d, e, f, g, h] = fish_extras(memory, program_frames);
+    [a, b, c, d, e, f, g, h, Extra::Sound]
+}
+
 /// The commands of the system, and a place for files.
 const fn fish_extras_offline(memory: u64, program_frames: u64) -> [Extra; 7] {
     [
@@ -822,13 +869,24 @@ const EASTON_FISH: Service = Service {
     uses: ONLINE_SHELL.uses,
     // With room for Doom.
     frames: 18500,
-    extras: &fish_extras(10000, 5500),
+    extras: &desktop_fish_extras(10000, 5500),
     ..SERIAL_FISH
 };
 
+/// This has enough memory for a browser.
 const WESTON_FISH: Service = Service {
     uses: ONLINE_WESTON_SHELL.uses,
+    frames: 47600,
+    extras: &desktop_fish_extras(10000, 34600),
     ..EASTON_FISH
+};
+
+/// Without internet, sound and a browser.
+const OFFLINE_WESTON_FISH: Service = Service {
+    uses: WESTON_SHELL.uses,
+    frames: 18500,
+    extras: &fish_extras_offline(10000, 5500),
+    ..WESTON_FISH
 };
 
 /// Without internet.
@@ -1155,6 +1213,86 @@ pub const WITH_REAL_NETWORK: &[Service] = &[
             Extra::Network("*"),
         ],
         ..NETWORK_USER
+    },
+];
+
+const SOUNDCARD: &[u8] = include_bytes!(env!("PROGRAM_SOUNDCARD"));
+
+/// The driver of the virtual machine's sound card. It's trusted with everything too.
+const SOUND_CARD_DRIVER: Service = Service {
+    name: "soundcard",
+    file: SOUNDCARD,
+    frames: 96,
+    extras: &[
+        Extra::Virtio(virtio::kind::SOUND, 0),
+        Extra::VirtioInterrupt,
+        Extra::Dma,
+        Extra::OwnSpace,
+        Extra::Memory(32),
+        Extra::Log,
+    ],
+    ..NAME_SERVER
+};
+
+const SOUND: &[u8] = include_bytes!(env!("PROGRAM_SOUND"));
+
+/// Who may play comes from [`Extra::Sound`]. A program can't do anything with the
+/// service itself.
+const SOUND_SERVICE: Service = Service {
+    name: "sound",
+    file: SOUND,
+    // Mostly for what waits to be played.
+    frames: 200,
+    uses: &[Use {
+        role: "card",
+        provider: "soundcard",
+    }],
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(48),
+        Extra::OwnEndpoint,
+    ],
+    ..NAME_SERVER
+};
+
+const SOUND_USER: Service = Service {
+    argument: 17,
+    uses: &[Use {
+        role: "sound",
+        provider: "sound",
+    }],
+    extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(16), Extra::Sound],
+    ..DEMO_CLIENT
+};
+
+/// Two programs play at the same time, and a third one isn't allowed to.
+pub const WITH_SOUND: &[Service] = &[
+    NAME_SERVER,
+    SOUND_CARD_DRIVER,
+    SOUND_SERVICE,
+    SOUND_USER,
+    Service {
+        name: "second",
+        argument: 18,
+        ..SOUND_USER
+    },
+    Service {
+        name: "silent",
+        argument: 20,
+        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(16)],
+        ..SOUND_USER
+    },
+];
+
+/// The computer has no sound card.
+pub const WITHOUT_SOUND: &[Service] = &[
+    NAME_SERVER,
+    SOUND_CARD_DRIVER,
+    SOUND_SERVICE,
+    Service {
+        argument: 19,
+        ..SOUND_USER
     },
 ];
 

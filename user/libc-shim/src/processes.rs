@@ -33,7 +33,7 @@ use rt::{
     loader::{self, LoadError},
     network::{self, MAX_RULES, host_in, www_form},
     object::{Status, copy, delete, make_region, reset, status, watch},
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SPACE},
+    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SOUND, SPACE},
     start::{self, Builder, Full, Mode, Needs, Network},
 };
 
@@ -561,6 +561,11 @@ fn start_in(
         let _ = delete(grant);
         result?;
     }
+    if needs.sound
+        && let Ok(sound) = start::capability(SOUND)
+    {
+        give(SOUND, sound, rights::SEND)?;
+    }
     for (name, rights) in files_for(needs, command)? {
         // It may be gone by now.
         if let Some(grant) = share_file(&name, rights) {
@@ -763,6 +768,7 @@ fn grant_network(needs: Network, arguments: &[String], region: u64) -> Result<Op
     };
     let rules = match needs {
         Network::Nothing => return Ok(None),
+        Network::Internet => String::from("internet"),
         Network::All => String::from("*"),
         Network::Named | Network::NamedWithWww => {
             let hosts = arguments.iter().skip(1).filter_map(|text| host_in(text));

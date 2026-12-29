@@ -36,6 +36,29 @@ pub const HELLO: &str = "Hello from a tiny internet!\n";
 /// How long `/large` is. Byte `i` is `i % 251`.
 pub const LARGE: usize = 300_000;
 
+/// A web page with a style and a picture from other hosts, and a link that leads to
+/// [`NEXT`].
+const PAGE: &str = r#"<!DOCTYPE html>
+<html><head><title>A tiny page</title>
+<link rel="stylesheet" href="http://two.example.com/style.css"></head>
+<body><h1>Hello from a tiny page!</h1>
+<p>It has <b>bold</b> and <i>slanted</i> text, a style and a picture.</p>
+<p><img src="http://two.example.com/picture.gif" width="100" height="100"></p>
+<p><a class="big" href="https://www.example.com/next">The next page</a></p>
+</body></html>
+"#;
+/// The page after that, whose style and form are its own.
+const NEXT: &str = r#"<!DOCTYPE html>
+<html><head><title>The next page</title></head>
+<body style="background: #205030; color: white"><h1>This one is encrypted</h1>
+<p>And you can go back.</p></body></html>
+"#;
+const STYLE: &str = "body { background: #ffe0a0 } .big { display: block; background: #3060c0; \
+    color: white; padding: 20px; width: 300px }\n";
+/// One red pixel.
+const PICTURE: &[u8] =
+    b"GIF89a\x01\0\x01\0\x80\0\0\xe0\x20\x30\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+
 /// How to make things harder.
 #[derive(Clone, Copy, Default)]
 pub struct Trouble {
@@ -368,14 +391,24 @@ impl Visitor {
             ),
             "/bare" => ("301 Moved\r\nLocation: https://example.com/", Vec::new()),
             "/curt" => ("200 OK", b"This is all there is\n".to_vec()),
+            "/page" => ("200 OK", PAGE.into()),
+            "/next" | "/next?A_b" => ("200 OK", NEXT.into()),
+            "/style.css" => ("200 OK", STYLE.into()),
+            "/picture.gif" => ("200 OK", PICTURE.into()),
             "/away" => ("302 Found\r\nLocation: http://two.example.com/", Vec::new()),
             _ => ("404 Not Found", b"There is nothing here\n".to_vec()),
         };
         self.rude = path == "/rude";
         self.curt = matches!(path, "/www" | "/curt");
+        let kind = match path {
+            "/page" | "/next" | "/next?A_b" => "text/html",
+            "/style.css" => "text/css",
+            "/picture.gif" => "image/gif",
+            _ => "text/plain",
+        };
         let length = body.len() + if self.rude { 100 } else { 0 };
         let head = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
         );
         [head.into_bytes(), body].concat()
     }

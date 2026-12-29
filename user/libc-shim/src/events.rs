@@ -35,7 +35,7 @@ pub const HANG_UP: u32 = 0x10;
 const ALWAYS: u32 = ERROR | HANG_UP;
 
 /// What could be done now without waiting.
-fn ready(open: &Open) -> u32 {
+pub fn ready(open: &Open) -> u32 {
     match &open.what {
         What::Counter(counter) => counter.ready(),
         What::Timer(timer) => {

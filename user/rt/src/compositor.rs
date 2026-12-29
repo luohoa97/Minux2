@@ -14,7 +14,10 @@
 //! The other way, the compositor counts what it sent in [`memories_sent`], and the
 //! program gets it with [`RECEIVE`]. That's how it sends a keymap. A program that
 //! doesn't care leaves it there: keys have their Linux numbers, and modifiers the
-//! bits in [`wayland::protocol::modifier`]. Easton has neither of the two calls.
+//! bits in [`wayland::protocol::modifier`].
+//!
+//! For what someone copied, Wayland sends the end of a pipe. Here, that's a
+//! [stream](STREAM) that the compositor keeps. Easton only has the first four calls.
 
 use abi::FRAME_SIZE;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -39,7 +42,25 @@ pub const POOL: u64 = 5;
 /// Copies what the compositor sent next to these frames, and forgets it. As for
 /// [`POOL`], and they must have been asked for. The reply says how large it is, in
 /// bytes. With too few frames, such as none, that's all it does.
+///
+/// Instead of memory, it can be a stream that the program should write to. Then the size
+/// is 0, and the second word of the reply is the stream's number, or 0 if nobody reads
+/// it any more.
 pub const RECEIVE: u64 = 6;
+
+/// Makes a stream that goes with the next requests like a pool, in the same order. Others
+/// write to it, and this program reads. The reply has its number, or 0 if this program
+/// has too many.
+pub const STREAM: u64 = 7;
+/// Copies the next bytes of a stream to a frame of the connection. The words are the
+/// stream's number and the frame. The reply says how many bytes there were, and whether
+/// the stream is over. If there were none, the program is told when that changes.
+pub const READ: u64 = 8;
+/// The other way, with the number of bytes as the third word. The reply says how many of
+/// them there was room for, and whether nobody reads them.
+pub const WRITE: u64 = 9;
+/// This program is done with the stream of this number.
+pub const CLOSE: u64 = 10;
 
 pub const OK: u64 = 0;
 pub const REFUSED: u64 = 1;

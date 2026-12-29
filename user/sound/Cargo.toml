@@ -1,0 +1,19 @@
+[package]
+name = "sound"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sound"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+rt = { path = "../rt" }
+sound-core = { path = "core" }
+
+[lints]
+workspace = true

@@ -6,6 +6,7 @@ mod fish;
 mod keys;
 mod network;
 mod oci;
+mod sound;
 mod versions;
 
 use disk::Entry;
@@ -66,9 +67,9 @@ const MODES: [(&str, &str); 4] = [
 const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "128M";
-/// Weston and its panel keep several pictures as large as the screen, and there
-/// is memory for four times fish.
-const WESTON_MEMORY: &str = "768M";
+/// Weston and its panel keep several pictures as large as the screen.
+/// Where there is a browser, fish has 128 MB for it.
+const WESTON_MEMORY: &str = "1G";
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
@@ -105,18 +106,34 @@ enum Step {
     Point(u32, u32),
     /// Presses the left mouse button, or lets it go.
     Button(bool),
+    /// The same for the right one.
+    RightButton(bool),
     /// Moves the mouse back and forth this many times, and looks at the screen each
     /// time. The shell's window must be alone there, and always whole.
     Shake(usize),
+    /// Moves the mouse back and forth this many times, as fast as it goes. It ends where
+    /// it was after a multiple of 8.
+    Wiggle(usize),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
     /// Turns the computer off.
     Quit,
 }
 use Step::{
-    Attach, Button, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Terminal, Type,
-    Window,
+    Attach, Button, Keys, Log, Move, Pixel, Point, Quit, RightButton, Screen, Serial, Shake,
+    Terminal, Type, Wiggle, Window,
 };
+
+/// What a test's sound card has to play.
+#[derive(Clone, Copy)]
+enum Sound {
+    /// There is no card.
+    None,
+    /// A tone on each side, with this many waves in a second.
+    Tones([f64; 2]),
+    /// One of Doom's sounds, by its name in the game's data.
+    Doom(&'static str),
+}
 
 struct Test {
     name: &'static str,
@@ -145,6 +162,8 @@ struct Test {
     /// Whether the test stops something in the middle of a change to the disk.
     crashes_disk: bool,
     network: Wire,
+    /// Whether there is a sound card.
+    sound: Sound,
     /// Whether the system trusts the certificates of the fake internet. Only for a CD.
     trusts_fake: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
@@ -173,6 +192,7 @@ impl Test {
         disk: false,
         crashes_disk: false,
         network: Wire::None,
+        sound: Sound::None,
         trusts_fake: false,
         distro: false,
         versions: false,
@@ -200,7 +220,7 @@ impl Test {
         match self.name.split('-').next() {
             Some("c") => C_TESTS,
             Some("fish") => FISH,
-            Some("weston") => DESKTOP,
+            Some("weston") => WESTON,
             _ => own_programs(self.options),
         }
     }
@@ -717,6 +737,35 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "doom-sound-run",
+        options: WESTON_OPTIONS,
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(586, 98, "sh> _"),
+            // The title picture, and the pistol in a new game.
+            Keys("d o o m ret"),
+            Pixel(778, 498, 0x28_54_1c),
+            Keys("esc ret ret ret"),
+            Pixel(1060, 678, 0x38_38_38),
+            Pixel(504, 644, 0x5c_01_01),
+            Pixel(778, 530, 0x80_01_01),
+            // One shot, so there are 49 bullets left. Then Doom's window closes.
+            Keys("ctrl"),
+            Pixel(504, 644, 0x30_30_30),
+            Keys("f10"),
+            Keys("y"),
+            Terminal(586, 98, "sh> doom\nsh> _"),
+            Quit,
+        ],
+        sound: Sound::Doom("DSPISTOL"),
+        doom: true,
+        ..Test::AS_RUN
+    },
+    Test {
         name: "easton-run",
         options: EASTON_OPTIONS,
         steps: &[
@@ -878,7 +927,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "fish",
-        options: "exit argument=37",
+        options: "exit argument=38",
         output: &["init: fish finished: Exited(0)", "init: all done"],
         steps: &[
             Attach,
@@ -1170,20 +1219,22 @@ const TESTS: &[Test] = &[
             Keys("up"),
             Window(438, 226, "Score: 1     Best: 1     Game over"),
             Keys("q"),
-            Terminal(436, 178, "124\n"),
-            // Copies a word, but nothing can be pasted yet.
+            Terminal(436, 178, "minux  > _"),
+            // Copies a word, and pastes it into the same window.
             Move(-839, -614),
             Button(true),
             Move(60, 0),
             Button(false),
             Keys("ctrl-shift-c"),
+            Keys("e c h o spc"),
             Keys("ctrl-shift-v"),
-            Log("can't paste yet"),
+            Keys("ret"),
+            Terminal(436, 178, "\neIcome\n"),
             // The button that makes the window as large as the screen.
             Move(538, -24),
             Button(true),
             Button(false),
-            Terminal(11, 61, "124\n"),
+            Terminal(11, 61, "\neIcome\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1214,6 +1265,61 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("init: fish-2 finished: it used terminal-2"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // What someone copied goes to another program, even once the first one is gone.
+        name: "weston-paste",
+        options: "exit argument=18",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(586, 98, "> _"),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(184, 165, "> _"),
+            Keys("e c h o spc m i n u x ret"),
+            Terminal(184, 165, "\nminux\n"),
+            Point(200, 214),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            // The menu's first entry copies, and the second one pastes.
+            RightButton(true),
+            RightButton(false),
+            Point(230, 220),
+            Button(true),
+            Button(false),
+            Point(1100, 300),
+            Button(true),
+            Button(false),
+            Keys("e c h o spc"),
+            RightButton(true),
+            RightButton(false),
+            Point(1130, 318),
+            Button(true),
+            Button(false),
+            Keys("ret"),
+            Terminal(586, 98, "\nminux\n"),
+            Point(300, 400),
+            Button(true),
+            Button(false),
+            Keys("e x i t ret"),
+            Log("init: terminal-2 finished: fish-2 ended"),
+            Point(1100, 300),
+            Button(true),
+            Button(false),
+            Keys("e c h o spc a"),
+            Keys("ctrl-shift-v"),
+            Keys("ret"),
+            Terminal(586, 98, "\naminux\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1262,8 +1368,7 @@ const TESTS: &[Test] = &[
             Point(502, 201),
             Point(199, 286),
             Point(210, 50),
-            // Weston forgets which corner moves once the button is up, so the window has
-            // to be there before that.
+            // Otherwise, Weston moves the window instead of its corner.
             Terminal(218, 84, "> _"),
             Button(false),
             Keys("spc"),
@@ -1290,16 +1395,106 @@ const TESTS: &[Test] = &[
         output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Move(1000, 1000),
+            // To the corner. Weston starts the pointer near the other one.
+            Move(1300, 1000),
             Terminal(586, 98, "> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
             Keys("esc ret ret ret"),
             Pixel(778, 530, 0x80_01_01),
+            // The number of bullets, on the full screen.
+            Keys("f11"),
+            Pixel(93, 685, 0x5c_01_01),
+            // Nothing happens, but Doom finds out where the mouse is.
+            Keys("shift shift shift shift"),
+            // Half a turn, to the sky behind a window.
+            Move(-640, -400),
+            Pixel(520, 80, 0x97_97_97),
+            Keys("f11"),
+            Pixel(504, 644, 0x5c_01_01),
+            // The button to maximize, and a double click on the title to go back.
+            Move(425, -109),
+            Button(true),
+            Button(false),
+            Pixel(132, 691, 0x5c_01_01),
+            Move(-400, -245),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Pixel(504, 644, 0x5c_01_01),
+            // The bottom right corner, which takes the right edge along.
+            Move(433, 656),
+            Button(true),
+            Move(120, 75),
+            // Weston only starts to resize when Doom asks for it, which takes a moment.
+            Pixel(1218, 500, 0x3d_6f_9e),
+            Button(false),
             Keys("f10"),
             Keys("y"),
-            Terminal(586, 98, "> doom\n\u{fffd}\u{fffd}\u{fffd}minux  > _"),
+            // The next prompt. Doom still gets the keys before that.
+            Terminal(586, 98, "minux  > _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "weston-netsurf",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Move(1000, 1000),
+            Terminal(586, 98, "> _"),
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash p a g e ret"),
+            // The style and the picture come from another host than the page.
+            Pixel(600, 500, 0xff_e0_a0),
+            Pixel(130, 300, 0xe0_20_30),
+            // The link leads to a third one, with https.
+            Pixel(300, 400, 0x30_60_c0),
+            Move(-979, -399),
+            Button(true),
+            Button(false),
+            Pixel(600, 500, 0x20_50_30),
+            // Back.
+            Move(-29, -276),
+            Button(true),
+            Button(false),
+            Pixel(600, 500, 0xff_e0_a0),
+            // Another address, with some of it already there.
+            Move(309, 0),
+            Button(true),
+            Button(false),
+            Keys("end backspace backspace backspace backspace"),
+            Keys("n e x t shift-slash shift-a shift-minus b ret"),
+            Pixel(600, 500, 0x20_50_30),
+            // Its lower right corner.
+            Move(481, 588),
+            Button(true),
+            Wiggle(400),
+            // Smaller than NetSurf can be, and then larger than before.
+            Move(-700, -500),
+            Wiggle(80),
+            Move(800, 550),
+            Pixel(950, 650, 0x20_50_30),
+            Button(false),
+            // As large as the screen.
+            Move(-47, -666),
+            // Lit up, so the window has settled after the resize.
+            Pixel(984, 97, 0xff_ff_ff),
+            Button(true),
+            Button(false),
+            Pixel(1200, 740, 0x20_50_30),
+            // And its close button.
+            Move(267, -52),
+            Button(true),
+            Button(false),
+            Terminal(586, 98, "minux  > _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1528,6 +1723,39 @@ const TESTS: &[Test] = &[
             "demo: got a pong",
             "demo: shared one host",
             "demo: came and went",
+            "init: demo finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "sound",
+        options: "exit argument=24",
+        sound: Sound::Tones([480.0, 960.0]),
+        output: &[
+            "demo: played a tone",
+            "demo: played a tone",
+            "demo: played again",
+            "init: second finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "sound-not-allowed",
+        options: "exit argument=24",
+        sound: Sound::Tones([480.0, 960.0]),
+        output: &[
+            "demo: may not play",
+            "init: silent finished: Exited(0)",
+            "init: all done",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "sound-missing",
+        options: "exit argument=25",
+        output: &[
+            "sound: there is no sound card",
+            "demo: there is no sound",
             "init: demo finished: Exited(0)",
         ],
         ..Test::DEFAULT
@@ -1766,7 +1994,7 @@ const DOOM: &str = "localhost/minux-doom:latest";
 
 /// Makes the images that distros start from.
 fn base() -> Result<()> {
-    build_guest(false, true, DESKTOP)?;
+    build_guest(false, true, WESTON)?;
     let (base, doom) = base_trees()?;
     let target = root().join("target");
     for (file, name, tree) in [
@@ -1782,7 +2010,7 @@ fn base() -> Result<()> {
 
 /// The files of the base image, and what Doom adds to them.
 fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
-    let tree = |doom| -> Result<_> { Ok(system(doom, DESKTOP, usr(doom)?)?.into_tree()) };
+    let tree = |doom| -> Result<_> { Ok(system(doom, WESTON, usr(doom)?)?.into_tree()) };
     let base = tree(false)?;
     let mut doom = tree(true)?;
     doom.retain(|path, node| *node == oci::Node::Directory || base.get(path) != Some(node));
@@ -1907,6 +2135,9 @@ fn start(system: &Path, versions: usize, options: &str, disk: &Path) -> Result<(
         &[Drive::writable(disk), Drive::bootable(system)],
     );
     network::add_real(&mut qemu);
+    if !sound::add_real(&mut qemu) {
+        println!("QEMU can't play sound here, so Minux is silent.");
+    }
     if can_use_kvm() {
         // Tried in this order.
         qemu.args(["-accel", "kvm", "-accel", "tcg"]);
@@ -1995,6 +2226,8 @@ fn test(name: &str) -> Result<()> {
         "signed",
         "--package",
         "net-core",
+        "--package",
+        "sound-core",
         "--package",
         "build-c",
         "xtask",
@@ -2197,7 +2430,7 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
     let socket = control_socket(iso);
     let memory = match test.own_programs() {
         _ if test.as_run => MEMORY,
-        programs if programs == DESKTOP => WESTON_MEMORY,
+        programs if programs == WESTON => WESTON_MEMORY,
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
@@ -2205,6 +2438,11 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
+    let recording = iso.with_extension("wav");
+    if !matches!(test.sound, Sound::None) {
+        let _ = fs::remove_file(&recording);
+        sound::add_file(&mut qemu, &recording);
+    }
     let mut qemu = qemu
         .arg("-qmp")
         .arg(format!("unix:{},server=on,wait=off", socket.display()))
@@ -2266,7 +2504,15 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
     }
     contains_in_order(&output, expected)?;
     let second = String::from_utf8_lossy(&fs::read(&second_log)?).into_owned();
-    contains_in_order(&second, test.second_output)
+    contains_in_order(&second, test.second_output)?;
+    match test.sound {
+        Sound::None => Ok(()),
+        Sound::Tones(tones) => sound::check_tones(&recording, tones),
+        Sound::Doom(name) => {
+            let data = fs::read(freedoom(&root().join("target"))?)?;
+            sound::check_doom(&recording, &data, name)
+        }
+    }
 }
 
 fn contains_in_order(output: &str, expected: &[&str]) -> Result<()> {
@@ -2421,8 +2667,23 @@ fn root() -> &'static Path {
 
 /// Programs that others contain, so they get built first.
 const EMBEDDED: &[&str] = &[
-    "adder", "demo", "disk", "display", "easton", "files", "ipc", "keyboard", "names", "net",
-    "netcard", "probe", "serial", "shell", "terminal",
+    "adder",
+    "demo",
+    "disk",
+    "display",
+    "easton",
+    "files",
+    "ipc",
+    "keyboard",
+    "names",
+    "net",
+    "netcard",
+    "probe",
+    "serial",
+    "shell",
+    "sound",
+    "soundcard",
+    "terminal",
 ];
 
 /// Programs that the kernel can start first.
@@ -2430,15 +2691,16 @@ const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 
 /// These are only in the images of their own tests, because they're large.
 const C_TESTS: &[&str] = &["ctests"];
-/// The compositor, and its program for the panel and the background.
+/// The shell.
 const FISH: &[&str] = &["fish"];
-/// The desktop that people get.
-const DESKTOP: &[&str] = &["weston", "weston-panel", "weston-terminal", "fish"];
+/// The desktop that people get: the compositor, its program for the panel and the
+/// background, its terminal and the shell.
+const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal", "fish"];
 
 /// The large programs for what people can start.
 fn own_programs(options: &str) -> &'static [&'static str] {
     match options {
-        WESTON_OPTIONS => DESKTOP,
+        WESTON_OPTIONS => WESTON,
         CONSOLE_OPTIONS | EASTON_OPTIONS | HEADLESS_OPTIONS => FISH,
         _ => &[],
     }
@@ -2448,6 +2710,9 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox", "ping", "sudo"];
 
+/// The same, but the shell only has these where Weston runs.
+const DESKTOP: &[&str] = &["netsurf"];
+
 /// Commands that another program does, but with needs of their own.
 const COMMANDS: &[(&str, &str)] = &[("toybox", "wget")];
 
@@ -2456,7 +2721,7 @@ const TARGET: &str = "x86_64-unknown-none";
 /// Builds the kernel, the user programs, and `more` of them. Each call of Cargo takes a
 /// moment, so there are only two.
 fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
-    let mut programs = [PROGRAMS, EMBEDDED, more].concat();
+    let mut programs = [PROGRAMS, DESKTOP, EMBEDDED, more].concat();
     if blood {
         blood_library()?;
         programs.push("greeter");
@@ -2610,12 +2875,21 @@ impl Step {
                     }
                     true
                 }
+                Wiggle(times) => {
+                    for i in 0..times {
+                        let way = if i / 4 % 2 == 0 { -1 } else { 1 };
+                        writeln!(monitor, "mouse_move {} {}", way * 60, way * 45)?;
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    true
+                }
                 Point(x, y) => {
                     point(iso, x, y)?;
                     true
                 }
-                Button(down) => {
-                    writeln!(monitor, "mouse_button {}", u8::from(down))?;
+                Button(down) | RightButton(down) => {
+                    let button = if matches!(self, Button(_)) { 1 } else { 2 };
+                    writeln!(monitor, "mouse_button {}", u8::from(down) * button)?;
                     thread::sleep(Duration::from_millis(40));
                     true
                 }
@@ -2642,7 +2916,9 @@ impl Step {
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
             Quit => "ended by itself".into(),
-            Move(..) | Point(..) | Button(_) | Shake(_) => "ended before using the mouse".into(),
+            Move(..) | Point(..) | Button(_) | RightButton(_) | Shake(_) | Wiggle(_) => {
+                "ended before using the mouse".into()
+            }
             Screen(text) | Window(_, _, text) | Terminal(_, _, text) => {
                 format!("the screen never showed {text:?}, but:\n{last}\n")
             }
@@ -2683,7 +2959,7 @@ const TERMINAL_FONT: Font = Font {
     cursor: &[
         0, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f,
     ],
-    darkest: 0x40,
+    darkest: 0x59,
 };
 
 /// Connects to the second serial port, unless that's done. The port stops when nobody takes
@@ -2959,7 +3235,12 @@ fn shell_files(doom: bool, own: &[&str]) -> Vec<(String, PathBuf)> {
     let user = root().join("user");
     let mut all = Vec::new();
     let doom = doom.then_some("doom");
-    for name in PROGRAMS.iter().copied().chain(doom) {
+    let desktop = if own.contains(&"weston") {
+        DESKTOP
+    } else {
+        &[]
+    };
+    for name in [PROGRAMS, desktop].concat().into_iter().chain(doom) {
         let needs = format!("{name}.needs");
         all.push((name.to_owned(), built(name)));
         all.push((needs.clone(), user.join(name).join(needs)));
@@ -2991,7 +3272,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
     }
     let user = root().join("user");
     let doom_program = doom.then_some("doom");
-    for name in PROGRAMS.iter().copied().chain(doom_program) {
+    for name in [PROGRAMS, DESKTOP].concat().into_iter().chain(doom_program) {
         let program = fs::read(built(name))?;
         let needs = fs::read_to_string(user.join(name).join(format!("{name}.needs")))?;
         let parsed = Needs::parse(&needs);
