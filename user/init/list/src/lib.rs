@@ -25,7 +25,7 @@
 //! programs, because it decides the numbers of the capabilities:
 //!
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
-//! `pool`, `all-memory`, `loaded-programs`, `services`, `sound`, `window`, `picker`,
+//! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
 //! `ask-for-files`, `restart`, `power`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading), `network RULES`,
 //! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `endpoint` and `opener NAME...`.
@@ -116,9 +116,6 @@ pub enum Extra<'a> {
     /// this is like a missing [`Self::File`], but if the program may write there, the
     /// directory gets made.
     Directory(&'a str, u8),
-    /// Every program that was loaded with the kernel, with the files that those
-    /// need, only to read.
-    Programs,
     /// The list of services and how they are, only to read.
     Services,
     /// Restarting services, but none that keeps files.

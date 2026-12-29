@@ -12,7 +12,7 @@ bench = false
 
 [dependencies]
 abi = { path = "../../abi" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 rt = { path = "../rt" }
 window = { path = "../window" }
 

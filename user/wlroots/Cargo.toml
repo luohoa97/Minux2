@@ -12,7 +12,7 @@ doctest = false
 
 [dependencies]
 abi = { path = "../../abi" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 libwayland = { path = "../libwayland" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }

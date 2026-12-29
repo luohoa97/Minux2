@@ -12,7 +12,7 @@ doctest = false
 
 [dependencies]
 freetype = { path = "../freetype" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 
 [build-dependencies]
 build-c = { path = "../build-c" }

@@ -2,7 +2,7 @@
 //! 16.0.2. Its code is in `user/weston/source/`, unchanged, and uses Cairo and Weston's
 //! own small toolkit.
 //!
-//! It asks `forkpty` for a shell, but init starts that one, see `libc_shim::pty`. For the
+//! It asks `forkpty` for a shell, but init starts that one, see `minux_libc::pty`. For the
 //! shell this is a terminal like `user/terminal`, and it can't tell the difference.
 
 #![no_std]
@@ -11,8 +11,8 @@
 use abi::Error;
 use cairo as _;
 use core::ffi::{c_char, c_int};
-use libc_shim::{compositor::use_compositor, files, pty::use_console};
 use libwayland as _;
+use minux_libc::{compositor::use_compositor, files, pty::use_console};
 use pixman as _;
 use rt::{
     Endpoint, Log,
@@ -50,7 +50,7 @@ fn main(_: usize) -> u64 {
 
 fn run() -> Result<i32, Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
+    unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
     use_compositor(look_up("compositor").map_err(|_| Error::BadArgument)?);
     use_console(CALLS, OWN_ENDPOINT);
     for (path, contents) in weston_toolkit::FILES {

@@ -162,7 +162,7 @@ fn start() -> Result<(), Error> {
     // SAFETY: nothing uses it yet.
     unsafe { *GAME.0.get() = Some(new) };
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(space, memory, print) }?;
+    unsafe { minux_libc::init(space, memory, print) }?;
     // Doom keeps saved games and settings where it starts. The other directory that it
     // has is only to read.
     let mut own = start::page().capabilities().map(|(name, _)| name);

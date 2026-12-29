@@ -20,8 +20,8 @@ use core::{
     num::NonZeroU32,
 };
 use home::Home;
-use libc_shim::{compositor::use_compositor, files};
 use libwayland as _;
+use minux_libc::{compositor::use_compositor, files};
 use picker_core::Dialog;
 use pixman as _;
 use programs::{Answer, Programs};
@@ -104,7 +104,7 @@ fn main(_: usize) -> u64 {
 
 fn run() -> Result<(), Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
+    unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
     use_compositor(look_up("compositor").map_err(|_| Error::BadArgument)?);
     for (path, contents) in weston_toolkit::FILES {
         files::add(path, contents).map_err(|_| Error::OutOfMemory)?;

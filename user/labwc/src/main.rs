@@ -2,7 +2,7 @@
 //! unchanged, and `LICENSE` has its license. wlroots does most of the work.
 //!
 //! This half sets it up, and gives it the screen. Programs reach it through
-//! [`libc_shim::connections`]. `glue.c` decides what each of them may ask for.
+//! [`minux_libc::connections`]. `glue.c` decides what each of them may ask for.
 //!
 //! The lower half of the argument is the badge of the input driver. Nobody else can say
 //! that a key was pressed. Each byte of the upper half can name a program that may do more
@@ -27,10 +27,10 @@ use core::{
     sync::atomic::{AtomicU32, Ordering::Relaxed},
 };
 use glib as _;
-use libc_shim::{connections, files, vfork::use_starter};
 use libpng as _;
 use libwayland as _;
 use libxml2 as _;
+use minux_libc::{connections, files, vfork::use_starter};
 use pango as _;
 use pixman as _;
 use rt::{Endpoint, Log, Notification, service::EXTRAS};
@@ -70,7 +70,7 @@ fn main(argument: usize) -> u64 {
 fn run(argument: u64) -> Result<i32, Error> {
     let (driver, rights) = (argument & 0xffff_ffff, (argument >> 32) as u32);
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
+    unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
     wlroots::open_screen(SCREEN, SPACE, MEMORY, FLIP_PORTS)?;
     connections::allow(ENDPOINT, driver, None)?;
     RIGHTS.store(rights, Relaxed);

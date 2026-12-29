@@ -23,6 +23,9 @@ pub fn build() -> Result<()> {
     let toolchain = toolchain::make()?;
     let library = sysroot::library()?;
     let script = root().join("user/user.ld");
+    // Each source has its own: Cargo takes changed sources for the old ones, and then a
+    // new fish would hold the old completions.
+    let results = source.with_file_name("build");
     // Cargo doesn't know what the linker reads.
     let mut hash = Sha256::new();
     hash.update(fs::read(library.join("libc.a"))?);
@@ -31,7 +34,7 @@ pub fn build() -> Result<()> {
 
     let compiler = tool("clang");
     let own = output(Command::new(&compiler).arg("-print-file-name=include"))?;
-    let headers = root().join("user/libc-shim/include");
+    let headers = root().join("user/libc/include");
     let flags = format!(
         "-nostdinc -isystem {} -isystem {} -march=x86-64 -fno-pic -fno-pie \
          -fno-stack-protector -mlong-double-64 -fcf-protection=none -U_FORTIFY_SOURCE",
@@ -46,7 +49,7 @@ pub fn build() -> Result<()> {
             .args(["--", &format!("-Cmetadata={hash}")])
             .arg("-Clink-arg=--strip-all")
             // Its build script looks for this, and not for the option.
-            .env("CARGO_TARGET_DIR", target.join("fish"))
+            .env("CARGO_TARGET_DIR", &results)
             .env("CC_x86_64_unknown_minux", compiler)
             .env("AR_x86_64_unknown_minux", tool("llvm-ar"))
             .env("CFLAGS_x86_64_unknown_minux", flags)
@@ -54,7 +57,7 @@ pub fn build() -> Result<()> {
             .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "2")
             .env("CARGO_PROFILE_RELEASE_PANIC", "abort"),
     )?;
-    let program = target.join("fish").join(TARGET).join("release/fish");
+    let program = results.join(TARGET).join("release/fish");
     let contents = fs::read(program)?;
     // The same time stays if nothing changed, so that images don't get made again.
     if fs::read(built("fish")).ok().as_ref() != Some(&contents) {
