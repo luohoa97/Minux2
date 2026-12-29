@@ -7,6 +7,7 @@
 
 use crate::{
     content::{MAX_SIZE, Memory},
+    settings::HOME,
     tree::{TOP, Tree},
 };
 use ext2::{Disk, Ext2, Problem, ROOT, Type};
@@ -49,17 +50,24 @@ pub fn mount<'a, M: Memory, D: Disk>(
     tree.clear(var);
     tree.disk = Some(disk);
     tree.node_mut(var).pending = true;
+    read_directories(tree, &mut report);
+    Ok(())
+}
+
+/// Adds what is in those directories on the disk that are `pending`, and all below them.
+/// Stops when there is no room for more.
+pub(crate) fn read_directories<M: Memory, D: Disk>(
+    tree: &mut Tree<M, D>,
+    report: &mut impl FnMut(&[u8], LeftOut),
+) {
     // New directories can be before the last one in the table.
     while let Some(i) = (0..tree.count()).find(|i| tree.node(*i).pending) {
         for i in i..tree.count() {
-            if core::mem::take(&mut tree.node_mut(i).pending)
-                && !read_directory(tree, i, &mut report)
-            {
-                return Ok(());
+            if core::mem::take(&mut tree.node_mut(i).pending) && !read_directory(tree, i, report) {
+                return;
             }
         }
     }
-    Ok(())
 }
 
 /// Copies what the disk should have from the image. Everything that it has then gets
@@ -149,6 +157,9 @@ fn read_directory<M: Memory, D: Disk>(
             }
         };
         let name = &name[..length];
+        if number == ROOT && name == HOME {
+            continue;
+        }
         let found = match disk.inode(inode) {
             Ok(found) if found.links() > 0 && found.size() <= MAX_SIZE => found,
             _ => {
@@ -169,6 +180,14 @@ fn read_directory<M: Memory, D: Disk>(
         // forever.
         let may_be_twice = is_directory || found.links() > 1;
         if may_be_twice && (0..tree.count()).any(|i| tree.node(i).inode == inode) {
+            // Settings have no further names on purpose. The computer stopped while this
+            // moved, so it stays where it was.
+            if tree.node(directory).keeps_changes && !is_directory {
+                if tree.disk().remove(number, name, 0).is_err() {
+                    report(name, LeftOut::Damaged);
+                }
+                continue;
+            }
             let why = match is_directory {
                 true => LeftOut::Damaged,
                 false => LeftOut::Unsupported,
@@ -176,12 +195,29 @@ fn read_directory<M: Memory, D: Disk>(
             report(name, why);
             continue;
         }
+        // Only settings are also in the image.
+        let default = tree.child(directory, name);
+        let default = default.filter(|_| tree.node(directory).keeps_changes);
+        if let Some(i) = default {
+            if tree.node(i).inode != 0 {
+                report(name, LeftOut::Damaged);
+                continue;
+            }
+            if tree.node(i).is_directory() == is_directory {
+                let node = tree.node_mut(i);
+                node.put_on_disk(inode, found.size());
+                node.pending = is_directory;
+                continue;
+            }
+            tree.hide(i);
+        }
         let Ok(new) = tree.make(directory, name, is_directory, 0) else {
             report(name, LeftOut::TooMany);
             return false;
         };
         let node = tree.node_mut(new);
         node.inode = inode;
+        node.has_default = default.is_some();
         node.pending = is_directory;
         if !is_directory {
             node.set_size(found.size());

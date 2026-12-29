@@ -8,6 +8,9 @@
 //!
 //! What is in `/var` can be on a disk. The tree then still knows every name, and only
 //! reads contents from there. Each change goes to the disk first.
+//!
+//! What is in `/etc` comes from the image, and changes to it can be on the disk. See
+//! [`crate::settings`].
 
 use crate::content::{Content, MAX_SIZE, Memory, Pages};
 use ext2::{Disk, Ext2, Problem};
@@ -57,6 +60,11 @@ pub struct Node {
     /// Whether nobody may change it, or add to it.
     fixed: bool,
     removed: bool,
+    /// Whether changes to this go to the disk while the rest stays in the image.
+    pub(crate) keeps_changes: bool,
+    /// Whether the image has something with this name, which would come back if this
+    /// was only removed from the disk.
+    pub(crate) has_default: bool,
     /// Only while the disk is being read: whether this has yet to be done.
     pub(crate) pending: bool,
     name_length: u8,
@@ -82,6 +90,8 @@ impl Node {
         in_store: false,
         fixed: false,
         removed: false,
+        keeps_changes: false,
+        has_default: false,
         pending: false,
         name_length: 0,
         name: [0; MAX_NAME],
@@ -119,6 +129,15 @@ impl Node {
         self.size = size;
     }
 
+    /// Has the contents of a file, or some of what is in a directory, on the disk from
+    /// now on.
+    pub(crate) fn put_on_disk(&mut self, inode: u32, size: u64) {
+        self.inode = inode;
+        if !self.is_directory {
+            (self.in_image, self.size) = (false, size);
+        }
+    }
+
     /// Where a file from the image is in there.
     pub(crate) fn image_range(&self) -> core::ops::Range<usize> {
         self.image_start..self.image_start + self.size as usize
@@ -150,6 +169,8 @@ pub struct Tree<'a, M, D> {
     pages: Pages<M>,
     /// Has the nodes with an inode.
     pub(crate) disk: Option<Ext2<'a, D>>,
+    /// The directory on the disk with changes to `/etc`, or 0 if they aren't there.
+    pub(crate) settings: u32,
     image: &'a [u8],
     /// Has the files that are `in_store`, and the list of them.
     store: Option<(Store<'a, D>, &'a [u8])>,
@@ -167,6 +188,7 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             nodes,
             pages: Pages::new(memory),
             disk: None,
+            settings: 0,
             image,
             store: None,
             next_number: first_number.max(1),
@@ -205,7 +227,7 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         self.nodes.len() as u32
     }
 
-    fn disk(&mut self) -> &mut Ext2<'a, D> {
+    pub(crate) fn disk(&mut self) -> &mut Ext2<'a, D> {
         self.disk.as_mut().expect("only a disk's nodes have inodes")
     }
 
@@ -306,6 +328,7 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         now: u64,
     ) -> Result<u32, Failure> {
         self.check_changeable(directory)?;
+        self.need_directory(directory)?;
         let parent = self.node(directory).inode;
         let mut inode = 0;
         if parent != 0 {
@@ -322,7 +345,7 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
     }
 
     /// Makes sure that the disk has nothing with this name that was left out here.
-    fn check_unused(&mut self, directory: u32, name: &[u8]) -> Result<(), Failure> {
+    pub(crate) fn check_unused(&mut self, directory: u32, name: &[u8]) -> Result<(), Failure> {
         match self.disk().find(directory, name).map_err(failure)? {
             Some(_) => Err(Failure::Exists),
             None => Ok(()),
@@ -351,6 +374,7 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             modified: now,
             is_directory,
             fixed: self.node(directory).fixed,
+            keeps_changes: self.node(directory).keeps_changes,
             ..Node::FREE
         };
         self.link(directory, place as u32, name, now);
@@ -421,6 +445,22 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         (directory.first, directory.last) = (NONE, NONE);
     }
 
+    /// Forgets something that is still as it was in the image, and all below it.
+    pub(crate) fn hide(&mut self, i: u32) {
+        loop {
+            // The lowest ones first. `clear` would also forget what is still pending.
+            let mut last = i;
+            while self.node(last).first != NONE {
+                last = self.node(last).first;
+            }
+            self.unlink(last, 0);
+            *self.node_mut(last) = Node::FREE;
+            if last == i {
+                return;
+            }
+        }
+    }
+
     /// Puts a node at the end of a directory.
     fn link(&mut self, directory: u32, i: u32, name: &[u8], now: u64) {
         let place = self.number();
@@ -457,6 +497,7 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         if self.node(i).first != NONE {
             return Err(Failure::NotEmpty);
         }
+        self.forget_default(i)?;
         let node = *self.node(i);
         if node.inode != 0 {
             let parent = self.node(node.parent).inode;
@@ -498,6 +539,17 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             },
             None => {}
         }
+        if self.node(i).keeps_changes != self.node(to.directory).keeps_changes {
+            return Err(Failure::Elsewhere);
+        }
+        if self.node(i).keeps_changes {
+            // Some of what is in there is only in the image.
+            if is_directory && self.node(i).has_default {
+                return Err(Failure::Elsewhere);
+            }
+            self.leave_image(i, u64::MAX)?;
+            self.need_directory(to.directory)?;
+        }
         let node = *self.node(i);
         let from = self.node(node.parent).inode;
         let into = self.node(to.directory).inode;
@@ -505,15 +557,17 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             (0, 0) => {}
             (0, _) | (_, 0) => return Err(Failure::Elsewhere),
             _ => {
-                if replaced.is_none() {
+                if replaced.is_none_or(|old| self.node(old).inode == 0) {
                     self.check_unused(into, to.name)?;
                 }
+                self.forget_default(i)?;
                 let (from, into) = ((from, node.name()), (into, to.name));
                 let moved = self.disk().rename(from, into, seconds(now));
                 moved.map_err(failure)?;
             }
         }
         if let Some(old) = replaced {
+            self.node_mut(i).has_default = self.node(old).has_default;
             self.drop_name(old, now);
         }
         self.unlink(i, now);
@@ -593,6 +647,10 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
         let file = self.node(i);
         if !file.in_image {
             return Ok(());
+        }
+        // One that was removed stays in memory until it's closed.
+        if file.keeps_changes && !file.removed {
+            return self.copy_to_disk(i, keep);
         }
         let size = file.size.min(keep);
         let old = &self.image[file.image_start..][..size as usize];
@@ -703,7 +761,7 @@ pub(crate) fn seconds(milliseconds: u64) -> u32 {
     (milliseconds / 1000).try_into().unwrap_or(u32::MAX)
 }
 
-fn failure(problem: Problem) -> Failure {
+pub(crate) fn failure(problem: Problem) -> Failure {
     match problem {
         Problem::Full => Failure::NoSpace,
         Problem::NotEmpty => Failure::NotEmpty,

@@ -1134,6 +1134,7 @@ const TESTS: &[Test] = &[
         output: &[
             "init: disk is ready",
             "files: /var is on the disk",
+            "files: changes to /etc go there too",
             "demo: left a note",
             "init: demo finished: Exited(0)",
         ],
