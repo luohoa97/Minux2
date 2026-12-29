@@ -79,7 +79,7 @@ const FILES: &[(&str, &[&str])] = &[
             "weston-screenshooter",
         ],
     ),
-    ("kiosk-shell", &["kiosk-shell", "kiosk-shell-grab"]),
+    ("desktop-shell", &["shell", "input-panel"]),
 ];
 
 fn main() {
@@ -102,7 +102,8 @@ fn main() {
         .uses("pixman")
         .uses("wayland")
         .uses("xkbcommon")
-        .file("src/backend.c");
+        .file("src/backend.c")
+        .file("src/background.c");
     for (dir, files) in FILES {
         for file in *files {
             library = library.file(format!("source/{dir}/{file}.c"));
