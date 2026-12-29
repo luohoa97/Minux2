@@ -2133,6 +2133,20 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // Fish comes with the kernel, so that works without a disk and `/usr` too.
+    Test {
+        name: "broken-services-bare",
+        exit: 0,
+        services: Some(include_str!("../services/broken")),
+        output: &["init: starting only fish"],
+        steps: &[
+            Screen("> _"),
+            Keys("e c h o spc shift-h i ret"),
+            Screen("\nHi\n"),
+            Quit,
+        ],
+        ..Test::DEFAULT
+    },
     // The launcher starts a program as often as someone clicks, and each ends by itself.
     Test {
         name: "weston-launcher",
