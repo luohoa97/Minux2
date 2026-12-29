@@ -996,7 +996,7 @@ const TESTS: &[Test] = &[
             Serial("then 0\r\n"),
             Type("chmod -R u=rwx,g+x,o-r ls; stat -c %a-%A ls\r"),
             Serial("710--rwx--x---\r\n"),
-            Type("printf '#!/usr/bin/rm\\n' > script; ./script list; cat list\r"),
+            Type("printf '#!/usr/bin/rm -f\\n' > script; ./script list; cat list\r"),
             Serial("private\r\n"),
             Type("exit\r"),
         ],
