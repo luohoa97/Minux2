@@ -194,6 +194,9 @@ pub fn use_disk() -> Option<()> {
         expect("the note", right)?;
         let gone = files.status(users, b"draft");
         expect("the draft", gone == Err(Failure::NotFound))?;
+        let name = files.open(settings, b"hostname", flags::READ).ok()?;
+        let length = files.read(name, 0, &mut text).ok()?;
+        expect("the new name", text[..length] == *b"Minux\n")?;
         return LOG.line(format_args!("demo: the note is still here")).ok();
     }
     for (i, byte) in text.iter_mut().enumerate() {
@@ -210,6 +213,10 @@ pub fn use_disk() -> Option<()> {
     files
         .rename((users, b"draft"), (users, b"neil/note"))
         .ok()?;
+    // Only changes the first letter.
+    let write = flags::READ | flags::WRITE;
+    let name = files.open(settings, b"hostname", write).ok()?;
+    files.write(name, 0, b"M").ok()?;
     // By then, the file service has made sure that it stays.
     rt::sleep(1500);
     LOG.line(format_args!("demo: left a note")).ok()

@@ -4,6 +4,7 @@ use crate::{
     archive::{self, Problem},
     content::Memory,
     mount::{self, LeftOut},
+    settings,
     tree::{NUMBER_BITS, Node, TOP, Tree, seconds},
 };
 use abi::rights::{READ, WRITE};
@@ -127,6 +128,14 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         report: impl FnMut(&[u8], LeftOut),
     ) -> Result<(), ext2::Problem> {
         mount::mount(&mut self.tree, disk, report)
+    }
+
+    /// Keeps changes to `/etc` on the same disk from now on. See [`settings::mount`].
+    pub fn mount_settings(
+        &mut self,
+        report: impl FnMut(&[u8], LeftOut),
+    ) -> Result<(), ext2::Problem> {
+        settings::mount(&mut self.tree, report)
     }
 
     /// Makes changes so far safe, even if the computer loses its power. Call this now

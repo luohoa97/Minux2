@@ -1,4 +1,5 @@
-//! The file service. It keeps files in memory, and `/var` on the disk if there is one.
+//! The file service. It keeps files in memory, and `/var` and changes to
+//! `/etc` on the disk if there is one.
 //! The first files come from an archive in the image, and those of `/usr` from another
 //! disk, which is checked against a list in the image. What programs may do with
 //! them is decided in `files-core`. This half moves names and contents between
@@ -134,14 +135,22 @@ fn run() -> Result<(), Error> {
         }
     }
     if let Some(disk) = disks.var {
-        let mounted = server.mount(disk, |name, why| {
+        let report = |name: &[u8], why| {
             let name = name.utf8_chunks().next().map_or("", |chunk| chunk.valid());
             let _ = LOG.line(format_args!(
                 "files: left out {name:?} on the disk: {why:?}"
             ));
-        });
-        let _ = match mounted {
-            Ok(()) => LOG.line(format_args!("files: /var is on the disk")),
+        };
+        let _ = match server.mount(disk, report) {
+            Ok(()) => {
+                let _ = LOG.line(format_args!("files: /var is on the disk"));
+                match server.mount_settings(report) {
+                    Ok(()) => LOG.line(format_args!("files: changes to /etc go there too")),
+                    Err(problem) => LOG.line(format_args!(
+                        "files: changes to /etc won't last: {problem:?}"
+                    )),
+                }
+            }
             Err(problem) => LOG.line(format_args!(
                 "files: can't use the disk, so /var won't last: {problem:?}"
             )),

@@ -65,6 +65,8 @@ fn heap(limit: usize) -> Heap {
 struct Fake {
     data: Rc<RefCell<Vec<u8>>>,
     works: Rc<Cell<bool>>,
+    /// How many writes there are until the power goes out.
+    left: Rc<Cell<usize>>,
 }
 
 impl Disk for Fake {
@@ -74,7 +76,10 @@ impl Disk for Fake {
     }
 
     fn write(&mut self, block: u32, data: &Block) -> Result<(), Broken> {
-        self.data.borrow_mut()[block as usize * BLOCK..][..BLOCK].copy_from_slice(data);
+        if let Some(left) = self.left.get().checked_sub(1) {
+            self.left.set(left);
+            self.data.borrow_mut()[block as usize * BLOCK..][..BLOCK].copy_from_slice(data);
+        }
         self.works.get().then_some(()).ok_or(Broken)
     }
 
@@ -89,6 +94,7 @@ fn new_disk() -> Fake {
     let mut disk = Fake {
         data: Rc::new(RefCell::new(vec![0; BLOCKS as usize * BLOCK])),
         works: Rc::new(Cell::new(true)),
+        left: Rc::new(Cell::new(usize::MAX)),
     };
     let label = Label {
         name: "test",
@@ -1075,4 +1081,219 @@ fn a_store_for_usr() {
     assert_eq!(s.take_damaged(), Some(&b"c"[..]));
     assert_eq!(s.take_damaged(), None);
     assert_eq!(s.contents(usr, "lib/a").unwrap(), "one");
+}
+
+/// Starts with defaults for `/etc`. Also returns what was left out.
+fn start_settings(disk: &Fake, defaults: &[(&str, u8, &[u8])]) -> TestServer {
+    let (mut s, left_out) = start_with(archive(defaults), 64, disk);
+    assert_eq!(left_out, []);
+    let result = s.mount_settings(|name, why| panic!("{name:?} {why:?}"));
+    assert_eq!(result, Ok(()));
+    s
+}
+
+const DEFAULTS: &[(&str, u8, &[u8])] = &[
+    ("etc/name", b'0', b"default"),
+    ("etc/other", b'0', b"other"),
+    ("etc/shell/colors", b'0', b"red"),
+    ("etc/shell/keys", b'0', b"abc"),
+    ("etc/old/a", b'0', b"a"),
+];
+
+impl TestServer {
+    /// Replaces a file's contents.
+    fn set(&mut self, at: u64, path: &str, contents: &str) {
+        let f = self.o(at, path, NEW | flags::TRUNCATE).unwrap();
+        self.put(f, 0, contents.as_bytes()).unwrap();
+        self.close(0, f).unwrap();
+    }
+
+    fn sorted(&mut self, path: &str) -> Vec<String> {
+        let mut names = self.ls(1, path);
+        names.sort();
+        names
+    }
+
+    fn delete(&mut self, path: &str) -> Result<(), Failure> {
+        let kind = match path.ends_with('/') {
+            true => node::DIRECTORY,
+            false => node::FILE,
+        };
+        self.remove(0, 1, path.trim_end_matches('/').as_bytes(), kind, 9)
+    }
+
+    fn move_setting(&mut self, old: &str, new: &str) -> Result<(), Failure> {
+        self.rename(0, (1, old.as_bytes()), (1, new.as_bytes()), 9)
+    }
+}
+
+#[test]
+fn changed_settings_stay() {
+    let disk = new_disk();
+    let mut s = start_settings(&disk, DEFAULTS);
+    // Changes the middle, so the rest has to come from the default.
+    let f = s.o(1, "name", RW).unwrap();
+    s.put(f, 2, b"F").unwrap();
+    s.set(1, "shell/colors", "blue");
+    s.set(1, "shell/new", "x");
+    s.delete("shell/keys").unwrap();
+    // None of that is in `/var`, and nobody there can get in the way.
+    assert!(!s.ls(0, "").contains(&".etc".into()));
+    assert_eq!(s.o(0, ".etc", NEW), Err(Exists));
+    assert_eq!(s.o(0, ".etc/removed", R), Err(NotFound));
+    s.make("mine", "");
+    assert_eq!(s.mv("mine", ".etc"), Err(Exists));
+
+    // An update has other defaults.
+    let update: &[(&str, u8, &[u8])] = &[
+        ("etc/name", b'0', b"better default"),
+        ("etc/other", b'0', b"better other"),
+        ("etc/shell/colors", b'0', b"green"),
+        ("etc/shell/keys", b'0', b"xyz"),
+        ("etc/shell/more", b'0', b"more"),
+    ];
+    for defaults in [DEFAULTS, update, DEFAULTS] {
+        let is_update = defaults.len() == update.len() && defaults[0] == update[0];
+        let mut s = start_settings(&disk, defaults);
+        assert_eq!(s.contents(1, "name"), Ok("deFault".into()));
+        let other = if is_update { "better other" } else { "other" };
+        assert_eq!(s.contents(1, "other"), Ok(other.into()));
+        assert_eq!(s.contents(1, "shell/colors"), Ok("blue".into()));
+        let more: &[&str] = if is_update { &["more"] } else { &[] };
+        assert_eq!(s.sorted("shell"), [&["colors"], more, &["new"]].concat());
+    }
+}
+
+#[test]
+fn removed_settings_stay_away() {
+    let disk = new_disk();
+    let mut s = start_settings(&disk, DEFAULTS);
+    s.delete("old/a").unwrap();
+    s.delete("old/").unwrap();
+    s.set(1, "name", "changed");
+    s.delete("name").unwrap();
+    // A new one in its place has nothing from the default.
+    s.make_directory(0, 1, b"old", 9).unwrap();
+    s.set(1, "old/b", "b");
+    let mut s = start_settings(&disk, DEFAULTS);
+    assert_eq!(s.sorted(""), ["old", "other", "shell"]);
+    assert_eq!(s.sorted("old"), ["b"]);
+    // That one can go for good.
+    s.delete("old/b").unwrap();
+    s.delete("old/").unwrap();
+    let mut s = start_settings(&disk, DEFAULTS);
+    assert_eq!(s.sorted(""), ["other", "shell"]);
+}
+
+#[test]
+fn moved_settings() {
+    let disk = new_disk();
+    let mut s = start_settings(&disk, DEFAULTS);
+    s.move_setting("name", "shell/colors").unwrap();
+    s.move_setting("shell/keys", "keys").unwrap();
+    // Some of it is only in the image.
+    assert_eq!(s.move_setting("shell", "sh"), Err(Elsewhere));
+    s.make_directory(0, 1, b"mine", 9).unwrap();
+    s.set(1, "mine/a", "a");
+    s.move_setting("mine", "ours").unwrap();
+    assert_eq!(s.rename(0, (1, b"keys"), (0, b"keys"), 9), Err(Elsewhere));
+    s.make("v", "");
+    assert_eq!(s.rename(0, (0, b"v"), (1, b"v"), 9), Err(Elsewhere));
+    for _ in 0..2 {
+        assert_eq!(s.sorted(""), ["keys", "old", "other", "ours", "shell"]);
+        assert_eq!(s.sorted("shell"), ["colors"]);
+        assert_eq!(s.contents(1, "shell/colors"), Ok("default".into()));
+        assert_eq!(s.contents(1, "keys"), Ok("abc".into()));
+        assert_eq!(s.contents(1, "ours/a"), Ok("a".into()));
+        s = start_settings(&disk, DEFAULTS);
+    }
+    // What took the place of a default doesn't uncover it.
+    s.delete("shell/colors").unwrap();
+    let mut s = start_settings(&disk, DEFAULTS);
+    assert_eq!(s.sorted("shell"), [""; 0]);
+}
+
+#[test]
+fn settings_of_another_kind() {
+    let disk = new_disk();
+    let mut s = start_settings(&disk, DEFAULTS);
+    s.delete("name").unwrap();
+    s.make_directory(0, 1, b"name", 9).unwrap();
+    s.set(1, "name/x", "x");
+    s.set(1, "later", "mine");
+    drop(s);
+    let update: &[(&str, u8, &[u8])] =
+        &[("etc/name", b'0', b"default"), ("etc/later/a", b'0', b"a")];
+    let mut s = start_settings(&disk, update);
+    assert_eq!(s.contents(1, "name/x"), Ok("x".into()));
+    assert_eq!(s.contents(1, "later"), Ok("mine".into()));
+    s.delete("later").unwrap();
+    let mut s = start_settings(&disk, update);
+    assert_eq!(s.sorted(""), ["name"]);
+}
+
+#[test]
+fn removed_settings_stay_while_open() {
+    let disk = new_disk();
+    let mut s = start_settings(&disk, DEFAULTS);
+    let f = s.o(1, "name", RW).unwrap();
+    s.delete("name").unwrap();
+    s.put(f, 0, b"D").unwrap();
+    assert_eq!(s.get(0, f, 0, 10).unwrap(), b"Default");
+    s.close(0, f).unwrap();
+    let mut s = start_settings(&disk, DEFAULTS);
+    assert_eq!(s.contents(1, "name"), Err(NotFound));
+}
+
+#[test]
+fn a_power_cut_harms_no_settings() {
+    for writes in 0.. {
+        let disk = new_disk();
+        drop(start_settings(&disk, DEFAULTS));
+        disk.left.set(writes);
+        let mut s = start_settings(&disk, DEFAULTS);
+        s.set(1, "shell/new", "x");
+        let f = s.o(1, "name", RW).unwrap();
+        s.put(f, 2, b"F").unwrap();
+        s.delete("shell/keys").unwrap();
+        s.move_setting("other", "shell/colors").unwrap();
+        s.settle(5000).unwrap();
+        let was_enough = disk.left.get() > 0;
+        disk.left.set(usize::MAX);
+
+        let mut s = start_settings(&disk, DEFAULTS);
+        let name = s.contents(1, "name").unwrap();
+        assert!(
+            ["default", "deFault"].contains(&&name[..]),
+            "{writes}: {name:?}"
+        );
+        let keys = s.contents(1, "shell/keys");
+        assert!(
+            [Ok("abc".into()), Err(NotFound)].contains(&keys),
+            "{writes}: {keys:?}"
+        );
+        // One of them always has it.
+        let colors = s.contents(1, "shell/colors").unwrap();
+        let other = s.contents(1, "other");
+        assert!(
+            ["red", "other"].contains(&&colors[..]),
+            "{writes}: {colors:?}"
+        );
+        assert!(
+            colors == "other" || other == Ok("other".into()),
+            "{writes}: {other:?}"
+        );
+        // It still takes changes.
+        s.set(1, "name", "again");
+        s.delete("old/a").unwrap();
+        let mut s = start_settings(&disk, DEFAULTS);
+        assert_eq!(s.contents(1, "name"), Ok("again".into()));
+        assert_eq!(s.ls(1, "old"), [""; 0]);
+        if was_enough {
+            assert!(writes > 10);
+            assert_eq!((&name[..], &colors[..]), ("deFault", "other"));
+            assert_eq!((keys, other), (Err(NotFound), Err(NotFound)));
+            return;
+        }
+    }
 }
