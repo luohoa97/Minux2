@@ -1754,6 +1754,53 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // The file manager draws the desktop, and sees new files without being told.
+    Test {
+        name: "lxqt-desktop",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            // The home folder.
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "c p spc slash u s r slash s h a r e slash a p p l i c a t i o n s slash n e t s u r f dot d e s k t o p spc shift-d e s k t o p ret",
+            ),
+            Pixel(62, 140, 0x1e_98_d8),
+            Point(69, 140),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            // It asks first, and Enter means yes.
+            Pixel(700, 400, 0xef_ef_ef),
+            Keys("ret"),
+            Log("launcher: started netsurf"),
+            // A second one asks the first for a window, and ends.
+            Point(69, 45),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started pcmanfm-qt"),
+            Pixel(450, 276, 0x3c_8c_e6),
+            Log("launcher: pcmanfm-qt ended"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // A program that the user installs is in the menu right away, and an update keeps what the
     // user allowed.
     Test {
