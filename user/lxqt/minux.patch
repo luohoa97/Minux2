@@ -212,7 +212,7 @@ index 21fdf06..6e566bb 100644
  }
  
 diff --git a/libfm-qt/src/core/basicfilelauncher.cpp b/libfm-qt/src/core/basicfilelauncher.cpp
-index cf08d3b..039f0da 100644
+index cf08d3b..cd30658 100644
 --- a/libfm-qt/src/core/basicfilelauncher.cpp
 +++ b/libfm-qt/src/core/basicfilelauncher.cpp
 @@ -1,4 +1,6 @@
@@ -222,7 +222,7 @@ index cf08d3b..039f0da 100644
  #include "fileinfojob.h"
  #include "mountoperation.h"
  
-@@ -211,17 +213,20 @@ int BasicFileLauncher::ask(const char* /* msg */, char* const* /* btn_labels */,
+@@ -211,17 +213,29 @@ int BasicFileLauncher::ask(const char* /* msg */, char* const* /* btn_labels */,
  }
  
  bool BasicFileLauncher::launchWithApp(GAppInfo* app, const FilePathList& paths, GAppLaunchContext* ctx) {
@@ -232,23 +232,32 @@ index cf08d3b..039f0da 100644
 -        uris = g_list_prepend(uris, uri.release());
 -    }
 -    uris = g_list_reverse(uris);
-+    // Minux: the launcher starts it, by its name. It can't hand over files yet.
++    // Minux: the launcher starts it, by its name. This hands over one file with it, so there is
++    // one window for each.
      GErrorPtr err;
 -    // don't call g_app_info_launch_uris(app, uris, ctx, &err) because
 -    // it uses the hard-coded terminal list of GLib -> gdesktopappinfo.c
 -    bool ret = bool(fm_app_info_launch_uris(app, uris, ctx, &err));
 -    g_list_free_full(uris, g_free);
-+    bool ret = false;
-+    if(!paths.empty()) {
-+        QString msg = QObject::tr("Minux can't open files with other programs yet.");
-+        err = GErrorPtr{G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, msg};
-+    }
-+    else {
-+        CStrPtr name{g_path_get_basename(g_app_info_get_executable(app))};
++    CStrPtr name{g_path_get_basename(g_app_info_get_executable(app))};
++    bool ret = true;
++    if(paths.empty()) {
 +        ret = launch(name.get()) == 0;
-+        if(!ret) {
-+            err = GErrorPtr{G_IO_ERROR, g_io_error_from_errno(errno), QString::fromUtf8(g_strerror(errno))};
++    }
++    for(const auto& path : paths) {
++        auto local = path.localPath();
++        if(!local) {
++            errno = ENOTSUP;
 +        }
++        ret = local && launch_with_file(name.get(), local.get()) == 0;
++        if(!ret) {
++            break;
++        }
++    }
++    if(!ret) {
++        const QString why = errno == ENOTSUP ? QObject::tr("This program doesn't open files.")
++                                             : QString::fromUtf8(g_strerror(errno));
++        err = GErrorPtr{G_IO_ERROR, g_io_error_from_errno(errno), why};
 +    }
      if(!ret) {
          // FIXME: show error for all files

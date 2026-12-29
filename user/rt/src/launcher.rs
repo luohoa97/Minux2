@@ -1,11 +1,24 @@
 //! How a panel or a menu asks the launcher for a program. It can only say a name. What the program
 //! gets is up to its file of needs, and the one who asked gets nothing of it.
+//!
+//! A file manager can hand over one file with it. That's a capability for the file, and not a
+//! path, so nobody can have a program open what they can't open themselves.
 
-use crate::{Endpoint, Message};
-use abi::Error;
+use crate::{Endpoint, Extra, Message};
+use abi::{Error, rights};
 
 /// Starts a program. The words are its name, with zeros after it.
 const OPEN: u64 = 1;
+
+/// The same with a file, whose grant comes along. The program starts once the launcher knows the
+/// file's name, so the first word of the answer is a number for [`NAME`].
+const OPEN_FILE: u64 = 2;
+/// Adds the words to the file's name, up to the first zero. That starts the program. The number
+/// is in the label's upper half.
+const NAME: u64 = 3;
+
+/// The longest name of a file, in bytes.
+pub const MAX_FILE_NAME: usize = 255;
 
 /// The longest name of a program.
 pub const MAX_NAME: usize = 32;
@@ -18,40 +31,119 @@ pub enum Answer {
     Unknown,
     /// It can't start now, for example because there isn't enough memory.
     Failed,
+    /// Its file of needs doesn't say that it opens files.
+    TakesNoFile,
 }
 
-/// Starts this program, whether it already runs or not.
-pub fn open(launcher: Endpoint, name: &str) -> Result<Answer, Error> {
+impl Answer {
+    fn new(label: u64) -> Self {
+        match label {
+            0 => Self::Started,
+            1 => Self::Unknown,
+            3 => Self::TakesNoFile,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// Text in the words of a message, with zeros after it.
+fn words_of(text: &[u8]) -> [u64; 4] {
     let mut bytes = [0; MAX_NAME];
-    let Some(start) = bytes.get_mut(..name.len()) else {
-        return Ok(Answer::Unknown);
-    };
-    start.copy_from_slice(name.as_bytes());
+    bytes[..text.len()].copy_from_slice(text);
     let mut words = [0; 4];
     for (word, bytes) in words.iter_mut().zip(bytes.as_chunks().0) {
         *word = u64::from_le_bytes(*bytes);
     }
+    words
+}
+
+fn text_of(words: [u64; 4]) -> [u8; MAX_NAME] {
+    let mut bytes = [0; MAX_NAME];
+    for (bytes, word) in bytes.as_chunks_mut().0.iter_mut().zip(words) {
+        *bytes = word.to_le_bytes();
+    }
+    bytes
+}
+
+/// Starts this program, whether it already runs or not.
+pub fn open(launcher: Endpoint, name: &str) -> Result<Answer, Error> {
+    if name.len() > MAX_NAME {
+        return Ok(Answer::Unknown);
+    }
+    let words = words_of(name.as_bytes());
     let answer = launcher.call(Message { label: OPEN, words })?;
-    Ok(match answer.label {
-        0 => Answer::Started,
-        1 => Answer::Unknown,
-        _ => Answer::Failed,
-    })
+    Ok(Answer::new(answer.label))
+}
+
+/// Starts this program with a file. `grant` is for that file, and the program gets as much of it
+/// as it needs. `file` is only its name, without a directory.
+pub fn open_file(
+    launcher: Endpoint,
+    name: &str,
+    grant: Endpoint,
+    file: &[u8],
+) -> Result<Answer, Error> {
+    if name.len() > MAX_NAME {
+        return Ok(Answer::Unknown);
+    }
+    let request = Message {
+        label: OPEN_FILE,
+        words: words_of(name.as_bytes()),
+    };
+    let extra = Extra {
+        send: Some((grant.0, rights::SEND)),
+        accept: false,
+    };
+    let mut answer = launcher.call_with(request, extra)?.message;
+    let number = answer.words[0];
+    let mut left = file;
+    while Answer::new(answer.label) == Answer::Started {
+        let (piece, rest) = left.split_at(left.len().min(MAX_NAME));
+        answer = launcher.call(Message {
+            label: NAME | number << 32,
+            words: words_of(piece),
+        })?;
+        // A full message has no zero, so the end comes in another one.
+        if piece.len() < MAX_NAME {
+            break;
+        }
+        left = rest;
+    }
+    Ok(Answer::new(answer.label))
+}
+
+/// What someone asks the launcher for.
+pub enum Request {
+    Open(Asked),
+    /// The file's grant came with the message.
+    OpenFile(Asked),
+    /// More of a file's name.
+    Name {
+        number: u32,
+        text: [u8; MAX_NAME],
+    },
+}
+
+impl Request {
+    /// Returns nothing if the message asks for something else.
+    pub fn new(message: Message) -> Option<Self> {
+        let text = text_of(message.words);
+        match message.label {
+            OPEN => Some(Self::Open(Asked(text))),
+            OPEN_FILE => Some(Self::OpenFile(Asked(text))),
+            label if label & u64::from(u32::MAX) == NAME => Some(Self::Name {
+                number: (label >> 32) as u32,
+                text,
+            }),
+            _ => None,
+        }
+    }
 }
 
 /// The name of a program that someone asked for.
 pub struct Asked([u8; MAX_NAME]);
 
 impl Asked {
-    /// Returns nothing if the message asks for something else.
-    pub fn new(message: Message) -> Option<Self> {
-        let mut bytes = [0; MAX_NAME];
-        for (bytes, word) in bytes.as_chunks_mut().0.iter_mut().zip(message.words) {
-            *bytes = word.to_le_bytes();
-        }
-        (message.label == OPEN).then_some(Self(bytes))
-    }
-
     /// Returns nothing if that can't be a name.
     pub fn name(&self) -> Option<&str> {
         let end = self.0.iter().position(|byte| *byte == 0);

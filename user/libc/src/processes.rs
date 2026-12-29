@@ -60,6 +60,7 @@ const ECHILD: i32 = 10;
 const ENOMEM: i32 = 12;
 const EACCES: i32 = 13;
 const EILSEQ: i32 = 84;
+const ENOTSUP: i32 = 95;
 
 /// This program, and the group that it's in. Every program is number 1 for itself.
 pub const OWN_GROUP: i32 = 1;
@@ -720,14 +721,23 @@ fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Re
 pub enum NotStarted {
     /// No installed program with a window has this name.
     Unknown,
+    /// Its needs don't say that it opens files.
+    TakesNoFile,
     /// The number is an error of C.
     Failed(i32),
 }
 
 /// Starts an installed program that opens windows, for someone who only knows its name. It
-/// has no terminal and no arguments. `more` is for its environment, as `NAME=value`. Programs of
+/// has no terminal. `more` is for its environment, as `NAME=value`. Programs of
 /// the system come before those that the user installed.
-pub fn start_program(name: &str, more: &[String]) -> Result<(), NotStarted> {
+///
+/// Its only argument is the file, if there is one: a name and a grant for it. The program gets as
+/// much of that as its needs say for an argument.
+pub fn start_program(
+    name: &str,
+    more: &[String],
+    file: Option<(&str, Endpoint)>,
+) -> Result<(), NotStarted> {
     let _lock = hold();
     let path = [b"/", PROGRAMS, name.as_bytes()].concat();
     let path = Name::new(&path).map_err(|_| NotStarted::Unknown)?;
@@ -736,14 +746,28 @@ pub fn start_program(name: &str, more: &[String]) -> Result<(), NotStarted> {
         Err(_) => installed(name).ok_or(NotStarted::Unknown)?,
     };
     let needs = str::from_utf8(&text).ok().map(Needs::parse);
-    if !matches!(needs, Some(Ok(needs)) if needs.window) {
+    let Some(Ok(needs)) = needs.filter(|needs| matches!(needs, Ok(needs) if needs.window)) else {
         return Err(NotStarted::Unknown);
+    };
+    // The same place as for files from the picker.
+    let file = file.map(|(name, grant)| (alloc::format!("/picked/given/{name}"), grant));
+    let mut arguments = Vec::from([String::from(name)]);
+    arguments.extend(file.iter().map(|(path, _)| path.clone()));
+    if file.is_some() {
+        let words: Vec<_> = arguments.iter().map(String::as_str).collect();
+        let mut takes = false;
+        needs.files_in(&words, |_, mode| {
+            takes |= matches!(mode, Mode::Read | Mode::Write);
+        });
+        if !takes {
+            return Err(NotStarted::TakesNoFile);
+        }
     }
     let nothing = Rc::new(Open::new(What::Null, true, true));
     let environment = start::page().environment();
     let command = Command {
         name: path,
-        arguments: Vec::from([String::from(name)]),
+        arguments,
         environment: environment
             .filter_map(|text| text.to_str().ok())
             .chain(more.iter().map(String::as_str))
@@ -754,7 +778,15 @@ pub fn start_program(name: &str, more: &[String]) -> Result<(), NotStarted> {
         unknown: None,
         terminal: None,
     };
-    spawn(command).map(|_| ()).map_err(NotStarted::Failed)
+    if let Some((path, grant)) = &file {
+        files::mount_again(path, *grant).map_err(|why| NotStarted::Failed(why as i32))?;
+    }
+    let result = spawn(command);
+    // The program has its own capability by now.
+    if let Some((path, _)) = &file {
+        files::unmount(path);
+    }
+    result.map(|_| ()).map_err(NotStarted::Failed)
 }
 
 /// A program that the user installed, and what it says that it needs.
@@ -1657,14 +1689,50 @@ extern "C" fn pidfd_open(process: i32, flags: u32) -> i32 {
     descriptors::add_new(What::Process(process), flags as i32)
 }
 
+/// A program that another one started has it, and a service finds it by name.
+fn launcher() -> Option<Endpoint> {
+    let own = start::capability(LAUNCHER).map(Endpoint);
+    own.or_else(|_| look_up(LAUNCHER)).ok()
+}
+
+/// # Safety
+/// `name` and `path` must be C strings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn launch_with_file(name: *const c_char, path: *const c_char) -> i32 {
+    let _lock = hold();
+    let Some(launcher) = launcher() else {
+        return set_errno(ENOSYS);
+    };
+    // SAFETY: the caller guarantees it.
+    let (name, path) = unsafe { (CStr::from_ptr(name), CStr::from_ptr(path)) };
+    let Ok(name) = name.to_str() else {
+        return set_errno(EILSEQ);
+    };
+    let path = match Name::current().join(path.to_bytes()) {
+        Ok(path) => path,
+        Err(why) => return set_errno(why as i32),
+    };
+    // The launcher leaves out what the program doesn't need.
+    let Some(grant) = share_file(&path, CHANGE) else {
+        return set_errno(Failure::NotFound as i32);
+    };
+    let file = path.get().rsplit(|&byte| byte == b'/').next();
+    let result = launcher::open_file(launcher, name, grant, file.unwrap_or_default());
+    let _ = delete(grant.0);
+    match result {
+        Ok(Answer::Started) => 0,
+        Ok(Answer::Unknown) => set_errno(Failure::NotFound as i32),
+        Ok(Answer::TakesNoFile) => set_errno(ENOTSUP),
+        _ => set_errno(Failure::TryAgain as i32),
+    }
+}
+
 /// # Safety
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn launch(name: *const c_char) -> i32 {
     let _lock = hold();
-    // A program that another one started has it, and a service finds it by name.
-    let own = start::capability(LAUNCHER).map(Endpoint);
-    let Ok(launcher) = own.or_else(|_| look_up(LAUNCHER)) else {
+    let Some(launcher) = launcher() else {
         return set_errno(ENOSYS);
     };
     // SAFETY: the caller guarantees it.

@@ -6,6 +6,7 @@
 use crate::{Distro, Entry, Result, add_missing, built, entries, gtk, programs, qt, root};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -255,12 +256,41 @@ pub fn parts() -> Result<Parts> {
     // Something to do on it.
     let everyday = programs::parts(&tools, &tree, &ours.join("glue"))?;
     add_missing(&mut usr, &everyday);
+    let list = opened_by(&usr);
+    replace(&mut usr, vec![list]);
     Ok(Parts {
         usr,
         etc,
         programs,
         others,
     })
+}
+
+/// The programs for each type of file, which is what `update-desktop-database` makes.
+fn opened_by(usr: &[Entry]) -> Entry {
+    let mut programs = BTreeMap::<&str, Vec<&str>>::new();
+    for entry in usr {
+        let name = entry.path.strip_prefix("share/applications/");
+        let name = name.filter(|name| name.ends_with(".desktop"));
+        let text = entry.contents.as_deref().map(str::from_utf8);
+        let (Some(name), Some(Ok(text))) = (name, text) else {
+            continue;
+        };
+        let types = text.lines().find_map(|line| line.strip_prefix("MimeType="));
+        for kind in types.unwrap_or_default().split(';') {
+            if !kind.trim().is_empty() {
+                programs.entry(kind.trim()).or_default().push(name);
+            }
+        }
+    }
+    let mut text = String::from("[MIME Cache]\n");
+    for (kind, names) in programs {
+        text += &format!("{kind}={};\n", names.join(";"));
+    }
+    Entry {
+        path: "share/applications/mimeinfo.cache".into(),
+        contents: Some(text.into()),
+    }
 }
 
 pub fn below(directory: &str, mut entries: Vec<Entry>) -> Vec<Entry> {
