@@ -839,6 +839,8 @@ impl Init {
         let mut fits = page.argument(service.name);
         fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
+            let full = value.starts_with("~/").then(|| full_path(self.user, value));
+            let value = full.as_ref().map_or(*value, Text::as_str);
             fits = fits.and(page.variable(name, value));
         }
         let user = self.user.filter(|_| service.when == When::LoggedIn);

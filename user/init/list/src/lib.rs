@@ -21,7 +21,7 @@
 //! | `use ROLE NAME` | It may call that service, and calls it `ROLE` |
 //! | `shares` | It may pass those on to programs that it starts |
 //! | `takes-users-along` | The programs that use it end when it does |
-//! | `env NAME VALUE` | An environment variable. The value is the rest of the line |
+//! | `env NAME VALUE` | An environment variable. The value is the rest of the line, and can start with `~/` for the user's home |
 //! | `user` | It works for the one who is logged in, and only runs while someone is. That sets `HOME`, `USER`, `USER_ID` and `PWD`, and gives it no files |
 //! | `login-screen` | It only runs while nobody is logged in |
 //! | `forgets` | It starts again when a user logs out, with all that use it, so that the next one finds nothing of theirs |

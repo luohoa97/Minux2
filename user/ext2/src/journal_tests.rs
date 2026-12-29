@@ -120,6 +120,24 @@ fn many_random_changes_with_a_journal() {
     }
 }
 
+#[test]
+fn removes_what_was_just_written() {
+    let mut disk = with_journal(SIZE);
+    // As many as the file service has. Most of them have data that isn't on the disk yet.
+    let mut slots = vec![Slot::EMPTY; 256];
+    let mut fs = Ext2::open(&mut disk, SIZE, &mut slots).unwrap();
+    let before = fs.count_free().unwrap();
+    for blocks in (16..1024).step_by(48) {
+        let file = fs.create(ROOT, b"file", false, 0).unwrap();
+        write_all(&mut fs, file, 0, &pattern(blocks * BLOCK, blocks)).unwrap();
+        assert_eq!(fs.remove(ROOT, b"file", 0), Ok(file));
+        assert_eq!(fs.free(file, 0), Ok(()), "{blocks} blocks");
+        assert_eq!(fs.count_free().unwrap(), before);
+    }
+    fs.settle(0).unwrap();
+    assert_clean(&disk, "journal-just-written");
+}
+
 /// Names, and what is in those that are files.
 type Contents = Vec<(Vec<u8>, Vec<u8>)>;
 

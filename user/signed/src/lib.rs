@@ -1,4 +1,4 @@
-//! Decides which versions of a system a computer takes.
+//! Decides which versions of a system a computer takes, and checks who made a program.
 //!
 //! Whoever makes a distro signs each version with a private key, and computers that have
 //! the distro know the public one. A signature is a short text: a statement about the
@@ -12,6 +12,9 @@
 //! signature 09af…
 //! ```
 //!
+//! The first line says what it's [`About`], so that nobody can use a signature for something
+//! else than what it was made for.
+//!
 //! This can't stop someone who can write to the disk directly. They could also change
 //! which key it trusts, or the bootloader.
 
@@ -20,8 +23,28 @@
 use core::fmt;
 use ed25519_compact::{PublicKey, Signature};
 
-/// Nothing else that anyone signs with the same key starts like this.
-const START: &str = "minux version\n";
+/// What someone signed. The same key can be for all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum About {
+    /// A version of a system.
+    Version,
+    /// A `.hatpak`, which has one program.
+    Program,
+    /// The list of the programs in a repository.
+    Repository,
+}
+
+impl About {
+    /// No other kind starts like this.
+    fn start(self) -> &'static str {
+        match self {
+            Self::Version => "minux version\n",
+            Self::Program => "minux program\n",
+            Self::Repository => "minux repository\n",
+        }
+    }
+}
+
 const LAST: &str = "signature ";
 
 /// A public key.
@@ -65,7 +88,16 @@ impl core::error::Error for Refusal {}
 impl<'a> Statement<'a> {
     /// Reads a signature without checking it.
     pub fn read(text: &'a str) -> Option<Self> {
-        Some(split(text)?.1)
+        Some(split(About::Version, text)?.1)
+    }
+
+    /// Checks only that this key signed it.
+    pub fn signed_by(key: &Key, about: About, text: &'a str) -> Result<Self, Refusal> {
+        let (signed, statement, signature) = split(about, text).ok_or(Refusal::Nonsense)?;
+        PublicKey::new(*key)
+            .verify(signed, &Signature::new(signature))
+            .map_err(|_| Refusal::Untrusted)?;
+        Ok(statement)
     }
 
     /// Whether a computer takes the version with this title and hash as an update. It
@@ -77,10 +109,7 @@ impl<'a> Statement<'a> {
         title: &str,
         hash: &[u8; 32],
     ) -> Result<Self, Refusal> {
-        let (signed, statement, signature) = split(text).ok_or(Refusal::Nonsense)?;
-        PublicKey::new(*key)
-            .verify(signed, &Signature::new(signature))
-            .map_err(|_| Refusal::Untrusted)?;
+        let statement = Self::signed_by(key, About::Version, text)?;
         if statement.title != title || statement.hash != *hash {
             return Err(Refusal::Different);
         }
@@ -92,11 +121,14 @@ impl<'a> Statement<'a> {
 }
 
 /// The part that is signed, what it says, and the signature.
-fn split(text: &str) -> Option<(&str, Statement<'_>, [u8; 64])> {
+fn split(about: About, text: &str) -> Option<(&str, Statement<'_>, [u8; 64])> {
     let at = text.rfind(LAST)?;
     let (signed, last) = text.split_at(at);
     let signature = from_hex(last.strip_prefix(LAST)?.strip_suffix('\n')?)?;
-    let mut lines = signed.strip_prefix(START)?.strip_suffix('\n')?.split('\n');
+    let mut lines = signed
+        .strip_prefix(about.start())?
+        .strip_suffix('\n')?
+        .split('\n');
     let statement = Statement {
         title: lines.next()?.strip_prefix("title ")?,
         number: lines.next()?.strip_prefix("number ")?.parse().ok()?,
@@ -123,7 +155,7 @@ pub fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
 mod sign {
     extern crate alloc;
 
-    use super::{Key, LAST, START, Statement};
+    use super::{About, Key, LAST, Statement};
     use alloc::{format, string::String};
     use ed25519_compact::{KeyPair, Seed};
 
@@ -136,8 +168,13 @@ mod sign {
     }
 
     impl Statement<'_> {
-        /// Nothing if the title has more than one line.
+        /// Signs a version. Nothing if the title has more than one line.
         pub fn sign(&self, private: &[u8; 32]) -> Option<String> {
+            self.sign_as(About::Version, private)
+        }
+
+        /// The same for anything.
+        pub fn sign_as(&self, about: About, private: &[u8; 32]) -> Option<String> {
             let Self {
                 title,
                 number,
@@ -147,7 +184,8 @@ mod sign {
                 return None;
             }
             let hash = to_hex(hash);
-            let mut text = format!("{START}title {title}\nnumber {number}\nhash {hash}\n");
+            let start = about.start();
+            let mut text = format!("{start}title {title}\nnumber {number}\nhash {hash}\n");
             let keys = KeyPair::from_seed(Seed::new(*private));
             let signature = keys.sk.sign(&text, None);
             text += &format!("{LAST}{}\n", to_hex(&*signature));
@@ -207,6 +245,24 @@ mod tests {
         }
         assert!(check(&(text.clone() + "\n"), 0).is_err());
         assert!(check(&text.replace("number 5\n", "number 5\nnumber 9\n"), 0).is_err());
+    }
+
+    #[test]
+    fn keeps_kinds_apart() {
+        let key = public_key(&PRIVATE);
+        let statement = Statement {
+            title: "A 1",
+            number: 5,
+            hash: HASH,
+        };
+        let all = [About::Version, About::Program, About::Repository];
+        for signed in all {
+            let text = statement.sign_as(signed, &PRIVATE).unwrap();
+            for about in all {
+                let found = Statement::signed_by(&key, about, &text);
+                assert_eq!(found.is_ok(), signed == about);
+            }
+        }
     }
 
     #[test]
