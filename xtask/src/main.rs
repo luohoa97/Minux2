@@ -126,6 +126,30 @@ const TESTS: &[Test] = &[
             "page fault (vector 14, error 0x3)",
         ],
     },
+    Test {
+        name: "yield",
+        exit: SUCCESS,
+        output: &["test yield: ok"],
+    },
+    Test {
+        name: "preempt",
+        exit: SUCCESS,
+        output: &["test preempt: ok"],
+    },
+    Test {
+        name: "thread-reuse",
+        exit: SUCCESS,
+        output: &["test thread-reuse: ok"],
+    },
+    Test {
+        name: "stack-overflow",
+        exit: FAILURE,
+        output: &[
+            "running on the double-fault stack",
+            "thread 1 overflowed its stack",
+            "double fault (vector 8, error 0x0)",
+        ],
+    },
 ];
 
 fn main() -> ExitCode {

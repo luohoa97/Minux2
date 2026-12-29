@@ -6,7 +6,7 @@
 
 use crate::{
     gdt::{self, TablePointer},
-    println, timer,
+    println, thread, timer,
 };
 use core::{
     arch::{asm, global_asm},
@@ -173,7 +173,12 @@ pub unsafe fn init() {
 extern "C" fn handle(frame: &mut TrapFrame) {
     match frame.vector {
         BREAKPOINT => println!("breakpoint at {:#x}", frame.rip),
-        TIMER => timer::on_interrupt(),
+        TIMER => {
+            timer::on_interrupt();
+            // The interrupted thread resumes here, with its registers in
+            // `frame`, once every other ready thread has had a turn.
+            thread::yield_now();
+        }
         // Only the timer line is unmasked, so these are glitches. The
         // controller expects no acknowledgement for a spurious interrupt,
         // except that the primary did see the secondary's line.
@@ -188,8 +193,13 @@ fn fatal(frame: &TrapFrame) -> ! {
     if vector == DOUBLE_FAULT && gdt::on_double_fault_stack(&raw const *frame as u64) {
         println!("running on the double-fault stack");
     }
-    if vector == PAGE_FAULT {
-        println!("faulting address {:#x}", fault_address());
+    // A double fault usually starts as a page fault that had no stack to run on.
+    if matches!(vector, PAGE_FAULT | DOUBLE_FAULT) {
+        let address = fault_address();
+        println!("faulting address {address:#x}");
+        if let Some(owner) = thread::guard_page_owner(address) {
+            println!("thread {owner} overflowed its stack");
+        }
     }
     panic!(
         "{} (vector {vector}, error {:#x}) at {:#x}\n{frame:#x?}",
@@ -231,8 +241,8 @@ fn name(vector: u64) -> &'static str {
     }
 }
 
-/// Sleeps until one interrupt has been handled. This is the only place the
-/// kernel turns interrupts on.
+/// Sleeps until one interrupt has been handled. Outside the self-tests, this is
+/// the only place the kernel turns interrupts on.
 pub fn wait_for_interrupt() {
     // SAFETY: the IDT is loaded before the kernel first waits. `sti` takes
     // effect after the next instruction, so no interrupt slips in before `hlt`.
