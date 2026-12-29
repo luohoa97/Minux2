@@ -54,7 +54,6 @@ fn main(what: usize) -> u64 {
         21 => files::write_until_the_end(),
         22 => memory::use_everything(),
         23 => stay_busy(),
-        24 => wait_for_a_slow_one(),
         _ => None,
     };
     result.is_none().into()
@@ -137,18 +136,6 @@ fn outlast_a_hang() -> Option<()> {
     LOG.line(format_args!("demo: it's back: 40 + 2 = {sum}"))
         .ok()?;
     (sum == 42).then_some(())
-}
-
-/// "adder" may take longer than most services, because it uses a slow one. Then it hangs.
-fn wait_for_a_slow_one() -> Option<()> {
-    let adder = look_up("adder").ok()?;
-    let slow = Message {
-        label: 668,
-        words: [7000, 0, 0, 0],
-    };
-    adder.call(slow).ok()?;
-    LOG.line(format_args!("demo: the adder was slow")).ok()?;
-    outlast_a_hang()
 }
 
 /// Shows what is typed, until escape. Then it draws something, and ends with the

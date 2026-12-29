@@ -46,7 +46,8 @@ pool
 calls gpu
 gpu gpu
 forgets
-keep answering
+# A busy computer can hold it up, and with a new one all windows are gone.
+keep answering-slowly
 
 service launcher
 program launcher

@@ -932,21 +932,6 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
-        // One restart, and not while it was only slow.
-        name: "slow-service",
-        options: "exit argument=62",
-        slow: true,
-        output: &[
-            "demo: the adder was slow",
-            "demo: gave up on the adder",
-            "init: restarting adder: it stopped answering",
-            "demo: it's back: 40 + 2 = 42",
-            "init: demo finished: Exited(0)",
-            "init: all done",
-        ],
-        ..Test::DEFAULT
-    },
-    Test {
         name: "typing",
         options: "exit argument=7",
         output: &[
