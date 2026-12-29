@@ -80,7 +80,8 @@ struct Init {
 fn main(argument: usize) -> u64 {
     let (regions, list) = (argument as u64 >> 32, argument as u32);
     let services = match list {
-        0 | 1 => services::NORMAL,
+        0 | 7 => services::CONSOLE,
+        1 => services::NORMAL,
         2 => services::CRASHES,
         4 | 5 => services::BLOOD,
         6 => services::HANGS,
@@ -380,6 +381,7 @@ fn grant_extra(child: Child, region: u64, extra: Extra) -> Result<(), Error> {
         Extra::Log => (copy(init::LOG, rights::ALL, 0)?, rights::WRITE),
         Extra::Ports(first, last) => (narrow(init::PORTS, first, last)?, read_write),
         Extra::Interrupt(line) => (narrow(init::INTERRUPTS, line, line)?, rights::WRITE),
+        Extra::Screen => (copy(init::SCREEN, rights::ALL, 0)?, read_write),
         Extra::OwnSpace => (copy(child.space, rights::ALL, 0)?, rights::WRITE),
         Extra::Memory(frames) => (make_region(region, frames)?, rights::WRITE),
     };

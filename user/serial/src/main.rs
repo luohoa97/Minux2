@@ -6,11 +6,10 @@
 
 use abi::{Error, FRAME_SIZE, kind, rights};
 use rt::{
-    Message, Notification, Received,
-    loader::read_shared,
-    object::{acknowledge, bind, copy, delete, make, port_read, port_write},
-    serial::{OK, REFUSED, WRITE, WRITE_SHARED},
+    Message, Notification,
+    object::{acknowledge, bind, copy, make, port_read, port_write},
     service::{self, CALLS, EXTRAS},
+    text::{self, OK, REFUSED},
 };
 
 rt::entry!(main);
@@ -51,16 +50,13 @@ fn run() -> Result<(), Error> {
     service::ready()?;
     let mut next = CALLS.recv_with(true)?;
     loop {
-        let label = match text(&next, &mut buffer) {
+        let label = match text::take(SPACE, &next, &mut buffer) {
             Some(text) => {
                 port.write(text)?;
                 OK
             }
             None => REFUSED,
         };
-        if let Some(handle) = next.capability {
-            delete(handle)?;
-        }
         let reply = Message {
             label,
             ..Message::default()
@@ -71,28 +67,6 @@ fn run() -> Result<(), Error> {
         };
         next = CALLS.reply_recv_with(reply, extra)?;
     }
-}
-
-/// Copies the text of a request to the buffer.
-fn text<'a>(request: &Received, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
-    let Message { label, words } = request.message;
-    let length = match label & 0xffff_ffff {
-        WRITE => {
-            for (bytes, word) in buffer.as_chunks_mut::<8>().0.iter_mut().zip(words) {
-                *bytes = word.to_le_bytes();
-            }
-            let length = (label >> 32) as usize;
-            (length <= rt::serial::SHORT).then_some(length)?
-        }
-        WRITE_SHARED => {
-            let length = usize::try_from(words[0]).ok()?;
-            let copy = buffer.get_mut(..length)?;
-            read_shared(SPACE, request.capability?, copy).ok()?;
-            length
-        }
-        _ => return None,
-    };
-    Some(&buffer[..length])
 }
 
 impl Port {

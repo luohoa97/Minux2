@@ -1,6 +1,6 @@
 # Minux
 
-A small x86-64 microkernel in Rust. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, and a driver runs the second serial port. There is also a service written in [Blood](https://github.com/anomalyco/blood).
+A small x86-64 microkernel in Rust. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, and drivers run the screen, the keyboard and the second serial port. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
 
@@ -9,7 +9,7 @@ Programs can only use what they hold a capability for. That includes memory, I/O
 You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `curl` and `tar`.
 
 ```sh
-cargo xtask run    # boot in QEMU, serial output in your terminal (quit: Ctrl-A, X)
+cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
 cargo xtask run blood # the same, with the Blood service (x86-64 Linux only)
 cargo xtask test   # boot once per test and check the output and exit code (needs Blood too)
 cargo xtask verify # run the Kani proofs (takes several minutes)
@@ -30,6 +30,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/rt/` | Runtime library for programs: syscalls, the program loader, and how to talk to the services |
 | `user/init/` | The first program. Its service list in `src/services.rs` says what runs and what each program may use |
 | `user/names/`, `user/serial/` | The name server and the serial driver |
+| `user/display/`, `user/keyboard/` | The drivers for the screen (text and rectangles) and a PS/2 keyboard (US layout) |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/libc-shim/` | The C functions that Blood's runtime needs, on top of Minux. Not a whole libc |
@@ -69,4 +70,4 @@ The proofs don't cover asm, page tables, hardware or how `kernel` uses `kcore`. 
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[GPL-3.0-only](LICENSE), except for the font that the display uses: Terminus, under the [SIL Open Font License](user/display/font/OFL.txt).

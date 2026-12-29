@@ -1,7 +1,7 @@
 //! How to talk to the greeter, a service written in Blood.
 
 /// Prints a greeting. The name is in the words, and its length in the label's
-/// upper half, as in [`crate::serial::WRITE`]. Returns the visit's number.
+/// upper half, as in [`crate::text::WRITE`]. Returns the visit's number.
 pub const GREET: u64 = 1;
 /// Returns the sum of 1 to the first word, up to [`MAX_SUM`].
 pub const SUM: u64 = 2;

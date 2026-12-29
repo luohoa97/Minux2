@@ -18,6 +18,17 @@ pub type Capabilities = Table<{ abi::HANDLES }>;
 
 const _: () = assert!(size_of::<Capabilities>() <= FRAME_SIZE as usize);
 
+/// Where the pixels of the screen are.
+#[derive(Clone, Copy)]
+pub struct Screen {
+    /// Physical, and the start of a frame.
+    pub address: u64,
+    pub width: u64,
+    pub height: u64,
+    /// Bytes from one row of pixels to the next.
+    pub row: u64,
+}
+
 /// Everything the kernel needs to manage memory after boot.
 pub struct Kernel {
     pub objects: Objects<'static>,
@@ -25,6 +36,7 @@ pub struct Kernel {
     /// kernel half.
     space: AddressSpace,
     memory: DirectMap,
+    screen: Option<Screen>,
 }
 
 static mut KERNEL: Option<Kernel> = None;
@@ -39,7 +51,7 @@ pub fn with<T>(f: impl FnOnce(&mut Kernel) -> T) -> T {
 
 /// Ends the boot allocator, and turns all free memory into regions of untyped
 /// memory. Calls `region` with each.
-pub fn take_over(memory: Memory, mut region: impl FnMut(ObjectId, usize)) {
+pub fn take_over(memory: Memory, screen: Option<Screen>, mut region: impl FnMut(ObjectId, usize)) {
     /// Smaller pieces aren't worth a handle. They stay unused.
     const WORTH_IT: usize = 64;
     let mut objects = Objects::new(memory.records);
@@ -55,6 +67,7 @@ pub fn take_over(memory: Memory, mut region: impl FnMut(ObjectId, usize)) {
         objects,
         space: memory.space,
         memory: memory.direct_map,
+        screen,
     };
     // SAFETY: as in `with`.
     unsafe { (&raw mut KERNEL).write(Some(kernel)) };
@@ -193,10 +206,42 @@ impl Kernel {
         if !paging::is_user_page(page) {
             return Err(Error::BadArgument);
         }
+        let mut space = self.space(space);
+        let screen = space.is_screen(page);
         // SAFETY: it's a program's page, so the kernel doesn't use it.
-        let frame = unsafe { self.space(space).unmap(page) };
-        self.release_frame(frame.ok_or(Error::BadArgument)?);
+        let frame = unsafe { space.unmap(page) }.ok_or(Error::BadArgument)?;
+        if !screen {
+            self.release_frame(frame);
+        }
         Ok(())
+    }
+
+    /// The screen that the current program's capability is for.
+    pub fn screen(&self, handle: u64, needed: Rights) -> Result<Screen, Error> {
+        self.check_device(handle, needed, |object| object == Object::Screen)?;
+        self.screen.ok_or(Error::NoDevice)
+    }
+
+    /// Maps a page of a screen's pixels for a program.
+    pub fn map_screen(
+        &mut self,
+        space: ObjectId,
+        screen: Screen,
+        page: u64,
+        number: u64,
+    ) -> Result<(), Error> {
+        let pages = (screen.row * screen.height).div_ceil(FRAME_SIZE);
+        if !paging::is_user_page(page) || number >= pages {
+            return Err(Error::BadArgument);
+        }
+        let frame = Frame::containing(screen.address + number * FRAME_SIZE);
+        // SAFETY: the bootloader keeps the screen apart from usable memory, and
+        // the kernel never touches it.
+        unsafe {
+            self.space(space)
+                .map_with_tables(page, frame, Access::Screen)
+        }
+        .map_err(map_error)
     }
 
     pub fn map_table(

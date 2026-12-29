@@ -3,12 +3,14 @@
 
 #![no_std]
 
+pub mod display;
 pub mod greeter;
+pub mod keyboard;
 pub mod loader;
 pub mod names;
 pub mod object;
-pub mod serial;
 pub mod service;
+pub mod text;
 
 use abi::Error;
 use core::{arch::asm, fmt, num::NonZeroU32, panic::PanicInfo};

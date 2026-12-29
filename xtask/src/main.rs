@@ -2,7 +2,9 @@
 
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     env, fs,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     thread,
@@ -26,6 +28,19 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SUCCESS: i32 = 33;
 const FAILURE: i32 = 35;
 
+/// Something a test does through QEMU while Minux runs.
+enum Step {
+    /// Waits until the serial output contains this.
+    Log(&'static str),
+    /// Presses keys, by QEMU's names for them.
+    Keys(&'static str),
+    /// Waits until the screen shows this text.
+    Screen(&'static str),
+    /// Waits until a pixel has this color.
+    Pixel(usize, usize, u32),
+}
+use Step::{Keys, Log, Pixel, Screen};
+
 struct Test {
     name: &'static str,
     /// Kernel command line.
@@ -35,6 +50,8 @@ struct Test {
     output: &'static [&'static str],
     /// The same for the second port, which has a driver in userspace.
     second_output: &'static [&'static str],
+    /// What to do while it runs.
+    steps: &'static [Step],
 }
 
 impl Test {
@@ -45,6 +62,7 @@ impl Test {
         exit: SUCCESS,
         output: &[],
         second_output: &[],
+        steps: &[],
     };
 }
 
@@ -277,6 +295,7 @@ const TESTS: &[Test] = &[
     program_test!("regions", 21),
     program_test!("mappings", 22),
     program_test!("devices", 23),
+    program_test!("screen", 24),
     Test {
         name: "services",
         options: "exit argument=1",
@@ -362,6 +381,37 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "typing",
+        options: "exit argument=7",
+        output: &[
+            "init: ps2 is ready",
+            "demo: ready to type",
+            "demo: drawn",
+            "init: demo finished: Exited(0)",
+            "init: all done",
+        ],
+        steps: &[
+            Log("demo: ready to type"),
+            Screen("Type something. Escape ends it.\n"),
+            Keys("shift-h i comma spc shift-m i n u x x backspace shift-1 ret"),
+            Screen("ends it.\nHi, Minux!\n"),
+            // Caps lock turns shift around, and only for letters.
+            Keys("caps_lock a shift-b 1 shift-2 caps_lock c ret"),
+            Screen("Hi, Minux!\nAb1@c\n"),
+            Keys("up down left right shift_r-slash ctrl-c"),
+            Screen("<up><down><left><right>?<?>"),
+            Keys("esc"),
+            Log("demo: drawn"),
+            Screen("line 48\nline 49"),
+            Pixel(640, 0, 0x20_c0_40),
+            Pixel(739, 49, 0x20_c0_40),
+            Pixel(740, 49, 0),
+            Pixel(1279, 0, 0xff_00_00),
+            Keys("a"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -403,13 +453,23 @@ fn normal_image(blood: bool) -> Result<PathBuf> {
     }
 }
 
+fn can_open_windows() -> bool {
+    let set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
+    cfg!(not(target_os = "linux")) || set("DISPLAY") || set("WAYLAND_DISPLAY")
+}
+
 fn run(blood: bool) -> Result<()> {
     let iso = normal_image(blood)?;
-    println!("Booting Minux. Press Ctrl-A then X to quit.");
+    let mut qemu = qemu(&iso);
+    if can_open_windows() {
+        println!("Booting Minux. Close its window to quit.");
+    } else {
+        println!("Booting Minux without a window. Press Ctrl-A then X to quit.");
+        qemu.args(["-display", "none"]);
+    }
     // Both serial ports and QEMU's own prompt share the terminal.
     check(
-        qemu(&iso)
-            .args(["-chardev", "stdio,mux=on,signal=off,id=terminal"])
+        qemu.args(["-chardev", "stdio,mux=on,signal=off,id=terminal"])
             .args(["-serial", "chardev:terminal", "-serial", "chardev:terminal"])
             .args(["-mon", "chardev=terminal"]),
     )
@@ -476,22 +536,31 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
     let log = iso.with_extension("log");
     let second_log = iso.with_extension("second.log");
     let mut qemu = qemu(iso)
+        .args(["-display", "none"])
         .arg("-serial")
         .arg(format!("file:{}", log.display()))
         .arg("-serial")
         .arg(format!("file:{}", second_log.display()))
-        .args(["-monitor", "none"])
+        .args(["-monitor", "stdio"])
         .args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
+    let end = Instant::now() + TEST_TIMEOUT;
 
-    let start = Instant::now();
+    let mut monitor = qemu.stdin.take().expect("it's a pipe");
+    let steps = test.steps.iter().try_for_each(|step| {
+        // Ends early if QEMU does.
+        step.run(&mut monitor, iso, &log, || {
+            Instant::now() < end && matches!(qemu.try_wait(), Ok(None))
+        })
+    });
     let status = loop {
         if let Some(status) = qemu.try_wait()? {
             break Some(status);
         }
-        if start.elapsed() > TEST_TIMEOUT {
+        if Instant::now() > end || steps.is_err() {
             qemu.kill()?;
             qemu.wait()?;
             break None;
@@ -500,6 +569,7 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
     };
 
     let output = String::from_utf8_lossy(&fs::read(&log)?).into_owned();
+    steps.map_err(|error| format!("{error}, serial output:\n{output}"))?;
     let Some(status) = status else {
         return Err(format!("timed out, serial output:\n{output}").into());
     };
@@ -554,7 +624,7 @@ fn qemu(iso: &Path) -> Command {
             "-m",
             "128M",
         ])
-        .args(["-display", "none", "-no-reboot", "-net", "none", "-cdrom"])
+        .args(["-no-reboot", "-net", "none", "-cdrom"])
         .arg(iso);
     command
 }
@@ -564,7 +634,9 @@ fn root() -> &'static Path {
 }
 
 /// Programs that others contain, so they get built first.
-const EMBEDDED: &[&str] = &["adder", "demo", "ipc", "names", "probe", "serial"];
+const EMBEDDED: &[&str] = &[
+    "adder", "demo", "display", "ipc", "keyboard", "names", "probe", "serial",
+];
 
 /// Programs that the kernel can start first.
 const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
@@ -639,6 +711,131 @@ fn blood_library() -> Result<()> {
         "-o",
         &output,
     ])
+}
+
+impl Step {
+    /// `running` says whether there is still time.
+    fn run(
+        &self,
+        monitor: &mut impl Write,
+        iso: &Path,
+        log: &Path,
+        mut running: impl FnMut() -> bool,
+    ) -> Result<()> {
+        let mut last = String::new();
+        while running() {
+            let done = match *self {
+                Log(text) => fs::read(log)
+                    .is_ok_and(|output| String::from_utf8_lossy(&output).contains(text)),
+                Keys(keys) => {
+                    for key in keys.split(' ') {
+                        writeln!(monitor, "sendkey {key}")?;
+                        // QEMU holds each key for 100 ms, and the keyboard's own
+                        // memory is small.
+                        thread::sleep(Duration::from_millis(120));
+                    }
+                    true
+                }
+                Screen(text) => {
+                    last = Picture::take(monitor, iso)?.text();
+                    last.contains(text)
+                }
+                Pixel(x, y, color) => {
+                    let got = Picture::take(monitor, iso)?.pixel(x, y);
+                    last = format!("{got:#08x}");
+                    got == color
+                }
+            };
+            if done {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        Err(match self {
+            Log(text) => format!("the log never said {text:?}"),
+            Keys(keys) => format!("ended before pressing {keys:?}"),
+            Screen(text) => format!("the screen never showed {text:?}, but:\n{last}\n"),
+            Pixel(x, y, color) => {
+                format!("pixel {x}, {y} was never {color:#08x}, but {last}")
+            }
+        }
+        .into())
+    }
+}
+
+/// What the screen shows.
+struct Picture {
+    width: usize,
+    height: usize,
+    /// Three bytes each: red, green and blue.
+    pixels: Vec<u8>,
+}
+
+impl Picture {
+    fn take(monitor: &mut impl Write, iso: &Path) -> Result<Self> {
+        let path = iso.with_extension("ppm");
+        if path.exists() {
+            fs::remove_file(&path)?;
+        }
+        writeln!(monitor, "screendump {}", path.display())?;
+        for _ in 0..500 {
+            if let Some(picture) = fs::read(&path).ok().and_then(Self::parse) {
+                return Ok(picture);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        Err("QEMU took no picture of the screen".into())
+    }
+
+    /// Reads a PPM file, unless QEMU hasn't written all of it.
+    fn parse(mut file: Vec<u8>) -> Option<Self> {
+        let mut header = file.splitn(4, |b| *b == b'\n');
+        let (magic, size) = (header.next()?, header.next()?);
+        let (depth, pixels) = (header.next()?, header.next()?);
+        let (width, height) = str::from_utf8(size).ok()?.split_once(' ')?;
+        let (width, height) = (width.parse().ok()?, height.parse().ok()?);
+        if magic != b"P6" || depth != b"255" || pixels.len() != width * height * 3 {
+            return None;
+        }
+        let pixels = file.split_off(file.len() - pixels.len());
+        Some(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    fn pixel(&self, x: usize, y: usize) -> u32 {
+        let start = (y * self.width + x) * 3;
+        let color = &self.pixels[start..start + 3];
+        color.iter().fold(0, |all, c| all << 8 | u32::from(*c))
+    }
+
+    /// The text on it, without spaces at the end of lines. Anything that isn't a
+    /// character of the display's font becomes `\u{fffd}`.
+    fn text(&self) -> String {
+        const FONT: &[u8] = include_bytes!("../../user/display/font/ter-u16n.psf");
+        // The same layout that the display driver relies on.
+        let glyphs = FONT[32 + 16..].chunks(16).zip(' '..='~');
+        let glyphs: HashMap<&[u8], char> = glyphs.collect();
+        let cell = |column: usize, row: usize| {
+            let line = |y| {
+                (0..8).fold(0, |bits: u8, x| {
+                    let on = self.pixel(column * 8 + x, row * 16 + y) != 0;
+                    bits << 1 | u8::from(on)
+                })
+            };
+            let bits: [u8; 16] = std::array::from_fn(line);
+            *glyphs.get(&bits[..]).unwrap_or(&'\u{fffd}')
+        };
+        let lines = (0..self.height / 16).map(|row| {
+            let line: String = (0..self.width / 8)
+                .map(|column| cell(column, row))
+                .collect();
+            line.trim_end().to_owned() + "\n"
+        });
+        lines.collect()
+    }
 }
 
 /// Packs the built kernel into a bootable ISO.

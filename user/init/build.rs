@@ -4,7 +4,9 @@ fn main() {
     // A section the script leaves out would end up outside the ranges it marks.
     println!("cargo:rustc-link-arg-bins=--orphan-handling=error");
     println!("cargo:rerun-if-changed=../user.ld");
-    embed(&["names", "serial", "adder", "demo", "greeter"]);
+    embed(&[
+        "names", "serial", "adder", "demo", "greeter", "display", "keyboard",
+    ]);
 }
 
 /// Tells the source where to find programs to include. `cargo xtask` builds them

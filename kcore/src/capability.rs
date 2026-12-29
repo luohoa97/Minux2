@@ -12,6 +12,8 @@ pub enum Object {
     Ports(Span),
     /// Lines of the interrupt controller.
     Interrupts(Span),
+    /// The screen's pixels.
+    Screen,
     /// Anything made from untyped memory.
     Memory(ObjectId),
 }
