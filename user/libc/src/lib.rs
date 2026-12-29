@@ -82,6 +82,7 @@ pub unsafe fn init_without_constructors(
         heap::init(space, memory);
         posix::set_output(output);
         posix::set_environment();
+        posix::set_program_name();
         tls::init()?;
     }
     descriptors::init()?;

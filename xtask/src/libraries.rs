@@ -27,6 +27,27 @@ struct Library {
 
 const LIBRARIES: &[Library] = &[
     Library {
+        name: "pixman",
+        archive: "pixman",
+        packages: &["pixman-1"],
+        version: "0.46.4",
+        needs: "",
+        directory: "pixman-1",
+        headers: &[("source", &["pixman.h"]), ("config", &["pixman-version.h"])],
+    },
+    Library {
+        name: "libjpeg",
+        archive: "jpeg",
+        packages: &["libjpeg"],
+        version: "3.1.3",
+        needs: "",
+        directory: "",
+        headers: &[
+            ("source/src", &["jpeglib.h", "jmorecfg.h", "jerror.h"]),
+            ("config", &["jconfig.h"]),
+        ],
+    },
+    Library {
         name: "zlib",
         archive: "z",
         packages: &["zlib"],
@@ -115,13 +136,19 @@ const LIBRARIES: &[Library] = &[
     Library {
         name: "libwayland",
         archive: "wayland",
-        packages: &["wayland-client", "wayland-cursor", "wayland-server"],
+        packages: &[
+            "wayland-client",
+            "wayland-cursor",
+            "wayland-server",
+            "wayland-egl",
+        ],
         version: "1.26.0",
         needs: "",
         directory: "",
         headers: &[
             ("source/src", &["wayland-*.h"]),
             ("source/cursor", &["wayland-cursor.h"]),
+            ("source/egl", &["wayland-egl*.h"]),
             ("config/generated", &["wayland-*.h"]),
         ],
     },
@@ -170,6 +197,7 @@ pub fn add(sysroot: &Path) -> Result<()> {
                 "source/include",
                 "source/src",
                 "source/cursor",
+                "source/egl",
                 "config/generated",
             ]
             .iter()

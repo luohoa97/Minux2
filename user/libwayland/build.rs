@@ -12,7 +12,12 @@ const FILES: &[&str] = &[
 ];
 
 fn main() {
-    export_headers(&["source/src", "source/cursor", "config/generated"]);
+    export_headers(&[
+        "source/src",
+        "source/cursor",
+        "source/egl",
+        "config/generated",
+    ]);
     let library = Library::new()
         .include("source/src")
         // They look for `../config.h` from here.
@@ -35,5 +40,8 @@ fn main() {
                 ],
             )
         });
-    library.compile("wayland");
+    library
+        .include("source/egl")
+        .file("source/egl/wayland-egl.c")
+        .compile("wayland");
 }

@@ -1,7 +1,7 @@
 /* What GLib's own build would find on Minux. Its build on Linux made this, and what the
  * C library doesn't have is turned off. */
 #pragma once
-#undef ENABLE_NLS
+#define ENABLE_NLS 1
 #define EXEEXT 
 #undef FILE_MONITOR_BACKEND_INOTIFY
 #define GETTEXT_PACKAGE "glib20"

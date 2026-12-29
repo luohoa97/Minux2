@@ -6,6 +6,7 @@ mod cxx;
 mod disk;
 mod distro;
 mod fish;
+mod gtk;
 mod keys;
 mod libraries;
 mod lxqt;
@@ -250,6 +251,8 @@ struct Test {
     cxx_test: bool,
     /// Whether it also has the test of Qt.
     qt_test: bool,
+    /// Whether it also has the programs that use GTK.
+    gtk: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -293,6 +296,7 @@ impl Test {
         services: None,
         cxx_test: false,
         qt_test: false,
+        gtk: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -1304,6 +1308,39 @@ const TESTS: &[Test] = &[
             Pixel(841, 250, 0x40_80_e0),
             Keys("shift-h i spc shift-m i n u x ret"),
             Pixel(841, 250, 0x40_c0_60),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // GNOME Text Editor makes a file, and the terminal can read it.
+        name: "gtk",
+        options: LABWC_OPTIONS,
+        gtk: true,
+        slow: true,
+        steps: &[
+            Log("init: ps2 is ready"),
+            Point(60, 60),
+            RightButton(true),
+            RightButton(false),
+            Pixel(125, 80, 0xfcfbfa),
+            Point(90, 72),
+            Button(true),
+            Button(false),
+            Terminal(280, 173, "> _"),
+            Keys("g n o m e minus t e x t minus e d i t o r spc h i dot t x t ret"),
+            // Its white page covers the terminal.
+            Pixel(640, 500, 0xff_ff_ff),
+            Keys("h e l l o"),
+            // It asks what to do with the changes, and this is the button to save them.
+            Keys("ctrl-q"),
+            Pixel(752, 480, 0x35_84_e4),
+            Point(752, 494),
+            Button(true),
+            Button(false),
+            Pixel(640, 500, 0x00_00_00),
+            Keys("c a t spc h i dot t x t ret"),
+            Terminal(280, 173, "\nhello\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -3850,7 +3887,8 @@ fn main() -> ExitCode {
             What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
             What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
             What::Mode(Mode::Qt) => run_qt((cores, gpu)),
-            What::Mode(Mode::Lxqt) => run_lxqt((cores, gpu)),
+            What::Mode(Mode::Lxqt) => run_lxqt(false, (cores, gpu)),
+            What::Mode(Mode::Gtk) => run_lxqt(true, (cores, gpu)),
             What::Image(file) => run_distro(&file, (cores, gpu)),
         },
         Task::Base => base(),
@@ -3867,6 +3905,7 @@ fn main() -> ExitCode {
         Task::Sign { file, key } => {
             sign_distro(&file, &key).map(|path| println!("{}", path.display()))
         }
+        Task::Gtk => gtk::build(),
         Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
         Task::Toolchain => sysroot::archive()
             .and_then(|()| toolchain::make())
@@ -4065,20 +4104,28 @@ fn run_qt(hardware: Hardware) -> Result<()> {
     )
 }
 
-/// LXQt in place of Weston.
-fn run_lxqt(hardware: Hardware) -> Result<()> {
+/// LXQt in place of Weston, and with it maybe the programs that use GTK 4.
+fn run_lxqt(gtk: bool, hardware: Hardware) -> Result<()> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
     let lxqt = lxqt::parts()?;
     lxqt.add_to_usr(&mut usr)?;
-    let title = format!("Minux with LXQt from {}", now()?);
+    let (name, title) = if gtk {
+        gtk::add_to_usr(&mut usr)?;
+        (
+            "minux-gtk",
+            format!("Minux with LXQt and GTK from {}", now()?),
+        )
+    } else {
+        ("minux-lxqt", format!("Minux with LXQt from {}", now()?))
+    };
     let mut system = system(LXQT, usr, None)?;
     lxqt.add_to_system(&mut system)?;
     system
         .boot
         .push((SERVICES.to_owned(), lxqt::SERVICES.into()));
     let offer = new_version(WESTON_OPTIONS, system, &title)?;
-    let (system, versions) = install("minux-lxqt", offer, "")?;
+    let (system, versions) = install(name, offer, "")?;
     let disk = root().join("disk.img");
     start(&system, versions, WESTON_OPTIONS, &disk, hardware)
 }
@@ -4434,6 +4481,9 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
+        if test.gtk {
+            gtk::add_to_usr(&mut usr)?;
+        }
         let mut add_program =
             |name: &str, program: PathBuf, needs: &str| add_program(&mut usr, name, program, needs);
         if test.c_example {

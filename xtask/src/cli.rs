@@ -60,6 +60,8 @@ pub enum Task {
         #[arg(value_hint = ValueHint::FilePath)]
         key: PathBuf,
     },
+    /// Build GTK 4 and the programs that use it, and print where they are
+    Gtk,
     /// Make what compilers need to build C programs for Minux
     Sysroot,
     /// Make what Rust needs to build programs for Minux
@@ -95,6 +97,8 @@ pub enum Mode {
     Weston,
     /// LXQt instead of Weston
     Lxqt,
+    /// LXQt with programs from GNOME, which use GTK 4
+    Gtk,
     /// Only the compositor of LXQt
     Labwc,
     /// Our own small compositor instead of Weston
@@ -236,6 +240,7 @@ mod tests {
             ("build", Task::Build, None),
             ("run", run(Mode::Weston), None),
             ("run lxqt", run(Mode::Lxqt), None),
+            ("run gtk", run(Mode::Gtk), None),
             ("run --cores 2", run(Mode::Weston), Some(2)),
             ("run headless --cores 2", run(Mode::Headless), Some(2)),
             ("--cores 16 run --", run(Mode::Weston), Some(16)),

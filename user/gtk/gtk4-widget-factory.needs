@@ -1,0 +1,8 @@
+window
+memory
+# Pictures, fonts, keyboard layouts, and what settings start out as.
+directory /usr/share
+directory /etc/fonts
+# Its settings, and what it has to say.
+directory ~/.config/glib-2.0
+directory ~/.cache

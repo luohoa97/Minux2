@@ -5,7 +5,7 @@ use crate::{Local, Output, lock::hold, threads};
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicPtr, AtomicU64, Ordering},
 };
 use rt::{now, random, sleep};
 
@@ -80,15 +80,22 @@ extern "C" fn system(command: *const c_char) -> i32 {
     set_errno(ENOSYS)
 }
 
-/// Every C program has the same name here. It's only for messages.
+/// What the program was started as, without the directory. It's only for messages.
 #[unsafe(no_mangle)]
-static program_invocation_short_name: Name = Name(c"program".as_ptr());
+static program_invocation_short_name: AtomicPtr<c_char> =
+    AtomicPtr::new(c"program".as_ptr().cast_mut());
 
-#[repr(transparent)]
-struct Name(*const c_char);
-
-// SAFETY: it never changes.
-unsafe impl Sync for Name {}
+pub fn set_program_name() {
+    if let Some(name) = rt::start::page().arguments().next() {
+        let path = name.to_bytes();
+        let start = path.iter().rposition(|byte| *byte == b'/');
+        let start = start.map_or(0, |slash| slash + 1);
+        if start < path.len() {
+            let name = path[start..].as_ptr().cast_mut().cast();
+            program_invocation_short_name.store(name, Ordering::Relaxed);
+        }
+    }
+}
 
 /// The compiler calls this to count the bits of a number.
 #[unsafe(no_mangle)]
