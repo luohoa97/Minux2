@@ -79,7 +79,8 @@ pub const BUFFER_SIZE: usize = (BUFFER_FRAMES * FRAME_SIZE) as usize;
 pub const MAX_PATH: usize = 4096;
 /// How long the name of one file can be.
 pub const MAX_NAME: usize = 255;
-/// How long a path for [`GRANT`] can be.
+/// How long a path for [`GRANT`] can be. There, `~NAME` stands for that home in [`HOMES`],
+/// so that directories in there fit.
 pub const MAX_GRANT_PATH: usize = 32;
 
 /// For [`OPEN`], as bits. It needs at least one of the first two.

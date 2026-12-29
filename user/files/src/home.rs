@@ -16,13 +16,11 @@ use files_core::{
     server::{Client, Server},
     tree::{NUMBER_BITS, Node},
 };
-use homes::{Container, ENDING, Failure, KEY, Key, Storage};
+use homes::{Container, ENDING, KEY, Key, file::File};
 use linked_list_allocator::LockedHeap;
 use rt::{
-    Endpoint, clock, date_at_boot,
-    files::{self, Files, Open, flags},
-    home,
-    names::look_up,
+    Endpoint, accounts, clock, date_at_boot,
+    files::{Files, flags},
     random,
     service::EXTRAS,
 };
@@ -30,8 +28,8 @@ use rt::{
 /// The directory with the containers. It's where the image is for the main service.
 const CONTAINERS: Endpoint = Endpoint(EXTRAS + 4);
 
-/// The role of the service that checked the password.
-const ACCOUNTS: &str = "accounts";
+/// The service that checked the password. It only gives the key to this one.
+const ACCOUNTS: Endpoint = Endpoint(EXTRAS + 5);
 
 /// Where the buffer goes that this shares with the main service. Nothing else in this program
 /// uses these addresses.
@@ -51,39 +49,6 @@ pub fn number() -> Result<u64, Error> {
     Ok(1 + u64::from_le_bytes(bytes) % (crate::programs::MAX_SERVICE - 1))
 }
 
-/// The file with the container.
-pub struct Outer {
-    files: Files,
-    file: Open,
-}
-
-fn why(failure: files::Failure) -> Failure {
-    match failure {
-        files::Failure::NoSpace => Failure::Full,
-        _ => Failure::Broken,
-    }
-}
-
-impl Storage for Outer {
-    fn read(&mut self, at: u64, to: &mut [u8]) -> Result<(), Failure> {
-        match self.files.read(self.file, at, to).map_err(why)? {
-            count if count == to.len() => Ok(()),
-            _ => Err(Failure::Broken),
-        }
-    }
-
-    fn write(&mut self, at: u64, from: &[u8]) -> Result<(), Failure> {
-        match self.files.write(self.file, at, from).map_err(why)? {
-            (count, _) if count == from.len() => Ok(()),
-            _ => Err(Failure::Full),
-        }
-    }
-
-    fn flush(&mut self) -> Result<(), Failure> {
-        self.files.save(self.file).map_err(why)
-    }
-}
-
 /// Opens the home. Call this only once.
 pub fn open(
     nodes: &'static mut [Node],
@@ -98,10 +63,9 @@ pub fn open(
         Error::NoDevice
     };
 
-    let accounts = look_up(ACCOUNTS).map_err(|error| failed(&error))?;
     let mut key = Key::new([0; KEY]);
-    let (user, length) = home::ask(accounts, &mut key)?;
-    let user = str::from_utf8(&user[..length]).map_err(|_| Error::BadArgument)?;
+    let user = accounts::home_key(ACCOUNTS, &mut key).map_err(|error| failed(&error))?;
+    let user = user.as_str();
     // SAFETY: nothing else uses these addresses, and this runs once.
     let connected = unsafe { Files::connect(CONTAINERS, SPACE, MEMORY, BUFFER) };
     let (mut files, directory) = connected.map_err(|error| failed(&error))?;
@@ -114,7 +78,7 @@ pub fn open(
         .status(file, b"")
         .map_err(|error| failed(&error))?
         .size;
-    let container = Container::open(Outer { files, file }, size, &key);
+    let container = Container::open(File { files, open: file }, size, &key);
     let container = container.map_err(|error| failed(&error))?;
     drop(key);
 

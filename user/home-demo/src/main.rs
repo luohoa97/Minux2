@@ -1,5 +1,5 @@
-//! For tests of an encrypted home. The argument picks what this does: it stands in for the
-//! service with the accounts, which has the key, or it's a program that works in the home.
+//! For tests of an encrypted home. The argument picks what this does: it takes the place of the
+//! login screen, or it's a program that works in the home.
 
 #![no_std]
 #![no_main]
@@ -7,15 +7,16 @@
 extern crate alloc;
 
 use alloc::vec;
-use homes::{Cost, ENDING, Failure, KEY, Key, Problem, SIZE, Storage};
+use core::hint::black_box;
 use linked_list_allocator::LockedHeap;
 use rt::{
-    Endpoint, Log, Message, clock, date_at_boot,
-    files::{self, Files, Open, flags},
-    home::{HERE, HOME_KEY, PART, PARTS},
-    random,
-    service::{self, CALLS, EXTRAS},
+    Endpoint, Log, Message,
+    accounts::{self, Accounts, Answer, HOME_KEY, Name},
+    clock,
+    files::{Files, Open, flags},
+    service::EXTRAS,
 };
+use zeroize::Zeroize;
 
 rt::entry!(main);
 
@@ -23,23 +24,40 @@ rt::entry!(main);
 const LOG: Log = Log(EXTRAS);
 const SPACE: u64 = EXTRAS + 1;
 const MEMORY: u64 = EXTRAS + 2;
-/// The directory with the containers, or the home.
+/// The home.
 const DIRECTORY: Endpoint = Endpoint(EXTRAS + 3);
 /// One that isn't encrypted.
 const PLAIN: Endpoint = Endpoint(EXTRAS + 4);
+const WORKER_ACCOUNTS: u64 = EXTRAS + 5;
+/// What the one has that logs in.
+const ACCOUNTS: u64 = EXTRAS + 3;
 
 /// Where buffers go. Nothing else here uses addresses like these.
 const BUFFER: u64 = 0x10_0000_0000;
 const SECOND_BUFFER: u64 = 0x11_0000_0000;
+const THIRD_BUFFER: u64 = 0x12_0000_0000;
 
-const USER: &str = "me";
-const PASSWORD: &[u8] = b"correct horse";
+const USER: &str = "eve";
+/// The password, but each letter is the one after the right one. The test looks for the real one
+/// in the computer's memory, where this program is, too.
+const SHIFTED: [u8; 13] = *b"dpssfdu!ipstf";
+
+/// This file says that the other user was here since the computer started.
+const LOGGED_OUT: &[u8] = b"logged-out";
+
+/// Has the password only for as long as `use_it` runs.
+fn with_password<T>(use_it: impl FnOnce(&[u8]) -> T) -> T {
+    let mut password = black_box(SHIFTED).map(|byte| byte - 1);
+    let result = use_it(&password);
+    password.zeroize();
+    result
+}
 
 /// The test looks for these on the disk and in the computer's memory.
 const SECRET: &[u8] = b"nobody else reads this. ";
 const SECRET_NAME: &[u8] = b"a-secret-name";
 
-const ROOM: usize = 1024 * 1024;
+const ROOM: usize = 256 * 1024;
 
 #[global_allocator]
 static ALLOCATOR: LockedHeap = LockedHeap::empty();
@@ -49,8 +67,9 @@ fn main(what: usize) -> u64 {
     // SAFETY: this runs only once, and nothing else uses that.
     unsafe { ALLOCATOR.lock().init((&raw mut ARENA).cast(), ROOM) };
     let result = match what {
-        0 => give_key(),
-        1 => use_home(),
+        0 => log_in(),
+        1 => add_user().and_then(|()| use_home()),
+        2 => add_user().and_then(|()| write_until_the_end()),
         _ => None,
     };
     result.is_none().into()
@@ -64,106 +83,53 @@ fn expect(what: &str, fine: bool) -> Option<()> {
     fine.then_some(())
 }
 
-struct Outer {
-    files: Files,
-    file: Open,
-}
-
-fn why(failure: files::Failure) -> Failure {
-    match failure {
-        files::Failure::NoSpace => Failure::Full,
-        _ => Failure::Broken,
-    }
-}
-
-impl Storage for Outer {
-    fn read(&mut self, at: u64, to: &mut [u8]) -> Result<(), Failure> {
-        match self.files.read(self.file, at, to).map_err(why)? {
-            count if count == to.len() => Ok(()),
-            _ => Err(Failure::Broken),
-        }
-    }
-
-    fn write(&mut self, at: u64, from: &[u8]) -> Result<(), Failure> {
-        match self.files.write(self.file, at, from).map_err(why)? {
-            (count, _) if count == from.len() => Ok(()),
-            _ => Err(Failure::Full),
-        }
-    }
-
-    fn flush(&mut self) -> Result<(), Failure> {
-        self.files.save(self.file).map_err(why)
-    }
-}
-
-fn give_key() -> Option<()> {
+/// Tries a wrong password first.
+fn log_in() -> Option<()> {
     // SAFETY: nothing else uses these addresses.
-    let connected = unsafe { Files::connect(DIRECTORY, SPACE, MEMORY, BUFFER) };
-    let (mut files, homes) = connected.ok()?;
-    let mut name = [0; USER.len() + ENDING.len()];
-    name[..USER.len()].copy_from_slice(USER.as_bytes());
-    name[USER.len()..].copy_from_slice(ENDING.as_bytes());
-
-    let write = flags::READ | flags::WRITE;
-    let (file, is_new) = match files.open(homes, &name, write) {
-        Ok(file) => (file, false),
-        Err(_) => {
-            let file = files.open(homes, &name, write | flags::CREATE | flags::EXCLUSIVE);
-            (file.ok()?, true)
-        }
-    };
-    let mut storage = Outer { files, file };
-    if is_new {
-        let start = clock();
-        storage.files.resize(file, SIZE).ok()?;
-        let mut random = |to: &mut [u8]| random::fill(to).map_err(|_| Problem::NotRandom);
-        let time = date_at_boot().try_into().unwrap_or(u32::MAX);
-        let made = homes::create(&mut storage, PASSWORD, Cost::NONE, time, &mut random);
-        if let Err(problem) = &made {
-            let _ = LOG.line(format_args!("home-demo: no home: {problem:?}"));
-        }
-        made.ok()?;
-        let time = clock() - start;
-        LOG.line(format_args!("home-demo: made a home in {time} ms"))
+    let (mut files, plain) = unsafe { Files::connect(PLAIN, SPACE, MEMORY, BUFFER) }.ok()?;
+    if files.remove_file(plain, LOGGED_OUT).is_ok() {
+        LOG.line(format_args!("home-demo: nobody logs in again"))
             .ok()?;
+        wait_for_the_end();
     }
-    let wrong = homes::unlock(&mut storage, b"wrong horse");
-    expect(
-        "a wrong password",
-        wrong.err() == Some(Problem::WrongPassword),
-    )?;
-    let mut key = Some(homes::unlock(&mut storage, PASSWORD).ok()?);
-    LOG.line(format_args!("home-demo: the password is right"))
+    let accounts = Accounts(Endpoint(ACCOUNTS));
+    let user = Name::new(USER);
+    let wrong = accounts.check(user, b"wrong horse").ok()?;
+    expect("a wrong password", wrong == Answer::WrongPassword)?;
+    let start = clock();
+    let right = with_password(|password| accounts.check(user, password)).ok()?;
+    expect("the password", right == Answer::Done)?;
+    let time = clock() - start;
+    LOG.line(format_args!("home-demo: unlocked in {time} ms"))
         .ok()?;
-
-    service::ready().ok()?;
-    let mut next = CALLS.recv();
-    while let Ok(request) = next {
-        next = CALLS.reply_recv(answer(request.message, &mut key));
-    }
-    None
+    accounts.enter().ok()?;
+    wait_for_the_end()
 }
 
-/// Has the name or half of the key. After the last part, nobody gets any.
-fn answer(request: Message, key: &mut Option<Key>) -> Message {
-    let part = request.words[0] as usize;
-    let mut bytes = [0; PART];
-    match (request.label, part, &*key) {
-        (HOME_KEY, 0, Some(_)) => bytes[..USER.len()].copy_from_slice(USER.as_bytes()),
-        (HOME_KEY, 1..PARTS, Some(key)) => {
-            const { assert!(KEY == PART * (PARTS - 1)) };
-            bytes.copy_from_slice(&key[(part - 1) * PART..][..PART]);
-        }
-        _ => return Message::default(),
+/// Init ends this program once someone logs in or out.
+fn wait_for_the_end() -> ! {
+    loop {
+        rt::sleep(1000);
     }
-    if part == PARTS - 1 {
-        *key = None;
+}
+
+/// The first user makes the other one, and leaves.
+fn add_user() -> Option<()> {
+    let accounts = Accounts(Endpoint(WORKER_ACCOUNTS));
+    let mut all = accounts.list();
+    let me = all.find(|listed| listed.flags & accounts::flags::IS_HERE != 0)?;
+    if me.user.name == Name::new(USER) {
+        return Some(());
     }
-    let mut words = [0; 4];
-    for (word, bytes) in words.iter_mut().zip(bytes.as_chunks().0) {
-        *word = u64::from_le_bytes(*bytes);
-    }
-    Message { label: HERE, words }
+    let start = clock();
+    let added = with_password(|password| accounts.add(Name::new(USER), password, 0)).ok()?;
+    let time = clock() - start;
+    LOG.line(format_args!(
+        "home-demo: added a user in {time} ms: {added:?}"
+    ))
+    .ok()?;
+    accounts.log_out().ok()?;
+    wait_for_the_end()
 }
 
 /// How much one test of the speed writes and reads.
@@ -195,14 +161,65 @@ fn use_home() -> Option<()> {
         let (mut files, plain) = plain.ok()?;
         measure("plain", &mut files, plain)?;
     }
-    // The key is gone after the file service asked for it.
-    let accounts = rt::names::look_up("accounts").ok()?;
+    // Only the file service gets the key.
     let request = Message {
         label: HOME_KEY,
         words: [1, 0, 0, 0],
     };
-    let refused = accounts.call(request).ok()?.label != HERE;
-    expect("nobody else gets the key", refused)
+    let refused = Endpoint(WORKER_ACCOUNTS).call(request).ok()?.label;
+    expect("no key", refused == Answer::NotAllowed as u64)?;
+    // SAFETY: nothing else uses these addresses.
+    let (mut files, plain) = unsafe { Files::connect(PLAIN, SPACE, MEMORY, THIRD_BUFFER) }.ok()?;
+    let new = flags::WRITE | flags::CREATE;
+    files.open(plain, LOGGED_OUT, new).ok()?;
+    LOG.line(format_args!("home-demo: ready to log out")).ok()?;
+    // The test looks at the memory now, and once more after that.
+    rt::sleep(3000);
+    Accounts(Endpoint(WORKER_ACCOUNTS)).log_out().ok()?;
+    wait_for_the_end()
+}
+
+/// Files with a number in them, over and over, until the power goes out. Every one must be
+/// whole after that, and none may be older than the last one that was saved.
+fn write_until_the_end() -> Option<()> {
+    const FILES: u32 = 7;
+    const LARGEST: usize = 30_000;
+    // SAFETY: nothing else uses these addresses.
+    let (mut files, home) = unsafe { Files::connect(DIRECTORY, SPACE, MEMORY, BUFFER) }.ok()?;
+    let mut text = vec![0; LARGEST];
+    // Each has its number everywhere, so that a mix of two would show.
+    let length = |number: u32| (number as usize * 7919 % (LARGEST - 4)).next_multiple_of(4) + 4;
+    let name = |number: u32| [b'0' + (number % FILES) as u8];
+    let mut last = 0;
+    for i in 0..FILES {
+        let Ok(file) = files.open(home, &name(i), flags::READ) else {
+            continue;
+        };
+        let count = files.read(file, 0, &mut text).ok()?;
+        let number = u32::from_le_bytes(*text.first_chunk()?);
+        let right = text[..count].chunks(4).all(|c| *c == number.to_le_bytes());
+        expect("a whole file", right && count == length(number))?;
+        expect("its place", number % FILES == i)?;
+        files.close(file).ok()?;
+        last = last.max(number);
+    }
+    LOG.line(format_args!("home-demo: found {last}")).ok()?;
+    let new = flags::READ | flags::WRITE | flags::CREATE | flags::TRUNCATE;
+    for number in last + 1.. {
+        let text = &mut text[..length(number)];
+        for chunk in text.chunks_mut(4) {
+            chunk.copy_from_slice(&number.to_le_bytes());
+        }
+        let file = files.open(home, b"new", new).ok()?;
+        files.write(file, 0, text).ok()?;
+        files.rename((home, b"new"), (home, &name(number))).ok()?;
+        if number.is_multiple_of(5) {
+            files.save(file).ok()?;
+            LOG.line(format_args!("home-demo: saved {number}")).ok()?;
+        }
+        files.close(file).ok()?;
+    }
+    None
 }
 
 fn measure(what: &str, files: &mut Files, at: Open) -> Option<()> {

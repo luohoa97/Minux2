@@ -156,6 +156,9 @@ enum Step {
     Resize(u16, u16),
     /// Waits until the screen has this size.
     Size(usize, usize),
+    /// Looks for the key of this user's encrypted home in all of the computer's memory, and for
+    /// the password, which is the second. Says whether they must be there.
+    Secrets(&'static str, &'static str, bool),
     /// Presses the computer's power button.
     PowerButton,
     /// Stops the virtual machine, like pulling the plug.
@@ -163,7 +166,7 @@ enum Step {
 }
 use Step::{
     Attach, Button, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, Resize, RightButton,
-    Screen, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
+    Screen, Secrets, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -306,6 +309,7 @@ impl Test {
             Some("fish") => FISH,
             Some("weston") => WESTON,
             Some("lxqt") => LXQT,
+            Some("home") => HOME_TESTS,
             _ if self.services.is_some() => FISH,
             Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
             Some("labwc") => LABWC,
@@ -1049,6 +1053,74 @@ const TESTS: &[Test] = &[
             // Without the colors of `ls`.
             Keys("e c h o spc k shift-8 ret"),
             Terminal(489, 159, "\nkept\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // One user without a password needs no login. The second one makes the login screen
+        // show, after logging out and after a restart, and sees nothing of the first.
+        name: "accounts-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &[
+            "init: me is logged in",
+            "init: me logs out",
+            "accounts: wrong password for bob",
+            "init: bob is logged in",
+            "init: restarting the computer",
+            "init: login is ready",
+            "init: bob is logged in",
+        ],
+        reboots: true,
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("t o u c h spc m i n e ret u s e r spc a d d spc b o b ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again:\nme@"),
+            Keys("u s e r ret"),
+            Terminal(489, 159, "\n  bob              has a password\n"),
+            Keys("l o g o u t ret"),
+            Log("init: login is ready"),
+            Pause(1500),
+            // The other user is the second one.
+            Keys("right n o ret"),
+            Log("accounts: wrong password for bob"),
+            Keys("h i 1 ret"),
+            Log("init: bob is logged in"),
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys(
+                "p w d semicolon spc l s spc minus shift-a spc dot dot semicolon spc i d spc minus u ret",
+            ),
+            Terminal(489, 159, "\n/var/home/bob\nbob\n1001\n"),
+            Keys("u s e r spc a d d spc e v e ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("ret ret"),
+            Terminal(
+                489,
+                159,
+                "user: only someone who manages users may do that\n",
+            ),
+            Keys("r e b o o t ret"),
+            Log("init: restarting the computer\r\nMinux "),
+            Log("init: login is ready"),
+            Pause(1500),
+            Keys("right h i 1 ret"),
+            Log("init: bob is logged in"),
+            Log("init: panel is ready"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -3112,34 +3184,54 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
-        name: "home-encrypted-cuts",
+        name: "home-cuts",
         options: "exit argument=61",
         exit: 0,
-        output: &["home: opened the one of me", "demo: found", "demo: saved"],
+        output: &[
+            "home: opened the one of eve",
+            "home-demo: found",
+            "home-demo: saved",
+        ],
         steps: &[Log("demo: saved"), Quit],
+        slow: true,
         disk: true,
         crashes_disk: true,
         cuts: 8,
         ..Test::DEFAULT
     },
     Test {
+        // Nothing of it can be read on the disk, and no key stays after logging out.
         name: "home-encrypted",
         options: "exit argument=60",
+        exit: 0,
         output: &[
-            "home-demo: made a home",
-            "home-demo: the password is right",
-            "home: opened the one of me",
+            "init: me is logged in",
+            "home-demo: added a user in ",
+            "init: me logs out",
+            "accounts: wrong password for eve",
+            "home-demo: unlocked in ",
+            "init: eve is logged in",
+            "home: opened the one of eve",
             "home-demo: wrote a secret",
             "home-demo: encrypted: ",
             "home-demo: plain: ",
-            "init: worker finished: Exited(0)",
+            "init: eve logs out",
+            "init: the files in the encrypted home are on the disk",
+            "init: home finished: nobody is logged in",
         ],
         second_run: &[
-            "home-demo: the password is right",
-            "home: opened the one of me",
+            "home: opened the one of eve",
             "home-demo: the secret is still here",
-            "init: worker finished: Exited(0)",
+            "init: home finished: nobody is logged in",
         ],
+        steps: &[
+            Log("home-demo: ready to log out"),
+            Secrets("eve", "correct horse", true),
+            Log("home-demo: nobody logs in again"),
+            Secrets("eve", "correct horse", false),
+            Quit,
+        ],
+        slow: true,
         disk: true,
         hidden: &["nobody else reads this", "a-secret-name", "correct horse"],
         ..Test::DEFAULT
@@ -4198,7 +4290,9 @@ fn boot_test(
     let memory = match test.own_programs() {
         _ if test.as_run => MEMORY,
         _ if [ONE_DESKTOP, FRAGILE_DESKTOP, TWO_FISHES].contains(&test.options) => WESTON_MEMORY,
-        programs if [WESTON, LABWC, LXQT, LABWC_AND_C_TESTS].contains(&programs) => WESTON_MEMORY,
+        programs if [WESTON, LABWC, LXQT, LABWC_AND_C_TESTS, HOME_TESTS].contains(&programs) => {
+            WESTON_MEMORY
+        }
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
@@ -4550,15 +4644,34 @@ const WESTON: &[&str] = &[
     "fish",
     "picker",
     "launcher",
+    "accounts",
+    "login",
 ];
 
 /// The compositors that use the driver for the graphics card.
 const DESKTOPS: &[&str] = &["weston", "labwc"];
 
 /// The other compositor, with the same terminal and shell.
-const LABWC: &[&str] = &["labwc", "weston-terminal", "picker", "fish"];
+const LABWC: &[&str] = &[
+    "labwc",
+    "weston-terminal",
+    "picker",
+    "fish",
+    "accounts",
+    "login",
+];
 /// The same with LXQt, whose panel is built by [`lxqt`].
-const LXQT: &[&str] = &["labwc", "launcher", "picker", "weston-terminal", "fish"];
+const LXQT: &[&str] = &[
+    "labwc",
+    "launcher",
+    "picker",
+    "weston-terminal",
+    "fish",
+    "accounts",
+    "login",
+];
+/// Without a desktop.
+const HOME_TESTS: &[&str] = &["accounts"];
 const LABWC_AND_C_TESTS: &[&str] = &["labwc", "ctests"];
 /// What distros can choose from.
 const DISTRO: &[&str] = &[
@@ -4569,6 +4682,8 @@ const DISTRO: &[&str] = &[
     "labwc",
     "launcher",
     "fish",
+    "accounts",
+    "login",
 ];
 
 /// The large programs for what people can start.
@@ -4586,7 +4701,7 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &[
     "snake", "hang", "printenv", "toybox", "ping", "sudo", "service", "curl", "bsdtar", "bsdunzip",
-    "netsurf", "nano", "tree",
+    "netsurf", "nano", "tree", "user",
 ];
 
 /// Commands that another program does, but with needs of their own.
@@ -4596,6 +4711,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("service", "poweroff"),
     ("service", "pstree"),
     ("service", "reboot"),
+    ("user", "logout"),
 ];
 
 const TARGET: &str = "x86_64-unknown-none";
@@ -4684,6 +4800,43 @@ fn blood_library() -> Result<()> {
         "-o",
         &output,
     ])
+}
+
+/// See [`Step::Secrets`].
+fn look_for_secrets(
+    monitor: &mut impl Write,
+    iso: &Path,
+    user: &str,
+    password: &str,
+    expected: bool,
+) -> Result<()> {
+    let key = disk::home_key(&iso.with_extension("disk"), user, password)?;
+    let path = iso.with_extension("memory");
+    let size: u64 = 1 << 30;
+    fs::write(&path, "")?;
+    writeln!(monitor, "pmemsave 0 {size} \"{}\"", path.display())?;
+    let mut tries = 0;
+    while fs::metadata(&path)?.len() < size {
+        tries += 1;
+        if tries == 1000 {
+            return Err("QEMU didn't save the computer's memory".into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let memory = fs::read(&path)?;
+    fs::remove_file(path)?;
+    let key = disk::find_parts(&memory, &*key);
+    let words: Vec<_> = memchr::memmem::find_iter(&memory, password.as_bytes()).collect();
+    match expected {
+        true if key.is_empty() => Err("the key isn't in the memory, so this looks wrong".into()),
+        false if !key.is_empty() => {
+            Err(format!("the key is still in the memory, at {key:#x?}").into())
+        }
+        false if !words.is_empty() => {
+            Err(format!("the password is still in the memory, at {words:#x?}").into())
+        }
+        _ => Ok(()),
+    }
 }
 
 impl Step {
@@ -4797,6 +4950,10 @@ impl Step {
                     last = format!("{} by {}", picture.width, picture.height);
                     (picture.width, picture.height) == (width, height)
                 }
+                Secrets(user, password, expected) => {
+                    look_for_secrets(monitor, iso, user, password, expected)?;
+                    true
+                }
                 PowerButton => {
                     writeln!(monitor, "system_powerdown")?;
                     true
@@ -4826,6 +4983,7 @@ impl Step {
             Pause(_) => "ended during a pause".into(),
             Resize(..) => "ended before the window got another size".into(),
             Size(width, height) => format!("the screen never was {width} by {height}, but {last}"),
+            Secrets(..) => "ended before looking at the memory".into(),
             PowerButton => "ended before someone pressed the power button".into(),
             Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | RightButton(_) | Shake(_) | Wheel(_) | Wiggle(_) => {

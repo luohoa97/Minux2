@@ -14,7 +14,7 @@ bench = false
 abi = { path = "../../abi" }
 ext2 = { path = "../ext2" }
 files-core = { path = "core" }
-homes = { version = "0.1.0", path = "../homes" }
+homes = { path = "../homes", features = ["files"] }
 linked_list_allocator = "0.10"
 rt = { path = "../rt" }
 store = { path = "../store" }

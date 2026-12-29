@@ -6,8 +6,9 @@
 //! files is built in, see [`MODULES`].
 //!
 //! The lower half of the argument is the badge of the input driver. Nobody else can say
-//! that a key was pressed. The upper half is the badge of the program for the panel and
-//! the background, see `panel.c`.
+//! that a key was pressed. The upper half has the badges of the programs for the
+//! panel and the background, see `panel.c`, and for the login screen. That one takes the panel's
+//! place, because only that program can say when the first picture should appear.
 //!
 //! `config/generated/` has what `wayland-scanner` 1.26.0 makes from the protocols of
 //! Weston and of wayland-protocols 1.47, with `server-header` and `private-code`.
@@ -92,7 +93,9 @@ fn main(argument: usize) -> u64 {
 }
 
 fn run(argument: u64) -> Result<i32, Error> {
-    let (driver, panel) = (argument & 0xffff_ffff, argument >> 32);
+    let driver = argument & 0xffff_ffff;
+    // Never at the same time.
+    let desktop = [argument >> 32 & 0xffff, argument >> 48];
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
     let pool = Account(start::capability(shell::POOL)?);
@@ -100,7 +103,7 @@ fn run(argument: u64) -> Result<i32, Error> {
     let screen = unsafe { Screen::open(SCREEN_DRIVER, SPACE, MEMORY, pool, PICTURES) }?;
     let (width, height) = screen.size();
     SCREEN.0.replace(Some(screen));
-    connections::allow(ENDPOINT, driver, Some(panel))?;
+    connections::allow(ENDPOINT, driver, desktop)?;
     modules::set(MODULES);
     // SAFETY: it's ready, and there is one thread.
     let settings = unsafe { weston_settings::find(SETTINGS) };

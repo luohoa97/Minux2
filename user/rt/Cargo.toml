@@ -9,6 +9,7 @@ publish.workspace = true
 start-page = { path = "start" }
 vt = { path = "vt" }
 abi = { path = "../../abi" }
+accounts-protocol = { path = "../accounts/protocol" }
 files-protocol = { path = "../files/protocol" }
 net-protocol = { path = "../net/protocol" }
 elf = { path = "../../elf" }

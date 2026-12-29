@@ -20,6 +20,8 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+#[cfg(feature = "files")]
+pub mod file;
 #[cfg(test)]
 mod tests;
 

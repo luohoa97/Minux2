@@ -508,8 +508,18 @@ pub fn grant(
     limit: NonZeroU32,
 ) -> Result<Option<u64>, Error> {
     let mut bytes = [0; MAX_GRANT_PATH];
-    let place = bytes.get_mut(..path.len()).ok_or(Error::TooLong)?;
-    place.copy_from_slice(path.as_bytes());
+    let in_home = path
+        .strip_prefix(HOMES)
+        .and_then(|path| path.strip_prefix('/'));
+    let parts = in_home.map_or([path, ""], |rest| ["~", rest]);
+    let mut length = 0;
+    for part in parts {
+        let place = bytes.get_mut(length..length + part.len());
+        place
+            .ok_or(Error::TooLong)?
+            .copy_from_slice(part.as_bytes());
+        length += part.len();
+    }
     let (words, _) = bytes.as_chunks::<8>();
     let missing = match rights & rights::WRITE {
         0 => 0,

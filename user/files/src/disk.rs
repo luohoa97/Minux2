@@ -1,9 +1,9 @@
 //! The disks, through their drivers.
 
-use crate::{LOG, MEMORY, SPACE, home::Outer};
+use crate::{LOG, MEMORY, SPACE};
 use ext2::{BLOCK, Block, Broken, Disk, Ext2, Problem, Room, Slot, read_name};
-use homes::Container;
-use rt::{date_at_boot, disk, names::look_up};
+use homes::{Container, file::File};
+use rt::{date_at_boot, disk, files::Files, names::look_up};
 use store::{LABEL, Store, find_partition};
 
 /// Where to find the drivers. Init's service list doesn't always have them, and which one
@@ -56,7 +56,7 @@ impl Disk for DiskDriver {
 /// Where files are.
 pub enum AnyDisk {
     Driver(DiskDriver),
-    Home(Container<Outer>),
+    Home(Container<File<Files>>),
 }
 
 impl Disk for AnyDisk {

@@ -13,6 +13,8 @@ use start_page::Builder;
 /// stack and the program, which catches overflows.
 const STACK_TOP: u64 = 0x7fff_ffff_0000;
 const STACK_PAGES: u64 = 16;
+/// The lowest address of the stack.
+pub(crate) const STACK_START: u64 = STACK_TOP - STACK_PAGES * FRAME_SIZE;
 
 /// Where a program maps memory for a moment. The loader adds page tables for
 /// this to every program, so that one page here always works.

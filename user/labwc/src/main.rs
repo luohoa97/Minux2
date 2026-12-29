@@ -72,7 +72,7 @@ fn run(argument: u64) -> Result<i32, Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
     wlroots::open_screen(SCREEN_DRIVER, SPACE, MEMORY)?;
-    connections::allow(ENDPOINT, driver, None)?;
+    connections::allow(ENDPOINT, driver, [0; 2])?;
     RIGHTS.store(rights, Relaxed);
     // Without it, there are labwc's own settings.
     let _ = files::mount("/etc/xdg/labwc", SETTINGS);
