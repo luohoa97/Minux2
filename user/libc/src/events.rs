@@ -55,7 +55,7 @@ pub fn ready(open: &Open) -> u32 {
         What::Socket(socket) => socket.ready(),
         What::Program(program) => program.ready(),
         What::Stream(stream) => stream.ready(),
-        What::Compositor(client) => client.ready(),
+        What::Client(client) => client.ready(),
         What::Master(master) => master.ready(),
         What::Listener => {
             if connections::is_anyone_new() {
@@ -64,7 +64,7 @@ pub fn ready(open: &Open) -> u32 {
                 0
             }
         }
-        What::Signals => 0,
+        What::Signals | What::Card(_) => 0,
         What::Process(process) => {
             if processes::has_ended(*process) {
                 IN

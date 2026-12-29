@@ -1,0 +1,22 @@
+[package]
+name = "weston-simple-egl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "weston-simple-egl"
+test = false
+bench = false
+
+[dependencies]
+libc-archive = { path = "../libc-archive" }
+libwayland = { path = "../libwayland" }
+mesa = { path = "../mesa" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

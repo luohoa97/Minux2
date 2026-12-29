@@ -7,6 +7,7 @@ use crate::{
     connections::Connection,
     events::{Counter, Poller, Timer},
     files::{self, Failure, Kind, Name},
+    gpu::{self, Card},
     heap,
     internet::Stream,
     lock::hold,
@@ -71,10 +72,12 @@ pub enum What {
     /// Another computer.
     Stream(Stream),
     /// The compositor that this program uses.
-    Compositor(Client),
+    Client(Client),
     /// The program is a terminal, and this leads to the programs in it.
     Master(Master),
     Memory(Rc<Memory>),
+    /// The graphics card, for 3D.
+    Card(Rc<Card>),
     /// A program that this one started, by its number.
     Process(i32),
     /// One end of a pipe that can lead to other programs.
@@ -204,7 +207,10 @@ pub fn open_path(name: Name, flags: i32) -> Result<i32, Failure> {
         files::count_open(file, 1);
         What::File(OwnFile(file))
     };
-    let special = special(&name);
+    let special = match gpu::is_card(&name) {
+        true => Some(What::Card(Card::open()?)),
+        false => special(&name),
+    };
     let found = match special {
         Some(_) => None,
         None => files::find(&name)?,
@@ -393,13 +399,15 @@ unsafe fn read_at(
         What::Socket(socket) => return socket.read(&open, bytes()),
         What::Program(program) => return Ok(program.receive(&mut [bytes()])?.0),
         What::Stream(stream) => return stream.read(&open, bytes(), true),
-        What::Compositor(client) => {
+        What::Client(client) => {
             let is_impatient = open.is_impatient.get();
             return Ok(client.receive(&open, &mut [bytes()], is_impatient)?.0);
         }
         What::Master(master) => return master.read(&open, bytes()),
         What::Signals => return Err(Failure::TryAgain),
-        What::Poller(_) | What::Listener | What::Process(_) => return Err(Failure::BadArgument),
+        What::Poller(_) | What::Listener | What::Process(_) | What::Card(_) => {
+            return Err(Failure::BadArgument);
+        }
     };
     if at.is_none() {
         open.position.set(from + count);
@@ -524,7 +532,7 @@ pub fn write_to(open: &Open, bytes: &[u8]) -> Result<usize, Failure> {
         What::Socket(socket) => socket.write(open, bytes),
         What::Program(program) => program.send(&[bytes], &[]),
         What::Stream(stream) => stream.write(open, bytes, true),
-        What::Compositor(client) => client.send(open, &[bytes], &[], open.is_impatient.get()),
+        What::Client(client) => client.send(open, &[bytes], &[], open.is_impatient.get()),
         What::Master(master) => Ok(master.write(bytes)),
         _ => Err(Failure::BadArgument),
     }
@@ -792,6 +800,11 @@ unsafe extern "C" fn ioctl(number: i32, request: u64, argument: *mut c_void) -> 
                 unsafe { argument.cast::<i32>().write(end.waiting() as i32) };
                 0
             }
+            // SAFETY: as above.
+            What::Card(card) => match unsafe { card.control(request, argument.cast()) } {
+                Ok(()) => 0,
+                Err(why) => fail(why),
+            },
             _ => set_errno(Failure::NotTerminal as i32),
         },
         _ => set_errno(EBADF),

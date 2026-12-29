@@ -36,7 +36,7 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 use rt::{
-    Endpoint, Notification,
+    Endpoint, Notification, bus,
     files::{WITHOUT_PRIVATE, flags},
     launcher::{self, Answer},
     loader::{self, LoadError},
@@ -46,7 +46,7 @@ use rt::{
     permissions, picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, ACCOUNTS, CALLS, COMPOSITOR, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY, NETWORK,
+        self, ACCOUNTS, BUS, CALLS, COMPOSITOR, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY, NETWORK,
         PERMISSIONS, PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
     },
     start::{self, Builder, Full, Mode, Needs, Network, Want},
@@ -1026,6 +1026,19 @@ fn start_in(
         && let Ok(gpu) = start::capability(GPU)
     {
         give(GPU, gpu, rights::SEND)?;
+    }
+    let on_bus: Vec<_> = needs.names_on_bus().collect();
+    let on_bus = on_bus.join("\n");
+    // A shell gets what this one may do there, to hand on.
+    if (needs.bus || needs.shell)
+        && let Ok(own) = start::capability(BUS)
+        // It can say best itself that it has none.
+        && let Ok(connection) =
+            bus::introduce(Endpoint(own), (!needs.shell).then_some(&*on_bus), supply)
+    {
+        let result = give(BUS, connection, rights::SEND | rights::GRANT);
+        let _ = delete(connection);
+        result?;
     }
     if needs.launcher
         && let Some(Endpoint(launcher)) = LAUNCHER_TO_SHARE.with(|shared| *shared)

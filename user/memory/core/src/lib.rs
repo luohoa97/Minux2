@@ -6,8 +6,8 @@
 #[cfg(test)]
 mod tests;
 
-/// Accounts that can be open at once. The kernel has room for 64 threads.
-pub const ACCOUNTS: usize = 128;
+/// Accounts that can be open at once. The kernel has room for 512 threads.
+pub const ACCOUNTS: usize = 512;
 
 /// Why someone gets no memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
