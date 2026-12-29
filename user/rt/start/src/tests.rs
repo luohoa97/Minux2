@@ -174,12 +174,6 @@ fn reads_needs() {
     let one = Needs::parse("directory").unwrap();
     assert!(one.directory && !one.directories && !one.is_for_commands());
     assert!(Needs::parse("program box").unwrap().is_for_commands());
-    let reads = "read /etc/a\nread /usr/share";
-    assert_eq!(
-        Needs::parse(reads).unwrap().reads().collect::<Vec<_>>(),
-        ["/etc/a", "/usr/share"]
-    );
-    assert_eq!(Needs::parse("read a"), Err(1));
     let network = |text| Needs::parse(text).map(|needs| needs.network);
     assert_eq!(network("network"), Ok(Network::Named));
     assert_eq!(network("network all"), Ok(Network::All));
@@ -189,6 +183,11 @@ fn reads_needs() {
     let needs = Needs::parse("directories\ncommands ls cat").unwrap();
     assert!(needs.directories);
     assert_eq!(needs.commands().collect::<Vec<_>>(), ["ls", "cat"]);
+    let needs = Needs::parse("directory /usr/share/doom\ndirectory ~/.doom").unwrap();
+    assert!(!needs.directories);
+    let only: Vec<_> = needs.only().collect();
+    assert_eq!(only, ["/usr/share/doom", "~/.doom"]);
+    assert_eq!(Needs::parse("directory doom"), Err(1));
     assert_eq!(Needs::parse("commands"), Err(1));
     assert_eq!(Needs::parse("window\ndisk\n"), Err(2));
     assert_eq!(Needs::parse("memory many"), Err(1));

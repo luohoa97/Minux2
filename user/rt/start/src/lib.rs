@@ -13,7 +13,7 @@ mod tests;
 mod words;
 
 pub use environment::Environment;
-pub use needs::{MAX_FILES, MAX_READS, Needs, Network};
+pub use needs::{MAX_FILES, Needs, Network};
 pub use path::Path;
 pub use words::{Unclear, Words};
 

@@ -8,7 +8,7 @@ use rt::{
     network::{self, Failure, MAX_RULES, host_in},
     object::{Status, copy, delete, make_region, reset, status, watch},
     shell::{COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, PROGRAM_MEMORY, SPACE},
-    start::{self, Builder, Environment, Full, MAX_READS, Needs, Network, Page, Words, capability},
+    start::{self, Builder, Environment, Full, Needs, Network, Page, Words, capability},
     terminal::{FIRST_FREE_BIT, Terminal},
 };
 
@@ -29,9 +29,6 @@ const ENDED: u64 = FIRST_FREE_BIT;
 const TIDY: &str = "\x1b[0m\x1b[?25h";
 /// Leaves the second screen, if the program couldn't do that itself.
 const FIRST_SCREEN: &str = "\x1b[?1047l";
-
-/// Directories for one program, by the names it knows them under.
-type Shared = [Option<(&'static str, Endpoint)>; 1 + MAX_READS];
 
 pub struct Programs {
     /// Opens windows, if there are any.
@@ -134,7 +131,7 @@ impl Programs {
         terminal: &mut Terminal,
         words: Words,
         environment: &Environment,
-        directories: Option<&mut Directories>,
+        mut directories: Option<&mut Directories>,
     ) -> Result<(), Error> {
         let name = words.iter().next().unwrap_or("");
         let say = |text: &str| {
@@ -156,22 +153,22 @@ impl Programs {
             return say(line!(" needs {program}, which isn't there\n").as_str());
         };
         let file = self.open(file)?;
-        let mut shared = [None; 1 + MAX_READS];
-        if let Some(directories) = directories {
-            if needs.directory {
-                let current = directories.share_current()?;
-                shared[0] = current.map(|grant| (CURRENT, grant));
-            }
-            for (place, path) in shared[1..].iter_mut().zip(needs.reads()) {
-                // It's up to the program what it does without.
-                let grant = directories.share_to_read(path)?;
-                *place = grant.map(|grant| (path, grant));
-            }
-        }
+        let current = match &mut directories {
+            Some(directories) if needs.directory => directories.share_current()?,
+            _ => None,
+        };
         terminal.catch_interrupts(true)?;
-        let thread = self.start(terminal, file, &needs, words, environment, &shared);
-        for (_, grant) in shared.into_iter().flatten() {
-            delete(grant.0)?;
+        let thread = self.start(
+            terminal,
+            file,
+            &needs,
+            words,
+            environment,
+            current,
+            directories,
+        );
+        if let Some(current) = current {
+            delete(current.0)?;
         }
         let thread = match thread {
             Ok(thread) => thread,
@@ -218,7 +215,8 @@ impl Programs {
         needs: &Needs,
         words: Words,
         environment: &Environment,
-        shared: &Shared,
+        current: Option<Endpoint>,
+        directories: Option<&mut Directories>,
     ) -> Result<u64, LoadError> {
         let child = Child::load(self.space, self.region, file)?;
         let mut page = Builder::new();
@@ -262,14 +260,24 @@ impl Programs {
             let handle = child.grant(start::file(name)?, rights::READ, 0)?;
             fits = fits.and(page.file(name, handle));
         }
-        for (name, grant) in shared.iter().flatten() {
-            let handle = child.grant(grant.0, rights::SEND, 0)?;
-            fits = fits.and(page.capability(name, handle));
+        if let Some(current) = current {
+            let handle = child.grant(current.0, rights::SEND, 0)?;
+            fits = fits.and(page.capability(CURRENT, handle));
         }
         if needs.directories {
             for (path, handle) in directories::given() {
                 let handle = child.grant(handle, rights::SEND, 0)?;
                 fits = fits.and(page.capability(path, handle));
+            }
+        }
+        if let Some(directories) = directories {
+            for path in needs.only() {
+                // Without one, the program can say best what it misses.
+                if let Ok((path, grant)) = directories.share(path, environment.get("HOME")) {
+                    let handle = child.grant(grant.0, rights::SEND, 0)?;
+                    delete(grant.0)?;
+                    fits = fits.and(page.capability(path.as_str(), handle));
+                }
             }
         }
         fits.map_err(|Full| Error::TooLong)?;

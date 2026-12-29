@@ -421,6 +421,30 @@ fn is_known_locale(name: &CStr) -> bool {
     matches!(name.to_bytes(), b"" | b"C" | b"POSIX")
 }
 
+/// `struct lconv`.
+#[repr(C)]
+struct NumberFormat {
+    decimal_point: *const c_char,
+    /// The separators, the currency and the signs.
+    texts: [*const c_char; 9],
+    /// How to write money.
+    numbers: [c_char; 14],
+}
+
+// SAFETY: nobody changes what the pointers point to.
+unsafe impl Sync for NumberFormat {}
+
+#[unsafe(no_mangle)]
+extern "C" fn localeconv() -> *const NumberFormat {
+    static FORMAT: NumberFormat = NumberFormat {
+        decimal_point: c".".as_ptr(),
+        texts: [c"".as_ptr(); 9],
+        // The `C` locale says nothing about them.
+        numbers: [c_char::MAX; 14],
+    };
+    &FORMAT
+}
+
 /// # Safety
 /// `name` must be null or a C string.
 #[unsafe(no_mangle)]

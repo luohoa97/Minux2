@@ -1,4 +1,6 @@
 window
 # 16 MB are for the game, and the rest for its window and the C library.
 memory 4900
-file freedoom1.wad
+# Its levels, pictures and sounds, and where it keeps saved games and settings.
+directory /usr/share/doom
+directory ~/.doom

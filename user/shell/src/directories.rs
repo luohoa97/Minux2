@@ -80,25 +80,11 @@ impl Directories {
     /// program can write there if this shell can. Returns nothing if the directory is
     /// only on the way to others.
     pub fn share_current(&mut self) -> Result<Option<Endpoint>, Error> {
-        self.share(self.current, &[flags::READ | flags::WRITE, flags::READ])
-    }
-
-    /// Makes a grant to read a directory and what is in it. Returns nothing if there is
-    /// none, or this shell doesn't have it.
-    pub fn share_to_read(&mut self, path: &str) -> Result<Option<Endpoint>, Error> {
-        match Path::TOP.join(path) {
-            Ok(path) => self.share(path, &[flags::READ]),
-            Err(_) => Ok(None),
-        }
-    }
-
-    /// Makes a grant with the first of these rights that work.
-    fn share(&mut self, path: Path, rights: &[u64]) -> Result<Option<Endpoint>, Error> {
-        let Some((at, rest)) = self.find(&path) else {
+        let Some((at, rest)) = self.find(&self.current) else {
             return Ok(None);
         };
         let rest = rest.as_bytes();
-        for &rights in rights {
+        for rights in [flags::READ | flags::WRITE, flags::READ] {
             let open = match self.files.open(at, rest, rights | flags::DIRECTORY) {
                 Ok(open) => open,
                 Err(Failure::Unreachable) => return Err(Error::Disconnected),
@@ -121,6 +107,28 @@ impl Directories {
             Err(Failure::Exists) => Ok(()),
             result => result,
         }
+    }
+
+    /// A grant for one directory, with the rights that this shell has there, and its
+    /// absolute path. Delete the grant after handing it over.
+    pub fn share(&mut self, path: &str, home: Option<&str>) -> Result<(Path, Endpoint), Failure> {
+        let path = match path.strip_prefix("~/") {
+            Some(rest) => {
+                let home = Path::TOP.join(home.ok_or(Failure::NotFound)?);
+                let path = home.and_then(|home| home.join(rest));
+                let path = path.map_err(|_| Failure::NameTooLong)?;
+                self.make(path.as_str())?;
+                path
+            }
+            None => Path::TOP.join(path).map_err(|_| Failure::NameTooLong)?,
+        };
+        let (at, rest) = self.find(&path).ok_or(Failure::NotFound)?;
+        let rights = self.files.status(at, rest.as_bytes())?.rights;
+        let flags = u64::from(rights) | flags::DIRECTORY;
+        let open = self.files.open(at, rest.as_bytes(), flags)?;
+        let grant = self.files.share(open, rights);
+        self.files.close(open)?;
+        Ok((path, grant?))
     }
 
     /// The innermost directory that has this path, and the path from there.

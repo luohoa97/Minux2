@@ -99,6 +99,16 @@ static int by_name(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
+static void test_nameless_file(void) {
+    FILE *file = tmpfile();
+    CHECK(file != NULL && fputs("nobody sees this", file) >= 0);
+    rewind(file);
+    char text[20] = "";
+    CHECK(fgets(text, sizeof text, file) != NULL && strcmp(text, "nobody sees this") == 0);
+    CHECK(fclose(file) == 0);
+    CHECK(strcmp(localeconv()->decimal_point, ".") == 0);
+}
+
 static void test_directories(void) {
     CHECK(rename(PLACE "/b", PLACE "/c") == 0 && access(PLACE "/b", F_OK) == -1);
     mkdir(PLACE "/d", 0755);
@@ -160,6 +170,7 @@ int test_files(void) {
     mkdir(PLACE, 0755);
     test_descriptors();
     test_streams();
+    test_nameless_file();
     test_directories();
     test_text();
     struct utsname system;

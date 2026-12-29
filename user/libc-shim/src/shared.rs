@@ -169,7 +169,7 @@ pub fn unmap(start: usize) -> bool {
 
 /// The name is only for people who debug.
 #[unsafe(no_mangle)]
-extern "C" fn memfd_create(_name: *const c_char, _flags: u32) -> i32 {
+pub extern "C" fn memfd_create(_name: *const c_char, _flags: u32) -> i32 {
     add_new(What::Memory(Rc::new(Memory::new())), 0)
 }
 

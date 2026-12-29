@@ -6,6 +6,6 @@ network
 # To save files where the shell is.
 directory
 # Whom to trust with https. The second one is for what a system adds.
-read /usr/share/certificates
-read /etc/certificates
+directory /usr/share/certificates
+directory /etc/certificates
 memory 2048

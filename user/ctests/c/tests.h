@@ -11,6 +11,7 @@
 /* Each returns 0 if it passed. */
 int test_library(void);
 int test_pictures(void);
+int test_drawing(void);
 int test_files(void);
 int test_keyboard(void);
 int test_unicode_and_dates(void);

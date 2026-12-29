@@ -9,6 +9,7 @@
 #![no_main]
 
 use abi::init;
+use cairo as _;
 use core::{
     cell::RefCell,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
@@ -32,6 +33,7 @@ unsafe extern "C" {
     safe fn test_waiting() -> i32;
     safe fn test_internet() -> i32;
     safe fn test_wayland() -> i32;
+    safe fn test_drawing() -> i32;
     safe fn test_unicode_and_dates() -> i32;
 }
 
@@ -65,6 +67,7 @@ fn main(argument: usize) -> u64 {
         6 => test_waiting(),
         7 => test_wayland(),
         8 => test_unicode_and_dates(),
+        10 => test_drawing(),
         9 => {
             let Ok(grant) = capability(shell::NETWORK) else {
                 return 5;

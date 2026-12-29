@@ -2,9 +2,7 @@
 
 use abi::Error;
 
-pub use start_page::{
-    Builder, Environment, Full, MAX_READS, Needs, Network, Page, Path, Unclear, Words,
-};
+pub use start_page::{Builder, Environment, Full, Needs, Network, Page, Path, Unclear, Words};
 
 /// The start page. It's empty for the first program.
 pub fn page() -> Page<'static> {
