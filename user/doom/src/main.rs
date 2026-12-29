@@ -86,7 +86,6 @@ struct Game {
 /// Turns places of the mouse into turns of the player.
 #[derive(Default)]
 struct Mouse {
-    last: Option<i32>,
     /// Whether it moved since it came. Someone who only uses the keyboard may have left
     /// it at the side.
     moved: bool,
@@ -94,9 +93,9 @@ struct Mouse {
 }
 
 impl Mouse {
-    /// `place` is how far it is from the left, and the width of the picture. Returns how
-    /// far to turn right since the last call.
-    fn turn(&mut self, place: Option<(i32, i32)>, now: u64) -> i32 {
+    /// `place` is how far it is from the left, and the width of the picture. `distance` is
+    /// how far it moved to the right since the last call. Returns how far to turn right.
+    fn turn(&mut self, place: Option<(i32, i32)>, distance: i32, now: u64) -> i32 {
         let passed = (now - core::mem::replace(&mut self.time, now)).min(100) as i32;
         let Some((x, width)) = place else {
             *self = Self {
@@ -105,7 +104,6 @@ impl Mouse {
             };
             return 0;
         };
-        let distance = self.last.replace(x).map_or(0, |last| x - last);
         self.moved |= distance != 0;
         let side = width / SIDE;
         // Negative on the left.
@@ -296,12 +294,13 @@ unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
     1
 }
 
-/// Tells Doom about the mouse. This must run once in each step, at its end: Doom only looks
-/// at the last movement, and one that nobody looked at in time could get lost.
+/// Tells Doom about the mouse. This must run once in each step, at its end, because Doom only
+/// looks at the last movement.
 fn tell_mouse() {
     let (button, turn) = game(|game| {
         let place = game.window.pointer();
-        Ok((game.button, game.mouse.turn(place, clock())))
+        let distance = game.window.take_moved();
+        Ok((game.button, game.mouse.turn(place, distance, clock())))
     });
     // SAFETY: Doom is ready for events when it asks for keys.
     unsafe { minux_mouse(button.into(), turn) };
