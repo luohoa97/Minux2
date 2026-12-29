@@ -2,5 +2,5 @@
 #pragma once
 
 typedef struct {
-    unsigned long bits[16];
+    unsigned long __bits[16];
 } sigset_t;

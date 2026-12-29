@@ -107,6 +107,8 @@ impl<D: Disk> Ext2<'_, D> {
         self.give_back(map, block % self.blocks_per_group)?;
         self.count(group, FREE_BLOCKS, 1)?;
         self.look_at = self.look_at.min(block);
+        self.cache.drop_changes(block)?;
+        self.freed = true;
         Ok(())
     }
 

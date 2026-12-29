@@ -26,7 +26,10 @@ use core::{
     ffi::{CStr, c_char, c_void},
     slice,
 };
-use rt::files::{END, flags};
+use rt::{
+    files::{END, flags},
+    random,
+};
 
 pub const MAX_DESCRIPTORS: usize = 256;
 
@@ -51,6 +54,8 @@ pub enum What {
     Terminal,
     /// Takes everything, and has nothing.
     Null,
+    /// Takes everything, and has as many random bytes as someone wants.
+    Random,
     File(OwnFile),
     Directory,
     Served(ServedFile),
@@ -142,17 +147,18 @@ pub fn put(number: usize, open: Rc<Open>) {
 pub fn special(name: &Name) -> Option<What> {
     match name.get() {
         b"dev/null" => Some(What::Null),
+        b"dev/random" | b"dev/urandom" => Some(What::Random),
         b"dev/tty" if terminal::is_there() => Some(What::Terminal),
         _ => None,
     }
 }
 
-const O_ACCESS: i32 = 3;
+pub const O_ACCESS: i32 = 3;
 const O_WRONLY: i32 = 1;
 const O_RDWR: i32 = 2;
-const O_CREAT: i32 = 0o100;
-const O_EXCL: i32 = 0o200;
-const O_TRUNC: i32 = 0o1000;
+pub const O_CREAT: i32 = 0o100;
+pub const O_EXCL: i32 = 0o200;
+pub const O_TRUNC: i32 = 0o1000;
 const O_APPEND: i32 = 0o2000;
 /// The same as `SOCK_NONBLOCK`, `EFD_NONBLOCK` and so on.
 pub const O_NONBLOCK: i32 = 0o4000;
@@ -289,6 +295,16 @@ unsafe extern "C" fn openat(directory: i32, name: *const c_char, flags: i32) -> 
         .unwrap_or_else(fail)
 }
 
+/// The flags could only ask for what every new file has, or for nothing that matters here.
+///
+/// # Safety
+/// As for [`mkstemp`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mkostemp(name: *mut c_char, _flags: i32) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { mkstemp(name) }
+}
+
 /// Makes a new file, with letters in place of the six X at the end of the name.
 ///
 /// # Safety
@@ -359,6 +375,10 @@ unsafe fn read_at(
     let count = match &open.what {
         What::Terminal => return terminal::read(&open, bytes()),
         What::Null => return Ok(0),
+        What::Random => {
+            random::fill(bytes()).map_err(|_| Failure::Broken)?;
+            return Ok(length);
+        }
         What::Directory => return Err(Failure::IsDirectory),
         // SAFETY: the caller guarantees that there is room.
         What::File(file) => unsafe { files::read(file.0, from, to, length) },
@@ -464,7 +484,7 @@ pub fn write_to(open: &Open, bytes: &[u8]) -> Result<usize, Failure> {
             output(bytes);
             Ok(bytes.len())
         }
-        What::Null => Ok(bytes.len()),
+        What::Null | What::Random => Ok(bytes.len()),
         What::Pipe(end) => end.write(open, bytes),
         What::File(file) => {
             if open.appends.get() {
@@ -591,11 +611,15 @@ extern "C" fn posix_fallocate(number: i32, offset: i64, length: i64) -> i32 {
     }
 }
 
-/// The service has everything as soon as a write is done.
+/// Waits until the disk has everything, from this file and all others.
 #[unsafe(no_mangle)]
 extern "C" fn fsync(number: i32) -> i32 {
     let _lock = hold();
-    get(number).map_or_else(fail, |_| 0)
+    let result = get(number).and_then(|open| match &open.what {
+        What::Served(file) => service::with(|files| files.save(file.0)),
+        _ => Ok(()),
+    });
+    result.map_or_else(fail, |()| 0)
 }
 
 /// Always gets the lock. No other program can see files that are only in this one's
@@ -634,7 +658,7 @@ extern "C" fn dup(number: i32) -> i32 {
 
 /// Makes `new` stand for the same as `number`, and closes what it was before.
 #[unsafe(no_mangle)]
-extern "C" fn dup2(number: i32, new: i32) -> i32 {
+pub extern "C" fn dup2(number: i32, new: i32) -> i32 {
     let _lock = hold();
     let _changed = Changed;
     let open = match get(number) {

@@ -4,6 +4,10 @@
 #include <bits/sigset.h>
 #include <sys/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Signals only come from control and C, from programs that this one started, and from the
  * program itself. */
 
@@ -29,12 +33,25 @@
 #define SIGTTIN 21
 #define SIGTTOU 22
 #define SIGWINCH 28
+#define SIGSTKFLT 16
+#define SIGURG 23
+#define SIGXCPU 24
+#define SIGXFSZ 25
+#define SIGVTALRM 26
+#define SIGPROF 27
+#define SIGIO 29
+#define SIGPOLL 29
+#define SIGPWR 30
+#define SIGSYS 31
+#define SIGIOT 6
 #define NSIG 65
 
 #define SIG_DFL ((void (*)(int))0)
 #define SIG_IGN ((void (*)(int))1)
 #define SIG_ERR ((void (*)(int))-1)
 
+/* Nothing stops programs, so this makes no difference. */
+#define SA_NOCLDSTOP 1
 #define SA_NODEFER 0x40000000
 #define SA_RESTART 0x10000000
 #define SA_RESETHAND 0x80000000
@@ -50,10 +67,21 @@ typedef struct {
     int si_signo;
     int si_errno;
     int si_code;
-    pid_t si_pid;
-    void *si_addr;
-    int unused[24];
+    /* As on Linux, which is what programs in other languages expect. */
+    union {
+        struct {
+            pid_t si_pid;
+            uid_t si_uid;
+            int si_status;
+        };
+        void *si_addr;
+        long unused[14];
+    };
 } siginfo_t;
+
+#define CLD_EXITED 1
+#define CLD_KILLED 2
+#define CLD_DUMPED 3
 
 struct sigaction {
     union {
@@ -78,3 +106,15 @@ int pthread_sigmask(int how, const sigset_t *set, sigset_t *old);
 int raise(int number);
 int kill(pid_t process, int number);
 int killpg(pid_t group, int number);
+int sigandset(sigset_t *result, const sigset_t *a, const sigset_t *b);
+int sigorset(sigset_t *result, const sigset_t *a, const sigset_t *b);
+int sigisemptyset(const sigset_t *set);
+int sigsuspend(const sigset_t *mask);
+void psignal(int number, const char *text);
+#define _NSIG 65
+typedef void (*sighandler_t)(int);
+typedef void (*sig_t)(int);
+
+#ifdef __cplusplus
+}
+#endif

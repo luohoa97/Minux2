@@ -16,11 +16,17 @@ fn main() {
         .flag("-DLINUX")
         .flag("-DFEATURE_SOUND")
         .include("glue")
-        .include("source");
-    for part in ["source", "glue"] {
+        .include("source")
+        .include("music");
+    for part in ["source", "music", "glue"] {
         let all = fs::read_dir(Path::new(&dir).join(part)).unwrap();
         let mut files: Vec<_> = all.map(|file| file.unwrap().path()).collect();
         files.retain(|path| path.extension().is_some_and(|e| e == "c"));
+        // `glue/newer.c` includes these.
+        files.retain(|path| {
+            let included = ["mus2mid.c", "midifile.c", "i_oplmusic.c"];
+            !included.iter().any(|name| path.ends_with(name))
+        });
         files.sort();
         for file in files {
             library = library.file(file);

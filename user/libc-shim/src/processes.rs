@@ -117,6 +117,7 @@ fn lend(open: &Open) -> Result<Lent, i32> {
     match &open.what {
         What::Terminal => lent.kind.push('t'),
         What::Null => lent.kind.push('n'),
+        What::Random => lent.kind.push('d'),
         What::Pipe(end) => {
             let (handles, bit) = end.share().map_err(|why| why as i32)?;
             let side = match end.side {
@@ -175,6 +176,7 @@ pub fn take_files() -> Result<bool, Error> {
         let open = match kind {
             "t" => Open::new(What::Terminal, true, true),
             "n" => Open::new(What::Null, true, true),
+            "d" => Open::new(What::Random, true, true),
             "r" => Open::new(
                 What::Pipe(End::adopt(Side::Read, bit, handles)?),
                 true,
@@ -1172,6 +1174,15 @@ unsafe extern "C" fn execvp(name: *const c_char, arguments: *const *const c_char
     let found = find_in_path(unsafe { CStr::from_ptr(name) });
     let path = found.as_ref().map_or(name, |path| path.as_ptr().cast());
     // SAFETY: as above.
+    unsafe { execve(path, arguments, crate::posix::environment()) }
+}
+
+/// # Safety
+/// As in C.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn execv(path: *const c_char, arguments: *const *const c_char) -> i32 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
     unsafe { execve(path, arguments, crate::posix::environment()) }
 }
 

@@ -7,6 +7,7 @@ mod keys;
 mod network;
 mod oci;
 mod sound;
+mod sysroot;
 mod versions;
 
 use disk::Entry;
@@ -52,12 +53,16 @@ const EASTON_OPTIONS: &str = "";
 /// Starts the desktop with Weston, which is what people get.
 const WESTON_OPTIONS: &str = "argument=19";
 
+/// The same with labwc, which is going to be for LXQt.
+const LABWC_OPTIONS: &str = "argument=26";
+
 /// Starts the shell at the second serial port, without any screen.
 const HEADLESS_OPTIONS: &str = "argument=21";
 
 /// What a distro can start, by the names that `cargo xtask run` has for them.
-const MODES: [(&str, &str); 4] = [
+const MODES: [(&str, &str); 5] = [
     ("weston", WESTON_OPTIONS),
+    ("labwc", LABWC_OPTIONS),
     ("easton", EASTON_OPTIONS),
     ("console", CONSOLE_OPTIONS),
     ("headless", HEADLESS_OPTIONS),
@@ -118,12 +123,14 @@ enum Step {
     Wiggle(usize),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
+    /// Gives a program half a second, for when nothing on the screen says that it's done.
+    Settle,
     /// Turns the computer off.
     Quit,
 }
 use Step::{
-    Attach, Button, Keys, Log, Move, Pixel, Point, Quit, RightButton, Screen, Serial, Shake,
-    Terminal, Type, Wheel, Wiggle, Window,
+    Attach, Button, Keys, Log, Move, Pixel, Point, Quit, RightButton, Screen, Serial, Settle,
+    Shake, Terminal, Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -166,8 +173,10 @@ struct Test {
     network: Wire,
     /// Whether there is a sound card.
     sound: Sound,
-    /// Whether the system trusts the certificates of the fake internet. Only for a CD.
+    /// Whether the system trusts the certificates of the fake internet.
     trusts_fake: bool,
+    /// Whether it also has the program in `examples/c/`, built with nothing but the sysroot.
+    c_example: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -175,6 +184,9 @@ struct Test {
     /// If there is any, it runs a second time with the same disk, and the output must
     /// contain these.
     second_run: &'static [&'static str],
+    /// How often it runs again with the same disk after it stopped while a program wrote
+    /// to that.
+    cuts: usize,
 }
 
 impl Test {
@@ -196,9 +208,11 @@ impl Test {
         network: Wire::None,
         sound: Sound::None,
         trusts_fake: false,
+        c_example: false,
         distro: false,
         versions: false,
         second_run: &[],
+        cuts: 0,
     };
 
     /// These go on until someone turns the computer off.
@@ -223,6 +237,8 @@ impl Test {
             Some("c") => C_TESTS,
             Some("fish") => FISH,
             Some("weston") => WESTON,
+            Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
+            Some("labwc") => LABWC,
             _ => own_programs(self.options),
         }
     }
@@ -505,6 +521,7 @@ const TESTS: &[Test] = &[
         "printf says 42 0.50 ok",
         "fprintf says 42 0.50 ok"
     ),
+    c_test!("c-general", 14, "general: 0 failures"),
     // The checksums are what Pixman 0.46.4 gets on Linux.
     c_test!(
         "c-pixman",
@@ -522,6 +539,8 @@ const TESTS: &[Test] = &[
     c_test!("c-waiting", 6),
     c_test!("c-wayland", 7),
     c_test!("c-text", 8),
+    // GLib, libxml2 and FriBidi.
+    c_test!("c-desktop", 15),
     c_test!("c-threads", 11),
     // And for Cairo 1.18.4.
     c_test!(
@@ -537,6 +556,7 @@ const TESTS: &[Test] = &[
         name: "c-fonts",
         options: "exit argument=39",
         output: &[
+            "shaping 2e10dc69",
             "fonts f594fc70",
             "all as expected",
             "init: ctests finished: Exited(0)",
@@ -745,6 +765,30 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(139, 159, "> _"),
+            // The browser, which needs no terminal.
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            Log("init: started browser"),
+            Quit,
+        ],
+        doom: true,
+        ..Test::AS_RUN
+    },
+    Test {
+        // A right click opens a menu for a terminal.
+        name: "labwc-run",
+        options: LABWC_OPTIONS,
+        steps: &[
+            Log("init: ps2 is ready"),
+            Point(60, 60),
+            RightButton(true),
+            RightButton(false),
+            Pixel(125, 80, 0xfcfbfa),
+            Point(90, 72),
+            Button(true),
+            Button(false),
+            Terminal(240, 170, "> _"),
             Quit,
         ],
         doom: true,
@@ -817,7 +861,7 @@ const TESTS: &[Test] = &[
             Serial("minux\r\n"),
             Type("cd ..\r"),
             Type("ls -p\r"),
-            Serial("me/\r\n"),
+            Serial("me\x1b[0m/\r\n"),
             Type("cd /usr/lib\r"),
             Type("grep NAME= os-release\r"),
             Serial("NAME="),
@@ -888,6 +932,22 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "sysroot",
+        options: HEADLESS_OPTIONS,
+        c_example: true,
+        steps: &[
+            Serial("me\x1b[m@"),
+            Type("hello\r"),
+            Serial("usage: hello WORD...\r\n"),
+            Type("hello kernel os minux\r"),
+            Serial("From the shortest to the longest: os minux kernel\r\n"),
+            Serial("The square root of 3 is 1.7321.\r\n"),
+            Serial(", and home is /var/users/me.\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "blood-run",
         options: BLOOD_OPTIONS,
         steps: &[Log("init: greeter is ready"), Quit],
@@ -947,7 +1007,8 @@ const TESTS: &[Test] = &[
             Attach,
             Serial("me\x1b[m@"),
             Type("ls -p /; echo it was $status\r"),
-            Serial("etc/  usr/  var/"),
+            // Folders are blue.
+            Serial("etc\x1b[0m/  \x1b[1;34musr\x1b[0m/  \x1b[1;34mvar\x1b[0m/"),
             Serial("it was 0\r\n"),
             Type("printf '%s\\n' b c a > list; sort < list | tr a-z A-Z | nl\r"),
             Serial("1\tA\r\n"),
@@ -955,6 +1016,9 @@ const TESTS: &[Test] = &[
             Serial("3-Minux\r\n"),
             Type("false; or echo no\r"),
             Serial("no\r\n"),
+            // The length has a byte above 127 in it.
+            Type("yes | head -c 200 | cksum\r"),
+            Serial("2557870776 200\r\n"),
             // Ctrl-C ends a program, and not fish.
             Type("sleep 60\r"),
             Serial("\x1b]0;sleep 60"),
@@ -1250,6 +1314,66 @@ const TESTS: &[Test] = &[
             Button(false),
             Terminal(10, 66, "\nelcome\n"),
             Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "labwc",
+        options: "exit argument=27",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(240, 170, "> _"),
+            // By its title. The terminal gets the click, and asks labwc to move it.
+            Point(640, 151),
+            Button(true),
+            Settle,
+            Point(600, 130),
+            Point(540, 101),
+            Terminal(140, 120, "> _"),
+            Button(false),
+            // By its corner. The frame around it is gray.
+            Point(948, 608),
+            Button(true),
+            Settle,
+            Point(1000, 650),
+            Point(1050, 670),
+            Pixel(1049, 400, 0xcccccc),
+            Button(false),
+            Terminal(140, 120, "> _"),
+            // Minimizes it, with the second entry of its menu.
+            Keys("alt-spc"),
+            Pixel(133, 200, 0xfcfbfa),
+            Keys("down ret"),
+            Pixel(1049, 400, 0x000000),
+            // And back.
+            Keys("alt-tab"),
+            Pixel(1049, 400, 0xcccccc),
+            Terminal(140, 120, "> _"),
+            // Another one, which gets the keys.
+            Keys("meta_l-ret"),
+            Terminal(240, 170, "> _"),
+            Keys("e x i t ret"),
+            Log("init: terminal-2 finished: fish-2 ended"),
+            // Its title turns white when the first window gets the keys again.
+            Pixel(300, 100, 0xffffff),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "labwc-rights",
+        options: "exit argument=28",
+        system: true,
+        output: &[
+            // In whatever order they end.
+            "Exited(0)",
+            "Exited(0)",
+            "Exited(0)",
+            "init: all done",
         ],
         ..Test::DEFAULT
     },
@@ -1559,6 +1683,53 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // The browser's button in the panel, and fish's help, which opens it too.
+        name: "weston-browser",
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(139, 159, "> _"),
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            // The page that it starts with.
+            Pixel(300, 300, 0xff_ff_ff),
+            Point(864, 97),
+            Button(true),
+            Button(false),
+            Log("init: browser finished: Exited(0)"),
+            // It could make its own directory, though no shell started it.
+            Keys("l s spc dot n e t s u r f ret"),
+            Terminal(139, 159, "\nCookies  log\n"),
+            Keys("h e l p ret"),
+            Pixel(600, 500, 0x20_50_30),
+            // The prompt is back, and works while the page is still open.
+            Point(920, 400),
+            Button(true),
+            Button(false),
+            Keys("e c h o spc shift-h i ret"),
+            Terminal(139, 159, "\nHi\n"),
+            Point(878, 121),
+            Button(true),
+            Button(false),
+            // Its memory is free again, and fish said nothing about the end.
+            Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
+            Pixel(600, 500, 0x20_30_50),
+            Point(862, 132),
+            Button(true),
+            Button(false),
+            Terminal(139, 159, "minux  > _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "weston-netsurf-large",
         options: "exit argument=37",
         network: Wire::Fake,
@@ -1763,6 +1934,7 @@ const TESTS: &[Test] = &[
         options: "exit argument=16",
         output: &[
             "init: disk is ready",
+            "files: the disk has a journal now",
             "files: /var is on the disk",
             "files: changes to /etc go there too",
             "demo: left a note",
@@ -1777,6 +1949,17 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "disk-cuts",
+        options: "exit argument=26",
+        exit: 0,
+        output: &["files: /var is on the disk", "demo: found", "demo: saved"],
+        steps: &[Log("demo: saved"), Quit],
+        disk: true,
+        crashes_disk: true,
+        cuts: 8,
+        ..Test::DEFAULT
+    },
+    Test {
         name: "disk-driver-crash",
         options: "exit argument=17",
         output: &[
@@ -1784,6 +1967,7 @@ const TESTS: &[Test] = &[
             "init: restarting demo: it used files",
             "init: restarting files: it used disk",
             "init: restarting disk: Exited(666)",
+            "files: finished what was in the disk's journal",
             "files: /var is on the disk",
             "demo: nothing is lost",
             "init: demo finished: Exited(0)",
@@ -2004,6 +2188,33 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "curl",
+        options: HEADLESS_OPTIONS,
+        trusts_fake: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("curl https://example.com/\r"),
+            Serial("Hello from a tiny internet!\r\n"),
+            // The server never hangs up, so curl has to know that this was all.
+            Type("curl http://example.com/patient\r"),
+            Serial("I'll wait\r\n"),
+            Type("curl -sO https://example.com/large\r"),
+            Type("wc -c large\r"),
+            Serial("300000 large"),
+            // Not to a host that nobody typed.
+            Type("curl -L http://example.com/away\r"),
+            Serial("curl: (6) "),
+            Type("curl https://liar.example.com/\r"),
+            Serial("curl: (60) "),
+            // Unlike wget, it notices if something is missing.
+            Type("curl https://example.com/rude\r"),
+            Serial("curl: (56) "),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -2020,6 +2231,7 @@ fn main() -> ExitCode {
         }
         Some("run") => match env::args().nth(2).as_deref() {
             None | Some("weston") => run("minux", WESTON_OPTIONS),
+            Some("labwc") => run("minux-labwc", LABWC_OPTIONS),
             Some("easton") => run("minux-easton", EASTON_OPTIONS),
             Some("console") => run("minux-console", CONSOLE_OPTIONS),
             Some("headless") => run("minux-headless", HEADLESS_OPTIONS),
@@ -2044,10 +2256,11 @@ fn main() -> ExitCode {
             (Some(file), Some(key)) => sign_distro(Path::new(&file), Path::new(&key)).map(|path| println!("{}", path.display())),
             _ => Err("sign needs the image, and the path of the private key".into()),
         },
+        Some("sysroot") => sysroot::make().map(|path| println!("{}", path.display())),
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|test [name]|verify>"
+            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|test [name]|verify>"
                 .into(),
         ),
     };
@@ -2062,13 +2275,12 @@ fn main() -> ExitCode {
 
 /// An image for people. Blood takes a large download, so it's only in there if they ask.
 fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
-    let weston = options == WESTON_OPTIONS;
     // The others don't have windows.
-    let doom = weston || options == EASTON_OPTIONS;
     let own = own_programs(options);
+    let doom = [WESTON_OPTIONS, LABWC_OPTIONS, EASTON_OPTIONS].contains(&options);
     build_guest(options == BLOOD_OPTIONS, doom, own)?;
     let title = format!("Minux from {}", now()?);
-    let system = system(doom, own, usr(doom)?)?;
+    let system = system(doom, own, usr(doom)?, None)?;
     install(name, new_version(options, system, &title)?, "")
 }
 
@@ -2084,7 +2296,7 @@ const DOOM: &str = "localhost/minux-doom:latest";
 
 /// Makes the images that distros start from.
 fn base() -> Result<()> {
-    build_guest(false, true, WESTON)?;
+    build_guest(false, true, DISTRO)?;
     let (base, doom) = base_trees()?;
     let target = root().join("target");
     for (file, name, tree) in [
@@ -2100,7 +2312,7 @@ fn base() -> Result<()> {
 
 /// The files of the base image, and what Doom adds to them.
 fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
-    let tree = |doom| -> Result<_> { Ok(system(doom, WESTON, usr(doom)?)?.into_tree()) };
+    let tree = |doom| -> Result<_> { Ok(system(doom, DISTRO, usr(doom)?, None)?.into_tree()) };
     let base = tree(false)?;
     let mut doom = tree(true)?;
     doom.retain(|path, node| *node == oci::Node::Directory || base.get(path) != Some(node));
@@ -2303,7 +2515,6 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "files-core",
         "--package",
-        "libc-core",
         "--package",
         "start-page",
         "--package",
@@ -2401,6 +2612,18 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
+        if test.c_example {
+            let needs = root().join("examples/c/hello.needs");
+            for (path, file) in [
+                ("bin/hello", sysroot::example()?),
+                ("share/needs/hello.needs", needs),
+            ] {
+                usr.push(Entry {
+                    path: path.to_owned(),
+                    contents: Some(fs::read(file)?),
+                });
+            }
+        }
         for entry in &mut usr {
             if entry.path == "lib/os-release"
                 && let Some(contents) = &mut entry.contents
@@ -2410,7 +2633,8 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         // So that the test sees the menu.
         let settings = "serial: yes\n";
-        let system = system(test.doom, test.own_programs(), usr)?;
+        let trusted = test.trusts_fake.then(internet::authority);
+        let system = system(test.doom, test.own_programs(), usr, trusted)?;
         install(name, new_version(test.options, system, title)?, settings)
     };
     if test.versions {
@@ -2501,6 +2725,24 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
     if !test.second_run.is_empty() {
         run(test.second_run)?;
     }
+    let numbers = |before: &str| -> Result<Vec<u32>> {
+        let log = fs::read(iso.with_extension("log"))?;
+        let log = String::from_utf8_lossy(&log).into_owned();
+        // The last line can be incomplete.
+        let lines = log
+            .split_inclusive('\n')
+            .filter(|line| line.ends_with('\n'));
+        let numbers = lines.filter_map(|line| line.split_once(before)?.1.trim().parse().ok());
+        Ok(numbers.collect())
+    };
+    for _ in 0..test.cuts {
+        let saved = numbers("demo: saved ")?.pop();
+        run(test.output)?;
+        let found = numbers("demo: found ")?.pop();
+        if found < saved {
+            return Err(format!("{saved:?} was saved, but only {found:?} was there").into());
+        }
+    }
     if test.disk {
         fs::remove_file(&disk)?;
     }
@@ -2520,7 +2762,7 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
     let socket = control_socket(iso);
     let memory = match test.own_programs() {
         _ if test.as_run => MEMORY,
-        programs if programs == WESTON => WESTON_MEMORY,
+        programs if [WESTON, LABWC, LABWC_AND_C_TESTS].contains(&programs) => WESTON_MEMORY,
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
@@ -2787,10 +3029,17 @@ const FISH: &[&str] = &["fish"];
 /// background, its terminal and the shell.
 const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal", "fish"];
 
+/// The other compositor, with the same terminal and shell.
+const LABWC: &[&str] = &["labwc", "weston-terminal", "fish"];
+const LABWC_AND_C_TESTS: &[&str] = &["labwc", "ctests"];
+/// What distros can choose from.
+const DISTRO: &[&str] = &["weston", "weston-panel", "weston-terminal", "labwc", "fish"];
+
 /// The large programs for what people can start.
 fn own_programs(options: &str) -> &'static [&'static str] {
     match options {
         WESTON_OPTIONS => WESTON,
+        LABWC_OPTIONS => LABWC,
         CONSOLE_OPTIONS | EASTON_OPTIONS | HEADLESS_OPTIONS => FISH,
         _ => &[],
     }
@@ -2798,7 +3047,9 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
-const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox", "ping", "sudo"];
+const PROGRAMS: &[&str] = &[
+    "snake", "hang", "printenv", "toybox", "ping", "sudo", "curl",
+];
 
 /// The same, but the shell only has these where Weston runs.
 const DESKTOP: &[&str] = &["netsurf"];
@@ -2991,6 +3242,10 @@ impl Step {
                     thread::sleep(Duration::from_millis(40));
                     true
                 }
+                Settle => {
+                    thread::sleep(Duration::from_millis(500));
+                    true
+                }
                 Quit => {
                     writeln!(monitor, "quit")?;
                     true
@@ -3013,7 +3268,7 @@ impl Step {
             Attach => "ended before the terminal was there".into(),
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
-            Quit => "ended by itself".into(),
+            Settle | Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | RightButton(_) | Shake(_) | Wheel(_) | Wiggle(_) => {
                 "ended before using the mouse".into()
             }
@@ -3320,7 +3575,7 @@ fn new_version(options: &str, distro: Distro, title: &str) -> Result<versions::O
 }
 
 /// Everything that is part of Minux itself.
-fn system(doom: bool, own: &[&str], usr: Vec<Entry>) -> Result<Distro> {
+fn system(doom: bool, own: &[&str], usr: Vec<Entry>, trusted: Option<&str>) -> Result<Distro> {
     let mut boot = Vec::new();
     let first = iter::once(&"kernel").chain(FIRST_PROGRAMS);
     let first = first.map(|name| (name.to_string(), built(name)));
@@ -3332,7 +3587,7 @@ fn system(doom: bool, own: &[&str], usr: Vec<Entry>) -> Result<Distro> {
         key: None,
         boot,
         usr,
-        rest: first_files(None)?,
+        rest: first_files(trusted)?,
     })
 }
 
@@ -3348,7 +3603,7 @@ fn shell_files(doom: bool, own: &[&str]) -> Vec<(String, PathBuf)> {
     let user = root().join("user");
     let mut all = Vec::new();
     let doom = doom.then_some("doom");
-    let desktop = if own.contains(&"weston") {
+    let desktop = if own.contains(&"weston-terminal") {
         DESKTOP
     } else {
         &[]

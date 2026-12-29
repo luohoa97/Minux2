@@ -448,6 +448,8 @@ impl Visitor {
     fn answer(&mut self, request: &str, visits: &mut usize) -> Vec<u8> {
         let path = request.split(' ').nth(1).unwrap_or("");
         let host = request.lines().find_map(|line| line.strip_prefix("Host: "));
+        // Fish's version is part of the path.
+        let is_help = host == Some("fishshell.com") && path.starts_with("/docs/");
         // Some have another header after the status.
         let (status, body) = match path {
             "/" => ("200 OK", HELLO.into()),
@@ -466,9 +468,11 @@ impl Visitor {
             ),
             "/bare" => ("301 Moved\r\nLocation: https://example.com/", Vec::new()),
             "/curt" => ("200 OK", b"This is all there is\n".to_vec()),
+            "/patient" => ("200 OK", b"This is all, and I'll wait\n".to_vec()),
             "/page" => ("200 OK", PAGE.into()),
             "/next" | "/next?A_b" => ("200 OK", NEXT.into()),
             "/long" => ("200 OK", LONG.into()),
+            _ if is_help => ("200 OK", NEXT.into()),
             "/style.css" => ("200 OK", STYLE.into()),
             "/picture.gif" => ("200 OK", PICTURE.into()),
             "/picture.jpg" => ("200 OK", include_bytes!("picture.jpg").into()),
@@ -492,9 +496,10 @@ impl Visitor {
             _ => ("404 Not Found", b"There is nothing here\n".to_vec()),
         };
         self.rude = path == "/rude";
-        self.stays = path.starts_with("/many");
+        self.stays = path.starts_with("/many") || path == "/patient";
         self.curt = matches!(path, "/www" | "/curt");
         let kind = match path {
+            _ if is_help => "text/html",
             "/page" | "/busy" | "/long" | "/next" | "/next?A_b" => "text/html",
             "/many" => "text/html",
             path if path.ends_with(".css") => "text/css",

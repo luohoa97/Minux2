@@ -26,7 +26,8 @@ pub enum Extra {
     File(&'static str),
     /// A directory by its absolute path, or a file, and the [`abi::rights`] to read
     /// or write there. The program must use the role "files". If it doesn't exist,
-    /// this is like a missing [`Self::File`].
+    /// this is like a missing [`Self::File`], but if the program may write there, the
+    /// directory gets made.
     Directory(&'static str, u8),
     /// Every program that was loaded with the kernel, with the files that those
     /// need, only to read.
@@ -45,6 +46,10 @@ pub enum Extra {
     Network(&'static str),
     /// Lets the program play sound. It must use the role "sound".
     Sound,
+    /// Lets the program open windows, as if a shell had started it: it finds the compositor
+    /// on its start page, and never says that it's ready. It must use the role
+    /// "compositor".
+    Window,
     /// Lets the program find out where its memory is, to tell a device. The device can
     /// use any memory, so this program is as trusted as the kernel.
     Dma,
@@ -52,7 +57,7 @@ pub enum Extra {
     /// callers apart, and hand them out.
     OwnEndpoint,
     /// A notification that makes init start the first of these services that doesn't run.
-    /// A program can have one of these.
+    /// A program can have several, but no two may begin with the same service.
     Opener(&'static [&'static str]),
 }
 
@@ -495,10 +500,13 @@ pub const TWO_SHELLS: &[Service] = &[
     },
 ];
 
+/// Weston or labwc. The programs for a desktop run with either.
+const DESKTOP_COMPOSITOR: &str = "compositor";
+
 /// Weston, which can take Easton's place. Its program is only in the images that use
 /// it.
 const WESTON: Service = Service {
-    name: "weston",
+    name: DESKTOP_COMPOSITOR,
     file: &[],
     loaded: Some("weston"),
     // As for Easton, and in the upper half the badge of the fourth service, which draws
@@ -523,7 +531,7 @@ const WESTON: Service = Service {
 
 const USES_WESTON: &[Use] = &[Use {
     role: "compositor",
-    provider: "weston",
+    provider: DESKTOP_COMPOSITOR,
 }];
 
 const WESTON_INPUT_DRIVER: Service = Service {
@@ -568,6 +576,52 @@ const WESTON_PANEL: Service = Service {
     ..NAME_SERVER
 };
 
+/// That with a button for the browser. Without this, the button does nothing.
+const fn online_panel_extras(terminals: &'static [&'static str]) -> [Extra; 9] {
+    [
+        Extra::OwnSpace,
+        Extra::Memory(6000),
+        Extra::Log,
+        WESTON_SETTINGS,
+        Extra::Directory("/usr/share/backgrounds", rights::READ),
+        Extra::Opener(terminals),
+        FONTS,
+        FONT_SETTINGS,
+        Extra::Opener(&[BROWSER.name]),
+    ]
+}
+
+/// The browser that the panel opens. It gets what `user/netsurf/netsurf.needs` says and no
+/// more, as from a shell, so a change there belongs here too.
+const BROWSER: Service = Service {
+    name: "browser",
+    file: &[],
+    loaded: Some("netsurf"),
+    argument: 0,
+    frames: 34600,
+    uses: &[
+        USES_WESTON[0],
+        FROM_FILES,
+        Use {
+            role: "network",
+            provider: "net",
+        },
+    ],
+    environment: &[("HOME", "/var/users/me"), ("LANG", "C.UTF-8")],
+    extras: &[
+        Extra::Window,
+        Extra::OwnSpace,
+        Extra::Memory(32768),
+        Extra::Network("internet"),
+        Extra::Directory("/usr/share/netsurf", rights::READ),
+        Extra::Directory("/usr/share/certificates", rights::READ),
+        Extra::Directory("/etc/certificates", rights::READ),
+        Extra::Directory("/var/users/me/.netsurf", READ_WRITE),
+    ],
+    keep: Keep::WhenAsked,
+    ..NAME_SERVER
+};
+
 const WESTON_TERMINAL: Service = Service {
     file: &[],
     loaded: Some("weston-terminal"),
@@ -599,7 +653,7 @@ macro_rules! uses_terminal {
             },
             Use {
                 role: "compositor",
-                provider: "weston",
+                provider: DESKTOP_COMPOSITOR,
             },
             Use {
                 role: "files",
@@ -629,6 +683,60 @@ const ONLINE_WESTON_SHELL: Service = Service {
     ..SHELL_WITH_DOOM
 };
 
+/// Which programs may do more in labwc than show their own windows, by their places in the
+/// list. `input` is the driver for the keyboard and the mouse.
+const fn labwc_argument(input: usize, programs: &[(usize, u8)]) -> u64 {
+    assert!(programs.len() <= 4);
+    let mut argument = crate::client_badge(input);
+    let mut i = 0;
+    while i < programs.len() {
+        let (place, rights) = programs[i];
+        let badge = crate::client_badge(place);
+        assert!(badge < 32 && rights < 8);
+        argument |= (badge | (rights as u64) << 5) << (32 + 8 * i);
+        i += 1;
+    }
+    argument
+}
+
+/// Place panels, backgrounds and notifications.
+const PLACE_LAYERS: u8 = 1;
+/// See all windows by name, and control them.
+const CONTROL_WINDOWS: u8 = 2;
+/// See what's on the screen.
+const TAKE_SCREENSHOTS: u8 = 4;
+
+const fn labwc_extras(opens: &'static [&'static str]) -> [Extra; 10] {
+    [
+        Extra::Screen,
+        Extra::OwnSpace,
+        Extra::Memory(16000),
+        Extra::OwnEndpoint,
+        Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
+        Extra::Log,
+        Extra::Directory("/etc/xdg/labwc", rights::READ),
+        Extra::Opener(opens),
+        FONTS,
+        FONT_SETTINGS,
+    ]
+}
+
+/// labwc, which can take Weston's place. Its program is only in the images that use it.
+const LABWC: Service = Service {
+    loaded: Some("labwc"),
+    argument: labwc_argument(1, &[]),
+    // Newer compilers make its program larger.
+    frames: 18800,
+    uses: &[FROM_FILES],
+    environment: &[
+        ("XDG_RUNTIME_DIR", "/var/run"),
+        // There is no graphics card, so it doesn't have to look for one.
+        ("WLR_RENDERER", "pixman"),
+    ],
+    extras: &labwc_extras(TERMINALS),
+    ..WESTON
+};
+
 /// The terminals that the panel can open, each with a fish that waits for it. All have
 /// their memory from the start.
 const TERMINALS: &[&str] = &["terminal", "terminal-2", "terminal-3", "terminal-4"];
@@ -645,7 +753,63 @@ pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     WESTON,
-    WESTON_PANEL,
+    Service {
+        extras: &online_panel_extras(TERMINALS),
+        ..WESTON_PANEL
+    },
+    Service {
+        keep: Keep::WhenAsked,
+        ..WESTON_TERMINAL
+    },
+    Service {
+        keep: Keep::WhenAsked,
+        ..WESTON_FISH
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+    SOUND_CARD_DRIVER,
+    SOUND_SERVICE,
+    Service {
+        name: "terminal-2",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-2",
+        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound"),
+        keep: Keep::WhenAsked,
+        ..WESTON_FISH
+    },
+    Service {
+        name: "terminal-3",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-3",
+        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound"),
+        keep: Keep::WhenAsked,
+        ..WESTON_FISH
+    },
+    Service {
+        name: "terminal-4",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-4",
+        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound"),
+        keep: Keep::WhenAsked,
+        ..WESTON_FISH
+    },
+    BROWSER,
+];
+
+/// The same with labwc. A right click opens a menu for terminals.
+pub const LABWC_DESKTOP: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    LABWC,
     Service {
         keep: Keep::WhenAsked,
         ..WESTON_TERMINAL
@@ -699,13 +863,8 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     WESTON_INPUT_DRIVER,
     WESTON,
     Service {
-        extras: &[
-            Extra::OwnSpace,
-            Extra::Memory(6000),
-            Extra::Log,
-            WESTON_SETTINGS,
-            Extra::Directory("/usr/share/backgrounds", rights::READ),
-        ],
+        // That one always runs, so nothing opens another.
+        extras: &online_panel_extras(&[WESTON_TERMINAL.name]),
         ..WESTON_PANEL
     },
     WESTON_TERMINAL,
@@ -720,6 +879,7 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NETWORK_SERVICE,
     SOUND_CARD_DRIVER,
     SOUND_SERVICE,
+    BROWSER,
 ];
 
 /// That without internet, and with more terminals.
@@ -728,6 +888,91 @@ pub const WESTON_ONCE: &[Service] = &[
     WESTON_INPUT_DRIVER,
     WESTON,
     WESTON_PANEL,
+    WESTON_TERMINAL,
+    Service {
+        keep: Keep::Once,
+        ..OFFLINE_WESTON_FISH
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    Service {
+        name: "terminal-2",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-2",
+        uses: uses_terminal!("terminal-2"),
+        keep: Keep::WhenAsked,
+        ..OFFLINE_WESTON_FISH
+    },
+    Service {
+        name: "terminal-3",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-3",
+        uses: uses_terminal!("terminal-3"),
+        keep: Keep::WhenAsked,
+        ..OFFLINE_WESTON_FISH
+    },
+    Service {
+        name: "terminal-4",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "fish-4",
+        uses: uses_terminal!("terminal-4"),
+        keep: Keep::WhenAsked,
+        ..OFFLINE_WESTON_FISH
+    },
+];
+
+/// labwc with a program like any other, one with the rights of a panel, and one that may only
+/// take screenshots. All of them check that this is what they can do.
+pub const LABWC_RIGHTS: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    Service {
+        argument: labwc_argument(
+            1,
+            &[(4, PLACE_LAYERS | CONTROL_WINDOWS), (5, TAKE_SCREENSHOTS)],
+        ),
+        extras: &labwc_extras(&["ordinary"]),
+        ..LABWC
+    },
+    RIGHTS_TEST,
+    Service {
+        name: "panel",
+        argument: 20 + (PLACE_LAYERS | CONTROL_WINDOWS) as u64,
+        ..RIGHTS_TEST
+    },
+    Service {
+        name: "camera",
+        argument: 20 + TAKE_SCREENSHOTS as u64,
+        ..RIGHTS_TEST
+    },
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+];
+
+/// The argument is 20 and the rights that it should have.
+const RIGHTS_TEST: Service = Service {
+    name: "ordinary",
+    loaded: Some("ctests"),
+    argument: 20,
+    frames: 4600,
+    uses: USES_WESTON,
+    environment: WESTON_PANEL.environment,
+    extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(2048)],
+    ..DEMO_CLIENT
+};
+
+/// labwc without internet. It ends with the first fish.
+pub const LABWC_ONCE: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    LABWC,
     WESTON_TERMINAL,
     Service {
         keep: Keep::Once,
@@ -862,6 +1107,16 @@ const FISH_ENVIRONMENT: &[(&str, &str)] = &[
     ("TERM", "xterm-256color"),
 ];
 
+/// That and one more.
+const fn fish_environment_with(
+    more: (&'static str, &'static str),
+) -> [(&'static str, &'static str); FISH_ENVIRONMENT.len() + 1] {
+    let mut all = [more; FISH_ENVIRONMENT.len() + 1];
+    let (first, _) = all.split_at_mut(FISH_ENVIRONMENT.len());
+    first.copy_from_slice(FISH_ENVIRONMENT);
+    all
+}
+
 /// Fish with a console, internet and files.
 const SERIAL_FISH: Service = Service {
     name: "fish",
@@ -881,9 +1136,10 @@ const EASTON_FISH: Service = Service {
     ..SERIAL_FISH
 };
 
-/// This has enough memory for a browser.
+/// This has enough memory for a browser, so it also says which one opens links.
 const WESTON_FISH: Service = Service {
     uses: ONLINE_WESTON_SHELL.uses,
+    environment: &fish_environment_with(("BROWSER", "netsurf")),
     frames: 47600,
     extras: &desktop_fish_extras(10000, 34600),
     ..EASTON_FISH
@@ -892,6 +1148,7 @@ const WESTON_FISH: Service = Service {
 /// Without internet, sound and a browser.
 const OFFLINE_WESTON_FISH: Service = Service {
     uses: WESTON_SHELL.uses,
+    environment: FISH_ENVIRONMENT,
     frames: 18500,
     extras: &fish_extras_offline(10000, 5500),
     ..WESTON_FISH
@@ -1358,7 +1615,18 @@ pub const WITH_FILES: &[Service] = &[
 /// A program that leaves something in `/var`, and finds it after a restart.
 pub const WITH_DISK: &[Service] = &[NAME_SERVER, DISK_DRIVER, FILE_SERVICE_ON_DISK, DISK_USER];
 
-/// The same, but the driver crashes in the middle of a write.
+/// A program that writes to `/var` all the time.
+pub const WITH_BUSY_DISK: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    Service {
+        argument: 21,
+        ..DISK_USER
+    },
+];
+
+/// The same as [`WITH_DISK`], but the driver crashes in the middle of a write.
 pub const WITH_FRAGILE_DISK: &[Service] = &[
     NAME_SERVER,
     Service {
@@ -1395,7 +1663,7 @@ pub const C_FILES: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 5,
-        frames: 2600,
+        frames: 3600,
         uses: USES_FILES,
         extras: &[
             Extra::Log,
@@ -1417,7 +1685,7 @@ pub const C_FONTS: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 18,
-        frames: 3600,
+        frames: 4600,
         uses: USES_FILES,
         extras: &[
             Extra::Log,
@@ -1434,7 +1702,7 @@ const C_PROGRAMS_SERVICE: Service = Service {
     name: "ctests",
     loaded: Some("ctests"),
     argument: 12,
-    frames: 8300,
+    frames: 9300,
     uses: USES_FILES,
     extras: &[
         Extra::Log,
@@ -1478,7 +1746,7 @@ pub const C_NETWORK: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 9,
-        frames: 3600,
+        frames: 4600,
         uses: USES_NETWORK_AND_FILES,
         extras: &[
             Extra::Log,
