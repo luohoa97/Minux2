@@ -487,6 +487,21 @@ fn number_of(error: Error) -> i32 {
     }
 }
 
+/// The one that programs with a window get.
+static COMPOSITOR_TO_SHARE: Local<Option<Endpoint>> = Local::new(None);
+
+/// Hands this compositor to the programs that this one starts. Without a call, that's the
+/// one on its start page.
+pub fn share_compositor(compositor: Endpoint) {
+    COMPOSITOR_TO_SHARE.with(|shared| *shared = Some(compositor));
+}
+
+fn compositor() -> Option<u64> {
+    let shared = COMPOSITOR_TO_SHARE.with(|shared| *shared);
+    let shared = shared.map(|Endpoint(handle)| handle);
+    shared.or_else(|| start::capability(COMPOSITOR).ok())
+}
+
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
 fn start_in(
     region: u64,
@@ -521,8 +536,8 @@ fn start_in(
         Ok::<_, i32>(())
     };
     let mut has_terminal = false;
-    match start::capability(COMPOSITOR) {
-        Ok(compositor) if needs.window => give(COMPOSITOR, compositor, rights::SEND)?,
+    match compositor() {
+        Some(compositor) if needs.window => give(COMPOSITOR, compositor, rights::SEND)?,
         _ if needs.console => {
             if let Some(shared) = terminal::share() {
                 let result = give(CONSOLE, shared, rights::SEND);

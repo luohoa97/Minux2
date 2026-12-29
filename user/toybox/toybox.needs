@@ -1,4 +1,4 @@
 console
 memory 1024
 directories
-commands basename cat cksum clear cmp comm cp cut diff dirname du egrep expand false fgrep file find grep head hexdump ls md5sum mkdir mv nl od paste printf rev rm rmdir sed seq sha256sum sleep sort split stat strings tac tail tee test touch tr true truncate uniq wc yes
+commands basename cat cksum clear cmp comm cp cut diff dirname du echo egrep expand false fgrep file find grep head hexdump ls md5sum mkdir mv nl od paste printf pwd rev rm rmdir sed seq sha256sum sleep sort split stat strings tac tail tee test touch tr true truncate uname uniq wc yes

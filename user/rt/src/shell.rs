@@ -16,6 +16,9 @@ pub const NETWORK: &str = "network";
 pub const NEEDS: &str = ".needs";
 
 /// Only shells get these. The first is memory for the programs that they start.
+/// The name server, if init started the program. Then it finds the console, the compositor
+/// and so on there, and says when it's ready.
+pub const NAMES: &str = "names";
 pub const PROGRAM_MEMORY: &str = "program-memory";
 /// See [`crate::services`].
 pub const SERVICES: &str = "services";

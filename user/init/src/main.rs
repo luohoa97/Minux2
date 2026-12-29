@@ -150,6 +150,7 @@ fn main(argument: usize) -> u64 {
         34 => services::C_NETWORK,
         35 => services::C_PROGRAMS,
         36 => services::C_PROGRAMS_WITH_THREADS,
+        37 => services::FISH_ONCE,
         23 => services::WITH_VERSIONS,
         _ => services::CIRCLE,
     };
@@ -374,6 +375,7 @@ impl Init {
         child.grant(endpoint, rights::RECV, 0)?;
         let mut page = Builder::new();
         let mut fits = page.argument(service.name);
+        fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
             fits = fits.and(page.variable(name, value));
         }

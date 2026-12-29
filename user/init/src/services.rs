@@ -678,6 +678,54 @@ const ONLINE_SERIAL_SHELL: Service = Service {
     ..SHELL_PROGRAM
 };
 
+/// Our own commands and those of the system, and a place for files.
+const fn fish_extras(memory: u64, program_frames: u64) -> [Extra; 8] {
+    [
+        Extra::OwnSpace,
+        Extra::Memory(memory),
+        Extra::ProgramMemory(program_frames),
+        Extra::Directory("/usr", rights::READ),
+        Extra::Directory("/etc", rights::READ),
+        Extra::Directory("/var/users", READ_WRITE),
+        Extra::Directory("/var/tmp", READ_WRITE),
+        Extra::Network("*"),
+    ]
+}
+
+const FISH_ENVIRONMENT: &[(&str, &str)] = &[
+    ("HOME", "/var/users/me"),
+    ("USER", "me"),
+    ("PATH", "/usr/bin"),
+    ("PWD", "/var/users/me"),
+    ("LANG", "C.UTF-8"),
+    ("TERM", "xterm-256color"),
+];
+
+const SERIAL_FISH: Service = Service {
+    name: "fish",
+    file: &[],
+    loaded: Some("fish"),
+    environment: FISH_ENVIRONMENT,
+    frames: 11000,
+    extras: &fish_extras(4000, 4500),
+    ..ONLINE_SERIAL_SHELL
+};
+
+/// Fish at the serial port. It ends with fish.
+pub const FISH_ONCE: &[Service] = &[
+    NAME_SERVER,
+    TERMINAL_SERIAL,
+    Service {
+        keep: Keep::Once,
+        ..SERIAL_FISH
+    },
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+];
+
 /// Without any screen: the shell is at the serial port.
 pub const HEADLESS: &[Service] = &[
     NAME_SERVER,

@@ -29,7 +29,7 @@ mod news;
 mod paths;
 mod pipes;
 mod posix;
-mod processes;
+pub mod processes;
 mod service;
 mod shared;
 mod signals;

@@ -2,6 +2,7 @@
 
 mod disk;
 mod distro;
+mod fish;
 mod network;
 mod oci;
 mod versions;
@@ -187,6 +188,7 @@ impl Test {
     fn own_programs(&self) -> &'static [&'static str] {
         match self.name.split('-').next() {
             Some("c") => C_TESTS,
+            Some("fish") => FISH,
             Some("weston") => WESTON,
             _ if self.options == WESTON_OPTIONS => WESTON,
             _ => &[],
@@ -776,6 +778,23 @@ const TESTS: &[Test] = &[
             Screen("This program hangs on purpose.^C\nsh> _"),
             Keys("e x i t ret"),
         ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "fish",
+        options: "exit argument=37",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            // It asks what the terminal is, and waits for the answer.
+            Serial("\x1b[0c"),
+            Type("\x1b[?62;22c"),
+            Serial("> "),
+            Type("echo hi\r"),
+            Serial("\r\nhi\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
         ..Test::DEFAULT
     },
     Test {
@@ -1695,7 +1714,7 @@ fn test(name: &str) -> Result<()> {
         "xtask",
     ]))?;
     let doom = tests.iter().any(|test| test.doom);
-    let mut more = vec![C_TESTS, WESTON];
+    let mut more = vec![C_TESTS, WESTON, FISH];
     more.retain(|programs| tests.iter().any(|test| test.own_programs() == *programs));
     build_guest(true, doom, &more.concat())?;
     make_system_disk(doom)?;
@@ -2094,6 +2113,7 @@ const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 const C_TESTS: &[&str] = &["ctests"];
 /// The compositor, and its program for the panel and the background.
 const WESTON: &[&str] = &["weston", "weston-panel"];
+const FISH: &[&str] = &["fish"];
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
@@ -2115,7 +2135,16 @@ fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
     if doom {
         programs.push("doom");
     }
+    // Cargo can't build that one with the others.
+    let has_fish = programs.contains(&"fish");
+    if has_fish {
+        programs.retain(|name| *name != "fish");
+        programs.push("libc-archive");
+    }
     build(&programs)?;
+    if has_fish {
+        fish::build()?;
+    }
     // These have some of the others inside.
     build(&[&["kernel"], FIRST_PROGRAMS].concat())
 }
@@ -2760,7 +2789,7 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     } else {
         check(
             Command::new("tar")
-                .arg("-xzf")
+                .arg("-xf")
                 .arg(&archive)
                 .arg("-C")
                 .arg(dir),
