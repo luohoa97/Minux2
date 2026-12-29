@@ -51,5 +51,6 @@ int stat(const char *path, struct stat *result);
 int lstat(const char *path, struct stat *result);
 int fstat(int file, struct stat *result);
 
-/* Directories come from the names of files, so this does nothing and succeeds. */
+/* In the program's own memory, directories come from the names of files. There, this
+   does nothing and succeeds. */
 int mkdir(const char *path, mode_t mode);

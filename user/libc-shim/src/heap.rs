@@ -14,9 +14,9 @@ use rt::{
     object::{delete, make, map},
 };
 
-/// Nothing else in a program uses addresses from here on.
+/// Nothing else in a program uses addresses from here to [`END`].
 const START: u64 = 0x10_0000_0000;
-const END: u64 = 0x20_0000_0000;
+pub const END: u64 = 0x20_0000_0000;
 
 const PAGE: usize = FRAME_SIZE as usize;
 
@@ -47,6 +47,11 @@ static PAGES: Local<Pages> = Local::new(Pages {
 
 pub fn init(space: u64, memory: u64) {
     PAGES.with(|pages| (pages.space, pages.memory) = (space, memory));
+}
+
+/// The program's own address space, and the memory for everything here.
+pub fn source() -> (u64, u64) {
+    PAGES.with(|pages| (pages.space, pages.memory))
 }
 
 impl Pages {

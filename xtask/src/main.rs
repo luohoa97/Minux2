@@ -97,7 +97,7 @@ impl Test {
     };
 
     fn has_c_tests(&self) -> bool {
-        self.options.contains("init=ctests")
+        self.name.starts_with("c-")
     }
 }
 
@@ -390,6 +390,12 @@ const TESTS: &[Test] = &[
     c_test!("c-files", 3, "Minux on x86_64"),
     // The same goes for libxkbcommon 1.13.1.
     c_test!("c-keyboard", 4, "keymap 25807 8fd0ca2d"),
+    Test {
+        name: "c-file-service",
+        options: "exit argument=15",
+        output: &["all as expected", "init: ctests finished: Exited(0)"],
+        ..Test::DEFAULT
+    },
     Test {
         name: "services",
         options: "exit argument=1",

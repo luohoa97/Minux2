@@ -29,6 +29,9 @@ int isatty(int file);
 int access(const char *path, int mode);
 int eaccess(const char *path, int mode);
 int unlink(const char *path);
+int rmdir(const char *path);
+int ftruncate(int file, off_t size);
+int fsync(int file);
 
 int getpid(void);
 int getppid(void);

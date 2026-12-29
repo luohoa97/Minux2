@@ -75,6 +75,8 @@ struct Running {
 
 struct Init {
     services: &'static [Service],
+    /// The program file of each.
+    programs: [&'static [u8]; MAX_SERVICES],
     running: [Option<Running>; MAX_SERVICES],
     events: u64,
     /// The files loaded with the kernel.
@@ -92,6 +94,10 @@ const MAX_FILES: usize = 16;
 /// Nothing else uses addresses like that.
 const FILES_START: u64 = 0x40_0000_0000;
 const FILE_ROOM: u64 = 1 << 26;
+
+const fn place(i: usize) -> u64 {
+    FILES_START + i as u64 * FILE_ROOM
+}
 
 /// The lower half of the argument picks the service list. Init ends
 /// when all programs that run once have, except with lists 0, 5 and 9, which are for
@@ -113,6 +119,7 @@ fn main(argument: usize) -> u64 {
         7 => services::TYPING,
         8 => services::ONE_SHELL,
         13 => services::WITH_FILES,
+        15 => services::C_FILES,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
@@ -201,11 +208,27 @@ impl Init {
             List::create(list::ADDRESS, services.iter().map(|s| s.name))
         };
         let first = init::FIRST_REGION + regions;
+        let files = Files::new(first..first + files, memory)?;
+        let mut programs = [&[][..]; MAX_SERVICES];
+        for (i, service) in services.iter().enumerate() {
+            programs[i] = match service.loaded {
+                None => service.file,
+                Some(name) => {
+                    let Some(file) = files.find(name) else {
+                        log!("init: this image was built without {name}");
+                        return Err(Error::BadArgument);
+                    };
+                    // SAFETY: nothing else is there.
+                    unsafe { map_whole_file(file, init::SPACE, memory, place(MAX_FILES + i)) }?
+                }
+            };
+        }
         Ok(Self {
             services,
+            programs,
             running,
             events: make(memory, kind::NOTIFICATION)?,
-            files: Files::new(first..first + files, memory)?,
+            files,
             list,
             list_frame,
         })
@@ -283,7 +306,7 @@ impl Init {
             // The file service has just ended. This one waits for the next.
             return Ok(());
         };
-        let child = Child::load(init::SPACE, region, service.file)?;
+        let child = Child::load(init::SPACE, region, self.programs[i])?;
         // What `rt::service` expects, in this order.
         let names = self.running(0).endpoint;
         child.grant(names, rights::SEND, client_badge(i))?;
@@ -601,10 +624,9 @@ impl Files {
             let Some(program) = name(&names[i]).strip_suffix(shell::NEEDS) else {
                 continue;
             };
-            let start = FILES_START + i as u64 * FILE_ROOM;
             // SAFETY: nothing else is there.
             let text =
-                unsafe { map_whole_file(files.first + i as u64, init::SPACE, memory, start) }?;
+                unsafe { map_whole_file(files.first + i as u64, init::SPACE, memory, place(i)) }?;
             let text = str::from_utf8(text).unwrap_or("");
             let needs = match Needs::parse(text) {
                 Ok(needs) => needs,

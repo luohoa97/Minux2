@@ -15,7 +15,7 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
-#define PLACE "/tmp/minux-ctests"
+#define PLACE "/var/tmp/minux-ctests"
 
 static void test_descriptors(void) {
     CHECK(open(PLACE "/none", O_RDONLY) == -1 && errno == ENOENT);
@@ -163,5 +163,73 @@ int test_files(void) {
     struct utsname system;
     CHECK(uname(&system) == 0);
     printf("%s on %s\n", system.sysname, system.machine);
+    return failures;
+}
+
+/* Runs after the test above, and needs /usr to read and /var/tmp to write. */
+int test_file_service(void) {
+    char text[64] = "";
+    int file = open("/usr/lib/os-release", O_RDONLY);
+    CHECK(file >= 0 && read(file, text, 10) == 10 && close(file) == 0);
+    CHECK(memchr(text, '=', 10) != NULL);
+    file = open("/var/tmp/../../usr/lib/os-release", O_RDONLY);
+    CHECK(file >= 0 && close(file) == 0);
+    CHECK(access("/usr/lib/os-release", R_OK) == 0);
+    CHECK(access("/usr/lib/os-release", W_OK) == -1 && errno == EACCES);
+    CHECK(open("/usr/lib/os-release", O_RDWR) == -1 && errno == EACCES);
+    CHECK(open("/usr/new", O_WRONLY | O_CREAT, 0644) == -1 && errno == EACCES);
+    /* It exists, but not for this program. */
+    CHECK(open("/etc/hostname", O_RDONLY) == -1 && errno == ENOENT);
+
+    int usr = 0, var = 0;
+    DIR *directory = opendir("/");
+    struct dirent *entry;
+    while ((entry = readdir(directory))) {
+        usr += strcmp(entry->d_name, "usr") == 0;
+        var += strcmp(entry->d_name, "var") == 0;
+        CHECK(entry->d_type == DT_DIR);
+    }
+    CHECK(closedir(directory) == 0 && usr == 1 && var == 1);
+
+    CHECK(mkdir(PLACE, 0755) == -1 && errno == EEXIST);
+    CHECK(rmdir(PLACE) == -1 && errno == ENOTEMPTY);
+    CHECK(rmdir(PLACE "/d") == 0 && rmdir(PLACE "/d") == -1 && errno == ENOENT);
+    CHECK(mkdir(PLACE "/no/where", 0755) == -1 && errno == ENOENT);
+
+    /* More than fits in the shared buffer. */
+    enum { SIZE = 200000 };
+    unsigned char *large = malloc(SIZE);
+    for (int i = 0; i < SIZE; i++)
+        large[i] = i * 31 >> 3;
+    file = open(PLACE "/large", O_RDWR | O_CREAT | O_EXCL, 0644);
+    CHECK(write(file, large, SIZE) == SIZE && lseek(file, 0, SEEK_END) == SIZE);
+    unsigned char *pages = mmap(NULL, SIZE, PROT_READ, MAP_PRIVATE, file, 0);
+    CHECK(pages != MAP_FAILED && memcmp(pages, large, SIZE) == 0 && munmap(pages, SIZE) == 0);
+    free(large);
+    CHECK(ftruncate(file, 3) == 0 && ftruncate(file, 5) == 0);
+    int other = open(PLACE "/large", O_WRONLY | O_APPEND);
+    CHECK(write(other, "end", 3) == 3 && lseek(other, 0, SEEK_CUR) == 8 && close(other) == 0);
+    CHECK(pread(file, text, sizeof text, 3) == 5 && memcmp(text, "\0\0end", 5) == 0);
+
+    struct stat about, same;
+    CHECK(fstat(file, &about) == 0 && stat(PLACE "/large", &same) == 0);
+    CHECK(about.st_ino == same.st_ino && about.st_size == 8);
+    CHECK(about.st_mtim.tv_sec > 0 || about.st_mtim.tv_nsec > 0);
+    CHECK((about.st_mode & 0777) == 0644);
+
+    /* Files can't leave the service by getting another name. */
+    CHECK(rename(PLACE "/large", "/elsewhere") == -1 && errno == EXDEV);
+    /* It stays for those who have it open. */
+    CHECK(unlink(PLACE "/large") == 0 && access(PLACE "/large", F_OK) == -1);
+    CHECK(pread(file, text, 3, 5) == 3 && memcmp(text, "end", 3) == 0 && close(file) == 0);
+
+    /* Closing gives the numbers back, here and in the service. */
+    for (int i = 0; i < 300; i++) {
+        file = open(PLACE, O_RDONLY | O_DIRECTORY);
+        CHECK(file == 3 && close(file) == 0);
+        directory = opendir(PLACE);
+        CHECK(directory && readdir(directory) == NULL && closedir(directory) == 0);
+    }
+    CHECK(rmdir(PLACE) == 0);
     return failures;
 }

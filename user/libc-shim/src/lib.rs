@@ -2,7 +2,7 @@
 //!
 //! It has what Blood 0.0.26, Doom, Pixman and libxkbcommon link to, for programs with
 //! one thread. There are no environment variables or signals, so asking for one fails
-//! the way it would on Linux. Files only exist in the program's own memory, see [`files`].
+//! the way it would on Linux. [`files`] says which files there are.
 //!
 //! Everything here works with the calling program's own capabilities.
 
@@ -16,7 +16,9 @@ pub mod files;
 mod float;
 mod heap;
 mod jump;
+mod paths;
 mod posix;
+mod service;
 mod stdio;
 mod stdlib;
 mod string;
@@ -27,7 +29,8 @@ use abi::Error;
 /// Where text for file 1 and 2 goes.
 pub type Output = fn(&[u8]);
 
-/// Sets everything up. Needs the program's own address space, and untyped memory
+/// Sets everything up, with the environment variables and directories that this
+/// program was started with. Needs the program's own address space, and untyped memory
 /// for the heap and thread-local variables.
 ///
 /// # Safety
@@ -38,8 +41,9 @@ pub unsafe fn init(space: u64, memory: u64, output: Output) -> Result<(), Error>
         heap::init(space, memory);
         posix::set_output(output);
         posix::set_environment();
-        tls::init()
+        tls::init()?;
     }
+    files::mount_given().map_err(|_| Error::Disconnected)
 }
 
 /// Mutable state of a program that has only one thread.
