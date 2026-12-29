@@ -7,15 +7,15 @@
 #![no_main]
 
 use abi::access;
+use minux_libc::text;
 use rt::{
     Endpoint, line,
     object::map,
     services::{
         ADDRESS, Answer, List, POWER_OFF, PROGRAMS_ADDRESS, Programs, REBOOT, State, power, restart,
     },
-    shell::{CONSOLE, POWER, PROGRAMS, RESTART, SERVICES, SPACE},
+    shell::{POWER, PROGRAMS, RESTART, SERVICES, SPACE},
     start::{self, capability},
-    text,
 };
 
 rt::entry!(main);
@@ -25,12 +25,16 @@ service restart NAME: restarts one
 ";
 
 fn main(_: usize) -> u64 {
-    let Ok(console) = capability(CONSOLE) else {
+    // SAFETY: nothing else ran yet, and there is one thread.
+    let Ok((results, problems)) = (unsafe { text::start() }) else {
         return 2;
     };
-    // It has nothing to do if the terminal is gone.
+    // It has nothing to do if nobody reads that.
     let print = |text: &str| {
-        let _ = text::write_all(Endpoint(console), text.as_bytes());
+        let _ = results.print(text.as_bytes());
+    };
+    let complain = |text: &str| {
+        let _ = problems.print(text.as_bytes());
     };
     let mut words = start::page().arguments().map(|word| word.to_str().ok());
     let command = words.next().flatten().unwrap_or_default();
@@ -50,14 +54,14 @@ fn main(_: usize) -> u64 {
             result => result,
         },
         _ => {
-            print(HELP);
+            complain(HELP);
             return 1;
         }
     };
     match result {
         Ok(()) => 0,
         Err(problem) => {
-            print(line!("{command}: {problem}\n").as_str());
+            complain(line!("{command}: {problem}\n").as_str());
             1
         }
     }
@@ -150,6 +154,7 @@ fn explain(answer: Result<Answer, abi::Error>) -> Result<(), &'static str> {
         Ok(Answer::Unknown) => "there is no such service",
         Ok(Answer::NotRunning) => "it isn't running",
         Ok(Answer::Needed) => "files could get lost without it, so it has to keep running",
+        Ok(Answer::InUse) => "every program has its memory from it, so all of them would end",
         Ok(Answer::Impossible) => "this computer doesn't say how",
         Err(_) => "init doesn't answer",
     })

@@ -42,6 +42,7 @@ mod streams;
 mod string;
 mod system;
 pub mod terminal;
+pub mod text;
 pub mod threads;
 mod tls;
 pub mod vfork;

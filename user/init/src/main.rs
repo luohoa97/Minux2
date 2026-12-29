@@ -7,6 +7,7 @@
 mod pci;
 mod power;
 mod services;
+mod zone;
 
 use abi::{Error, FRAME_SIZE, access, init, kind, rights};
 use core::{
@@ -126,6 +127,9 @@ struct Init {
     list_frame: u64,
     /// All memory for the pool. It stays the same when the service for that restarts.
     pool: [Option<u64>; MAX_POOL_REGIONS],
+    /// Where [`zone::find`] puts what it finds.
+    zone: zone::Buffer,
+    zone_length: usize,
 }
 
 /// The kernel's memory is mostly in one or two regions.
@@ -199,6 +203,7 @@ fn main(argument: usize) -> u64 {
         39 => services::C_FONTS,
         50 => services::WESTON_CRAMPED,
         38 => services::FISH_ONCE,
+        51 => services::MEMORY_CRASHES,
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
@@ -433,6 +438,8 @@ impl Init {
                 *place = Some(rest);
             }
         }
+        let mut zone = [0; _];
+        let zone_length = zone::find(&mut zone).map_or(0, str::len);
         Ok(Self {
             services,
             programs,
@@ -446,6 +453,8 @@ impl Init {
             devices,
             list,
             list_frame,
+            zone,
+            zone_length,
         })
     }
 
@@ -544,6 +553,9 @@ impl Init {
                 if self.keeps_files(i) {
                     return (Answer::Needed, None);
                 }
+                if self.has_all_memory(i) {
+                    return (Answer::InUse, None);
+                }
                 match self.running(i).state {
                     State::Starting | State::Ready => (Answer::Done, Some(Asked::Restart(i))),
                     State::Waiting | State::Stopped => (Answer::NotRunning, None),
@@ -564,19 +576,21 @@ impl Init {
         self.services[i].keep == Keep::AnsweringSlowly
     }
 
+    /// Whether this service gives all others their memory, so that they end with it.
+    fn has_all_memory(&self, i: usize) -> bool {
+        self.services[i].extras.contains(&Extra::AllMemory)
+    }
+
     /// Ends all programs, waits until the disk has everything, and turns the computer off or
     /// restarts it. Only returns after an error.
     fn turn_off(&mut self, restart: bool) -> Result<(), Error> {
         log!("init: turning off");
         let runs =
             |init: &mut Self, i| matches!(init.running(i).state, State::Starting | State::Ready);
-        // All that use it would end with this one.
-        let has_memory =
-            |init: &Self, i: usize| init.services[i].extras.contains(&Extra::AllMemory);
         // Those that use others mostly come after them.
         let all = || (1..self.services.len()).rev();
         for i in all() {
-            if runs(self, i) && !self.keeps_files(i) && !has_memory(self, i) {
+            if runs(self, i) && !self.keeps_files(i) && !self.has_all_memory(i) {
                 self.end(i, Next::Stop, format_args!("the computer turns off"))?;
             }
         }
@@ -712,6 +726,12 @@ impl Init {
         fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
             fits = fits.and(page.variable(name, value));
+        }
+        // Drivers have no use for it.
+        let zone = str::from_utf8(&self.zone[..self.zone_length]).unwrap_or_default();
+        let sets_zone = service.environment.iter().any(|(name, _)| *name == "TZ");
+        if !zone.is_empty() && !service.environment.is_empty() && !sets_zone {
+            fits = fits.and(page.variable("TZ", zone));
         }
         for (extra, granted) in service.extras.iter().zip(grants) {
             let result = self.grant_extra(i, child, granted, *extra, &mut page);

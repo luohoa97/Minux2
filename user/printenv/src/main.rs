@@ -4,18 +4,19 @@
 #![no_std]
 #![no_main]
 
-use rt::{Endpoint, shell::CONSOLE, start, text};
+use minux_libc::text;
+use rt::start;
 
 rt::entry!(main);
 
 fn main(_: usize) -> u64 {
-    let Ok(console) = start::capability(CONSOLE) else {
+    // SAFETY: nothing else ran yet, and there is one thread.
+    let Ok((results, _)) = (unsafe { text::start() }) else {
         return 2;
     };
-    // It has nothing to do if the terminal is gone.
+    // It has nothing to do if nobody reads that.
     let print = |text: &[u8]| {
-        let _ = text::write_all(Endpoint(console), text);
-        let _ = text::write_all(Endpoint(console), b"\n");
+        let _ = results.print(text).and_then(|()| results.print(b"\n"));
     };
     let page = start::page();
     let mut names = page.arguments().skip(1).peekable();

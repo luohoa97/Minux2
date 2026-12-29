@@ -14,6 +14,7 @@ mod sound;
 mod sysroot;
 mod toolchain;
 mod versions;
+mod zone;
 
 use disk::Entry;
 use distro::Distro;
@@ -89,6 +90,8 @@ const MODES: [(&str, &str); 5] = [
 const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "128M";
+/// The time zone in tests, whatever this computer has. It's Sydney's.
+const TEST_ZONE: &str = "AEST-10AEDT,M10.1.0,M4.1.0/3";
 /// Weston and its panel keep several pictures as large as the screen.
 /// Where there is a browser, fish has 128 MB for it.
 const WESTON_MEMORY: &str = "1G";
@@ -676,19 +679,22 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "fish-memory-restart",
-        options: "exit argument=38",
+        options: "exit argument=51",
         system: true,
         output: &[
             "init: restarting fish: it used memory",
-            "init: restarting memory: someone asked for it",
             "init: fish finished: ",
             "init: all done",
         ],
         steps: &[
             Attach,
             Serial("me\x1b[m@"),
+            // Nobody can ask for that, because everything ends with it.
             Type("service restart memory\r"),
-            Log("init: restarting memory"),
+            Serial("all of them would end"),
+            // But it could crash. Here it does when a program wants more than there is.
+            Type("yes | sort\r"),
+            Log("init: restarting fish"),
             // The new fish has memory again, and so do its programs.
             Serial("me\x1b[m@"),
             Type("seq 3 | sort -r\r"),
@@ -1327,6 +1333,8 @@ const TESTS: &[Test] = &[
             Serial("1\tA\r\n"),
             Type("for i in (seq 3); echo $i-(uname); end\r"),
             Serial("3-Minux\r\n"),
+            Type("echo zone: $TZ\r"),
+            Serial("zone: AEST-10AEDT,M10.1.0,M4.1.0/3\r\n"),
             Type("false; or echo no\r"),
             Serial("no\r\n"),
             // The length has a byte above 127 in it.
@@ -1352,6 +1360,32 @@ const TESTS: &[Test] = &[
             Type("\x03"),
             Type("echo it ended\r"),
             Serial("it ended\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    // Our own programs print where the shell says, and problems go somewhere else.
+    Test {
+        name: "fish-pipes",
+        options: ONE_SERIAL,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("echo start; service | command grep files; echo then; pstree | head -n 1\r"),
+            Serial("start\r\nfiles            running\r\nthen\r\ninit\r\n"),
+            Type("service > list; echo start; command grep -c files list; echo end\r"),
+            Serial("start\r\n1\r\nend\r\n"),
+            Type("echo start; ping 2>/dev/null; ping 2>&1 | tr a-z A-Z\r"),
+            Serial("start\r\nUSAGE: PING [-C COUNT] HOST\r\n"),
+            Type("echo start (HOME=/there printenv HOME) end\r"),
+            Serial("start /there end\r\n"),
+            Type("echo start; service restart nope | cat >/dev/null; sudo ls &| tr w W\r"),
+            Serial("start\r\nservice: there is no such service\r\nWho?\r\n"),
+            Type("complete -C 'service restart f'\r"),
+            Serial("files\trunning\r\n"),
             Type("exit\r"),
         ],
         system: true,
@@ -1811,6 +1845,8 @@ const TESTS: &[Test] = &[
             Keys("ctrl-shift-c"),
             Keys("e c h o spc"),
             Keys("ctrl-shift-v"),
+            // The text comes a little after the key, and moves the cursor here.
+            Pixel(474, 329, 0xeb_eb_eb),
             Keys("ret"),
             Terminal(589, 219, "\nelcome\n"),
             // The button that makes the window as large as the screen.
@@ -2097,6 +2133,20 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // Fish comes with the kernel, so that works without a disk and `/usr` too.
+    Test {
+        name: "broken-services-bare",
+        exit: 0,
+        services: Some(include_str!("../services/broken")),
+        output: &["init: starting only fish"],
+        steps: &[
+            Screen("> _"),
+            Keys("e c h o spc shift-h i ret"),
+            Screen("\nHi\n"),
+            Quit,
+        ],
+        ..Test::DEFAULT
+    },
     // The launcher starts a program as often as someone clicks, and each ends by itself.
     Test {
         name: "weston-launcher",
@@ -2368,7 +2418,8 @@ const TESTS: &[Test] = &[
             Pixel(600, 500, 0),
             Pause(500),
             // Its memory is free again, and fish said nothing about the end.
-            Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
+            // The first keys can get lost while the terminal gets them back.
+            Keys("spc spc spc n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
             Pixel(600, 500, 0x20_30_50),
             Point(862, 132),
             Button(true),
@@ -3443,6 +3494,9 @@ fn start(
         true,
         &[Drive::writable(disk), Drive::bootable(system)],
     );
+    if let Some(zone) = zone::of_this_computer() {
+        zone::add(&mut qemu, &zone);
+    }
     network::add_real(&mut qemu);
     if !sound::add_real(&mut qemu) {
         println!("QEMU can't play sound here, so Minux is silent.");
@@ -3807,6 +3861,7 @@ fn boot_test(
     };
     let cd = (!test.is_installed()).then_some(iso);
     let mut qemu = qemu(cd, memory, cores, test.absolute_mouse, disks);
+    zone::add(&mut qemu, TEST_ZONE);
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
