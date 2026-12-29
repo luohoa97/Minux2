@@ -925,7 +925,8 @@ const TESTS: &[Test] = &[
         options: HEADLESS_OPTIONS,
         c_example: true,
         steps: &[
-            Serial("sh> "),
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
             Type("hello\r"),
             Serial("usage: hello WORD...\r\n"),
             Type("hello kernel os minux\r"),
