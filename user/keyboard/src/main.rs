@@ -14,7 +14,7 @@ use core::num::NonZeroU32;
 use decode::{Decoder, Packets};
 use rt::{
     Endpoint, Event, Message, Notification, clock,
-    compositor::{BUTTON, INPUT, KEY, MOTION, POSITION},
+    compositor::{BUTTON, INPUT, KEY, MOTION, POSITION, WHEEL},
     keyboard::{Key, LISTEN, MAX_WAIT, NOTHING, OK, READ, REFUSED},
     layout::{self, Modifiers},
     names::look_up,
@@ -68,6 +68,14 @@ const TRANSLATE: u8 = 1 << 6;
 const START: u8 = 0xf4;
 /// Its answer.
 const DONE: u8 = 0xfa;
+/// The mouse takes the next byte as how often it should report each second.
+const SET_RATE: u8 = 0xf3;
+/// These rates in a row ask a mouse to report its wheel too, if it has one.
+const WHEEL_PLEASE: [u8; 3] = [200, 100, 80];
+const USUAL_RATE: u8 = 100;
+const GET_KIND: u8 = 0xf2;
+/// What a mouse is that reports its wheel.
+const WITH_WHEEL: u8 = 3;
 
 struct Keyboard {
     interrupts: Notification,
@@ -163,10 +171,10 @@ fn tell_listener(listener: &mut Option<Notification>) {
 
 fn tell_compositor() -> Result<(), Error> {
     let compositor = look_up("compositor").map_err(|_| Error::BadArgument)?;
-    let interrupts = set_up(true)?;
+    let (interrupts, wheel) = set_up(true)?;
     let mut absolute = absolute::Mouse::set_up(HYPERVISOR_PORTS)?;
     service::ready()?;
-    let (mut decoder, mut packets) = (Decoder::default(), Packets::default());
+    let (mut decoder, mut packets) = (Decoder::default(), Packets::new(wheel));
     let mut buttons = 0;
     loop {
         while let Some((from, byte)) = take_byte()? {
@@ -179,10 +187,10 @@ fn tell_compositor() -> Result<(), Error> {
             {
                 let (right, down) = (movement.right, movement.down);
                 if (right, down) != (0, 0) {
-                    let word = |distance: i32| i64::from(distance).cast_unsigned();
                     tell(compositor, MOTION, [word(right), word(down)]);
                 }
                 tell_buttons(compositor, movement.buttons, &mut buttons);
+                tell_wheel(compositor, movement.wheel);
             }
         }
         while let Some(mouse) = &mut absolute
@@ -192,6 +200,7 @@ fn tell_compositor() -> Result<(), Error> {
                 tell(compositor, POSITION, [x.into(), y.into()]);
             }
             tell_buttons(compositor, event.buttons, &mut buttons);
+            tell_wheel(compositor, event.wheel);
         }
         let bits = interrupts.wait()?;
         for (bit, interrupt) in [(KEYBOARD_BIT, INTERRUPT), (MOUSE_BIT, MOUSE_INTERRUPT)] {
@@ -218,6 +227,16 @@ fn tell_buttons(compositor: Endpoint, now: u8, buttons: &mut u8) {
     }
 }
 
+fn tell_wheel(compositor: Endpoint, clicks: i32) {
+    if clicks != 0 {
+        tell(compositor, WHEEL, [word(clicks), 0]);
+    }
+}
+
+fn word(number: i32) -> u64 {
+    i64::from(number).cast_unsigned()
+}
+
 fn tell(compositor: Endpoint, what: u64, [a, b]: [u64; 2]) {
     let event = Message {
         label: INPUT,
@@ -228,8 +247,8 @@ fn tell(compositor: Endpoint, what: u64, [a, b]: [u64; 2]) {
 }
 
 /// Turns on the keyboard, and the mouse if it's wanted and there is one. Returns
-/// what the interrupts notify.
-fn set_up(mouse: bool) -> Result<Notification, Error> {
+/// what the interrupts notify, and whether the mouse reports a wheel.
+fn set_up(mouse: bool) -> Result<(Notification, bool), Error> {
     command(TURN_OFF_MOUSE)?;
     // Whatever is left from before.
     while take_byte()?.is_some() {}
@@ -246,29 +265,48 @@ fn set_up(mouse: bool) -> Result<Notification, Error> {
 
     let notification = make(MEMORY, kind::NOTIFICATION)?;
     bind(INTERRUPT, copy(notification, rights::SEND, KEYBOARD_BIT)?)?;
+    let mut wheel = false;
     if mouse {
         bind(
             MOUSE_INTERRUPT,
             copy(notification, rights::SEND, MOUSE_BIT)?,
         )?;
-        command(TO_MOUSE)?;
-        send(START)?;
-        let answer = || Ok(take_byte()?.filter(|byte| *byte == (Source::Mouse, DONE)));
-        match wait_for(answer) {
+        match start_mouse() {
+            Ok(has_wheel) => wheel = has_wheel,
             // The keyboard also works alone.
-            Ok(_) | Err(Error::NoDevice) => {}
+            Err(Error::NoDevice) => {}
             Err(error) => return Err(error),
         }
     }
     command(TURN_ON_KEYBOARD)?;
     send(START)?;
-    Ok(Notification(notification))
+    Ok((Notification(notification), wheel))
+}
+
+/// Returns whether it reports a wheel.
+fn start_mouse() -> Result<bool, Error> {
+    for rate in WHEEL_PLEASE {
+        tell_mouse(SET_RATE)?;
+        tell_mouse(rate)?;
+    }
+    tell_mouse(GET_KIND)?;
+    let (_, kind) = wait_for(|| Ok(take_byte()?.filter(|(from, _)| *from == Source::Mouse)))?;
+    tell_mouse(SET_RATE)?;
+    tell_mouse(USUAL_RATE)?;
+    tell_mouse(START)?;
+    Ok(kind == WITH_WHEEL)
+}
+
+fn tell_mouse(byte: u8) -> Result<(), Error> {
+    command(TO_MOUSE)?;
+    send(byte)?;
+    wait_for(|| Ok(take_byte()?.filter(|byte| *byte == (Source::Mouse, DONE)))).map(|_| ())
 }
 
 impl Keyboard {
     fn set_up() -> Result<Self, Error> {
         Ok(Self {
-            interrupts: set_up(false)?,
+            interrupts: set_up(false)?.0,
             decoder: Decoder::default(),
             modifiers: Modifiers::default(),
             keys: [Key(0); MAX_KEYS],

@@ -35,8 +35,10 @@
 #define CURSOR_HEIGHT 19
 
 /* What the input driver says, as in user/rt/src/compositor.rs. */
-enum { KEY, MOTION, BUTTON, POSITION };
+enum { KEY, MOTION, BUTTON, POSITION, WHEEL };
 #define POSITION_END 65536
+/* How far one click of the wheel scrolls. Weston does the same on Linux. */
+#define WHEEL_STEP 10
 
 int minux_open_input(void);
 int minux_pictures(void);
@@ -393,6 +395,18 @@ handle(struct backend *backend, const uint64_t event[4])
 			event[2] ? WL_POINTER_BUTTON_STATE_PRESSED
 				 : WL_POINTER_BUTTON_STATE_RELEASED);
 		notify_button(&button);
+		notify_pointer_frame(seat);
+		break;
+	}
+	case WHEEL: {
+		struct weston_pointer_axis_event axis;
+		int32_t clicks = (int32_t)event[1];
+
+		weston_pointer_axis_event_init(&axis, &now, seat,
+					       WL_POINTER_AXIS_VERTICAL_SCROLL,
+					       clicks * WHEEL_STEP, true, clicks);
+		notify_axis_source(seat, WL_POINTER_AXIS_SOURCE_WHEEL);
+		notify_axis(&axis);
 		notify_pointer_frame(seat);
 		break;
 	}

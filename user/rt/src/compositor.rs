@@ -74,6 +74,8 @@ pub const BUTTON: u64 = 2;
 /// Where the mouse is now, from the left and from the top. Each goes from 0 to
 /// [`POSITION_END`], which is the other end of the screen.
 pub const POSITION: u64 = 3;
+/// How many clicks the wheel turned towards the user, signed. That scrolls down.
+pub const WHEEL: u64 = 4;
 
 pub const POSITION_END: u64 = 1 << 16;
 

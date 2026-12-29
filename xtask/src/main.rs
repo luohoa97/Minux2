@@ -101,6 +101,8 @@ enum Step {
     Move(i32, i32),
     /// Puts the mouse at a pixel. Only for tests with an absolute mouse.
     Point(u32, u32),
+    /// Turns the mouse's wheel by so many clicks. That scrolls down.
+    Wheel(i32),
     /// Presses the left mouse button, or lets it go.
     Button(bool),
     /// The same for the right one.
@@ -118,7 +120,7 @@ enum Step {
 }
 use Step::{
     Button, Keys, Log, Move, Pixel, Point, Quit, RightButton, Screen, Serial, Shake, Terminal,
-    Type, Wiggle, Window,
+    Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -1350,6 +1352,28 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "weston-wheel",
+        options: "exit argument=18",
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: shell finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(586, 98, "sh> _"),
+            Point(900, 300),
+            Keys("h e l p ret h e l p ret h e l p ret e c h o spc e n d ret"),
+            Terminal(586, 98, "echo end\nend\nsh> _"),
+            // Back to the first line, and down again.
+            Wheel(-20),
+            Terminal(586, 98, "Welcome to Minux"),
+            Wheel(20),
+            Terminal(586, 98, "echo end\nend\nsh> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "weston-netsurf",
         options: "exit argument=37",
         network: Wire::Fake,
@@ -1383,6 +1407,20 @@ const TESTS: &[Test] = &[
             Keys("end backspace backspace backspace backspace"),
             Keys("n e x t shift-slash shift-a shift-minus b ret"),
             Pixel(600, 500, 0x20_50_30),
+            // A long one, down and up again with the wheel.
+            Button(true),
+            Button(false),
+            Keys(
+                "end backspace backspace backspace backspace backspace backspace backspace backspace",
+            ),
+            Keys("l o n g ret"),
+            Pixel(600, 500, 0x20_30_50),
+            Move(0, 200),
+            Wheel(30),
+            Pixel(600, 500, 0xa0_40_80),
+            Wheel(-30),
+            Pixel(600, 500, 0x20_30_50),
+            Move(0, -200),
             // Its lower right corner.
             Move(481, 588),
             Button(true),
@@ -1391,7 +1429,7 @@ const TESTS: &[Test] = &[
             Move(-700, -500),
             Wiggle(80),
             Move(800, 550),
-            Pixel(950, 650, 0x20_50_30),
+            Pixel(950, 650, 0x20_30_50),
             Button(false),
             // As large as the screen.
             Move(-47, -666),
@@ -1399,7 +1437,7 @@ const TESTS: &[Test] = &[
             Pixel(984, 97, 0xff_ff_ff),
             Button(true),
             Button(false),
-            Pixel(1200, 740, 0x20_50_30),
+            Pixel(1200, 740, 0x20_30_50),
             // And its close button.
             Move(267, -52),
             Button(true),
@@ -2768,6 +2806,14 @@ impl Step {
                     }
                     true
                 }
+                Wheel(clicks) => {
+                    for _ in 0..clicks.abs() {
+                        // QEMU says it the other way round.
+                        writeln!(monitor, "mouse_move 0 0 {}", -clicks.signum())?;
+                        thread::sleep(Duration::from_millis(40));
+                    }
+                    true
+                }
                 Wiggle(times) => {
                     for i in 0..times {
                         let way = if i / 4 % 2 == 0 { -1 } else { 1 };
@@ -2808,7 +2854,7 @@ impl Step {
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
             Quit => "ended by itself".into(),
-            Move(..) | Point(..) | Button(_) | RightButton(_) | Shake(_) | Wiggle(_) => {
+            Move(..) | Point(..) | Button(_) | RightButton(_) | Shake(_) | Wheel(_) | Wiggle(_) => {
                 "ended before using the mouse".into()
             }
             Screen(text) | Window(_, _, text) | Terminal(_, _, text) => {
