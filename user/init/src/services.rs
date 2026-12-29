@@ -1139,8 +1139,8 @@ pub const MEMORY_CRASHES: &[Service] = &[
         keep: Keep::Once,
         ..SERIAL_FISH
     },
-    CARD_DRIVER,
     NETWORK_SERVICE,
+    CARD_DRIVER,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,

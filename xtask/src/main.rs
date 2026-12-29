@@ -2865,7 +2865,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "sound-driver-crash",
-        options: "exit argument=51",
+        options: "exit argument=52",
         sound: Sound::Tones([480.0, 960.0]),
         output: &[
             "init: restarting soundcard: Exited(666)",

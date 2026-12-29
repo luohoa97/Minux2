@@ -207,7 +207,7 @@ fn main(argument: usize) -> u64 {
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
-        51 => services::WITH_FRAGILE_SOUND,
+        52 => services::WITH_FRAGILE_SOUND,
         44 => services::WITH_BUSY_DISK,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
