@@ -995,7 +995,8 @@ const TESTS: &[Test] = &[
             Terminal(489, 159, "> _"),
             Pixel(20, 20, 0x55_55_55),
             Keys("s e r v i c e ret"),
-            Terminal(489, 159, "\ncompositor       running\n"),
+            // The first lines are gone already.
+            Terminal(489, 159, "\npicker           running\n"),
             Quit,
         ],
         ..Test::AS_RUN
