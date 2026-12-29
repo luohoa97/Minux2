@@ -1,6 +1,7 @@
 //! Compiles C code for Minux, against the headers in `libc-shim`. For build
 //! scripts.
 
+pub mod clang;
 mod record;
 
 use record::Record;
@@ -19,6 +20,8 @@ use std::{
 /// No AVX, which Minux doesn't save when it switches threads, and none of the
 /// extras that need more from a C library.
 const FLAGS: &[&str] = &[
+    // What the headers and the ports expect, wherever this gets built.
+    "--target=x86_64-unknown-linux-gnu",
     "-c",
     "-O2",
     "-std=gnu11",
@@ -38,11 +41,13 @@ const FLAGS: &[&str] = &[
     "-U_FORTIFY_SOURCE",
     // See `math.h`.
     "-DMINUX_IN_RUST",
-    // GCC 14 and later refuse these anyway. Older ones only warn, which nobody sees.
+    // Clang refuses most of these anyway, but a `-Wno-` could turn them off.
     "-Werror=implicit-function-declaration",
     "-Werror=implicit-int",
     "-Werror=int-conversion",
     "-Werror=incompatible-pointer-types",
+    // Clang counts a missing `const` as one of those.
+    "-Wno-error=incompatible-pointer-types-discards-qualifiers",
 ];
 
 /// C files that become one static library.
@@ -107,16 +112,19 @@ impl Library {
     /// Compiles everything, and links it into whatever uses this crate. Files that
     /// come out the same as last time aren't compiled again, see [`record`].
     pub fn compile(self, name: &str) {
-        println!("cargo:rerun-if-env-changed=CC");
-        println!("cargo:rerun-if-env-changed=AR");
-        let compiler = env::var("CC").unwrap_or_else(|_| "cc".into());
+        println!("cargo:rerun-if-env-changed={}", clang::VARIABLE);
+        let compiler = clang::tool("clang");
+        println!("cargo:rerun-if-changed={}", compiler.display());
         let out = PathBuf::from(variable("OUT_DIR"));
         // Next to this crate, wherever that is checked out.
         let headers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../libc-shim/include");
         let own = Command::new(&compiler)
             .arg("-print-file-name=include")
             .output()
-            .unwrap_or_else(|e| panic!("{name} needs a C compiler, but {compiler} fails: {e}"));
+            .unwrap_or_else(|e| {
+                let compiler = compiler.display();
+                panic!("can't run {compiler}: {e}. `cargo xtask build` downloads it")
+            });
         let own = String::from_utf8(own.stdout).unwrap();
         let mut includes = self.includes;
         includes.push(headers);
@@ -174,14 +182,14 @@ impl Library {
         let library = out.join(format!("lib{name}.a"));
         // It would keep files that are gone.
         let _ = fs::remove_file(&library);
-        let archiver = env::var("AR").unwrap_or_else(|_| "ar".into());
+        let archiver = clang::tool("llvm-ar");
         let status = Command::new(&archiver)
             .arg("crs")
             .arg(&library)
             .args(objects.iter().map(|(object, ..)| object))
             .status()
-            .unwrap_or_else(|e| panic!("{name} needs {archiver}: {e}"));
-        assert!(status.success(), "{archiver} can't make {name}");
+            .unwrap_or_else(|e| panic!("can't run {}: {e}", archiver.display()));
+        assert!(status.success(), "llvm-ar can't make {name}");
         println!("cargo:rustc-link-search=native={}", out.display());
         println!("cargo:rustc-link-lib=static={name}");
     }
