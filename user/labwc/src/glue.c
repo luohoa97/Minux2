@@ -25,6 +25,12 @@ enum rights {
 unsigned
 minux_rights(int socket);
 
+/* `prompt.c`: whether this program asks the user about permissions. */
+bool
+minux_may_prompt(int socket);
+void
+minux_allow_prompt(struct wl_display *display);
+
 /* What programs see at all, and the right that each takes. Whatever isn't here, such as
  * pressing keys and reading what others copied, stays hidden from everyone. So does something
  * new in labwc or wlroots, until someone thought about it. */
@@ -82,7 +88,11 @@ filter(const struct wl_client *client, const struct wl_global *global, void *dat
 {
 	const char *name = wl_global_get_interface(global)->name;
 	/* It only looks up the socket. */
-	unsigned has = minux_rights(wl_client_get_fd((struct wl_client *)client));
+	int socket = wl_client_get_fd((struct wl_client *)client);
+	unsigned has = minux_rights(socket);
+
+	if (strcmp(name, "minux_prompt_v1") == 0)
+		return minux_may_prompt(socket);
 	for (size_t i = 0; i < ARRAY_SIZE(known); i++) {
 		if (strcmp(name, known[i].name) == 0) {
 			return (known[i].needs & ~has) == 0
@@ -104,6 +114,7 @@ minux_set_global_filter(struct wl_display *display, wl_display_global_filter_fun
 {
 	labwc_filter = next;
 	wl_display_set_global_filter(display, filter, data);
+	minux_allow_prompt(display);
 }
 
 /* Takes the place of the one in `common/spawn.c`, whose child has a child of its own. A

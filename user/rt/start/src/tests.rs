@@ -1,7 +1,7 @@
 extern crate std;
 
 use crate::{Builder, Environment, Full, Needs, Network, Page, Path, SIZE, Unclear, Words};
-use std::{format, string::String, vec::Vec};
+use std::{format, string::String, string::ToString, vec::Vec};
 
 fn texts<'a>(all: impl Iterator<Item = &'a core::ffi::CStr>) -> Vec<&'a str> {
     all.map(|text| text.to_str().unwrap()).collect()
@@ -342,4 +342,63 @@ fn finds_directories_for_tree() {
     ] {
         assert_eq!(files_of(needs, line), expected, "{line}");
     }
+}
+
+#[test]
+fn limits_downloads() {
+    let all = "window\nservices\nprograms\nend\nrestart\npower\npermissions\nlauncher\ngpu\nsound\n\
+        terminal\nshell\npicker\nnetwork internet\ndirectory\narguments cat: read\ndirectory ~/Documents\n\
+        directory /etc\ndirectory ~/Pictures/Two words";
+    let needs = Needs::parse(all).unwrap().for_download();
+    assert!(needs.window && needs.console && needs.sound && needs.picker);
+    assert!(!needs.services && !needs.programs && !needs.end && !needs.restart);
+    assert!(
+        !needs.power && !needs.permissions && !needs.launcher && !needs.gpu && !needs.directory
+    );
+    assert!(!needs.terminal && !needs.shell);
+    let wants: Vec<_> = needs.wants().map(|want| want.to_string()).collect();
+    let expected = [
+        "network internet",
+        "directory ~/Documents",
+        "directory ~/Pictures/Two words",
+    ];
+    assert_eq!(wants, expected);
+    needs.files_in(&["cat", "file"], |name, _| panic!("got {name}"));
+    let less = needs.without_wants();
+    assert_eq!((less.wants().count(), less.only().count()), (0, 0));
+    assert!(less.window && less.network == Network::Nothing);
+
+    // What it asks for reads the same again.
+    let again = wants.join("\n");
+    let again = Needs::parse(&again).unwrap().for_download();
+    assert!(again.wants().eq(needs.wants()));
+}
+
+#[test]
+fn hides_no_directory() {
+    for path in [
+        "",
+        "/",
+        ".config/fish",
+        "a/.b",
+        "..",
+        "a/../b",
+        "a//b",
+        "a/",
+        "Programs",
+        "Programs/other-1234",
+        "a\u{202e}b",
+        "a\tb",
+        "Documents                 (only to look)",
+        "a /b",
+        "this/is/a/path/that/is/much/too/long/to/read/in/a/window",
+    ] {
+        let text = format!("directory ~/{path}");
+        // Some of these aren't lines at all.
+        if let Ok(needs) = Needs::parse(&text) {
+            assert_eq!(needs.for_download().wants().count(), 0, "{path:?}");
+        }
+    }
+    let needs = Needs::parse("network all").unwrap().for_download();
+    assert_eq!(needs.wants().count(), 0);
 }

@@ -318,6 +318,7 @@ impl Test {
         match self.name.split('-').next() {
             Some("c") => C_TESTS,
             Some("fish") => FISH,
+            Some("weston") if self.name == "weston-rights" => WESTON_AND_C_TESTS,
             Some("weston") => WESTON,
             Some("lxqt") => LXQT,
             _ if self.services.is_some() => FISH,
@@ -1108,6 +1109,40 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "labwc-permission-run",
+        options: LABWC_OPTIONS,
+        slow: true,
+        steps: &[
+            Log("init: ps2 is ready"),
+            Point(60, 60),
+            RightButton(true),
+            RightButton(false),
+            Pixel(125, 80, 0xfcfbfa),
+            Point(90, 72),
+            Button(true),
+            Button(false),
+            Terminal(280, 173, "> _"),
+            Keys(
+                "c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s ret",
+            ),
+            Keys(
+                "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c l e a r ret",
+            ),
+            Keys(
+                "n e t s u r f spc shift-7 spc dot slash c a t spc shift-d slash l spc shift-dot spc l semicolon spc p e r m i s s i o n s spc shift-dot shift-dot spc l ret",
+            ),
+            Pixel(678, 458, 0x1a_1a_1a),
+            Pause(8000),
+            Pixel(678, 458, 0x1a_1a_1a),
+            Keys("tab ret"),
+            Pause(500),
+            Keys("c l e a r semicolon spc c a t spc l ret"),
+            Terminal(280, 173, "\ncat     yes     ~/cat   ~/D"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "doom-sound-run",
         options: WESTON_OPTIONS,
         steps: &[
@@ -1785,6 +1820,11 @@ const TESTS: &[Test] = &[
             Serial("710--rwx--x---\r\n"),
             Type("printf '#!/usr/bin/rm -f\\n' > script; ./script list; cat list\r"),
             Serial("private\r\n"),
+            // It wants more, but there is no desktop here that could ask. Then a mistake.
+            Type("echo network internet > ls.needs; ./ls -d /\r"),
+            Serial("ls got nothing extra: nothing here can ask you\r\n"),
+            Type("echo network everything > ls.needs; ./ls -d /\r"),
+            Serial("ls.needs has a mistake in line 1, so it means nothing\r\n"),
             // It can't take more than a quarter of the memory, and the real one can.
             Type("cat /usr/bin/strings > strings\r"),
             Type("echo | ./strings -n 4000000; echo little $status\r"),
@@ -2133,6 +2173,14 @@ const TESTS: &[Test] = &[
             "Exited(0)",
             "init: all done",
         ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // Only one program can ask in front of everything, and this is another.
+        name: "weston-rights",
+        options: "exit argument=29",
+        system: true,
+        output: &["and 1 others can't be used", "init: all done"],
         ..Test::DEFAULT
     },
     Test {
@@ -2956,6 +3004,109 @@ const TESTS: &[Test] = &[
                 159,
                 "evil.zip  large.zip\n     17 evil.zip\n 300000 large.zip\n",
             ),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // A downloaded program asks for a directory. The question covers everything.
+        name: "weston-permission",
+        slow: true,
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Keys(
+                "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c p spc shift-d slash l spc o ret",
+            ),
+            Keys(
+                "c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s ret",
+            ),
+            Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l spc o ret"),
+            // The question, once its buttons work. Escape is no answer.
+            Pixel(678, 458, 0x1a_1a_1a),
+            Keys("esc"),
+            Terminal(
+                489,
+                159,
+                "cat got nothing extra: nobody answered\ncat: D/l: No such file",
+            ),
+            Keys("up ret"),
+            Pixel(678, 458, 0x1a_1a_1a),
+            Keys("tab ret"),
+            // Only what it asked for, and from then on without a question.
+            Terminal(489, 159, "yes\ncat: o: No such file or directory\n"),
+            Keys(
+                "c l e a r semicolon spc dot slash c a t spc shift-d slash l semicolon spc e c h o spc a g a i n ret",
+            ),
+            Terminal(489, 159, "yes\nagain\n"),
+            // Another program with the same name has to ask, and this time it gets nothing.
+            Keys(
+                "e c h o spc shift-dot shift-dot spc c a t semicolon spc c l e a r semicolon spc dot slash c a t spc shift-d slash l ret",
+            ),
+            Pixel(678, 458, 0x1a_1a_1a),
+            Point(670, 456),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "cat: D/l: No such file"),
+            Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l ret"),
+            Terminal(
+                489,
+                159,
+                "cat got nothing extra: you said no. To be asked again: permissions forget cat\ncat: ",
+            ),
+            Keys("c l e a r semicolon spc p e r m i s s i o n s ret"),
+            Terminal(489, 159, "cat     no      ~/cat   ~/D\n"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // A window that opens during the question can't cover it, and gets no keys.
+        name: "weston-permission-cover",
+        slow: true,
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Keys(
+                "c a t spc slash u s r slash b i n slash c u r l spc shift-dot spc c u r l semicolon spc e c h o spc n e t w o r k spc i n t e r n e t spc shift-dot spc c u r l dot n e e d s ret",
+            ),
+            Keys(
+                "e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot shift-dot spc c u r l dot n e e d s semicolon spc c l e a r ret",
+            ),
+            Keys(
+                "n e t s u r f spc shift-7 spc dot slash c u r l spc minus s spc e x a m p l e dot c o m slash f i l e s spc shift-dot spc l semicolon spc p e r m i s s i o n s spc shift-dot shift-dot spc l ret",
+            ),
+            // Long enough for that window.
+            Pixel(678, 486, 0x1a_1a_1a),
+            Pause(8000),
+            Pixel(678, 486, 0x1a_1a_1a),
+            Keys("tab ret"),
+            // The browser has the keys now.
+            Pixel(700, 260, 0xff_ff_ff),
+            Point(1150, 500),
+            Button(true),
+            Button(false),
+            Pause(500),
+            Keys(
+                "c l e a r semicolon spc c a t spc l semicolon spc l s spc minus d spc shift-d spc shift-backslash spc c a t ret",
+            ),
+            Terminal(489, 159, "curl    yes     ~/curl  the internet, ~/D\nD\n"),
+            // Fish says first that the browser still runs.
+            Keys("e x i t ret"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -4166,6 +4317,10 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "picker-core",
         "--package",
+        "permissions-core",
+        "--package",
+        "service-list",
+        "--package",
         "build-c",
         "--package",
         "xtask",
@@ -4439,7 +4594,11 @@ fn boot_test(
     let memory = match test.own_programs() {
         _ if test.as_run => MEMORY,
         _ if [ONE_DESKTOP, FRAGILE_DESKTOP, TWO_FISHES].contains(&test.options) => WESTON_MEMORY,
-        programs if [WESTON, LABWC, LXQT, LABWC_AND_C_TESTS].contains(&programs) => WESTON_MEMORY,
+        programs
+            if [WESTON, LABWC, LXQT, LABWC_AND_C_TESTS, WESTON_AND_C_TESTS].contains(&programs) =>
+        {
+            WESTON_MEMORY
+        }
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
@@ -4807,6 +4966,7 @@ const WESTON: &[&str] = &[
     "weston-terminal",
     "fish",
     "picker",
+    "ask-permission",
     "launcher",
 ];
 
@@ -4814,16 +4974,31 @@ const WESTON: &[&str] = &[
 const DESKTOPS: &[&str] = &["weston", "labwc"];
 
 /// The other compositor, with the same terminal and shell.
-const LABWC: &[&str] = &["labwc", "weston-terminal", "picker", "fish"];
+const LABWC: &[&str] = &[
+    "labwc",
+    "weston-terminal",
+    "picker",
+    "ask-permission",
+    "fish",
+];
 /// The same with LXQt, whose panel is built by [`lxqt`].
-const LXQT: &[&str] = &["labwc", "launcher", "picker", "weston-terminal", "fish"];
+const LXQT: &[&str] = &[
+    "labwc",
+    "launcher",
+    "picker",
+    "ask-permission",
+    "weston-terminal",
+    "fish",
+];
 const LABWC_AND_C_TESTS: &[&str] = &["labwc", "ctests"];
+const WESTON_AND_C_TESTS: &[&str] = &["weston", "ctests"];
 /// What distros can choose from.
 const DISTRO: &[&str] = &[
     "weston",
     "weston-panel",
     "weston-terminal",
     "picker",
+    "ask-permission",
     "labwc",
     "launcher",
     "fish",
@@ -4843,8 +5018,21 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &[
-    "snake", "hang", "printenv", "toybox", "ping", "sudo", "service", "curl", "bsdtar", "bsdunzip",
-    "netsurf", "nano", "tree", "gpu-test",
+    "snake",
+    "hang",
+    "printenv",
+    "toybox",
+    "ping",
+    "sudo",
+    "service",
+    "permissions",
+    "curl",
+    "bsdtar",
+    "bsdunzip",
+    "netsurf",
+    "nano",
+    "tree",
+    "gpu-test",
 ];
 
 /// Commands that another program does, but with needs of their own.
