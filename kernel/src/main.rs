@@ -54,6 +54,7 @@ extern "C" fn kmain() -> ! {
         memory,
         programs: Programs::collect(),
         cmdline: limine::cmdline().map(Cmdline::copy),
+        screen: limine::screen(),
     };
     // SAFETY: nothing else runs yet, so this is the only access.
     unsafe { (&raw mut BOOT).write(Some(boot)) };
@@ -66,6 +67,7 @@ struct Boot {
     memory: memory::Memory,
     programs: Programs,
     cmdline: Option<Cmdline>,
+    screen: Option<kernel::Screen>,
 }
 
 static mut BOOT: Option<Boot> = None;
@@ -126,6 +128,7 @@ extern "C" fn main_thread(_: usize) {
         mut memory,
         programs,
         cmdline,
+        screen,
     } = boot.expect("the boot code filled this in");
     // SAFETY: the boot stack is gone and the command line was copied. The
     // kernel asks the bootloader for nothing after this.
@@ -141,7 +144,7 @@ extern "C" fn main_thread(_: usize) {
 
     let file = programs.get(option("init=").unwrap_or("init"));
     let argument = option("argument=").map_or(0, |a| a.parse().expect("a number"));
-    let init = process::start_init(memory, file, argument);
+    let init = process::start_init(memory, screen, file, argument);
     let status = loop {
         if let Some(Progress::Ended(status)) = thread::progress(init) {
             break status;

@@ -51,6 +51,29 @@ pub fn delete(handle: u64) -> Result<(), Error> {
     simple(abi::DELETE, [handle, 0, 0])
 }
 
+/// How the pixels of a screen are laid out. See [`abi::SCREEN`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Screen {
+    pub width: u64,
+    pub height: u64,
+    /// Bytes from one row of pixels to the next.
+    pub row: u64,
+}
+
+pub fn screen(handle: u64) -> Result<Screen, Error> {
+    // SAFETY: only returns numbers.
+    let [width, height, row, _] = unsafe { syscall(abi::SCREEN, [handle, 0, 0, 0, 0, 0]) }?;
+    Ok(Screen { width, height, row })
+}
+
+/// Maps one page of a screen's pixels.
+///
+/// # Safety
+/// As for [`map`].
+pub unsafe fn map_screen(space: u64, screen: u64, address: u64, page: u64) -> Result<(), Error> {
+    value(abi::MAP_SCREEN, [space, screen, address, page]).map(|_| ())
+}
+
 /// Maps a frame, in this program or another.
 ///
 /// # Safety

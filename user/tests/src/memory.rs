@@ -237,3 +237,54 @@ pub fn devices(t: &mut Tests) {
     check(bind(mine, receive_only), Err(Error::MissingRight));
     ok(bind(mine, ok(copy(notification, rights::SEND, 1))));
 }
+
+pub fn screen(t: &mut Tests) {
+    let layout = ok(rt::object::screen(init::SCREEN));
+    log!("{layout:?}");
+    check(layout.row >= layout.width * 4, true);
+    check(rt::object::screen(init::LOG), Err(Error::BadHandle));
+
+    // SAFETY: nothing else uses the window here, and it's only read and written
+    // with volatile accesses.
+    let map = |space, screen, page| unsafe { rt::object::map_screen(space, screen, WINDOW, page) };
+    let read_only = ok(copy(init::SCREEN, rights::READ, 0));
+    let write_only = ok(copy(init::SCREEN, rights::WRITE, 0));
+    check(rt::object::screen(write_only), Err(Error::MissingRight));
+    check(map(init::SPACE, read_only, 0), Err(Error::MissingRight));
+    check(map(init::SPACE, write_only, 0), Err(Error::MissingRight));
+    let pages = (layout.row * layout.height).div_ceil(abi::FRAME_SIZE);
+    check(
+        map(init::SPACE, init::SCREEN, pages),
+        Err(Error::BadArgument),
+    );
+    let error = map(init::SPACE, init::SCREEN, u64::MAX);
+    check(error, Err(Error::BadArgument));
+
+    // What is written to one mapping of a page shows up in another.
+    let pixel = WINDOW as *mut u32;
+    ok(map(init::SPACE, init::SCREEN, pages - 1));
+    // SAFETY: as above.
+    unsafe { pixel.write_volatile(0x12_34_56) };
+    // SAFETY: nothing uses the page anymore.
+    ok(unsafe { unmap(init::SPACE, WINDOW) });
+    ok(map(init::SPACE, init::SCREEN, pages - 1));
+    // SAFETY: as above. The top byte isn't a color, so it may not be kept.
+    check(unsafe { pixel.read_volatile() } & 0xff_ff_ff, 0x12_34_56);
+
+    // The kernel must not read from there itself.
+    // SAFETY: the kernel only reads the text.
+    let result = unsafe { rt::syscall(abi::LOG, [init::LOG, WINDOW, 4, 0, 0, 0]) };
+    check(result, Err(Error::BadAddress));
+    // SAFETY: nothing uses the page anymore.
+    ok(unsafe { unmap(init::SPACE, WINDOW) });
+
+    // A program can end with the screen still mapped.
+    let region = ok(make_region(t.memory, 16));
+    let space = ok(make(region, kind::SPACE));
+    check(map(space, init::SCREEN, 0), Err(Error::NoPageTable));
+    ok(rt::loader::add_tables(region, space, WINDOW));
+    ok(map(space, init::SCREEN, 0));
+    check(map(space, init::SCREEN, 0), Err(Error::AlreadyMapped));
+    ok(reset(region));
+    ok(make(region, kind::SPACE));
+}

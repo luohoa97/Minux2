@@ -11,6 +11,9 @@ use core::{
     sync::atomic::{AtomicPtr, AtomicU64, Ordering},
 };
 
+use crate::kernel::Screen;
+use kcore::frame::FRAME_SIZE;
+
 const COMMON_MAGIC: [u64; 2] = [0xc7b1_dd30_df4c_8b88, 0x0a82_e883_a194_f07b];
 const BASE_REVISION: u64 = 6;
 
@@ -92,6 +95,26 @@ struct ModuleResponse {
     files: *const &'static File,
 }
 
+#[repr(C)]
+struct ScreenResponse {
+    revision: u64,
+    count: u64,
+    screens: *const &'static Framebuffer,
+}
+
+/// There are more fields after these.
+#[repr(C)]
+struct Framebuffer {
+    address: u64,
+    width: u64,
+    height: u64,
+    pitch: u64,
+    bits_per_pixel: u16,
+    memory_model: u8,
+    /// Size and shift of red, green and blue.
+    masks: [u8; 6],
+}
+
 /// A file Limine loaded with the kernel. There are more fields after these.
 #[repr(C)]
 struct File {
@@ -150,6 +173,11 @@ static KERNEL_ADDRESS: Request<KernelAddressResponse> =
 static MODULES: Request<ModuleResponse> =
     Request::new([0x3e7e_2797_02be_32af, 0xca1c_4f3b_d128_0cee]);
 
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static SCREENS: Request<ScreenResponse> =
+    Request::new([0x9d58_27dc_d881_dd75, 0xa314_8604_f6fa_b11b]);
+
 /// Limine sets the tag's last word to 0 when it supports the revision.
 pub fn base_revision_supported() -> bool {
     REVISION_TAG[2].load(Ordering::Relaxed) == 0
@@ -158,6 +186,27 @@ pub fn base_revision_supported() -> bool {
 /// Where Limine maps physical address 0.
 pub fn direct_map_offset() -> Option<u64> {
     DIRECT_MAP.response().map(|r| r.offset)
+}
+
+/// The first screen, if its pixels have the format that `abi` promises.
+pub fn screen() -> Option<Screen> {
+    const RGB: u8 = 1;
+    let response = SCREENS.response()?;
+    if response.count == 0 {
+        return None;
+    }
+    // SAFETY: Limine points `screens` at `count` valid pointers.
+    let screen = unsafe { *response.screens };
+    let usable = screen.bits_per_pixel == 32
+        && screen.memory_model == RGB
+        && screen.masks == [8, 16, 8, 8, 8, 0]
+        && screen.address.is_multiple_of(FRAME_SIZE);
+    usable.then_some(Screen {
+        address: screen.address - direct_map_offset()?,
+        width: screen.width,
+        height: screen.height,
+        row: screen.pitch,
+    })
 }
 
 /// Physical memory, sorted by address. Usable and bootloader regions are

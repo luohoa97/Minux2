@@ -12,8 +12,8 @@ use rt::{
     Endpoint, Message,
     greeter::{CRASH, GREET, MAX_SUM, OK, REFUSED, SUM},
     names::look_up,
-    serial,
     service::{self, CALLS, EXTRAS},
+    text,
 };
 
 rt::entry!(main);
@@ -111,8 +111,8 @@ fn print(text: &[u8]) {
 fn write(text: &[u8]) -> Option<()> {
     // Looked up every time, which costs a call but needs no state.
     let display: Endpoint = look_up("display").ok()?;
-    let mut parts = text.chunks(serial::SHORT);
-    let result = parts.try_for_each(|part| serial::write(display, part));
+    let mut parts = text.chunks(text::SHORT);
+    let result = parts.try_for_each(|part| text::write(display, part));
     rt::object::delete(display.0).ok()?;
     result.ok()
 }

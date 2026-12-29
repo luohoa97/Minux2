@@ -7,6 +7,12 @@ const PRESENT: u64 = 1 << 0;
 const WRITABLE: u64 = 1 << 1;
 const USER: u64 = 1 << 2;
 const UNCACHED: u64 = 1 << 3 | 1 << 4;
+/// Entry 5 of the page attribute table, which Limine sets up. The CPU may
+/// combine writes, which is fast and fine for pixels.
+const WRITE_COMBINING: u64 = 1 << 3 | 1 << 7;
+/// The CPU ignores this bit. It marks memory that isn't RAM, so no object is
+/// there and the direct map doesn't cover it.
+const NOT_RAM: u64 = 1 << 9;
 const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
 
@@ -28,6 +34,8 @@ pub enum Access {
     Execute,
     /// Uncached read and write, for device registers.
     Device,
+    /// Pixels, for programs.
+    Screen,
 }
 
 impl Access {
@@ -38,6 +46,7 @@ impl Access {
                 Self::ReadWrite => WRITABLE | NO_EXECUTE,
                 Self::Execute => 0,
                 Self::Device => WRITABLE | UNCACHED | NO_EXECUTE,
+                Self::Screen => WRITABLE | WRITE_COMBINING | NOT_RAM | NO_EXECUTE,
             }
     }
 }
@@ -117,7 +126,7 @@ impl AddressSpace {
     }
 
     /// Empties the user half. Calls `f` with every frame that was mapped there,
-    /// and every table it needed.
+    /// except for the screen's, and every table it needed.
     ///
     /// # Safety
     /// The address space must not be active.
@@ -152,7 +161,10 @@ impl AddressSpace {
                 }
                 entry.write_volatile(0);
             }
-            f(frame);
+            // Tables never have this bit.
+            if value & NOT_RAM == 0 {
+                f(frame);
+            }
         }
     }
 
@@ -243,14 +255,24 @@ impl AddressSpace {
     }
 
     /// Where a program's readable memory is in physical memory. Returns nothing
-    /// for an address the program can't read itself.
+    /// for an address the program can't read itself, or that isn't RAM.
     pub fn user_address(&self, address: u64) -> Option<u64> {
         if address >= USER_END {
             return None;
         }
         // SAFETY: the entry is in a table this owns.
         let value = unsafe { self.last_entry(address)?.read_volatile() };
+        if value & NOT_RAM != 0 {
+            return None;
+        }
         Some((value & ADDRESS) + address % FRAME_SIZE)
+    }
+
+    /// Whether a page of the screen is mapped there.
+    pub fn is_screen(&self, page: u64) -> bool {
+        // SAFETY: the entry is in a table this owns.
+        self.last_entry(page)
+            .is_some_and(|entry| unsafe { entry.read_volatile() } & NOT_RAM != 0)
     }
 
     /// The last-level entry of a mapped address.

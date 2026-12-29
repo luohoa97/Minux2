@@ -9,6 +9,8 @@ pub enum Extra {
     Ports(u16, u16),
     /// An interrupt line.
     Interrupt(u16),
+    /// The screen.
+    Screen,
     /// Its own address space, to map memory.
     OwnSpace,
     /// Untyped memory of its own, in frames.
@@ -93,6 +95,52 @@ const SERIAL_DRIVER: Service = Service {
     ],
     ..NAME_SERVER
 };
+
+const DISPLAY: &[u8] = include_bytes!(env!("PROGRAM_DISPLAY"));
+const KEYBOARD: &[u8] = include_bytes!(env!("PROGRAM_KEYBOARD"));
+
+const DISPLAY_DRIVER: Service = Service {
+    name: "screen",
+    file: DISPLAY,
+    frames: 192,
+    extras: &[Extra::Screen, Extra::OwnSpace, Extra::Memory(64)],
+    ..NAME_SERVER
+};
+
+const KEYBOARD_DRIVER: Service = Service {
+    name: "ps2",
+    file: KEYBOARD,
+    // Port 0x64 can also restart the computer, so this driver is trusted with
+    // that.
+    extras: &[
+        Extra::Ports(0x60, 0x60),
+        Extra::Ports(0x64, 0x64),
+        Extra::Interrupt(1),
+        Extra::Memory(4),
+    ],
+    ..NAME_SERVER
+};
+
+/// What people get. Type, and see it on the screen.
+pub const CONSOLE: &[Service] = &[
+    NAME_SERVER,
+    DISPLAY_DRIVER,
+    KEYBOARD_DRIVER,
+    Service {
+        argument: 6,
+        uses: &[
+            Use {
+                role: "display",
+                provider: "screen",
+            },
+            Use {
+                role: "keyboard",
+                provider: "ps2",
+            },
+        ],
+        ..DEMO_CLIENT
+    },
+];
 
 pub const NORMAL: &[Service] = &[NAME_SERVER, DEMO_CLIENT, ADDER_SERVICE, SERIAL_DRIVER];
 

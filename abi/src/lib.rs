@@ -110,6 +110,15 @@ pub const SET_THREAD_POINTER: u64 = 24;
 pub const CLOCK: u64 = 25;
 /// Blocks the calling thread for at least `rdi` milliseconds.
 pub const SLEEP: u64 = 26;
+/// Describes the screen that the capability in `rdi` is for: its width in
+/// `rdi`, its height in `rsi`, and in `rdx` how many bytes one row of pixels is
+/// after the last. A pixel is 32 bits: blue in the lowest byte, then green, then
+/// red. Needs the read right.
+pub const SCREEN: u64 = 27;
+/// Maps page `r10` of the pixels of the screen in `rsi` at address `rdx` of the
+/// space in `rdi`, to read and write. Needs the write right on both, and the
+/// read right on the screen.
+pub const MAP_SCREEN: u64 = 28;
 
 /// How exact times are, in milliseconds. Blocking syscalls never stop early,
 /// and up to two steps late, or more if other programs are busy.
@@ -161,6 +170,8 @@ pub enum Error {
     TooManyThreads = 16,
     /// Nothing happened within the time limit.
     TimedOut = 17,
+    /// This computer has none, or the kernel can't use it.
+    NoDevice = 18,
 }
 
 impl Error {
@@ -183,6 +194,7 @@ impl Error {
             15 => Self::BadArgument,
             16 => Self::TooManyThreads,
             17 => Self::TimedOut,
+            18 => Self::NoDevice,
             _ => return None,
         })
     }
@@ -232,5 +244,6 @@ pub mod init {
     pub const CAPABILITIES: u64 = 2;
     pub const PORTS: u64 = 3;
     pub const INTERRUPTS: u64 = 4;
-    pub const FIRST_REGION: u64 = 5;
+    pub const SCREEN: u64 = 5;
+    pub const FIRST_REGION: u64 = 6;
 }

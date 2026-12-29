@@ -49,6 +49,14 @@ pub fn handle(frame: *mut TrapFrame) {
         abi::WATCH => watch(a, b),
         abi::SET_THREAD_POINTER => thread::set_thread_pointer(a),
         abi::BIND => bind(a, b),
+        abi::SCREEN => kernel::with(|k| k.screen(a, Rights::READ)).map(|screen| {
+            // SAFETY: as above.
+            unsafe {
+                (*frame).rdi = screen.width;
+                (*frame).rsi = screen.height;
+                (*frame).rdx = screen.row;
+            }
+        }),
         abi::CLOCK => {
             // SAFETY: as above.
             unsafe { (*frame).rdi = timer::clock() };
@@ -80,6 +88,11 @@ pub fn handle(frame: *mut TrapFrame) {
                 let table = kernel.find(b, Kind::PageTable, Rights::WRITE)?;
                 let result = kernel.map_table(space, table, c);
                 result.map(|()| None).map_err(kernel::map_error)
+            }
+            abi::MAP_SCREEN => {
+                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let screen = kernel.screen(b, Rights::READ.union(Rights::WRITE))?;
+                kernel.map_screen(space, screen, c, d).map(|()| None)
             }
             abi::START => {
                 let thread = kernel.find(a, Kind::Thread, Rights::WRITE)?;

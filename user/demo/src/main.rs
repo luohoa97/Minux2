@@ -6,11 +6,14 @@
 use abi::{Error, kind};
 use core::num::NonZeroU32;
 use rt::{
-    Endpoint, Log, Message, clock, greeter,
+    Endpoint, Log, Message, clock,
+    display::{Display, Rectangle},
+    greeter,
+    keyboard::{Key, Keyboard},
     names::{LookupError, look_up},
     object::make,
-    serial,
     service::EXTRAS,
+    text,
 };
 
 rt::entry!(main);
@@ -27,6 +30,7 @@ fn main(what: usize) -> u64 {
         3 => use_blood(),
         4 => find_no_greeter(),
         5 => outlast_a_hang(),
+        6 => type_and_draw(),
         _ => None,
     };
     result.is_none().into()
@@ -48,10 +52,10 @@ fn use_services() -> Option<()> {
 
     // "display" is this program's own name for the serial driver.
     let display = look_up("display").ok()?;
-    serial::write(display, b"hello from the serial driver\r\n").ok()?;
+    text::write(display, b"hello from the serial driver\r\n").ok()?;
     let frame = make(MEMORY, kind::FRAME).ok()?;
     let line = b"this line came through shared memory, because it is too long for registers\r\n";
-    serial::write_long(display, SPACE, frame, line).ok()?;
+    text::write_long(display, SPACE, frame, line).ok()?;
 
     // This one exists, but the service list doesn't grant it.
     let hidden = look_up("serial").map(|e| e.0);
@@ -98,6 +102,55 @@ fn outlast_a_hang() -> Option<()> {
     LOG.line(format_args!("demo: it's back: 40 + 2 = {sum}"))
         .ok()?;
     (sum == 42).then_some(())
+}
+
+/// Shows what is typed, until escape. Then it draws something, and ends with the
+/// next key.
+fn type_and_draw() -> Option<()> {
+    let display = Display(look_up("display").ok()?);
+    let keyboard = Keyboard(look_up("keyboard").ok()?);
+    display.print("Type something. Escape ends it.\n").ok()?;
+    LOG.line(format_args!("demo: ready to type")).ok()?;
+    loop {
+        let key = keyboard.read().ok()?;
+        let result = match key {
+            Key::ESCAPE => break,
+            Key::ENTER => display.print("\n"),
+            Key::BACKSPACE => display.print("\x08 \x08"),
+            Key::UP => display.print("<up>"),
+            Key::DOWN => display.print("<down>"),
+            Key::LEFT => display.print("<left>"),
+            Key::RIGHT => display.print("<right>"),
+            _ => match key.character() {
+                Some(c) => text::write(display.0, &[c]),
+                None => display.print("<?>"),
+            },
+        };
+        result.ok()?;
+    }
+
+    // Enough lines to scroll away what was typed.
+    let (width, height) = display.size().ok()?;
+    for line in 0..height / 16 {
+        let digits = [b'0' + (line / 10) as u8, b'0' + (line % 10) as u8];
+        display.print("\nline ").ok()?;
+        text::write(display.0, &digits).ok()?;
+    }
+    let area = |left| Rectangle {
+        left,
+        top: 0,
+        width: 100,
+        height: 50,
+    };
+    display.fill(area(width / 2), 0x20_c0_40).ok()?;
+    // Most of this one is off the screen.
+    display.fill(area(width - 10), 0xff_00_00).ok()?;
+    display.move_cursor(width / 16, 1).ok()?;
+    display.print("on top").ok()?;
+    LOG.line(format_args!("demo: drawn")).ok()?;
+    keyboard.read().ok()?;
+    display.clear().ok()?;
+    display.print("bye").ok()
 }
 
 /// Calls the service that is written in Blood.

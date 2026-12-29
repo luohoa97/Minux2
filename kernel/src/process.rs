@@ -3,7 +3,7 @@
 
 use crate::{
     gdt,
-    kernel::{self, Kernel},
+    kernel::{self, Kernel, Screen},
     memory::Memory,
     paging::{Access, MapError},
     println,
@@ -34,11 +34,11 @@ const FLAGS_RESERVED: u64 = 1 << 1;
 
 /// Hands all free memory and every device to the first program, and starts it.
 /// Returns its thread.
-pub fn start_init(memory: Memory, file: &[u8], argument: u32) -> ObjectId {
+pub fn start_init(memory: Memory, screen: Option<Screen>, file: &[u8], argument: u32) -> ObjectId {
     let mut regions = [None; MAX_REGIONS];
     let mut count = 0;
     let mut largest = (0, None);
-    kernel::take_over(memory, |id, size| {
+    kernel::take_over(memory, screen, |id, size| {
         if count < MAX_REGIONS {
             regions[count] = Some(id);
             count += 1;
@@ -58,6 +58,7 @@ pub fn start_init(memory: Memory, file: &[u8], argument: u32) -> ObjectId {
                 Object::Memory(table),
                 Object::Ports(everything(0, u16::MAX)),
                 Object::Interrupts(everything(0, 15)),
+                Object::Screen,
             ];
             let memory = regions.into_iter().flatten().map(Object::Memory);
             for (handle, object) in (0..).zip(fixed.into_iter().chain(memory)) {
@@ -71,7 +72,8 @@ pub fn start_init(memory: Memory, file: &[u8], argument: u32) -> ObjectId {
 }
 
 const _: () = assert!(init::LOG == 0 && init::SPACE == 1 && init::CAPABILITIES == 2);
-const _: () = assert!(init::PORTS == 3 && init::INTERRUPTS == 4 && init::FIRST_REGION == 5);
+const _: () = assert!(init::PORTS == 3 && init::INTERRUPTS == 4 && init::SCREEN == 5);
+const _: () = assert!(init::FIRST_REGION == 6);
 
 /// Loads and starts a program with memory from `region`. `prepare` fills its
 /// capability table and returns its argument.
