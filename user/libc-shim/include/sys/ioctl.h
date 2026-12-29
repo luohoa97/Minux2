@@ -9,10 +9,11 @@
 #define _IOWR(type, number, argument) _IOC(3u, type, number, sizeof(argument))
 
 #define TIOCGWINSZ 0x5413
+#define TIOCSWINSZ 0x5414
 
 struct winsize {
     unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel;
 };
 
-/* Only knows the request above, for a terminal. */
+/* Only knows the requests above. The second is for files from forkpty. */
 int ioctl(int file, unsigned long request, ...);

@@ -79,7 +79,7 @@ fn run() -> Result<i32, Error> {
 /// Logs text without the end of its line.
 fn print(text: &[u8]) {
     for line in text.split(|byte| *byte == b'\n') {
-        // There are no cursors on purpose, so the compositor draws its own.
+        // The theme has no pointers for dragging things to other programs.
         if line.is_empty() || line.starts_with(b"could not load cursor") {
             continue;
         }

@@ -28,6 +28,7 @@ pub mod modules;
 mod news;
 mod paths;
 mod posix;
+pub mod pty;
 mod service;
 mod shared;
 mod signals;

@@ -19,7 +19,6 @@ const FILES: &[&str] = &[
 fn main() {
     let headers = [
         "config/generated",
-        "other",
         "../weston/config",
         "../weston/other",
         "../weston/source",
@@ -36,8 +35,7 @@ fn main() {
         .uses("pixman")
         .uses("png")
         .uses("wayland")
-        .uses("xkbcommon")
-        .file("src/glue.c");
+        .uses("xkbcommon");
     for file in FILES {
         library = library.file(format!("../weston/source/{file}.c"));
     }
