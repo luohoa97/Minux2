@@ -6,6 +6,10 @@
 use crate::{Endpoint, Extra, Message, service, sleep};
 use abi::Error;
 
+/// How many names there can be for all clients together. Each takes one of the name
+/// server's handles.
+pub const MAX: usize = 192;
+
 pub const LOOKUP: u64 = 1;
 pub const REGISTER: u64 = 2;
 /// Says that every name is registered.

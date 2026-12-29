@@ -1,6 +1,6 @@
 use crate::{
-    Extra, INSIDE, Keep, MAX_OPENERS, MAX_SERVICES, Service, USER_ENVIRONMENT, Use, check,
-    client_badge,
+    Extra, INSIDE, Keep, MAX_OPENERS, MAX_SERVICES, MAX_USES, Service, USER_ENVIRONMENT, Use,
+    check, client_badge,
 };
 use abi::rights;
 use core::{fmt, ops::Range};
@@ -60,7 +60,7 @@ const EMPTY: Service = Service {
 /// Where a list goes, since init has no heap.
 pub struct Storage<'a> {
     services: [Service<'a>; MAX_SERVICES],
-    uses: Pool<Use<'a>, 120>,
+    uses: Pool<Use<'a>, MAX_USES>,
     environment: Pool<(&'a str, &'a str), 90>,
     extras: Pool<Extra<'a>, 300>,
     /// The place of each opener among the extras, and which of the names are for that.
