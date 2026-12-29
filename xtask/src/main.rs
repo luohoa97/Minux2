@@ -1976,6 +1976,8 @@ const TESTS: &[Test] = &[
             Pixel(700, 606, 0xeb_ec_ec),
             Button(true),
             Button(false),
+            // The wallpaper again.
+            Pixel(700, 606, 0x7c_75_72),
             // Dolphin's title bar and its list of files.
             Point(76, 772),
             Button(true),

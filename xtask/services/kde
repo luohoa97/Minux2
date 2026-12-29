@@ -30,18 +30,18 @@ urgency high
 use files files
 use memory memory
 env XDG_RUNTIME_DIR /var/run
-env TERMINAL weston-terminal
 space
 memory 128
 endpoint
 log
 directory /etc/xdg/labwc read
-opener terminal terminal-2
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
 calls gpu
 gpu gpu
+# Its keys and menu start programs. The launcher waits for labwc, so labwc can't wait for it.
+calls launcher
 forgets
 # A busy computer can hold it up, and with a new one all windows are gone.
 keep answering-slowly
@@ -135,60 +135,6 @@ directory /var/tmp write
 bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.*
 keep running
 
-service terminal
-program weston-terminal
-frames 1600
-use compositor compositor
-use files files
-use memory memory
-takes-users-along
-user
-env XDG_RUNTIME_DIR /var/run
-space
-memory 64
-endpoint
-log
-directory /etc/xdg/weston read
-directory /usr/share/fonts read
-directory /etc/fonts read
-pool
-keep when-asked
-
-service fish
-program fish
-frames 3100
-use memory memory
-use console terminal
-use compositor compositor
-use files files
-use network net
-use sound sound
-use picker picker
-use accounts accounts
-shares
-user
-env PATH /usr/bin
-env LANG C.UTF-8
-env TERM xterm-256color
-env BROWSER netsurf
-space
-memory 64
-pool
-services
-restart
-power
-directory /usr read
-directory /etc read
-directory ~ write
-directory /var/tmp write
-network *
-sound
-picker
-gpu gpu
-calls permissions
-accounts
-keep when-asked
-
 service disk
 program disk
 frames 128
@@ -273,60 +219,6 @@ log
 endpoint
 all-memory
 keep answering
-
-service terminal-2
-program weston-terminal
-frames 1600
-use compositor compositor
-use files files
-use memory memory
-takes-users-along
-user
-env XDG_RUNTIME_DIR /var/run
-space
-memory 64
-endpoint
-log
-directory /etc/xdg/weston read
-directory /usr/share/fonts read
-directory /etc/fonts read
-pool
-keep when-asked
-
-service fish-2
-program fish
-frames 3100
-use memory memory
-use console terminal-2
-use compositor compositor
-use files files
-use network net
-use sound sound
-use picker picker
-use accounts accounts
-shares
-user
-env PATH /usr/bin
-env LANG C.UTF-8
-env TERM xterm-256color
-env BROWSER netsurf
-space
-memory 64
-pool
-services
-restart
-power
-directory /usr read
-directory /etc read
-directory ~ write
-directory /var/tmp write
-network *
-sound
-picker
-gpu gpu
-calls permissions
-accounts
-keep when-asked
 
 service gpu
 program gpu
