@@ -1282,7 +1282,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Attach,
             Serial("me\x1b[m@"),
-            Type("for i in 1 2 3 4; yes > /dev/null &; end; set last $last_pid\r"),
+            Type("yes > /dev/null &; for i in 1 2 3; sleep 900 &; end; set last $last_pid\r"),
             Serial("\x1b]133;D;0"),
             Type("echo (count (jobs -p)) jobs\r"),
             Serial("4 jobs\r\n"),
@@ -1307,11 +1307,13 @@ const TESTS: &[Test] = &[
             Type("kill $last; echo again $status\r"),
             Serial("again 1\r\n"),
             // One that never looks at its terminal.
-            Type("fg\r"),
+            Type("yes > /dev/null &; fg\r"),
             Serial("to foreground"),
             Pause(500),
             Type("\x03"),
-            Serial("\x1b]133;D;130"),
+            Serial("\x1b]133;D;0"),
+            Type("echo (count (jobs -p)) left\r"),
+            Serial("2 left\r\n"),
             // It isn't a job any more, but this shell still started it.
             Type("yes > /dev/null &; disown $last_pid; kill $last_pid; echo disowned $status\r"),
             Serial("disowned 0\r\n"),
@@ -1322,6 +1324,9 @@ const TESTS: &[Test] = &[
             Serial("|-fish\r\n| `-pstree\r\n"),
             Type("exit\r"),
         ],
+        // Each of the programs takes some megabytes.
+        as_run: true,
+        slow: true,
         system: true,
         disk: true,
         ..Test::DEFAULT
