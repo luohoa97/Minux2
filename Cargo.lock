@@ -710,7 +710,7 @@ name = "launcher"
 version = "0.1.0"
 dependencies = [
  "abi",
- "libc-shim",
+ "minux-libc",
  "rt",
 ]
 

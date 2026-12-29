@@ -12,7 +12,7 @@
 
 use abi::Error;
 use core::ffi::c_char;
-use libc_shim::{files::keep_none, internet::use_network, processes};
+use minux_libc::{files::keep_none, internet::use_network, processes};
 use rt::{
     Endpoint, Event, Log, Message,
     launcher::{Answer, Asked},
@@ -45,7 +45,7 @@ fn main(_: usize) -> u64 {
 
 fn run() -> Result<(), Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(capability(SPACE)?, capability(MEMORY)?, |_| {}) }?;
+    unsafe { minux_libc::init(capability(SPACE)?, capability(MEMORY)?, |_| {}) }?;
     let compositor = look_up("compositor").map_err(|_| Error::BadArgument)?;
     processes::share_compositor(compositor);
     keep_none();
