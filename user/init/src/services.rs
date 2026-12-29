@@ -32,6 +32,7 @@ pub fn inside(name: &str) -> Option<&'static [u8]> {
         "netcard" => NETCARD,
         "net" => NET,
         "soundcard" => SOUNDCARD,
+        "gpu" => GPU,
         "sound" => SOUND,
         _ => return None,
     })
@@ -330,18 +331,43 @@ const WESTON: Service = Service {
     // It makes a path from this, but there is no such directory.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
     extras: &[
-        Extra::Screen,
         Extra::OwnSpace,
-        // Page tables for the screen. All else comes from the pool.
+        // Page tables for its pictures. All else comes from the pool.
         Extra::Memory(128),
         Extra::OwnEndpoint,
-        Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
         Extra::Log,
         WESTON_SETTINGS,
         Extra::Pool,
+        CALLS_SCREEN,
     ],
     ..NAME_SERVER
 };
+
+const GPU: &[u8] = include_bytes!(env!("PROGRAM_GPU"));
+
+/// The driver for the screen of a desktop. Only the compositor uses it, so nobody else can put
+/// anything there.
+const SCREEN_DRIVER: Service = Service {
+    name: "gpu",
+    file: GPU,
+    // It has the compositor's pictures mapped, so it has to end with the pool.
+    uses: &[FROM_POOL],
+    frames: 256,
+    extras: &[
+        Extra::Virtio(virtio::kind::GRAPHICS, 0),
+        Extra::Dma,
+        // What it uses without a graphics card.
+        Extra::Screen,
+        Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
+        Extra::OwnSpace,
+        Extra::Memory(96),
+        Extra::Log,
+    ],
+    ..NAME_SERVER
+};
+
+/// Lets a compositor use the screen, and go on when the driver crashes.
+const CALLS_SCREEN: Extra = Extra::Calls(SCREEN_DRIVER.name);
 
 const USES_WESTON: &[Use] = &[Use {
     role: "compositor",
@@ -543,20 +569,19 @@ const CONTROL_WINDOWS: u8 = 2;
 /// See what's on the screen.
 const TAKE_SCREENSHOTS: u8 = 4;
 
-const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 11] {
+const fn labwc_extras(opens: &'static [&'static str]) -> [Extra<'static>; 10] {
     [
-        Extra::Screen,
         Extra::OwnSpace,
         // As for Weston.
         Extra::Memory(128),
         Extra::OwnEndpoint,
-        Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
         Extra::Log,
         Extra::Directory("/etc/xdg/labwc", rights::READ),
         Extra::Opener(opens),
         FONTS,
         FONT_SETTINGS,
         Extra::Pool,
+        CALLS_SCREEN,
     ]
 }
 
@@ -659,6 +684,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     PICKER,
     BROWSER,
     MEMORY_SERVICE,
+    SCREEN_DRIVER,
 ];
 
 /// The same with labwc. A right click opens a menu for terminals.
@@ -713,6 +739,7 @@ pub const LABWC_DESKTOP: &[Service] = &[
     },
     PICKER,
     MEMORY_SERVICE,
+    SCREEN_DRIVER,
 ];
 
 /// The same, but it ends with fish, and has only one.
@@ -743,6 +770,7 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     PICKER,
     BROWSER,
     MEMORY_SERVICE,
+    SCREEN_DRIVER,
 ];
 
 /// With a browser that doesn't get enough memory to start, and nothing else that it needs.
@@ -773,6 +801,7 @@ pub const WESTON_CRAMPED: &[Service] = &[
         ..BROWSER
     },
     MEMORY_SERVICE,
+    SCREEN_DRIVER,
 ];
 
 /// That without internet, and with more terminals.
@@ -823,6 +852,7 @@ pub const WESTON_ONCE: &[Service] = &[
         ..OFFLINE_WESTON_FISH
     },
     MEMORY_SERVICE,
+    SCREEN_DRIVER,
 ];
 
 /// labwc with a program like any other, one with the rights of a panel, and one that may only
@@ -852,6 +882,7 @@ pub const LABWC_RIGHTS: &[Service] = &[
     DISK_DRIVER,
     FILE_SERVICE_ON_DISK,
     MEMORY_SERVICE,
+    SCREEN_DRIVER,
 ];
 
 /// The argument is 20 and the rights that it should have.
@@ -910,6 +941,7 @@ pub const LABWC_ONCE: &[Service] = &[
         ..OFFLINE_WESTON_FISH
     },
     MEMORY_SERVICE,
+    SCREEN_DRIVER,
 ];
 
 /// That of one fish, but the compositor crashes when someone presses F12.

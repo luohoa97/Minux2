@@ -30,7 +30,8 @@
 
 /* In mHz. */
 #define REFRESH 60000
-#define MAX_PICTURES 2
+/* How often to look for news about the screen, in milliseconds. */
+#define LOOK_EVERY 100
 #define CURSOR_WIDTH 12
 #define CURSOR_HEIGHT 19
 
@@ -41,12 +42,16 @@ enum { KEY, MOTION, BUTTON, POSITION, WHEEL };
 #define WHEEL_STEP 10
 
 int minux_open_input(void);
-int minux_pictures(void);
-/* Copies a part of a frame to one of the screen's pictures. If there is a cursor in
- * that part, it goes on top. */
-void minux_copy(int picture, const uint32_t *pixels, int width, int x1, int y1, int x2,
-		int y2, bool has_cursor, int cursor_x, int cursor_y);
-void minux_show(int picture);
+/* Copies a part of a frame to the picture for the screen. If there is a cursor in that part,
+ * it goes on top. */
+void minux_copy(const uint32_t *pixels, int width, int x1, int y1, int x2, int y2,
+		bool has_cursor, int cursor_x, int cursor_y);
+/* Shows what changed in that picture, and returns whether that worked. */
+bool minux_show(const pixman_box32_t *boxes, int count);
+/* Finds out whether the screen needs a new picture, or even one of another size. */
+enum { NOTHING, LOST, RESIZED };
+int minux_look(int size[2]);
+bool minux_replace(int width, int height);
 
 struct backend {
 	struct weston_backend base;
@@ -68,15 +73,14 @@ struct cursor {
 struct output {
 	struct weston_output base;
 	struct backend *backend;
-	struct weston_mode mode;
-	struct wl_event_source *timer;
+	/* The second one is what Weston last asked for, and it keeps a pointer to that. */
+	struct weston_mode mode, native;
+	struct wl_event_source *timer, *look_timer;
 	weston_renderbuffer_t renderbuffer;
-	/* Weston draws here. The screen's own memory is slow to read, and Weston
-	 * reads what it blends with. */
+	/* Weston draws here, and never sees the cursor from below. */
 	uint32_t *pixels;
-	/* What has changed since each of the screen's pictures was drawn. */
-	pixman_region32_t changed[MAX_PICTURES];
-	int pictures, next;
+	/* What the screen doesn't show yet. */
+	pixman_region32_t changed;
 	struct cursor cursor;
 };
 
@@ -121,23 +125,12 @@ finish_frame(void *data)
 }
 
 static void
-add_change(struct output *output, pixman_region32_t *region)
-{
-	for (int i = 0; i < output->pictures; i++)
-		pixman_region32_union(&output->changed[i], &output->changed[i], region);
-}
-
-static void
 add_cursor_change(struct output *output)
 {
-	pixman_region32_t place;
-
-	if (!output->cursor.is_there)
-		return;
-	pixman_region32_init_rect(&place, output->cursor.x, output->cursor.y,
-				  CURSOR_WIDTH, CURSOR_HEIGHT);
-	add_change(output, &place);
-	pixman_region32_fini(&place);
+	if (output->cursor.is_there)
+		pixman_region32_union_rect(&output->changed, &output->changed,
+					   output->cursor.x, output->cursor.y,
+					   CURSOR_WIDTH, CURSOR_HEIGHT);
 }
 
 /* Programs can bring their own cursor, which Weston draws. Without one there still has
@@ -182,7 +175,7 @@ repaint(struct weston_output *base)
 {
 	struct output *output = to_output(base);
 	struct weston_renderer *renderer = base->compositor->renderer;
-	pixman_region32_t damage, *changed = &output->changed[output->next];
+	pixman_region32_t damage, *changed = &output->changed;
 	struct cursor cursor = find_cursor(output);
 	pixman_box32_t *boxes;
 	int count;
@@ -191,7 +184,7 @@ repaint(struct weston_output *base)
 	weston_output_flush_damage_for_primary_plane(base, &damage);
 	clear(output, &damage);
 	renderer->repaint_output(base, &damage, output->renderbuffer);
-	add_change(output, &damage);
+	pixman_region32_union(changed, changed, &damage);
 	pixman_region32_fini(&damage);
 
 	if (memcmp(&cursor, &output->cursor, sizeof cursor) != 0) {
@@ -205,15 +198,110 @@ repaint(struct weston_output *base)
 	boxes = pixman_region32_rectangles(changed, &count);
 	if (count > 0) {
 		for (int i = 0; i < count; i++)
-			minux_copy(output->next, output->pixels, output->mode.width,
-				   boxes[i].x1, boxes[i].y1, boxes[i].x2, boxes[i].y2,
+			minux_copy(output->pixels, output->mode.width, boxes[i].x1,
+				   boxes[i].y1, boxes[i].x2, boxes[i].y2,
 				   cursor.is_there, cursor.x, cursor.y);
-		minux_show(output->next);
-		pixman_region32_clear(changed);
-		output->next = (output->next + 1) % output->pictures;
+		/* Otherwise `look` tries again. */
+		if (minux_show(boxes, count))
+			pixman_region32_clear(changed);
 	}
 
 	weston_output_arm_frame_timer(base, output->timer);
+	return 0;
+}
+
+static bool
+make_renderbuffer(struct output *output)
+{
+	struct weston_output *base = &output->base;
+	int width = output->mode.width, height = output->mode.height;
+
+	output->pixels = calloc((size_t)width * height, sizeof *output->pixels);
+	if (!output->pixels)
+		return false;
+	output->renderbuffer = base->compositor->renderer->create_renderbuffer(
+		base, pixel_format_get_info(DRM_FORMAT_XRGB8888), output->pixels,
+		width * 4, NULL, NULL);
+	if (output->renderbuffer)
+		return true;
+	free(output->pixels);
+	output->pixels = NULL;
+	return false;
+}
+
+static void
+free_renderbuffer(struct output *output)
+{
+	if (output->renderbuffer)
+		output->base.compositor->renderer->destroy_renderbuffer(
+			output->renderbuffer);
+	output->renderbuffer = NULL;
+	free(output->pixels);
+	output->pixels = NULL;
+}
+
+/* Weston calls this for a new size. There is only ever one mode. */
+static int
+switch_mode(struct weston_output *base, struct weston_mode *mode)
+{
+	struct output *output = to_output(base);
+	int width = output->mode.width, height = output->mode.height;
+	const struct weston_size size = { mode->width, mode->height };
+
+	if (!minux_replace(size.width, size.height))
+		return -1;
+	/* The renderer is done with these once it knows the new size. */
+	free_renderbuffer(output);
+	output->mode.width = size.width;
+	output->mode.height = size.height;
+	if (!weston_renderer_resize_output(base, &size, NULL) ||
+	    !make_renderbuffer(output)) {
+		const struct weston_size old = { width, height };
+
+		/* What it just gave back is enough for the old size. */
+		output->mode.width = width;
+		output->mode.height = height;
+		if (!minux_replace(width, height) ||
+		    !weston_renderer_resize_output(base, &old, NULL) ||
+		    !make_renderbuffer(output)) {
+			weston_log("There is no memory for the screen.\n");
+			exit(1);
+		}
+		pixman_region32_union_rect(&output->changed, &output->changed, 0, 0,
+					   width, height);
+		return -1;
+	}
+	pixman_region32_union_rect(&output->changed, &output->changed, 0, 0, size.width,
+				   size.height);
+	return 0;
+}
+
+/* Runs all the time, because the driver can restart and the screen can change while nothing
+ * else happens. */
+static int
+look(void *data)
+{
+	struct output *output = data;
+	int size[2];
+
+	switch (minux_look(size)) {
+	case LOST:
+		if (minux_replace(output->mode.width, output->mode.height))
+			pixman_region32_union_rect(&output->changed, &output->changed, 0, 0,
+						   output->mode.width,
+						   output->mode.height);
+		break;
+	case RESIZED:
+		output->native = output->mode;
+		output->native.width = size[0];
+		output->native.height = size[1];
+		weston_output_mode_set_native(&output->base, &output->native,
+					      output->base.current_scale);
+		break;
+	}
+	if (pixman_region32_not_empty(&output->changed))
+		weston_output_schedule_repaint(&output->base);
+	wl_event_source_timer_update(output->look_timer, LOOK_EVERY);
 	return 0;
 }
 
@@ -230,34 +318,26 @@ output_enable(struct weston_output *base)
 	struct wl_event_loop *loop =
 		wl_display_get_event_loop(base->compositor->wl_display);
 
-	output->pixels = calloc((size_t)width * height, sizeof *output->pixels);
-	if (!output->pixels)
-		return -1;
 	output->timer = wl_event_loop_add_timer(loop, finish_frame, output);
 	if (!output->timer)
-		goto err_pixels;
-	if (renderer->pixman->output_create(base, &options) < 0)
+		return -1;
+	output->look_timer = wl_event_loop_add_timer(loop, look, output);
+	if (!output->look_timer)
 		goto err_timer;
-	output->renderbuffer =
-		renderer->create_renderbuffer(base, options.format, output->pixels,
-					      width * 4, NULL, NULL);
-	if (!output->renderbuffer)
+	if (renderer->pixman->output_create(base, &options) < 0)
+		goto err_look_timer;
+	if (!make_renderbuffer(output))
 		goto err_output;
-
-	output->pictures = MIN(minux_pictures(), MAX_PICTURES);
-	/* The first one is on the screen already. */
-	output->next = output->pictures - 1;
-	for (int i = 0; i < output->pictures; i++)
-		pixman_region32_init_rect(&output->changed[i], 0, 0, width, height);
+	pixman_region32_init_rect(&output->changed, 0, 0, width, height);
+	wl_event_source_timer_update(output->look_timer, LOOK_EVERY);
 	return 0;
 
 err_output:
 	renderer->pixman->output_destroy(base);
+err_look_timer:
+	wl_event_source_remove(output->look_timer);
 err_timer:
 	wl_event_source_remove(output->timer);
-err_pixels:
-	free(output->pixels);
-	output->pixels = NULL;
 	return -1;
 }
 
@@ -269,13 +349,11 @@ output_disable(struct weston_output *base)
 
 	if (!base->enabled)
 		return 0;
+	wl_event_source_remove(output->look_timer);
 	wl_event_source_remove(output->timer);
-	renderer->destroy_renderbuffer(output->renderbuffer);
+	free_renderbuffer(output);
 	renderer->pixman->output_destroy(base);
-	for (int i = 0; i < output->pictures; i++)
-		pixman_region32_fini(&output->changed[i]);
-	free(output->pixels);
-	output->pixels = NULL;
+	pixman_region32_fini(&output->changed);
 	return 0;
 }
 
@@ -314,6 +392,7 @@ output_set_size(struct weston_output *base, int width, int height)
 
 	base->start_repaint_loop = start_repaint_loop;
 	base->repaint = repaint;
+	base->switch_mode = switch_mode;
 	return 0;
 }
 

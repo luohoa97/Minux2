@@ -169,6 +169,9 @@ fn incomplete_services_are_found_too() {
     fails("use files files\n", "use compositor files\n", 24);
     fails("opener shell", "opener nobody", 24);
     fails("memory 4", "memory 64", 7);
+    // Calling one doesn't mean waiting for it.
+    fails("log\n", "calls nobody\n", 24);
+    assert!(read(&LIST.replace("use files files", "use files files\ncalls files")).is_ok());
     // So must a driver use its service.
     fails("log\n", "drives sound\n", 24);
     assert!(read(&LIST.replace("use files files", "use files files\ndrives files")).is_ok());
