@@ -1334,6 +1334,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "weston-terminal"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "cairo",
+ "libc-shim",
+ "libwayland",
+ "pixman",
+ "rt",
+ "weston-toolkit",
+ "xkbcommon",
+]
+
+[[package]]
 name = "weston-toolkit"
 version = "0.1.0"
 dependencies = [

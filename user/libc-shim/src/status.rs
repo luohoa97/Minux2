@@ -44,7 +44,7 @@ fn stat_of(open: &Open) -> Result<Stat, Failure> {
         What::Served(file) => {
             return service::with(|files| files.status(file.0, b"")).map(stat_of_status);
         }
-        What::Input | What::Output => (CHARACTERS, 0),
+        What::Input | What::Output | What::Terminal(_) => (CHARACTERS, 0),
         What::Socket(_)
         | What::Program(_)
         | What::Listener

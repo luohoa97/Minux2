@@ -88,6 +88,9 @@ enum Step {
     /// The same for text in a window. Says where its first column and row are, in
     /// pixels.
     Window(usize, usize, &'static str),
+    /// The same for text in Weston's terminal. Its small L looks like a large I, so this
+    /// takes one for the other.
+    Terminal(usize, usize, &'static str),
     /// Sends text to the second serial port.
     Type(&'static str),
     /// Waits until that port's output contains this.
@@ -106,7 +109,9 @@ enum Step {
     /// Turns the computer off.
     Quit,
 }
-use Step::{Button, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Type, Window};
+use Step::{
+    Button, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Terminal, Type, Window,
+};
 
 struct Test {
     name: &'static str,
@@ -638,9 +643,9 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("Example Distro 1 from"),
             Keys("down ret"),
-            Window(316, 151, "sh> _"),
+            Terminal(586, 98, "sh> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Window(316, 151, "sh> cat /etc/hostname\nexample\nsh> _"),
+            Terminal(586, 98, "sh> cat /etc/hostname\nexample\nsh> _"),
             Quit,
         ],
         doom: true,
@@ -651,9 +656,9 @@ const TESTS: &[Test] = &[
         name: "distro-run",
         options: WESTON_OPTIONS,
         steps: &[
-            Window(316, 151, "sh> _"),
+            Terminal(586, 98, "sh> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Window(316, 151, "sh> cat /etc/hostname\nnewer\nsh> _"),
+            Terminal(586, 98, "sh> cat /etc/hostname\nnewer\nsh> _"),
             Quit,
         ],
         doom: true,
@@ -663,7 +668,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "run",
         options: WESTON_OPTIONS,
-        steps: &[Window(316, 151, "sh> _"), Quit],
+        steps: &[Terminal(586, 98, "sh> _"), Quit],
         doom: true,
         ..Test::AS_RUN
     },
@@ -1006,7 +1011,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             // The desktop shell picks places at random, but always the same ones.
-            Window(316, 151, "Type help for a list of commands.\nsh> _"),
+            Terminal(586, 98, "Type help for a list of commands.\nsh> _"),
             // The panel, with the icon of its only button, and the background.
             Pixel(600, 16, 0x29_27_26),
             Pixel(20, 20, 0x55_55_55),
@@ -1023,23 +1028,36 @@ const TESTS: &[Test] = &[
             Log("fork failed: "),
             // Drags the window by its title. The program asks for that itself, so it's
             // sure to have started once the program shows a later key.
-            Move(670, 122),
+            Move(730, 62),
             Button(true),
             Keys("e"),
-            Window(316, 151, "sh> e_"),
-            Move(150, 80),
-            Window(466, 231, "sh> e_"),
+            Terminal(586, 98, "sh> e_"),
+            Move(-150, 80),
+            Terminal(436, 178, "sh> e_"),
             Button(false),
             Move(1000, 1000),
             Keys("c h o spc shift-h i ret"),
-            Window(466, 231, "sh> echo Hi\nHi\nsh> _"),
+            Terminal(436, 178, "sh> echo Hi\nHi\nsh> _"),
             Keys("s n a k e spc 1 2 4 ret"),
             Window(438, 226, "Score: 0     Best: 0     Arrows or WASD steer"),
             // Only the window in front gets keys.
             Keys("up"),
             Window(438, 226, "Score: 1     Best: 1     Game over"),
             Keys("q"),
-            Window(466, 231, "sh> snake 124\nsh> _"),
+            Terminal(436, 178, "sh> snake 124\nsh> _"),
+            // Copies a word, but nothing can be pasted yet.
+            Move(-839, -614),
+            Button(true),
+            Move(60, 0),
+            Button(false),
+            Keys("ctrl-shift-c"),
+            Keys("ctrl-shift-v"),
+            Log("can't paste yet"),
+            // The button that makes the window as large as the screen.
+            Move(538, -24),
+            Button(true),
+            Button(false),
+            Terminal(11, 61, "sh> snake 124\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1054,7 +1072,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Window(316, 151, "sh> _"),
+            Terminal(586, 98, "sh> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -1062,7 +1080,7 @@ const TESTS: &[Test] = &[
             Pixel(778, 530, 0x80_01_01),
             Keys("f10"),
             Keys("y"),
-            Window(316, 151, "sh> doom\nsh> _"),
+            Terminal(586, 98, "sh> doom\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -2185,7 +2203,7 @@ const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 /// These are only in the images of their own tests, because they're large.
 const C_TESTS: &[&str] = &["ctests"];
 /// The compositor, and its program for the panel and the background.
-const WESTON: &[&str] = &["weston", "weston-panel"];
+const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal"];
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
@@ -2299,12 +2317,16 @@ impl Step {
                     true
                 }
                 Screen(text) => {
-                    last = Picture::take(monitor, iso)?.text(0, 0);
+                    last = Picture::take(monitor, iso)?.text(0, 0, &OWN_FONT);
                     last.contains(text)
                 }
                 Window(left, top, text) => {
-                    last = Picture::take(monitor, iso)?.text(left, top);
+                    last = Picture::take(monitor, iso)?.text(left, top, &OWN_FONT);
                     last.contains(text)
+                }
+                Terminal(left, top, text) => {
+                    last = Picture::take(monitor, iso)?.text(left, top, &TERMINAL_FONT);
+                    last.contains(&text.replace('l', "I"))
                 }
                 Type(text) => {
                     let stream = match serial {
@@ -2381,7 +2403,7 @@ impl Step {
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
             Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | Shake(_) => "ended before using the mouse".into(),
-            Screen(text) | Window(_, _, text) => {
+            Screen(text) | Window(_, _, text) | Terminal(_, _, text) => {
                 format!("the screen never showed {text:?}, but:\n{last}\n")
             }
             Pixel(x, y, color) => {
@@ -2391,6 +2413,38 @@ impl Step {
         .into())
     }
 }
+
+/// What characters look like, from the space to `~`. Each is 8 pixels wide, with a byte for
+/// each line.
+struct Font {
+    height: usize,
+    glyphs: &'static [u8],
+    cursor: &'static [u8],
+    /// How much blue a pixel of a character has at least.
+    darkest: u32,
+}
+
+/// The display driver's, which our own windows use as well.
+const OWN_FONT: Font = Font {
+    height: 16,
+    glyphs: include_bytes!("../../user/rt/font/ter-u16n.psf")
+        .split_at(32 + 16)
+        .1,
+    cursor: &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff],
+    darkest: 1,
+};
+
+/// Cairo's, as Weston's terminal shows it. The file comes from a picture of all characters
+/// there, with the edges that Cairo smooths out made black or white.
+const TERMINAL_FONT: Font = Font {
+    height: 14,
+    glyphs: include_bytes!("weston-terminal-font.bin"),
+    // Characters can start one pixel to the left of their place.
+    cursor: &[
+        0, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f,
+    ],
+    darkest: 0x40,
+};
 
 /// What the screen shows.
 struct Picture {
@@ -2459,24 +2513,25 @@ impl Picture {
     }
 
     /// The text on it from some place on, without spaces at the end of lines. Anything that isn't a
-    /// character of the display's font becomes `\u{fffd}`. The cursor becomes `_`.
-    fn text(&self, left: usize, top: usize) -> String {
-        const FONT: &[u8] = include_bytes!("../../user/rt/font/ter-u16n.psf");
-        // The same layout that the display driver relies on.
-        let glyphs = FONT[32 + 16..].chunks(16).zip(' '..='~');
-        const CURSOR: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
-        let glyphs: HashMap<&[u8], char> = glyphs.chain([(CURSOR, '_')]).collect();
+    /// character of the font becomes `\u{fffd}`. The cursor becomes `_`.
+    fn text(&self, left: usize, top: usize, font: &Font) -> String {
+        let height = font.height;
+        let mut glyphs = HashMap::from([(font.cursor, '_')]);
+        for (glyph, character) in font.glyphs.chunks(height).zip(' '..='~') {
+            // If two look the same, the first one counts.
+            glyphs.entry(glyph).or_insert(character);
+        }
         let cell = |column: usize, row: usize| {
             let line = |y| {
                 (0..8).fold(0, |bits: u8, x| {
-                    let on = self.pixel(left + column * 8 + x, top + row * 16 + y) != 0;
-                    bits << 1 | u8::from(on)
+                    let color = self.pixel(left + column * 8 + x, top + row * height + y);
+                    bits << 1 | u8::from(color & 0xff >= font.darkest)
                 })
             };
-            let bits: [u8; 16] = std::array::from_fn(line);
+            let bits: Vec<u8> = (0..height).map(line).collect();
             *glyphs.get(&bits[..]).unwrap_or(&'\u{fffd}')
         };
-        let lines = (0..(self.height - top) / 16).map(|row| {
+        let lines = (0..(self.height - top) / height).map(|row| {
             let line: String = (0..(self.width - left) / 8)
                 .map(|column| cell(column, row))
                 .collect();

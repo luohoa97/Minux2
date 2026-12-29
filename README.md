@@ -66,7 +66,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
 | `user/zlib/`, `user/libpng/` | [zlib](https://zlib.net) 1.3.1 and [libpng](http://www.libpng.org/pub/png/libpng.html) 1.6.57, for PNG pictures. Cairo needs them |
-| `user/weston-toolkit/`, `user/weston-panel/` | What Weston's own programs share, and the one that draws the panel and the background. Their code is in `user/weston/source/` |
+| `user/weston-toolkit/`, `user/weston-panel/`, `user/weston-terminal/` | What Weston's own programs share, the one that draws the panel and the background, and the terminal. Their code is in `user/weston/source/` |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
 | `user/libwayland/` | [libwayland](https://wayland.freedesktop.org) 1.26.0, for compositors and windows written in C. For Weston too. Easton and the Rust programs use `wayland/` |
 | `user/weston/` | [Weston](https://gitlab.freedesktop.org/wayland/weston) 16.0.2, the reference compositor for Wayland that shows the desktop. The code in `source/` is unchanged, and `src/` has its backend for the screen, the keyboard and the mouse |
@@ -123,6 +123,7 @@ Which program is the compositor is up to init's service list, so another one can
 
 This is what `cargo xtask run` starts. Programs don't notice whether Weston or Easton shows their windows, and init's service list decides which one runs. It's the desktop shell, so windows can be dragged by their titles. The panel and the background come from Weston's own program for that, which init starts like any other. Its settings are in `user/weston/weston.ini`, which is part of the program. It has these limits:
 
+- The terminal is Weston's own, too. For the programs in it, `forkpty` leads to the endpoint that init hands out as "console", so nothing forks. There is only one terminal, and text can be selected but not pasted yet.
 - The button in the panel does nothing yet. It should start a terminal, but Weston's program for the panel would need `fork` for that.
 - Only one program can draw the panel and the background, the one that init gave this role. It gets 12 MB for its pictures, which is enough for a screen of 1280 by 800 pixels.
 - There is no Xwayland, and nothing to start programs from except the shell.
