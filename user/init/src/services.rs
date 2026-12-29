@@ -383,7 +383,7 @@ pub const DESKTOP: &[Service] = &[
     INPUT_DRIVER,
     COMPOSITOR,
     TERMINAL_WINDOW,
-    ONLINE_SHELL,
+    EASTON_FISH,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
@@ -590,7 +590,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     WESTON,
     WESTON_PANEL,
     WESTON_TERMINAL,
-    ONLINE_WESTON_SHELL,
+    WESTON_FISH,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
@@ -639,21 +639,7 @@ pub const CONSOLE: &[Service] = &[
     NAME_SERVER,
     KEYBOARD_DRIVER,
     TERMINAL_SCREEN,
-    Service {
-        uses: &[
-            Use {
-                role: "console",
-                provider: "terminal",
-            },
-            Use {
-                role: "files",
-                provider: "files",
-            },
-        ],
-        environment: SHELL_ENVIRONMENT,
-        extras: &shell_extras_with_files(1400),
-        ..SHELL_PROGRAM
-    },
+    CONSOLE_FISH,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
@@ -689,8 +675,13 @@ const ONLINE_SERIAL_SHELL: Service = Service {
     ..SHELL_PROGRAM
 };
 
-/// Our own commands and those of the system, and a place for files.
 const fn fish_extras(memory: u64, program_frames: u64) -> [Extra; 8] {
+    let [a, b, c, d, e, f, g] = fish_extras_offline(memory, program_frames);
+    [a, b, c, d, e, f, g, Extra::Network("*")]
+}
+
+/// The commands of the system, and a place for files.
+const fn fish_extras_offline(memory: u64, program_frames: u64) -> [Extra; 7] {
     [
         Extra::OwnSpace,
         Extra::Memory(memory),
@@ -699,7 +690,6 @@ const fn fish_extras(memory: u64, program_frames: u64) -> [Extra; 8] {
         Extra::Directory("/etc", rights::READ),
         Extra::Directory("/var/users", READ_WRITE),
         Extra::Directory("/var/tmp", READ_WRITE),
-        Extra::Network("*"),
     ]
 }
 
@@ -712,6 +702,7 @@ const FISH_ENVIRONMENT: &[(&str, &str)] = &[
     ("TERM", "xterm-256color"),
 ];
 
+/// Fish with a console, internet and files.
 const SERIAL_FISH: Service = Service {
     name: "fish",
     file: &[],
@@ -720,6 +711,35 @@ const SERIAL_FISH: Service = Service {
     frames: 17500,
     extras: &fish_extras(10000, 4500),
     ..ONLINE_SERIAL_SHELL
+};
+
+const EASTON_FISH: Service = Service {
+    uses: ONLINE_SHELL.uses,
+    // With room for Doom.
+    frames: 18500,
+    extras: &fish_extras(10000, 5500),
+    ..SERIAL_FISH
+};
+
+const WESTON_FISH: Service = Service {
+    uses: ONLINE_WESTON_SHELL.uses,
+    ..EASTON_FISH
+};
+
+/// Without internet.
+const CONSOLE_FISH: Service = Service {
+    uses: &[
+        Use {
+            role: "console",
+            provider: "terminal",
+        },
+        Use {
+            role: "files",
+            provider: "files",
+        },
+    ],
+    extras: &fish_extras_offline(10000, 4500),
+    ..SERIAL_FISH
 };
 
 /// Fish at the serial port. It ends with fish.
@@ -741,7 +761,7 @@ pub const FISH_ONCE: &[Service] = &[
 pub const HEADLESS: &[Service] = &[
     NAME_SERVER,
     TERMINAL_SERIAL,
-    ONLINE_SERIAL_SHELL,
+    SERIAL_FISH,
     CARD_DRIVER,
     NETWORK_SERVICE,
     DISK_DRIVER,

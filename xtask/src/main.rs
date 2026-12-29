@@ -200,8 +200,7 @@ impl Test {
             Some("c") => C_TESTS,
             Some("fish") => FISH,
             Some("weston") => WESTON,
-            _ if self.options == WESTON_OPTIONS => WESTON,
-            _ => &[],
+            _ => own_programs(self.options),
         }
     }
 }
@@ -662,9 +661,9 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("Example Distro 1 from"),
             Keys("down ret"),
-            Terminal(586, 98, "sh> _"),
+            Terminal(586, 98, "> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Terminal(586, 98, "sh> cat /etc/hostname\nexample\nsh> _"),
+            Terminal(586, 98, "\nexample\n"),
             Quit,
         ],
         doom: true,
@@ -675,9 +674,9 @@ const TESTS: &[Test] = &[
         name: "distro-run",
         options: WESTON_OPTIONS,
         steps: &[
-            Terminal(586, 98, "sh> _"),
+            Terminal(586, 98, "> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Terminal(586, 98, "sh> cat /etc/hostname\nnewer\nsh> _"),
+            Terminal(586, 98, "\nnewer\n"),
             Quit,
         ],
         doom: true,
@@ -687,7 +686,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "run",
         options: WESTON_OPTIONS,
-        steps: &[Terminal(586, 98, "sh> _"), Quit],
+        steps: &[Terminal(586, 98, "> _"), Quit],
         doom: true,
         ..Test::AS_RUN
     },
@@ -695,9 +694,9 @@ const TESTS: &[Test] = &[
         name: "easton-run",
         options: EASTON_OPTIONS,
         steps: &[
-            Window(SHELL.0, SHELL.1, "sh> _"),
+            Window(SHELL.0, SHELL.1, "~> _"),
             Keys("p w d ret"),
-            Window(SHELL.0, SHELL.1, "sh> pwd\n/var/users/me\nsh> _"),
+            Window(SHELL.0, SHELL.1, "~> pwd\n/var/users/me\nme@"),
             Quit,
         ],
         doom: true,
@@ -706,24 +705,25 @@ const TESTS: &[Test] = &[
     Test {
         name: "console-run",
         options: CONSOLE_OPTIONS,
-        steps: &[Screen("sh> _"), Quit],
+        steps: &[Screen("~> _"), Quit],
         ..Test::AS_RUN
     },
     Test {
         name: "headless-run",
         options: HEADLESS_OPTIONS,
-        steps: &[Serial("sh> "), Quit],
+        steps: &[Attach, Serial("~\x1b[m\x1b[m> "), Quit],
         ..Test::AS_RUN
     },
     Test {
         name: "shell-files",
         options: HEADLESS_OPTIONS,
         steps: &[
-            Serial("sh> "),
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
             Type("pwd\r"),
-            Serial("/var/users/me\r\nsh> "),
+            Serial("\x1b[m\r/var/users/me\r\n"),
             Type("cp /etc/hostname 'my notes'\r"),
-            Serial("[?25hsh> "),
+            Serial("\x1b]133;D;0"),
             Type("cat ~/my\\ notes\r"),
             Serial("minux\r\n"),
             Type("cd ..\r"),
@@ -735,9 +735,11 @@ const TESTS: &[Test] = &[
             Type("cp os-release copy\r"),
             Serial("cp: "),
             Type("cd /nowhere\r"),
-            Serial("cd: /nowhere: no such directory\r\nsh> "),
+            Serial("cd: The directory '/nowhere' does not exist"),
+            Serial("\x1b]133;D;1"),
             Type("cd os-release\r"),
-            Serial("cd: os-release: not a directory\r\nsh> "),
+            Serial("cd: 'os-release' is not a directory"),
+            Serial("\x1b]133;D;1"),
             Type("cd /\r"),
             Type("ls\r"),
             Serial("etc"),
@@ -745,10 +747,10 @@ const TESTS: &[Test] = &[
             Type("cat /usr/share/needs/ls.needs\r"),
             Serial("\r\ndirectories\r\n"),
             Type("cmp /usr/bin/ls /usr/bin/wget\r"),
-            Serial("/usr/bin/wget\r\n\x1b[0m\x1b[?25hsh> "),
-            // It isn't an error of the program.
+            Serial("/usr/bin/wget\r\n"),
+            Serial("\x1b]133;D;1"),
             Type("false\r"),
-            Serial("sh> false\r\n\x1b[0m\x1b[?25hsh> "),
+            Serial("\x1b]133;D;1"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1582,7 +1584,7 @@ fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let weston = options == WESTON_OPTIONS;
     // The others don't have windows.
     let doom = weston || options == EASTON_OPTIONS;
-    let own = if weston { WESTON } else { &[] };
+    let own = own_programs(options);
     build_guest(options == BLOOD_OPTIONS, doom, own)?;
     let title = format!("Minux from {}", now()?);
     let system = system(doom, own, usr(doom)?)?;
@@ -1601,7 +1603,7 @@ const DOOM: &str = "localhost/minux-doom:latest";
 
 /// Makes the images that distros start from.
 fn base() -> Result<()> {
-    build_guest(false, true, WESTON)?;
+    build_guest(false, true, DESKTOP)?;
     let (base, doom) = base_trees()?;
     let target = root().join("target");
     for (file, name, tree) in [
@@ -1617,7 +1619,7 @@ fn base() -> Result<()> {
 
 /// The files of the base image, and what Doom adds to them.
 fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
-    let tree = |doom| -> Result<_> { Ok(system(doom, WESTON, usr(doom)?)?.into_tree()) };
+    let tree = |doom| -> Result<_> { Ok(system(doom, DESKTOP, usr(doom)?)?.into_tree()) };
     let base = tree(false)?;
     let mut doom = tree(true)?;
     doom.retain(|path, node| *node == oci::Node::Directory || base.get(path) != Some(node));
@@ -1835,9 +1837,14 @@ fn test(name: &str) -> Result<()> {
         "xtask",
     ]))?;
     let doom = tests.iter().any(|test| test.doom);
-    let mut more = vec![C_TESTS, WESTON, FISH];
-    more.retain(|programs| tests.iter().any(|test| test.own_programs() == *programs));
-    build_guest(true, doom, &more.concat())?;
+    let mut more: Vec<_> = tests
+        .iter()
+        .flat_map(|test| test.own_programs())
+        .copied()
+        .collect();
+    more.sort_unstable();
+    more.dedup();
+    build_guest(true, doom, &more)?;
     make_system_disk(doom)?;
     let isos = tests
         .iter()
@@ -2259,6 +2266,17 @@ const C_TESTS: &[&str] = &["ctests"];
 /// The compositor, and its program for the panel and the background.
 const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal"];
 const FISH: &[&str] = &["fish"];
+/// The desktop that people get.
+const DESKTOP: &[&str] = &["weston", "weston-panel", "weston-terminal", "fish"];
+
+/// The large programs for what people can start.
+fn own_programs(options: &str) -> &'static [&'static str] {
+    match options {
+        WESTON_OPTIONS => DESKTOP,
+        CONSOLE_OPTIONS | EASTON_OPTIONS | HEADLESS_OPTIONS => FISH,
+        _ => &[],
+    }
+}
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
