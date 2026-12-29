@@ -14,6 +14,7 @@ mod sound;
 mod sysroot;
 mod toolchain;
 mod versions;
+mod zone;
 
 use disk::Entry;
 use distro::Distro;
@@ -89,6 +90,8 @@ const MODES: [(&str, &str); 5] = [
 const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "128M";
+/// The time zone in tests, whatever this computer has. It's Sydney's.
+const TEST_ZONE: &str = "AEST-10AEDT,M10.1.0,M4.1.0/3";
 /// Weston and its panel keep several pictures as large as the screen.
 /// Where there is a browser, fish has 128 MB for it.
 const WESTON_MEMORY: &str = "1G";
@@ -1327,6 +1330,8 @@ const TESTS: &[Test] = &[
             Serial("1\tA\r\n"),
             Type("for i in (seq 3); echo $i-(uname); end\r"),
             Serial("3-Minux\r\n"),
+            Type("echo zone: $TZ\r"),
+            Serial("zone: AEST-10AEDT,M10.1.0,M4.1.0/3\r\n"),
             Type("false; or echo no\r"),
             Serial("no\r\n"),
             // The length has a byte above 127 in it.
@@ -3412,6 +3417,9 @@ fn start(
         true,
         &[Drive::writable(disk), Drive::bootable(system)],
     );
+    if let Some(zone) = zone::of_this_computer() {
+        zone::add(&mut qemu, &zone);
+    }
     network::add_real(&mut qemu);
     if !sound::add_real(&mut qemu) {
         println!("QEMU can't play sound here, so Minux is silent.");
@@ -3776,6 +3784,7 @@ fn boot_test(
     };
     let cd = (!test.is_installed()).then_some(iso);
     let mut qemu = qemu(cd, memory, cores, test.absolute_mouse, disks);
+    zone::add(&mut qemu, TEST_ZONE);
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;

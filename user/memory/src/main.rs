@@ -107,7 +107,7 @@ fn main(_: usize) -> u64 {
     pool.set_reserve(total as u32 / RESERVE);
     let _ = LOG.line(format_args!(
         "memory: {} MiB for programs",
-        total as u64 * USABLE >> 8
+        (total as u64 * USABLE) >> 8
     ));
     if service::ready().is_err() {
         return 1;
