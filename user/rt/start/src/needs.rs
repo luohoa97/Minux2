@@ -155,7 +155,7 @@ impl<'a> Needs<'a> {
         while let Some((name, rest)) = arguments.split_first() {
             let name = name.rsplit('/').next().unwrap_or(name);
             let mut all = self.arguments();
-            let rules = all.find(|(names, _)| names.split_whitespace().any(|other| other == name));
+            let rules = all.find(|(names, rules)| rules.fits(names, name, rest));
             let Some((_, rules)) = rules else {
                 return;
             };

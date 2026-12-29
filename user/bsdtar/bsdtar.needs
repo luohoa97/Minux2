@@ -1,0 +1,10 @@
+console
+memory 2048
+commands tar
+# Which arguments are files, see user/rt/start/src/arguments.rs. That depends on what tar
+# should do, which has to be a letter: `x`, not `--extract`.
+arguments tar+xO tar+t: bundle -f=read --file=read -X=read --exclude-from=read -T=read --files-from=read -CbIsW text
+arguments tar+x: bundle -f=read --file=read -X=read --exclude-from=read -T=read --files-from=read -C=into --directory=into --cd=into -bIsW text current=write
+# With `-C`, the files to put in are there.
+arguments tar+cC tar+rC tar+uC: bundle -f=write --file=write -X=read --exclude-from=read -T=read --files-from=read -C=read -bIsW text
+arguments tar+c tar+r tar+u: bundle -f=write --file=write -X=read --exclude-from=read -T=read --files-from=read --directory=read --cd=read -bIsW --block-size --blocking-factor --exclude --format --gid --gname --group --include --mtime --newer --newer-ctime --newer-ctime-than --newer-mtime --newer-mtime-than --newer-than --older --older-ctime --older-ctime-than --older-mtime --older-mtime-than --older-than --options --owner --passphrase --strip-components --uid --uname --use-compress-program read
