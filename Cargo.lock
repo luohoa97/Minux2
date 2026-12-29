@@ -7,6 +7,13 @@ name = "abi"
 version = "0.1.0"
 
 [[package]]
+name = "adder"
+version = "0.1.0"
+dependencies = [
+ "rt",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -64,6 +71,14 @@ dependencies = [
 name = "hello"
 version = "0.1.0"
 dependencies = [
+ "rt",
+]
+
+[[package]]
+name = "ipc"
+version = "0.1.0"
+dependencies = [
+ "abi",
  "rt",
 ]
 

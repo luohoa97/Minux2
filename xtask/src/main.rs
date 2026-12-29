@@ -184,6 +184,26 @@ const TESTS: &[Test] = &[
         exit: SUCCESS,
         output: &["test bad-elf: ok"],
     },
+    Test {
+        name: "ipc-calls",
+        exit: SUCCESS,
+        output: &["normal and fast path:", "test ipc-calls: ok"],
+    },
+    Test {
+        name: "ipc-death",
+        exit: SUCCESS,
+        output: &["normal and fast path:", "test ipc-death: ok"],
+    },
+    Test {
+        name: "ipc-rules",
+        exit: SUCCESS,
+        output: &["normal and fast path:", "test ipc-rules: ok"],
+    },
+    Test {
+        name: "ipc-notify",
+        exit: SUCCESS,
+        output: &["normal and fast path:", "test ipc-notify: ok"],
+    },
 ];
 
 fn main() -> ExitCode {
@@ -330,7 +350,7 @@ fn root() -> &'static Path {
 }
 
 /// Programs loaded with the kernel, from `user/`.
-const PROGRAMS: &[&str] = &["hello", "probe"];
+const PROGRAMS: &[&str] = &["adder", "hello", "ipc", "probe"];
 
 /// Builds the kernel and the user programs.
 fn build_guest() -> Result<()> {

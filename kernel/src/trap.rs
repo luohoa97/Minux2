@@ -68,6 +68,7 @@ global_asm!(
     // Vectors where the CPU pushes an error code.
     ".set ERROR_CODES, (1<<8)|(1<<10)|(1<<11)|(1<<12)|(1<<13)|(1<<14)|(1<<17)|(1<<21)|(1<<29)|(1<<30)",
     ".balign 16",
+    ".global trap_stubs",
     "trap_stubs:",
     ".set vector, 0",
     ".rept {vectors}",
@@ -231,10 +232,17 @@ pub unsafe fn init() {
     }
 }
 
-extern "C" fn handle(frame: &mut TrapFrame) {
+extern "C" fn handle(frame: *mut TrapFrame) {
+    // SAFETY: the entry code passes the frame it just pushed.
+    if unsafe { (*frame).vector } == SYSCALL {
+        // No reference here: while this thread is blocked in IPC, the thread
+        // that answers it writes to the frame.
+        return syscall::handle(frame);
+    }
+    // SAFETY: as above, and nothing else uses the frame of any other trap.
+    let frame = unsafe { &mut *frame };
     let from_user = frame.cs & 3 == 3;
     match frame.vector {
-        SYSCALL => syscall::handle(frame),
         BREAKPOINT if !from_user => println!("breakpoint at {:#x}", frame.rip),
         TIMER => {
             timer::on_interrupt();

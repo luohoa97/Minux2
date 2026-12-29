@@ -1,0 +1,17 @@
+[package]
+name = "adder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "adder"
+test = false
+bench = false
+
+[dependencies]
+rt = { path = "../rt" }
+
+[lints]
+workspace = true
