@@ -10,20 +10,24 @@
 #![no_std]
 #![no_main]
 
+mod directories;
 mod editor;
 mod programs;
 
 use abi::{Error, access, kind};
+use directories::Directories;
 use editor::Editor;
 use programs::Programs;
 use rt::{
-    Notification, clock, line,
+    Notification, clock,
+    files::Failure,
+    line,
     names::{LookupError, look_up},
     object::{self, make},
     service,
     services::{self, List, State},
     shell::{MEMORY, SERVICES, SPACE},
-    start::{self, Environment, capability},
+    start::{self, Environment, Unclear, Words, capability},
     terminal::Terminal,
 };
 
@@ -35,12 +39,16 @@ const MACHINE: &str = "x86_64";
 /// Moves the cursor to the top left and clears everything.
 const CLEAR: &str = "\x1b[H\x1b[2J";
 
+const EXPORT_HELP: &str = "export: write it like NAME=VALUE\n";
+
 const DEFAULT_PROMPT: &str = "sh> ";
 
 const HELP: &str = "\
 help               show this
 echo TEXT          print the text
 clear              clear the screen
+cd [DIRECTORY]     go to a directory, or to your own
+pwd                show which one that is
 status             show how long Minux has been running
 pstree             show what init is running
 uname [-a]         show the name of the system, or also its version
@@ -48,13 +56,16 @@ env                show the environment variables
 export NAME=VALUE  set one, for this shell and the programs it starts
 unset NAME         remove one
 exit               end this shell
-$NAME in a command stands for the value. Ctrl-C ends a program.
+$NAME in a command stands for the value, and ~ for your directory. Quotes keep
+spaces: 'like this'. Ctrl-C ends a program.
 Programs:";
 
 struct Shell {
     terminal: Terminal,
     programs: Programs,
     environment: Environment,
+    /// None if this shell has no files.
+    directories: Option<Directories>,
     services: &'static List,
 }
 
@@ -94,11 +105,20 @@ fn run() -> Result<(), Error> {
             let _ = environment.set(name, value);
         }
     }
+    let mut directories = Directories::open()?;
+    if let Some(directories) = &mut directories {
+        if let Some(home) = environment.get("HOME") {
+            // Without it, this starts at the top.
+            let _ = directories.make(home).and_then(|()| directories.go(home));
+        }
+        let _ = environment.set("PWD", directories.current());
+    }
     service::ready()?;
     Shell {
         terminal,
         programs,
         environment,
+        directories,
         services,
     }
     .run()
@@ -114,34 +134,41 @@ impl Shell {
         loop {
             let prompt = self.environment.get("PROMPT").unwrap_or(DEFAULT_PROMPT);
             let line = editor.read_line(&mut self.terminal, prompt)?;
-            let Ok(line) = self.environment.expand(line, &mut room) else {
-                self.terminal.print("That gets too long\n")?;
-                continue;
-            };
-            if !self.execute(line)? {
-                break;
+            match Words::split(line, &self.environment, &mut room) {
+                Ok(words) => {
+                    if !self.execute(words)? {
+                        break;
+                    }
+                }
+                Err(Unclear::Quote) => self.terminal.print("There is a quote missing\n")?,
+                Err(Unclear::TooLong) => self.terminal.print("That gets too long\n")?,
             }
         }
         self.terminal.end()
     }
 
     /// Returns whether to go on.
-    fn execute(&mut self, line: &str) -> Result<bool, Error> {
-        let line = line.trim();
-        let (command, argument) = line.split_once(' ').unwrap_or((line, ""));
-        let argument = argument.trim();
+    fn execute(&mut self, words: Words) -> Result<bool, Error> {
+        let mut arguments = words.iter();
+        let Some(command) = arguments.next() else {
+            return Ok(true);
+        };
         match command {
-            "" => {}
             "help" => {
                 self.terminal.print(HELP)?;
-                for name in programs::names() {
-                    self.terminal.print(" ")?;
-                    self.terminal.print(name)?;
+                self.programs.show_names(&mut self.terminal)?;
+            }
+            "echo" => {
+                for (i, argument) in arguments.enumerate() {
+                    self.terminal.print(if i > 0 { " " } else { "" })?;
+                    self.terminal.print(argument)?;
                 }
                 self.terminal.print("\n")?;
             }
-            "echo" => {
-                self.terminal.print(argument)?;
+            "cd" => self.go(arguments.next())?,
+            "pwd" => {
+                let current = self.directories.as_ref().map_or("/", Directories::current);
+                self.terminal.print(current)?;
                 self.terminal.print("\n")?;
             }
             "clear" => self.terminal.print(CLEAR)?,
@@ -154,7 +181,7 @@ impl Shell {
             "pstree" => self.show_services()?,
             "uname" => {
                 let version = abi::VERSION;
-                let text = match argument {
+                let text = match arguments.next().unwrap_or("") {
                     "" | "-s" => line!("{SYSTEM}\n"),
                     "-r" => line!("{version}\n"),
                     "-m" => line!("{MACHINE}\n"),
@@ -171,25 +198,57 @@ impl Shell {
                 }
             }
             "export" => {
-                let problem = match argument.split_once('=') {
-                    Some((name, value)) if Environment::is_name(name) => {
-                        let result = self.environment.set(name, value);
-                        result.err().map(|_| "export: there is no room for that\n")
+                let mut arguments = arguments.peekable();
+                if arguments.peek().is_none() {
+                    self.terminal.print(EXPORT_HELP)?;
+                }
+                for argument in arguments {
+                    let problem = match argument.split_once('=') {
+                        Some((name, value)) if Environment::is_name(name) => {
+                            let result = self.environment.set(name, value);
+                            result.err().map(|_| "export: there is no room for that\n")
+                        }
+                        _ => Some(EXPORT_HELP),
+                    };
+                    if let Some(problem) = problem {
+                        self.terminal.print(problem)?;
                     }
-                    _ => Some("export: write it like NAME=VALUE\n"),
-                };
-                if let Some(problem) = problem {
-                    self.terminal.print(problem)?;
                 }
             }
-            "unset" => self.environment.remove(argument),
+            "unset" => arguments.for_each(|name| self.environment.remove(name)),
             "exit" => return Ok(false),
-            name => {
+            _ => {
                 self.programs
-                    .run(&mut self.terminal, name, argument, &self.environment)?;
+                    .run(&mut self.terminal, words, &self.environment)?;
             }
         }
         Ok(true)
+    }
+
+    /// Without a path, that's the user's own directory.
+    fn go(&mut self, path: Option<&str>) -> Result<(), Error> {
+        let Some(directories) = &mut self.directories else {
+            return self.terminal.print("cd: there are no files here\n");
+        };
+        let path = path.or(self.environment.get("HOME")).unwrap_or("/");
+        let problem = match directories.go(path) {
+            Ok(()) => {
+                let result = self.environment.set("PWD", directories.current());
+                return match result {
+                    Ok(()) => Ok(()),
+                    Err(_) => self.terminal.print("cd: there is no room for PWD\n"),
+                };
+            }
+            Err(Failure::NotFound) => "no such directory",
+            Err(Failure::NotDirectory) => "not a directory",
+            Err(Failure::NameTooLong) => "that's too long",
+            Err(Failure::Unreachable) => return Err(Error::Disconnected),
+            Err(_) => "that didn't work",
+        };
+        for part in ["cd: ", path, ": ", problem, "\n"] {
+            self.terminal.print(part)?;
+        }
+        Ok(())
     }
 
     /// This shell waits while a program runs, so there is never one to show here.

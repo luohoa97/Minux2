@@ -129,7 +129,7 @@ The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7
 
 ## Files
 
-`/var` is on a disk. `cargo xtask run` makes that once, as `disk.img` in this directory (256 MB, but it only takes up what is used), and never empties it. `/usr` is on another one that nobody can write to, and the rest is in memory, so changes there are gone after a restart. At the top there are only three directories:
+`/var` is on a disk. `cargo xtask run` makes that once, as `disk.img` in this directory (256 MB, but it only takes up what is used), and never empties it. `/usr` is on another one that nobody can write to, and the rest is in memory, so changes there are gone after a restart. The shell starts in `/var/users/me`, and has `cd`, `pwd` and commands like `ls` and `cp`. At the top there are only three directories:
 
 | Path | Contents |
 | --- | --- |
@@ -158,13 +158,13 @@ The driver in `user/disk/` only moves blocks, and runs once per disk. A disk rea
 - About 16 MB for changes in memory, 4096 files and directories, and 32 programs at a time. One program can use all of that up.
 - Nothing can move between `/var` and `/etc`, only be copied.
 - No links, owners or permission bits. Times are since boot, and Linux sees wrong dates on the disk.
-- It runs, but only the tests use it so far. The shell has no commands for files yet.
 
 ## Limits of the shell
 
-- It doesn't use the file service yet. It finds programs by name among the files that the bootloader loads with the kernel. A small file beside each program, such as `user/doom/doom.needs`, says what it needs, and it gets nothing else.
+- It finds programs by name among the files that the bootloader loads with the kernel. A small file beside each program, such as `user/doom/doom.needs`, says what it needs, and it gets nothing else. With `directories`, that's every directory that the shell has: `/var/users` and `/var/tmp`, and `/usr` and `/etc` only to read. Few should ask for that.
 - Environment variables are only settings. They never let a program do anything.
 - It forgets its history when you leave it.
+- No pipes, redirections or wildcards such as `*.txt`.
 - It runs one program at a time and waits for it. Ctrl-C in the shell's terminal ends the program, even if that hangs, and closing the terminal ends both. What you type while a program with its own window runs is for the shell, which reads it afterwards.
 - `pstree` shows what init runs. The shell's own program is never there, because the shell waits while it runs.
 - The terminal shows only ASCII, and has no scrollback.

@@ -1,5 +1,6 @@
 //! The programs that the shell starts, one at a time.
 
+use crate::directories;
 use abi::{Error, rights};
 use rt::{
     Endpoint, line,
@@ -7,7 +8,7 @@ use rt::{
     network::{self, Failure, MAX_RULES, host_in},
     object::{Status, copy, delete, make_region, reset, status, watch},
     shell::{COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, PROGRAM_MEMORY, SPACE},
-    start::{self, Builder, Environment, Full, Needs, Network, Page, capability},
+    start::{self, Builder, Environment, Full, Needs, Network, Page, Words, capability},
     terminal::{FIRST_FREE_BIT, Terminal},
 };
 
@@ -42,7 +43,7 @@ pub struct Programs {
 }
 
 /// All programs that this shell can start.
-pub fn names() -> impl Iterator<Item = &'static str> {
+fn names() -> impl Iterator<Item = &'static str> {
     let all = start::page().capabilities();
     all.filter_map(|(name, _)| Page::file_name(name)?.strip_suffix(NEEDS))
 }
@@ -75,33 +76,80 @@ impl Programs {
         Ok(new)
     }
 
+    /// Reads what a program needs. Fails with the line that makes no sense.
+    fn needs(&mut self, name: &str) -> Result<Result<Needs<'static>, usize>, Error> {
+        let file = start::file(line!("{name}{NEEDS}").as_str())?;
+        let text = str::from_utf8(self.open(file)?).unwrap_or("?");
+        Ok(Needs::parse(text))
+    }
+
+    /// Prints the names of all programs and their commands, behind a word.
+    pub fn show_names(&mut self, terminal: &mut Terminal) -> Result<(), Error> {
+        let (columns, _) = terminal.size()?;
+        let mut column = "Programs:".len();
+        let mut show = |name: &str| {
+            column += 1 + name.len();
+            let space = if column < columns {
+                " "
+            } else {
+                column = name.len();
+                "\n"
+            };
+            terminal.print(space)?;
+            terminal.print(name)
+        };
+        for name in names() {
+            show(name)?;
+            if let Ok(needs) = self.needs(name)? {
+                needs.commands().try_for_each(&mut show)?;
+            }
+        }
+        terminal.print("\n")
+    }
+
+    /// The program that a command is for.
+    fn find(&mut self, command: &str) -> Result<Option<&'static str>, Error> {
+        if let Some(name) = names().find(|name| *name == command) {
+            return Ok(Some(name));
+        }
+        for name in names() {
+            if let Ok(needs) = self.needs(name)?
+                && needs.commands().any(|other| other == command)
+            {
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
+    }
+
     /// Runs a program until it ends, or until someone presses control and C.
     pub fn run(
         &mut self,
         terminal: &mut Terminal,
-        name: &str,
-        arguments: &str,
+        words: Words,
         environment: &Environment,
     ) -> Result<(), Error> {
+        let name = words.iter().next().unwrap_or("");
         let say = |text: &str| {
             terminal.print(name)?;
             terminal.print(text)
         };
-        let needs = start::file(line!("{name}{NEEDS}").as_str());
-        let (Ok(file), Ok(needs)) = (start::file(name), needs) else {
+        let Some(program) = self.find(name)? else {
             return say(": no such command. Try help\n");
         };
-        let needs = str::from_utf8(self.open(needs)?).unwrap_or("?");
-        let needs = match Needs::parse(needs) {
+        let needs = match self.needs(program)? {
             Ok(needs) => needs,
             Err(line) => return say(line!("{NEEDS}: line {line} makes no sense\n").as_str()),
         };
         if needs.window && !needs.console && self.compositor.is_none() {
             return say(" needs windows\n");
         }
+        let Ok(file) = start::file(program) else {
+            return say(" isn't there\n");
+        };
         let file = self.open(file)?;
         terminal.catch_interrupts(true)?;
-        let thread = match self.start(terminal, file, &needs, name, arguments, environment) {
+        let thread = match self.start(terminal, file, &needs, words, environment) {
             Ok(thread) => thread,
             Err(error) => {
                 reset(self.region)?;
@@ -129,7 +177,10 @@ impl Programs {
         }
         if interrupted {
             terminal.print("^C\n")?;
-        } else if how != Status::Exited(0) {
+        } else if how != Status::Exited(0)
+            // Commands say what is wrong themselves, and for some it's an answer.
+            && !(matches!(how, Status::Exited(_)) && needs.commands().next().is_some())
+        {
             terminal.print(line!("{name}: {how:?}\n").as_str())?;
         }
         Ok(())
@@ -141,14 +192,14 @@ impl Programs {
         terminal: &Terminal,
         file: &[u8],
         needs: &Needs,
-        name: &str,
-        arguments: &str,
+        words: Words,
         environment: &Environment,
     ) -> Result<u64, LoadError> {
         let child = Child::load(self.space, self.region, file)?;
         let mut page = Builder::new();
-        let mut fits = page.argument(name);
-        for argument in arguments.split_whitespace() {
+        let mut fits = Ok(());
+        // The first one is the command.
+        for argument in words.iter() {
             fits = fits.and(page.argument(argument));
         }
         for (name, value) in environment.iter() {
@@ -177,7 +228,7 @@ impl Programs {
             delete(memory)?;
         }
         if let Some(network) = self.network
-            && let Some(grant) = self.grant_network(network, needs.network, arguments)?
+            && let Some(grant) = self.grant_network(network, needs.network, words)?
         {
             give(&mut page, NETWORK, grant, rights::SEND)?;
             delete(grant)?;
@@ -185,6 +236,12 @@ impl Programs {
         for name in needs.files() {
             let handle = child.grant(start::file(name)?, rights::READ, 0)?;
             fits = fits.and(page.file(name, handle));
+        }
+        if needs.directories {
+            for (path, handle) in directories::given() {
+                let handle = child.grant(handle, rights::SEND, 0)?;
+                fits = fits.and(page.capability(path, handle));
+            }
         }
         fits.map_err(|Full| Error::TooLong)?;
         child.describe(self.space, &page)?;
@@ -204,7 +261,7 @@ impl Programs {
         &self,
         all: Endpoint,
         needs: Network,
-        arguments: &str,
+        words: Words,
     ) -> Result<Option<u64>, Error> {
         let mut rules = [0; MAX_RULES];
         let mut length = 0;
@@ -215,7 +272,7 @@ impl Programs {
                 length = 1;
             }
             Network::Named => {
-                for host in arguments.split_whitespace().filter_map(host_in) {
+                for host in words.iter().skip(1).filter_map(host_in) {
                     let start = if length == 0 { 0 } else { length + 1 };
                     let end = start + host.len();
                     let place = rules.get_mut(start..end).ok_or(Error::TooLong)?;
