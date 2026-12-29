@@ -91,6 +91,11 @@ const TEST_MEMORY: &str = "128M";
 /// Where there is a browser, fish has 128 MB for it.
 const WESTON_MEMORY: &str = "1G";
 
+/// How many CPUs people get, if their computer has that many.
+const CORES: usize = 4;
+/// The kernel leaves any others off.
+const MAX_CORES: usize = 16;
+
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
 const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
@@ -175,6 +180,10 @@ struct Test {
     /// Whether QEMU says where the mouse is, as it does for people. Otherwise it
     /// says how far it moved, as a real PS/2 mouse does.
     absolute_mouse: bool,
+    /// How many CPUs it has.
+    cores: usize,
+    /// Whether `--cores` doesn't change that.
+    fixed_cores: bool,
     /// Whether it has as much memory as with `cargo xtask run`.
     as_run: bool,
     /// Whether the computer starts again when it's told to. Otherwise QEMU ends.
@@ -226,6 +235,8 @@ impl Test {
         second_output: &[],
         steps: &[],
         absolute_mouse: false,
+        cores: 1,
+        fixed_cores: false,
         as_run: false,
         doom: false,
         slow: false,
@@ -251,6 +262,7 @@ impl Test {
     const AS_RUN: Self = Self {
         exit: 0,
         absolute_mouse: true,
+        cores: CORES,
         as_run: true,
         system: true,
         disk: true,
@@ -293,6 +305,26 @@ macro_rules! program_test {
 macro_rules! slow {
     () => {
         "-slow"
+    };
+}
+
+/// Tests messages, unmapping and killing with so many CPUs, whatever `--cores` says.
+macro_rules! stress_test {
+    ($name:literal, $cores:literal) => {
+        Test {
+            name: $name,
+            options: "init=tests exit argument=30",
+            cores: $cores,
+            fixed_cores: true,
+            output: &[
+                concat!("CPUs: ", $cores),
+                concat!("threads that ran at the same time: ", $cores),
+                "unmapping: ",
+                "killing: ",
+                "all as expected",
+            ],
+            ..Test::DEFAULT
+        }
     };
 }
 
@@ -548,6 +580,9 @@ const TESTS: &[Test] = &[
     program_test!("screen", 24),
     program_test!("files", 25),
     program_test!("registers", 26),
+    stress_test!("stress-1", 1),
+    stress_test!("stress-2", 2),
+    stress_test!("stress-4", 4),
     c_test!(
         "c-library",
         1,
@@ -1150,6 +1185,9 @@ const TESTS: &[Test] = &[
             Serial("From the shortest to the longest: os minux kernel\r\n"),
             Serial("The square root of 3 is 1.7321.\r\n"),
             Serial(", and home is /var/users/me.\r\n"),
+            // It needs nothing from being installed.
+            Type("cat /usr/bin/hello > download; ./download one\r"),
+            Serial("From the shortest to the longest: one\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1232,9 +1270,10 @@ const TESTS: &[Test] = &[
             // The length has a byte above 127 in it.
             Type("yes | head -c 200 | cksum\r"),
             Serial("2557870776 200\r\n"),
-            // Ctrl-C ends a program, and not fish.
-            Type("sleep 60\r"),
-            Serial("\x1b]0;sleep 60"),
+            // Ctrl-C ends a program, and not fish. Until the program runs, fish would get
+            // it, so this one says something first.
+            Type("cat list -\r"),
+            Serial("b\r\nc\r\na\r\n"),
             Type("\x03"),
             Serial("\x1b]133;D;130"),
             Type("sleep 60 &\r"),
@@ -1251,6 +1290,44 @@ const TESTS: &[Test] = &[
             Type("\x03"),
             Type("echo it ended\r"),
             Serial("it ended\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    // Programs that didn't come with the system.
+    Test {
+        name: "fish-downloads",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("echo private > list; cat /usr/bin/cat > cat; cat /usr/bin/ls > ls\r"),
+            // It has the name of a program that may read files, and brings its own needs.
+            Type("cat /usr/share/needs/cat.needs > cat.needs; ./cat list; echo it was $status\r"),
+            Serial("cat: list: No such file or directory\r\n"),
+            Serial("it was 1\r\n"),
+            // What someone types into it is no secret.
+            Type("echo typed | ./cat | tr a-z A-Z\r"),
+            Serial("TYPED\r\n"),
+            // The mode stays, and stops nothing.
+            Type("chmod 000 ls; ls -l ls | cut -c 1-10; ./ls /; echo then $status\r"),
+            Serial("----------\r\n"),
+            Serial("then 0\r\n"),
+            Type("chmod -R u=rwx,g+x,o-r ls; stat -c %a-%A ls\r"),
+            Serial("710--rwx--x---\r\n"),
+            Type("printf '#!/usr/bin/rm -f\\n' > script; ./script list; cat list\r"),
+            Serial("private\r\n"),
+            // It can't take more than a quarter of the memory, and the real one can.
+            Type("cat /usr/bin/strings > strings\r"),
+            Type("echo | ./strings -n 4000000; echo little $status\r"),
+            Serial("little 0\r\n"),
+            Type("echo | ./strings -n 24000000; echo copy $status\r"),
+            Serial("copy 1\r\n"),
+            Type("echo | strings -n 24000000; echo real $status\r"),
+            Serial("real 0\r\n"),
             Type("exit\r"),
         ],
         system: true,
@@ -1981,8 +2058,9 @@ const TESTS: &[Test] = &[
             Point(878, 121),
             Button(true),
             Button(false),
-            // The terminal gets the keys once that window is gone.
+            // The terminal gets the keys a moment after that window is gone.
             Pixel(600, 500, 0),
+            Pause(500),
             // Its memory is free again, and fish said nothing about the end.
             Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
             Pixel(600, 500, 0x20_30_50),
@@ -2037,6 +2115,27 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(139, 159, "> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // A program that can't start must not take the others along.
+        name: "weston-cramped",
+        options: "exit argument=50",
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(139, 159, "> _"),
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            Log("init: browser can't start: Kernel(OutOfMemory)"),
+            Keys("e c h o spc shift-h i ret"),
+            Terminal(139, 159, "\nHi\n"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -2549,6 +2648,16 @@ const TESTS: &[Test] = &[
                 "tar xf a.tar.gz; tar -xzf a.tar.gz -C d album/songs; echo is (cat d/album/songs/one.txt) (wc -l album/numbers.txt)\r",
             ),
             Serial("is la la la 2000 album/numbers.txt\r\n"),
+            // One from Linux whose directory of words takes 64 MB to read, as with `xz -9`,
+            // and one made here.
+            Type(
+                "rm -r album; curl -sO https://example.com/example.tar.xz; tar xf example.tar.xz; echo is (cat album/songs/one.txt)\r",
+            ),
+            Serial("is la la la\r\n"),
+            Type(
+                "tar cJf b.tar.xz album; rm -r album; tar xf b.tar.xz; echo is (wc -l album/numbers.txt)\r",
+            ),
+            Serial("is 2000 album/numbers.txt\r\n"),
             // It reads zip files, too.
             Type("rm -r album; tar xf example.zip; echo is (cat album/songs/one.txt)\r"),
             Serial("is la la la\r\n"),
@@ -2579,46 +2688,54 @@ const TESTS: &[Test] = &[
 ];
 
 fn main() -> ExitCode {
-    let command = env::args().nth(1);
-    let result = match command.as_deref() {
+    let mut arguments: Vec<String> = env::args().skip(1).collect();
+    let cores = match take_cores(&mut arguments) {
+        Ok(cores) => cores,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let argument = |i: usize| arguments.get(i).map(String::as_str);
+    let result = match argument(0) {
         Some("build") => {
             normal_image("minux", WESTON_OPTIONS).map(|(disk, _)| println!("{}", disk.display()))
         }
-        Some("run") => match env::args().nth(2).as_deref() {
-            None | Some("weston") => run("minux", WESTON_OPTIONS),
-            Some("labwc") => run("minux-labwc", LABWC_OPTIONS),
-            Some("easton") => run("minux-easton", EASTON_OPTIONS),
-            Some("console") => run("minux-console", CONSOLE_OPTIONS),
-            Some("headless") => run("minux-headless", HEADLESS_OPTIONS),
-            Some("blood") => run("minux-blood", BLOOD_OPTIONS),
-            Some(file) if file.ends_with(".tar") => run_distro(Path::new(file)),
+        Some("run") => match argument(1) {
+            None | Some("weston") => run("minux", WESTON_OPTIONS, cores),
+            Some("labwc") => run("minux-labwc", LABWC_OPTIONS, cores),
+            Some("easton") => run("minux-easton", EASTON_OPTIONS, cores),
+            Some("console") => run("minux-console", CONSOLE_OPTIONS, cores),
+            Some("headless") => run("minux-headless", HEADLESS_OPTIONS, cores),
+            Some("blood") => run("minux-blood", BLOOD_OPTIONS, cores),
+            Some(file) if file.ends_with(".tar") => run_distro(Path::new(file), cores),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
         },
         Some("base") => base(),
-        Some("image") => match env::args().nth(2) {
-            Some(file) => distro_image(Path::new(&file), "")
+        Some("image") => match argument(1) {
+            Some(file) => distro_image(Path::new(file), "")
                 .map(|(disk, _, _)| println!("{}", disk.display())),
             None => Err("image needs the file that `podman save` wrote".into()),
         },
-        Some("key") => match env::args().nth(2) {
-            Some(file) => keys::create(Path::new(&file)).map(|public| {
+        Some("key") => match argument(1) {
+            Some(file) => keys::create(Path::new(file)).map(|public| {
                 println!("{file} is the private key. Keep it safe, and never share it.");
                 println!("{} goes into the image.", public.display());
             }),
             None => Err("key needs a path for the new key".into()),
         },
-        Some("sign") => match (env::args().nth(2), env::args().nth(3)) {
-            (Some(file), Some(key)) => sign_distro(Path::new(&file), Path::new(&key)).map(|path| println!("{}", path.display())),
+        Some("sign") => match (argument(1), argument(2)) {
+            (Some(file), Some(key)) => sign_distro(Path::new(file), Path::new(key)).map(|path| println!("{}", path.display())),
             _ => Err("sign needs the image, and the path of the private key".into()),
         },
         Some("sysroot") => sysroot::make().map(|path| println!("{}", path.display())),
         Some("toolchain") => sysroot::archive()
             .and_then(|()| toolchain::make())
             .map(|path| println!("{}", path.display())),
-        Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
+        Some("test") => test(argument(1).unwrap_or(""), cores),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify>"
+            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify> [--cores N]"
                 .into(),
         ),
     };
@@ -2629,6 +2746,23 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Takes `--cores N` out of the arguments: how many CPUs Minux gets.
+fn take_cores(arguments: &mut Vec<String>) -> Result<Option<usize>> {
+    let Some(at) = arguments.iter().position(|a| a == "--cores") else {
+        return Ok(None);
+    };
+    let number = arguments.get(at + 1).and_then(|n| n.parse().ok());
+    let number = number.filter(|n| (1..=MAX_CORES).contains(n));
+    let number = number.ok_or(format!("--cores needs a number from 1 to {MAX_CORES}"))?;
+    arguments.drain(at..at + 2);
+    Ok(Some(number))
+}
+
+/// How many CPUs people get: some, but never more than the computer has.
+fn usual_cores() -> usize {
+    thread::available_parallelism().map_or(1, |n| n.get().min(CORES))
 }
 
 /// An image for people. Blood takes a large download, so it's only in there if they ask.
@@ -2771,19 +2905,25 @@ fn can_open_windows() -> bool {
     cfg!(not(target_os = "linux")) || set("DISPLAY") || set("WAYLAND_DISPLAY")
 }
 
-fn run(name: &str, options: &str) -> Result<()> {
+fn run(name: &str, options: &str, cores: Option<usize>) -> Result<()> {
     let (system, versions) = normal_image(name, options)?;
-    start(&system, versions, options, &root().join("disk.img"))
+    start(&system, versions, options, &root().join("disk.img"), cores)
 }
 
 /// Each distro has its own disk, because the settings on it are for that one.
-fn run_distro(file: &Path) -> Result<()> {
+fn run_distro(file: &Path, cores: Option<usize>) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
     let disk = root().join(format!("disk-{}.img", distro_name(file)?));
-    start(&system, versions, options, &disk)
+    start(&system, versions, options, &disk, cores)
 }
 
-fn start(system: &Path, versions: usize, options: &str, disk: &Path) -> Result<()> {
+fn start(
+    system: &Path,
+    versions: usize,
+    options: &str,
+    disk: &Path,
+    cores: Option<usize>,
+) -> Result<()> {
     if !disk.exists() {
         disk::create(disk)?;
         println!("Made an empty disk for Minux: {}", disk.display());
@@ -2791,6 +2931,7 @@ fn start(system: &Path, versions: usize, options: &str, disk: &Path) -> Result<(
     let mut qemu = qemu(
         None,
         MEMORY,
+        cores.unwrap_or_else(usual_cores),
         true,
         &[Drive::writable(disk), Drive::bootable(system)],
     );
@@ -2854,8 +2995,8 @@ fn verify() -> Result<()> {
     ]))
 }
 
-/// Runs the tests whose name contains `name`.
-fn test(name: &str) -> Result<()> {
+/// Runs the tests whose name contains `name`. `cores` overrides how many CPUs each has.
+fn test(name: &str, cores: Option<usize>) -> Result<()> {
     let tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
     check(Command::new(env!("CARGO")).current_dir(root()).args([
         "test",
@@ -2872,7 +3013,6 @@ fn test(name: &str) -> Result<()> {
         "snake-game",
         "--package",
         "files-core",
-        "--package",
         "--package",
         "start-page",
         "--package",
@@ -2891,6 +3031,7 @@ fn test(name: &str) -> Result<()> {
         "sound-core",
         "--package",
         "build-c",
+        "--package",
         "xtask",
     ]))?;
     let doom = tests.iter().any(|test| test.doom);
@@ -2916,10 +3057,11 @@ fn test(name: &str) -> Result<()> {
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    // Each test is its own single-CPU virtual machine, so they run in parallel.
-    // No more than there are CPUs, or the time limit would measure how busy this
-    // computer is.
+    // Each test is its own virtual machine, so they run in parallel. No more than there
+    // are CPUs, or the time limit would measure how busy this computer is. Those with
+    // several CPUs rarely use all of them.
     let cpus = thread::available_parallelism().map_or(1, usize::from);
+    let cpus = cpus.div_ceil(cores.unwrap_or(1).min(2));
     let next = AtomicUsize::new(0);
     let mut results: Vec<(usize, Result<()>)> = thread::scope(|scope| {
         let workers: Vec<_> = (0..cpus)
@@ -2931,7 +3073,9 @@ fn test(name: &str) -> Result<()> {
                         let Some(test) = tests.get(i) else {
                             return results;
                         };
-                        results.push((i, run_test(test, &isos[i])));
+                        let cores = cores.filter(|_| !test.fixed_cores);
+                        let cores = cores.unwrap_or(test.cores);
+                        results.push((i, run_test(test, &isos[i], cores)));
                     }
                 })
             })
@@ -3072,7 +3216,7 @@ fn example_distro(name: &str) -> Result<PathBuf> {
     Ok(disk)
 }
 
-fn run_test(test: &Test, iso: &Path) -> Result<()> {
+fn run_test(test: &Test, iso: &Path, cores: usize) -> Result<()> {
     let disk = iso.with_extension("disk");
     let _ = fs::remove_file(&disk);
     let damaged = iso.with_extension("system");
@@ -3092,7 +3236,7 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
         disks.push(Drive::read_only(&system));
     }
     let run = |expected| {
-        boot_test(test, iso, &disks, expected)?;
+        boot_test(test, iso, cores, &disks, expected)?;
         match test.disk {
             true => disk::check(&disk, test.crashes_disk),
             false => Ok(()),
@@ -3129,7 +3273,13 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
     Ok(())
 }
 
-fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Result<()> {
+fn boot_test(
+    test: &Test,
+    iso: &Path,
+    cores: usize,
+    disks: &[Drive],
+    expected: &[&str],
+) -> Result<()> {
     let log = iso.with_extension("log");
     let second_log = iso.with_extension("second.log");
     // QEMU empties them too, but `Log` could read the last run's before that.
@@ -3144,7 +3294,7 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
-    let mut qemu = qemu(cd, memory, test.absolute_mouse, disks);
+    let mut qemu = qemu(cd, memory, cores, test.absolute_mouse, disks);
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
@@ -3327,7 +3477,13 @@ impl<'a> Drive<'a> {
 }
 
 /// Starts from the CD if there is one, and otherwise from the disk that is bootable.
-fn qemu(iso: Option<&Path>, memory: &str, absolute_mouse: bool, disks: &[Drive]) -> Command {
+fn qemu(
+    iso: Option<&Path>,
+    memory: &str,
+    cores: usize,
+    absolute_mouse: bool,
+    disks: &[Drive],
+) -> Command {
     let mut command = Command::new("qemu-system-x86_64");
     command
         .args([
@@ -3341,7 +3497,7 @@ fn qemu(iso: Option<&Path>, memory: &str, absolute_mouse: bool, disks: &[Drive])
             "-cpu",
             "qemu64,+smep,+smap,+rdrand",
             "-smp",
-            "1",
+            &cores.to_string(),
             "-m",
             memory,
         ])

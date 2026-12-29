@@ -7,6 +7,8 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <sys/select.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -176,6 +178,103 @@ static void test_files_and_waiting(void) {
     unlink("/var/tmp/programs");
 }
 
+/* Copies a program to where downloads could be. */
+static void copy(const char *from, const char *to) {
+    static char buffer[65536];
+    int in = open(from, O_RDONLY), out = open(to, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    CHECK(in >= 0 && out >= 0);
+    ssize_t count;
+    while ((count = read(in, buffer, sizeof buffer)) > 0)
+        CHECK(write(out, buffer, count) == count);
+    CHECK(count == 0 && close(in) == 0 && close(out) == 0);
+}
+
+static void put(const char *path, const char *text) {
+    int file = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    CHECK(file >= 0 && write(file, text, strlen(text)) == (ssize_t)strlen(text));
+    CHECK(close(file) == 0);
+}
+
+/* Starts a path, and returns the exit code and what it wrote. */
+static int run(char *text, size_t size, char *const words[]) {
+    int ends[2];
+    make_pipe(ends);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, ends[1], 1);
+    posix_spawn_file_actions_adddup2(&actions, ends[1], 2);
+    pid_t process;
+    int error = posix_spawn(&process, words[0], &actions, NULL, words, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(ends[1]);
+    CHECK(error == 0);
+    if (error != 0) {
+        close(ends[0]);
+        return -error;
+    }
+    read_all(ends[0], text, size);
+    close(ends[0]);
+    return result(process);
+}
+
+#define RUN(text, ...) run(text, sizeof text, (char *const[]){__VA_ARGS__, NULL})
+
+/* Programs that didn't come with the system run, and get no files, whatever they are
+   called and whatever is beside them. */
+static void test_downloads(void) {
+    char text[300];
+    CHECK(chdir("/var/tmp") == 0);
+    put("secret", "private\n");
+    put("cat.needs", "console\nmemory 1024\ndirectory\narguments cat: read\n");
+    copy("/usr/bin/cat", "cat");
+    /* The mode has no say in this. */
+    CHECK(chmod("cat", 0) == 0);
+    CHECK(RUN(text, "/usr/bin/cat", "secret") == 0);
+    CHECK_TEXT("private\n", "%s", text);
+    CHECK(RUN(text, "./cat", "secret") == 1 && !strstr(text, "private"));
+    CHECK(strstr(text, "No such file") != NULL);
+    CHECK(RUN(text, "/usr/bin/../../var/tmp/cat", "/var/tmp/secret") == 1);
+    /* It's a program like any other apart from that, also for what's open. */
+    int file = open("secret", O_RDONLY), ends[2];
+    make_pipe(ends);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, file, 0);
+    posix_spawn_file_actions_adddup2(&actions, ends[1], 1);
+    pid_t process;
+    char *words[] = {"./cat", NULL};
+    CHECK(posix_spawn(&process, "./cat", &actions, NULL, words, environ) == 0);
+    posix_spawn_file_actions_destroy(&actions);
+    close(file);
+    close(ends[1]);
+    read_all(ends[0], text, sizeof text);
+    close(ends[0]);
+    CHECK(result(process) == 0);
+    CHECK_TEXT("private\n", "%s", text);
+
+    /* A script reaches itself, and nothing else through the program that it names. */
+    put("script", "#!/usr/bin/cat\nhello\n");
+    CHECK(RUN(text, "./script") == 0);
+    CHECK_TEXT("#!/usr/bin/cat\nhello\n", "%s", text);
+    CHECK(RUN(text, "./script", "secret") == 1 && !strstr(text, "private"));
+    put("script", "#!/usr/bin/cat /var/tmp/secret\n");
+    CHECK(RUN(text, "./script") == 1 && !strstr(text, "private"));
+    CHECK(strstr(text, "No such file") != NULL);
+    put("script", "#!/usr/bin/rm\n");
+    CHECK(RUN(text, "./script", "secret") == 1 && access("secret", F_OK) == 0);
+    CHECK(access("script", F_OK) == 0);
+    put("second", "#!/var/tmp/script\n");
+    CHECK(RUN(text, "./second") == 1 && access("second", F_OK) == 0);
+
+    /* What isn't a program, or takes too much memory. */
+    CHECK(posix_spawn(&process, "./secret", NULL, NULL, words, environ) == ENOEXEC);
+    file = open("secret", O_WRONLY);
+    CHECK(ftruncate(file, 1 << 30) == 0 && close(file) == 0);
+    CHECK(posix_spawn(&process, "./secret", NULL, NULL, words, environ) == ENOMEM);
+    CHECK(unlink("secret") == 0 && unlink("cat.needs") == 0 && unlink("cat") == 0);
+    CHECK(unlink("script") == 0 && unlink("second") == 0 && chdir("/") == 0);
+}
+
 static void test_failures(void) {
     pid_t process;
     char *words[] = {"nothing", NULL};
@@ -203,5 +302,6 @@ int test_programs(void) {
         test_failures();
     }
     test_many();
+    test_downloads();
     return failures;
 }

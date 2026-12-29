@@ -16,7 +16,8 @@ fn main() {
         .uses("wayland")
         .uses("xkbcommon")
         .file_with(
-            "../weston/source/clients/desktop-shell.c",
+            // Includes Weston's `desktop-shell.c`.
+            "src/ready.c",
             &["-Dmain=desktop_shell_main", "-Dfork=vfork"],
         )
         // The compositor's crate has the code of all protocols.

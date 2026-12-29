@@ -552,6 +552,18 @@ const MORE_TERMINAL: Service = Service {
     ..WESTON_TERMINAL
 };
 
+/// What a terminal uses where there is a panel. It starts after that, because otherwise its
+/// window could be under the panel. When the panel crashes, the terminal stays.
+const AFTER_PANEL: &[Use] = &[
+    USES_WESTON[0],
+    FROM_FILES,
+    FROM_POOL,
+    Use {
+        role: "panel",
+        provider: "panel",
+    },
+];
+
 /// What people get, with Weston instead of Easton. It starts without any window.
 pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
@@ -563,6 +575,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         keep: Keep::WhenAsked,
+        uses: AFTER_PANEL,
         ..WESTON_TERMINAL
     },
     Service {
@@ -578,6 +591,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     SOUND_SERVICE,
     Service {
         name: "terminal-2",
+        uses: AFTER_PANEL,
         ..MORE_TERMINAL
     },
     Service {
@@ -588,6 +602,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "terminal-3",
+        uses: AFTER_PANEL,
         ..MORE_TERMINAL
     },
     Service {
@@ -598,6 +613,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     },
     Service {
         name: "terminal-4",
+        uses: AFTER_PANEL,
         ..MORE_TERMINAL
     },
     Service {
@@ -673,7 +689,10 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
         extras: &online_panel_extras(&[WESTON_TERMINAL.name]),
         ..WESTON_PANEL
     },
-    WESTON_TERMINAL,
+    Service {
+        uses: AFTER_PANEL,
+        ..WESTON_TERMINAL
+    },
     Service {
         keep: Keep::Once,
         ..WESTON_FISH
@@ -689,13 +708,46 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
+/// With a browser that doesn't get enough memory to start, and nothing else that it needs.
+pub const WESTON_CRAMPED: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    WESTON,
+    Service {
+        extras: &online_panel_extras(&[WESTON_TERMINAL.name]),
+        ..WESTON_PANEL
+    },
+    Service {
+        uses: AFTER_PANEL,
+        ..WESTON_TERMINAL
+    },
+    Service {
+        keep: Keep::Once,
+        ..OFFLINE_WESTON_FISH
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    Service {
+        // Enough for the program or for its extra memory, but not for both.
+        frames: 3000,
+        uses: USES_WESTON,
+        extras: &[Extra::Window, Extra::OwnSpace, Extra::Memory(2900)],
+        ..BROWSER
+    },
+    MEMORY_SERVICE,
+];
+
 /// That without internet, and with more terminals.
 pub const WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     WESTON,
     WESTON_PANEL,
-    WESTON_TERMINAL,
+    Service {
+        uses: AFTER_PANEL,
+        ..WESTON_TERMINAL
+    },
     Service {
         keep: Keep::Once,
         ..OFFLINE_WESTON_FISH

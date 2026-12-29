@@ -8,6 +8,7 @@ const SYSCALL_SEGMENTS: u32 = 0xc000_0081;
 const SYSCALL_ENTRY: u32 = 0xc000_0082;
 const SYSCALL_CLEAR_FLAGS: u32 = 0xc000_0084;
 const FS_BASE: u32 = 0xc000_0100;
+const KERNEL_GS_BASE: u32 = 0xc000_0102;
 
 const EFER_SYSCALL: u64 = 1 << 0;
 
@@ -28,7 +29,7 @@ const CR4_SMAP: u64 = 1 << 21;
 /// protections against the kernel using user pages by accident.
 ///
 /// # Safety
-/// Call once, after [`gdt::init`] and [`trap::init`].
+/// Call once on each CPU, after [`gdt::init`] and [`trap::init_cpu`].
 pub unsafe fn init() {
     let features = if x86_64::__cpuid(0).eax >= 7 {
         x86_64::__cpuid_count(7, 0).ebx
@@ -129,6 +130,12 @@ pub fn set_thread_pointer(address: u64) {
     // SAFETY: every 64-bit CPU has the register, and the caller made sure that
     // the CPU accepts the address.
     unsafe { write_msr(FS_BASE, address) };
+}
+
+/// Sets where the `gs` segment starts between a pair of `swapgs`.
+pub fn set_kernel_gs(address: u64) {
+    // SAFETY: every 64-bit CPU has the register, and only the syscall entry uses it.
+    unsafe { write_msr(KERNEL_GS_BASE, address) };
 }
 
 /// Clears the segment registers userspace can set, so that one program can't

@@ -51,7 +51,9 @@ pub fn mount<M: Memory, D: Disk>(
         }
     }
     tree.settings = home;
+    let mode = tree.disk().inode(changed)?.permissions();
     let node = tree.node_mut(etc);
+    node.set_mode(mode);
     node.put_on_disk(changed, 0);
     node.pending = true;
     read_directories(tree, &mut report);
