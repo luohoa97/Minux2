@@ -65,10 +65,8 @@ use network net
 use sound sound
 use picker picker
 shares
-env HOME /var/users/me
-env USER me
+user
 env PATH /usr/bin
-env PWD /var/users/me
 env LANG C.UTF-8
 log
 opener terminal terminal-2
@@ -78,7 +76,7 @@ pool
 endpoint
 directory /usr read
 directory /etc read
-directory /var/users write
+directory /var/home write
 directory /var/tmp write
 network *
 sound
@@ -92,7 +90,7 @@ use compositor compositor
 use files files
 use memory memory
 use launcher launcher
-env HOME /var/users/me
+user
 env PATH /usr/bin
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP LXQt:labwc
@@ -109,8 +107,8 @@ directory /usr/share read
 directory /usr/bin read
 directory /etc/xdg read
 directory /etc/fonts read
-directory /var/users/me/.config/lxqt write
-directory /var/users/me/.cache write
+directory ~/.config/lxqt write
+directory ~/.cache write
 keep running
 
 service terminal
@@ -142,10 +140,8 @@ use network net
 use sound sound
 use picker picker
 shares
-env HOME /var/users/me
-env USER me
+user
 env PATH /usr/bin
-env PWD /var/users/me
 env LANG C.UTF-8
 env TERM xterm-256color
 env BROWSER netsurf
@@ -157,7 +153,7 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/users write
+directory /var/home write
 directory /var/tmp write
 network *
 sound
@@ -276,10 +272,8 @@ use network net
 use sound sound
 use picker picker
 shares
-env HOME /var/users/me
-env USER me
+user
 env PATH /usr/bin
-env PWD /var/users/me
 env LANG C.UTF-8
 env TERM xterm-256color
 env BROWSER netsurf
@@ -291,7 +285,7 @@ restart
 power
 directory /usr read
 directory /etc read
-directory /var/users write
+directory /var/home write
 directory /var/tmp write
 network *
 sound
@@ -318,12 +312,12 @@ use compositor compositor
 use files files
 use memory memory
 env XDG_RUNTIME_DIR /var/run
-env HOME /var/users/me
+user
 space
 memory 64
 endpoint
 log
-directory /var/users write
+directory /var/home write
 directory /usr/share/fonts read
 directory /etc/fonts read
 pool
