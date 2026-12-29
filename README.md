@@ -49,10 +49,11 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
 | `user/hang/`, `user/printenv/` | Hangs, to try Ctrl-C in the shell on, and prints the environment variables |
 | `user/shell/`, `user/snake/` | The shell, which only reads and writes text, and Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
+| `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Regular expressions, UTF-8 and dates come from musl. A compositor in C can listen for other programs, if init gave it an endpoint. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
+| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Programs can read what someone types in a terminal, a line at a time. Regular expressions, UTF-8 and dates come from musl. A compositor in C can listen for other programs, if init gave it an endpoint. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
 | `user/libwayland/` | [libwayland](https://wayland.freedesktop.org) 1.26.0, for compositors and windows written in C. For Weston too. Easton and the Rust programs use `wayland/` |
@@ -181,4 +182,5 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses, and so do the [keyboard layouts](user/xkbcommon/data/README.md). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
 - The parts of musl in `user/libc-shim/musl/` have the [MIT license](user/libc-shim/musl/COPYRIGHT), and its regular expressions the 2-clause BSD license.
 - The font, Terminus, in `user/rt/font/`, has the [SIL Open Font License](user/rt/font/OFL.txt).
+- [Toybox](user/toybox/source/LICENSE) has the 0BSD license.
 - For Doom and its data, see [Doom](#doom).

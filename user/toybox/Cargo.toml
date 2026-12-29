@@ -1,0 +1,22 @@
+[package]
+name = "toybox"
+version.workspace = true
+edition.workspace = true
+license = "0BSD AND GPL-3.0-only"
+publish.workspace = true
+
+[[bin]]
+name = "toybox"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+libc-shim = { path = "../libc-shim" }
+rt = { path = "../rt" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

@@ -8,3 +8,8 @@ void _longjmp(jmp_buf buffer, int value) __attribute__((noreturn));
 
 #define setjmp(buffer) _setjmp(buffer)
 #define longjmp(buffer, value) _longjmp(buffer, value)
+
+/* There are no signals whose mask this could keep. */
+typedef jmp_buf sigjmp_buf;
+#define sigsetjmp(buffer, save) _setjmp(buffer)
+#define siglongjmp(buffer, value) _longjmp(buffer, value)
