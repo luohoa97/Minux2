@@ -5,25 +5,50 @@ use crate::{
     heap::{free, malloc},
     stdio, threads,
 };
+use alloc::vec::Vec;
 use core::{
     ffi::c_void,
     ptr::{self, null},
 };
 
-type AtExit = extern "C" fn();
+/// What a program wants to do at its end.
+enum AtExit {
+    Plain(extern "C" fn()),
+    /// C++ destroys its global variables with these.
+    With(unsafe extern "C" fn(*mut c_void), *mut c_void),
+}
 
-static AT_EXIT: Local<[Option<AtExit>; 32]> = Local::new([None; 32]);
+static AT_EXIT: Local<Vec<AtExit>> = Local::new(Vec::new());
+
+fn add_at_exit(new: AtExit) -> i32 {
+    AT_EXIT.with(|all| {
+        if all.try_reserve(1).is_err() {
+            return -1;
+        }
+        all.push(new);
+        0
+    })
+}
 
 /// Only [`exit`] calls these. A program that returns from its `main` in Rust just
 /// ends.
 #[unsafe(no_mangle)]
-extern "C" fn atexit(function: AtExit) -> i32 {
-    let added = AT_EXIT.with(|all| {
-        let free = all.iter_mut().find(|f| f.is_none())?;
-        *free = Some(function);
-        Some(())
-    });
-    added.map_or(-1, |()| 0)
+extern "C" fn atexit(function: extern "C" fn()) -> i32 {
+    add_at_exit(AtExit::Plain(function))
+}
+
+/// Part of the interface that C++ compilers agree on. The last argument says which
+/// library asks, and there is only one here.
+///
+/// # Safety
+/// The function must take this argument, once, at any later time.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __cxa_atexit(
+    function: unsafe extern "C" fn(*mut c_void),
+    argument: *mut c_void,
+    _library: *mut c_void,
+) -> i32 {
+    add_at_exit(AtExit::With(function, argument))
 }
 
 #[unsafe(no_mangle)]
@@ -31,10 +56,12 @@ pub extern "C" fn exit(code: i32) -> ! {
     // That one must not run what the parent wants to do at its end.
     crate::vfork::end_child(crate::vfork::SOMEONE);
     // The last one goes first, and may add more.
-    while let Some(function) =
-        AT_EXIT.with(|all| all.iter_mut().rev().find_map(|function| function.take()))
-    {
-        function();
+    while let Some(last) = AT_EXIT.with(Vec::pop) {
+        match last {
+            AtExit::Plain(function) => function(),
+            // SAFETY: the caller of `__cxa_atexit` guarantees it.
+            AtExit::With(function, argument) => unsafe { function(argument) },
+        }
     }
     stdio::flush_all();
     threads::end_program(code as u64)
