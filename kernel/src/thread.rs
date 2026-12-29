@@ -4,8 +4,11 @@
 //! kernel code runs. A thread that turns them on can be preempted by the timer.
 
 use crate::{
+    cpu::{self, FpuState},
     memory::Memory,
-    paging::{Access, MapError},
+    paging::{self, Access, MapError},
+    process::Process,
+    trap::{self, Fault},
 };
 use core::arch::{asm, naked_asm};
 use kcore::frame::FRAME_SIZE;
@@ -20,33 +23,51 @@ const SLOT_SIZE: u64 = (STACK_PAGES + 1) * FRAME_SIZE;
 
 pub type Entry = extern "C" fn(usize);
 
+/// How a program ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitStatus {
+    Exited(u64),
+    Killed(Fault),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     /// Never used, so it has no stack yet.
     Empty,
     Ready,
+    /// A program that ended. It keeps the slot until [`wait`] collects it.
+    Ended(ExitStatus),
     /// Finished. A new thread can take over the slot and its stack.
-    Exited,
+    Free,
 }
 
-#[derive(Clone, Copy)]
 struct Thread {
     state: State,
     /// Where the thread's registers are saved while it isn't running.
     stack_pointer: u64,
+    fpu: FpuState,
+    /// The program this thread runs, unless it's a kernel thread.
+    process: Option<Process>,
 }
 
 struct Scheduler {
     threads: [Thread; MAX_THREADS],
     current: usize,
+    /// The page tables kernel threads use.
+    kernel_root: u64,
 }
 
 static mut SCHEDULER: Scheduler = Scheduler {
-    threads: [Thread {
-        state: State::Empty,
-        stack_pointer: 0,
+    threads: [const {
+        Thread {
+            state: State::Empty,
+            stack_pointer: 0,
+            fpu: FpuState::new(),
+            process: None,
+        }
     }; MAX_THREADS],
     current: 0,
+    kernel_root: 0,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -60,6 +81,10 @@ const fn stack_bottom(slot: usize) -> u64 {
     STACKS + slot as u64 * SLOT_SIZE + FRAME_SIZE
 }
 
+const fn stack_top(slot: usize) -> u64 {
+    stack_bottom(slot) + STACK_PAGES * FRAME_SIZE
+}
+
 /// The thread whose guard page contains `address`.
 pub fn guard_page_owner(address: u64) -> Option<usize> {
     let offset = address.checked_sub(STACKS)?;
@@ -70,16 +95,36 @@ pub fn guard_page_owner(address: u64) -> Option<usize> {
 /// Creates a thread that runs `entry(argument)` and exits when that returns.
 /// It starts with interrupts off, the next time the scheduler picks it.
 pub fn spawn(memory: &mut Memory, entry: Entry, argument: usize) -> Result<usize, SpawnError> {
+    spawn_thread(memory, entry, argument, None).map_err(|(error, _)| error)
+}
+
+/// Creates a thread that runs `entry` with a program's address space active.
+/// If that fails, it gives the program back.
+pub fn spawn_process(
+    memory: &mut Memory,
+    entry: Entry,
+    process: Process,
+) -> Result<usize, (SpawnError, Process)> {
+    spawn_thread(memory, entry, 0, Some(process))
+        .map_err(|(error, process)| (error, process.expect("it was passed in")))
+}
+
+fn spawn_thread(
+    memory: &mut Memory,
+    entry: Entry,
+    argument: usize,
+    process: Option<Process>,
+) -> Result<usize, (SpawnError, Option<Process>)> {
     assert_interrupts_off();
     let scheduler = &raw mut SCHEDULER;
     // SAFETY: with interrupts off on one CPU, nothing else is using this.
     let threads = unsafe { &mut (*scheduler).threads };
-    let slot = threads
-        .iter()
-        .position(|t| t.state != State::Ready)
-        .ok_or(SpawnError::TooManyThreads)?;
-    if threads[slot].state == State::Empty {
-        map_stack(memory, slot).map_err(|_| SpawnError::OutOfMemory)?;
+    let free = |t: &Thread| matches!(t.state, State::Empty | State::Free);
+    let Some(slot) = threads.iter().position(free) else {
+        return Err((SpawnError::TooManyThreads, process));
+    };
+    if threads[slot].state == State::Empty && map_stack(memory, slot).is_err() {
+        return Err((SpawnError::OutOfMemory, process));
     }
 
     // What `switch` expects to pop: r15, r14, r13, r12, rbx, rbp, then the
@@ -93,13 +138,14 @@ pub fn spawn(memory: &mut Memory, entry: Entry, argument: usize) -> Result<usize
         0,
         start as *const () as u64,
     ];
-    let top = stack_bottom(slot) + STACK_PAGES * FRAME_SIZE;
-    let stack_pointer = top - size_of_val(&frame) as u64;
+    let stack_pointer = stack_top(slot) - size_of_val(&frame) as u64;
     // SAFETY: the stack is mapped, and no live thread uses it.
     unsafe { (stack_pointer as *mut [u64; 7]).write(frame) };
     threads[slot] = Thread {
         state: State::Ready,
         stack_pointer,
+        fpu: FpuState::new(),
+        process,
     };
     Ok(slot)
 }
@@ -121,9 +167,12 @@ fn map_stack(memory: &mut Memory, slot: usize) -> Result<(), MapError> {
 /// Leaves the boot stack for the first thread, for good.
 ///
 /// # Safety
-/// Call once, after exactly one [`spawn`].
-pub unsafe fn run_first() -> ! {
+/// Call once, after exactly one [`spawn`], with the kernel's page tables active.
+pub unsafe fn run_first(kernel_root: u64) -> ! {
     let mut boot_stack_pointer = 0;
+    // SAFETY: nothing else uses the scheduler yet.
+    unsafe { SCHEDULER.kernel_root = kernel_root };
+    trap::set_kernel_stack(stack_top(0));
     // SAFETY: the caller guarantees thread 0 is ready and never ran. The boot
     // stack's registers are saved but never restored.
     unsafe {
@@ -154,6 +203,19 @@ pub extern "C" fn yield_now() {
             return;
         }
         let new_stack_pointer = threads[next].stack_pointer;
+        let root = |slot: usize| match &threads[slot].process {
+            Some(process) => process.space.root(),
+            None => (*scheduler).kernel_root,
+        };
+        // Every address space has the same kernel half, so this code and both
+        // kernel stacks stay mapped.
+        if root(next) != root(old) {
+            paging::activate(root(next));
+        }
+        trap::set_kernel_stack(stack_top(next));
+        cpu::clear_user_segments();
+        (*scheduler).threads[old].fpu.save();
+        (*scheduler).threads[next].fpu.restore();
         (*scheduler).current = next;
         switch(
             &raw mut (*scheduler).threads[old].stack_pointer,
@@ -162,17 +224,58 @@ pub extern "C" fn yield_now() {
     }
 }
 
-/// Ends the current thread.
-extern "C" fn exit() -> ! {
+/// Ends the current program. Its memory stays until [`wait`] frees it, because
+/// this code still runs in its address space.
+pub fn exit(status: ExitStatus) -> ! {
+    leave(State::Ended(status))
+}
+
+/// Ends the current kernel thread.
+extern "C" fn finish() -> ! {
+    leave(State::Free)
+}
+
+fn leave(state: State) -> ! {
     assert_interrupts_off();
     // SAFETY: as in `yield_now`. The stack stays mapped, and `spawn` can't
     // reuse it before the switch, because nothing else runs until then.
     unsafe {
         let current = SCHEDULER.current;
-        SCHEDULER.threads[current].state = State::Exited;
+        SCHEDULER.threads[current].state = state;
     }
     yield_now();
-    unreachable!("an exited thread ran again");
+    unreachable!("an ended thread ran again");
+}
+
+/// Lets other threads run until a program ends, then frees its memory.
+pub fn wait(memory: &mut Memory, slot: usize) -> ExitStatus {
+    let scheduler = &raw mut SCHEDULER;
+    loop {
+        assert_interrupts_off();
+        // SAFETY: with interrupts off on one CPU, nothing else is using this.
+        // The reference ends before other threads run.
+        let thread = unsafe { &mut (*scheduler).threads[slot] };
+        if let State::Ended(status) = thread.state {
+            let process = thread.process.take().expect("only programs end like this");
+            // SAFETY: the program ended, so its address space isn't active and
+            // nothing else uses its frames.
+            unsafe { process.space.destroy_user(&mut memory.frames) };
+            thread.state = State::Free;
+            return status;
+        }
+        assert!(thread.state == State::Ready, "waiting for no one");
+        yield_now();
+    }
+}
+
+/// Runs `f` on the current thread's program. `f` must not switch threads.
+pub fn with_process<T>(f: impl FnOnce(&Process) -> T) -> T {
+    assert_interrupts_off();
+    let scheduler = &raw const SCHEDULER;
+    // SAFETY: with interrupts off on one CPU, nothing changes the scheduler
+    // while `f` runs.
+    let process = unsafe { (*scheduler).threads[(*scheduler).current].process.as_ref() };
+    f(process.expect("this is a kernel thread"))
 }
 
 /// Saves the current thread's registers and stack pointer, and resumes another
@@ -212,8 +315,8 @@ extern "C" fn start() {
         "mov rdi, r13",
         "call r12",
         "cli", // the entry point may have turned interrupts on
-        "call {exit}",
-        exit = sym exit,
+        "call {finish}",
+        finish = sym finish,
     )
 }
 

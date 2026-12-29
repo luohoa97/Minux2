@@ -19,7 +19,7 @@ SECTIONS
 
     . = ALIGN(4K);
     __rodata_start = .;
-    .rodata : { *(.rodata .rodata.*) } :rodata
+    .rodata : { *(.rodata .rodata.*) *(.got .got.*) } :rodata
     __rodata_end = .;
 
     . = ALIGN(4K);
@@ -33,5 +33,8 @@ SECTIONS
     .bss : { *(.bss .bss.*) *(COMMON) } :data
     __data_end = .;
 
+    .symtab : { *(.symtab) }
+    .shstrtab : { *(.shstrtab) }
+    .strtab : { *(.strtab) }
     /DISCARD/ : { *(.eh_frame*) *(.note .note.*) *(.comment) }
 }

@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["kcore", "kernel", "xtask"]
-# The kernel only builds for x86_64-unknown-none, so plain `cargo build` skips it.
-default-members = ["kcore", "xtask"]
+members = ["abi", "kcore", "kernel", "user/*", "xtask"]
+# The kernel and programs only build for x86_64-unknown-none, so plain `cargo build` skips them.
+default-members = ["abi", "kcore", "xtask"]
 
 [workspace.package]
 version = "0.1.0"

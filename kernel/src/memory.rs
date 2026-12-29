@@ -65,6 +65,7 @@ pub unsafe fn init() -> Memory {
 
     let mut space = AddressSpace::new(&mut frames, direct_map).expect("no memory for page tables");
     map_ram(&mut space, &mut frames, direct_map, regions());
+    map_modules(&mut space, &mut frames, direct_map);
     map_kernel(&mut space, &mut frames);
     // SAFETY: the kernel image, all RAM and so the boot stack are now mapped
     // where Limine had them.
@@ -102,6 +103,19 @@ fn map_ram(
                 )
             }
             .expect("mapping RAM");
+        }
+    }
+}
+
+/// Maps the files loaded with the kernel, read-only.
+fn map_modules(space: &mut AddressSpace, frames: &mut FrameAllocator, direct_map: DirectMap) {
+    for (_, contents) in limine::modules() {
+        let start = contents.as_ptr() as u64;
+        // The protocol starts each file on a page of its own.
+        for page in (start..start + contents.len() as u64).step_by(FRAME_SIZE as usize) {
+            let frame = Frame::containing(page - direct_map.address(0));
+            // SAFETY: Limine has the file mapped at the same address.
+            unsafe { space.map(frames, page, frame, Access::Read) }.expect("mapping a module");
         }
     }
 }
