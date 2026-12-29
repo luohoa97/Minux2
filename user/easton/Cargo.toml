@@ -1,0 +1,20 @@
+[package]
+name = "easton"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "easton"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+rt = { path = "../rt" }
+wayland = { path = "../../wayland" }
+easton-core = { path = "core" }
+
+[lints]
+workspace = true

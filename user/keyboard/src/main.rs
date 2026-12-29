@@ -1,4 +1,7 @@
-//! The driver for a PS/2 keyboard with the US layout.
+//! The driver for a PS/2 keyboard and mouse. The argument picks what it does:
+//!
+//! - 0: it waits for programs that ask for keys, and leaves the mouse alone.
+//! - 1: it tells the compositor about everything that happens.
 
 #![no_std]
 #![no_main]
@@ -7,14 +10,18 @@ mod decode;
 
 use abi::{Error, kind, rights};
 use core::num::NonZeroU32;
-use decode::Decoder;
+use decode::{Decoder, Movement, Packets};
 use rt::{
-    Message, Notification, clock,
+    Endpoint, Message, Notification, clock,
+    compositor::{BUTTON, INPUT, KEY, MOTION},
     keyboard::{Key, MAX_WAIT, NOTHING, OK, READ, REFUSED},
+    layout::{self, Modifiers},
+    names::look_up,
     object::{acknowledge, bind, copy, make, port_read, port_write},
     service::{self, CALLS, EXTRAS},
     sleep,
 };
+use wayland::protocol::button;
 
 rt::entry!(main);
 
@@ -23,6 +30,12 @@ const DATA_PORT: u64 = EXTRAS;
 const CONTROL_PORT: u64 = EXTRAS + 1;
 const INTERRUPT: u64 = EXTRAS + 2;
 const MEMORY: u64 = EXTRAS + 3;
+/// Only together with a compositor.
+const MOUSE_INTERRUPT: u64 = EXTRAS + 4;
+
+/// Bits of the notification.
+const KEYBOARD_BIT: u64 = 1;
+const MOUSE_BIT: u64 = 2;
 
 const DATA: u16 = 0x60;
 /// Reads the status and writes commands.
@@ -35,30 +48,49 @@ const STATUS_FROM_MOUSE: u8 = 1 << 5;
 const READ_SETTINGS: u8 = 0x20;
 const WRITE_SETTINGS: u8 = 0x60;
 const TURN_OFF_MOUSE: u8 = 0xa7;
+const TURN_ON_MOUSE: u8 = 0xa8;
+/// The next byte goes to the mouse.
+const TO_MOUSE: u8 = 0xd4;
 const TURN_ON_KEYBOARD: u8 = 0xae;
 
 const KEYBOARD_INTERRUPTS: u8 = 1 << 0;
 const MOUSE_INTERRUPTS: u8 = 1 << 1;
 const KEYBOARD_OFF: u8 = 1 << 4;
+const MOUSE_OFF: u8 = 1 << 5;
 /// Turns what modern keyboards send into the codes [`decode`] knows.
 const TRANSLATE: u8 = 1 << 6;
 
-/// A command for the keyboard itself.
-const START_SCANNING: u8 = 0xf4;
+/// A command for the keyboard or the mouse itself, which makes it report what
+/// happens.
+const START: u8 = 0xf4;
+/// Its answer.
+const DONE: u8 = 0xfa;
 
 struct Keyboard {
     interrupts: Notification,
     decoder: Decoder,
+    modifiers: Modifiers,
 }
 
-fn main(_: usize) -> u64 {
-    match run() {
+/// Where a byte came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Keyboard,
+    Mouse,
+}
+
+fn main(argument: usize) -> u64 {
+    let result = match argument {
+        0 => answer_programs(),
+        _ => tell_compositor(),
+    };
+    match result {
         Ok(()) => 0,
         Err(error) => error as u64,
     }
 }
 
-fn run() -> Result<(), Error> {
+fn answer_programs() -> Result<(), Error> {
     let mut keyboard = Keyboard::set_up()?;
     service::ready()?;
     let mut next = CALLS.recv()?;
@@ -81,24 +113,104 @@ fn run() -> Result<(), Error> {
     }
 }
 
+fn tell_compositor() -> Result<(), Error> {
+    let compositor = look_up("compositor").map_err(|_| Error::BadArgument)?;
+    let interrupts = set_up(true)?;
+    service::ready()?;
+    let (mut decoder, mut packets) = (Decoder::default(), Packets::default());
+    let mut buttons = 0;
+    loop {
+        while let Some((from, byte)) = take_byte()? {
+            if from == Source::Keyboard {
+                if let Some((number, down)) = decoder.decode(byte) {
+                    tell(compositor, KEY, [number.into(), down.into()]);
+                }
+            } else if let Some(movement) = packets.decode(byte) {
+                tell_movement(compositor, movement, &mut buttons);
+            }
+        }
+        let bits = interrupts.wait()?;
+        for (bit, interrupt) in [(KEYBOARD_BIT, INTERRUPT), (MOUSE_BIT, MOUSE_INTERRUPT)] {
+            if bits & bit != 0 {
+                acknowledge(interrupt)?;
+            }
+        }
+    }
+}
+
+fn tell_movement(compositor: Endpoint, movement: Movement, buttons: &mut u8) {
+    let Movement { right, down, .. } = movement;
+    if (right, down) != (0, 0) {
+        let word = |distance: i32| i64::from(distance).cast_unsigned();
+        tell(compositor, MOTION, [word(right), word(down)]);
+    }
+    let changed = *buttons ^ movement.buttons;
+    *buttons = movement.buttons;
+    for (bit, number) in [
+        (1 << 0, button::LEFT),
+        (1 << 1, button::RIGHT),
+        (1 << 2, button::MIDDLE),
+    ] {
+        if changed & bit != 0 {
+            let down = movement.buttons & bit != 0;
+            tell(compositor, BUTTON, [number.into(), down.into()]);
+        }
+    }
+}
+
+fn tell(compositor: Endpoint, what: u64, [a, b]: [u64; 2]) {
+    let event = Message {
+        label: INPUT,
+        words: [what, a, b, 0],
+    };
+    // While the compositor restarts, there is nobody to tell.
+    let _ = compositor.call(event);
+}
+
+/// Turns on the keyboard, and the mouse if it's wanted and there is one. Returns
+/// what the interrupts notify.
+fn set_up(mouse: bool) -> Result<Notification, Error> {
+    command(TURN_OFF_MOUSE)?;
+    // Whatever is left from before.
+    while take_byte()?.is_some() {}
+    command(READ_SETTINGS)?;
+    let (_, settings) = wait_for(take_byte)?;
+    let mut settings = settings & !(MOUSE_INTERRUPTS | KEYBOARD_OFF);
+    settings |= KEYBOARD_INTERRUPTS | TRANSLATE;
+    if mouse {
+        command(TURN_ON_MOUSE)?;
+        settings = settings & !MOUSE_OFF | MOUSE_INTERRUPTS;
+    }
+    command(WRITE_SETTINGS)?;
+    send(settings)?;
+
+    let notification = make(MEMORY, kind::NOTIFICATION)?;
+    bind(INTERRUPT, copy(notification, rights::SEND, KEYBOARD_BIT)?)?;
+    if mouse {
+        bind(
+            MOUSE_INTERRUPT,
+            copy(notification, rights::SEND, MOUSE_BIT)?,
+        )?;
+        command(TO_MOUSE)?;
+        send(START)?;
+        let answer = || Ok(take_byte()?.filter(|byte| *byte == (Source::Mouse, DONE)));
+        match wait_for(answer) {
+            // The keyboard also works alone.
+            Ok(_) | Err(Error::NoDevice) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    command(TURN_ON_KEYBOARD)?;
+    send(START)?;
+    Ok(Notification(notification))
+}
+
 impl Keyboard {
     fn set_up() -> Result<Self, Error> {
-        command(TURN_OFF_MOUSE)?;
-        // Whatever is left from before.
-        while take_byte()?.is_some() {}
-        command(READ_SETTINGS)?;
-        let settings = wait_for(take_byte)?;
-        let settings = settings & !(MOUSE_INTERRUPTS | KEYBOARD_OFF);
-        command(WRITE_SETTINGS)?;
-        send(settings | KEYBOARD_INTERRUPTS | TRANSLATE)?;
-        command(TURN_ON_KEYBOARD)?;
-        send(START_SCANNING)?;
-
-        let notification = make(MEMORY, kind::NOTIFICATION)?;
-        bind(INTERRUPT, copy(notification, rights::SEND, 1)?)?;
         Ok(Self {
-            interrupts: Notification(notification),
+            interrupts: set_up(false)?,
             decoder: Decoder::default(),
+            modifiers: Modifiers::default(),
         })
     }
 
@@ -106,9 +218,15 @@ impl Keyboard {
     fn read(&mut self, limit: u64) -> Result<Option<Key>, Error> {
         let end = clock() + limit;
         loop {
-            while let Some(byte) = take_byte()? {
-                if let Some(key) = self.decoder.decode(byte) {
-                    return Ok(Some(key));
+            while let Some((from, byte)) = take_byte()? {
+                if from == Source::Keyboard
+                    && let Some((number, down)) = self.decoder.decode(byte)
+                {
+                    self.modifiers.update(number, down);
+                    let key = layout::key(number, self.modifiers.bits());
+                    if let Some(key) = key.filter(|_| down) {
+                        return Ok(Some(key));
+                    }
                 }
             }
             let left = end.saturating_sub(clock()) as u32;
@@ -126,18 +244,18 @@ impl Keyboard {
     }
 }
 
-/// The next byte from the keyboard or the controller, if there is one.
-fn take_byte() -> Result<Option<u8>, Error> {
-    loop {
-        let status = port_read(CONTROL_PORT, CONTROL)?;
-        if status & STATUS_HAS_DATA == 0 {
-            return Ok(None);
-        }
-        let byte = port_read(DATA_PORT, DATA)?;
-        if status & STATUS_FROM_MOUSE == 0 {
-            return Ok(Some(byte));
-        }
+/// The next byte from a device or the controller, if there is one. What the
+/// controller says counts as from the keyboard.
+fn take_byte() -> Result<Option<(Source, u8)>, Error> {
+    let status = port_read(CONTROL_PORT, CONTROL)?;
+    if status & STATUS_HAS_DATA == 0 {
+        return Ok(None);
     }
+    let from = match status & STATUS_FROM_MOUSE {
+        0 => Source::Keyboard,
+        _ => Source::Mouse,
+    };
+    Ok(Some((from, port_read(DATA_PORT, DATA)?)))
 }
 
 fn command(command: u8) -> Result<(), Error> {

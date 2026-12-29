@@ -3,13 +3,17 @@
 
 #![no_std]
 
+pub mod compositor;
+pub mod console;
 pub mod display;
 pub mod greeter;
 pub mod keyboard;
+pub mod layout;
 pub mod line;
 pub mod loader;
 pub mod names;
 pub mod object;
+pub mod screen;
 pub mod service;
 pub mod shell;
 pub mod text;
@@ -240,10 +244,10 @@ impl Endpoint {
         ipc(abi::RECV, self.0, Message::default(), extra, FOREVER)
     }
 
-    /// Like [`Self::recv`], but gives up like [`Self::call_for`].
-    pub fn recv_for(self, limit: NonZeroU32) -> Result<Received, Error> {
-        let nothing = Message::default();
-        ipc(abi::RECV, self.0, nothing, Extra::default(), limit.get())
+    /// Like [`Self::recv_with`], but gives up like [`Self::call_for`].
+    pub fn recv_for(self, accept: bool, limit: NonZeroU32) -> Result<Received, Error> {
+        let extra = Extra { send: None, accept };
+        ipc(abi::RECV, self.0, Message::default(), extra, limit.get())
     }
 
     /// Answers the current caller, if any, and waits for the next.
@@ -258,7 +262,11 @@ impl Endpoint {
 
 /// Answers the current caller.
 pub fn reply(message: Message) -> Result<(), Error> {
-    ipc(abi::REPLY, 0, message, Extra::default(), FOREVER).map(|_| ())
+    reply_with(message, Extra::default())
+}
+
+pub fn reply_with(message: Message, extra: Extra) -> Result<(), Error> {
+    ipc(abi::REPLY, 0, message, extra, FOREVER).map(|_| ())
 }
 
 /// A handle to a notification.

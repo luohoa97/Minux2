@@ -1,6 +1,6 @@
 # Minux
 
-A small x86-64 microkernel in Rust, with a shell and Snake. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, and drivers run the screen, the keyboard and the second serial port, and a shell starts Snake. There is also a service written in [Blood](https://github.com/anomalyco/blood).
+A small x86-64 microkernel in Rust, with windows, a shell and Snake. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse and the second serial port, and a compositor called Easton gives programs windows, which they ask for with the real Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
 
@@ -10,14 +10,15 @@ You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `c
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
-cargo xtask run blood # the same, with the Blood service (x86-64 Linux only)
+cargo xtask run console # without windows: the shell has the whole screen
+cargo xtask run blood # with the Blood service instead (x86-64 Linux only)
 cargo xtask test   # boot once per test and check the output and exit code (needs Blood too)
 cargo xtask verify # run the Kani proofs (takes several minutes)
 cargo xtask build  # only build target/images/minux.iso
 cargo xtask test snake # only the tests with this in their name
 ```
 
-`run` boots into the shell. Type `help` for its commands, or `snake` to play. Without a graphical session there is no window, only the log.
+`run` boots into a shell in a window. Type `help` for its commands, or `snake` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. QEMU keeps the mouse to itself after a click until you press Ctrl-Alt-G. Without a graphical session there is no window, only the log.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 
@@ -30,11 +31,15 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `abi/` | Syscall numbers and errors, shared by the kernel and programs |
 | `kcore/` | Logic without asm, hardware access or `unsafe`, checked by Kani |
 | `kernel/` | The kernel, for `x86_64-unknown-none` |
+| `wayland/` | The Wayland message format and numbers, for any compositor or client |
 | `user/rt/` | Runtime library for programs: syscalls, the program loader, and how to talk to the services |
 | `user/init/` | The first program. Its service list in `src/services.rs` says what runs and what each program may use |
 | `user/names/`, `user/serial/` | The name server and the serial driver |
-| `user/display/`, `user/keyboard/` | The drivers for the screen (text and rectangles) and a PS/2 keyboard (US layout) |
-| `user/shell/`, `user/snake/` | The shell, and Snake, which gets only the screen and the keyboard. Its rules are in `game/`, with unit tests that run on your computer |
+| `user/easton/` | The compositor. Its rules for windows, input and drawing are in `core/`, with unit tests that run on your computer |
+| `user/window/` | A library for programs that run in a window, or on the whole screen |
+| `user/keyboard/` | The driver for a PS/2 keyboard and mouse |
+| `user/display/` | The driver for the screen without windows (text and rectangles) |
+| `user/shell/`, `user/snake/` | The shell, and Snake, which gets only a way to open windows, or the screen and the keyboard. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/libc-shim/` | The C functions that Blood's runtime needs, on top of Minux. Not a whole libc |
@@ -66,10 +71,24 @@ Each proof starts from any valid state and shows that one operation is correct a
 
 The proofs don't cover asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
 
+## Easton
+
+Easton implements `wl_compositor`, `wl_shm`, `wl_seat`, `wl_output` and `xdg_wm_base`. The messages are the ones that Linux programs use. Only the transport is different: ring buffers in shared memory, and capabilities where Linux passes file descriptors. `user/rt/src/compositor.rs` describes it.
+
+A program can't see the screen, other windows or keys that go to other windows, and only the input driver can report input. A program that breaks the protocol or stops reading its events loses its windows, and the others carry on. If Easton crashes, init restarts it together with the programs that had windows.
+
+Which program is the compositor is up to init's service list, so another one can take its place.
+
+- Up to eight programs, each with 4 MB of shared memory.
+- Windows choose their own size. They can't be resized, maximized or minimized.
+- No popups, subsurfaces, clipboard, or cursors that programs draw themselves.
+- There is no keymap. Programs get Linux key numbers, and `user/rt/src/layout.rs` has the US layout.
+- Linux programs don't run on Minux. They also need a C library, and a `libwayland` that uses this transport.
+
 ## Limits of the shell
 
 - There are no files yet. The shell contains the programs it can start, and it forgets its history when you leave it.
-- It waits for a program to end. Nothing can stop one that hangs, short of restarting Minux.
+- In a window, it runs up to three programs at a time, and `stop` ends one that hangs. Without windows, it waits for a program to end, and nothing can stop one that hangs, short of restarting Minux.
 - US keyboard layout only.
 
 ## Limits of the Blood service
@@ -80,4 +99,4 @@ The proofs don't cover asm, page tables, hardware or how `kernel` uses `kcore`. 
 
 ## License
 
-[GPL-3.0-only](LICENSE), except for the font that the display uses: Terminus, under the [SIL Open Font License](user/display/font/OFL.txt).
+[GPL-3.0-only](LICENSE), except for the font: Terminus, under the [SIL Open Font License](user/rt/font/OFL.txt).

@@ -232,7 +232,7 @@ pub fn time_limits(t: &mut Tests) {
     let endpoint = Endpoint(raw_endpoint);
     let result = takes(50, || endpoint.call_for(nothing, SHORT));
     check(result, Err(Error::TimedOut));
-    let result = takes(50, || endpoint.recv_for(SHORT));
+    let result = takes(50, || endpoint.recv_for(false, SHORT));
     check(result, Err(Error::TimedOut));
 
     // Now a server takes the call, and answers much later. That answer must not

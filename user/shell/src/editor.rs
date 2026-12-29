@@ -1,11 +1,8 @@
 //! Reads a line from the keyboard, with a history.
 
 use abi::Error;
-use rt::{
-    display::Display,
-    keyboard::{Key, Keyboard},
-    text,
-};
+use rt::keyboard::Key;
+use window::Terminal;
 
 const MAX_LINE: usize = 256;
 const MAX_HISTORY: usize = 16;
@@ -66,7 +63,13 @@ impl Editor {
     }
 
     /// Lets the user edit a line until enter. After control and C, it's empty.
-    pub fn read_line(&mut self, display: Display, keyboard: Keyboard) -> Result<&str, Error> {
+    /// Returns nothing if someone closed the window. Calls `wake` when a window's
+    /// notification got other bits.
+    pub fn read_line(
+        &mut self,
+        terminal: &mut Terminal,
+        mut wake: impl FnMut(&mut Terminal) -> Result<(), Error>,
+    ) -> Result<Option<&str>, Error> {
         self.line = Line::EMPTY;
         self.cursor = 0;
         // Which line of the history is shown. The new one comes after them, and
@@ -74,19 +77,23 @@ impl Editor {
         let mut shown = self.count;
         let mut draft = Line::EMPTY;
         loop {
-            let key = keyboard.read()?;
+            let Some(key) = terminal.read_or_wake()? else {
+                wake(terminal)?;
+                continue;
+            };
             match key {
+                Key::CLOSE => return Ok(None),
                 Key::ENTER => break,
                 Key::INTERRUPT => {
-                    self.move_to(display, self.line.length)?;
-                    display.print("^C")?;
+                    self.move_to(terminal, self.line.length)?;
+                    terminal.print("^C")?;
                     self.line = Line::EMPTY;
                     break;
                 }
-                Key::LEFT => self.move_to(display, self.cursor.saturating_sub(1))?,
-                Key::RIGHT => self.move_to(display, self.line.length.min(self.cursor + 1))?,
-                Key::HOME => self.move_to(display, 0)?,
-                Key::END => self.move_to(display, self.line.length)?,
+                Key::LEFT => self.move_to(terminal, self.cursor.saturating_sub(1))?,
+                Key::RIGHT => self.move_to(terminal, self.line.length.min(self.cursor + 1))?,
+                Key::HOME => self.move_to(terminal, 0)?,
+                Key::END => self.move_to(terminal, self.line.length)?,
                 Key::UP | Key::DOWN => {
                     let next = if key == Key::UP {
                         shown.checked_sub(1)
@@ -99,26 +106,27 @@ impl Editor {
                     }
                     shown = next;
                     let line = self.history[..self.count].get(shown);
-                    self.replace(display, *line.unwrap_or(&draft))?;
+                    self.replace(terminal, *line.unwrap_or(&draft))?;
                 }
                 Key::BACKSPACE if self.cursor > 0 => {
-                    self.move_to(display, self.cursor - 1)?;
-                    self.remove(display)?;
+                    self.move_to(terminal, self.cursor - 1)?;
+                    self.remove(terminal)?;
                 }
-                Key::DELETE if self.cursor < self.line.length => self.remove(display)?,
+                Key::DELETE if self.cursor < self.line.length => self.remove(terminal)?,
                 _ => {
                     if let Some(byte) = key.character()
                         && self.line.insert(self.cursor, byte)
                     {
-                        self.draw_rest(display, 0, self.cursor + 1)?;
+                        self.draw_rest(terminal, 0, self.cursor + 1)?;
                     }
                 }
             }
         }
-        self.move_to(display, self.line.length)?;
-        display.print("\n")?;
+        self.move_to(terminal, self.line.length)?;
+        terminal.print("\n")?;
         self.remember();
-        Ok(str::from_utf8(self.line.text()).expect("it's ASCII"))
+        let line = str::from_utf8(self.line.text()).expect("it's ASCII");
+        Ok(Some(line))
     }
 
     fn remember(&mut self) {
@@ -135,40 +143,45 @@ impl Editor {
         self.count += 1;
     }
 
-    fn remove(&mut self, display: Display) -> Result<(), Error> {
+    fn remove(&mut self, terminal: &mut Terminal) -> Result<(), Error> {
         self.line.remove(self.cursor);
-        self.draw_rest(display, 1, self.cursor)
+        self.draw_rest(terminal, 1, self.cursor)
     }
 
-    fn replace(&mut self, display: Display, line: Line) -> Result<(), Error> {
+    fn replace(&mut self, terminal: &mut Terminal, line: Line) -> Result<(), Error> {
         let old = self.line.length;
-        self.move_to(display, 0)?;
+        self.move_to(terminal, 0)?;
         self.line = line;
-        self.draw_rest(display, old.saturating_sub(line.length), line.length)
+        self.draw_rest(terminal, old.saturating_sub(line.length), line.length)
     }
 
     /// Draws everything from the cursor on, and spaces over what was there
     /// before. Then puts the cursor somewhere.
-    fn draw_rest(&mut self, display: Display, spaces: usize, cursor: usize) -> Result<(), Error> {
-        text::write_all(display.0, &self.line.text()[self.cursor..])?;
-        text::write_all(display.0, &[b' '; MAX_LINE][..spaces])?;
-        go_back(display, self.line.length + spaces - cursor)?;
+    fn draw_rest(
+        &mut self,
+        terminal: &mut Terminal,
+        spaces: usize,
+        cursor: usize,
+    ) -> Result<(), Error> {
+        terminal.write(&self.line.text()[self.cursor..])?;
+        terminal.write(&[b' '; MAX_LINE][..spaces])?;
+        go_back(terminal, self.line.length + spaces - cursor)?;
         self.cursor = cursor;
         Ok(())
     }
 
-    fn move_to(&mut self, display: Display, cursor: usize) -> Result<(), Error> {
+    fn move_to(&mut self, terminal: &mut Terminal, cursor: usize) -> Result<(), Error> {
         if cursor > self.cursor {
             // Printing the characters again moves past them.
-            text::write_all(display.0, &self.line.text()[self.cursor..cursor])?;
+            terminal.write(&self.line.text()[self.cursor..cursor])?;
         } else {
-            go_back(display, self.cursor - cursor)?;
+            go_back(terminal, self.cursor - cursor)?;
         }
         self.cursor = cursor;
         Ok(())
     }
 }
 
-fn go_back(display: Display, count: usize) -> Result<(), Error> {
-    text::write_all(display.0, &[0x08; MAX_LINE][..count])
+fn go_back(terminal: &mut Terminal, count: usize) -> Result<(), Error> {
+    terminal.write(&[0x08; MAX_LINE][..count])
 }

@@ -33,6 +33,8 @@ impl Key {
     pub const HOME: Self = Self(0x104);
     pub const END: Self = Self(0x105);
     pub const DELETE: Self = Self(0x106);
+    /// Not a key: someone clicked on the window's close button.
+    pub const CLOSE: Self = Self(0x107);
 
     /// Control and C.
     pub const INTERRUPT: Self = Self::control(b'c');
