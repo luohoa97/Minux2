@@ -235,7 +235,7 @@ unsafe extern "C" fn newlocale(
     // SAFETY: the caller guarantees it.
     if is_known_locale(unsafe { CStr::from_ptr(name) }) {
         // Nobody looks at what is there.
-        return (&raw const NO_VARIABLES).cast_mut().cast();
+        return c"C".as_ptr().cast_mut().cast();
     }
     set_errno(ENOENT);
     null_mut()
