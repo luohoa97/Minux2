@@ -51,10 +51,7 @@ pub fn make() -> Result<PathBuf> {
         fs::remove_dir_all(&sysroot)?;
     }
     copy(&root().join("sysroot"), &sysroot)?;
-    copy(
-        &root().join("user/libc-shim/include"),
-        &sysroot.join("include"),
-    )?;
+    copy(&root().join("user/libc/include"), &sysroot.join("include"))?;
     let library = sysroot.join("lib");
     fs::create_dir_all(&library)?;
     fs::copy(self::library()?.join("libc.a"), library.join("libc.a"))?;

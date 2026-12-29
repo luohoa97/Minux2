@@ -35,7 +35,7 @@ unsafe extern "C" {
 
 fn main(_: usize) -> u64 {
     // SAFETY: nothing called a C function yet, and there is one thread.
-    let ready = unsafe { libc_shim::init(SPACE, MEMORY, print) };
+    let ready = unsafe { minux_libc::init(SPACE, MEMORY, print) };
     if ready.and_then(|()| service::ready()).is_err() {
         return 1;
     }

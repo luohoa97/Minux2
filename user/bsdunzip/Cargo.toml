@@ -14,7 +14,7 @@ bench = false
 [dependencies]
 abi = { path = "../../abi" }
 rt = { path = "../rt" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 libarchive = { path = "../libarchive" }
 
 [build-dependencies]
