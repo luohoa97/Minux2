@@ -5,7 +5,7 @@
 
 use abi::Error;
 use core::ffi::{c_char, c_int};
-use libc_shim::{files::keep_none, terminal::use_terminal};
+use minux_libc::{files::keep_none, terminal::use_terminal};
 use rt::{
     Endpoint,
     shell::{CONSOLE, MEMORY, SPACE},
@@ -32,7 +32,7 @@ fn run(_: usize) -> u64 {
 fn start() -> Result<u64, Error> {
     let memory = capability(MEMORY)?;
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(capability(SPACE)?, memory, |_| {}) }?;
+    unsafe { minux_libc::init(capability(SPACE)?, memory, |_| {}) }?;
     // Its files can all lead somewhere else.
     if let Ok(console) = capability(CONSOLE) {
         use_terminal(Endpoint(console))?;

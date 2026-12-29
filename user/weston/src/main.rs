@@ -2,7 +2,7 @@
 //! place of Easton. Its code is in `source/`, unchanged, and `LICENSE` has its license.
 //!
 //! This half sets it up, and gives it the screen. `backend.c` connects both to it.
-//! Programs reach it through [`libc_shim::connections`], and what it would load from
+//! Programs reach it through [`minux_libc::connections`], and what it would load from
 //! files is built in, see [`MODULES`].
 //!
 //! The lower half of the argument is the badge of the input driver. Nobody else can say
@@ -26,11 +26,11 @@ use core::{
     ptr::{null, null_mut},
 };
 use easton_core::cursor;
-use libc_shim::{
+use libwayland as _;
+use minux_libc::{
     connections,
     modules::{self, Symbol},
 };
-use libwayland as _;
 use pixman as _;
 use rt::{
     Endpoint, Log,
@@ -92,7 +92,7 @@ fn main(argument: usize) -> u64 {
 fn run(argument: u64) -> Result<i32, Error> {
     let (driver, panel) = (argument & 0xffff_ffff, argument >> 32);
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
+    unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
     let size = screen(SCREEN)?;
     let pixels = Pixels::map_pictures(SCREEN, SPACE, MEMORY, PICTURES)?;
     let flipper = Flipper::new(FLIP_PORTS, &pixels)?;

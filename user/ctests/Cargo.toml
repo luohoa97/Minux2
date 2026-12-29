@@ -20,7 +20,7 @@ fontconfig = { path = "../fontconfig" }
 harfbuzz = { path = "../harfbuzz" }
 freetype = { path = "../freetype" }
 libwayland = { path = "../libwayland" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 libxml2 = { path = "../libxml2" }
 mbedtls = { path = "../mbedtls" }
 pango = { path = "../pango" }

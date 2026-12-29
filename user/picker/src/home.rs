@@ -10,7 +10,7 @@ use rt::{
 };
 
 /// Where the buffer goes that this shares with the file service. Nothing else in this
-/// program uses these addresses, as `libc_shim` has its own.
+/// program uses these addresses, as `minux_libc` has its own.
 const BUFFER: u64 = 0x5000_0000_0000;
 const _: () = assert!(BUFFER.is_multiple_of(BUFFER_SIZE as u64));
 

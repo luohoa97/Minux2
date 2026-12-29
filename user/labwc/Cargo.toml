@@ -18,7 +18,7 @@ freetype = { path = "../freetype" }
 fribidi = { path = "../fribidi" }
 glib = { path = "../glib" }
 harfbuzz = { path = "../harfbuzz" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 libpng = { path = "../libpng" }
 libwayland = { path = "../libwayland" }
 libxml2 = { path = "../libxml2" }

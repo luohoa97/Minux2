@@ -1,7 +1,5 @@
-//! A small C library on top of Minux, with its headers in `include/`.
-//!
-//! It has what Blood 0.0.26, Doom, Pixman and libxkbcommon link to. [`files`] says which
-//! files there are, and [`threads`] how a program can have more than one thread.
+//! The C library of Minux, with its headers in `include/`. [`files`] says which files
+//! there are, and [`threads`] how a program can have more than one thread.
 //!
 //! Everything here works with the calling program's own capabilities.
 

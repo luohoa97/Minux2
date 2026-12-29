@@ -17,7 +17,7 @@ freetype = { path = "../freetype" }
 fribidi = { path = "../fribidi" }
 glib = { path = "../glib" }
 harfbuzz = { path = "../harfbuzz" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 
 [build-dependencies]
 build-c = { path = "../build-c" }

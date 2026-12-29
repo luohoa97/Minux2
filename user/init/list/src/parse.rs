@@ -334,7 +334,6 @@ fn read_line<'a>(
                 "log" => Extra::Log,
                 "screen" => Extra::Screen,
                 "space" => Extra::OwnSpace,
-                "loaded-programs" => Extra::Programs,
                 "services" => Extra::Services,
                 "sound" => Extra::Sound,
                 "window" => Extra::Window,

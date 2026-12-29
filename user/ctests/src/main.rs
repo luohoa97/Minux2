@@ -20,10 +20,10 @@ use fontconfig::use_fonts;
 use fribidi as _;
 use glib as _;
 use harfbuzz as _;
-use libc_shim::{compositor::use_compositor, internet::use_network, threads};
 use libwayland as _;
 use libxml2 as _;
 use mbedtls as _;
+use minux_libc::{compositor::use_compositor, internet::use_network, threads};
 use pango as _;
 use pixman as _;
 use rt::{
@@ -74,7 +74,7 @@ fn main(argument: usize) -> u64 {
         (init::SPACE, memory)
     };
     // SAFETY: nothing called a C function yet, and there is one thread.
-    if unsafe { libc_shim::init(space, memory, print) }.is_err() {
+    if unsafe { minux_libc::init(space, memory, print) }.is_err() {
         return 3;
     }
     let failed = match argument as u32 {

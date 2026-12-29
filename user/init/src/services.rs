@@ -23,7 +23,6 @@ pub fn inside(name: &str) -> Option<&'static [u8]> {
         "greeter" => GREETER,
         "display" => DISPLAY,
         "keyboard" => KEYBOARD,
-        "shell" => SHELL,
         "easton" => EASTON,
         "files" => FILES,
         "disk" => DISK,
@@ -36,15 +35,10 @@ pub fn inside(name: &str) -> Option<&'static [u8]> {
     })
 }
 
-/// What starts if an image's own list doesn't work: a shell on the whole screen. It has
-/// no files, because those could be the problem.
-pub const RESCUE: &[Service] = &[
-    NAME_SERVER,
-    KEYBOARD_DRIVER,
-    TERMINAL_SCREEN,
-    SHELL_PROGRAM,
-    MEMORY_SERVICE,
-];
+/// What starts if an image's own list doesn't work: fish on the whole screen, to look
+/// around, and to turn the computer off. A broken list has nothing to do with the files, so
+/// those are there.
+pub const RESCUE: &[Service] = CONSOLE;
 
 /// The first must be the name server, since every other program uses it.
 const NAME_SERVER: Service = Service {
@@ -150,54 +144,7 @@ const KEYBOARD_DRIVER: Service = Service {
     ..NAME_SERVER
 };
 
-const SHELL: &[u8] = include_bytes!(env!("PROGRAM_SHELL"));
-
-/// People type the hosts that programs may reach, so the shell itself has all.
-const fn online_shell_extras() -> [Extra<'static>; 12] {
-    let [a, b, c, d, e, f, g, h, i, j, k] = shell_extras_with_files();
-    [a, b, c, d, e, f, g, h, i, j, k, Extra::Network("*")]
-}
-
-const fn shell_extras() -> [Extra<'static>; 7] {
-    [
-        Extra::OwnSpace,
-        Extra::Memory(64),
-        Extra::Pool,
-        Extra::Services,
-        Extra::Restart,
-        Extra::Power,
-        Extra::Programs,
-    ]
-}
-
-/// The same with sound, for a desktop.
-const fn desktop_shell_extras() -> [Extra<'static>; 13] {
-    let [a, b, c, d, e, f, g, h, i, j, k, l] = online_shell_extras();
-    [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Sound]
-}
-
 const READ_WRITE: u8 = rights::READ | rights::WRITE;
-
-/// Everything but `/var` belongs to the system. Settings change with another image.
-const fn shell_extras_with_files() -> [Extra<'static>; 11] {
-    let [a, b, c, d, e, f, g] = shell_extras();
-    [
-        a,
-        b,
-        c,
-        d,
-        e,
-        f,
-        g,
-        Extra::Directory("/usr", rights::READ),
-        Extra::Directory("/etc", rights::READ),
-        Extra::Directory("/var/users", READ_WRITE),
-        Extra::Directory("/var/tmp", READ_WRITE),
-    ]
-}
-
-/// The shell makes the second one if it's missing, and starts there.
-const SHELL_ENVIRONMENT: &[(&str, &str)] = &[("PROMPT", "sh> "), ("HOME", "/var/users/me")];
 
 const TERMINAL: &[u8] = include_bytes!(env!("PROGRAM_TERMINAL"));
 
@@ -245,28 +192,6 @@ const TERMINAL_SERIAL: Service = Service {
     ..SERIAL_DRIVER
 };
 
-const USES_TERMINAL: &[Use] = &[
-    Use {
-        role: "console",
-        provider: "terminal",
-    },
-    FROM_POOL,
-];
-
-const SHELL_PROGRAM: Service = Service {
-    name: "shell",
-    file: SHELL,
-    loaded: None,
-    argument: 0,
-    frames: 256,
-    uses: USES_TERMINAL,
-    shares: true,
-    environment: &[("PROMPT", "sh> ")],
-    extras: &shell_extras(),
-    keep: Keep::Running,
-    takes_users_along: false,
-};
-
 const EASTON: &[u8] = include_bytes!(env!("PROGRAM_EASTON"));
 
 /// The compositor. Another one could take its place here.
@@ -308,52 +233,6 @@ const INPUT_DRIVER: Service = Service {
     ..KEYBOARD_DRIVER
 };
 
-/// Its programs can open windows. The shell itself has no use for that.
-const WINDOWED_SHELL: Service = Service {
-    uses: &[
-        FROM_POOL,
-        Use {
-            role: "console",
-            provider: "terminal",
-        },
-        Use {
-            role: "compositor",
-            provider: "easton",
-        },
-    ],
-    ..SHELL_PROGRAM
-};
-
-/// The same with internet and files, for its programs.
-const ONLINE_SHELL: Service = Service {
-    uses: &[
-        FROM_POOL,
-        Use {
-            role: "console",
-            provider: "terminal",
-        },
-        Use {
-            role: "compositor",
-            provider: "easton",
-        },
-        Use {
-            role: "network",
-            provider: "net",
-        },
-        Use {
-            role: "sound",
-            provider: "sound",
-        },
-        Use {
-            role: "files",
-            provider: "files",
-        },
-    ],
-    environment: SHELL_ENVIRONMENT,
-    extras: &desktop_shell_extras(),
-    ..WINDOWED_SHELL
-};
-
 /// What people get.
 pub const DESKTOP: &[Service] = &[
     NAME_SERVER,
@@ -371,7 +250,7 @@ pub const DESKTOP: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
-/// The same, but it ends with the shell.
+/// The same without internet and sound. It ends with fish.
 pub const DESKTOP_ONCE: &[Service] = &[
     NAME_SERVER,
     INPUT_DRIVER,
@@ -379,24 +258,7 @@ pub const DESKTOP_ONCE: &[Service] = &[
     TERMINAL_WINDOW,
     Service {
         keep: Keep::Once,
-        uses: &[
-            FROM_POOL,
-            Use {
-                role: "console",
-                provider: "terminal",
-            },
-            Use {
-                role: "compositor",
-                provider: "easton",
-            },
-            Use {
-                role: "files",
-                provider: "files",
-            },
-        ],
-        environment: SHELL_ENVIRONMENT,
-        extras: &shell_extras_with_files(),
-        ..WINDOWED_SHELL
+        ..OFFLINE_EASTON_FISH
     },
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
@@ -404,27 +266,14 @@ pub const DESKTOP_ONCE: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
-/// That without files.
-pub const ONE_WINDOW: &[Service] = &[
-    NAME_SERVER,
-    INPUT_DRIVER,
-    COMPOSITOR,
-    TERMINAL_WINDOW,
-    Service {
-        keep: Keep::Once,
-        ..WINDOWED_SHELL
-    },
-    MEMORY_SERVICE,
-];
-
-/// One shell that comes back, and one that ends all this. The second waits for the
+/// One fish that comes back, and one that ends all this. The second waits for the
 /// first, so that their windows always open in the same order.
 pub const TWO_SHELLS: &[Service] = &[
     NAME_SERVER,
     INPUT_DRIVER,
     COMPOSITOR,
     TERMINAL_WINDOW,
-    WINDOWED_SHELL,
+    OFFLINE_EASTON_FISH,
     Service {
         name: "second",
         uses: &[
@@ -434,7 +283,7 @@ pub const TWO_SHELLS: &[Service] = &[
             },
             Use {
                 role: "first",
-                provider: "shell",
+                provider: "fish",
             },
         ],
         ..TERMINAL_WINDOW
@@ -451,10 +300,14 @@ pub const TWO_SHELLS: &[Service] = &[
                 role: "compositor",
                 provider: "easton",
             },
+            FROM_FILES,
         ],
         keep: Keep::Once,
-        ..WINDOWED_SHELL
+        ..OFFLINE_EASTON_FISH
     },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
     MEMORY_SERVICE,
 ];
 
@@ -1057,7 +910,7 @@ pub const LABWC_ONCE: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
-/// That of one shell, but the compositor crashes when someone presses F12.
+/// That of one fish, but the compositor crashes when someone presses F12.
 pub const FRAGILE: &[Service] = &[
     NAME_SERVER,
     INPUT_DRIVER,
@@ -1068,15 +921,13 @@ pub const FRAGILE: &[Service] = &[
     TERMINAL_WINDOW,
     Service {
         keep: Keep::Once,
-        ..WINDOWED_SHELL
+        ..OFFLINE_EASTON_FISH
     },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
     MEMORY_SERVICE,
 ];
-
-const SHELL_ONCE: Service = Service {
-    keep: Keep::Once,
-    ..SHELL_PROGRAM
-};
 
 /// Without windows: the terminal has the whole screen.
 pub const CONSOLE: &[Service] = &[
@@ -1090,43 +941,20 @@ pub const CONSOLE: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
-/// The same, but it ends with the shell.
-pub const ONE_SHELL: &[Service] = &[
+/// The same, but it ends with fish.
+pub const CONSOLE_ONCE: &[Service] = &[
     NAME_SERVER,
     KEYBOARD_DRIVER,
     TERMINAL_SCREEN,
-    SHELL_ONCE,
+    Service {
+        keep: Keep::Once,
+        ..CONSOLE_FISH
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
     MEMORY_SERVICE,
 ];
-
-const USES_SERIAL: &[Use] = &[
-    Use {
-        role: "console",
-        provider: "serial",
-    },
-    FROM_POOL,
-];
-
-const ONLINE_SERIAL_SHELL: Service = Service {
-    uses: &[
-        FROM_POOL,
-        Use {
-            role: "console",
-            provider: "serial",
-        },
-        Use {
-            role: "network",
-            provider: "net",
-        },
-        Use {
-            role: "files",
-            provider: "files",
-        },
-    ],
-    environment: SHELL_ENVIRONMENT,
-    extras: &online_shell_extras(),
-    ..SHELL_PROGRAM
-};
 
 const fn fish_extras() -> [Extra<'static>; 11] {
     let [a, b, c, d, e, f, g, h, i, j] = fish_extras_offline();
@@ -1139,7 +967,8 @@ const fn desktop_fish_extras() -> [Extra<'static>; 12] {
     [a, b, c, d, e, f, g, h, i, j, k, Extra::Sound]
 }
 
-/// The commands of the system, and a place for files.
+/// The commands of the system, its settings, and a place for files. Everything but `/var`
+/// belongs to the system.
 const fn fish_extras_offline() -> [Extra<'static>; 10] {
     [
         Extra::OwnSpace,
@@ -1180,16 +1009,71 @@ const SERIAL_FISH: Service = Service {
     name: "fish",
     file: &[],
     loaded: Some("fish"),
-    environment: FISH_ENVIRONMENT,
+    argument: 0,
     frames: 3100,
+    uses: &[
+        FROM_POOL,
+        Use {
+            role: "console",
+            provider: "serial",
+        },
+        Use {
+            role: "network",
+            provider: "net",
+        },
+        FROM_FILES,
+    ],
+    shares: true,
+    // It makes its home if that's missing, and starts there.
+    environment: FISH_ENVIRONMENT,
+    // People type the hosts that programs may reach, so fish itself has all.
     extras: &fish_extras(),
-    ..ONLINE_SERIAL_SHELL
+    keep: Keep::Running,
+    takes_users_along: false,
 };
 
+/// Its programs can open windows. Fish itself has no use for that.
 const EASTON_FISH: Service = Service {
-    uses: ONLINE_SHELL.uses,
+    uses: &[
+        FROM_POOL,
+        Use {
+            role: "console",
+            provider: "terminal",
+        },
+        Use {
+            role: "compositor",
+            provider: "easton",
+        },
+        Use {
+            role: "network",
+            provider: "net",
+        },
+        Use {
+            role: "sound",
+            provider: "sound",
+        },
+        FROM_FILES,
+    ],
     extras: &desktop_fish_extras(),
     ..SERIAL_FISH
+};
+
+/// Without internet and sound.
+const OFFLINE_EASTON_FISH: Service = Service {
+    uses: &[
+        FROM_POOL,
+        Use {
+            role: "console",
+            provider: "terminal",
+        },
+        Use {
+            role: "compositor",
+            provider: "easton",
+        },
+        FROM_FILES,
+    ],
+    extras: &fish_extras_offline(),
+    ..EASTON_FISH
 };
 
 /// The same with a picker, for a desktop with a browser.
@@ -1257,31 +1141,6 @@ pub const HEADLESS: &[Service] = &[
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
-    MEMORY_SERVICE,
-];
-
-/// The same, but it ends with the shell.
-pub const ONLINE_ONCE: &[Service] = &[
-    NAME_SERVER,
-    TERMINAL_SERIAL,
-    Service {
-        keep: Keep::Once,
-        ..ONLINE_SERIAL_SHELL
-    },
-    NETWORK_SERVICE,
-    CARD_DRIVER,
-    FILE_SERVICE,
-    MEMORY_SERVICE,
-];
-
-/// That without a network.
-pub const HEADLESS_ONCE: &[Service] = &[
-    NAME_SERVER,
-    TERMINAL_SERIAL,
-    Service {
-        uses: USES_SERIAL,
-        ..SHELL_ONCE
-    },
     MEMORY_SERVICE,
 ];
 

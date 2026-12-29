@@ -117,8 +117,8 @@ impl Master {
         let argument = argument.cast::<Size>();
         with(|pty| {
             match (request, pty.size) {
-                // SAFETY: the caller guarantees it.
                 (TIOCSWINSZ, old) => {
+                    // SAFETY: the caller guarantees it.
                     let new = unsafe { argument.read() };
                     pty.size = Some(new);
                     if old != Some(new) {
