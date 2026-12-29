@@ -1407,6 +1407,7 @@ dependencies = [
  "fatfs",
  "internet",
  "sha2",
+ "start-page",
  "store",
  "tar",
  "zip",

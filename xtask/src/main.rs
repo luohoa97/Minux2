@@ -7,6 +7,7 @@ mod versions;
 use disk::Entry;
 use network::Wire;
 use sha2::{Digest, Sha256};
+use start_page::Needs;
 use std::{
     collections::HashMap,
     env, fs,
@@ -669,6 +670,11 @@ const TESTS: &[Test] = &[
             Type("cd /\r"),
             Type("ls\r"),
             Serial("etc"),
+            // Each command is a file, and says what it needs in another one.
+            Type("cat /usr/share/needs/ls.needs\r"),
+            Serial("\r\ndirectories\r\n"),
+            Type("cmp /usr/bin/ls /usr/bin/wget\r"),
+            Serial("/usr/bin/wget\r\n\x1b[0m\x1b[?25hsh> "),
             // It isn't an error of the program.
             Type("false\r"),
             Serial("sh> false\r\n\x1b[0m\x1b[?25hsh> "),
@@ -1933,7 +1939,6 @@ const TARGET: &str = "x86_64-unknown-none";
 
 /// Builds the kernel and the user programs.
 fn build_guest(blood: bool, doom: bool) -> Result<()> {
-    make_system_disk(doom)?;
     build(PROGRAMS)?;
     build(EMBEDDED)?;
     if blood {
@@ -1943,6 +1948,7 @@ fn build_guest(blood: bool, doom: bool) -> Result<()> {
     if doom {
         build(&["doom"])?;
     }
+    make_system_disk(doom)?;
     build(&[&["kernel"], FIRST_PROGRAMS].concat())
 }
 
@@ -2343,24 +2349,58 @@ fn install(
 /// wait, it doesn't look at all.
 const MENU_WAIT: &str = "0.1";
 
-/// The files of `/usr`.
+/// The files of `/usr`: those of `image/usr`, the programs in `bin`, what each of them
+/// needs in `share/needs`, and the data for Doom.
 fn usr(doom: bool) -> Result<Vec<Entry>> {
     let mut all = entries(&root().join("image/usr"))?;
+    let mut add = |path: String, contents: Option<Vec<u8>>| {
+        // Something else may have made the directory.
+        if contents.is_some() || all.iter().all(|entry| entry.path != path) {
+            all.push(Entry { path, contents });
+        }
+    };
+    for directory in ["bin", "share", "share/needs"] {
+        add(directory.to_owned(), None);
+    }
+    let user = root().join("user");
+    let doom_program = doom.then_some("doom");
+    for name in PROGRAMS.iter().copied().chain(doom_program) {
+        let program = fs::read(
+            root()
+                .join("target")
+                .join(TARGET)
+                .join("release")
+                .join(name),
+        )?;
+        let needs = fs::read_to_string(user.join(name).join(format!("{name}.needs")))?;
+        let parsed = Needs::parse(&needs);
+        let parsed = parsed.map_err(|line| format!("{name}.needs: line {line} makes no sense"))?;
+        // The disk keeps the same contents only once.
+        let mut names: Vec<_> = parsed
+            .commands()
+            .map(|name| (name, needs.clone()))
+            .collect();
+        if names.is_empty() {
+            names.push((name, needs.clone()));
+        }
+        for (_, command) in COMMANDS.iter().filter(|(program, _)| *program == name) {
+            let needs = user.join(name).join(format!("{command}.needs"));
+            names.push((command, fs::read_to_string(needs)?));
+        }
+        for (name, needs) in names {
+            add(format!("bin/{name}"), Some(program.clone()));
+            add(format!("share/needs/{name}.needs"), Some(needs.into()));
+        }
+    }
     if doom {
         let data = freedoom(&root().join("target"))?;
-        let mut add = |path: &str, contents| {
-            all.push(Entry {
-                path: path.to_owned(),
-                contents,
-            })
-        };
-        if !root().join("image/usr/share").exists() {
-            add("share", None);
-        }
-        add("share/doom", None);
-        add("share/doom/freedoom1.wad", Some(fs::read(&data)?));
         let license = fs::read(data.with_file_name("COPYING.txt"))?;
-        add("share/doom/license.txt", Some(license));
+        add("share/doom".to_owned(), None);
+        add(
+            "share/doom/freedoom1.wad".to_owned(),
+            Some(fs::read(&data)?),
+        );
+        add("share/doom/license.txt".to_owned(), Some(license));
     }
     Ok(all)
 }
