@@ -79,11 +79,11 @@ pub const INSIDE: [&str; 18] = [
     "sound",
 ];
 
-pub const MAX_SERVICES: usize = 28;
+pub const MAX_SERVICES: usize = 30;
 /// How many [`Use`]s all of them can have together. The name server has room for that.
 pub const MAX_USES: usize = 192;
 /// How many openers a whole list can have.
-pub const MAX_OPENERS: usize = 8;
+pub const MAX_OPENERS: usize = 4;
 /// How many extras a service can have.
 pub const MAX_EXTRAS: usize = 24;
 /// The role of the service that has the directories.
