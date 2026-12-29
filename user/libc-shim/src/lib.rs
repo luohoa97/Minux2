@@ -32,6 +32,7 @@ mod status;
 mod stdio;
 mod stdlib;
 mod string;
+pub mod terminal;
 mod threads;
 mod tls;
 

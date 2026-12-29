@@ -8,5 +8,11 @@
 #define _IOR(type, number, argument) _IOC(2u, type, number, sizeof(argument))
 #define _IOWR(type, number, argument) _IOC(3u, type, number, sizeof(argument))
 
-/* Always fails. */
+#define TIOCGWINSZ 0x5413
+
+struct winsize {
+    unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel;
+};
+
+/* Only knows the request above, for a terminal. */
 int ioctl(int file, unsigned long request, ...);

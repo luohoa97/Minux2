@@ -247,11 +247,11 @@ const SHELL_PROGRAM: Service = Service {
     file: SHELL,
     loaded: None,
     argument: 0,
-    frames: 450,
+    frames: 1650,
     uses: USES_TERMINAL,
     shares: true,
     environment: &[("PROMPT", "sh> ")],
-    extras: &shell_extras(200),
+    extras: &shell_extras(1400),
     keep: Keep::Running,
     takes_users_along: false,
 };

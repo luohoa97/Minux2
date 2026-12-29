@@ -197,6 +197,10 @@ impl Stream {
             self.settle();
             self.is_writing = false;
         }
+        // Someone at a terminal says only once that there is no more.
+        if self.start == self.end && self.ended {
+            return false;
+        }
         if self.start < self.end {
             return true;
         }

@@ -549,7 +549,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Screen("Type help for a list of commands.\nsh> _"),
             Keys("h e l p ret"),
-            Screen("Ctrl-C ends a program.\nPrograms: snake hang printenv\nsh> _"),
+            Screen("Ctrl-C ends a program.\nPrograms: snake hang printenv toybox\nsh> _"),
             Keys("c l e a r ret"),
             // Wrong letters, fixed in the middle and at both ends.
             Keys("x c h o spc h i x home delete e end backspace shift-1"),
@@ -610,6 +610,15 @@ const TESTS: &[Test] = &[
             Serial("Score: 1     Best: 1     Game over"),
             Type("q"),
             Serial("\x1b[?1049l\x1b[0m\x1b[?25hsh> "),
+            // This one is C code. Control and U starts the line over, and D ends the
+            // input.
+            Type("toybox sort -r\r"),
+            // The shell would take what comes before this.
+            Serial("toybox sort -r\r\n"),
+            Type("pear\rappx\x7fle\rjunk\x15fig\r\x04"),
+            Serial("fig\r\npear\r\nfig\r\napple\r\n\x1b[0m\x1b[?25hsh> "),
+            Type("toybox seq 9\r"),
+            Serial("8\r\n9\r\n\x1b[0m\x1b[?25hsh> "),
             Type("exit\r"),
         ],
         ..Test::DEFAULT
@@ -1419,7 +1428,7 @@ const WESTON: &str = "weston";
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
-const PROGRAMS: &[&str] = &["snake", "hang", "printenv"];
+const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox"];
 
 const TARGET: &str = "x86_64-unknown-none";
 

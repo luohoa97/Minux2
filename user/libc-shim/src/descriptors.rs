@@ -11,6 +11,7 @@ use crate::{
     service,
     shared::Memory,
     sockets::Socket,
+    terminal,
 };
 use alloc::rc::Rc;
 use core::{
@@ -38,7 +39,7 @@ pub struct Open {
 }
 
 pub enum What {
-    /// Always at its end.
+    /// What someone types. Without a terminal, it's always at its end.
     Input,
     /// The program's output.
     Output,
@@ -302,7 +303,7 @@ unsafe fn read_at(
     // it, the compiler can't know.
     let bytes = || unsafe { slice::from_raw_parts_mut(to, length) };
     let count = match &open.what {
-        What::Input => 0,
+        What::Input => return terminal::read(bytes()),
         What::Output => return Err(Failure::NotOpen),
         What::Directory => return Err(Failure::IsDirectory),
         // SAFETY: the caller guarantees that there is room.
@@ -590,9 +591,14 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
     }
 }
 
+fn is_terminal(open: &Open) -> bool {
+    matches!(open.what, What::Input | What::Output) && terminal::is_there()
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn isatty(number: i32) -> i32 {
     match get(number) {
+        Ok(open) if is_terminal(&open) => return 1,
         Ok(_) => fail(Failure::NotTerminal),
         Err(why) => fail(why),
     };
@@ -614,8 +620,15 @@ pub fn copy_to_pages(number: i32, offset: i64, length: usize) -> Result<*mut u8,
     }
 }
 
-/// There are no special files.
+/// There are no special files, except for the terminal.
+///
+/// # Safety
+/// `argument` must be valid for what the request writes.
 #[unsafe(no_mangle)]
-extern "C" fn ioctl(_number: i32, _request: u64, _argument: *mut c_void) -> i32 {
-    set_errno(EBADF)
+unsafe extern "C" fn ioctl(number: i32, request: u64, argument: *mut c_void) -> i32 {
+    match get(number) {
+        // SAFETY: the caller guarantees it.
+        Ok(open) if is_terminal(&open) => unsafe { terminal::control(request, argument) },
+        _ => set_errno(EBADF),
+    }
 }
