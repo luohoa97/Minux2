@@ -18,14 +18,16 @@ use alloc::string::String;
 use answers::Answers;
 use askers::{Askers, State};
 use core::num::NonZeroU32;
-use permissions_core::{Record, list, parse, question};
+use permissions_core::{Record, list, parse, question, question_about};
 use rt::{
-    Endpoint, Extra, Log, Message, Notification, Received, clock,
+    Endpoint, Extra, Log, Message, Notification, Received,
+    accounts::Action,
+    clock,
     object::delete,
     permissions::{
-        ALLOWED, ANSWER, ASK, Answer, CONNECT, CONNECTION, DENIED, FORGET, GIVE, LIST, LOOK_EVERY,
-        MAX_TEXT, NO_ANSWER, OK, REFUSED, SEAL, Screen, TEXT, TO_ASK, TO_MANAGE, WAITING,
-        label_for, split_label,
+        ALLOWED, ANSWER, ASK, Answer, CONFIRM, CONNECT, CONNECTION, DENIED, FORGET, GIVE, LIST,
+        LOOK_EVERY, MAX_TEXT, NO_ANSWER, OK, REFUSED, SEAL, Screen, TEXT, TO_ASK, TO_CONFIRM,
+        TO_MANAGE, WAITING, label_for, split_label,
     },
     picker::{SHORT, bytes, words},
     reply_with,
@@ -104,7 +106,7 @@ impl Service {
         let Message { label, words } = request.message;
         let label = if request.badge & CONNECTION == 0 {
             match (label, unused.take()) {
-                (CONNECT, Some(notification)) if matches!(words[0], TO_ASK | TO_MANAGE) => {
+                (CONNECT, Some(notification)) if matches!(words[0], TO_ASK..=TO_CONFIRM) => {
                     let made = self.askers.add(words[0], Notification(notification))?;
                     send = made.map(|connection| (connection, rights::SEND | rights::GRANT));
                     is_new = true;
@@ -200,6 +202,23 @@ impl Service {
             // Whoever sent it only missed the reply.
             (TO_ASK, true, SEAL) => OK,
             (TO_ASK, true, ASK) => self.askers.ask(badge, number),
+            // Another one needs another connection, but the reply can have been late.
+            (TO_CONFIRM, _, CONFIRM) if asker.action.is_some() => OK,
+            (TO_CONFIRM, _, CONFIRM) => {
+                asker.action = Action::from_words(input);
+                if asker.action.is_none() {
+                    return REFUSED;
+                }
+                asker.states.push(State::Nothing);
+                self.askers.ask(badge, 0)
+            }
+            (TO_CONFIRM, _, ANSWER) => match asker.states.first() {
+                None | Some(State::Nothing) => REFUSED,
+                Some(State::Waiting(_)) => WAITING,
+                Some(State::Done(Answer::Allowed)) => ALLOWED,
+                Some(State::Done(Answer::Denied { .. })) => DENIED,
+                Some(State::Done(Answer::None)) => NO_ANSWER,
+            },
             (TO_ASK, true, ANSWER) => match asker.states.get(number) {
                 None | Some(State::Nothing) => REFUSED,
                 Some(State::Waiting(_)) => WAITING,
@@ -269,7 +288,17 @@ impl Service {
         let Some(asker) = self.askers.find(badge) else {
             return false;
         };
-        let (Some(program), want) = (&asker.program, &asker.wants[number]) else {
+        if let Some(action) = asker.action {
+            // Nobody remembers this answer: it's for this one time.
+            let shown = SCREEN.show(&question_about(action), Some(action));
+            if let Err(why) = shown {
+                let _ = LOG.line(format_args!("permissions: can't ask: {why:?}"));
+                asker.states[number] = State::Done(Answer::None);
+            }
+            return shown.is_ok();
+        }
+        let (Some(program), Some(want)) = (&asker.program, asker.wants.get(number)) else {
+            asker.states[number] = State::Done(Answer::None);
             return false;
         };
         let record = self.answers.find(&program.id);
@@ -278,7 +307,7 @@ impl Service {
             Some(false) => Answer::Denied { is_old: true },
             None => {
                 let text = question(program, want, record.as_ref()).unwrap_or_default();
-                match SCREEN.show(&text) {
+                match SCREEN.show(&text, None) {
                     Ok(()) => return true,
                     Err(why) => {
                         let _ = LOG.line(format_args!("permissions: can't ask: {why:?}"));

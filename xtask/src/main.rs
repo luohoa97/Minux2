@@ -6,6 +6,7 @@ mod cxx;
 mod disk;
 mod distro;
 mod fish;
+mod gtk;
 mod hatpak;
 mod keys;
 mod libraries;
@@ -258,6 +259,8 @@ struct Test {
     bus_test: bool,
     /// Whether it also has the test of Qt.
     qt_test: bool,
+    /// Whether it also has the programs that use GTK.
+    gtk: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -303,6 +306,7 @@ impl Test {
         cxx_test: false,
         bus_test: false,
         qt_test: false,
+        gtk: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -1213,6 +1217,57 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // Removing someone takes the user's password, typed into the prompt.
+        name: "accounts-confirm-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &["init: me is logged in", "accounts: wrong password for me"],
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("u s e r spc a d d spc b o b ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("ret"),
+            Terminal(489, 159, "The same again:\n  @minux  > _"),
+            Keys("c l e a r semicolon spc u s e r spc p a s s w o r d ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again:\n  @minux  > _"),
+            Keys("c l e a r semicolon spc u s e r spc r e m o v e spc b o b ret"),
+            Pixel(678, 493, 0x1a_1a_1a),
+            Keys("esc"),
+            Terminal(
+                489,
+                159,
+                "user: you didn't allow that, so nothing changed\n",
+            ),
+            Keys(
+                "c l e a r semicolon spc u s e r spc r e m o v e spc b o b semicolon spc u s e r ret",
+            ),
+            Pixel(678, 493, 0x1a_1a_1a),
+            Keys("n o ret"),
+            Log("accounts: wrong password for me"),
+            // It starts over with an empty field.
+            Pause(1000),
+            Keys("h i 1 ret"),
+            Terminal(
+                489,
+                159,
+                "* me               has a password, manages users\n  @minux",
+            ),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "power-button-run",
         slow: true,
         options: CONSOLE_OPTIONS,
@@ -1257,11 +1312,14 @@ const TESTS: &[Test] = &[
             Button(false),
             Terminal(280, 173, "> _"),
             Keys(
-                "c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s ret",
+                "c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s semicolon spc c l e a r semicolon spc e c h o spc 1 ret",
             ),
+            // Keys can get lost while a busy computer copies that.
+            Terminal(280, 173, "1\n"),
             Keys(
-                "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c l e a r ret",
+                "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c l e a r semicolon spc e c h o spc 2 ret",
             ),
+            Terminal(280, 173, "2\n"),
             Keys(
                 "n e t s u r f spc shift-7 spc dot slash c a t spc shift-d slash l spc shift-dot spc l semicolon spc p e r m i s s i o n s spc shift-dot shift-dot spc l ret",
             ),
@@ -1442,6 +1500,39 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // GNOME Text Editor makes a file, and the terminal can read it.
+        name: "gtk",
+        options: LABWC_OPTIONS,
+        gtk: true,
+        slow: true,
+        steps: &[
+            Log("init: ps2 is ready"),
+            Point(60, 60),
+            RightButton(true),
+            RightButton(false),
+            Pixel(125, 80, 0xfcfbfa),
+            Point(90, 72),
+            Button(true),
+            Button(false),
+            Terminal(280, 173, "> _"),
+            Keys("g n o m e minus t e x t minus e d i t o r spc h i dot t x t ret"),
+            // Its white page covers the terminal.
+            Pixel(640, 500, 0xff_ff_ff),
+            Keys("h e l l o"),
+            // It asks what to do with the changes, and this is the button to save them.
+            Keys("ctrl-q"),
+            Pixel(752, 480, 0x35_84_e4),
+            Point(752, 494),
+            Button(true),
+            Button(false),
+            Pixel(640, 500, 0x00_00_00),
+            Keys("c a t spc h i dot t x t ret"),
+            Terminal(280, 173, "\nhello\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         // The button for the settings in the menu.
         name: "lxqt-settings",
         options: WESTON_OPTIONS,
@@ -1491,6 +1582,45 @@ const TESTS: &[Test] = &[
             Button(false),
             // The panel is another program, and follows at once.
             Pixel(900, 790, 0x41_3e_3d),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // LXQt's notifications, asked for over the bus by their page in the settings.
+        name: "lxqt-notifications",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(396, 731),
+            Button(true),
+            Button(false),
+            Log("launcher: started lxqt-config"),
+            Pixel(354, 236, 0x3d_ae_e9),
+            Point(648, 246),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started lxqt-config-notificationd"),
+            Pixel(407, 251, 0x47_93_e8),
+            Point(458, 307),
+            Button(true),
+            Button(false),
+            Pixel(407, 307, 0x47_93_e8),
+            Point(699, 507),
+            Button(true),
+            Button(false),
+            // In the corner, in front of the wallpaper.
+            Pixel(1240, 745, 0xef_ef_ef),
             Quit,
         ],
         ..Test::AS_RUN
@@ -4278,7 +4408,8 @@ fn main() -> ExitCode {
                 What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
                 What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
                 What::Mode(Mode::Qt) => run_qt((cores, gpu)),
-                What::Mode(Mode::Lxqt) => run_lxqt((cores, gpu)),
+                What::Mode(Mode::Lxqt) => run_lxqt(false, (cores, gpu)),
+                What::Mode(Mode::Gtk) => run_lxqt(true, (cores, gpu)),
                 What::Image(file) => run_distro(&file, (cores, gpu)),
             },
             Task::Base => base(),
@@ -4304,6 +4435,7 @@ fn main() -> ExitCode {
                 title,
             } => hatpak::repository(&directory, &key, &title)
                 .map(|path| println!("{}", path.display())),
+            Task::Gtk => gtk::build(),
             Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
             Task::Toolchain => sysroot::archive()
                 .and_then(|()| toolchain::make())
@@ -4507,20 +4639,28 @@ fn run_qt(hardware: Hardware) -> Result<()> {
     )
 }
 
-/// LXQt in place of Weston.
-fn run_lxqt(hardware: Hardware) -> Result<()> {
+/// LXQt in place of Weston, and with it maybe the programs that use GTK 4.
+fn run_lxqt(gtk: bool, hardware: Hardware) -> Result<()> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
     let lxqt = lxqt::parts()?;
     lxqt.add_to_usr(&mut usr)?;
-    let title = format!("Minux with LXQt from {}", now()?);
+    let (name, title) = if gtk {
+        gtk::add_to_usr(&mut usr)?;
+        (
+            "minux-gtk",
+            format!("Minux with LXQt and GTK from {}", now()?),
+        )
+    } else {
+        ("minux-lxqt", format!("Minux with LXQt from {}", now()?))
+    };
     let mut system = system(LXQT, usr, None)?;
     lxqt.add_to_system(&mut system)?;
     system
         .boot
         .push((SERVICES.to_owned(), lxqt::SERVICES.into()));
     let offer = new_version(WESTON_OPTIONS, system, &title)?;
-    let (system, versions) = install("minux-lxqt", offer, "")?;
+    let (system, versions) = install(name, offer, "")?;
     let disk = root().join("disk.img");
     start(&system, versions, WESTON_OPTIONS, &disk, hardware)
 }
@@ -4891,6 +5031,9 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
+        if test.gtk {
+            gtk::add_to_usr(&mut usr)?;
+        }
         let mut add_program =
             |name: &str, program: PathBuf, needs: &str| add_program(&mut usr, name, program, needs);
         if test.c_example {

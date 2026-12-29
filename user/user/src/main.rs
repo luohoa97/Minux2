@@ -10,9 +10,10 @@ use core::ffi::{CStr, c_int, c_void};
 use minux_libc::text::{self, Text};
 use rt::{
     Endpoint,
-    accounts::{Accounts, Answer, MAX_NAME, MAX_PASSWORD, Name, flags},
+    accounts::{ADD, Accounts, Action, Answer, MAX_NAME, MAX_PASSWORD, Name, REMOVE, flags},
     line,
-    shell::ACCOUNTS,
+    permissions::{self, Confirmer},
+    shell::{ACCOUNTS, CONFIRM},
     start::{self, capability},
 };
 use zeroize::Zeroize;
@@ -69,7 +70,7 @@ fn do_it(user: User, results: Text, problems: Text) -> Outcome {
         }
         Some(UserAction::Remove { name, with_home }) => {
             let flags = given(flags::WITH_HOME, with_home);
-            explain(accounts.remove(checked(name)?, flags))
+            remove(accounts, checked(name)?, flags)
         }
     }
 }
@@ -113,7 +114,37 @@ fn add(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
         return explain(Ok(Answer::Exists));
     }
     let password = new_password(problems)?;
-    explain(accounts.add(name, password.bytes(), flags))
+    let what = ADD;
+    with_yes(Action { name, what, flags }, || {
+        accounts.add(name, password.bytes(), flags)
+    })
+}
+
+fn remove(accounts: Accounts, name: Name, flags: u64) -> Outcome {
+    let what = REMOVE;
+    with_yes(Action { name, what, flags }, || {
+        accounts.remove(name, flags)
+    })
+}
+
+/// Tries it. If the service wants to hear from the user first, this lets the system ask them,
+/// and tries again.
+fn with_yes(action: Action, change: impl Fn() -> Result<Answer, abi::Error>) -> Outcome {
+    let answer = change();
+    if answer != Ok(Answer::NotConfirmed) {
+        return explain(answer);
+    }
+    match confirm(action) {
+        Some(permissions::Answer::Allowed) => explain(change()),
+        Some(_) => Err("you didn't allow that, so nothing changed"),
+        None => explain(answer),
+    }
+}
+
+/// Nothing if this program can't get the user asked.
+fn confirm(action: Action) -> Option<permissions::Answer> {
+    let prompt = Confirmer(Endpoint(capability(CONFIRM).ok()?));
+    prompt.ask(action).ok()
 }
 
 fn change_password(accounts: Accounts, problems: Text) -> Outcome {
@@ -243,6 +274,8 @@ fn explain(answer: Result<Answer, abi::Error>) -> Outcome {
         Ok(Answer::TooMany) => "there are too many users",
         Ok(Answer::IsHere) => "you can't remove yourself",
         Ok(Answer::NotSaved) => "the disk doesn't take that, so nothing changed",
+        Ok(Answer::NotConfirmed) => "nothing here can ask you whether you want that",
+        Ok(Answer::TooOften) => "too many wrong passwords. Try it again later",
         Ok(Answer::HomeStays) => "the user is gone, but some of their files are still there",
         Err(_) => "the service for accounts doesn't answer",
     })
