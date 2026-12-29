@@ -32,6 +32,8 @@ const BLOOD_OPTIONS: &str = "argument=5";
 const CONSOLE_OPTIONS: &str = "argument=9";
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Doom has a lot to draw for an emulated CPU.
+const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// QEMU's exit codes for the kernel's `qemu::ExitCode` values.
 const SUCCESS: i32 = 33;
@@ -575,7 +577,32 @@ const TESTS: &[Test] = &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
             Window(SHELL.0, SHELL.1, "sh> _"),
+            // The title picture.
             Keys("d o o m ret"),
+            Pixel(418, 300, 0x28_54_1c),
+            // A new game starts with 50 bullets. This is part of the number.
+            Keys("esc ret ret ret"),
+            Pixel(700, 480, 0x38_38_38),
+            Pixel(144, 446, 0x5c_01_01),
+            // The pistol is up. One shot, so 49.
+            Pixel(418, 332, 0x80_01_01),
+            Keys("ctrl"),
+            Pixel(144, 446, 0x30_30_30),
+            Keys("f10"),
+            Keys("y"),
+            // The window is gone, and there was no error.
+            Pixel(700, 300, 0x2b_3a_4a),
+            Keys("p r o g r a m s ret"),
+            Window(
+                SHELL.0,
+                SHELL.1,
+                "sh> doom\nsh> programs\nNothing is running\nsh> _",
+            ),
+            // The memory is free again. This one ends with the shell.
+            Keys("d o o m ret"),
+            Pixel(418 + 56, 300 + 40, 0x28_54_1c),
+            Keys("alt-tab"),
+            Window(SHELL.0, SHELL.1, "Nothing is running\nsh> doom\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -899,7 +926,12 @@ fn run_test(test: &Test, iso: &Path) -> Result<()> {
         .stdout(Stdio::null())
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
-    let end = Instant::now() + TEST_TIMEOUT;
+    let end = Instant::now()
+        + if test.doom {
+            DOOM_TIMEOUT
+        } else {
+            TEST_TIMEOUT
+        };
 
     let mut monitor = qemu.stdin.take().expect("it's a pipe");
     let steps = test.steps.iter().try_for_each(|step| {
@@ -1313,7 +1345,12 @@ fn image(name: &str, options: &str, doom: bool) -> Result<PathBuf> {
     if doom {
         let program = target.join(TARGET).join("release/doom");
         fs::copy(program, files.join("boot/doom"))?;
-        fs::copy(freedoom(&target)?, files.join("boot").join(DOOM_DATA))?;
+        let data = freedoom(&target)?;
+        fs::copy(&data, files.join("boot").join(DOOM_DATA))?;
+        fs::copy(
+            data.with_file_name("COPYING.txt"),
+            files.join("boot/freedoom-license.txt"),
+        )?;
         modules.extend(["doom", DOOM_DATA]);
     }
     for file in ["limine-bios.sys", "limine-bios-cd.bin"] {

@@ -54,6 +54,8 @@ struct Game {
     window: Window,
     /// Whether the window shows the game, and not text.
     playing: bool,
+    /// Whether Doom just heard of a key that went down.
+    pressed: bool,
     /// The last text that Doom printed.
     text: [u8; MAX_TEXT],
     length: usize,
@@ -91,6 +93,7 @@ fn start() -> Result<(), Error> {
     let new = Game {
         window,
         playing: false,
+        pressed: false,
         text: [0; MAX_TEXT],
         length: 0,
     };
@@ -192,6 +195,11 @@ extern "C" fn DG_SetWindowTitle(_title: *const c_char) {}
 #[unsafe(no_mangle)]
 unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
     let next = game(|game| {
+        // Doom asks until there are no more, and then moves the game on by one
+        // step. A key that also went up by then would do nothing.
+        if core::mem::take(&mut game.pressed) {
+            return Ok(None);
+        }
         loop {
             match game.window.next_input()? {
                 None => return Ok(None),
@@ -201,6 +209,7 @@ unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
                 }
                 Some(Input::Key(number, down)) => {
                     if let Some(key) = doom_key(number) {
+                        game.pressed = down;
                         return Ok(Some((key, down)));
                     }
                 }
