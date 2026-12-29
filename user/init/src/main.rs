@@ -367,7 +367,7 @@ impl Init {
         // of which a long list needs more.
         let mut total = 96;
         for (i, service) in services.iter().enumerate() {
-            total += service.frames + 2;
+            total += service.frames + abi::TABLE_FRAMES + 2;
             let is_new = !services[..i].iter().any(|s| s.loaded == service.loaded);
             if let Some(file) = service.loaded.and_then(|name| files.find(name))
                 && is_new
@@ -389,7 +389,7 @@ impl Init {
                     Keep::WhenAsked => State::Stopped,
                     _ => State::Waiting,
                 },
-                region: make_region(memory, service.frames)?,
+                region: make_region(memory, service.frames + abi::TABLE_FRAMES)?,
                 endpoint_region,
                 endpoint: make(endpoint_region, kind::ENDPOINT)?,
                 thread: 0,
