@@ -15,7 +15,7 @@ use rt::{
     object::{Status, copy, delete, make, make_region, narrow, reset, status, watch},
     service::PING,
 };
-use services::{Extra, Service};
+use services::{Extra, Keep, Service};
 
 rt::entry!(main);
 
@@ -80,11 +80,13 @@ struct Init {
 fn main(argument: usize) -> u64 {
     let (regions, list) = (argument as u64 >> 32, argument as u32);
     let services = match list {
-        0 | 7 => services::CONSOLE,
+        0 => services::CONSOLE,
         1 => services::NORMAL,
         2 => services::CRASHES,
         4 | 5 => services::BLOOD,
         6 => services::HANGS,
+        7 => services::TYPING,
+        8 => services::ONE_SHELL,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
@@ -180,7 +182,7 @@ impl Init {
             self.start_what_can()?;
             let busy = |r: &Running| r.state != State::Stopped;
             let mut once = self.services.iter().zip(&self.running);
-            let done = once.all(|(s, r)| s.restart || !r.as_ref().is_some_and(busy));
+            let done = once.all(|(s, r)| s.keep != Keep::Once || !r.as_ref().is_some_and(busy));
             // Also wait for services that crash whenever they start.
             let settled = self.running.iter().flatten();
             let settled = !settled.clone().any(|r| r.state == State::Starting);
@@ -270,7 +272,7 @@ impl Init {
         let running = *self.running(i);
         let runs = matches!(running.state, State::Starting | State::Ready);
         // If it ended, there is an event for that.
-        if !service.restart || !runs || status(running.thread)? != Status::Running {
+        if service.keep != Keep::Answering || !runs || status(running.thread)? != Status::Running {
             return Ok(false);
         }
         if running.state == State::Starting {
@@ -326,7 +328,7 @@ impl Init {
                 let keep = rights::SEND | rights::GRANT;
                 let badge = client_badge(client);
                 let endpoint = copy(self.running(provider).endpoint, keep, badge)?;
-                names::register(Endpoint(admin), badge, used.role, endpoint)?;
+                names::register(Endpoint(admin), badge, used.role, endpoint, service.shares)?;
                 delete(endpoint)?;
             }
         }
@@ -350,13 +352,16 @@ impl Init {
     fn clean_up(&mut self, i: usize, why: fmt::Arguments) -> Result<(), Error> {
         let service = &self.services[i];
         let running = self.running(i);
+        // Someone left the shell, for example. That's no crash.
+        let meant_to =
+            service.keep == Keep::Running && status(running.thread)? == Status::Exited(0);
         delete(running.thread)?;
         reset(running.region)?;
-        if !service.restart {
+        if service.keep == Keep::Once {
             running.state = State::Stopped;
             log!("init: {} finished: {why}", service.name);
-        } else if running.restarts < MAX_RESTARTS {
-            running.restarts += 1;
+        } else if meant_to || running.restarts < MAX_RESTARTS {
+            running.restarts += u32::from(!meant_to);
             running.state = State::Waiting;
             log!("init: restarting {}: {why}", service.name);
         } else {

@@ -20,6 +20,8 @@ struct Entry {
     client: u64,
     name: Name,
     service: u64,
+    /// What the client may do with the service.
+    rights: u8,
 }
 
 struct Names {
@@ -55,15 +57,20 @@ fn answer(names: &mut Names, request: Received) -> (u64, Option<(u64, u8)>) {
         message: Message { label, words },
         capability,
     } = request;
-    let [a, b, client, _] = words;
+    let [a, b, client, share] = words;
     let name = Name([a, b]);
     match (label, capability) {
         (REGISTER, Some(service)) if badge == ADMIN => {
             if let Some(entry) = names.entries.iter_mut().find(|e| e.is_none()) {
+                let rights = match share {
+                    0 => rights::SEND,
+                    _ => rights::SEND | rights::GRANT,
+                };
                 *entry = Some(Entry {
                     client,
                     name,
                     service,
+                    rights,
                 });
                 return (OK, None);
             }
@@ -76,7 +83,7 @@ fn answer(names: &mut Names, request: Received) -> (u64, Option<(u64, u8)>) {
         (LOOKUP, None) => {
             let mut all = names.entries.iter().flatten();
             return match all.find(|e| e.client == badge && e.name == name) {
-                Some(entry) => (OK, Some((entry.service, rights::SEND))),
+                Some(entry) => (OK, Some((entry.service, entry.rights))),
                 None => (NOT_FOUND, None),
             };
         }

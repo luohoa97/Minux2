@@ -190,6 +190,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "shell"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
+
+[[package]]
+name = "snake"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "snake-game",
+]
+
+[[package]]
+name = "snake-game"
+version = "0.1.0"
+
+[[package]]
 name = "tests"
 version = "0.1.0"
 dependencies = [
