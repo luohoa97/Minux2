@@ -6,8 +6,10 @@ mod disk;
 mod distro;
 mod fish;
 mod keys;
+mod libraries;
 mod network;
 mod oci;
+mod qt;
 mod sound;
 mod sysroot;
 mod versions;
@@ -190,6 +192,8 @@ struct Test {
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
     cxx_test: bool,
+    /// Whether it also has the test of Qt.
+    qt_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -226,6 +230,7 @@ impl Test {
         c_example: false,
         services: None,
         cxx_test: false,
+        qt_test: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -1077,6 +1082,31 @@ const TESTS: &[Test] = &[
             Serial("cat: nothing: No such file or directory\r\n"),
             Type("rm -f /etc/hostname\r"),
             Serial("rm: "),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // A window from Qt, with its mouse and keyboard.
+        name: "qt",
+        options: WESTON_OPTIONS,
+        qt_test: true,
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Point(1200, 780),
+            Terminal(139, 159, "> _"),
+            Keys("q t minus t e s t ret"),
+            Pixel(841, 250, 0xe0_c0_40),
+            Point(841, 100),
+            Button(true),
+            Button(false),
+            Pixel(841, 250, 0x40_80_e0),
+            Keys("shift-h i spc shift-m i n u x ret"),
+            Pixel(841, 250, 0x40_c0_60),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2738,7 +2768,11 @@ fn verify() -> Result<()> {
 
 /// Runs the tests whose name contains `name`.
 fn test(name: &str) -> Result<()> {
-    let tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    let mut tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    if name.is_empty() && !qt::is_built() {
+        println!("Leaving out the test of Qt. `cargo xtask test qt` builds Qt first.");
+        tests.retain(|test| !test.qt_test);
+    }
     check(Command::new(env!("CARGO")).current_dir(root()).args([
         "test",
         "--quiet",
@@ -2866,6 +2900,9 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         };
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
+        }
+        if test.qt_test {
+            add_program("qt-test", qt::test_program()?, "user/qt/test/qt-test.needs")?;
         }
         if test.cxx_test {
             add_program(
@@ -4085,7 +4122,8 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     if hash != sha256 {
         return Err(format!("{url} has SHA-256 {hash}, expected {sha256}").into());
     }
-    if url.ends_with(".zip") {
+    // Python packages are those too.
+    if url.ends_with(".zip") || url.ends_with(".whl") {
         ZipArchive::new(fs::File::open(&archive)?)?.extract(dir)?;
     } else {
         check(

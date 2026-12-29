@@ -1,0 +1,357 @@
+//! Builds Qt for Minux, and programs that use it. That takes a while the first time, so it
+//! only happens for what needs it.
+//!
+//! Qt runs programs of its own while it's being built. Those are for this computer, so they
+//! need its own C++ compiler. Everything for Minux comes from the same Clang as the rest.
+
+use crate::{Result, check, download, fish::output, libraries, root, sysroot};
+use build_c::clang::{LLVM_VERSION, tool};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const VERSION: &str = "6.11.2";
+const SHA256: &str = "06cd7aa6b3ab19cb5a1664a2891ef0df960f78c97fa31b80b1d6d7ee70688414";
+
+/// From Python's package index, which has builds that run on every Linux.
+const CMAKE: &str = "https://files.pythonhosted.org/packages/fe/82/22f487c08968f1d3251f1afbe2dc2261f1bf3f92d99297f664868526a16c/cmake-4.5.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl";
+const CMAKE_SHA256: &str = "5e0d6b0a0e2a1feef1d9e6d5b902cc50778adffd5f1b0117981a50da08cb01cb";
+const NINJA: &str = "https://files.pythonhosted.org/packages/6e/53/ebfed7b689c338dd8ebeec9c0730c8d56821292f14e2536e5f3ef1a05744/ninja-1.13.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl";
+const NINJA_SHA256: &str = "65a24341b5ac09fcadcc37082660be40a94174e51a937fabf6e2cae26225fa2c";
+
+/// For both builds of Qt.
+const SETTINGS: &[&str] = &[
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DBUILD_SHARED_LIBS=OFF",
+    "-DQT_BUILD_EXAMPLES=OFF",
+    "-DQT_BUILD_TESTS=OFF",
+    "-DQT_GENERATE_SBOM=OFF",
+    "-DFEATURE_glib=OFF",
+    "-DFEATURE_icu=OFF",
+    "-DFEATURE_network=OFF",
+    "-DFEATURE_printsupport=OFF",
+    "-DFEATURE_sql=OFF",
+    "-DFEATURE_testlib=OFF",
+    // It draws in memory, without a graphics card.
+    "-DINPUT_opengl=no",
+];
+
+/// Only for the programs that run on this computer.
+const HOST_SETTINGS: &[&str] = &[
+    "-DFEATURE_gui=OFF",
+    "-DFEATURE_wayland=ON",
+    "-DFEATURE_qtwaylandscanner=ON",
+    // What this computer has shouldn't matter.
+    "-DFEATURE_system_pcre2=OFF",
+    "-DFEATURE_system_zlib=OFF",
+    "-DFEATURE_zstd=OFF",
+];
+
+/// Only for Minux.
+const MINUX_SETTINGS: &[&str] = &[
+    "-DQT_QMAKE_TARGET_MKSPEC=minux-clang",
+    "-DQT_QPA_DEFAULT_PLATFORM=wayland",
+    // Otherwise it only looks for the keyboard library on systems that it knows.
+    "-DQT_FIND_ALL_PACKAGES_ALWAYS=ON",
+    "-DFEATURE_pkg_config=ON",
+    "-DFEATURE_wayland=ON",
+    "-DFEATURE_waylandscanner=ON",
+    "-DFEATURE_wayland_server=OFF",
+    "-DFEATURE_xkbcommon=ON",
+    "-DFEATURE_fontconfig=ON",
+    "-DFEATURE_system_freetype=ON",
+    "-DFEATURE_system_harfbuzz=ON",
+    "-DFEATURE_system_png=ON",
+    "-DFEATURE_system_zlib=ON",
+    "-DFEATURE_dbus=OFF",
+    // It starts programs in ways that Minux doesn't have.
+    "-DFEATURE_process=OFF",
+    // Programs here share no memory or locks by name.
+    "-DFEATURE_sharedmemory=OFF",
+    "-DFEATURE_systemsemaphore=OFF",
+    // Other ways to a screen and a keyboard.
+    "-DFEATURE_eglfs=OFF",
+    "-DFEATURE_evdev=OFF",
+    "-DFEATURE_libinput=OFF",
+    "-DFEATURE_linuxfb=OFF",
+    "-DFEATURE_vnc=OFF",
+    "-DFEATURE_vulkan=OFF",
+    "-DFEATURE_xcb=OFF",
+    // The same as for all of our C code.
+    "-DFEATURE_glibc_fortify_source=OFF",
+    "-DFEATURE_intelcet=OFF",
+    "-DFEATURE_reduce_relocations=OFF",
+    "-DFEATURE_relro_now_linker=OFF",
+    "-DFEATURE_stack_protector=OFF",
+    "-DFEATURE_trivial_auto_var_init_pattern=OFF",
+];
+
+/// Everything that programs with Qt are built with.
+struct Tools {
+    cmake: PathBuf,
+    ninja: PathBuf,
+    /// Has `wayland-scanner`.
+    programs: PathBuf,
+    /// A sysroot in which only what changed gets a new time, so that Ninja builds only
+    /// what needs it.
+    sysroot: PathBuf,
+    /// Qt for Minux.
+    qt: PathBuf,
+    host: PathBuf,
+}
+
+/// Builds the program of the test, and returns where it is.
+pub fn test_program() -> Result<PathBuf> {
+    let tools = tools()?;
+    // Beside the Qt that it was built with.
+    let build = tools.qt.with_file_name("test");
+    let source = root().join("user/qt/test");
+    tools.configure_program(&source, &build)?;
+    tools.build(&build, &[])?;
+    let program = build.join("qt-test");
+    let stripped = build.join("qt-test-stripped");
+    check(
+        Command::new(sysroot::rust_tool("rust-objcopy")?)
+            .arg("--strip-all")
+            .arg(&program)
+            .arg(&stripped),
+    )?;
+    Ok(stripped)
+}
+
+/// Whether Qt was built here before, so that it doesn't take long.
+pub fn is_built() -> bool {
+    directory().join("built").exists()
+}
+
+fn directory() -> PathBuf {
+    root().join("target/qt")
+}
+
+/// Gets or builds what is missing.
+fn tools() -> Result<Tools> {
+    let target = root().join("target");
+    let cmake = download(&target.join("cmake-4.5.2"), CMAKE, CMAKE_SHA256)?;
+    let ninja = download(&target.join("ninja-1.13.2"), NINJA, NINJA_SHA256)?;
+    let source = source(&target)?;
+
+    let sysroot = directory().join("sysroot");
+    let new = sysroot::make()?;
+    libraries::add(&new)?;
+    update(&new, &sysroot)?;
+
+    // Settings of an older build could stay in CMake's cache, so another build gets
+    // another directory.
+    let mut hash = Sha256::new();
+    for setting in [SETTINGS, HOST_SETTINGS, MINUX_SETTINGS].concat() {
+        hash.update(setting);
+    }
+    hash.update(source.to_string_lossy().as_bytes());
+    hash.update(LLVM_VERSION);
+    hash.update(tool("clang").to_string_lossy().as_bytes());
+    let hash = format!("{:x}", hash.finalize());
+    let place = directory().join(&hash[..8]);
+    let tools = Tools {
+        cmake: cmake.join("cmake/data/bin/cmake"),
+        ninja: ninja.join("ninja-1.13.2.data/scripts/ninja"),
+        programs: directory().join("programs"),
+        sysroot,
+        qt: place.join("minux"),
+        host: place.join("host"),
+    };
+    build_scanner(&tools.programs)?;
+
+    if !tools.host.join("built").exists() {
+        println!("Building Qt's own tools, which takes a few minutes the first time");
+        let mut command = tools.cmake(&source, &tools.host);
+        command.args(SETTINGS).args(HOST_SETTINGS);
+        quietly(&mut command, &tools.host)?;
+        tools.build(&tools.host, &["host_tools"])?;
+        fs::write(tools.host.join("built"), "")?;
+    }
+    if !tools.qt.join("configured").exists() {
+        println!("Building Qt for Minux, which takes some more");
+        tools.configure(&source, &tools.qt, &[SETTINGS, MINUX_SETTINGS].concat())?;
+        fs::write(tools.qt.join("configured"), "")?;
+    }
+    tools.build(&tools.qt, &[])?;
+    fs::write(directory().join("built"), "")?;
+    Ok(tools)
+}
+
+impl Tools {
+    fn cmake(&self, source: &Path, build: &Path) -> Command {
+        let mut command = Command::new(&self.cmake);
+        command
+            .args(["-G", "Ninja", "-Wno-dev", "-S"])
+            .arg(source)
+            .arg("-B")
+            .arg(build)
+            .arg(format!("-DCMAKE_MAKE_PROGRAM={}", self.ninja.display()));
+        self.with_programs(&mut command);
+        command
+    }
+
+    /// Prepares a build of a program for Minux, which finds Qt with this toolchain file.
+    fn configure_program(&self, source: &Path, build: &Path) -> Result<()> {
+        let mut command = self.cmake(source, build);
+        command.arg("-DCMAKE_BUILD_TYPE=Release").arg(format!(
+            "-DCMAKE_TOOLCHAIN_FILE={}/lib/cmake/Qt6/qt.toolchain.cmake",
+            self.qt.display()
+        ));
+        quietly(&mut command, build)
+    }
+
+    /// Prepares the build of Qt for Minux.
+    fn configure(&self, source: &Path, build: &Path, settings: &[&str]) -> Result<()> {
+        let mut command = self.cmake(source, build);
+        command
+            .arg(format!(
+                "-DCMAKE_TOOLCHAIN_FILE={}/share/cmake/minux.cmake",
+                self.sysroot.display()
+            ))
+            .arg(format!("-DQT_HOST_PATH={}", self.host.display()))
+            .arg(format!(
+                "-DQT_HOST_PATH_CMAKE_DIR={}/lib/cmake",
+                self.host.display()
+            ))
+            .args(settings);
+        quietly(&mut command, build)
+    }
+
+    fn build(&self, build: &Path, targets: &[&str]) -> Result<()> {
+        let mut command = Command::new(&self.ninja);
+        command.arg("--quiet").arg("-C").arg(build).args(targets);
+        self.with_programs(&mut command);
+        check(&mut command)
+    }
+
+    /// Finds our programs first, and only libraries for Minux.
+    fn with_programs(&self, command: &mut Command) {
+        // The toolchain file only says `clang`, which has to be the same one as always.
+        let clang = tool("clang");
+        let mut path = vec![self.programs.clone()];
+        path.extend(clang.parent().map(Path::to_path_buf));
+        path.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        // Only a path with a `:` in it can't be in there, and then CMake finds no Clang.
+        let path = std::env::join_paths(path).unwrap_or_default();
+        command
+            .env("PATH", path)
+            // Qt's tools complain about others.
+            .env("LC_ALL", "C.UTF-8")
+            .env("PKG_CONFIG_LIBDIR", self.sysroot.join("lib/pkgconfig"))
+            .env_remove("PKG_CONFIG_PATH")
+            // The flags of whoever builds this are for something else.
+            .env_remove("CFLAGS")
+            .env_remove("CXXFLAGS")
+            .env_remove("LDFLAGS");
+    }
+}
+
+/// Runs CMake, which says a lot. That goes to a file, unless something is wrong.
+fn quietly(command: &mut Command, build: &Path) -> Result<()> {
+    fs::create_dir_all(build)?;
+    let result = command.output()?;
+    let text = [result.stdout, result.stderr].concat();
+    let log = build.join("configure.log");
+    fs::write(&log, &text)?;
+    if result.status.success() {
+        return Ok(());
+    }
+    eprintln!("{}", String::from_utf8_lossy(&text));
+    Err(format!("CMake failed, see {}", log.display()).into())
+}
+
+/// Builds `wayland-scanner` for this computer. It turns descriptions of protocols into C.
+fn build_scanner(programs: &Path) -> Result<()> {
+    let program = programs.join("wayland-scanner");
+    if program.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(programs)?;
+    let wayland = root().join("user/libwayland");
+    let expat = root().join("user/expat");
+    let mut command = Command::new("cc");
+    command
+        .args(["-O2", "-D_GNU_SOURCE", "-Wno-deprecated-declarations", "-o"])
+        .arg(&program);
+    for include in ["source/src", "config/generated"] {
+        command.arg("-I").arg(wayland.join(include));
+    }
+    for include in ["config", "source"] {
+        command.arg("-I").arg(expat.join(include));
+    }
+    for file in ["scanner.c", "wayland-util.c"] {
+        command.arg(wayland.join("source/src").join(file));
+    }
+    for file in ["random_getentropy", "xcs", "xmlparse", "xmlrole", "xmltok"] {
+        command.arg(expat.join("source").join(file).with_extension("c"));
+    }
+    check(&mut command)?;
+    output(Command::new(&program).arg("--version")).map(|_| ())
+}
+
+/// Downloads the pinned release once, and changes what `minux.patch` says.
+fn source(target: &Path) -> Result<PathBuf> {
+    let patch = root().join("user/qt/minux.patch");
+    let hash = format!("{:x}", Sha256::digest(fs::read(&patch)?));
+    let dir = target.join(format!("qtbase-{VERSION}-{}", &hash[..8]));
+    let source = dir.join(format!("qtbase-{VERSION}"));
+    let done = dir.join("patched");
+    if done.exists() {
+        return Ok(source);
+    }
+    println!("Downloading Qt {VERSION}, about 65 MB");
+    download(
+        &dir,
+        &format!("https://github.com/qt/qtbase/archive/refs/tags/v{VERSION}.tar.gz"),
+        SHA256,
+    )?;
+    check(
+        Command::new("git")
+            .current_dir(&source)
+            .arg("apply")
+            .arg(&patch)
+            // It would take the paths as those of our repository.
+            .env("GIT_CEILING_DIRECTORIES", &dir),
+    )?;
+    fs::write(done, "")?;
+    Ok(source)
+}
+
+/// Makes a directory the same as another one, without touching files that already are.
+fn update(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    let mut names = BTreeSet::new();
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        names.insert(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            update(&entry.path(), &target)?;
+            continue;
+        }
+        let new = fs::read(entry.path())?;
+        if fs::read(&target).ok().as_ref() != Some(&new) {
+            fs::write(target, new)?;
+        }
+    }
+    for entry in fs::read_dir(to)? {
+        let entry = entry?;
+        if names.contains(&entry.file_name()) {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
