@@ -26,7 +26,7 @@ use core::{
 };
 use easton_core::cursor;
 use libc_shim::{
-    connections,
+    connections, files,
     modules::{self, Symbol},
 };
 use libwayland as _;
@@ -59,6 +59,18 @@ unsafe extern "C" {
         count: *mut c_int,
         arguments: *mut *mut c_char,
     ) -> c_int;
+    fn minux_background_init(
+        compositor: *mut c_void,
+        count: *mut c_int,
+        arguments: *mut *mut c_char,
+    ) -> c_int;
+}
+
+/// Where Weston finds its settings, only in the memory of this program.
+macro_rules! config {
+    () => {
+        "/etc/weston.ini"
+    };
 }
 
 /// What Weston loads by name. It only knows its own backends, and the headless one has
@@ -70,9 +82,14 @@ static MODULES: &[Symbol] = &[
         address: minux_backend_init as *const c_void,
     },
     Symbol {
-        module: "kiosk-shell.so",
+        module: "desktop-shell.so",
         name: "wet_shell_init",
         address: wet_shell_init as *const c_void,
+    },
+    Symbol {
+        module: "background.so",
+        name: "wet_module_init",
+        address: minux_background_init as *const c_void,
     },
 ];
 
@@ -95,6 +112,7 @@ fn run(driver: u64) -> Result<i32, Error> {
     DISPLAY.0.replace(Some((pixels, flipper)));
     connections::allow(ENDPOINT, driver)?;
     modules::set(MODULES);
+    files::add(config!(), include_bytes!("../weston.ini")).map_err(|_| Error::OutOfMemory)?;
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
 
     let width = format!("--width={}", size.width);
@@ -103,8 +121,9 @@ fn run(driver: u64) -> Result<i32, Error> {
         "weston",
         "--backend=headless",
         "--renderer=pixman",
-        "--shell=kiosk",
-        "--no-config",
+        "--shell=desktop",
+        "--modules=background.so",
+        concat!("--config=", config!()),
         // Nothing could turn the screen off.
         "--idle-time=0",
         &width,

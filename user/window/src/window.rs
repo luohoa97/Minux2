@@ -215,8 +215,13 @@ impl Window {
     }
 
     /// Closes the window. The rest goes when the program ends.
+    ///
+    /// The surface goes too, because only then does Weston give the keyboard to the
+    /// window behind.
     pub fn close(&mut self) -> Result<(), Error> {
         self.request(TOPLEVEL, toplevel::DESTROY, &[])?;
+        self.request(XDG_SURFACE, xdg_surface::DESTROY, &[])?;
+        self.request(SURFACE, surface::DESTROY, &[])?;
         self.connection.flush()
     }
 

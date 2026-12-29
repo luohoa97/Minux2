@@ -108,10 +108,10 @@ Which program is the compositor is up to init's service list, so another one can
 
 ## Weston
 
-`cargo xtask run weston` starts Weston instead of Easton. Programs don't notice the difference, and init's service list decides which one runs. It's the kiosk shell, which puts every window in the middle, with these limits:
+`cargo xtask run weston` starts Weston instead of Easton. Programs don't notice the difference, and init's service list decides which one runs. It's the desktop shell, so windows can be dragged by their titles. Its settings are in `user/weston/weston.ini`, which is part of the program. It has these limits:
 
-- Windows can't be moved. Weston's desktop shell can do that, but it needs Cairo, which isn't ported yet.
-- There is no `weston.ini`, no Xwayland, and nothing to start programs from except the shell.
+- There is no panel, and the background is one color. Weston has a program for both, but it needs Cairo, which isn't ported yet.
+- There is no Xwayland, and nothing to start programs from except the shell.
 - It draws with Pixman, on the CPU.
 
 ## Doom

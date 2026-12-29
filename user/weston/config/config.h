@@ -31,3 +31,4 @@
 #define LIBWESTON_MODULEDIR "/usr/lib/libweston-16"
 
 #define WESTON_NATIVE_BACKEND "headless"
+#define WESTON_SHELL_CLIENT "weston-desktop-shell"
