@@ -13,6 +13,7 @@ use crate::{
     descriptors::{Open, What},
     events::{ERROR, HANG_UP, IN, OUT, wait_until_ready},
     files::Failure,
+    gpu::Picture,
     heap, news,
     shared::Memory,
     sockets::Queue,
@@ -30,7 +31,7 @@ use core::{
 use rt::{
     Endpoint, Extra, Message, clock,
     compositor::{
-        CONNECT, FRAME, OK, POOL, RECEIVE, RING_FRAMES, Receiver, STREAM, Sender, WAKE,
+        CONNECT, FRAME, OK, PICTURE, POOL, RECEIVE, RING_FRAMES, Receiver, STREAM, Sender, WAKE,
         memories_sent, program_side,
     },
     loader::add_tables,
@@ -317,6 +318,23 @@ impl Link {
         }
     }
 
+    /// The compositor refuses if it doesn't use the graphics card.
+    fn send_picture(&self, picture: &Picture) -> Result<(), Failure> {
+        let request = Message {
+            label: PICTURE,
+            ..Message::default()
+        };
+        let extra = Extra {
+            // Not for passing on.
+            send: Some((picture.capability(), rights::SEND)),
+            accept: false,
+        };
+        match self.pages.endpoint.call_with(request, extra) {
+            Ok(answer) if answer.message.label == OK => Ok(()),
+            _ => Err(Failure::NotSupported),
+        }
+    }
+
     /// Gets what the compositor sent: a copy of memory that belongs to this program, or
     /// a stream to write to.
     fn take(&self) -> Result<Rc<Open>, Failure> {
@@ -438,6 +456,10 @@ impl Link {
         for open in with {
             let memory = match &open.what {
                 What::Memory(memory) => memory,
+                What::Picture(picture) => {
+                    self.send_picture(picture)?;
+                    continue;
+                }
                 _ if open.can_write => {
                     let [number, _] = self.call(STREAM, [0; 3])?;
                     self.streams.read_to(number, open.clone());

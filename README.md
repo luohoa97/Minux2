@@ -205,12 +205,12 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 
 ## The screen
 
-Weston and labwc don't touch the screen themselves. They draw a whole frame in their own memory, and tell the driver `gpu` what changed. It shows all of that at once. `user/rt/src/gpu.rs` describes how they talk.
+Weston and labwc don't touch the screen themselves. They draw a whole frame in their own memory, and tell the driver `gpu` what changed. It shows all of that at once. With `--gpu` the graphics card draws the frame instead, see below. `user/rt/src/gpu.rs` describes how they talk.
 
 - With QEMU's virtio-gpu, the desktop is as large as QEMU's window, and follows it when you change its size. `cargo xtask run` uses it if your QEMU has `virtio-vga`, which some systems keep in a package of its own.
 - Without it, the driver uses the picture that the bootloader set up through VESA or UEFI. That works on every computer, but the size stays the same.
 - Only the compositor can call the driver, and the driver never tells anyone what is on the screen. If it crashes, or after `service restart gpu`, the compositor hands it a new picture and all programs go on.
-- The desktop itself is drawn on the CPU. Programs can draw in 3D, see below.
+- The desktop is drawn on the CPU, unless you start Minux with `--gpu`, see below.
 
 Easton and the modes without windows still use the bootloader's picture directly.
 
@@ -228,14 +228,15 @@ The triangle is a real program from Weston, which knows nothing about Minux. Esc
 
 - The commands are those of [virgl](https://docs.mesa3d.org/drivers/virgl.html): OpenGL, more or less. The driver passes them on to QEMU, which gives them to your computer's OpenGL. `user/rt/src/gpu3d.rs` has the calls.
 - OpenGL comes from Mesa, unchanged. It asks for the file `/dev/dri/renderD128`, as on Linux, and `user/libc/src/gpu.rs` stands in for Linux's driver. Programs in C find it by `pkg-config` as `egl`, `glesv2` and `gbm`. OpenGL without the ES works too, but only through `eglGetProcAddress`.
-- The compositors can't use the GPU's pictures yet. So Mesa copies each one back to memory first, which takes a while for a large window.
+- Weston and labwc draw the desktop with the GPU too, and use the pictures of programs right there. Nothing gets copied to memory. A picture is a file, as on Linux, with a capability inside that stands for only that picture. Whoever gets it can use that one until they close it, also if its owner ended before.
+- A compositor needs `gpu gpu` in the list of services, `frames` for Mesa, and a stack of 4 MB, which `minux_libc::stack::run` makes. If it can't open the card, it draws on the CPU as before.
 - Without `--gpu`, `eglInitialize` fails, and programs have to draw on the CPU.
 - A program needs a line `gpu` in its `.needs` file. Each one has a connection of its own, and can't reach the pictures or the memory of others. When it ends, the driver throws away everything it had.
 - The commands go through your computer's virglrenderer, which has to read them safely. That is more trust than the 2D screen needs, and one reason why it's off unless you ask for it.
 - All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
-- If the driver crashes, programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
+- If the driver crashes while the GPU draws the desktop, Weston or labwc starts again, and all windows close. Without `--gpu`, they stay. Programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
 
-The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` runs the triangle. All need a GPU or Xvfb, and are left out otherwise. The first two also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
+The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` and `labwc-egl` run the triangle on a desktop that the GPU draws. All need a GPU or Xvfb, and are left out otherwise. `fish-gpu` and `weston-gpu` also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
 
 ## labwc
 
