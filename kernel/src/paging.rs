@@ -13,6 +13,9 @@ const WRITE_COMBINING: u64 = 1 << 3 | 1 << 7;
 /// The CPU ignores this bit. It marks memory that no object is made of, so nothing
 /// counts its uses. The direct map may not cover it.
 const NO_OBJECT: u64 = 1 << 9;
+/// The CPU ignores this one too. The program had the right to write to the frame when it
+/// mapped it, whatever it may do with the page now.
+const MAY_WRITE: u64 = 1 << 10;
 const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
 
@@ -32,6 +35,8 @@ pub enum Access {
     Read,
     ReadWrite,
     Execute,
+    /// For a program's page that it may not use now.
+    None,
     /// Uncached read and write, for device registers.
     Device,
     /// The same, for programs.
@@ -45,8 +50,9 @@ pub enum Access {
 impl Access {
     const fn bits(self) -> u64 {
         PRESENT
+            | self.user_bit()
             | match self {
-                Self::Read => NO_EXECUTE,
+                Self::Read | Self::None => NO_EXECUTE,
                 Self::ReadWrite => WRITABLE | NO_EXECUTE,
                 Self::Execute => 0,
                 Self::Device => WRITABLE | UNCACHED | NO_EXECUTE,
@@ -54,6 +60,12 @@ impl Access {
                 Self::Screen => WRITABLE | WRITE_COMBINING | NO_OBJECT | NO_EXECUTE,
                 Self::File => NO_OBJECT | NO_EXECUTE,
             }
+    }
+
+    /// Without this bit, only the kernel could use a page, and it never uses those of
+    /// programs. So the page keeps its frame, and the program can't touch it.
+    const fn user_bit(self) -> u64 {
+        if matches!(self, Self::None) { 0 } else { USER }
     }
 }
 
@@ -220,9 +232,65 @@ impl AddressSpace {
             if entry.read_volatile() & PRESENT != 0 {
                 return Err(MapError::AlreadyMapped);
             }
-            entry.write_volatile(frame.address() | access.bits() | user_bit(page));
+            entry.write_volatile(frame.address() | access.bits() & (!USER | user_bit(page)));
         }
         Ok(())
+    }
+
+    /// Remembers that a program may write to a page that was just mapped, if it wants to.
+    pub fn allow_writing(&mut self, page: u64) {
+        if let Some(entry) = self.last_entry(page) {
+            // SAFETY: the entry is in a table this owns, and the CPU ignores the bit.
+            unsafe { entry.write_volatile(entry.read_volatile() | MAY_WRITE) };
+        }
+    }
+
+    /// Whether a program's page can have this access. None if nothing is mapped there.
+    pub fn allows(&self, page: u64, access: Access) -> Option<bool> {
+        // SAFETY: the entry is in a table this owns.
+        let value = unsafe { self.last_entry(page)?.read_volatile() };
+        let writes = matches!(access, Access::ReadWrite);
+        Some(value & NO_OBJECT == 0 && (!writes || value & MAY_WRITE != 0))
+    }
+
+    /// Changes what a program may do with a page that is mapped. The caller must flush what
+    /// CPUs know about it.
+    ///
+    /// # Safety
+    /// [`Self::allows`] must have said yes.
+    pub unsafe fn protect(&mut self, page: u64, access: Access) {
+        let entry = self.last_entry(page).expect("the caller checked it");
+        // SAFETY: the entry is in a table this owns, and the frame stays the same.
+        unsafe {
+            let kept = entry.read_volatile() & (ADDRESS | MAY_WRITE);
+            entry.write_volatile(kept | access.bits());
+        }
+    }
+
+    /// Moves a program's page. The caller must flush what CPUs know about the old one.
+    ///
+    /// # Safety
+    /// [`Self::allows`] must have said yes for `from`, and `to` must be free.
+    pub unsafe fn move_page(&mut self, from: u64, to: u64, access: Access) {
+        let old = self.last_entry(from).expect("the caller checked it");
+        let new = self.find_entry(to).expect("the caller checked it");
+        // SAFETY: the entries are in tables this owns. Only one of them has the frame
+        // afterwards, so the number of its users stays right.
+        unsafe {
+            let kept = old.read_volatile() & (ADDRESS | MAY_WRITE);
+            old.write_volatile(0);
+            new.write_volatile(kept | access.bits());
+        }
+    }
+
+    /// Whether a page could be mapped here right away.
+    pub fn is_free(&self, page: u64) -> Result<(), MapError> {
+        let entry = self.find_entry(page).map_err(|_| MapError::NoTable)?;
+        // SAFETY: the entry is in a table this owns.
+        match unsafe { entry.read_volatile() } & PRESENT {
+            0 => Ok(()),
+            _ => Err(MapError::AlreadyMapped),
+        }
     }
 
     /// Adds the next page table that a page needs.
@@ -268,7 +336,7 @@ impl AddressSpace {
         }
         // SAFETY: the entry is in a table this owns.
         let value = unsafe { self.last_entry(address)?.read_volatile() };
-        if value & NO_OBJECT != 0 {
+        if value & NO_OBJECT != 0 || value & USER == 0 {
             return None;
         }
         Some((value & ADDRESS) + address % FRAME_SIZE)

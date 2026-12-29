@@ -26,6 +26,14 @@ cargo xtask toolchain # the same for programs in Rust
 cargo xtask test snake # only the tests with this in their name
 ```
 
+`cargo xtask --help` lists all of this, and `cargo xtask run --help` what `run` can start. For completions in fish, also of the names of all tests, run this once, and again when there is something new:
+
+```fish
+cargo xtask completions >~/.config/fish/conf.d/minux.fish
+```
+
+To add an option to `cargo xtask`, add a field to the types in `xtask/src/cli.rs`. The help, the errors and the completions come from those.
+
 `run` gives Minux 2 GB of memory and four CPUs, or as many as your computer has if that's fewer, and boots into fish in a window. Type `snake` or `doom` to play, or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Programs get your computer's time zone in the environment variable `TZ`, unless `/etc/localtime` is missing. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
 `run` also connects Minux to the internet, through QEMU. Try `ping example.com`, `curl https://example.com/` or `netsurf example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `curl` and `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but they can't follow a link to any other. The browser, `netsurf`, can reach every public computer, but none in your own network. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it. One test builds a C program, for which it needs `make`. The test of Qt needs a C++ compiler for your own computer, such as `g++`, and `pkgconf` or `pkg-config`, and builds all of Qt the first time, which takes about ten minutes. So `cargo xtask test` leaves it out until Qt was built once, by `cargo xtask test qt` or `cargo xtask run qt`. The second one boots Minux with that window: type `qt-test` in the terminal.

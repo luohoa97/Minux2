@@ -7,8 +7,8 @@ use rt::{
     loader::{Child, WINDOW, read_shared, write_shared},
     object::{
         Status, acknowledge, bind, copy, copy_to, delete, frame_address, make, make_region, map,
-        map_registers, map_table, narrow, port_read, port_read_32, port_write, port_write_16,
-        port_write_32, region_at, reset, status, unmap, watch,
+        map_registers, map_table, move_pages, narrow, port_read, port_read_32, port_write,
+        port_write_16, port_write_32, protect, region_at, reset, status, unmap, watch,
     },
     syscall,
 };
@@ -341,6 +341,16 @@ pub fn files(t: &mut Tests, first: u64, count: u64) {
     check(map(init::SPACE, mine, 0), Err(Error::AlreadyMapped));
     // SAFETY: it's mapped, and nobody can change it.
     check(unsafe { (WINDOW as *const [u8; 4]).read() }, *b"\x7fELF");
+    // It stays as it is, and where it is.
+    for access in [access::READ, access::READ_WRITE, access::EXECUTE] {
+        // SAFETY: these must fail.
+        unsafe {
+            let error = protect(init::SPACE, WINDOW, 1, access);
+            check(error, Err(Error::MissingRight));
+            let error = move_pages(init::SPACE, WINDOW, WINDOW + FRAME_SIZE, 1, access);
+            check(error, Err(Error::MissingRight));
+        }
+    }
     // SAFETY: nothing uses the page anymore.
     ok(unsafe { unmap(init::SPACE, WINDOW) });
 
