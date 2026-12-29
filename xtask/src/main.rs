@@ -1882,12 +1882,15 @@ const TESTS: &[Test] = &[
             Log("launcher: started featherpad"),
             Log("launcher: lxqt-runner ended"),
             Pixel(800, 400, 0xff_ff_ff),
+            // It takes no keys right away.
+            Pause(2000),
             Keys("ctrl-q"),
             Log("launcher: featherpad ended"),
             Keys("meta_l-ret"),
             Terminal(280, 157, "> _"),
-            Keys("ctrl-shift-v"),
-            Terminal(280, 157, "> 42_"),
+            // What fish colors can't be read here.
+            Keys("e c h o spc ctrl-shift-v ret"),
+            Terminal(280, 157, "\n42\n"),
             Quit,
         ],
         ..Test::AS_RUN
