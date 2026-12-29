@@ -1,6 +1,6 @@
 # Minux
 
-A small x86-64 microkernel in Rust. It's at milestone 1 of 8: it boots, prints to the serial port and reports panics.
+A small x86-64 microkernel in Rust. It's at milestone 2 of 8: it boots, prints to the serial port, handles CPU exceptions and counts timer ticks.
 
 ## Run it
 

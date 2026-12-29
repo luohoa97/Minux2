@@ -1,12 +1,15 @@
 #![no_std]
 #![no_main]
 
+mod gdt;
 mod limine;
 mod panic;
 mod port;
 mod qemu;
 mod selftest;
 mod serial;
+mod timer;
+mod trap;
 
 /// Entry point. Limine enters here in 64-bit mode with interrupts off, on a
 /// 64 KiB stack.
@@ -24,12 +27,25 @@ extern "C" fn kmain() -> ! {
         "bootloader does not support the requested Limine base revision"
     );
 
+    // SAFETY: this is the only call to each, in the order they need, and Limine
+    // enters the kernel with interrupts off.
+    unsafe {
+        gdt::init();
+        trap::init();
+        timer::init();
+    }
+
     if let Some(name) = limine::cmdline().and_then(|c| c.strip_prefix("test=")) {
         selftest::run(name);
     }
 
-    println!("nothing left to do, halting");
-    halt()
+    while timer::ticks() < timer::TICKS_PER_SECOND {
+        trap::wait_for_interrupt();
+    }
+    println!("the timer has ticked {} times, idling", timer::ticks());
+    loop {
+        trap::wait_for_interrupt();
+    }
 }
 
 /// Stops the CPU for good.
