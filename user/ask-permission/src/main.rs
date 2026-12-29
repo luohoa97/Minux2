@@ -4,6 +4,10 @@
 //!
 //! It shows one question at a time. Without one, it only waits for calls. It has nothing
 //! that it could give anyone, and doesn't know who asks.
+//!
+//! Before a dangerous [`Action`], it also asks the service for accounts whether it's the user
+//! who answers. That one decides, and doesn't say how it knows. Without its yes, the action
+//! can't happen, whatever this program says.
 
 #![no_std]
 #![no_main]
@@ -15,7 +19,7 @@ use alloc::{ffi::CString, string::String, vec::Vec};
 use cairo as _;
 use core::{
     cell::RefCell,
-    ffi::{c_char, c_int},
+    ffi::{CStr, c_char, c_int},
     num::NonZeroU32,
     ptr::null,
 };
@@ -24,6 +28,7 @@ use minux_libc::{compositor::use_compositor, files};
 use pixman as _;
 use rt::{
     Endpoint, Log, Message, Received,
+    accounts::{Accounts, Action, Answer, flags},
     names::look_up,
     object::delete,
     permissions::{
@@ -33,6 +38,8 @@ use rt::{
     picker::{SHORT, bytes},
     reply,
     service::{self, CALLS, EXTRAS},
+    shell::ACCOUNTS,
+    start::capability,
 };
 
 rt::entry!(main);
@@ -48,6 +55,8 @@ const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 4);
 struct Prompt {
     /// What the service sent so far.
     text: Vec<u8>,
+    /// What the question is about, if the user has to prove that it's them.
+    action: Option<Action>,
     /// The label that says how the question went.
     state: u64,
     /// A line of the text for C code.
@@ -62,6 +71,7 @@ unsafe impl Sync for Shared {}
 
 static PROMPT: Shared = Shared(RefCell::new(Prompt {
     text: Vec::new(),
+    action: None,
     state: NO_ANSWER,
     line: None,
 }));
@@ -127,6 +137,7 @@ impl Prompt {
             }
             // The same again while it's there only means that the reply was late.
             ASK => {
+                self.action = Action::from_words(words);
                 self.state = WAITING;
                 OK
             }
@@ -181,6 +192,38 @@ extern "C" fn prompt_answer(answer: c_int) {
         _ => NO_ANSWER,
     };
     with(|prompt| prompt.finish(answer));
+}
+
+fn accounts() -> Option<Accounts> {
+    capability(ACCOUNTS).ok().map(Endpoint).map(Accounts)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn prompt_needs_password() -> bool {
+    let is_dangerous = with(|prompt| prompt.action.is_some());
+    let has_password = |accounts: Accounts| {
+        let mut all = accounts.list();
+        let here = all.find(|listed| listed.flags & flags::IS_HERE != 0);
+        here.is_some_and(|listed| listed.flags & flags::HAS_PASSWORD != 0)
+    };
+    is_dangerous && accounts().is_some_and(has_password)
+}
+
+/// # Safety
+/// `password` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn prompt_check(password: *const c_char) -> c_int {
+    let Some(action) = with(|prompt| prompt.action) else {
+        return 0;
+    };
+    // SAFETY: the caller guarantees it.
+    let password = unsafe { CStr::from_ptr(password) }.to_bytes();
+    match accounts().map(|accounts| accounts.confirm(action, password)) {
+        Some(Ok(Answer::Done)) => 0,
+        Some(Ok(Answer::WrongPassword)) => 1,
+        Some(Ok(Answer::TooOften)) => 2,
+        _ => 3,
+    }
 }
 
 /// Answers calls as long as they come one right after the other.

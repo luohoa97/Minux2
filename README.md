@@ -459,8 +459,8 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 | Command | What it does |
 | --- | --- |
 | `user` | Shows all users |
-| `user add NAME` | Asks for a password and adds a user with an empty home. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already |
-| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too |
+| `user add NAME` | Asks for a password and adds a user with an empty home. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
+| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too. Minux asks you first |
 | `user password` | Changes your own password. An empty one means none |
 | `logout` | Ends all your programs and shows the login screen. So does the last button in the panel, which asks first |
 
@@ -468,6 +468,8 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 - Only one user is logged in at a time. To switch, log out first.
 - The accounts service, `user/accounts/`, has the list of users, in `/var/lib/accounts`, where no program of a user can reach it. Of a password, it only keeps an Argon2id hash. It decides who may do what, and init only starts the desktop when it says so.
 - Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home, by removing its user and adding the name again `--with-home`. Only encryption will stop that.
+- Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds.
+- After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`, and it starts over when the computer does.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
 - **Homes aren't encrypted yet.** Whoever has `disk.img` can read all of them. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.

@@ -13,17 +13,18 @@ extern crate alloc;
 mod files;
 
 use abi::Error;
-use accounts_core::{Accounts, Hash, Home, SALT};
+use accounts_core::{Accounts, Attempts, Hash, Home, SALT};
 use alloc::{string::String, vec::Vec};
 use core::num::NonZeroU32;
 use files::Disk;
 use rt::{
     Endpoint, Log, Message, Received,
     accounts::{
-        ADD, Answer, CHECK, ENTER, FOR_USER, FORGET, LIST, LOG_OUT, LOGIN_SCREEN, Listed,
-        MAX_PASSWORD, NEW, Name, PIECE, REMOVE, SET_PASSWORD, Sessions, User, flags, piece,
+        ADD, Action, Answer, CHECK, CONFIRM, ENTER, FOR_USER, FORGET, LIST, LOG_OUT, LOGIN_SCREEN,
+        Listed, MAX_PASSWORD, NEW, Name, PIECE, PROMPT, REMOVE, SET_PASSWORD, Sessions, User,
+        flags, piece,
     },
-    random, reply,
+    clock, random, reply,
     service::{self, CALLS, EXTRAS},
     shell::{MEMORY, SESSIONS, SPACE},
     start::capability,
@@ -42,6 +43,9 @@ const HOMES: Endpoint = Endpoint(EXTRAS + 2);
 const MOMENT: NonZeroU32 = NonZeroU32::new(100).unwrap();
 /// How long it then waits for calls, before it asks init again.
 const PAUSE: NonZeroU32 = NonZeroU32::new(5).unwrap();
+
+/// How long a yes counts, in milliseconds. The program that waits for it goes on at once.
+const FRESH: u64 = 10_000;
 
 fn main(_: usize) -> u64 {
     match run() {
@@ -80,6 +84,8 @@ fn run() -> Result<core::convert::Infallible, Error> {
         accounts,
         here: here.map(|user| user.name),
         checked: None,
+        confirmed: None,
+        attempts: Attempts::default(),
         password: Password::default(),
         new: Password::default(),
         untold: false,
@@ -147,6 +153,9 @@ struct Service {
     here: Option<Name>,
     /// Whose password the login screen just had.
     checked: Option<Name>,
+    /// What the user said yes to in the prompt, and until when that counts.
+    confirmed: Option<(Action, u64)>,
+    attempts: Attempts,
     password: Password,
     new: Password,
     /// Whether init has yet to hear who is there.
@@ -161,8 +170,8 @@ impl Service {
 
     fn answer(&mut self, request: &Received) -> Message {
         let message = &request.message;
-        let is_login_screen = request.badge == LOGIN_SCREEN;
-        if !is_login_screen && request.badge != FOR_USER {
+        let from = request.badge;
+        if !matches!(from, LOGIN_SCREEN | FOR_USER | PROMPT) {
             return only(Answer::NotAllowed);
         }
         match message.label & 0xffff {
@@ -187,14 +196,15 @@ impl Service {
         let new = core::mem::take(&mut self.new);
         let name = Name::from_words(message.words);
         let flags = message.words[2];
-        let answer = match (message.label, is_login_screen) {
+        let answer = match (message.label, from) {
             (FORGET, _) => Ok(()),
-            (CHECK, true) => self.check(name, &password),
-            (ENTER, true) => self.enter(),
-            (LOG_OUT, false) => self.log_out(),
-            (SET_PASSWORD, false) => self.set_password(&password, &new),
-            (ADD, false) => self.add(name.as_str(), &new, flags),
-            (REMOVE, false) => self.remove(name.as_str(), flags),
+            (CHECK, LOGIN_SCREEN) => self.check(name, &password),
+            (ENTER, LOGIN_SCREEN) => self.enter(),
+            (CONFIRM, PROMPT) => self.confirm(message.words, &password),
+            (LOG_OUT, FOR_USER) => self.log_out(),
+            (SET_PASSWORD, FOR_USER) => self.set_password(&password, &new),
+            (ADD, FOR_USER) => self.add(name.as_str(), &new, flags),
+            (REMOVE, FOR_USER) => self.remove(name.as_str(), flags),
             _ => Err(Answer::NotAllowed),
         };
         only(answer.err().unwrap_or(Answer::Done))
@@ -219,17 +229,48 @@ impl Service {
 
     fn check(&mut self, name: Name, password: &Password) -> Result<(), Answer> {
         self.checked = None;
+        self.is_user(name, password)?;
+        self.checked = Some(name);
+        Ok(())
+    }
+
+    /// The only place that decides whether someone is this user. All who ask share the same
+    /// limit, and none of them learns how this knows.
+    fn is_user(&mut self, name: Name, password: &Password) -> Result<(), Answer> {
         let accounts = self.accounts.as_ref().ok_or(Answer::Unknown)?;
         let account = accounts.find(name.as_str()).ok_or(Answer::Unknown)?;
+        if !self.attempts.may_try(name, clock()) {
+            return Err(Answer::TooOften);
+        }
         if !account.lets_in(&password.0) {
             let _ = LOG.line(format_args!(
                 "accounts: wrong password for {}",
                 account.name
             ));
+            self.attempts.was_wrong(name, clock());
             return Err(Answer::WrongPassword);
         }
-        self.checked = Some(name);
+        self.attempts.forget(name);
         Ok(())
+    }
+
+    fn confirm(&mut self, words: [u64; 4], password: &Password) -> Result<(), Answer> {
+        self.confirmed = None;
+        let action = Action::from_words(words).ok_or(Answer::BadName)?;
+        self.is_user(self.here.ok_or(Answer::NotAllowed)?, password)?;
+        self.confirmed = Some((action, clock() + FRESH));
+        Ok(())
+    }
+
+    /// A yes counts once, and only for exactly this.
+    fn needs_yes(&mut self, action: Action) -> Result<(), Answer> {
+        if !action.is_dangerous() {
+            return Ok(());
+        }
+        match self.confirmed.take() {
+            Some((yes, until)) if yes == action && clock() < until => Ok(()),
+            _ => Err(Answer::NotConfirmed),
+        }
     }
 
     fn enter(&mut self) -> Result<(), Answer> {
@@ -244,6 +285,7 @@ impl Service {
     fn log_out(&mut self) -> Result<(), Answer> {
         self.here.take().ok_or(Answer::NotAllowed)?;
         self.checked = None;
+        self.confirmed = None;
         self.untold = true;
         Ok(())
     }
@@ -272,11 +314,7 @@ impl Service {
 
     fn set_password(&mut self, old: &Password, new: &Password) -> Result<(), Answer> {
         let who = self.caller()?;
-        let accounts = self.accounts.as_ref().ok_or(Answer::NotSaved)?;
-        let account = accounts.find(&who).ok_or(Answer::Unknown)?;
-        if !account.lets_in(&old.0) {
-            return Err(Answer::WrongPassword);
-        }
+        self.is_user(Name::new(&who), old)?;
         let hash = hash(new)?;
         // An encrypted home needs its key wrapped with the new password here, before the list
         // changes.
@@ -287,11 +325,16 @@ impl Service {
         let who = self.caller()?;
         let accounts = self.accounts.as_ref().ok_or(Answer::NotSaved)?;
         accounts.may_add(&who, name)?;
-        let hash = hash(password)?;
         let has_home = self.disk.has_home(name);
         if has_home && flags & flags::WITH_HOME == 0 {
             return Err(Answer::HomeExists);
         }
+        self.needs_yes(Action {
+            name: Name::new(name),
+            what: ADD,
+            flags,
+        })?;
+        let hash = hash(password)?;
         // An encrypted home gets made here instead.
         if !has_home && let Err(why) = self.disk.make_home(name) {
             let _ = LOG.line(format_args!("accounts: can't make a home: {why:?}"));
@@ -307,7 +350,17 @@ impl Service {
 
     fn remove(&mut self, name: &str, flags: u64) -> Result<(), Answer> {
         let who = self.caller()?;
+        // Nobody gets asked about something that can't work.
+        let mut accounts = self.accounts.clone().ok_or(Answer::NotSaved)?;
+        accounts.remove(&who, name)?;
+        let action = Action {
+            name: Name::new(name),
+            what: REMOVE,
+            flags,
+        };
+        self.needs_yes(action)?;
         self.change(|accounts| accounts.remove(&who, name).map(|_| ()))?;
+        self.attempts.forget(action.name);
         if flags & flags::WITH_HOME == 0 || !self.disk.has_home(name) {
             return Ok(());
         }

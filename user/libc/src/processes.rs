@@ -45,8 +45,8 @@ use rt::{
     permissions, picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, ACCOUNTS, CALLS, COMPOSITOR, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY, NETWORK,
-        PERMISSIONS, PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
+        self, ACCOUNTS, CALLS, COMPOSITOR, CONFIRM, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY,
+        NETWORK, PERMISSIONS, PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
     },
     start::{self, Builder, Full, Mode, Needs, Network, Want},
 };
@@ -1008,14 +1008,18 @@ fn start_in(
         let _ = delete(connection);
         result?;
     }
-    if needs.permissions
-        && let Ok(service) = start::capability(PERMISSIONS)
-        && let Ok(connection) =
-            permissions::connect(Endpoint(service), permissions::TO_MANAGE, supply)
-    {
-        let result = give(PERMISSIONS, connection, rights::SEND);
-        let _ = delete(connection);
-        result?;
+    for (name, needed, purpose) in [
+        (PERMISSIONS, needs.permissions, permissions::TO_MANAGE),
+        (CONFIRM, needs.confirm, permissions::TO_CONFIRM),
+    ] {
+        if needed
+            && let Ok(service) = start::capability(PERMISSIONS)
+            && let Ok(connection) = permissions::connect(Endpoint(service), purpose, supply)
+        {
+            let result = give(name, connection, rights::SEND);
+            let _ = delete(connection);
+            result?;
+        }
     }
     for (name, rights) in files_for(needs, command)? {
         // It may be gone by now.

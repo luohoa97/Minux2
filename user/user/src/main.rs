@@ -9,9 +9,10 @@ use core::ffi::{c_int, c_void};
 use minux_libc::text::{self, Text};
 use rt::{
     Endpoint,
-    accounts::{Accounts, Answer, MAX_NAME, MAX_PASSWORD, Name, flags},
+    accounts::{ADD, Accounts, Action, Answer, MAX_NAME, MAX_PASSWORD, Name, REMOVE, flags},
     line,
-    shell::ACCOUNTS,
+    permissions::{self, Confirmer},
+    shell::{ACCOUNTS, CONFIRM},
     start::{self, capability},
 };
 use zeroize::Zeroize;
@@ -139,14 +140,36 @@ impl<'a> Change<'a> {
         }
         let name = Name::new(self.name);
         if !self.adds {
-            return explain(accounts.remove(name, self.flags));
+            return self.with_yes(name, || accounts.remove(name, self.flags));
         }
         if accounts.list().any(|listed| listed.user.name == name) {
             return explain(Ok(Answer::Exists));
         }
         let password = new_password(problems)?;
-        explain(accounts.add(name, password.bytes(), self.flags))
+        self.with_yes(name, || accounts.add(name, password.bytes(), self.flags))
     }
+
+    /// Tries it. If the service wants to hear from the user first, this lets the system ask
+    /// them, and tries again.
+    fn with_yes(&self, name: Name, change: impl Fn() -> Result<Answer, abi::Error>) -> Outcome {
+        let answer = change();
+        if answer != Ok(Answer::NotConfirmed) {
+            return explain(answer);
+        }
+        let what = if self.adds { ADD } else { REMOVE };
+        let flags = self.flags;
+        match confirm(Action { name, what, flags }) {
+            Some(permissions::Answer::Allowed) => explain(change()),
+            Some(_) => Err("you didn't allow that, so nothing changed"),
+            None => explain(answer),
+        }
+    }
+}
+
+/// Nothing if this program can't get the user asked.
+fn confirm(action: Action) -> Option<permissions::Answer> {
+    let prompt = Confirmer(Endpoint(capability(CONFIRM).ok()?));
+    prompt.ask(action).ok()
 }
 
 fn change_password(accounts: Accounts, problems: Text) -> Outcome {
@@ -276,6 +299,8 @@ fn explain(answer: Result<Answer, abi::Error>) -> Outcome {
         Ok(Answer::TooMany) => "there are too many users",
         Ok(Answer::IsHere) => "you can't remove yourself",
         Ok(Answer::NotSaved) => "the disk doesn't take that, so nothing changed",
+        Ok(Answer::NotConfirmed) => "nothing here can ask you whether you want that",
+        Ok(Answer::TooOften) => "too many wrong passwords. Try it again later",
         Ok(Answer::HomeStays) => "the user is gone, but some of their files are still there",
         Err(_) => "the service for accounts doesn't answer",
     })

@@ -1163,6 +1163,57 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // Removing someone takes the user's password, typed into the prompt.
+        name: "accounts-confirm-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &["init: me is logged in", "accounts: wrong password for me"],
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("u s e r spc a d d spc b o b ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("ret"),
+            Terminal(489, 159, "The same again:\n  @minux  > _"),
+            Keys("c l e a r semicolon spc u s e r spc p a s s w o r d ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again:\n  @minux  > _"),
+            Keys("c l e a r semicolon spc u s e r spc r e m o v e spc b o b ret"),
+            Pixel(678, 493, 0x1a_1a_1a),
+            Keys("esc"),
+            Terminal(
+                489,
+                159,
+                "user: you didn't allow that, so nothing changed\n",
+            ),
+            Keys(
+                "c l e a r semicolon spc u s e r spc r e m o v e spc b o b semicolon spc u s e r ret",
+            ),
+            Pixel(678, 493, 0x1a_1a_1a),
+            Keys("n o ret"),
+            Log("accounts: wrong password for me"),
+            // It starts over with an empty field.
+            Pause(1000),
+            Keys("h i 1 ret"),
+            Terminal(
+                489,
+                159,
+                "* me               has a password, manages users\n  @minux",
+            ),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "power-button-run",
         slow: true,
         options: CONSOLE_OPTIONS,
@@ -1207,11 +1258,14 @@ const TESTS: &[Test] = &[
             Button(false),
             Terminal(280, 173, "> _"),
             Keys(
-                "c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s ret",
+                "c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s semicolon spc c l e a r semicolon spc e c h o spc 1 ret",
             ),
+            // Keys can get lost while a busy computer copies that.
+            Terminal(280, 173, "1\n"),
             Keys(
-                "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c l e a r ret",
+                "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c l e a r semicolon spc e c h o spc 2 ret",
             ),
+            Terminal(280, 173, "2\n"),
             Keys(
                 "n e t s u r f spc shift-7 spc dot slash c a t spc shift-d slash l spc shift-dot spc l semicolon spc p e r m i s s i o n s spc shift-dot shift-dot spc l ret",
             ),

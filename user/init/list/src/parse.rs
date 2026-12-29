@@ -400,6 +400,7 @@ fn read_line<'a>(
                 "power" => Extra::Power,
                 "accounts" => Extra::Accounts,
                 "log-in" => Extra::LogIn,
+                "confirm" => Extra::Confirm,
                 "sessions" => Extra::Sessions,
                 "virtio-interrupt" => Extra::VirtioInterrupt,
                 "dma" => Extra::Dma,
