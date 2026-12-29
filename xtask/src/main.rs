@@ -1152,7 +1152,7 @@ const TESTS: &[Test] = &[
             Point(90, 72),
             Button(true),
             Button(false),
-            Terminal(280, 170, "> _"),
+            Terminal(280, 173, "> _"),
             Quit,
         ],
         doom: true,
@@ -1322,6 +1322,51 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // The button for the settings in the menu.
+        name: "lxqt-settings",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(396, 731),
+            Button(true),
+            Button(false),
+            Log("launcher: started lxqt-config"),
+            // The one page that is about looks.
+            Pixel(354, 236, 0x3d_ae_e9),
+            Point(368, 246),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started lxqt-config-appearance"),
+            Pixel(580, 402, 0xff_ff_dc),
+            // Its list of themes, where the light one is chosen.
+            Point(397, 325),
+            Button(true),
+            Button(false),
+            Pixel(700, 481, 0x3c_8c_e6),
+            Point(573, 228),
+            Button(true),
+            Button(false),
+            Pixel(700, 229, 0x46_93_e7),
+            Point(888, 597),
+            Button(true),
+            Button(false),
+            // The panel is another program, and follows at once.
+            Pixel(900, 790, 0x00_29_3e),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "lxqt",
         options: WESTON_OPTIONS,
         network: Wire::Fake,
@@ -1335,22 +1380,22 @@ const TESTS: &[Test] = &[
             Point(14, 784),
             Button(true),
             Button(false),
-            Pixel(470, 284, 0x30_8c_c6),
+            Pixel(470, 284, 0x3c_8c_e6),
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 154, "> _"),
+            Terminal(280, 157, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
-            Terminal(280, 154, "\nhi"),
+            Terminal(280, 157, "\nhi"),
             // The browser, from its category in the menu.
             Point(14, 784),
             Button(true),
             Button(false),
-            Pixel(470, 284, 0x30_8c_c6),
+            Pixel(470, 284, 0x3c_8c_e6),
             Point(380, 357),
             Button(true),
             Button(false),
-            Pixel(470, 357, 0x30_8c_c6),
+            Pixel(470, 357, 0x3c_8c_e6),
             // Only the favorites have a second line.
             Pixel(55, 320, 0xef_ef_ef),
             Point(80, 284),
@@ -2077,40 +2122,40 @@ const TESTS: &[Test] = &[
         output: &["init: fish finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(280, 170, "> _"),
-            // By its title. The terminal gets the click, and asks labwc to move it.
-            Point(640, 151),
+            Terminal(280, 173, "> _"),
+            // By its title, which labwc draws.
+            Point(640, 155),
             Button(true),
             Pause(500),
-            Point(600, 130),
-            Point(540, 101),
-            Terminal(180, 120, "> _"),
+            Point(600, 134),
+            Point(540, 105),
+            Terminal(180, 123, "> _"),
             Button(false),
-            // By its corner. The frame around it is gray.
-            Point(908, 608),
+            // By its corner. That makes its title longer.
+            Point(908, 610),
             Button(true),
             Pause(500),
-            Point(1000, 650),
-            Point(1050, 670),
-            Pixel(1049, 400, 0xcccccc),
+            Point(1000, 652),
+            Point(1050, 672),
+            Pixel(950, 105, 0xe1_de_db),
             Button(false),
-            Terminal(180, 120, "> _"),
-            // Minimizes it, with the second entry of its menu.
+            Terminal(180, 123, "> _"),
+            // Minimizes it, with the first entry of its menu.
             Keys("alt-spc"),
-            Pixel(173, 200, 0xfcfbfa),
+            Pixel(180, 200, 0xfcfbfa),
             Keys("down ret"),
-            Pixel(1049, 400, 0x000000),
+            Pixel(950, 105, 0x00_00_00),
             // And back.
             Keys("alt-tab"),
-            Pixel(1049, 400, 0xcccccc),
-            Terminal(180, 120, "> _"),
+            Pixel(950, 105, 0xe1_de_db),
+            Terminal(180, 123, "> _"),
             // Another one, which gets the keys.
             Keys("meta_l-ret"),
-            Terminal(280, 170, "> _"),
+            Terminal(280, 173, "> _"),
             Keys("e x i t ret"),
             Log("init: terminal-2 finished: fish-2 ended"),
-            // Its title turns white when the first window gets the keys again.
-            Pixel(300, 100, 0xffffff),
+            // The first window's title gets darker with the keys.
+            Pixel(300, 105, 0xe1_de_db),
             Keys("e x i t ret"),
         ],
         graphics_card: false,
@@ -2210,17 +2255,17 @@ const TESTS: &[Test] = &[
         ],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(280, 170, "> _"),
+            Terminal(280, 173, "> _"),
             Resize(1500, 900),
             Size(1500, 900),
-            Terminal(280, 170, "> _"),
+            Terminal(280, 173, "> _"),
             Resize(1024, 768),
             Size(1024, 768),
             Keys("s e t spc k spc y e s ret"),
             Keys("s e r v i c e spc r e s t a r t spc g p u ret"),
             Log("init: restarting gpu"),
             Keys("e c h o spc shift-4 k ret"),
-            Terminal(280, 170, "\nyes\n"),
+            Terminal(280, 173, "\nyes\n"),
             Size(1024, 768),
             Keys("e x i t ret"),
         ],
@@ -4064,7 +4109,11 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         if test.c_example {
             add_program("hello", sysroot::example()?, "examples/c/hello.needs")?;
         }
-        let lxqt = (test.name == "lxqt").then(lxqt::parts).transpose()?;
+        let lxqt = test
+            .name
+            .starts_with("lxqt")
+            .then(lxqt::parts)
+            .transpose()?;
         if test.qt_test {
             add_program("qt-test", qt::test_program()?, "user/qt/test/qt-test.needs")?;
         }

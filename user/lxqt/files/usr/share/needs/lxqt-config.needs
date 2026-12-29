@@ -1,0 +1,11 @@
+window
+memory
+# Its pages are programs of their own.
+launcher
+directory /usr/share
+directory /usr/bin
+directory /etc/xdg
+directory /etc/fonts
+# For the size of its window, and its messages.
+directory ~/.config/lxqt
+directory ~/.cache

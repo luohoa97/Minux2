@@ -3,7 +3,6 @@ use std::fs;
 
 /// From Weston's own code, which is next to this crate.
 const FILES: &[&str] = &[
-    "clients/window",
     "shared/cairo-util",
     "shared/config-parser",
     "shared/file-util",
@@ -38,12 +37,10 @@ fn main() {
         .uses("xkbcommon");
     for file in FILES {
         let path = format!("../weston/source/{file}.c");
-        library = match *file {
-            "clients/window" => library.file_with(path, &["-Dframe_create=minux_frame_create"]),
-            _ => library.file(path),
-        };
+        library = library.file(path);
     }
-    library = library.file("src/buttons.c");
+    // This one includes Weston's.
+    library = library.file("src/window.c").file("src/buttons.c");
     // The compositor's crate has the code of all protocols. Only the headers differ.
     let mut headers: Vec<_> = fs::read_dir("config/generated")
         .unwrap()
@@ -52,7 +49,12 @@ fn main() {
     headers.sort();
     for header in headers {
         let name = header.strip_suffix("-client-protocol.h").unwrap();
-        library = library.file(format!("../weston/config/generated/{name}-protocol.c"));
+        let owner = match name {
+            // Weston doesn't have this one.
+            "xdg-decoration-unstable-v1" => "wlroots",
+            _ => "weston",
+        };
+        library = library.file(format!("../{owner}/config/generated/{name}-protocol.c"));
     }
     library.compile("weston-toolkit");
 }
