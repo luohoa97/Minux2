@@ -1,0 +1,6 @@
+# Shows what the user let downloaded programs do. It can take that back, but it can't allow
+# anything.
+program permissions
+console
+memory
+permissions

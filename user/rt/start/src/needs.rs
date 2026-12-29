@@ -2,8 +2,48 @@
 //! starts it decides whether it gets that.
 
 use crate::{Arguments, Mode};
+use core::fmt;
 
 pub const MAX_DIRECTORIES: usize = 8;
+
+/// Something that a program can't have unless the user says so, if it didn't come with the
+/// system. It's written like the line that asks for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want<'a> {
+    /// Never [`Network::Nothing`] or [`Network::All`].
+    Network(Network),
+    /// One of the user's own directories, by its path in there.
+    Directory(&'a str),
+}
+
+impl fmt::Display for Want<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Network(Network::Internet) => f.write_str("network internet"),
+            Self::Network(Network::NamedWithWww) => f.write_str("network www"),
+            Self::Network(_) => f.write_str("network"),
+            Self::Directory(path) => write!(f, "directory ~/{path}"),
+        }
+    }
+}
+
+/// How long the path of a directory can be that a downloaded program asks for. People have
+/// to be able to read all of it.
+const MAX_WANTED: usize = 48;
+
+/// Whether a downloaded program can ask for this directory of the user's.
+fn can_want(path: &str) -> bool {
+    // Hidden ones have settings, and some of those say which programs run. The other is
+    // where programs like this one keep what is only for them.
+    let is_name = |name: &str| !name.is_empty() && !name.starts_with('.');
+    let is_plain = |c: char| c.is_alphanumeric() || " /-_.,+()&".contains(c);
+    path.len() <= MAX_WANTED
+        && path.chars().all(is_plain)
+        && path.split('/').all(is_name)
+        && path.split('/').next() != Some("Programs")
+        && !path.contains("  ")
+        && !path.split('/').any(|name| name.trim() != name)
+}
 
 /// How much of the internet a program needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +85,8 @@ pub struct Needs<'a> {
     pub restart: bool,
     /// `power`: turning the computer off.
     pub power: bool,
+    /// `permissions`: seeing what the user let downloaded programs do, and forgetting it.
+    pub permissions: bool,
     /// `memory`: it may ask for memory while it runs, as much as there is. With a number, it
     /// can have at most so many frames.
     pub memory: Option<u64>,
@@ -85,6 +127,7 @@ impl<'a> Needs<'a> {
             end: false,
             restart: false,
             power: false,
+            permissions: false,
             memory: None,
             network: Network::Nothing,
             sound: false,
@@ -119,6 +162,7 @@ impl<'a> Needs<'a> {
             ("end", "") => self.end = true,
             ("restart", "") => self.restart = true,
             ("power", "") => self.power = true,
+            ("permissions", "") => self.permissions = true,
             ("network", "") => self.network = Network::Named,
             ("network", "www") => self.network = Network::NamedWithWww,
             ("network", "internet") => self.network = Network::Internet,
@@ -166,6 +210,65 @@ impl<'a> Needs<'a> {
             if !rules.is_other_command() {
                 return rules.files(arguments, f);
             }
+        }
+    }
+
+    /// What is left of these needs for a program that didn't come with the system. Whoever
+    /// made it wrote them, so they are only a question. What nobody gets to say yes to is
+    /// gone: the services, the graphics card, starting other programs, private networks, files in its arguments, and
+    /// directories that aren't the user's own.
+    ///
+    /// It can have a terminal, windows, sound, some memory and the file picker without
+    /// asking, and [`Self::wants`] says what takes a yes.
+    pub fn for_download(self) -> Self {
+        let mut only = [None; MAX_DIRECTORIES];
+        let mut places = only.iter_mut();
+        for path in self.only() {
+            let wanted = path.strip_prefix("~/").is_some_and(can_want);
+            if wanted && let Some(place) = places.next() {
+                *place = Some(path);
+            }
+        }
+        Self {
+            program: None,
+            window: self.window,
+            console: true,
+            services: false,
+            programs: false,
+            end: false,
+            restart: false,
+            power: false,
+            permissions: false,
+            memory: Some(u64::MAX),
+            network: match self.network {
+                Network::All => Network::Nothing,
+                network => network,
+            },
+            sound: self.sound,
+            picker: self.picker,
+            launcher: false,
+            gpu: false,
+            directory: false,
+            text: "",
+            only,
+            commands: "",
+        }
+    }
+
+    /// What the user has to agree to, after [`Self::for_download`].
+    pub fn wants(&self) -> impl Iterator<Item = Want<'a>> {
+        let network = (self.network != Network::Nothing).then_some(Want::Network(self.network));
+        let paths = self.only.into_iter().flatten();
+        let paths = paths.filter_map(|path| path.strip_prefix("~/"));
+        network.into_iter().chain(paths.map(Want::Directory))
+    }
+
+    /// The same without [`Self::wants`], for when the user doesn't agree.
+    pub fn without_wants(self) -> Self {
+        Self {
+            network: Network::Nothing,
+            only: [None; MAX_DIRECTORIES],
+            ..self
         }
     }
 
