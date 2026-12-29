@@ -20,7 +20,7 @@ cargo xtask build  # only build target/images/minux.iso
 cargo xtask test snake # only the tests with this in their name
 ```
 
-`run` boots into a shell in a window. Type `help` for its commands, or `snake` or `doom` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
+`run` gives Minux 2 GB of memory, and boots into a shell in a window. Type `help` for its commands, or `snake` or `doom` to play. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69.
 

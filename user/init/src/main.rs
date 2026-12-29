@@ -206,8 +206,12 @@ impl Init {
     fn new(services: &'static [Service], regions: u64, files: u64) -> Result<Self, Error> {
         let total = services.iter().map(|s| s.frames + 2).sum::<u64>() + 48;
         let memory = (init::FIRST_REGION..init::FIRST_REGION + regions)
-            .find_map(|region| make_region(region, total).ok())
-            .ok_or(Error::OutOfMemory)?;
+            .find_map(|region| make_region(region, total).ok());
+        let Some(memory) = memory else {
+            let size = (total * FRAME_SIZE).div_ceil(1 << 20);
+            log!("init: the services need {size} MiB in one piece, and there isn't that much");
+            return Err(Error::OutOfMemory);
+        };
         add_tables(memory, init::SPACE, WINDOW)?;
         let mut running = [None; MAX_SERVICES];
         for (service, running) in services.iter().zip(&mut running) {
