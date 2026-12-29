@@ -3199,7 +3199,7 @@ fn run_qt(cores: Option<usize>) -> Result<()> {
     let needs = "user/qt/test/qt-test.needs";
     add_program(&mut usr, "qt-test", qt::test_program()?, needs)?;
     let title = format!("Minux with Qt from {}", now()?);
-    let system = system(true, own, usr, None)?;
+    let system = system(own, usr, None)?;
     let (system, versions) = install("minux-qt", new_version(options, system, &title)?, "")?;
     println!("Click the terminal in the panel and type qt-test to open a window from Qt.");
     start(&system, versions, options, &root().join("disk.img"), cores)
