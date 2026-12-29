@@ -24,12 +24,22 @@ const ID: usize = 16;
 const MAX_LABEL: usize = 32;
 
 /// Collects the files that a program is made of: itself, and the scripts that led to it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Identity(Sha256);
 
 impl Identity {
     pub fn add(&mut self, file: &[u8]) {
         self.0.update(Sha256::digest(file));
+    }
+
+    /// Stands for exactly this program with exactly these [wants](rt::start::Want). When
+    /// either changes, a yes from before means nothing any more.
+    pub fn question(&self, wants: &str) -> String {
+        let mut all = Sha256::new();
+        all.update(self.0.clone().finalize());
+        all.update(wants);
+        let digits = all.finalize();
+        digits.iter().map(|b| alloc::format!("{b:02x}")).collect()
     }
 
     /// What the name of its directory ends in.
@@ -43,7 +53,7 @@ impl Identity {
 }
 
 /// What people see of a program's name. It's whatever someone called the file.
-fn label(program: &Name) -> String {
+pub fn label(program: &Name) -> String {
     let name = program.get().rsplit(|byte| *byte == b'/').next();
     let name = name.unwrap_or_default().iter().map(|byte| match byte {
         b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' | b'-' => char::from(*byte),

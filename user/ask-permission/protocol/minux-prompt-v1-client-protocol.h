@@ -15,6 +15,11 @@ extern "C" {
  * @page page_minux_prompt_v1 The minux_prompt_v1 protocol
  * @section page_ifaces_minux_prompt_v1 Interfaces
  * - @subpage page_iface_minux_prompt_v1 - asks the user something that no other program can answer
+ * @section page_copyright_minux_prompt_v1 Copyright
+ * <pre>
+ *
+ * SPDX-License-Identifier: MIT
+ * </pre>
  */
 struct minux_prompt_v1;
 struct wl_buffer;

@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="minux_prompt_v1">
+  <copyright>
+    SPDX-License-Identifier: MIT
+  </copyright>
+
   <interface name="minux_prompt_v1" version="1">
     <description summary="asks the user something that no other program can answer">
       Only the program that init names for this sees it. What it shows is in front of

@@ -69,7 +69,8 @@ impl Question {
     /// What someone should know who agrees to all of it.
     pub fn warning(&self) -> &'static str {
         let sends = self.with_wants(|all| all.iter().any(|want| matches!(want, Want::Network(_))));
-        let reads = self.with_wants(|all| all.iter().any(|want| matches!(want, Want::Directory(_))));
+        let reads =
+            self.with_wants(|all| all.iter().any(|want| matches!(want, Want::Directory(_))));
         if sends && reads {
             "With both, it can send those files to anyone."
         } else {

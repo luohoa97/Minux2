@@ -1,12 +1,12 @@
 [package]
-name = "permission-prompt"
+name = "ask-permission"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "permission-prompt"
+name = "ask-permission"
 test = false
 bench = false
 

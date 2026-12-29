@@ -3,8 +3,9 @@
 //! Only a program with memory for others can do that. A program that it starts gets what
 //! its file of needs asks for, as far as this one has it, and the files 0 to 2 besides.
 //! Of the files in its arguments, it gets those that the needs say it uses, and no others.
-//! One that has no such file, because someone downloaded it for example, gets only the
-//! terminal, some memory, and a directory of its own to save things in. See [`downloads`].
+//! One that didn't come with the system gets only the terminal, some memory, and a directory
+//! of its own to save things in. See [`downloads`]. The file of needs beside such a program
+//! is only a question, which this asks the user before it starts, see [`rt::permissions`].
 //! Nothing else reaches it, so what C code calls "inherited" is only that.
 //!
 //! The other program finds its open files on the start page, among the capabilities. The
@@ -41,11 +42,11 @@ use rt::{
     names::look_up,
     network::{self, MAX_RULES, host_in, www_form},
     object::{Status, copy, cpu_time, delete, make, status, watch},
-    picker,
+    permissions, picker,
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
-        self, COMPOSITOR, CONSOLE, MEMORY, NETWORK, PICKER, POOL, POWER, RESTART, SERVICES, SOUND,
-        SPACE,
+        self, COMPOSITOR, CONSOLE, MEMORY, NETWORK, PERMISSIONS, PICKER, POOL, POWER, RESTART,
+        SERVICES, SOUND, SPACE,
     },
     start::{self, Builder, Full, Mode, Needs, Network},
 };
@@ -68,6 +69,11 @@ const NEEDS: &[u8] = b"/usr/share/needs/";
 
 /// What any other program gets.
 const UNKNOWN: &str = "console\nmemory";
+/// How long the file of needs beside such a program can be, in bytes.
+const MAX_ASKED: usize = 4096;
+/// Tells such a program where the directories of the user's are that it got. Its own is
+/// `HOME`.
+const USER_HOME: &str = "USER_HOME";
 
 /// How many frames such a program can take in all: a quarter of what there is.
 fn limit_of_unknown() -> Result<u64, i32> {
@@ -407,6 +413,9 @@ struct Command<'a> {
 
 /// What a program gets that Minux knows nothing about, besides [`UNKNOWN`].
 struct Unknown {
+    /// The file that someone started, which can be a script.
+    first: Name,
+    identity: Identity,
     /// The scripts that led to it, to read.
     scripts: Vec<Name>,
     /// A directory of its own.
@@ -455,10 +464,116 @@ fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
         }
     }
     command.unknown = (!is_known).then(|| Unknown {
+        first,
+        identity: identity.clone(),
         scripts,
         directory: downloads::directory_for(&first, identity),
     });
     Ok(file)
+}
+
+/// What a program asks for that didn't come with the system, in the file beside it. That is
+/// a text, and what [`Needs::for_download`] leaves of it.
+fn asked_by(command: &Command, unknown: &Unknown) -> Rc<Vec<u8>> {
+    let nothing = || Rc::new(Vec::from(UNKNOWN));
+    let path = [b"/", unknown.first.get(), rt::shell::NEEDS.as_bytes()].concat();
+    let Ok(file) = Name::new(&path)
+        .map_err(|why| why as i32)
+        .and_then(|name| read_all(&name))
+    else {
+        return nothing();
+    };
+    let text = str::from_utf8(&file.1).ok();
+    match text
+        .filter(|text| text.len() <= MAX_ASKED)
+        .map(Needs::parse)
+    {
+        Some(Ok(_)) => file.1,
+        problem => {
+            let name = downloads::label(&unknown.first);
+            let place = match problem {
+                Some(Err(line)) => alloc::format!(" in line {line}"),
+                _ => String::new(),
+            };
+            tell(
+                command,
+                &alloc::format!("{name}.needs has a mistake{place}, so it means nothing"),
+            );
+            nothing()
+        }
+    }
+}
+
+/// Says something about a program where that says what goes wrong, but only to people.
+fn tell(command: &Command, text: &str) {
+    let problems = command.files.iter().find(|(number, _)| *number == 2);
+    if let Some((_, open)) = problems.filter(|(_, open)| descriptors::is_terminal(open)) {
+        let _ = descriptors::write_to(open, alloc::format!("{text}\n").as_bytes());
+    }
+}
+
+/// Asks the user whether a program can have what it wants, and waits for the answer. The
+/// user can have given it long ago.
+fn may_have(command: &Command, unknown: &Unknown, needs: &Needs) -> Result<bool, i32> {
+    let wants: Vec<_> = needs
+        .wants()
+        .map(|want| alloc::format!("{want}\n"))
+        .collect();
+    if wants.is_empty() {
+        return Ok(true);
+    }
+    let wants = wants.concat();
+    let name = downloads::label(&unknown.first);
+    let id = unknown.identity.question(&wants);
+    let path = path_for_people(&unknown.first);
+    let text = alloc::format!("id {id}\nname {name}\npath {path}\n{wants}");
+    let why = match start::capability(PERMISSIONS) {
+        Err(_) => String::from("nothing here can ask you"),
+        Ok(service) => match ask(Endpoint(service), &text)? {
+            permissions::Answer::Allowed => return Ok(true),
+            permissions::Answer::Denied { is_old: false } => return Ok(false),
+            permissions::Answer::Denied { is_old: true } => {
+                alloc::format!("you said no. To be asked again: permissions forget {name}")
+            }
+            permissions::Answer::None => "nobody answered".into(),
+        },
+    };
+    let text = alloc::format!("{name} got nothing extra: {why}");
+    tell(command, &text);
+    Ok(false)
+}
+
+fn ask(service: Endpoint, text: &str) -> Result<permissions::Answer, i32> {
+    let pool = heap::pool().ok_or(ENOSYS)?;
+    // Only for the question, so that the service forgets this when it's over.
+    let opened = pool.open(8 + USABLE).map_err(number_of)?;
+    let supply = Supply::new(opened.account);
+    let result = permissions::connect(service, permissions::TO_ASK, &supply).and_then(|own| {
+        let question = permissions::Question(Endpoint(own));
+        let answer = question.ask(text).and_then(|()| question.answer());
+        let _ = delete(own);
+        answer
+    });
+    drop(supply);
+    let _ = delete(opened.account.0);
+    end_account(opened.number);
+    // Without the service, the program can still start with nothing.
+    Ok(result.unwrap_or(permissions::Answer::None))
+}
+
+/// A path as one line, from the user's own directory if it's in there. Only the end of a
+/// long one counts.
+fn path_for_people(name: &Name) -> String {
+    const MOST: usize = 200;
+    let home = downloads::home().and_then(|home| Name::new(home.to_bytes()).ok());
+    let path = match home.as_ref().and_then(|home| name.inside(home)) {
+        Some(rest) => [b"~/", rest].concat(),
+        None => [b"/", name.get()].concat(),
+    };
+    let path = String::from_utf8_lossy(&path);
+    let skipped = path.chars().count().saturating_sub(MOST);
+    let clean = |c: char| if c.is_control() { '?' } else { c };
+    path.chars().skip(skipped).map(clean).collect()
 }
 
 fn spawn(mut command: Command) -> Result<i32, i32> {
@@ -471,14 +586,14 @@ fn spawn(mut command: Command) -> Result<i32, i32> {
 }
 
 fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
-    let text = match command.unknown {
+    let text = match &command.unknown {
         None => needs_of(&command.name)?,
-        Some(_) => Rc::new(UNKNOWN.into()),
+        Some(unknown) => asked_by(command, unknown),
     };
     let needs = str::from_utf8(&text)
         .ok()
         .and_then(|text| Needs::parse(text).ok());
-    let needs = needs.ok_or(ENOEXEC)?;
+    let mut needs = needs.ok_or(ENOEXEC)?;
     let own = loader::frames_for(file).map_err(|_| ENOEXEC)?;
     // Some more is for the grant of the network, and for the piece that comes with it.
     let own = own + 8 + USABLE;
@@ -489,6 +604,13 @@ fn spawn_file(command: &Command, file: &[u8]) -> Result<i32, i32> {
     };
     if own > limit {
         return Err(ENOMEM);
+    }
+    // Only now, because nobody should answer questions about a program that can't start.
+    if let Some(unknown) = &command.unknown {
+        needs = needs.for_download();
+        if !may_have(command, unknown, &needs)? {
+            needs = needs.without_wants();
+        }
     }
     let opened = pool.open(limit).map_err(number_of)?;
     // Everything that it has comes from there, and goes back when it ends.
@@ -682,7 +804,8 @@ fn start_in(
         }
         None => None,
     };
-    let is_other = |name: &str| name == "PWD" || name == "HOME" && home.is_some();
+    let is_other =
+        |name: &str| name == "PWD" || name == USER_HOME || name == "HOME" && home.is_some();
     for (name, value) in variables.filter(|(name, _)| !is_other(name)) {
         fits = fits.and(page.variable(name, value));
     }
@@ -690,6 +813,12 @@ fn start_in(
         fits = fits.and(page.variable("HOME", home));
     }
     fits = fits.and(page.variable("PWD", current));
+    if command.unknown.is_some()
+        && needs.only().next().is_some()
+        && let Some(home) = downloads::home().and_then(|home| home.to_str().ok())
+    {
+        fits = fits.and(page.variable(USER_HOME, home));
+    }
     let mut give = |name: &str, handle, rights| {
         let handle = child.grant(handle, rights, 0).map_err(number_of)?;
         fits = fits.and(page.capability(name, handle));
@@ -759,9 +888,18 @@ fn start_in(
     if needs.picker
         && let Ok(picker) = start::capability(PICKER)
         // Without one, the program can say best what it misses.
-        && let Ok(connection) = picker::introduce(Endpoint(picker), program_in(command), supply)
+        && let Ok(connection) = picker::introduce(Endpoint(picker), &program_in(command), supply)
     {
         let result = give(PICKER, connection, rights::SEND);
+        let _ = delete(connection);
+        result?;
+    }
+    if needs.permissions
+        && let Ok(service) = start::capability(PERMISSIONS)
+        && let Ok(connection) =
+            permissions::connect(Endpoint(service), permissions::TO_MANAGE, supply)
+    {
+        let result = give(PERMISSIONS, connection, rights::SEND);
         let _ = delete(connection);
         result?;
     }
@@ -876,11 +1014,19 @@ fn programs_in(arguments: &[String]) -> Result<Vec<(i32, i32, u64)>, i32> {
     Ok(all)
 }
 
-/// The name of its file, whatever its first argument says.
-fn program_in<'a>(command: &'a Command) -> &'a str {
+/// The name of its file, whatever its first argument says. A downloaded program can have the
+/// name of any other, so that says what it is.
+fn program_in(command: &Command) -> String {
+    const DOWNLOAD: &str = " (download)";
+    if let Some(unknown) = &command.unknown {
+        let mut name = downloads::label(&unknown.first);
+        name.truncate(picker::SHORT - DOWNLOAD.len());
+        return name + DOWNLOAD;
+    }
     let name = command.name.get();
     let start = name.iter().rposition(|byte| *byte == b'/');
-    str::from_utf8(&name[start.map_or(0, |at| at + 1)..]).unwrap_or("A program")
+    let name = str::from_utf8(&name[start.map_or(0, |at| at + 1)..]);
+    name.unwrap_or("A program").into()
 }
 
 /// For the frames, the notifications and the one for the maker.

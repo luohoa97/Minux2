@@ -6,6 +6,7 @@ use abi::rights;
 use rt::screen::Flipper;
 
 pub use service_list::{Extra, Keep, Service, Use, client_badge};
+use service_list::{PERMISSIONS as PERMISSION_SERVICE, prompt_badge};
 
 const NAMES: &[u8] = include_bytes!(env!("PROGRAM_NAMES"));
 const SERIAL: &[u8] = include_bytes!(env!("PROGRAM_SERIAL"));
@@ -543,6 +544,37 @@ const PICKER: Service = Service {
     ..NAME_SERVER
 };
 
+/// Asks the user what a downloaded program may do, and remembers the answers. Only shells can
+/// make it ask, and only the compositor knows that it may cover everything else. What it has
+/// lets it neither see the user's files nor give anyone anything.
+const PERMISSIONS: Service = Service {
+    name: PERMISSION_SERVICE,
+    file: &[],
+    loaded: Some("ask-permission"),
+    argument: 0,
+    frames: 1600,
+    uses: &[USES_WESTON[0], FROM_FILES, FROM_POOL],
+    environment: &[("XDG_RUNTIME_DIR", "/var/run")],
+    extras: &[
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::OwnEndpoint,
+        Extra::Log,
+        // No shell has this one, so no program can write an answer there.
+        Extra::Directory("/var/lib/permissions", READ_WRITE),
+        FONTS,
+        FONT_SETTINGS,
+        Extra::Pool,
+    ],
+    keep: Keep::AnsweringSlowly,
+    ..NAME_SERVER
+};
+
+/// The argument of a compositor where the service at this place is [`PERMISSIONS`].
+const fn with_prompts(compositor: Service, place: usize) -> u64 {
+    compositor.argument | prompt_badge(client_badge(place))
+}
+
 /// What the shell in a terminal of Weston uses.
 macro_rules! uses_terminal {
     ($terminal:literal $(, $role:literal: $provider:literal)*) => {
@@ -649,7 +681,10 @@ const AFTER_PANEL: &[Use] = &[
 pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
-    WESTON,
+    Service {
+        argument: with_prompts(WESTON, 20),
+        ..WESTON
+    },
     Service {
         uses: PANEL_WITH_LAUNCHER,
         extras: &panel_extras(TERMINALS),
@@ -705,6 +740,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
         ..WESTON_FISH
     },
     PICKER,
+    PERMISSIONS,
     LAUNCHER,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
@@ -714,7 +750,10 @@ pub const WESTON_DESKTOP: &[Service] = &[
 pub const LABWC_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
-    LABWC,
+    Service {
+        argument: with_prompts(LABWC, 19),
+        ..LABWC
+    },
     Service {
         keep: Keep::WhenAsked,
         ..WESTON_TERMINAL
@@ -761,6 +800,7 @@ pub const LABWC_DESKTOP: &[Service] = &[
         ..WESTON_FISH
     },
     PICKER,
+    PERMISSIONS,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
 ];
@@ -769,7 +809,10 @@ pub const LABWC_DESKTOP: &[Service] = &[
 pub const ONLINE_WESTON_ONCE: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
-    WESTON,
+    Service {
+        argument: with_prompts(WESTON, 14),
+        ..WESTON
+    },
     Service {
         // That one always runs, so nothing opens another.
         uses: PANEL_WITH_LAUNCHER,
@@ -792,6 +835,7 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     SOUND_SERVICE,
     SOUND_CARD_DRIVER,
     PICKER,
+    PERMISSIONS,
     LAUNCHER,
     MEMORY_SERVICE,
     SCREEN_DRIVER,
@@ -916,6 +960,21 @@ pub const LABWC_RIGHTS: &[Service] = &[
     Service {
         name: "camera",
         argument: 20 + TAKE_SCREENSHOTS as u64,
+        ..RIGHTS_TEST
+    },
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    MEMORY_SERVICE,
+    SCREEN_DRIVER,
+];
+
+/// Weston with a program that isn't the one for questions about permissions.
+pub const WESTON_RIGHTS: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    WESTON,
+    Service {
+        argument: 28,
         ..RIGHTS_TEST
     },
     DISK_DRIVER,
@@ -1149,10 +1208,12 @@ const OFFLINE_EASTON_FISH: Service = Service {
     ..EASTON_FISH
 };
 
-/// The same with a picker, for a desktop with a browser.
-const fn weston_fish_extras() -> [Extra<'static>; 13] {
+/// The same with a picker, for a desktop with a browser, and with a way to ask what a
+/// downloaded program may do.
+const fn weston_fish_extras() -> [Extra<'static>; 14] {
     let [a, b, c, d, e, f, g, h, i, j, k, l] = desktop_fish_extras();
-    [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Picker]
+    let asks = Extra::Calls(PERMISSION_SERVICE);
+    [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Picker, asks]
 }
 
 /// This also says which browser opens links.

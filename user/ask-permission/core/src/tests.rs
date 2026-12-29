@@ -31,14 +31,26 @@ fn says_what_a_program_wants() {
 #[test]
 fn only_asks_what_makes_sense() {
     // Without anything to say yes to, there is no question.
-    for wants in ["", "window\nsound", "power", "network all", "directory /etc", "what?"] {
+    for wants in [
+        "",
+        "window\nsound",
+        "power",
+        "network all",
+        "directory /etc",
+        "what?",
+    ] {
         assert_eq!(question("game", "/x", wants), None, "{wants}");
     }
     for name in ["", "a b", "Allow", "gäme", "a\u{202e}b", &"x".repeat(33)] {
         let is_fine = name == "Allow";
         assert_eq!(question(name, "/x", "network").is_some(), is_fine, "{name}");
     }
-    let bad = ["", "id", "id 12\nname a\npath b\nnetwork", "name a\npath b\nnetwork"];
+    let bad = [
+        "",
+        "id",
+        "id 12\nname a\npath b\nnetwork",
+        "name a\npath b\nnetwork",
+    ];
     for text in bad {
         assert_eq!(Question::parse(text), None, "{text}");
     }
