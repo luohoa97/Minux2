@@ -1671,6 +1671,30 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // A program that can't start must not take the others along.
+        name: "weston-cramped",
+        options: "exit argument=40",
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(139, 159, "> _"),
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            Log("init: can't start browser: it needs more than its 11 MiB"),
+            Keys("e c h o spc shift-h i ret"),
+            Terminal(139, 159, "\nHi\n"),
+            Button(true),
+            Button(false),
+            Log("init: can't open any more like browser"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "shaking-window",
         options: "exit argument=10",
         output: &["init: shell finished: ", "init: all done"],

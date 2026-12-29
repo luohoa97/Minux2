@@ -91,6 +91,8 @@ struct Running {
     restarts: u32,
     /// How often in a row it didn't answer in time.
     missed: u32,
+    /// It couldn't start, and would fail in the same way again.
+    broken: bool,
 }
 
 struct Init {
@@ -158,6 +160,7 @@ fn main(argument: usize) -> u64 {
         36 => services::C_PROGRAMS_WITH_THREADS,
         37 => services::ONLINE_WESTON_ONCE,
         39 => services::C_FONTS,
+        40 => services::WESTON_CRAMPED,
         38 => services::FISH_ONCE,
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
@@ -269,6 +272,7 @@ impl Init {
                 started: 0,
                 restarts: 0,
                 missed: 0,
+                broken: false,
             });
         }
         let list_frame = make(memory, kind::FRAME)?;
@@ -400,7 +404,9 @@ impl Init {
         let stopped = openable.find_map(|name| {
             let i = services.iter().position(|s| s.name == *name)?;
             let can_open = services[i].keep == Keep::WhenAsked;
-            (can_open && self.running(i).state == State::Stopped).then_some(i)
+            let mut partners = self.opened_with(i);
+            let works = !self.running(i).broken && !partners.any(|i| self.running(i).broken);
+            (can_open && works && self.running(i).state == State::Stopped).then_some(i)
         });
         match stopped {
             Some(opened) => {
@@ -435,10 +441,46 @@ impl Init {
             let mut uses = service.uses.iter();
             let uses_ready = uses.all(|u| self.state(u.provider) == State::Ready);
             if self.running(i).state == State::Waiting && names_ready && uses_ready {
-                self.start(i)?;
+                match self.start(i) {
+                    // Nothing works without the name server.
+                    Err(error) if i != 0 => self.leave_out(i, error)?,
+                    result => result?,
+                }
             }
         }
         Ok(())
+    }
+
+    /// Goes on without a service that couldn't start.
+    fn leave_out(&mut self, i: usize, error: LoadError) -> Result<(), Error> {
+        let service = &self.services[i];
+        match error {
+            LoadError::Kernel(Error::OutOfMemory) => {
+                let size = service.frames * FRAME_SIZE >> 20;
+                log!(
+                    "init: can't start {}: it needs more than its {size} MiB",
+                    service.name
+                );
+            }
+            error => {
+                log!("init: can't start {}: {error:?}", service.name);
+            }
+        }
+        if let Some(device) = &self.devices[i] {
+            device.stop()?;
+        }
+        let running = self.running(i);
+        running.state = State::Stopped;
+        running.broken = true;
+        let Running {
+            region,
+            endpoint_region,
+            ..
+        } = *running;
+        reset(region)?;
+        // Nobody will answer, so let callers know.
+        reset(endpoint_region)?;
+        self.end_partners(i)
     }
 
     fn start(&mut self, i: usize) -> Result<(), LoadError> {
@@ -785,6 +827,11 @@ impl Init {
             }
         };
         self.end(i, next, why)?;
+        self.end_partners(i)
+    }
+
+    /// Ends those that only run together with service `i`.
+    fn end_partners(&mut self, i: usize) -> Result<(), Error> {
         for other in self.opened_with(i) {
             if matches!(self.running(other).state, State::Starting | State::Ready) {
                 let name = self.services[i].name;
