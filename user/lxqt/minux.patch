@@ -1486,6 +1486,311 @@ index 7acb752..e26f44d 100644
 +// A program can't load plugins here. It has this one inside, if it asks for this name.
 +Q_IMPORT_PLUGIN(LXQtPlatformThemePlugin)
 +extern "C" const int lxqt_theme_plugin = 1;
+diff --git a/lxqt-runner/CMakeLists.txt b/lxqt-runner/CMakeLists.txt
+index bdb68a6..5caf01b 100644
+--- a/lxqt-runner/CMakeLists.txt
++++ b/lxqt-runner/CMakeLists.txt
+@@ -138,10 +138,3 @@ install(TARGETS
+     COMPONENT Runtime
+ )
+ 
+-install(FILES
+-    man/lxqt-runner.1
+-    DESTINATION "${CMAKE_INSTALL_MANDIR}/man1"
+-    COMPONENT Runtime
+-)
+-
+-add_subdirectory(autostart)
+diff --git a/lxqt-runner/dialog.cpp b/lxqt-runner/dialog.cpp
+index c33717d..244fe7d 100644
+--- a/lxqt-runner/dialog.cpp
++++ b/lxqt-runner/dialog.cpp
+@@ -42,7 +42,9 @@
+ 
+ #include <QApplication>
+ #include <QDebug>
++#include <QClipboard>
+ #include <QCloseEvent>
++#include <QDBusConnection>
+ #include <QGuiApplication>
+ #include <QProcess>
+ #include <QLineEdit>
+@@ -55,10 +57,7 @@
+ #include <QScrollBar>
+ 
+ #include <KWindowSystem>
+-#include <KX11Extras>
+ 
+-#include <LayerShellQt/Shell>
+-#include <LayerShellQt/Window>
+ 
+ #define DEFAULT_SHORTCUT "Alt+F2"
+ 
+@@ -210,89 +209,8 @@ void Dialog::moveEvent(QMoveEvent *event)
+  ************************************************/
+ void Dialog::showEvent(QShowEvent *event)
+ {
+-    if (QGuiApplication::platformName() == QSL("wayland"))
+-    {
+-        winId();
+-        if (QWindow *win = windowHandle())
+-        {
+-            if (LayerShellQt::Window* layershell = LayerShellQt::Window::get(win))
+-            {
+-                layershell->setLayer(LayerShellQt::Window::Layer::LayerTop);
+-                layershell->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+-                LayerShellQt::Window::Anchors anchors = {LayerShellQt::Window::AnchorTop
+-                                                         | LayerShellQt::Window::AnchorLeft
+-                                                         | LayerShellQt::Window::AnchorRight};
+-                layershell->setAnchors(anchors);
+-                layershell->setScope(QStringLiteral("launcher"));
+-
+-                bool onCursorScreen(false);
+-                QScreen *screen = nullptr;
+-                const auto screens = QGuiApplication::screens();
+-                for (int i = 0; i < screens.size(); ++i)
+-                {
+-                    if (screens.at(i)->name() == mScreenName)
+-                    {
+-                        screen = screens.at(i);
+-                        break;
+-                    }
+-                }
+-                if (screen)
+-                {
+-                    win->setScreen(screen);
+-                    if (auto parent = parentWidget())
+-                    {
+-                        parent->setScreen(screen);
+-                    }
+-                    layershell->setWantsToBeOnActiveScreen(false);
+-                    layershell->setScreen(nullptr);
+-                }
+-                else
+-                { // the screen is not set by us; leave it to the compositor
+-                    onCursorScreen = true;
+-                    layershell->setWantsToBeOnActiveScreen(true);
+-                    // get the screen that the compositor chooses
+-                    screen = windowHandle()->screen();
+-                }
+-
+-                int topMargin = mTopMargin;
+-                int hMragin = 0;
+-                if (screen)
+-                {
+-                    QSize aSize = screen->availableGeometry().size();
+-                    // NOTE: Since QShowEvent is non-spontaneous here, the window is not shown yet,
+-                    // and so, this screen may not be the one with the cursor. Unfortunately, Qt
+-                    // provides no way of knowing the screen with the cursor. Therefore, to prevent
+-                    // an offscreen window, we should find the smallest geometry and set the
+-                    // margins by considering it, at the cost of a wider window on the other
+-                    // screens and positioning it above their centers.
+-                    if (onCursorScreen)
+-                    {
+-                        for (const auto &screen : screens)
+-                        {
+-                            aSize = aSize.boundedTo(screen->availableGeometry().size());
+-                        }
+-                        if (mShowOnTop)
+-                        {
+-                            topMargin = qMin(topMargin, aSize.height() - ui->panel->sizeHint().height());
+-                        }
+-                    }
+-                    int w = qBound(400, aSize.width() * mWaylandWidth / 100, aSize.width());
+-                    setFixedWidth(w);
+-                    hMragin = qMax((aSize.width() - w), 0) / 2;
+-                    if (!mShowOnTop)
+-                    {
+-                        topMargin = qMax(aSize.height() / 2 - ui->panel->sizeHint().height(), 0);
+-                    }
+-                }
+-                layershell->setMargins(QMargins(hMragin, topMargin, hMragin, 0));
+-            }
+-        }
+-    }
+-    else if (QGuiApplication::platformName() == QSL("xcb"))
+-    {
+-        connect(KX11Extras::self(), &KX11Extras::activeWindowChanged, this, &Dialog::onActiveWindowChanged);
+-        connect(KX11Extras::self(), &KX11Extras::currentDesktopChanged, this, &Dialog::onCurrentDesktopChanged);
+-    }
++    // Minux: a window like any other, because it may not place itself on the screen.
++    setFixedWidth(qBound(400, screen()->availableGeometry().width() / 2, 700));
+     QDialog::showEvent(event);
+ }
+ 
+@@ -303,11 +221,19 @@ void Dialog::showEvent(QShowEvent *event)
+ void Dialog::hideEvent(QHideEvent *event)
+ {
+     QDialog::hideEvent(event);
+-    if (QGuiApplication::platformName() == QSL("xcb"))
++    // Minux: see main.cpp. The result of a calculation is only in the clipboard while we run, so
++    // then this stays, and gives up its name, so that the key starts another one.
++    QClipboard *clipboard = QGuiApplication::clipboard();
++    if (!clipboard->ownsClipboard())
+     {
+-        disconnect(KX11Extras::self(), &KX11Extras::currentDesktopChanged, this, &Dialog::onCurrentDesktopChanged);
+-        disconnect(KX11Extras::self(), &KX11Extras::activeWindowChanged, this, &Dialog::onActiveWindowChanged);
++        qApp->quit();
++        return;
+     }
++    QDBusConnection::sessionBus().unregisterService(QSL("org.lxqt.") + QCoreApplication::applicationName());
++    connect(clipboard, &QClipboard::dataChanged, this, [clipboard] {
++        if (!clipboard->ownsClipboard())
++            qApp->quit();
++    });
+ }
+ 
+ 
+@@ -456,25 +382,7 @@ bool Dialog::listKeyPressEvent(QKeyEvent *event)
+  ************************************************/
+ void Dialog::showHide()
+ {
+-    if (QGuiApplication::platformName() != QSL("xcb"))
+-    {
+-        return;
+-    }
+-
+-    // Using KWindowSystem to detect the active window since
+-    // QWidget::isActiveWindow is not working reliably.
+-    if (isVisible() && (KX11Extras::activeWindow() == winId()))
+-    {
+-        hide();
+-    }
+-    else
+-    {
+-        realign();
+-        show();
+-        KX11Extras::forceActiveWindow(winId());
+-        ui->commandEd->setFocus();
+-        ui->commandEd->selectAll();
+-    }
++    // Minux: there is no X11, so the one that is started second shows this one.
+ }
+ 
+ 
+@@ -493,7 +401,7 @@ void Dialog::realign()
+         screenNumber = screen ? screens.indexOf(screen) : 0;
+     }
+ 
+-    desktop = screens.at(screenNumber)->availableGeometry().intersected(KX11Extras::workArea(screenNumber));
++    desktop = screens.at(screenNumber)->availableGeometry();
+ 
+     QRect rect = this->geometry();
+     rect.moveCenter(desktop.center());
+@@ -580,17 +488,7 @@ void Dialog::shortcutChanged(const QString &/*oldShortcut*/, const QString &newS
+ // Called only on X11.
+ void Dialog::onActiveWindowChanged(WId id)
+ {
+-    if (isVisible() && 0 != id && id != winId())
+-    {
+-        if (mDesktopChanged)
+-        {
+-            mDesktopChanged = false;
+-            KX11Extras::forceActiveWindow(winId());
+-        } else
+-        {
+-            hide();
+-        }
+-    }
++    Q_UNUSED(id)
+ }
+ 
+ 
+@@ -600,16 +498,7 @@ void Dialog::onActiveWindowChanged(WId id)
+ // Called only on X11.
+ void Dialog::onCurrentDesktopChanged(int screen)
+ {
+-    if (isVisible())
+-    {
+-        KX11Extras::setOnDesktop(winId(), screen);
+-        KX11Extras::forceActiveWindow(winId());
+-        //Note: workaround for changing desktop while runner is shown
+-        // The KWindowSystem::forceActiveWindow may fail to correctly activate runner if there
+-        // are any other windows on the new desktop (probably because of the sequence while WM
+-        // changes the virtual desktop (change desktop and activate any of the windows on it))
+-        mDesktopChanged = true;
+-    }
++    Q_UNUSED(screen)
+ }
+ 
+ 
+diff --git a/lxqt-runner/main.cpp b/lxqt-runner/main.cpp
+index 52de3e6..d848bec 100644
+--- a/lxqt-runner/main.cpp
++++ b/lxqt-runner/main.cpp
+@@ -54,6 +54,9 @@ int main(int argc, char *argv[])
+     Dialog d(&hiddenPreviewParent);
+     a.setActivationWindow(&d);
+ 
++    // Minux: labwc's key starts it, and it ends once it hides, so it isn't there all the time.
++    d.show();
++
+     return a.exec();
+ 
+ }
+diff --git a/lxqt-runner/providers.cpp b/lxqt-runner/providers.cpp
+index 708e510..2431c96 100644
+--- a/lxqt-runner/providers.cpp
++++ b/lxqt-runner/providers.cpp
+@@ -48,7 +48,7 @@
+ #include <LXQt/ScreenSaver>
+ #include "providers.h"
+ #include <LXQtGlobalKeys/Action>
+-#include <wordexp.h>
++#include <minux/launcher.h>
+ #include <QStandardPaths>
+ 
+ #define MAX_HISTORY 100
+@@ -59,23 +59,14 @@
+  ************************************************/
+ static QString expandCommand(const QString &command, QStringList *arguments=0)
+ {
+-    QString program;
+-    wordexp_t words;
+-
+-    if (wordexp(command.toLocal8Bit().data(), &words, 0) != 0)
++    // Minux: without wildcards and variables, because there is no wordexp.
++    QStringList words = QProcess::splitCommand(command);
++    if (words.isEmpty())
+         return QString();
+ 
+-    char **w;
+-    w = words.we_wordv;
+-    program = QString::fromLocal8Bit(w[0]);
+-
++    const QString program = words.takeFirst();
+     if (arguments)
+-    {
+-        for (size_t i = 1; i < words.we_wordc; i++)
+-            *arguments << QString::fromLocal8Bit(w[i]);
+-    }
+-
+-    wordfree(&words);
++        *arguments = words;
+     return program;
+ }
+ 
+@@ -117,18 +108,8 @@ static bool startProcess(QString command)
+     QString program  = expandCommand(command, &args);
+     if (program.isEmpty())
+         return false;
+-    if (QProcess::startDetached(program, args))
+-    {
+-        return true;
+-    } else
+-    {
+-        //fallback for executable script with no #!
+-        //trying as in system(2)
+-        args.prepend(program);
+-        args.prepend(QSL("-c"));
+-        return QProcess::startDetached(QSL("/bin/sh"), args);
+-    }
+-
++    // Minux: only the launcher starts something that goes on without us, and it takes a name.
++    return args.isEmpty() && launch(QFileInfo(program).fileName().toUtf8().constData()) == 0;
+ }
+ 
+ 
 diff --git a/lxqt-themes/CMakeLists.txt b/lxqt-themes/CMakeLists.txt
 index 4189a8e..64b9ed3 100644
 --- a/lxqt-themes/CMakeLists.txt

@@ -1857,6 +1857,42 @@ const TESTS: &[Test] = &[
     // A program that the user installs is in the menu right away, and an update keeps what the
     // user allowed.
     Test {
+        // Alt+F2 opens the runner, which starts programs and calculates. Super+Enter is for
+        // terminals.
+        name: "lxqt-runner",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            // White is the field to type in.
+            Keys("alt-f2"),
+            Pixel(640, 384, 0xff_ff_ff),
+            Keys("equal 6 shift-8 7"),
+            Pause(1500),
+            Keys("ret"),
+            Pause(1500),
+            Keys("alt-f2"),
+            Pixel(640, 384, 0xff_ff_ff),
+            Keys("f e a t h e r"),
+            Pause(1500),
+            Keys("ret"),
+            Log("launcher: started featherpad"),
+            Log("launcher: lxqt-runner ended"),
+            Pixel(800, 400, 0xff_ff_ff),
+            Keys("ctrl-q"),
+            Log("launcher: featherpad ended"),
+            Keys("meta_l-ret"),
+            Terminal(280, 157, "> _"),
+            Keys("ctrl-shift-v"),
+            Terminal(280, 157, "> 42_"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "lxqt-hatpak",
         options: WESTON_OPTIONS,
         network: Wire::Fake,

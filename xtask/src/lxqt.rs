@@ -86,6 +86,22 @@ const PACKAGES: &[(&str, &[&str])] = &[
             "-DMINUX_STATIC=gio-unix-2.0;gthread-2.0",
         ],
     ),
+    (
+        "muparser",
+        &[
+            "-DENABLE_SAMPLES=OFF",
+            "-DENABLE_OPENMP=OFF",
+            "-DBUILD_TESTING=OFF",
+            "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+        ],
+    ),
+    (
+        "lxqt-runner",
+        &[
+            "-DMINUX_FIND=GuiPrivate;WaylandClientPrivate;Svg",
+            "-DRUNNER_VBOX=OFF",
+        ],
+    ),
 ];
 
 /// Those that use GLib.
@@ -109,6 +125,7 @@ const PROGRAMS: &[(&str, &str, &str)] = &[
     ),
     ("lxqt-config-notificationd", "lxqt-notificationd", "config"),
     ("pcmanfm-qt", "pcmanfm-qt", "pcmanfm"),
+    ("lxqt-runner", "lxqt-runner", ""),
 ];
 
 /// Those that init starts, because they may place themselves on the screen. The launcher
@@ -227,6 +244,16 @@ pub fn parts() -> Result<Parts> {
             }
         }
         tools.install(&build, &tree)?;
+        if *package == "muparser" {
+            // It names the directory where a system has its headers, so the runner would get
+            // those of this computer.
+            let file = prefix.join("lib/pkgconfig/muparser.pc");
+            let text = fs::read_to_string(&file)?;
+            fs::write(
+                file,
+                text.replace("prefix=/usr\n", "prefix=${pcfiledir}/../..\n"),
+            )?;
+        }
     }
 
     let mut programs = Vec::new();

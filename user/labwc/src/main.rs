@@ -38,6 +38,7 @@ use pango as _;
 use pixman as _;
 use rt::{
     Endpoint, Log, Notification,
+    launcher::{self, Answer},
     service::EXTRAS,
     shell,
     start::{self, variable},
@@ -53,13 +54,16 @@ const ENDPOINT: u64 = EXTRAS + 2;
 const LOG: Log = Log(EXTRAS + 3);
 /// The directory with the settings, only to read.
 const SETTINGS: Endpoint = Endpoint(EXTRAS + 4);
-/// Asks init for another terminal, and can't do anything else.
-const TERMINAL: Notification = Notification(EXTRAS + 5);
 /// The fonts, and which of them to use for what, both only to read.
-const FONTS: Endpoint = Endpoint(EXTRAS + 6);
-const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 7);
+const FONTS: Endpoint = Endpoint(EXTRAS + 5);
+const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 6);
 /// The driver for the screen. The pool comes before it.
-const SCREEN_DRIVER: Endpoint = Endpoint(EXTRAS + 9);
+const SCREEN_DRIVER: Endpoint = Endpoint(EXTRAS + 8);
+/// Asks init for another terminal, and can't do anything else. It's there if `TERMINAL` says
+/// which program that is.
+const TERMINAL: Notification = Notification(EXTRAS + 10);
+/// Starts any program that has a window, and has that place without a `TERMINAL`.
+const LAUNCHER: Endpoint = Endpoint(EXTRAS + 10);
 
 unsafe extern "C" {
     fn labwc_main(count: c_int, arguments: *mut *mut c_char) -> c_int;
@@ -101,8 +105,11 @@ fn run(argument: u64) -> Result<i32, Error> {
 
 /// Runs when the settings say that a key or a menu starts a program.
 fn start(path: &str) -> bool {
-    let name = path.rsplit('/').next();
-    name == variable("TERMINAL") && TERMINAL.notify().is_ok()
+    let name = path.rsplit('/').next().unwrap_or(path);
+    match variable("TERMINAL") {
+        Some(terminal) => name == terminal && TERMINAL.notify().is_ok(),
+        None => launcher::open(LAUNCHER, name) == Ok(Answer::Started),
+    }
 }
 
 /// Who may do more than others, as in the argument.
