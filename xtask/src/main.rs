@@ -14,6 +14,7 @@ mod sound;
 mod sysroot;
 mod toolchain;
 mod versions;
+mod zone;
 
 use disk::Entry;
 use distro::Distro;
@@ -89,6 +90,8 @@ const MODES: [(&str, &str); 5] = [
 const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "128M";
+/// The time zone in tests, whatever this computer has. It's Sydney's.
+const TEST_ZONE: &str = "AEST-10AEDT,M10.1.0,M4.1.0/3";
 /// Weston and its panel keep several pictures as large as the screen.
 /// Where there is a browser, fish has 128 MB for it.
 const WESTON_MEMORY: &str = "1G";
@@ -676,19 +679,23 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "fish-memory-restart",
-        options: "exit argument=38",
+        options: "exit argument=51",
         system: true,
         output: &[
             "init: restarting fish: it used memory",
-            "init: restarting memory: someone asked for it",
             "init: fish finished: ",
             "init: all done",
         ],
         steps: &[
             Attach,
             Serial("me\x1b[m@"),
+            // Nobody can ask for that, because everything ends with it.
             Type("service restart memory\r"),
-            Log("init: restarting memory"),
+            Serial("all of them would end"),
+            // But it could crash. Here it does when it makes its sixth account, and `service`
+            // had the fourth.
+            Type("seq 7; seq 8\r"),
+            Log("init: restarting fish"),
             // The new fish has memory again, and so do its programs.
             Serial("me\x1b[m@"),
             Type("seq 3 | sort -r\r"),
@@ -1200,6 +1207,7 @@ const TESTS: &[Test] = &[
     Test {
         // A window from Qt, with its mouse and keyboard.
         name: "qt",
+        slow: true,
         options: WESTON_OPTIONS,
         qt_test: true,
         steps: &[
@@ -1352,6 +1360,8 @@ const TESTS: &[Test] = &[
             Serial("1\tA\r\n"),
             Type("for i in (seq 3); echo $i-(uname); end\r"),
             Serial("3-Minux\r\n"),
+            Type("echo zone: $TZ\r"),
+            Serial("zone: AEST-10AEDT,M10.1.0,M4.1.0/3\r\n"),
             Type("false; or echo no\r"),
             Serial("no\r\n"),
             // The length has a byte above 127 in it.
@@ -1836,6 +1846,8 @@ const TESTS: &[Test] = &[
             Keys("ctrl-shift-c"),
             Keys("e c h o spc"),
             Keys("ctrl-shift-v"),
+            // The text comes a little after the key, and moves the cursor here.
+            Pixel(474, 329, 0xeb_eb_eb),
             Keys("ret"),
             Terminal(589, 219, "\nelcome\n"),
             // The button that makes the window as large as the screen.
@@ -2122,6 +2134,42 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // The launcher starts a program as often as someone clicks, and each ends by itself.
+    Test {
+        name: "weston-launcher",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        absolute_mouse: true,
+        services: Some(include_str!("../services/launcher")),
+        output: &["init: using the service list of this image"],
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            Log("launcher: started netsurf"),
+            Pixel(300, 300, 0xff_ff_ff),
+            Point(54, 16),
+            Button(true),
+            Button(false),
+            // Only the second window is that far to the right.
+            Pixel(857, 500, 0xff_ff_ff),
+            Point(864, 97),
+            Button(true),
+            Button(false),
+            Log("launcher: netsurf ended"),
+            // The first one has the keyboard again, and still works.
+            Pixel(60, 300, 0xff_ff_ff),
+            Point(834, 87),
+            Button(true),
+            Button(false),
+            // The wallpaper, which both windows covered here.
+            Pixel(600, 700, 0x8a_84_81),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     Test {
         name: "missing-program",
         exit: 0,
@@ -2357,7 +2405,8 @@ const TESTS: &[Test] = &[
             Pixel(600, 500, 0),
             Pause(500),
             // Its memory is free again, and fish said nothing about the end.
-            Keys("n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
+            // The first keys can get lost while the terminal gets them back.
+            Keys("spc spc spc n e t s u r f spc e x a m p l e dot c o m slash l o n g ret"),
             Pixel(600, 500, 0x20_30_50),
             Point(862, 132),
             Button(true),
@@ -3417,6 +3466,9 @@ fn start(
         true,
         &[Drive::writable(disk), Drive::bootable(system)],
     );
+    if let Some(zone) = zone::of_this_computer() {
+        zone::add(&mut qemu, &zone);
+    }
     network::add_real(&mut qemu);
     if !sound::add_real(&mut qemu) {
         println!("QEMU can't play sound here, so Minux is silent.");
@@ -3632,7 +3684,10 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         // So that the test sees the menu.
         let settings = "serial: yes\n";
         let trusted = test.trusts_fake.then(internet::authority);
-        let system = system(test.own_programs(), usr, trusted)?;
+        let mut system = system(test.own_programs(), usr, trusted)?;
+        if let Some(services) = test.services {
+            system.boot.push((SERVICES.to_owned(), services.into()));
+        }
         install(name, new_version(test.options, system, title)?, settings)
     };
     if test.versions {
@@ -3778,6 +3833,7 @@ fn boot_test(
     };
     let cd = (!test.is_installed()).then_some(iso);
     let mut qemu = qemu(cd, memory, cores, test.absolute_mouse, disks);
+    zone::add(&mut qemu, TEST_ZONE);
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
@@ -4051,6 +4107,7 @@ const WESTON: &[&str] = &[
     "weston-terminal",
     "fish",
     "picker",
+    "launcher",
 ];
 
 /// The other compositor, with the same terminal and shell.
@@ -4063,6 +4120,7 @@ const DISTRO: &[&str] = &[
     "weston-terminal",
     "picker",
     "labwc",
+    "launcher",
     "fish",
 ];
 

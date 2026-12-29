@@ -139,6 +139,8 @@ pub enum Answer {
     Needed,
     /// The computer doesn't say how that works.
     Impossible,
+    /// All programs have their memory from it, so all of them would end.
+    InUse,
 }
 
 /// The name as init compares it.
@@ -156,6 +158,7 @@ fn ask(init: Endpoint, message: Message) -> Result<Answer, Error> {
         2 => Answer::Unknown,
         3 => Answer::NotRunning,
         4 => Answer::Needed,
+        6 => Answer::InUse,
         _ => Answer::Impossible,
     })
 }

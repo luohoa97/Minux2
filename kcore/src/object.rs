@@ -491,7 +491,8 @@ mod proofs {
     }
 
     /// Objects lie inside the table and inside the used part of every region
-    /// they start in, and everything past a region's mark is unused.
+    /// they start in. No frame of a region is reserved, and everything past its
+    /// mark is unused.
     fn valid(records: &[Record; FRAMES]) -> bool {
         let mut valid = true;
         for i in 0..FRAMES {
@@ -507,6 +508,7 @@ mod proofs {
                         let what = records[j].what;
                         if j < used {
                             valid &= j + extent(&records[j]) <= used;
+                            valid &= what != Use::Reserved;
                         } else if j < end {
                             valid &= what == Use::Unused;
                         }
@@ -621,6 +623,7 @@ mod proofs {
         } else {
             assert!(records[other] == before[other]);
         }
+        assert!(valid(&records));
     }
 
     const SLOTS: usize = 4;
