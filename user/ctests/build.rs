@@ -11,9 +11,11 @@ fn main() {
         .flag("-Werror")
         // Otherwise the compiler works out the results itself.
         .flag("-fno-builtin")
+        .uses("cairo")
         .uses("pixman")
         .uses("wayland")
         .uses("xkbcommon")
+        .file("c/drawing.c")
         .file("c/files.c")
         .file("c/internet.c")
         .file("c/keyboard.c")

@@ -99,6 +99,10 @@ bridge! {
     c_ldexp = rust::ldexp: ["mov rsi, rdi", "movq rdi, xmm0"], ["movq xmm0, rax"];
     c_frexp = rust::frexp: ["mov rsi, rdi", "movq rdi, xmm0"], ["movq xmm0, rax"];
     c_modf = rust::modf: ["mov rsi, rdi", "movq rdi, xmm0"], ["movq xmm0, rax"];
+    // GCC calls these by their real names instead of a sine and a cosine, and Rust never
+    // does.
+    sincos = rust::sincos: ["mov rdx, rsi", "mov rsi, rdi", "movq rdi, xmm0"], [];
+    sincosf = rust::sincosf: ["mov rdx, rsi", "mov rsi, rdi", "movd edi, xmm0"], [];
     // From `stdlib.h`. Rust never calls these, so they can have their real names.
     strtod = stdlib::read_double: [], ["movq xmm0, rax"];
     strtof = stdlib::read_float: [], ["movd xmm0, eax"];
@@ -233,5 +237,19 @@ mod rust {
         // SAFETY: the caller guarantees it.
         unsafe { whole.write(integer) };
         fraction
+    }
+
+    /// # Safety
+    /// `sin` and `cos` must be valid for a write.
+    pub unsafe extern "C" fn sincos(x: f64, sin: *mut f64, cos: *mut f64) {
+        // SAFETY: the caller guarantees it.
+        unsafe { (*sin, *cos) = libm::sincos(x) };
+    }
+
+    /// # Safety
+    /// `sin` and `cos` must be valid for a write.
+    pub unsafe extern "C" fn sincosf(x: f32, sin: *mut f32, cos: *mut f32) {
+        // SAFETY: the caller guarantees it.
+        unsafe { (*sin, *cos) = libm::sincosf(x) };
     }
 }

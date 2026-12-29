@@ -50,6 +50,9 @@ MINUX_MATH(long, lroundf, float x);
 MINUX_MATH(long, lrint, double x);
 MINUX_MATH(long, lrintf, float x);
 
+void sincos(double x, double *sin, double *cos);
+void sincosf(float x, float *sin, float *cos);
+
 #undef MINUX_BOTH_PAIRS
 #undef MINUX_BOTH
 #undef MINUX_MATH

@@ -38,7 +38,10 @@ const BLOOD_OPTIONS: &str = "argument=5";
 /// Starts the shell on the whole screen, without windows.
 const CONSOLE_OPTIONS: &str = "argument=9";
 
-/// Starts the desktop with Weston instead of Easton.
+/// Starts the desktop with Easton, our own compositor. Init does that by default.
+const EASTON_OPTIONS: &str = "";
+
+/// Starts the desktop with Weston, which is what people get.
 const WESTON_OPTIONS: &str = "argument=19";
 
 /// Starts the shell at the second serial port, without any screen.
@@ -165,7 +168,7 @@ impl Test {
         match self.name.split('-').next() {
             Some("c") => Some(C_TESTS),
             Some("weston") => Some(WESTON),
-            _ => None,
+            _ => (self.options == WESTON_OPTIONS).then_some(WESTON),
         }
     }
 }
@@ -463,6 +466,15 @@ const TESTS: &[Test] = &[
     c_test!("c-waiting", 6),
     c_test!("c-wayland", 7),
     c_test!("c-text", 8),
+    // And for Cairo 1.18.4.
+    c_test!(
+        "c-cairo",
+        10,
+        "shapes 327a2eea",
+        "lines cd213ffd",
+        "clip 9781a615",
+        "words 08aa11d1"
+    ),
     Test {
         name: "c-file-service",
         options: "exit argument=15",
@@ -595,19 +607,20 @@ const TESTS: &[Test] = &[
     // What people get with `cargo xtask run`, with the same options.
     Test {
         name: "run",
+        options: WESTON_OPTIONS,
+        steps: &[Window(316, 165, "sh> _"), Quit],
+        doom: true,
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "easton-run",
+        options: EASTON_OPTIONS,
         steps: &[
             Window(SHELL.0, SHELL.1, "sh> _"),
             Keys("p w d ret"),
             Window(SHELL.0, SHELL.1, "sh> pwd\n/var/users/me\nsh> _"),
             Quit,
         ],
-        doom: true,
-        ..Test::AS_RUN
-    },
-    Test {
-        name: "weston-run",
-        options: WESTON_OPTIONS,
-        steps: &[Window(316, 165, "sh> _"), Quit],
         doom: true,
         ..Test::AS_RUN
     },
@@ -1312,11 +1325,13 @@ const TESTS: &[Test] = &[
 fn main() -> ExitCode {
     let command = env::args().nth(1);
     let result = match command.as_deref() {
-        Some("build") => normal_image("minux", "").map(|(disk, _)| println!("{}", disk.display())),
+        Some("build") => {
+            normal_image("minux", WESTON_OPTIONS).map(|(disk, _)| println!("{}", disk.display()))
+        }
         Some("run") => match env::args().nth(2).as_deref() {
-            None => run("minux", ""),
+            None | Some("weston") => run("minux", WESTON_OPTIONS),
+            Some("easton") => run("minux-easton", EASTON_OPTIONS),
             Some("console") => run("minux-console", CONSOLE_OPTIONS),
-            Some("weston") => run("minux-weston", WESTON_OPTIONS),
             Some("headless") => run("minux-headless", HEADLESS_OPTIONS),
             Some("blood") => run("minux-blood", BLOOD_OPTIONS),
             Some(other) => Err(format!("run doesn't know {other:?}").into()),
@@ -1324,7 +1339,7 @@ fn main() -> ExitCode {
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [weston|console|headless|blood]|test [name]|verify>"
+            "usage: cargo xtask <build|run [easton|console|headless|blood]|test [name]|verify>"
                 .into(),
         ),
     };
@@ -1342,7 +1357,7 @@ fn main() -> ExitCode {
 fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let weston = options == WESTON_OPTIONS;
     // The others don't have windows.
-    let doom = weston || options.is_empty();
+    let doom = weston || options == EASTON_OPTIONS;
     build_guest(options == BLOOD_OPTIONS, doom)?;
     if weston {
         build(&[WESTON])?;

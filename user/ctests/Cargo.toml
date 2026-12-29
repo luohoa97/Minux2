@@ -12,6 +12,7 @@ bench = false
 
 [dependencies]
 abi = { path = "../../abi" }
+cairo = { path = "../cairo" }
 libwayland = { path = "../libwayland" }
 libc-shim = { path = "../libc-shim" }
 pixman = { path = "../pixman" }
