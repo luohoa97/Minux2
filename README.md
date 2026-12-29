@@ -215,8 +215,8 @@ They come with LXQt, in its menu, and all of them are Qt programs:
 | [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `simsu` |
 | [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks | `gottet` |
 
-- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the file that you name in a shell. Each has a directory for its own settings, and none has the internet.
-- The first build downloads their sources, about 14 MB, checks them, and compiles them in a few minutes. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`.
+- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the file that you name in a shell. Each has a directory for its own settings, and can read those of LXQt, for the style, icons and colors. None has the internet.
+- The first build downloads their sources, about 14 MB, checks them, and compiles them in a few minutes. Each has its own copy of Qt inside, about 25 MB. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`.
 - SpeedCrunch comes without its manual, which would need another part of Qt. FeatherPad can check spelling with [Hunspell](https://hunspell.github.io) 1.7.6, but there are no dictionaries yet. PDFs with pictures in JPEG 2000 show without those.
 - qView shows one picture at a time. It can't go on to the next one in the directory, because it only gets the one that you opened.
 

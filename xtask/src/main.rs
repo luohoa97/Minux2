@@ -109,6 +109,8 @@ const MAX_CORES: usize = 16;
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
 const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
+/// The same for programs with Qt. Several desktops at once share this computer.
+const QT_TIMEOUT: Duration = Duration::from_secs(240);
 
 /// QEMU's exit codes for the kernel's `qemu::ExitCode` values.
 const SUCCESS: i32 = 33;
@@ -1310,8 +1312,8 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 320, 0x3c_8c_e6),
-            Pixel(55, 645, 0x3e_46_47),
-            Point(108, 357),
+            Pixel(55, 609, 0x3e_46_47),
+            Point(108, 321),
             Button(true),
             Button(false),
             Log("launcher: started featherpad"),
@@ -4328,7 +4330,9 @@ fn boot_test(
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
     let end = Instant::now()
-        + if test.doom || test.slow {
+        + if test.qt_test || test.services == Some(lxqt::SERVICES) {
+            QT_TIMEOUT
+        } else if test.doom || test.slow {
             DOOM_TIMEOUT
         } else {
             TEST_TIMEOUT
@@ -5050,7 +5054,11 @@ impl Picture {
         rows.len() + 1 == SHELL_HEIGHT && rows.into_iter().all(same)
     }
 
+    /// Black outside of the picture, which can be small until the desktop starts.
     fn pixel(&self, x: usize, y: usize) -> u32 {
+        if x >= self.width || y >= self.height {
+            return 0;
+        }
         let start = (y * self.width + x) * 3;
         let color = &self.pixels[start..start + 3];
         color.iter().fold(0, |all, c| all << 8 | u32::from(*c))
