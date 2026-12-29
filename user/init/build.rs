@@ -16,7 +16,6 @@ fn main() {
         "greeter",
         "display",
         "keyboard",
-        "shell",
         "easton",
         "files",
         "disk",

@@ -24,7 +24,7 @@ use rt::{
     service::PING,
     services::{self as list, Answer, List, POWER_OFF, REBOOT, RESTART, State},
     shell,
-    start::{Builder, Full, Needs},
+    start::{Builder, Full},
 };
 use service_list::{
     COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY, NETWORK, SOUND,
@@ -170,8 +170,6 @@ fn main(argument: usize) -> u64 {
         40 => services::DESKTOP,
         9 => services::CONSOLE,
         21 => services::HEADLESS,
-        22 => services::HEADLESS_ONCE,
-        10 => services::ONE_WINDOW,
         11 => services::FRAGILE,
         12 => services::DESKTOP_ONCE,
         14 => services::TWO_SHELLS,
@@ -180,7 +178,7 @@ fn main(argument: usize) -> u64 {
         4 | 5 => services::BLOOD,
         6 => services::HANGS,
         7 => services::TYPING,
-        8 => services::ONE_SHELL,
+        8 => services::CONSOLE_ONCE,
         13 => services::WITH_FILES,
         15 => services::C_FILES,
         16 => services::WITH_DISK,
@@ -194,7 +192,6 @@ fn main(argument: usize) -> u64 {
         30 => services::WITH_NETWORK,
         31 => services::WITH_FRAGILE_NETWORK,
         32 => services::WITH_REAL_NETWORK,
-        33 => services::ONLINE_ONCE,
         34 => services::C_NETWORK,
         35 => services::C_PROGRAMS,
         36 => services::C_PROGRAMS_WITH_THREADS,
@@ -241,7 +238,7 @@ fn run_own_list(regions: u64, files: u64) -> Result<(), Error> {
             }
         }
     }
-    log!("init: starting only a shell");
+    log!("init: starting only fish");
     Init::new(services::RESCUE, regions, files)?.run(false)
 }
 
@@ -890,14 +887,6 @@ impl Init {
                 let badge = 1 << (ASKS + opener.expect("it's in the list"));
                 (copy(self.events, rights::ALL, badge)?, rights::SEND)
             }
-            Extra::Programs => {
-                let mut fits = Ok(());
-                for (file, name) in self.files.for_programs() {
-                    let handle = child.grant(file, rights::READ | rights::GRANT, 0)?;
-                    fits = fits.and(page.file(name, handle));
-                }
-                return Ok(fits);
-            }
         };
         let new = child.grant(handle, keep, 0)?;
         delete(handle)?;
@@ -1169,9 +1158,6 @@ impl Write for Text {
 struct Files {
     names: [[u8; abi::FILE_NAME]; MAX_FILES],
     first: u64,
-    /// Which of them a shell needs: programs, what those need, and the files that
-    /// say so. The others, like init itself, are nobody's business.
-    for_programs: [bool; MAX_FILES],
     /// For the page tables that init needs to read some of them.
     memory: u64,
 }
@@ -1185,40 +1171,10 @@ impl Files {
         let mut files = Self {
             names: [[0; abi::FILE_NAME]; MAX_FILES],
             first: handles.start,
-            for_programs: [false; MAX_FILES],
             memory,
         };
         for (name, handle) in files.names.iter_mut().zip(handles) {
             *name = object::file(handle)?.1;
-        }
-        for i in 0..MAX_FILES {
-            let names = files.names;
-            let Some(program) = name(&names[i]).strip_suffix(shell::NEEDS) else {
-                continue;
-            };
-            // SAFETY: nothing else is there.
-            let text =
-                unsafe { map_whole_file(files.first + i as u64, init::SPACE, memory, place(i)) }?;
-            let text = str::from_utf8(text).unwrap_or("");
-            let needs = match Needs::parse(text) {
-                Ok(needs) => needs,
-                Err(line) => {
-                    log!(
-                        "init: {program}{} makes no sense in line {line}",
-                        shell::NEEDS
-                    );
-                    continue;
-                }
-            };
-            files.for_programs[i] = true;
-            for wanted in needs.files().chain([needs.program.unwrap_or(program)]) {
-                match names.iter().position(|other| name(other) == wanted) {
-                    Some(found) => files.for_programs[found] = true,
-                    None => {
-                        log!("init: {program} needs {wanted}, which isn't there");
-                    }
-                }
-            }
         }
         Ok(files)
     }
@@ -1229,13 +1185,6 @@ impl Files {
 
     fn find(&self, wanted: &str) -> Option<u64> {
         self.position(wanted).map(|i| self.first + i as u64)
-    }
-
-    /// Handles and names.
-    fn for_programs(&self) -> impl Iterator<Item = (u64, &str)> {
-        let all = (self.first..).zip(&self.names).zip(self.for_programs);
-        all.filter(|(_, wanted)| *wanted)
-            .map(|((handle, text), _)| (handle, name(text)))
     }
 }
 

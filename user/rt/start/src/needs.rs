@@ -3,7 +3,6 @@
 
 use crate::{Arguments, Mode};
 
-pub const MAX_FILES: usize = 4;
 pub const MAX_DIRECTORIES: usize = 4;
 
 /// How much of the internet a program needs.
@@ -60,8 +59,6 @@ pub struct Needs<'a> {
     /// `commands` and names: other names for the program. It finds the one that was
     /// used in its first argument.
     commands: &'a str,
-    /// `file` and a name: a file, only to read.
-    files: [Option<&'a str>; MAX_FILES],
 }
 
 impl<'a> Needs<'a> {
@@ -82,7 +79,6 @@ impl<'a> Needs<'a> {
             text,
             only: [None; MAX_DIRECTORIES],
             commands: "",
-            files: [None; MAX_FILES],
         };
         for (number, line) in (1_usize..).zip(text.lines()) {
             let line = line.trim();
@@ -117,9 +113,6 @@ impl<'a> Needs<'a> {
                 *self.only.iter_mut().find(|only| only.is_none())? = Some(path);
             }
             ("commands", names) if !names.is_empty() => self.commands = names,
-            ("file", name) if !name.is_empty() => {
-                *self.files.iter_mut().find(|file| file.is_none())? = Some(name);
-            }
             _ => return None,
         }
         Some(())
@@ -129,21 +122,11 @@ impl<'a> Needs<'a> {
         self.commands.split_whitespace()
     }
 
-    /// Whether this is for commands, which say themselves what goes wrong.
-    pub fn is_for_commands(&self) -> bool {
-        self.program.is_some() || !self.commands.is_empty()
-    }
-
     /// `arguments`, names and rules: which of the arguments of these commands are files.
     /// They get those and no others.
     fn arguments(&self) -> impl Iterator<Item = (&'a str, Arguments<'a>)> + use<'a> {
         let lines = self.text.lines().map(str::trim);
         lines.filter_map(|line| Arguments::parse(line.strip_prefix("arguments ")?))
-    }
-
-    /// Whether any command here gets files because of its arguments.
-    pub fn has_arguments(&self) -> bool {
-        self.arguments().next().is_some()
     }
 
     /// Calls `f` with each file that a command needs because of its arguments, and what
@@ -169,9 +152,5 @@ impl<'a> Needs<'a> {
     /// The paths of the lines that ask for one directory.
     pub fn only(&self) -> impl Iterator<Item = &'a str> {
         self.only.into_iter().flatten()
-    }
-
-    pub fn files(&self) -> impl Iterator<Item = &'a str> {
-        self.files.into_iter().flatten()
     }
 }

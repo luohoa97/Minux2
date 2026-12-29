@@ -16,8 +16,6 @@ fn reads_what_was_written() {
     builder.argument("").unwrap();
     builder.capability("memory", 127).unwrap();
     builder.variable("USERS", "").unwrap();
-    // Not to be confused with the other one.
-    builder.file("memory", 5).unwrap();
     let mut bytes = [0; SIZE];
     bytes[..builder.bytes().len()].copy_from_slice(builder.bytes());
 
@@ -30,8 +28,6 @@ fn reads_what_was_written() {
     assert_eq!(page.capability("memory"), Some(127));
     assert_eq!(page.capability("compositor"), Some(0));
     assert_eq!(page.capability("screen"), None);
-    assert_eq!(page.file("memory"), Some(5));
-    assert_eq!(page.file("compositor"), None);
 }
 
 #[test]
@@ -163,17 +159,14 @@ fn follows_paths() {
 
 #[test]
 fn reads_needs() {
-    let needs = Needs::parse("# Doom\nwindow\n\n memory 4900 \nfile a.wad\nfile b\n").unwrap();
+    let needs = Needs::parse("# Doom\nwindow\n\n memory 4900 \n").unwrap();
     assert!(needs.window && !needs.console);
     assert_eq!(needs.memory, Some(4900));
-    assert_eq!(needs.files().collect::<Vec<_>>(), ["a.wad", "b"]);
     assert_eq!(needs.network, Network::Nothing);
     assert_eq!(needs.program, None);
     assert_eq!(Needs::parse("program box").unwrap().program, Some("box"));
     assert_eq!(Needs::parse("program"), Err(1));
-    let one = Needs::parse("directory").unwrap();
-    assert!(one.directory && !one.is_for_commands());
-    assert!(Needs::parse("program box").unwrap().is_for_commands());
+    assert!(Needs::parse("directory").unwrap().directory);
     let network = |text| Needs::parse(text).map(|needs| needs.network);
     assert_eq!(network("network"), Ok(Network::Named));
     assert_eq!(network("network www"), Ok(Network::NamedWithWww));
@@ -191,11 +184,7 @@ fn reads_needs() {
     assert_eq!(Needs::parse("commands"), Err(1));
     assert_eq!(Needs::parse("window\ndisk\n"), Err(2));
     assert_eq!(Needs::parse("memory many"), Err(1));
-    assert_eq!(Needs::parse("file"), Err(1));
-    assert_eq!(
-        Needs::parse("file 1\nfile 2\nfile 3\nfile 4\nfile 5"),
-        Err(5)
-    );
+    assert_eq!(Needs::parse("file a"), Err(1));
 }
 
 /// What toybox really asks for, for a command line without quotes.
