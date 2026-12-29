@@ -209,6 +209,9 @@ fn main(argument: usize) -> u64 {
         42 => services::C_MEMORY,
         _ => services::CIRCLE,
     };
+    if list == 45 {
+        return check_copy();
+    }
     let watched = matches!(list, 0 | 5 | 9 | 19 | 21 | 40 | 43);
     let result = match list {
         0 => run_own_list(regions, files),
@@ -286,6 +289,46 @@ fn make_first_region(regions: u64, frames: u64) -> Result<u64, Error> {
     let mut regions = init::FIRST_REGION..init::FIRST_REGION + regions;
     let made = regions.find_map(|region| make_region(region, frames).ok());
     made.ok_or(Error::OutOfMemory)
+}
+
+/// Whether the copy of the desktop's list that distros start from is still the same as the
+/// real one.
+fn check_copy() -> u64 {
+    static mut STORAGE: Storage = Storage::new();
+    let storage = &raw mut STORAGE;
+    // SAFETY: init has one thread, and only calls this once.
+    let storage = unsafe { &mut *storage };
+    let copy = match service_list::parse(include_str!("../weston.services"), storage) {
+        Ok(copy) => copy,
+        Err(problem) => {
+            log!("init: weston.services has a mistake in {problem}");
+            return 1;
+        }
+    };
+    let real = services::WESTON_DESKTOP;
+    let same = |copy: &Service, real: &Service| {
+        // A file always names the program, and never has it.
+        let inside = copy.loaded.and_then(services::inside);
+        *copy
+            == Service {
+                file: &[],
+                loaded: copy
+                    .loaded
+                    .filter(|_| inside == Some(real.file))
+                    .or(real.loaded),
+                ..*real
+            }
+    };
+    let pairs = copy.iter().zip(real);
+    if let Some((_, real)) = pairs.clone().find(|(copy, real)| !same(copy, real)) {
+        log!("init: weston.services has another {}", real.name);
+        return 1;
+    }
+    if copy.len() != real.len() {
+        log!("init: weston.services has another number of services");
+        return 1;
+    }
+    0
 }
 
 impl Init {
