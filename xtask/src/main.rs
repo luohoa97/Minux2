@@ -173,7 +173,7 @@ struct Test {
     network: Wire,
     /// Whether there is a sound card.
     sound: Sound,
-    /// Whether the system trusts the certificates of the fake internet. Only for a CD.
+    /// Whether the system trusts the certificates of the fake internet.
     trusts_fake: bool,
     /// Whether it also has the program in `examples/c/`, built with nothing but the sysroot.
     c_example: bool,
@@ -2188,6 +2188,33 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "curl",
+        options: HEADLESS_OPTIONS,
+        trusts_fake: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("curl https://example.com/\r"),
+            Serial("Hello from a tiny internet!\r\n"),
+            // The server never hangs up, so curl has to know that this was all.
+            Type("curl http://example.com/patient\r"),
+            Serial("I'll wait\r\n"),
+            Type("curl -sO https://example.com/large\r"),
+            Type("wc -c large\r"),
+            Serial("300000 large"),
+            // Not to a host that nobody typed.
+            Type("curl -L http://example.com/away\r"),
+            Serial("curl: (6) "),
+            Type("curl https://liar.example.com/\r"),
+            Serial("curl: (60) "),
+            // Unlike wget, it notices if something is missing.
+            Type("curl https://example.com/rude\r"),
+            Serial("curl: (56) "),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -2253,7 +2280,7 @@ fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let doom = [WESTON_OPTIONS, LABWC_OPTIONS, EASTON_OPTIONS].contains(&options);
     build_guest(options == BLOOD_OPTIONS, doom, own)?;
     let title = format!("Minux from {}", now()?);
-    let system = system(doom, own, usr(doom)?)?;
+    let system = system(doom, own, usr(doom)?, None)?;
     install(name, new_version(options, system, &title)?, "")
 }
 
@@ -2285,7 +2312,7 @@ fn base() -> Result<()> {
 
 /// The files of the base image, and what Doom adds to them.
 fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
-    let tree = |doom| -> Result<_> { Ok(system(doom, DISTRO, usr(doom)?)?.into_tree()) };
+    let tree = |doom| -> Result<_> { Ok(system(doom, DISTRO, usr(doom)?, None)?.into_tree()) };
     let base = tree(false)?;
     let mut doom = tree(true)?;
     doom.retain(|path, node| *node == oci::Node::Directory || base.get(path) != Some(node));
@@ -2606,7 +2633,8 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         // So that the test sees the menu.
         let settings = "serial: yes\n";
-        let system = system(test.doom, test.own_programs(), usr)?;
+        let trusted = test.trusts_fake.then(internet::authority);
+        let system = system(test.doom, test.own_programs(), usr, trusted)?;
         install(name, new_version(test.options, system, title)?, settings)
     };
     if test.versions {
@@ -3019,7 +3047,9 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
-const PROGRAMS: &[&str] = &["snake", "hang", "printenv", "toybox", "ping", "sudo"];
+const PROGRAMS: &[&str] = &[
+    "snake", "hang", "printenv", "toybox", "ping", "sudo", "curl",
+];
 
 /// The same, but the shell only has these where Weston runs.
 const DESKTOP: &[&str] = &["netsurf"];
@@ -3545,7 +3575,7 @@ fn new_version(options: &str, distro: Distro, title: &str) -> Result<versions::O
 }
 
 /// Everything that is part of Minux itself.
-fn system(doom: bool, own: &[&str], usr: Vec<Entry>) -> Result<Distro> {
+fn system(doom: bool, own: &[&str], usr: Vec<Entry>, trusted: Option<&str>) -> Result<Distro> {
     let mut boot = Vec::new();
     let first = iter::once(&"kernel").chain(FIRST_PROGRAMS);
     let first = first.map(|name| (name.to_string(), built(name)));
@@ -3557,7 +3587,7 @@ fn system(doom: bool, own: &[&str], usr: Vec<Entry>) -> Result<Distro> {
         key: None,
         boot,
         usr,
-        rest: first_files(None)?,
+        rest: first_files(trusted)?,
     })
 }
 
