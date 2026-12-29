@@ -167,15 +167,25 @@ fn format(image: &mut Image, name: &str) -> Result<()> {
     ext2::format(image, BLOCKS, &label).map_err(|Broken| "can't write to the disk".into())
 }
 
-/// Has Linux's own tool look for mistakes, if this computer has it. After a crash, some
-/// space can still be taken. That's all the tool may find then, and it frees that.
-pub fn check(path: &Path, crashed: bool) -> Result<()> {
-    let (options, allowed) = if crashed { ("-fp", 1) } else { ("-fn", 0) };
-    let Ok(run) = Command::new("e2fsck").arg(options).arg(path).output() else {
+/// Has Linux's own tool look for mistakes, if this computer has it. If the disk was in
+/// use until the end, that first does what the journal says, in a copy.
+pub fn check(path: &Path, was_in_use: bool) -> Result<()> {
+    let copy = path.with_extension("check");
+    fs::copy(path, &copy)?;
+    let (options, allowed) = if was_in_use { ("-fp", 1) } else { ("-fn", 0) };
+    let run = Command::new("e2fsck").arg(options).arg(&copy).output();
+    fs::remove_file(copy)?;
+    let Ok(run) = run else {
         return Ok(());
     };
+    let text = String::from_utf8_lossy(&run.stdout);
+    // It may only do what comes after any restart, and not repair anything.
+    let is_normal = |line: &str| {
+        let normal = ["recovering journal", " files (", "learing orphaned"];
+        normal.iter().any(|part| line.contains(part)) || line.contains("FILE SYSTEM WAS MODIFIED")
+    };
     match run.status.code() {
-        Some(code) if code <= allowed => Ok(()),
-        _ => Err(format!("e2fsck: {}", String::from_utf8_lossy(&run.stdout)).into()),
+        Some(code) if code <= allowed && (!was_in_use || text.lines().all(is_normal)) => Ok(()),
+        _ => Err(format!("e2fsck: {text}").into()),
     }
 }
