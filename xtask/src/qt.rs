@@ -35,8 +35,6 @@ const SETTINGS: &[&str] = &[
     "-DINPUT_dbus=runtime",
     "-DFEATURE_glib=OFF",
     "-DFEATURE_icu=OFF",
-    "-DFEATURE_network=OFF",
-    "-DFEATURE_printsupport=OFF",
     "-DFEATURE_sql=OFF",
     "-DFEATURE_testlib=OFF",
     // It draws in memory, without a graphics card.
@@ -46,6 +44,8 @@ const SETTINGS: &[&str] = &[
 /// Only for the programs that run on this computer.
 const HOST_SETTINGS: &[&str] = &[
     "-DFEATURE_gui=OFF",
+    "-DFEATURE_network=OFF",
+    "-DFEATURE_printsupport=OFF",
     "-DFEATURE_wayland=ON",
     "-DFEATURE_qtwaylandscanner=ON",
     // What this computer has shouldn't matter.
@@ -66,8 +66,15 @@ const MINUX_SETTINGS: &[&str] = &[
     "-DFEATURE_wayland_server=OFF",
     "-DFEATURE_xkbcommon=ON",
     "-DFEATURE_fontconfig=ON",
+    // Only for programs that don't build without. No program that uses it may reach the
+    // internet so far, and there are no printers.
+    "-DFEATURE_network=ON",
+    "-DFEATURE_ssl=OFF",
+    "-DFEATURE_printsupport=ON",
+    "-DFEATURE_cups=OFF",
     "-DFEATURE_system_freetype=ON",
     "-DFEATURE_system_harfbuzz=ON",
+    "-DFEATURE_system_jpeg=ON",
     "-DFEATURE_system_png=ON",
     "-DFEATURE_system_zlib=ON",
     // Programs here share no memory or locks by name.

@@ -852,7 +852,7 @@ impl Init {
             rt::picker::MAY_INTRODUCE,
         )?;
         let name = service.loaded.unwrap_or(service.name);
-        let connection = rt::picker::introduce(Endpoint(picker), name, region);
+        let connection = rt::picker::introduce(Endpoint(picker), name, false, region);
         delete(picker)?;
         Ok(connection.ok())
     }

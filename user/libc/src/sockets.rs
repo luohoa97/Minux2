@@ -273,6 +273,7 @@ struct Control {
 const CONTROL: usize = size_of::<Control>();
 const SOL_SOCKET: i32 = 1;
 const SCM_RIGHTS: i32 = 1;
+const MSG_PEEK: i32 = 2;
 const MSG_DONTWAIT: i32 = 0x40;
 const MSG_CTRUNC: i32 = 8;
 /// There are no signals anyway.
@@ -358,6 +359,10 @@ unsafe fn receive_message(
     flags: i32,
 ) -> Result<usize, Failure> {
     let open = get(number)?;
+    if flags & MSG_PEEK != 0 {
+        // It would take what the program wants to leave there.
+        return Err(Failure::BadArgument);
+    }
     // SAFETY: the caller guarantees it.
     let pieces = unsafe { pieces(message) };
     let mut to: Vec<&mut [u8]> = pieces

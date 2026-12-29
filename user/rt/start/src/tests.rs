@@ -175,6 +175,9 @@ fn reads_needs() {
     assert_eq!(network("network example.com"), Err(1));
     assert!(!needs.sound && Needs::parse("sound").unwrap().sound);
     assert!(!needs.picker && Needs::parse("picker").unwrap().picker);
+    assert!(!Needs::parse("picker").unwrap().picker_only_reads);
+    let reads = Needs::parse("picker read").unwrap();
+    assert!(reads.picker && reads.picker_only_reads);
     assert_eq!(Needs::parse("picker all"), Err(1));
     assert_eq!(needs.commands().count(), 0);
     let needs = Needs::parse("commands ls cat").unwrap();

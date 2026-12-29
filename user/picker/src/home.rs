@@ -85,7 +85,12 @@ impl Home {
 
     /// Makes an empty file, and returns a grant to write there and nowhere else. If there
     /// is one already, it fails, or empties it.
-    pub fn make_file(&mut self, path: &str, replace: bool) -> Result<Endpoint, Failure> {
+    pub fn make_file(
+        &mut self,
+        path: &str,
+        replace: bool,
+        and_read: bool,
+    ) -> Result<Endpoint, Failure> {
         let path = self.path(path);
         let old = if replace {
             flags::TRUNCATE
@@ -94,7 +99,26 @@ impl Home {
         };
         let how = flags::WRITE | flags::CREATE | old;
         let open = self.files.open(self.top, &path, how)?;
-        let grant = self.files.share(open, rights::WRITE);
+        let read = if and_read { rights::READ } else { 0 };
+        let grant = self.files.share(open, rights::WRITE | read);
+        self.files.close(open)?;
+        grant
+    }
+
+    /// Returns a grant of a file that is there, to read it, and to write if that's possible
+    /// and wanted.
+    pub fn open_file(&mut self, path: &str, only_read: bool) -> Result<Endpoint, Failure> {
+        let path = self.path(path);
+        let both = (flags::READ | flags::WRITE, rights::READ | rights::WRITE);
+        let read = (flags::READ, rights::READ);
+        let (how, rights) = if only_read { read } else { both };
+        let (open, rights) = match self.files.open(self.top, &path, how) {
+            Err(Failure::NotAllowed) if !only_read => {
+                (self.files.open(self.top, &path, read.0)?, read.1)
+            }
+            other => (other?, rights),
+        };
+        let grant = self.files.share(open, rights);
         self.files.close(open)?;
         grant
     }

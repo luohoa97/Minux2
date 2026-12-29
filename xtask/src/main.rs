@@ -10,6 +10,7 @@ mod libraries;
 mod lxqt;
 mod network;
 mod oci;
+mod programs;
 mod qt;
 mod sound;
 mod sysroot;
@@ -31,7 +32,10 @@ use std::{
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -5287,6 +5291,9 @@ fn blood(target: &Path) -> Result<PathBuf> {
 
 /// Downloads and unpacks an archive into `dir`, unless that's already done.
 fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
+    // Unit tests run at the same time, and could want the same.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _guard = ONE_AT_A_TIME.lock();
     let done = dir.join("verified");
     if done.exists() {
         return Ok(dir.into());

@@ -1,0 +1,10 @@
+window
+memory
+directory /usr/share/fonts
+directory /etc/fonts
+directory /usr/share/icons
+directory ~/.config/qView
+# Shows what you pick, without changing it.
+picker read
+# Or the file that you name in a shell.
+arguments qview: read

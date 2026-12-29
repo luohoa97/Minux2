@@ -1,0 +1,10 @@
+window
+memory
+directory /usr/share/fonts
+directory /etc/fonts
+directory /usr/share/icons
+# Its settings, and what you calculated.
+directory ~/.config/SpeedCrunch
+directory ~/.local/share/SpeedCrunch
+# To save or load a session.
+picker

@@ -1,4 +1,4 @@
-//! The picker. A program that wants to save something asks here, and the user picks where.
+//! The picker. A program that wants to save or open something asks here, and the user picks.
 //! The program gets that one file, and learns nothing about any other. See [`rt::picker`].
 //!
 //! It shows one window at a time. Without one, it only waits for calls.
@@ -31,8 +31,8 @@ use rt::{
     names::look_up,
     object::delete,
     picker::{
-        ANSWER, BUSY, CANCELLED, FORGET, INTRODUCE, MAX_SUGGESTION, MAY_INTRODUCE, OK, REFUSED,
-        SAVE, SHORT, SUGGEST, WAITING, bytes,
+        AND_READ, ANSWER, BUSY, CANCELLED, FORGET, INTRODUCE, MAX_SUGGESTION, MAY_INTRODUCE,
+        NAME, OK, ONLY_READS, OPEN, REFUSED, SAVE, SHORT, SUGGEST, WAITING, bytes,
     },
     reply_with,
     service::{self, CALLS, EXTRAS},
@@ -54,12 +54,14 @@ const USERS_PATH: &str = "/var/users/";
 const FONTS: Endpoint = Endpoint(EXTRAS + 5);
 const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 6);
 
-/// Where the window starts, in the user's own directory.
+/// Where the window starts for what a program only saves, in the user's own directory.
 const START: &str = "Downloads";
 
 struct Picker {
     programs: Programs,
     home: Home,
+    /// The directory of the last document that someone opened or saved.
+    last: String,
     /// The window, and the badge of the program that it's for.
     dialog: Option<(Dialog, u64)>,
     /// What C code reads.
@@ -117,6 +119,7 @@ fn run() -> Result<(), Error> {
     *PICKER.0.borrow_mut() = Some(Picker {
         programs: Programs::default(),
         home,
+        last: String::new(),
         dialog: None,
         text: CString::default(),
     });
@@ -137,6 +140,7 @@ impl Picker {
         let mut unused = request.capability;
         let mut send = None;
         let mut made = None;
+        let mut reply = [0; 4];
         let Message { label, words } = request.message;
         let length = (label >> 32) as usize;
         let label = match (request.badge, label & 0xffff_ffff) {
@@ -145,7 +149,11 @@ impl Picker {
                     let name = bytes(words);
                     let name = name.split(|byte| *byte == 0).next().unwrap_or(&[]);
                     let name = String::from_utf8_lossy(name).into_owned();
-                    made = self.programs.add(name, Notification(notification))?;
+                    made = {
+                        let only_reads = length as u64 & ONLY_READS != 0;
+                        self.programs
+                            .add(name, only_reads, Notification(notification))?
+                    };
                     send = made.map(|connection| (connection, rights::SEND | rights::GRANT));
                     if made.is_some() { OK } else { BUSY }
                 }
@@ -161,14 +169,31 @@ impl Picker {
                         program.suggestion.extend(&bytes(words)[..length]);
                         OK
                     }
-                    SAVE if self.dialog.is_some() => BUSY,
+                    SAVE | OPEN if self.dialog.is_some() => BUSY,
                     SAVE => {
                         program.set_answer(Answer::Waiting);
+                        program.and_read = words[0] & AND_READ != 0;
                         let name = program.name.clone();
+                        let start = if program.and_read { &self.last } else { START };
                         self.home.prepare(START);
-                        let dialog = Dialog::new(name, &program.suggestion, START);
+                        let dialog = Dialog::new(name, &program.suggestion, start);
                         self.dialog = Some((dialog, badge));
                         self.list();
+                        OK
+                    }
+                    OPEN => {
+                        program.set_answer(Answer::Waiting);
+                        self.home.prepare(START);
+                        let dialog = Dialog::to_open(program.name.clone(), &self.last);
+                        self.dialog = Some((dialog, badge));
+                        self.list();
+                        OK
+                    }
+                    NAME => {
+                        let name = program.picked_name().as_bytes();
+                        let start = name.len().min(words[0] as usize);
+                        let end = name.len().min(start + SHORT);
+                        reply = rt::picker::words(&name[start..end]);
                         OK
                     }
                     ANSWER => match core::mem::replace(&mut program.answer, Answer::Nothing) {
@@ -181,6 +206,7 @@ impl Picker {
                         Answer::File(grant) => {
                             made = Some(grant.0);
                             send = Some((grant.0, rights::SEND));
+                            reply[0] = program.number();
                             OK
                         }
                     },
@@ -195,7 +221,7 @@ impl Picker {
         };
         let answer = Message {
             label,
-            ..Message::default()
+            words: reply,
         };
         let extra = Extra {
             send,
@@ -249,15 +275,34 @@ impl Picker {
     }
 
     fn save(&mut self) {
-        let Some((dialog, _)) = &mut self.dialog else {
+        let Some((dialog, whose)) = &mut self.dialog else {
             return;
         };
         let replace = dialog.asks_to_replace();
         let Some(path) = dialog.file() else {
             return;
         };
-        match self.home.make_file(&path, replace) {
-            Ok(grant) => self.close(Answer::File(grant)),
+        // `close` finds out if it's gone.
+        let program = self.programs.find(*whose);
+        let and_read = program.as_ref().is_some_and(|program| program.and_read);
+        let only_reads = program.as_ref().is_some_and(|program| program.only_reads);
+        let result = match dialog.opens() {
+            true => self.home.open_file(&path, only_reads),
+            false => self.home.make_file(&path, replace, and_read),
+        };
+        match result {
+            Ok(grant) => {
+                if dialog.opens() || and_read {
+                    self.last = dialog.directory();
+                }
+                if let Some(program) = program {
+                    program.remember(path);
+                }
+                self.close(Answer::File(grant));
+            }
+            Err(Failure::NotFound) if dialog.opens() => {
+                dialog.say("There is no file with this name.");
+            }
             Err(Failure::Exists | Failure::IsDirectory) if self.home.is_directory(&path) => {
                 dialog.say("There is a directory with this name.");
             }
@@ -270,6 +315,7 @@ impl Picker {
 fn reason(why: Failure) -> &'static str {
     match why {
         Failure::NotFound | Failure::NotDirectory => "This directory is gone.",
+        Failure::IsDirectory => "This is a directory.",
         Failure::NotAllowed => "Nobody can write here.",
         Failure::NoSpace => "The disk is full.",
         Failure::NameTooLong => "This name is too long.",
@@ -284,7 +330,10 @@ extern "C" fn picker_text(which: c_int) -> *const c_char {
     with(|picker| {
         let text = match (&picker.dialog, which) {
             (None, _) => String::new(),
-            (Some((dialog, _)), 0) => format!("{} wants to save a file", dialog.program()),
+            (Some((dialog, _)), 0) => {
+                let what = if dialog.opens() { "open" } else { "save" };
+                format!("{} wants to {what} a file", dialog.program())
+            }
             (Some((dialog, _)), 1) if dialog.is_at_top() => "~".into(),
             (Some((dialog, _)), 1) => format!("~/{}", dialog.directory()),
             (Some((dialog, _)), 2) => dialog.name.text().into(),
@@ -328,6 +377,11 @@ extern "C" fn picker_selected() -> c_int {
 #[unsafe(no_mangle)]
 extern "C" fn picker_is_at_top() -> bool {
     with_dialog(|dialog| dialog.is_at_top())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn picker_opens() -> bool {
+    with_dialog(|dialog| dialog.opens())
 }
 
 #[unsafe(no_mangle)]

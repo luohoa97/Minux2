@@ -1,12 +1,12 @@
 //! How a program asks the user for a file. It never sees directories, lists or paths: the
 //! picker shows a window, the user picks, and the program gets a capability for that one
-//! file.
+//! file, and maybe its [name](NAME).
 //!
 //! Whoever starts a program [introduces](introduce) it to the picker, with the name that
 //! the system knows it by. So the window can say who asks, and a program can't lie about
 //! that. It gets a connection, which works for as long as the program runs.
 //!
-//! The user may take minutes, so [`Picker::save`] only opens the window, and
+//! The user may take minutes, so [`Picker::save`] and the like only open the window, and
 //! [`Picker::answer`] says how it went.
 
 use crate::{
@@ -21,18 +21,31 @@ use core::num::NonZeroU32;
 pub const MAY_INTRODUCE: u64 = 1 << 62;
 
 /// Only with [`MAY_INTRODUCE`]. The words are the program's name, with zeros at the end.
-/// Takes a notification that goes away with the program, and returns a connection.
+/// Takes a notification that goes away with the program, and returns a connection. With
+/// [`ONLY_READS`] in the label's upper half, the program can't change what it opens.
 pub const INTRODUCE: u64 = 1;
 /// The others are for connections. This adds to the name that the picker suggests. The
 /// text is in the words, and its length in the label's upper half.
 pub const SUGGEST: u64 = 2;
-/// Opens a window that asks where to save something.
+/// Opens a window that asks where to save something. With [`AND_READ`] in the first word,
+/// the program can also read the file, for as long as it runs.
 pub const SAVE: u64 = 3;
 /// Returns [`WAITING`] while the window is open, and a grant of the file once the user
-/// picked one. That's only to write, and the file is empty.
+/// picked one. A file to save in is empty, and the grant is only to write there, unless the
+/// program asked for more. The first word is a number for the file. A program gets the same
+/// one when the user picks the same file again.
 pub const ANSWER: u64 = 4;
 /// Closes the window, and forgets what was suggested.
 pub const FORGET: u64 = 5;
+/// Opens a window that asks which file to open. The grant is to read it, and to change it
+/// too, unless the program is one that [only reads](ONLY_READS) or nobody can.
+pub const OPEN: u64 = 6;
+/// Returns a part of the last picked file's name, from the byte in the first word on. After
+/// the end there are zeros.
+pub const NAME: u64 = 7;
+
+pub const ONLY_READS: u64 = 1;
+pub const AND_READ: u64 = 1;
 
 /// Reply labels.
 pub const OK: u64 = 0;
@@ -77,7 +90,8 @@ fn check(reply: Message) -> Result<(), Failure> {
     }
 }
 
-fn words(text: &[u8]) -> [u64; 4] {
+/// The opposite of [`bytes`], with zeros at the end. The text is at most [`SHORT`].
+pub fn words(text: &[u8]) -> [u64; 4] {
     let mut bytes = [0; SHORT];
     bytes[..text.len()].copy_from_slice(text);
     let words = bytes.as_chunks().0;
@@ -96,11 +110,16 @@ pub fn bytes(words: [u64; 4]) -> [u8; SHORT] {
 /// Makes a connection for a program that is about to start. `region` pays for what tells
 /// the picker that the program is gone, so it must go away with the program. Only the
 /// first [`SHORT`] bytes of the name count. Delete the result once the program has it.
-pub fn introduce(picker: Endpoint, name: &str, region: impl Source) -> Result<u64, Failure> {
+pub fn introduce(
+    picker: Endpoint,
+    name: &str,
+    only_reads: bool,
+    region: impl Source,
+) -> Result<u64, Failure> {
     let name = &name.as_bytes()[..name.floor_char_boundary(SHORT)];
     let notification = make(region, kind::NOTIFICATION)?;
     let request = Message {
-        label: INTRODUCE,
+        label: INTRODUCE | if only_reads { ONLY_READS << 32 } else { 0 },
         words: words(name),
     };
     let extra = Extra {
@@ -124,16 +143,22 @@ impl Picker {
     }
 
     /// Asks where to save something. The name is only a suggestion, and can be any bytes.
-    pub fn save(self, name: &[u8]) -> Result<(), Failure> {
+    pub fn save(self, name: &[u8], and_read: bool) -> Result<(), Failure> {
         self.forget()?;
         for part in name[..name.len().min(MAX_SUGGESTION)].chunks(SHORT) {
             self.call(SUGGEST | (part.len() as u64) << 32, words(part))?;
         }
-        self.call(SAVE, [0; 4])
+        self.call(SAVE, [if and_read { AND_READ } else { 0 }, 0, 0, 0])
     }
 
-    /// Returns a [grant](crate::files) of the file, or [`Failure::Waiting`].
-    pub fn answer(self) -> Result<Endpoint, Failure> {
+    /// Asks which file to open.
+    pub fn open(self) -> Result<(), Failure> {
+        self.forget()?;
+        self.call(OPEN, [0; 4])
+    }
+
+    /// Returns a [grant](crate::files) of the file and its number, or [`Failure::Waiting`].
+    pub fn answer(self) -> Result<(Endpoint, u64), Failure> {
         let request = Message {
             label: ANSWER,
             ..Message::default()
@@ -144,7 +169,27 @@ impl Picker {
         };
         let reply = self.0.call_with(request, extra)?;
         check(reply.message)?;
-        reply.capability.map(Endpoint).ok_or(Failure::Refused)
+        let grant = reply.capability.map(Endpoint).ok_or(Failure::Refused)?;
+        Ok((grant, reply.message.words[0]))
+    }
+
+    /// Writes the last picked file's name to the start of `to`, and returns its length.
+    pub fn name(self, to: &mut [u8]) -> Result<usize, Failure> {
+        let mut length = 0;
+        for part in to.chunks_mut(SHORT) {
+            let reply = self.0.call(Message {
+                label: NAME,
+                words: [length as u64, 0, 0, 0],
+            })?;
+            check(reply)?;
+            let bytes = bytes(reply.words);
+            part.copy_from_slice(&bytes[..part.len()]);
+            if let Some(end) = part.iter().position(|byte| *byte == 0) {
+                return Ok(length + end);
+            }
+            length += part.len();
+        }
+        Ok(length)
     }
 
     pub fn forget(self) -> Result<(), Failure> {

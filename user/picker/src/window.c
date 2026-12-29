@@ -27,6 +27,9 @@
  * after so many milliseconds. */
 #define THINK 600
 
+/* Two clicks on a file within so many milliseconds open it. */
+#define DOUBLE_CLICK 400
+
 static struct {
 	struct display *display;
 	struct window *window;
@@ -37,6 +40,9 @@ static struct {
 	double wheel;
 	bool asked;
 	uint32_t asked_at;
+	/* The last click on the list. */
+	int clicked;
+	uint32_t clicked_at;
 } screen;
 
 /* Where everything is, from the upper left corner of the window's inside. */
@@ -263,7 +269,10 @@ redraw_handler(struct widget *widget, void *data)
 	cairo_set_source_rgb(cairo, 0.75, 0.15, 0.1);
 	write_text(cairo, at.message, 0, picker_text(PICKER_MESSAGE));
 	button(cairo, at.cancel, "Cancel", false);
-	button(cairo, at.save, picker_asks_to_replace() ? "Replace" : "Save", true);
+	if (picker_opens())
+		button(cairo, at.save, "Open", true);
+	else
+		button(cairo, at.save, picker_asks_to_replace() ? "Replace" : "Save", true);
 	cairo_destroy(cairo);
 }
 
@@ -351,9 +360,20 @@ button_handler(struct widget *widget, struct input *input, uint32_t time, uint32
 		screen.first = 0;
 	} else if (is_in(at.list, x, y)) {
 		int i = (y - at.list.y) / LINE;
+		bool again = screen.clicked == screen.first + i + 1 &&
+			     time - screen.clicked_at < DOUBLE_CLICK;
 
-		if (i < visible_items(at.list) && picker_choose(screen.first + i))
+		screen.clicked = 0;
+		if (i >= visible_items(at.list) || screen.first + i >= picker_items()) {
+			/* Below the last one. */
+		} else if (picker_choose(screen.first + i)) {
 			screen.first = 0;
+		} else if (again && picker_opens()) {
+			save(time);
+		} else {
+			screen.clicked = screen.first + i + 1;
+			screen.clicked_at = time;
+		}
 	}
 	changed();
 }
@@ -420,7 +440,7 @@ picker_show(void)
 		return false;
 	screen.window = window_create(screen.display);
 	screen.widget = window_frame_create(screen.window, NULL);
-	window_set_title(screen.window, "Save a file");
+	window_set_title(screen.window, picker_opens() ? "Open a file" : "Save a file");
 	window_set_appid(screen.window, "picker");
 	window_set_key_handler(screen.window, key_handler);
 	window_set_close_handler(screen.window, close_handler);

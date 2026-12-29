@@ -58,7 +58,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
-| `user/picker/` | The file picker, which asks the user where to save something, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
+| `user/picker/` | The file picker, which asks the user what to open or where to save, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
 | `examples/rust/` | A small program in Rust, to start your own from. `xtask/src/toolchain.rs` has the target |
@@ -80,6 +80,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
 | `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel and the libraries for that, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
+| `user/programs/` | The [everyday programs](#everyday-programs) of LXQt's menu. Others wrote them, and `xtask/src/programs.rs` says where the releases are. Here is only what we change in one, in `minux.patch`, and what it may use, in its `.needs` file |
 | `user/swaybg/` | [swaybg](https://github.com/swaywm/swaybg) 1.2.2, unchanged, which draws LXQt's wallpaper |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
@@ -197,6 +198,24 @@ Easton and the modes without windows still use the bootloader's picture directly
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt.log`.
 - There is only English so far, no file manager, no settings program and no notifications. LXQt's parts would talk to each other over D-Bus, which is missing too.
 
+### Everyday programs
+
+They come with LXQt, in its menu, and all of them are Qt programs:
+
+| Program | For | In a shell |
+| --- | --- | --- |
+| [FeatherPad](https://github.com/tsujan/FeatherPad) 1.6.4 | Text files | `featherpad notes.txt` |
+| [SpeedCrunch](https://speedcrunch.org) 1.2.0 | Calculating | `speedcrunch` |
+| [qView](https://interversehq.com/qview/) 7.1 | Pictures: PNG, JPEG, SVG, GIF, BMP | `qview picture.png` |
+| [qpdfview](https://launchpad.net/qpdfview) 0.5.0 | PDFs, with [Poppler](https://poppler.freedesktop.org) 26.11.0 | `qpdfview paper.pdf` |
+| [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `simsu` |
+| [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks | `gottet` |
+
+- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the file that you name in a shell. Each has a directory for its own settings, and none has the internet.
+- The first build downloads their sources, about 14 MB, checks them, and compiles them in a few minutes. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`.
+- SpeedCrunch comes without its manual, which would need another part of Qt. FeatherPad can check spelling with [Hunspell](https://hunspell.github.io) 1.7.6, but there are no dictionaries yet. PDFs with pictures in JPEG 2000 show without those.
+- qView shows one picture at a time. It can't go on to the next one in the directory, because it only gets the one that you opened.
+
 ## NetSurf
 
 The round button in the panel opens it, or `netsurf example.com` in the shell. It only runs with Weston and LXQt, where it's also the default browser: `BROWSER` says so, and fish's `help` opens its pages there. `browser example.com` does the same as `netsurf`, but the prompt comes right back.
@@ -213,15 +232,16 @@ The round button in the panel opens it, or `netsurf example.com` in the shell. I
 
 ## The file picker
 
-A program that wants to save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That shows a window with your files, you pick a place and a name, and the program gets a capability to write to that one file. It doesn't learn where the file is or what you called it, and it can't see what else is there.
+A program that wants to open or save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That shows a window with your files, you pick one, and the program gets a capability for that one file. It learns its name, but not where it is, and it can't see what else is there.
 
-- A program can only ask if its `.needs` file has a line `picker`. So far, only NetSurf's does.
+- A program can only ask if its `.needs` file has a line `picker`. With `picker read`, it can't change what it opens.
+- Every program with Qt uses it for its usual dialogs, without a change in the program. The files show up for it in `/picked`, until it ends. Dialogs that ask for a directory are still Qt's own, and show only what the program may see anyway.
 - The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program.
-- The program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
+- For a new file, the program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
 - It never replaces a file unless you click on "Replace". Then the old one is gone at once, even if the new one never arrives.
 - It shows one window at a time, and others wait. When the program ends, its window closes.
 - If the picker itself crashes, it starts again, but so do the shells and the browser, as with the network service.
-- In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages. There is only saving so far, not opening.
+- In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages.
 
 ## Doom
 
@@ -467,6 +487,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
 - LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). [swaybg](user/swaybg/source/LICENSE) has the MIT license.
+- Of the [everyday programs](#everyday-programs), FeatherPad, Simsu and Gottet have the GPL 3 or later, qView the GPL 3, SpeedCrunch and qpdfview the GPL, version 2 or later. Poppler, in qpdfview, has the GPL, version 2 or 3, and Hunspell, in FeatherPad, the MPL 1.1, the GPL 2 or the LGPL 2.1, whichever you choose. What we change in them has the same licenses.
 - [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
 - [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.

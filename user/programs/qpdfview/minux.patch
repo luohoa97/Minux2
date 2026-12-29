@@ -1,0 +1,51 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+new file mode 100644
+index 0000000..b8971f8
+--- /dev/null
++++ b/CMakeLists.txt
+@@ -0,0 +1,45 @@
++# The same as qpdfview.pro, for Minux, where Qt's programs are built with CMake: only for
++# PDF, in one file.
++cmake_minimum_required(VERSION 3.22)
++project(qpdfview VERSION 0.5.0 LANGUAGES CXX)
++include(GNUInstallDirs)
++
++set(CMAKE_AUTOMOC ON)
++set(CMAKE_AUTORCC ON)
++find_package(Qt6 REQUIRED COMPONENTS Concurrent PrintSupport Svg Widgets Xml)
++find_package(PkgConfig REQUIRED)
++# What Poppler was built with.
++pkg_check_modules(USED REQUIRED fontconfig freetype2 libjpeg libpng zlib)
++find_path(POPPLER_INCLUDE poppler-qt6.h PATH_SUFFIXES poppler/qt6 REQUIRED)
++find_library(POPPLER_QT6 poppler-qt6 REQUIRED)
++find_library(POPPLER poppler REQUIRED)
++
++file(GLOB sources sources/*.cpp sources/*.h)
++list(FILTER sources EXCLUDE REGEX "/(djvu|fitz|image|ps)model\\.")
++qt_add_executable(qpdfview ${sources} icons.qrc)
++
++set(defines QT_STATICPLUGIN STATIC_PDF_PLUGIN WITH_PDF WITH_SIGNALS WITH_SVG
++    APPLICATION_VERSION="${PROJECT_VERSION}"
++    POPPLER_VERSION="${POPPLER_VERSION}"
++    DATA_INSTALL_PATH="${CMAKE_INSTALL_FULL_DATADIR}/qpdfview"
++    APP_DIR_DATA_PATH="data"
++    PLUGIN_INSTALL_PATH="${CMAKE_INSTALL_FULL_LIBDIR}/qpdfview")
++foreach(version 14 18 20 22 24 26 31 35 74)
++    list(APPEND defines HAS_POPPLER_${version})
++endforeach()
++target_compile_definitions(qpdfview PRIVATE ${defines})
++target_include_directories(qpdfview PRIVATE sources ${POPPLER_INCLUDE})
++target_link_libraries(qpdfview PRIVATE ${POPPLER_QT6} ${POPPLER} ${USED_LDFLAGS}
++    Qt6::Concurrent Qt6::PrintSupport Qt6::Svg Qt6::Widgets Qt6::Xml)
++
++set(MIME_TYPES "application/pdf;application/x-pdf;text/pdf;text/x-pdf;image/pdf;image/x-pdf;")
++file(READ miscellaneous/qpdfview.desktop.in desktop)
++string(REPLACE "MIME_TYPES" "${MIME_TYPES}" desktop "${desktop}")
++file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/qpdfview.desktop "${desktop}")
++
++install(TARGETS qpdfview)
++install(FILES ${CMAKE_CURRENT_BINARY_DIR}/qpdfview.desktop
++    DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
++install(FILES icons/qpdfview.svg
++    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
++install(FILES help/help.html DESTINATION ${CMAKE_INSTALL_DATADIR}/qpdfview)

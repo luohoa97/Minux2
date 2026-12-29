@@ -759,7 +759,12 @@ fn start_in(
     if needs.picker
         && let Ok(picker) = start::capability(PICKER)
         // Without one, the program can say best what it misses.
-        && let Ok(connection) = picker::introduce(Endpoint(picker), program_in(command), supply)
+        && let Ok(connection) = picker::introduce(
+            Endpoint(picker),
+            program_in(command),
+            needs.picker_only_reads,
+            supply,
+        )
     {
         let result = give(PICKER, connection, rights::SEND);
         let _ = delete(connection);

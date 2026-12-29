@@ -48,6 +48,18 @@ const LIBRARIES: &[Library] = &[
         ],
     },
     Library {
+        name: "libjpeg",
+        archive: "jpeg",
+        packages: &["libjpeg"],
+        version: "3.2.2",
+        needs: "",
+        directory: "",
+        headers: &[
+            ("source/src", &["jerror.h", "jmorecfg.h", "jpeglib.h"]),
+            ("config", &["jconfig.h"]),
+        ],
+    },
+    Library {
         name: "expat",
         archive: "expat",
         packages: &["expat"],
