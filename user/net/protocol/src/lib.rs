@@ -175,6 +175,29 @@ pub fn host_in(argument: &str) -> Option<&str> {
     (is_host && is_port && !argument.starts_with('-') && name != "internet").then_some(host)
 }
 
+/// The other form of a host from [`host_in`]: with `www.` in front, or without if it has
+/// that. Most web sites send people from one to the other. The result is what to put in
+/// front, and the rest. Whoever has the shorter name also decides about the longer one.
+pub fn www_form(host: &str) -> Option<(&'static str, &str)> {
+    const WWW: &str = "www.";
+    let (name, _) = host.split_once(':').unwrap_or((host, ""));
+    // An address has no other form.
+    if !is_name(name) {
+        return None;
+    }
+    let is_long = name
+        .get(..WWW.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(WWW));
+    let (before, short) = match is_long {
+        true => ("", &name[WWW.len()..]),
+        false => (WWW, name),
+    };
+    // Something like `com` isn't a web site.
+    let is_site = is_name(short) && without_dot(short).contains('.');
+    (is_site && before.len() + short.len() < MAX_NAME)
+        .then(|| (before, &host[if is_long { WWW.len() } else { 0 }..]))
+}
+
 impl From<Error> for Failure {
     fn from(_: Error) -> Self {
         Self::Unreachable

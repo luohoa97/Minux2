@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <mbedtls/error.h>
+#include <mbedtls/net_sockets.h>
 #include <mbedtls/platform_time.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
@@ -30,8 +31,10 @@ struct tls {
     int socket;
     int owns_socket;
     int is_connected;
-    /* The server said that nothing else comes. */
+    /* Nothing else comes. */
     int has_ended;
+    /* The server didn't say so, it only closed the connection. */
+    int was_cut;
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config config;
     mbedtls_x509_crt trusted;
@@ -127,14 +130,15 @@ static int send_some(void *context, const unsigned char *from, size_t size) {
     ssize_t sent = send(((struct tls *)context)->socket, from, size, MSG_NOSIGNAL);
     if (sent >= 0)
         return sent;
-    return errno == EAGAIN ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_SSL_CONN_EOF;
+    return errno == EAGAIN ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
 }
 
+/* 0 is for a connection that the server closed, and not for one that broke. */
 static int receive_some(void *context, unsigned char *to, size_t size) {
     ssize_t got = recv(((struct tls *)context)->socket, to, size, 0);
     if (got >= 0)
         return got;
-    return errno == EAGAIN ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_SSL_CONN_EOF;
+    return errno == EAGAIN ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
 }
 
 static int load_trusted(struct tls *tls) {
@@ -240,9 +244,14 @@ ssize_t tls_read(struct tls *tls, void *to, size_t size) {
             tls->has_ended = 1;
             return 0;
         }
-        /* Someone else could have cut it off, to hide the rest. */
-        if (got == 0 || got == MBEDTLS_ERR_SSL_CONN_EOF)
-            return fail(tls, "the connection ended in the middle");
+        /* Many servers do this, such as Google's. But someone else could have done it, to
+           hide the rest, so `tls_close` tells. That's how LibreSSL does it. */
+        if (got == 0 || got == MBEDTLS_ERR_SSL_CONN_EOF) {
+            tls->has_ended = tls->was_cut = 1;
+            return 0;
+        }
+        if (got == MBEDTLS_ERR_NET_RECV_FAILED)
+            return fail(tls, "the connection broke");
         if (got != MBEDTLS_ERR_SSL_WANT_READ && got != MBEDTLS_ERR_SSL_WANT_WRITE &&
             got != MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
             return fail_with(tls, "can't receive", got);
@@ -272,7 +281,7 @@ int tls_close(struct tls *tls) {
     if (tls->owns_socket)
         close(tls->socket);
     tls->owns_socket = 0;
-    return 0;
+    return tls->was_cut ? fail(tls, "EOF without close notify") : 0;
 }
 
 void tls_free(struct tls *tls) {

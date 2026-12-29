@@ -176,6 +176,7 @@ fn reads_needs() {
     assert!(Needs::parse("program box").unwrap().is_for_commands());
     let network = |text| Needs::parse(text).map(|needs| needs.network);
     assert_eq!(network("network"), Ok(Network::Named));
+    assert_eq!(network("network www"), Ok(Network::NamedWithWww));
     assert_eq!(network("network all"), Ok(Network::All));
     assert_eq!(network("network example.com"), Err(1));
     assert!(!needs.directories);

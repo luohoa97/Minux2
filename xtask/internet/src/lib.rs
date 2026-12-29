@@ -80,6 +80,8 @@ struct Visitor {
     done: bool,
     /// Hangs up in the middle.
     rude: bool,
+    /// Hangs up without saying over TLS that this was all.
+    curt: bool,
 }
 
 pub struct Internet {
@@ -129,6 +131,7 @@ impl Internet {
                 out: Vec::new(),
                 done: false,
                 rude: false,
+                curt: false,
             }
         });
         let visitors = visitors.collect();
@@ -302,6 +305,7 @@ impl Visitor {
             self.out.clear();
             self.done = false;
             self.rude = false;
+            self.curt = false;
             socket.abort();
             socket.set_timeout(Some(Duration::from_secs(20)));
             socket.listen(self.port).expect("it's closed");
@@ -323,7 +327,10 @@ impl Visitor {
                 let answer = self.answer(&String::from_utf8_lossy(&request), visits);
                 match &mut self.secure {
                     None => self.out = answer,
-                    Some(secure) => secure.send(&answer, !self.rude, &mut self.out),
+                    Some(secure) => {
+                        let says_so = !self.rude && !self.curt;
+                        secure.send(&answer, says_so, &mut self.out);
+                    }
                 }
                 self.done = true;
             }
@@ -355,10 +362,17 @@ impl Visitor {
             "/rude" => ("200 OK", b"This ends in the mid".to_vec()),
             "/moved" => ("301 Moved\r\nLocation: http://example.com/", Vec::new()),
             "/safe" => ("301 Moved\r\nLocation: https://example.com/", Vec::new()),
+            "/www" => (
+                "301 Moved\r\nLocation: https://www.example.com/curt",
+                b"It's over there\n".to_vec(),
+            ),
+            "/bare" => ("301 Moved\r\nLocation: https://example.com/", Vec::new()),
+            "/curt" => ("200 OK", b"This is all there is\n".to_vec()),
             "/away" => ("302 Found\r\nLocation: http://two.example.com/", Vec::new()),
             _ => ("404 Not Found", b"There is nothing here\n".to_vec()),
         };
         self.rude = path == "/rude";
+        self.curt = matches!(path, "/www" | "/curt");
         let length = body.len() + if self.rude { 100 } else { 0 };
         let head = format!(
             "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"

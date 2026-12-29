@@ -198,6 +198,7 @@ dependencies = [
  "cairo",
  "libc-shim",
  "libwayland",
+ "mbedtls",
  "pixman",
  "rt",
  "xkbcommon",
