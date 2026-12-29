@@ -4,9 +4,15 @@
 use crate::{
     memory::Memory,
     paging::{Access, MapError},
-    println, qemu, timer, trap,
+    println, qemu,
+    thread::{self, MAX_THREADS, SpawnError},
+    timer, trap,
 };
-use core::arch::asm;
+use core::{
+    arch::asm,
+    hint::black_box,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+};
 use kcore::frame::{FRAME_SIZE, Frame};
 
 pub fn run(name: &str, memory: &mut Memory) -> ! {
@@ -65,6 +71,13 @@ pub fn run(name: &str, memory: &mut Memory) -> ! {
             println!("code at {code:p}");
             // SAFETY: faults on purpose, and the kernel panics.
             unsafe { code.write_volatile(0) }
+        }
+        "yield" => threads_take_turns(memory),
+        "preempt" => busy_threads_share_the_cpu(memory),
+        "thread-reuse" => exited_threads_are_reused(memory),
+        "stack-overflow" => {
+            thread::spawn(memory, overflow, 0).expect("spawning");
+            thread::yield_now();
         }
         _ => panic!("unknown test {name:?}"),
     }
@@ -161,6 +174,196 @@ fn map_and_unmap(memory: &mut Memory) {
         TEST_PAGE.write_volatile(0x9abc);
         assert_eq!(direct.read_volatile(), 0x5678);
     }
+}
+
+/// Which thread ran in each turn, one decimal digit per turn.
+static TURNS: AtomicU64 = AtomicU64::new(0);
+
+/// Threads that yield must run in order, and each must find the registers it
+/// is entitled to keep unchanged.
+fn threads_take_turns(memory: &mut Memory) {
+    extern "C" fn worker(id: usize) {
+        for _ in 0..3 {
+            let turns = TURNS.load(Ordering::Relaxed);
+            TURNS.store(turns * 10 + id as u64, Ordering::Relaxed);
+            yield_and_check_registers(id as u64 * 0x0101_0101_0101_0101);
+        }
+    }
+    for id in 1..=3 {
+        thread::spawn(memory, worker, id).expect("spawning");
+    }
+    for _ in 0..4 {
+        yield_and_check_registers(0x7777_7777_7777_7777);
+    }
+    assert_eq!(TURNS.load(Ordering::Relaxed), 123_123_123);
+}
+
+fn yield_and_check_registers(seed: u64) {
+    let wrong: u64;
+    // SAFETY: the block restores rbx and rbp and declares everything else.
+    unsafe {
+        asm!(
+            "push rbx",
+            "push rbp",
+            "mov rbx, r12",
+            "lea rbp, [r12 + 1]",
+            "lea r13, [r12 + 2]",
+            "lea r14, [r12 + 3]",
+            "lea r15, [r12 + 4]",
+            "push r12",
+            "push r12", // keeps the stack aligned
+            "call {yield_now}",
+            "pop rax",
+            "pop rax",
+            // Any register that changed leaves a bit set in rax.
+            "xor r12, rax",
+            "xor rbx, rax",
+            "sub rbp, 1",
+            "xor rbp, rax",
+            "sub r13, 2",
+            "xor r13, rax",
+            "sub r14, 3",
+            "xor r14, rax",
+            "sub r15, 4",
+            "xor r15, rax",
+            "mov rax, r12",
+            "or rax, rbx",
+            "or rax, rbp",
+            "or rax, r13",
+            "or rax, r14",
+            "or rax, r15",
+            "pop rbp",
+            "pop rbx",
+            yield_now = sym thread::yield_now,
+            inout("r12") seed => _,
+            out("r13") _, out("r14") _, out("r15") _,
+            lateout("rax") wrong,
+            clobber_abi("C"),
+        );
+    }
+    assert_eq!(wrong, 0, "a switch changed a register");
+}
+
+/// What a busy thread shares with the test. The asm below uses the offsets.
+#[repr(C)]
+struct Busy {
+    rounds: AtomicU64,
+    seed: u64,
+    corrupted: AtomicBool,
+}
+
+/// Two threads that never yield must both make progress, and neither may see
+/// the other's registers.
+fn busy_threads_share_the_cpu(memory: &mut Memory) {
+    const fn busy(seed: u64) -> Busy {
+        Busy {
+            rounds: AtomicU64::new(0),
+            seed,
+            corrupted: AtomicBool::new(false),
+        }
+    }
+    static THREADS: [Busy; 2] = [busy(0x1111_1111_1111_1111), busy(0x2222_2222_2222_2222)];
+
+    extern "C" fn spin(id: usize) {
+        let shared = &raw const THREADS[id];
+        // SAFETY: never returns, so it may use every register. It only writes
+        // to the atomics in `shared`.
+        unsafe {
+            asm!(
+                "mov rax, [rdi + 8]",
+                "mov rbx, rax", "mov rcx, rax", "mov rdx, rax", "mov rsi, rax",
+                "mov rbp, rax", "mov r8, rax", "mov r9, rax", "mov r10, rax",
+                "mov r11, rax", "mov r12, rax", "mov r13, rax", "mov r14, rax",
+                "mov r15, rax",
+                "sti",
+                "2:",
+                "inc qword ptr [rdi]",
+                "cmp rax, [rdi + 8]", "jne 3f",
+                "cmp rbx, rax", "jne 3f",
+                "cmp rcx, rax", "jne 3f",
+                "cmp rdx, rax", "jne 3f",
+                "cmp rsi, rax", "jne 3f",
+                "cmp rbp, rax", "jne 3f",
+                "cmp r8, rax", "jne 3f",
+                "cmp r9, rax", "jne 3f",
+                "cmp r10, rax", "jne 3f",
+                "cmp r11, rax", "jne 3f",
+                "cmp r12, rax", "jne 3f",
+                "cmp r13, rax", "jne 3f",
+                "cmp r14, rax", "jne 3f",
+                "cmp r15, rax", "jne 3f",
+                "jmp 2b",
+                "3:",
+                "mov byte ptr [rdi + 16], 1",
+                "jmp 3b",
+                in("rdi") shared,
+                options(noreturn),
+            )
+        }
+    }
+
+    for id in 0..THREADS.len() {
+        thread::spawn(memory, spin, id).expect("spawning");
+    }
+    let mut before = [0; 2];
+    for period in 0..5 {
+        let end = timer::ticks() + 20;
+        while timer::ticks() < end {
+            trap::wait_for_interrupt();
+        }
+        let now = [0, 1].map(|id| THREADS[id].rounds.load(Ordering::Relaxed));
+        println!(
+            "period {period}: {} and {} rounds",
+            now[0] - before[0],
+            now[1] - before[1]
+        );
+        assert!(
+            now[0] > before[0] && now[1] > before[1],
+            "a thread is stuck"
+        );
+        before = now;
+    }
+    for busy in &THREADS {
+        assert!(
+            !busy.corrupted.load(Ordering::Relaxed),
+            "a register changed"
+        );
+    }
+}
+
+/// Threads that finish must not leak memory or slots.
+fn exited_threads_are_reused(memory: &mut Memory) {
+    static FINISHED: AtomicU64 = AtomicU64::new(0);
+    extern "C" fn finish(_: usize) {
+        FINISHED.fetch_add(1, Ordering::Relaxed);
+    }
+    // The main thread has one slot.
+    const OTHERS: usize = MAX_THREADS - 1;
+    let mut free = None;
+    for round in 1..=100 {
+        for _ in 0..OTHERS {
+            thread::spawn(memory, finish, 0).expect("spawning");
+        }
+        assert_eq!(
+            thread::spawn(memory, finish, 0),
+            Err(SpawnError::TooManyThreads)
+        );
+        thread::yield_now();
+        assert_eq!(FINISHED.load(Ordering::Relaxed), round * OTHERS as u64);
+        // Only the first round needs memory, for the stacks.
+        let now = memory.frames.count_free();
+        assert_eq!(*free.get_or_insert(now), now, "threads leak memory");
+    }
+}
+
+extern "C" fn overflow(depth: usize) {
+    // `black_box` hides from the compiler that this never ends, and stops it
+    // from turning the recursion into a loop.
+    let frame = black_box([depth; 32]);
+    if black_box(true) {
+        overflow(depth + 1);
+    }
+    black_box(frame);
 }
 
 /// A trap must return to the next instruction with every register intact.

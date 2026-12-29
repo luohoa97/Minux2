@@ -10,6 +10,7 @@ mod port;
 mod qemu;
 mod selftest;
 mod serial;
+mod thread;
 mod timer;
 mod trap;
 
@@ -38,8 +39,65 @@ extern "C" fn kmain() -> ! {
         timer::init(&mut memory);
         memory
     };
+    thread::spawn(&mut memory, main_thread, 0).expect("starting the main thread");
+    let boot = Boot {
+        memory,
+        cmdline: limine::cmdline().map(Cmdline::copy),
+    };
+    // SAFETY: nothing else runs yet, so this is the only access.
+    unsafe { (&raw mut BOOT).write(Some(boot)) };
+    // SAFETY: the main thread is the only one so far.
+    unsafe { thread::run_first() }
+}
 
-    if let Some(name) = limine::cmdline().and_then(|c| c.strip_prefix("test=")) {
+/// What the boot code hands to the main thread.
+struct Boot {
+    memory: memory::Memory,
+    cmdline: Option<Cmdline>,
+}
+
+static mut BOOT: Option<Boot> = None;
+
+/// A copy of the command line that outlives the bootloader's memory.
+struct Cmdline {
+    bytes: [u8; 64],
+    length: usize,
+}
+
+impl Cmdline {
+    fn copy(text: &str) -> Self {
+        let mut bytes = [0; 64];
+        assert!(text.len() <= bytes.len(), "kernel command line is too long");
+        bytes[..text.len()].copy_from_slice(text.as_bytes());
+        Self {
+            bytes,
+            length: text.len(),
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        str::from_utf8(&self.bytes[..self.length]).expect("copied from a string")
+    }
+}
+
+/// The first thread. It has its own stack, so the bootloader's memory is free.
+extern "C" fn main_thread(_: usize) {
+    let boot = &raw mut BOOT;
+    // SAFETY: the boot code is done with this, and no other thread uses it.
+    let boot = unsafe { (*boot).take() };
+    let Boot {
+        mut memory,
+        cmdline,
+    } = boot.expect("the boot code filled this in");
+    // SAFETY: the boot stack is gone and the command line was copied. The
+    // kernel asks the bootloader for nothing after this.
+    unsafe { memory.reclaim_bootloader() };
+    println!("{} MiB free", memory.frames.count_free() / 256);
+
+    if let Some(name) = cmdline
+        .as_ref()
+        .and_then(|c| c.as_str().strip_prefix("test="))
+    {
         selftest::run(name, &mut memory);
     }
 

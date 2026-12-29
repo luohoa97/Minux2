@@ -2,8 +2,7 @@
 
 use crate::{
     limine::{self, Region, RegionKind},
-    paging::{Access, AddressSpace, DirectMap, whole_frames},
-    println,
+    paging::{Access, AddressSpace, DirectMap, MapError, whole_frames},
 };
 use core::{mem::size_of, ops::Range, slice};
 use kcore::frame::{FRAME_SIZE, Frame, FrameAllocator, State};
@@ -22,7 +21,8 @@ pub struct Memory {
 /// Builds the frame allocator and the kernel's page tables, and switches to
 /// them.
 ///
-/// Memory the bootloader used stays reserved, because the boot stack is there.
+/// Memory the bootloader used stays reserved until
+/// [`Memory::reclaim_bootloader`], because the boot stack is there.
 ///
 /// # Safety
 /// Call once, before anything else uses free memory or changes page tables.
@@ -70,7 +70,6 @@ pub unsafe fn init() -> Memory {
     // where Limine had them.
     unsafe { space.activate() };
 
-    println!("{} MiB free", frames.count_free() / 256);
     Memory {
         frames,
         space,
@@ -143,6 +142,43 @@ fn map_kernel(space: &mut AddressSpace, frames: &mut FrameAllocator) {
 }
 
 impl Memory {
+    /// Frees the memory the bootloader used.
+    ///
+    /// # Safety
+    /// Nothing may use the boot stack or a response from the bootloader again.
+    pub unsafe fn reclaim_bootloader(&mut self) {
+        // The memory map is in this memory too, but releasing a frame doesn't
+        // change its contents, and nothing allocates during the loop.
+        for region in limine::memory_map().into_iter().flatten() {
+            if region.kind == RegionKind::Bootloader {
+                self.frames.release(whole_frames(region.range()));
+            }
+        }
+    }
+
+    /// Maps a free frame at a page in the kernel's address space.
+    pub fn map_new_page(&mut self, page: u64, access: Access) -> Result<(), MapError> {
+        let frame = self.frames.allocate().ok_or(MapError::OutOfFrames)?;
+        // SAFETY: the frame was free, so no other mapping matters.
+        let result = unsafe { self.space.map(&mut self.frames, page, frame, access) };
+        if result.is_err() {
+            self.frames
+                .free(frame)
+                .expect("the frame was just allocated");
+        }
+        result
+    }
+
+    /// Undoes [`Memory::map_new_page`].
+    ///
+    /// # Safety
+    /// Nothing may use the page afterwards.
+    pub unsafe fn unmap_and_free(&mut self, page: u64) {
+        // SAFETY: the caller no longer uses the page.
+        let frame = unsafe { self.space.unmap(page) }.expect("the page was mapped");
+        self.frames.free(frame).expect("the frame was allocated");
+    }
+
     /// Maps one page of device registers.
     ///
     /// # Safety
