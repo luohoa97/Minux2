@@ -1141,6 +1141,8 @@ const TESTS: &[Test] = &[
             Pause(500),
             Keys("c l e a r semicolon spc c a t spc l ret"),
             Terminal(280, 173, "\ncat     yes     ~/cat   ~/D"),
+            Keys("c l e a r semicolon spc p e r m i s s i o n s spc f o r g e t spc c a t ret"),
+            Terminal(280, 173, "cat asks again when it starts next"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -3771,6 +3773,8 @@ const TESTS: &[Test] = &[
             Serial("snake: invalid value 'fast' for '<SEED>'\r\n"),
             Type("echo is (A=1 B=2 printenv B A)\r"),
             Serial("is 2 1\r\n"),
+            Type("permissions forget cat\r"),
+            Serial("permissions: nothing here asks for permissions\r\n"),
             Type("complete -C 'service '; complete -C 'service restart netc'\r"),
             Serial("restart\tEnd a service and start it again\r\n"),
             Serial("netcard\trunning\r\n"),
