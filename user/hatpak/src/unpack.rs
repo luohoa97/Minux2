@@ -4,7 +4,7 @@ use crate::files::{File, Result, make_directory};
 use alloc::{format, string::String, vec, vec::Vec};
 use core::{
     ffi::{CStr, c_char, c_int, c_void},
-    ptr::{null, null_mut},
+    ptr::null_mut,
 };
 use hatpak_core::clean_path;
 use libarchive as _;
@@ -120,7 +120,7 @@ unsafe fn take_all(archive: Archive, directory: &str) -> Result<()> {
             if path.is_null() {
                 return Err("a file has no name".into());
             }
-            let is_link = archive_entry_hardlink(entry) != null();
+            let is_link = !archive_entry_hardlink(entry).is_null();
             (CStr::from_ptr(path), is_link, archive_entry_filetype(entry))
         };
         let shown = path.to_string_lossy();

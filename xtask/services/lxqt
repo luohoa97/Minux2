@@ -97,7 +97,6 @@ directory /var/tmp write
 network *
 sound
 picker
-calls permissions
 gpu gpu
 calls permissions
 keep running
