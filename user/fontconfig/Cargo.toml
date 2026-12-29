@@ -13,7 +13,7 @@ doctest = false
 [dependencies]
 expat = { path = "../expat" }
 freetype = { path = "../freetype" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 rt = { path = "../rt" }
 
 [build-dependencies]

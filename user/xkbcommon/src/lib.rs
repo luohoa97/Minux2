@@ -8,7 +8,7 @@
 
 #![no_std]
 
-use libc_shim::files::{self, Failure};
+use minux_libc::files::{self, Failure};
 
 /// Keyboard layouts, as names and contents. `data/README.md` says where they are from.
 const LAYOUTS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/layouts.rs"));

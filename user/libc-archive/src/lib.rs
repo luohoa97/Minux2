@@ -8,7 +8,7 @@
 
 use abi::Error;
 use core::ffi::{c_char, c_int, c_void};
-use libc_shim::{
+use minux_libc::{
     compositor::use_compositor, files::keep_none, internet::use_network,
     processes::share_compositor, terminal::use_terminal, threads,
 };
@@ -45,7 +45,7 @@ fn run(_: usize) -> u64 {
 
 fn start() -> Result<Error, Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(capability(SPACE)?, capability(MEMORY)?, |_| {}) }?;
+    unsafe { minux_libc::init(capability(SPACE)?, capability(MEMORY)?, |_| {}) }?;
     let is_service = capability(NAMES).is_ok();
     let find = |role, own| match is_service {
         true => look_up(role).ok(),

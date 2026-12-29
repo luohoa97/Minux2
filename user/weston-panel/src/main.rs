@@ -14,8 +14,8 @@
 use abi::Error;
 use cairo as _;
 use core::ffi::{c_char, c_int};
-use libc_shim::{compositor::use_compositor, files, vfork::use_starter};
 use libwayland as _;
+use minux_libc::{compositor::use_compositor, files, vfork::use_starter};
 use pixman as _;
 use rt::{
     Endpoint, Log, Notification, launcher,
@@ -72,7 +72,7 @@ fn main(_: usize) -> u64 {
 
 fn run() -> Result<i32, Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
+    unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
     use_compositor(look_up("compositor").map_err(|_| Error::BadArgument)?);
     for (path, contents) in FILES.iter().chain(weston_toolkit::FILES) {
         files::add(path, contents).map_err(|_| Error::OutOfMemory)?;

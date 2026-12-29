@@ -9,7 +9,7 @@
 #![no_std]
 
 use core::ffi::{CStr, c_char, c_int, c_void};
-use libc_shim::files::{self, Failure};
+use minux_libc::files::{self, Failure};
 use rt::Endpoint;
 
 /// The directory that init grants, only to read.

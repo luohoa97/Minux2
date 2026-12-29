@@ -16,7 +16,7 @@ abi = { path = "../../abi" }
 cairo = { path = "../cairo" }
 curl = { path = "../curl" }
 freetype = { path = "../freetype" }
-libc-shim = { path = "../libc-shim" }
+minux-libc = { path = "../libc" }
 libjpeg = { path = "../libjpeg" }
 libpng = { path = "../libpng" }
 libwayland = { path = "../libwayland" }
