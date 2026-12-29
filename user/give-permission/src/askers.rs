@@ -6,6 +6,7 @@ use alloc::{string::String, vec::Vec};
 use permissions_core::Program;
 use rt::{
     Notification,
+    accounts::Action,
     object::{copy, delete},
     permissions::{Answer, CONNECTION, OK, REFUSED},
 };
@@ -25,7 +26,7 @@ pub enum State {
 pub struct Asker {
     /// No other one ever has the same.
     pub badge: u64,
-    /// What it may do: ask, or manage the answers.
+    /// What it may do: ask, manage the answers, or let the user confirm something.
     pub purpose: u64,
     /// It's gone when the asker is.
     notification: Notification,
@@ -35,6 +36,8 @@ pub struct Asker {
     /// From then on it belongs to the program, and the rest is there.
     pub is_sealed: bool,
     pub program: Option<Program>,
+    /// Only for those that want the user to confirm something.
+    pub action: Option<Action>,
     pub wants: Vec<String>,
     pub states: Vec<State>,
 }
@@ -66,6 +69,7 @@ impl Askers {
             given: Vec::new(),
             is_sealed: false,
             program: None,
+            action: None,
             wants: Vec::new(),
             states: Vec::new(),
         });

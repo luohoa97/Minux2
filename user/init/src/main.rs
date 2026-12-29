@@ -1086,10 +1086,11 @@ impl Init {
                 let keep = rights::SEND | rights::GRANT;
                 (copy(self.provider(i, role), keep, badge)?, keep)
             }
-            Extra::Accounts | Extra::LogIn => {
+            Extra::Accounts | Extra::LogIn | Extra::Confirm => {
                 let badge = match extra {
                     Extra::Accounts => accounts::FOR_USER,
-                    _ => accounts::LOGIN_SCREEN,
+                    Extra::LogIn => accounts::LOGIN_SCREEN,
+                    _ => accounts::PROMPT,
                 };
                 let keep = rights::SEND | rights::GRANT;
                 (copy(self.provider(i, ACCOUNTS), keep, badge)?, keep)
@@ -1171,7 +1172,7 @@ impl Init {
                 return Ok(page.capability(full_path(self.user, path).as_str(), new));
             }
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
-            Extra::Accounts | Extra::LogIn => shell::ACCOUNTS,
+            Extra::Accounts | Extra::LogIn | Extra::Confirm => shell::ACCOUNTS,
             Extra::Sessions => shell::SESSIONS,
             Extra::Sound => shell::SOUND,
             Extra::Gpu(_) => shell::GPU,

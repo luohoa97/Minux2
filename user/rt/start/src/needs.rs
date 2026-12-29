@@ -105,6 +105,9 @@ pub struct Needs<'a> {
     pub accounts: bool,
     /// `permissions`: seeing what the user let downloaded programs do, and forgetting it.
     pub permissions: bool,
+    /// `confirm`: asking the user, in front of everything else, whether they want one dangerous
+    /// thing to happen. The service that does it insists on their yes.
+    pub confirm: bool,
     /// `memory`: it may ask for memory while it runs, as much as there is. With a number, it
     /// can have at most so many frames.
     pub memory: Option<u64>,
@@ -157,6 +160,7 @@ impl<'a> Needs<'a> {
             power: false,
             accounts: false,
             permissions: false,
+            confirm: false,
             memory: None,
             network: Network::Nothing,
             sound: false,
@@ -198,6 +202,7 @@ impl<'a> Needs<'a> {
             ("power", "") => self.power = true,
             ("accounts", "") => self.accounts = true,
             ("permissions", "") => self.permissions = true,
+            ("confirm", "") => self.confirm = true,
             ("network", "") => self.network = Network::Named,
             ("network", "www") => self.network = Network::NamedWithWww,
             ("network", "internet") => self.network = Network::Internet,
@@ -290,6 +295,7 @@ impl<'a> Needs<'a> {
             power: false,
             accounts: false,
             permissions: false,
+            confirm: false,
             memory: Some(u64::MAX),
             network: match self.network {
                 Network::All => Network::Nothing,

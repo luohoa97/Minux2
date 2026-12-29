@@ -1,4 +1,5 @@
 use super::*;
+use accounts_protocol::{ADD, Action, REMOVE, flags};
 use alloc::format;
 
 fn with_bob() -> Accounts {
@@ -136,4 +137,44 @@ fn has_an_end() {
     }
     let more = accounts.add("me", "more", false, Home::Plain, None);
     assert_eq!(more, Err(Answer::TooMany));
+}
+
+#[test]
+fn slows_down_guessing() {
+    let (bob, eve) = (Name::new("bob"), Name::new("eve"));
+    let mut attempts = Attempts::default();
+    for _ in 0..5 {
+        assert!(attempts.may_try(bob, 1000));
+        attempts.was_wrong(bob, 1000);
+    }
+    assert!(!attempts.may_try(bob, 30_999));
+    assert!(attempts.may_try(eve, 1000));
+    assert!(attempts.may_try(bob, 31_000));
+    // From then on, each try has its own wait, up to the longest.
+    attempts.was_wrong(bob, 31_000);
+    assert!(!attempts.may_try(bob, 90_999));
+    assert!(attempts.may_try(bob, 91_000));
+    for _ in 0..100 {
+        attempts.was_wrong(bob, 100_000);
+    }
+    assert!(!attempts.may_try(bob, 999_999));
+    assert!(attempts.may_try(bob, 1_000_000));
+    attempts.forget(bob);
+    assert!(attempts.may_try(bob, 0));
+}
+
+#[test]
+fn knows_what_is_dangerous() {
+    let action = |what, flags| Action {
+        name: Name::new("bob"),
+        what,
+        flags,
+    };
+    assert!(!action(ADD, 0).is_dangerous());
+    assert!(action(ADD, flags::MANAGES).is_dangerous());
+    assert!(action(ADD, flags::WITH_HOME).is_dangerous());
+    assert!(action(REMOVE, 0).is_dangerous());
+    let remove = action(REMOVE, flags::WITH_HOME);
+    assert_eq!(Action::from_words(remove.words()), Some(remove));
+    assert_eq!(Action::from_words([0; 4]), None);
 }
