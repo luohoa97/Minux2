@@ -1,7 +1,7 @@
 //! The service list: which programs run, and what each may use.
 
 use abi::rights;
-use rt::screen::Flipper;
+use rt::{screen::Flipper, start::DESKTOP_MEMORY};
 
 /// Something init gives a program directly.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -598,7 +598,7 @@ const BROWSER: Service = Service {
     file: &[],
     loaded: Some("netsurf"),
     argument: 0,
-    frames: 34600,
+    frames: DESKTOP_MEMORY,
     uses: &[
         USES_WESTON[0],
         FROM_FILES,
@@ -678,8 +678,8 @@ const WESTON_SHELL: Service = Service {
 const ONLINE_WESTON_SHELL: Service = Service {
     uses: uses_terminal!("terminal", "network": "net", "sound": "sound"),
     environment: SHELL_ENVIRONMENT,
-    frames: 34900,
-    extras: &desktop_shell_extras(34600),
+    frames: DESKTOP_MEMORY + 300,
+    extras: &desktop_shell_extras(DESKTOP_MEMORY),
     ..SHELL_WITH_DOOM
 };
 
@@ -1166,8 +1166,8 @@ const EASTON_FISH: Service = Service {
 const WESTON_FISH: Service = Service {
     uses: ONLINE_WESTON_SHELL.uses,
     environment: &fish_environment_with(("BROWSER", "netsurf")),
-    frames: 47600,
-    extras: &desktop_fish_extras(10000, 34600),
+    frames: DESKTOP_MEMORY + 13000,
+    extras: &desktop_fish_extras(10000, DESKTOP_MEMORY),
     ..EASTON_FISH
 };
 

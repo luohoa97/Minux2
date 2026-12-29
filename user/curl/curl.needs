@@ -1,0 +1,10 @@
+console
+# Only the host in its arguments, and the same one with or without `www.` in front, because
+# many web sites send it there.
+network www
+# To save files where the shell is.
+directory
+# Whom to trust with https. The second one is for what a system adds.
+directory /usr/share/certificates
+directory /etc/certificates
+memory 2048
