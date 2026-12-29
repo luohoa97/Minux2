@@ -154,6 +154,7 @@ fn main(argument: usize) -> u64 {
         35 => services::C_PROGRAMS,
         36 => services::C_PROGRAMS_WITH_THREADS,
         37 => services::ONLINE_WESTON_ONCE,
+        38 => services::C_FONTS,
         23 => services::WITH_VERSIONS,
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,

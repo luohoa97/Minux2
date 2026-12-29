@@ -320,9 +320,14 @@ pub fn keep_none() {
     KEEPS_NONE.with(|none| *none = true);
 }
 
+/// Whether C code can make files that are only in memory.
+pub(crate) fn keeps_new() -> bool {
+    KEEPS_NONE.with(|none| !*none)
+}
+
 /// Makes an empty file. There must not be one.
 pub(crate) fn create(name: Name) -> Result<usize, Failure> {
-    if KEEPS_NONE.with(|none| *none) {
+    if !keeps_new() {
         return Err(Failure::NotAllowed);
     }
     new(Entry::File(File {

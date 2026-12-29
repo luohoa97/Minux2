@@ -515,7 +515,7 @@ const TESTS: &[Test] = &[
     ),
     c_test!("c-files", 3, "Minux on x86_64"),
     // The same goes for libxkbcommon 1.13.1.
-    c_test!("c-keyboard", 4, "keymap 25807 8fd0ca2d"),
+    c_test!("c-keyboard", 4, "keymap 25713 898c59c6"),
     c_test!("c-waiting", 6),
     c_test!("c-wayland", 7),
     c_test!("c-text", 8),
@@ -529,6 +529,18 @@ const TESTS: &[Test] = &[
         "clip 9781a615",
         "words 08aa11d1"
     ),
+    // And for fontconfig 2.17.1 and FreeType 2.15.0 with Cairo.
+    Test {
+        name: "c-fonts",
+        options: "exit argument=38",
+        output: &[
+            "fonts f594fc70",
+            "all as expected",
+            "init: ctests finished: Exited(0)",
+        ],
+        system: true,
+        ..Test::DEFAULT
+    },
     Test {
         name: "c-file-service",
         options: "exit argument=15",
@@ -686,9 +698,9 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "sh> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Terminal(586, 98, "sh> cat /etc/hostname\nexample\nsh> _"),
+            Terminal(139, 159, "sh> cat /etc/hostname\nexample\nsh> _"),
             // Its own background and panel.
             Pixel(100, 700, 0x2f_6f_8f),
             Pixel(600, 16, 0x20_30_40),
@@ -707,9 +719,9 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "sh> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Terminal(586, 98, "sh> cat /etc/hostname\nnewer\nsh> _"),
+            Terminal(139, 159, "sh> cat /etc/hostname\nnewer\nsh> _"),
             // Its settings make no sense, so these are the first ones.
             Log("/etc/xdg/weston/weston.ini is missing or makes no sense"),
             Pixel(600, 700, 0x8a_84_81),
@@ -729,7 +741,7 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "sh> _"),
             Quit,
         ],
         doom: true,
@@ -744,7 +756,7 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "sh> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -757,7 +769,7 @@ const TESTS: &[Test] = &[
             Pixel(504, 644, 0x30_30_30),
             Keys("f10"),
             Keys("y"),
-            Terminal(586, 98, "sh> doom\nsh> _"),
+            Terminal(139, 159, "sh> doom\nsh> _"),
             Quit,
         ],
         sound: Sound::Doom("DSPISTOL"),
@@ -1108,7 +1120,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             // The desktop shell picks places at random, but always the same ones.
-            Terminal(586, 98, "Type help for a list of commands.\nsh> _"),
+            Terminal(139, 159, "Type help for a list of commands.\nsh> _"),
             // The panel, with the icon of its only button, and the background.
             Pixel(600, 16, 0x29_27_26),
             Pixel(20, 20, 0x55_55_55),
@@ -1121,34 +1133,34 @@ const TESTS: &[Test] = &[
             // Drags the window by its title. The program asks for that itself, so it's
             // sure to have started once the program shows a later key.
             Move(-1259, -783),
-            Move(730, 62),
+            Move(280, 124),
             Button(true),
             Keys("e"),
-            Terminal(586, 98, "sh> e_"),
-            Move(-150, 80),
-            Terminal(436, 178, "sh> e_"),
+            Terminal(139, 159, "sh> e_"),
+            Move(100, 60),
+            Terminal(239, 219, "sh> e_"),
             Button(false),
             Move(1000, 1000),
             Keys("c h o spc shift-h i ret"),
-            Terminal(436, 178, "sh> echo Hi\nHi\nsh> _"),
+            Terminal(239, 219, "sh> echo Hi\nHi\nsh> _"),
             Keys("s n a k e spc 1 2 4 ret"),
             Window(438, 226, "Score: 0     Best: 0     Arrows or WASD steer"),
             // Only the window in front gets keys.
             Keys("up"),
             Window(438, 226, "Score: 1     Best: 1     Game over"),
             Keys("q"),
-            Terminal(436, 178, "sh> snake 124\nsh> _"),
+            Terminal(239, 219, "sh> snake 124\nsh> _"),
             // Copies a word, and pastes it into the same window.
-            Move(-839, -614),
+            Move(-1035, -573),
             Button(true),
-            Move(60, 0),
+            Move(67, 0),
             Button(false),
             Keys("ctrl-shift-c"),
             Keys("ctrl-shift-v"),
-            Terminal(436, 178, "sh> snake 124\nsh> eIcome _"),
+            Terminal(239, 219, "sh> snake 124\nsh> elcome _"),
             Keys("backspace backspace backspace backspace backspace backspace backspace"),
             // The button that makes the window as large as the screen.
-            Move(538, -24),
+            Move(689, -25),
             Button(true),
             Button(false),
             Terminal(11, 61, "sh> snake 124\nsh> _"),
@@ -1166,19 +1178,19 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "sh> _"),
             Move(-1259, -783),
             Button(true),
             Button(false),
-            Terminal(184, 165, "sh> _"),
+            Terminal(399, 124, "sh> _"),
             // The shell's end closes its window, and it stays closed.
             Keys("e x i t ret"),
             Log("init: terminal-2 finished: shell-2 ended"),
             Button(true),
             Button(false),
-            Terminal(274, 215, "sh> _"),
+            Terminal(43, 170, "sh> _"),
             // So does the button of the window.
-            Move(906, 181),
+            Move(814, 136),
             Button(true),
             Button(false),
             Log("init: shell-2 finished: it used terminal-2"),
@@ -1196,14 +1208,14 @@ const TESTS: &[Test] = &[
         output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "sh> _"),
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(184, 165, "sh> _"),
+            Terminal(399, 124, "sh> _"),
             Keys("m i n u x"),
-            Terminal(184, 165, "sh> minux_"),
-            Point(230, 186),
+            Terminal(399, 124, "sh> minux_"),
+            Point(454, 154),
             Button(true),
             Button(false),
             Button(true),
@@ -1211,28 +1223,28 @@ const TESTS: &[Test] = &[
             // The menu's first entry copies, and the second one pastes.
             RightButton(true),
             RightButton(false),
-            Point(260, 192),
+            Point(484, 160),
             Button(true),
             Button(false),
-            Point(1100, 300),
+            Point(250, 400),
             Button(true),
             Button(false),
             RightButton(true),
             RightButton(false),
-            Point(1130, 318),
+            Point(280, 418),
             Button(true),
             Button(false),
-            Terminal(586, 98, "sh> minux_"),
-            Point(300, 400),
+            Terminal(139, 159, "sh> minux_"),
+            Point(800, 400),
             Button(true),
             Button(false),
             Keys("ret e x i t ret"),
             Log("init: terminal-2 finished: shell-2 ended"),
-            Point(1100, 300),
+            Point(250, 400),
             Button(true),
             Button(false),
             Keys("ctrl-shift-v"),
-            Terminal(586, 98, "sh> minuxminux_"),
+            Terminal(139, 159, "sh> minuxminux_"),
             Keys("ret e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1247,8 +1259,8 @@ const TESTS: &[Test] = &[
         output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(586, 98, "sh> _"),
-            Point(578, 70),
+            Terminal(139, 159, "sh> _"),
+            Point(131, 131),
             Button(true),
             Point(271, 223),
             Point(552, 54),
@@ -1282,10 +1294,10 @@ const TESTS: &[Test] = &[
             Point(199, 286),
             Point(210, 50),
             // Otherwise, Weston moves the window instead of its corner.
-            Terminal(218, 84, "sh> _"),
+            Terminal(219, 79, "sh> _"),
             Button(false),
             Keys("a"),
-            Point(1188, 67),
+            Point(900, 61),
             Button(true),
             Button(false),
             Terminal(11, 61, "sh> a_"),
@@ -1310,7 +1322,7 @@ const TESTS: &[Test] = &[
             Log("init: ps2 is ready"),
             // To the corner. Weston starts the pointer near the other one.
             Move(1300, 1000),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "sh> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -1346,7 +1358,7 @@ const TESTS: &[Test] = &[
             Button(false),
             Keys("f10"),
             Keys("y"),
-            Terminal(586, 98, "sh> doom\nsh> _"),
+            Terminal(139, 159, "sh> doom\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1360,15 +1372,15 @@ const TESTS: &[Test] = &[
         output: &["init: shell finished: ", "init: all done"],
         steps: &[
             Log("init: ps2 is ready"),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "sh> _"),
             Point(900, 300),
             Keys("h e l p ret h e l p ret h e l p ret e c h o spc e n d ret"),
-            Terminal(586, 98, "echo end\nend\nsh> _"),
+            Terminal(139, 159, "echo end\nend\nsh> _"),
             // Back to the first line, and down again.
             Wheel(-20),
-            Terminal(586, 98, "Welcome to Minux"),
+            Terminal(139, 159, "Welcome to Minux"),
             Wheel(20),
-            Terminal(586, 98, "echo end\nend\nsh> _"),
+            Terminal(139, 159, "echo end\nend\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1384,7 +1396,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Terminal(586, 98, "sh> _"),
+            Terminal(139, 159, "sh> _"),
             Keys("n e t s u r f spc e x a m p l e dot c o m slash p a g e ret"),
             // The style and the picture come from another host than the page.
             Pixel(600, 500, 0xff_e0_a0),
@@ -1442,7 +1454,7 @@ const TESTS: &[Test] = &[
             Move(267, -52),
             Button(true),
             Button(false),
-            Terminal(586, 98, "\nsh> _"),
+            Terminal(139, 159, "\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -2761,7 +2773,7 @@ impl Step {
                 }
                 Terminal(left, top, text) => {
                     last = Picture::take(monitor, iso)?.text(left, top, &TERMINAL_FONT);
-                    last.contains(&text.replace('l', "I"))
+                    last.contains(text)
                 }
                 Type(text) => {
                     let stream = match serial {
@@ -2868,10 +2880,12 @@ impl Step {
     }
 }
 
-/// What characters look like, from the space to `~`. Each is 8 pixels wide, with a byte for
-/// each line.
+/// What characters look like, from the space to `~`.
 struct Font {
+    width: usize,
     height: usize,
+    /// One byte per line of a character, or two if it's wider than 8. The first pixel is
+    /// the highest bit.
     glyphs: &'static [u8],
     cursor: &'static [u8],
     /// How much blue a pixel of a character has at least.
@@ -2880,6 +2894,7 @@ struct Font {
 
 /// The display driver's, which our own windows use as well.
 const OWN_FONT: Font = Font {
+    width: 8,
     height: 16,
     glyphs: include_bytes!("../../user/rt/font/ter-u16n.psf")
         .split_at(32 + 16)
@@ -2888,14 +2903,16 @@ const OWN_FONT: Font = Font {
     darkest: 1,
 };
 
-/// Cairo's, as Weston's terminal shows it. The file comes from a picture of all characters
-/// there, with the edges that Cairo smooths out made black or white.
+/// JetBrains Mono, as Weston's terminal shows it. The file comes from a picture of all
+/// characters there, with the edges that FreeType smooths out made black or white.
 const TERMINAL_FONT: Font = Font {
-    height: 14,
+    width: 10,
+    height: 20,
     glyphs: include_bytes!("weston-terminal-font.bin"),
-    // Characters can start one pixel to the left of their place.
     cursor: &[
-        0, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f,
+        0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff,
+        0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0,
+        0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0,
     ],
     darkest: 0x59,
 };
@@ -2969,24 +2986,33 @@ impl Picture {
     /// The text on it from some place on, without spaces at the end of lines. Anything that isn't a
     /// character of the font becomes `\u{fffd}`. The cursor becomes `_`.
     fn text(&self, left: usize, top: usize, font: &Font) -> String {
-        let height = font.height;
+        let (width, height) = (font.width, font.height);
+        let bytes = width.div_ceil(8);
         let mut glyphs = HashMap::from([(font.cursor, '_')]);
-        for (glyph, character) in font.glyphs.chunks(height).zip(' '..='~') {
+        for (glyph, character) in font.glyphs.chunks(height * bytes).zip(' '..='~') {
             // If two look the same, the first one counts.
             glyphs.entry(glyph).or_insert(character);
         }
         let cell = |column: usize, row: usize| {
+            let color = |x, y| self.pixel(left + column * width + x, top + row * height + y);
             let line = |y| {
-                (0..8).fold(0, |bits: u8, x| {
-                    let color = self.pixel(left + column * 8 + x, top + row * height + y);
-                    bits << 1 | u8::from(color & 0xff >= font.darkest)
-                })
+                let bits = (0..width).fold(0, |bits: u16, x| {
+                    bits | u16::from(color(x, y) & 0xff >= font.darkest) << (15 - x)
+                });
+                bits.to_be_bytes().into_iter().take(bytes)
             };
-            let bits: Vec<u8> = (0..height).map(line).collect();
+            let bits: Vec<u8> = (0..height).flat_map(line).collect();
+            // A cursor has one color. The background is as bright, but it has a pattern.
+            if bits == font.cursor
+                && font.cursor[0] != 0
+                && (0..width * height).any(|i| color(i % width, i / width) != color(0, 0))
+            {
+                return '\u{fffd}';
+            }
             *glyphs.get(&bits[..]).unwrap_or(&'\u{fffd}')
         };
         let lines = (0..(self.height - top) / height).map(|row| {
-            let line: String = (0..(self.width - left) / 8)
+            let line: String = (0..(self.width - left) / width)
                 .map(|column| cell(column, row))
                 .collect();
             // What isn't text can be next to a window.

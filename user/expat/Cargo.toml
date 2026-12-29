@@ -1,0 +1,20 @@
+[package]
+name = "expat"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish.workspace = true
+links = "expat"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+libc-shim = { path = "../libc-shim" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true
