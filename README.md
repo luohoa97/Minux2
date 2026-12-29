@@ -47,6 +47,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/files/` | The file service. Its rules are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
 | `user/ext2/` | The ext2 file system, with unit tests that run on your computer. The build uses it too, to make disks |
 | `user/store/` | Keeps the files of `/usr` and checks them against their hashes, with unit tests that run on your computer. The build uses it too |
+| `user/signed/` | Decides which signed versions a computer takes, with unit tests that run on your computer. Only the build uses it so far |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/netcard/` | The driver for the network card, which only moves packets |
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
@@ -66,7 +67,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
 | `user/zlib/`, `user/libpng/` | [zlib](https://zlib.net) 1.3.1 and [libpng](http://www.libpng.org/pub/png/libpng.html) 1.6.57, for PNG pictures. Cairo needs them |
-| `user/weston-toolkit/`, `user/weston-panel/` | What Weston's own programs share, and the one that draws the panel and the background. Their code is in `user/weston/source/` |
+| `user/weston-toolkit/`, `user/weston-panel/`, `user/weston-terminal/` | What Weston's own programs share, the one that draws the panel and the background, and the terminal. Their code is in `user/weston/source/` |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts, with some of those in `data/`. For Weston too |
 | `user/libwayland/` | [libwayland](https://wayland.freedesktop.org) 1.26.0, for compositors and windows written in C. For Weston too. Easton and the Rust programs use `wayland/` |
 | `user/weston/` | [Weston](https://gitlab.freedesktop.org/wayland/weston) 16.0.2, the reference compositor for Wayland that shows the desktop. The code in `source/` is unchanged, and `src/` has its backend for the screen, the keyboard and the mouse |
@@ -123,6 +124,7 @@ Which program is the compositor is up to init's service list, so another one can
 
 This is what `cargo xtask run` starts. Programs don't notice whether Weston or Easton shows their windows, and init's service list decides which one runs. It's the desktop shell, so windows can be dragged by their titles. The panel and the background come from Weston's own program for that, which init starts like any other. Its settings are in `user/weston/weston.ini`, which is part of the program. It has these limits:
 
+- The terminal is Weston's own, too. For the programs in it, `forkpty` leads to the endpoint that init hands out as "console", so nothing forks. There is only one terminal, and text can be selected but not pasted yet.
 - The button in the panel does nothing yet. It should start a terminal, but Weston's program for the panel would need `fork` for that.
 - Only one program can draw the panel and the background, the one that init gave this role. It gets 12 MB for its pictures, which is enough for a screen of 1280 by 800 pixels.
 - There is no Xwayland, and nothing to start programs from except the shell.
@@ -212,6 +214,24 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - Layers can be compressed with gzip, but not with zstd.
 
 A newer image in a file with the same name becomes a new version on the same disk, `target/images/distro-example.img`, with the older ones still in the boot menu. Each distro also has its own `/var` and changes to `/etc`, on `disk-example.img` in this directory.
+
+### Signed versions
+
+With a key, a disk only takes new versions of a distro from whoever has that key.
+
+```sh
+cargo xtask key ~/example.key                   # makes ~/example.key and ~/example.key.pub
+# copy the .pub file to /usr/lib/minux/key in the image, build it and save it
+cargo xtask sign example.tar ~/example.key      # makes example.tar.sig
+cargo xtask run example.tar
+```
+
+- The private key never goes into an image or a repository. `key` refuses to make one inside a Git repository, and an image with a private key in place of the public one is an error. If you lose it, nobody who has your distro can get updates for it.
+- A disk trusts the key of the first image that it gets. After that it refuses versions that aren't signed with it, and those that are older than the newest it ever had. An older version in the boot menu still starts, because picking that is your choice.
+- To change the key, put the new public one in the image, and sign that version with the old key.
+- A signature covers everything in the version, and its name and date in the boot menu. Each version keeps its own on the boot partition. `sign` and `run` must be from the same version of this repository, or they may not agree on what's in it.
+- This is about updates. Someone who can write to the disk directly can still change everything, the trusted key too, because nothing checks the bootloader.
+- Minux itself, with a plain `cargo xtask run`, isn't signed.
 
 ## Limits of the shell
 

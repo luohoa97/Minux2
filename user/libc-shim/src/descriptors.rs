@@ -13,6 +13,7 @@ use crate::{
     pipes::End,
     posix::{EBADF, EINVAL, output, set_errno},
     processes::take_files,
+    pty::Master,
     service,
     shared::Memory,
     sockets::Socket,
@@ -66,6 +67,8 @@ pub enum What {
     Stream(Stream),
     /// The compositor that this program uses.
     Compositor(Client),
+    /// The program is a terminal, and this leads to the programs in it.
+    Master(Master),
     Memory(Rc<Memory>),
     /// One end of a pipe that can lead to other programs.
     Pipe(End),
@@ -372,6 +375,7 @@ unsafe fn read_at(
             let is_impatient = open.is_impatient.get();
             return Ok(client.receive(&open, &mut [bytes()], is_impatient)?.0);
         }
+        What::Master(master) => return master.read(&open, bytes()),
         What::Signals => return Err(Failure::TryAgain),
         What::Poller(_) | What::Listener => return Err(Failure::BadArgument),
     };
@@ -460,6 +464,7 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
         What::Program(program) => program.send(&[bytes], &[]),
         What::Stream(stream) => stream.write(&open, bytes, true),
         What::Compositor(client) => client.send(&open, &[bytes], &[], open.is_impatient.get()),
+        What::Master(master) => Ok(master.write(bytes)),
         _ => Err(Failure::BadArgument),
     }
 }
@@ -711,6 +716,11 @@ unsafe extern "C" fn ioctl(number: i32, request: u64, argument: *mut c_void) -> 
     match get(number) {
         // SAFETY: the caller guarantees it.
         Ok(open) if is_terminal(&open) => unsafe { terminal::control(request, argument) },
+        Ok(open) => match &open.what {
+            // SAFETY: as above.
+            What::Master(master) => unsafe { master.control(request, argument) },
+            _ => set_errno(Failure::NotTerminal as i32),
+        },
         _ => set_errno(EBADF),
     }
 }

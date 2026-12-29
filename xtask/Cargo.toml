@@ -14,6 +14,7 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 object = { version = "0.37", default-features = false, features = ["elf", "read_core", "std"] }
 serde_json = "1"
 sha2 = "0.10"
+signed = { path = "../user/signed", features = ["sign"] }
 start-page = { path = "../user/rt/start" }
 store = { path = "../user/store", features = ["make"] }
 tar = { version = "0.4", default-features = false }

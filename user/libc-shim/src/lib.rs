@@ -30,6 +30,7 @@ mod paths;
 mod pipes;
 mod posix;
 pub mod processes;
+pub mod pty;
 mod service;
 mod shared;
 mod signals;

@@ -12,7 +12,7 @@ const FILES: &[&str] = &[
 ];
 
 fn main() {
-    export_headers(&["source/src", "config/generated"]);
+    export_headers(&["source/src", "source/cursor", "config/generated"]);
     let library = Library::new()
         .include("source/src")
         // They look for `../config.h` from here.
@@ -21,5 +21,19 @@ fn main() {
     let library = FILES
         .iter()
         .fold(library, |library, file| library.file(file));
+    // For programs with a mouse pointer. Weston's own programs have functions with the same
+    // names as some of these, which Linux keeps apart because this is a library of its own.
+    let library = ["os-compatibility", "wayland-cursor", "xcursor"]
+        .iter()
+        .fold(library, |library, name| {
+            library.file_with(
+                format!("source/cursor/{name}.c"),
+                &[
+                    "-DICONDIR=\"/usr/share/icons\"",
+                    "-Dos_create_anonymous_file=wl_cursor_create_anonymous_file",
+                    "-Dos_resize_anonymous_file=wl_cursor_resize_anonymous_file",
+                ],
+            )
+        });
     library.compile("wayland");
 }

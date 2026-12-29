@@ -3,6 +3,7 @@
 mod disk;
 mod distro;
 mod fish;
+mod keys;
 mod network;
 mod oci;
 mod versions;
@@ -11,18 +12,19 @@ use disk::Entry;
 use distro::Distro;
 use network::Wire;
 use sha2::{Digest, Sha256};
+use signed::Statement;
 use start_page::Needs;
 use std::{
     collections::HashMap,
     env, fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     iter,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use zip::ZipArchive;
 
@@ -78,6 +80,8 @@ const FAILURE: i32 = 35;
 /// Something a test does through QEMU while Minux runs.
 #[derive(Clone, Copy, Debug)]
 enum Step {
+    /// Connects to the second serial port as a terminal, before anything there asks for it.
+    Attach,
     /// Waits until the serial output contains this.
     Log(&'static str),
     /// Presses keys, by QEMU's names for them.
@@ -87,6 +91,9 @@ enum Step {
     /// The same for text in a window. Says where its first column and row are, in
     /// pixels.
     Window(usize, usize, &'static str),
+    /// The same for text in Weston's terminal. Its small L looks like a large I, so this
+    /// takes one for the other.
+    Terminal(usize, usize, &'static str),
     /// Sends text to the second serial port.
     Type(&'static str),
     /// Waits until that port's output contains this.
@@ -105,7 +112,10 @@ enum Step {
     /// Turns the computer off.
     Quit,
 }
-use Step::{Button, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Type, Window};
+use Step::{
+    Attach, Button, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Terminal, Type,
+    Window,
+};
 
 struct Test {
     name: &'static str,
@@ -647,12 +657,27 @@ const TESTS: &[Test] = &[
     },
     // What people get with `cargo xtask run`, with the same options.
     Test {
+        name: "distro-rollback-run",
+        options: WESTON_OPTIONS,
+        steps: &[
+            Log("Example Distro 1 from"),
+            Keys("down ret"),
+            Terminal(586, 98, "sh> _"),
+            Keys("c a t spc slash e t c slash h o s t n a m e ret"),
+            Terminal(586, 98, "sh> cat /etc/hostname\nexample\nsh> _"),
+            Quit,
+        ],
+        doom: true,
+        distro: true,
+        ..Test::AS_RUN
+    },
+    Test {
         name: "distro-run",
         options: WESTON_OPTIONS,
         steps: &[
-            Window(316, 151, "sh> _"),
+            Terminal(586, 98, "sh> _"),
             Keys("c a t spc slash e t c slash h o s t n a m e ret"),
-            Window(316, 151, "sh> cat /etc/hostname\nexample\nsh> _"),
+            Terminal(586, 98, "sh> cat /etc/hostname\nnewer\nsh> _"),
             Quit,
         ],
         doom: true,
@@ -662,7 +687,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "run",
         options: WESTON_OPTIONS,
-        steps: &[Window(316, 151, "sh> _"), Quit],
+        steps: &[Terminal(586, 98, "sh> _"), Quit],
         doom: true,
         ..Test::AS_RUN
     },
@@ -785,12 +810,30 @@ const TESTS: &[Test] = &[
         options: "exit argument=37",
         output: &["init: fish finished: Exited(0)", "init: all done"],
         steps: &[
-            // It asks what the terminal is, and waits for the answer.
-            Serial("\x1b[0c"),
-            Type("\x1b[?62;22c"),
-            Serial("> "),
-            Type("echo hi\r"),
-            Serial("\r\nhi\r\n"),
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("ls -p /; echo it was $status\r"),
+            Serial("etc/  usr/  var/"),
+            Serial("it was 0\r\n"),
+            Type("printf '%s\\n' b c a > list; sort < list | tr a-z A-Z | nl\r"),
+            Serial("1\tA\r\n"),
+            Type("for i in (seq 3); echo $i-(uname); end\r"),
+            Serial("3-Minux\r\n"),
+            Type("false; or echo no\r"),
+            Serial("no\r\n"),
+            // Ctrl-C ends a program, and not fish.
+            Type("sleep 60\r"),
+            Serial("\x1b]0;sleep 60"),
+            Type("\x03"),
+            Serial("\x1b]133;D;130"),
+            Type("sleep 60 &\r"),
+            Serial("\x1b]133;D;0"),
+            Type("jobs; cat </etc/hostname; fg\r"),
+            Serial("running\tsleep 60 &"),
+            Serial("minux\r\n"),
+            Serial("Send job 1 (sleep 60 &) to foreground"),
+            Type("\x03"),
+            Serial("133;D;130\x1b\\\x1b[?25h\x1b[2m⏎\x1b[m"),
             Type("exit\r"),
         ],
         system: true,
@@ -1022,7 +1065,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             // The desktop shell picks places at random, but always the same ones.
-            Window(316, 151, "Type help for a list of commands.\nsh> _"),
+            Terminal(586, 98, "Type help for a list of commands.\nsh> _"),
             // The panel, with the icon of its only button, and the background.
             Pixel(600, 16, 0x29_27_26),
             Pixel(20, 20, 0x55_55_55),
@@ -1039,23 +1082,36 @@ const TESTS: &[Test] = &[
             Log("fork failed: "),
             // Drags the window by its title. The program asks for that itself, so it's
             // sure to have started once the program shows a later key.
-            Move(670, 122),
+            Move(730, 62),
             Button(true),
             Keys("e"),
-            Window(316, 151, "sh> e_"),
-            Move(150, 80),
-            Window(466, 231, "sh> e_"),
+            Terminal(586, 98, "sh> e_"),
+            Move(-150, 80),
+            Terminal(436, 178, "sh> e_"),
             Button(false),
             Move(1000, 1000),
             Keys("c h o spc shift-h i ret"),
-            Window(466, 231, "sh> echo Hi\nHi\nsh> _"),
+            Terminal(436, 178, "sh> echo Hi\nHi\nsh> _"),
             Keys("s n a k e spc 1 2 4 ret"),
             Window(438, 226, "Score: 0     Best: 0     Arrows or WASD steer"),
             // Only the window in front gets keys.
             Keys("up"),
             Window(438, 226, "Score: 1     Best: 1     Game over"),
             Keys("q"),
-            Window(466, 231, "sh> snake 124\nsh> _"),
+            Terminal(436, 178, "sh> snake 124\nsh> _"),
+            // Copies a word, but nothing can be pasted yet.
+            Move(-839, -614),
+            Button(true),
+            Move(60, 0),
+            Button(false),
+            Keys("ctrl-shift-c"),
+            Keys("ctrl-shift-v"),
+            Log("can't paste yet"),
+            // The button that makes the window as large as the screen.
+            Move(538, -24),
+            Button(true),
+            Button(false),
+            Terminal(11, 61, "sh> snake 124\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1070,7 +1126,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Window(316, 151, "sh> _"),
+            Terminal(586, 98, "sh> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -1078,7 +1134,7 @@ const TESTS: &[Test] = &[
             Pixel(778, 530, 0x80_01_01),
             Keys("f10"),
             Keys("y"),
-            Window(316, 151, "sh> doom\nsh> _"),
+            Terminal(586, 98, "sh> doom\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1490,14 +1546,25 @@ fn main() -> ExitCode {
         },
         Some("base") => base(),
         Some("image") => match env::args().nth(2) {
-            Some(file) => distro_image(Path::new(&file))
+            Some(file) => distro_image(Path::new(&file), "")
                 .map(|(disk, _, _)| println!("{}", disk.display())),
             None => Err("image needs the file that `podman save` wrote".into()),
+        },
+        Some("key") => match env::args().nth(2) {
+            Some(file) => keys::create(Path::new(&file)).map(|public| {
+                println!("{file} is the private key. Keep it safe, and never share it.");
+                println!("{} goes into the image.", public.display());
+            }),
+            None => Err("key needs a path for the new key".into()),
+        },
+        Some("sign") => match (env::args().nth(2), env::args().nth(3)) {
+            (Some(file), Some(key)) => sign_distro(Path::new(&file), Path::new(&key)).map(|path| println!("{}", path.display())),
+            _ => Err("sign needs the image, and the path of the private key".into()),
         },
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|test [name]|verify>"
+            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|test [name]|verify>"
                 .into(),
         ),
     };
@@ -1518,7 +1585,8 @@ fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let own = if weston { WESTON } else { &[] };
     build_guest(options == BLOOD_OPTIONS, doom, own)?;
     let title = format!("Minux from {}", now()?);
-    install(name, options, system(doom, own, usr(doom)?)?, &title, "")
+    let system = system(doom, own, usr(doom)?)?;
+    install(name, new_version(options, system, &title)?, "")
 }
 
 /// The date and time in the person's own time zone, which only this command knows.
@@ -1565,14 +1633,65 @@ fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
 
 /// Makes a disk from an image that someone made for a distro. Returns its path, how many
 /// versions are on it, and the options for the kernel.
-fn distro_image(file: &Path) -> Result<(PathBuf, usize, &'static str)> {
-    let tree = oci::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
-    let distro = Distro::from_tree(&tree)?;
+fn distro_image(file: &Path, more_settings: &str) -> Result<(PathBuf, usize, &'static str)> {
+    let distro = read_distro(file)?;
     let options = mode_options(&distro.mode)?;
-    let title = format!("{} from {}", distro.name(), now()?);
+    let signature = signature_path(file);
+    let signature = match signature.exists() {
+        true => Some(fs::read_to_string(signature)?),
+        false => None,
+    };
+    // The disk only takes it if this is right.
+    let title = match &signature {
+        Some(text) => {
+            let statement = Statement::read(text).ok_or("the signature makes no sense")?;
+            statement.title.to_owned()
+        }
+        None => format!("{} from {}", distro.name(), now()?),
+    };
+    let mut new = new_version(options, distro, &title)?;
+    if let Some(signature) = signature {
+        new = new.with_signature(signature);
+    }
     let name = format!("distro-{}", distro_name(file)?);
-    let (disk, versions) = install(&name, options, distro, &title, "")?;
+    let (disk, versions) = install(&name, new, more_settings)?;
     Ok((disk, versions, options))
+}
+
+fn read_distro(file: &Path) -> Result<Distro> {
+    let tree = oci::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    Distro::from_tree(&tree)
+}
+
+fn signature_path(file: &Path) -> PathBuf {
+    file.with_added_extension("sig")
+}
+
+/// Writes the signature for an image to a file beside it. Returns its path.
+fn sign_distro(file: &Path, key: &Path) -> Result<PathBuf> {
+    let private = keys::read_private(key)?;
+    let distro = read_distro(file)?;
+    if distro.key.is_none() {
+        return Err("the image has no /usr/lib/minux/key with the public key".into());
+    }
+    if distro.key != Some(signed::public_key(&private)) {
+        println!("The image has another public key. After this version, only that one counts.");
+    }
+    let title = format!("{} from {}", distro.name(), now()?);
+    let options = mode_options(&distro.mode)?;
+    // Later ones have higher numbers.
+    let number = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let statement = Statement {
+        title: &title,
+        number,
+        hash: new_version(options, distro, &title)?.hash,
+    };
+    let text = statement
+        .sign(&private)
+        .ok_or("the name has several lines")?;
+    let path = signature_path(file);
+    fs::write(&path, text)?;
+    Ok(path)
 }
 
 fn distro_name(file: &Path) -> Result<&str> {
@@ -1606,7 +1725,7 @@ fn run(name: &str, options: &str) -> Result<()> {
 
 /// Each distro has its own disk, because the settings on it are for that one.
 fn run_distro(file: &Path) -> Result<()> {
-    let (system, versions, options) = distro_image(file)?;
+    let (system, versions, options) = distro_image(file, "")?;
     let disk = root().join(format!("disk-{}.img", distro_name(file)?));
     start(&system, versions, options, &disk)
 }
@@ -1708,6 +1827,8 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "store",
         "--package",
+        "signed",
+        "--package",
         "net-core",
         "--package",
         "build-c",
@@ -1797,7 +1918,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         // So that the test sees the menu.
         let settings = "serial: yes\n";
         let system = system(test.doom, test.own_programs(), usr)?;
-        install(name, test.options, system, title, settings)
+        install(name, new_version(test.options, system, title)?, settings)
     };
     if test.versions {
         add("Minux before", "VERSION=before\n")?;
@@ -1810,22 +1931,46 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
 
 /// Makes the disk of the distro in `examples/distro/`. Does the same as its Containerfile,
 /// so that tests don't need Podman.
+///
+/// It gets a key that nothing else uses, and comes in a second version, which the disk has
+/// to take because it's signed.
 fn example_distro(name: &str) -> Result<PathBuf> {
     let (base, doom) = base_trees()?;
+    let private = Sha256::digest(name).into();
+    let public = format!("{}\n", signed::to_hex(&signed::public_key(&private)));
     let own = entries(&root().join("examples/distro"))?.into_iter();
     let own = own.filter(|entry| entry.path != "Containerfile");
     let own = own.map(|Entry { path, contents }| {
         let node = contents.map_or(oci::Node::Directory, oci::Node::File);
         (path, node)
     });
-    let layers = [base, doom, own.collect()];
-    let layers = layers.iter().map(oci::layer).collect::<Result<Vec<_>>>()?;
-    let file = root().join("target/images").join(format!("{name}.tar"));
-    fs::create_dir_all(file.parent().expect("it's in a directory"))?;
-    oci::write(&file, "localhost/example:latest", &layers)?;
-    let _ = fs::remove_file(file.with_file_name(format!("distro-{name}.img")));
-    let (disk, _, _) = distro_image(&file)?;
-    fs::remove_file(file)?;
+    let mut own: oci::Tree = own.collect();
+    let node = |text: &str| oci::Node::File(text.into());
+    own.insert("usr/lib/minux/key".to_owned(), node(&public));
+    let mut layers = vec![base, doom, own];
+    let images = root().join("target/images");
+    fs::create_dir_all(&images)?;
+    let file = images.join(format!("{name}.tar"));
+    let key = images.join(format!("{name}.key"));
+    fs::write(&key, keys::private_text(&private))?;
+    let _ = fs::remove_file(images.join(format!("distro-{name}.img")));
+    let add = |layers: &[oci::Tree]| {
+        let layers = layers.iter().map(oci::layer).collect::<Result<Vec<_>>>()?;
+        oci::write(&file, "localhost/example:latest", &layers)?;
+        sign_distro(&file, &key)?;
+        // So that the test sees the menu.
+        distro_image(&file, "serial: yes\n")
+    };
+    add(&layers)?;
+    let change = [("etc/hostname".to_owned(), node("newer\n"))];
+    layers.push(change.into());
+    let (disk, versions, _) = add(&layers)?;
+    if versions != 2 {
+        return Err("the disk didn't keep both versions".into());
+    }
+    for file in [&file, &signature_path(&file), &key] {
+        fs::remove_file(file)?;
+    }
     Ok(disk)
 }
 
@@ -2112,7 +2257,7 @@ const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 /// These are only in the images of their own tests, because they're large.
 const C_TESTS: &[&str] = &["ctests"];
 /// The compositor, and its program for the panel and the background.
-const WESTON: &[&str] = &["weston", "weston-panel"];
+const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal"];
 const FISH: &[&str] = &["fish"];
 
 /// Programs that the shell can start. Beside the source of each is a file that says
@@ -2236,26 +2381,21 @@ impl Step {
                     true
                 }
                 Screen(text) => {
-                    last = Picture::take(monitor, iso)?.text(0, 0);
+                    last = Picture::take(monitor, iso)?.text(0, 0, &OWN_FONT);
                     last.contains(text)
                 }
                 Window(left, top, text) => {
-                    last = Picture::take(monitor, iso)?.text(left, top);
+                    last = Picture::take(monitor, iso)?.text(left, top, &OWN_FONT);
                     last.contains(text)
                 }
+                Terminal(left, top, text) => {
+                    last = Picture::take(monitor, iso)?.text(left, top, &TERMINAL_FONT);
+                    last.contains(&text.replace('l', "I"))
+                }
+                // QEMU may not be there yet.
+                Attach => attach(serial, iso).is_ok(),
                 Type(text) => {
-                    let stream = match serial {
-                        Some(stream) => stream,
-                        None => {
-                            let stream = UnixStream::connect(serial_socket(iso))?;
-                            // The port stops when nobody takes its output. It's in
-                            // the log too, so it isn't needed here.
-                            let mut output = stream.try_clone()?;
-                            thread::spawn(move || io::copy(&mut output, &mut io::sink()));
-                            serial.insert(stream)
-                        }
-                    };
-                    stream.write_all(text.as_bytes())?;
+                    attach(serial, iso)?.write_all(text.as_bytes())?;
                     true
                 }
                 Serial(text) => {
@@ -2314,11 +2454,12 @@ impl Step {
             _ if !looked => format!("no time left for {self:?}"),
             Log(text) => format!("the log never said {text:?}"),
             Keys(keys) => format!("ended before pressing {keys:?}"),
+            Attach => "ended before the terminal was there".into(),
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
             Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | Shake(_) => "ended before using the mouse".into(),
-            Screen(text) | Window(_, _, text) => {
+            Screen(text) | Window(_, _, text) | Terminal(_, _, text) => {
                 format!("the screen never showed {text:?}, but:\n{last}\n")
             }
             Pixel(x, y, color) => {
@@ -2327,6 +2468,68 @@ impl Step {
         }
         .into())
     }
+}
+
+/// What characters look like, from the space to `~`. Each is 8 pixels wide, with a byte for
+/// each line.
+struct Font {
+    height: usize,
+    glyphs: &'static [u8],
+    cursor: &'static [u8],
+    /// How much blue a pixel of a character has at least.
+    darkest: u32,
+}
+
+/// The display driver's, which our own windows use as well.
+const OWN_FONT: Font = Font {
+    height: 16,
+    glyphs: include_bytes!("../../user/rt/font/ter-u16n.psf")
+        .split_at(32 + 16)
+        .1,
+    cursor: &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff],
+    darkest: 1,
+};
+
+/// Cairo's, as Weston's terminal shows it. The file comes from a picture of all characters
+/// there, with the edges that Cairo smooths out made black or white.
+const TERMINAL_FONT: Font = Font {
+    height: 14,
+    glyphs: include_bytes!("weston-terminal-font.bin"),
+    // Characters can start one pixel to the left of their place.
+    cursor: &[
+        0, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f,
+    ],
+    darkest: 0x40,
+};
+
+/// Connects to the second serial port, unless that's done. The port stops when nobody takes
+/// its output, so this does. It also says what kind of terminal this is, if a program asks.
+fn attach<'a>(serial: &'a mut Option<UnixStream>, iso: &Path) -> Result<&'a mut UnixStream> {
+    const QUESTION: &[u8] = b"\x1b[0c";
+    const ANSWER: &[u8] = b"\x1b[?62;22c";
+    if serial.is_none() {
+        let stream = UnixStream::connect(serial_socket(iso))?;
+        let mut terminal = stream.try_clone()?;
+        thread::spawn(move || {
+            let mut seen = 0;
+            let mut buffer = [0; 1024];
+            while let Ok(count @ 1..) = terminal.read(&mut buffer) {
+                for byte in &buffer[..count] {
+                    seen = match *byte == QUESTION[seen] {
+                        true => seen + 1,
+                        false => usize::from(*byte == QUESTION[0]),
+                    };
+                    if seen == QUESTION.len() {
+                        seen = 0;
+                        // The test may be over.
+                        let _ = terminal.write_all(ANSWER);
+                    }
+                }
+            }
+        });
+        *serial = Some(stream);
+    }
+    Ok(serial.as_mut().expect("it's there now"))
 }
 
 /// What the screen shows.
@@ -2396,24 +2599,25 @@ impl Picture {
     }
 
     /// The text on it from some place on, without spaces at the end of lines. Anything that isn't a
-    /// character of the display's font becomes `\u{fffd}`. The cursor becomes `_`.
-    fn text(&self, left: usize, top: usize) -> String {
-        const FONT: &[u8] = include_bytes!("../../user/rt/font/ter-u16n.psf");
-        // The same layout that the display driver relies on.
-        let glyphs = FONT[32 + 16..].chunks(16).zip(' '..='~');
-        const CURSOR: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
-        let glyphs: HashMap<&[u8], char> = glyphs.chain([(CURSOR, '_')]).collect();
+    /// character of the font becomes `\u{fffd}`. The cursor becomes `_`.
+    fn text(&self, left: usize, top: usize, font: &Font) -> String {
+        let height = font.height;
+        let mut glyphs = HashMap::from([(font.cursor, '_')]);
+        for (glyph, character) in font.glyphs.chunks(height).zip(' '..='~') {
+            // If two look the same, the first one counts.
+            glyphs.entry(glyph).or_insert(character);
+        }
         let cell = |column: usize, row: usize| {
             let line = |y| {
                 (0..8).fold(0, |bits: u8, x| {
-                    let on = self.pixel(left + column * 8 + x, top + row * 16 + y) != 0;
-                    bits << 1 | u8::from(on)
+                    let color = self.pixel(left + column * 8 + x, top + row * height + y);
+                    bits << 1 | u8::from(color & 0xff >= font.darkest)
                 })
             };
-            let bits: [u8; 16] = std::array::from_fn(line);
+            let bits: Vec<u8> = (0..height).map(line).collect();
             *glyphs.get(&bits[..]).unwrap_or(&'\u{fffd}')
         };
-        let lines = (0..(self.height - top) / 16).map(|row| {
+        let lines = (0..(self.height - top) / height).map(|row| {
             let line: String = (0..(self.width - left) / 8)
                 .map(|column| cell(column, row))
                 .collect();
@@ -2515,20 +2719,7 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
 
 /// Adds a version to the disk of this name, or makes the disk. Returns its path and how
 /// many versions are on it.
-fn install(
-    name: &str,
-    options: &str,
-    distro: Distro,
-    title: &str,
-    more_settings: &str,
-) -> Result<(PathBuf, usize)> {
-    let mut files = distro.boot;
-    // In the order of `boot_files`. The version makes its own list.
-    let after = 1 + FIRST_PROGRAMS.len();
-    files.insert(after, (USR_LIST.to_owned(), Vec::new()));
-    files.insert(after, (FILES.to_owned(), files_archive(&distro.rest)?));
-    let modules = files.len() - 1;
-    let version = versions::Version::new(title, options, files, modules, distro.usr)?;
+fn install(name: &str, version: versions::Offer, more_settings: &str) -> Result<(PathBuf, usize)> {
     let target = root().join("target");
     let images = target.join("images");
     fs::create_dir_all(&images)?;
@@ -2545,6 +2736,16 @@ fn install(
     Ok((disk, count))
 }
 
+fn new_version(options: &str, distro: Distro, title: &str) -> Result<versions::Offer> {
+    let mut files = distro.boot;
+    // In the order of `boot_files`. The version makes its own list.
+    let after = 1 + FIRST_PROGRAMS.len();
+    files.insert(after, (USR_LIST.to_owned(), Vec::new()));
+    files.insert(after, (FILES.to_owned(), files_archive(&distro.rest)?));
+    let modules = files.len() - 1;
+    versions::Offer::new(title, options, files, modules, distro.usr, distro.key)
+}
+
 /// Everything that is part of Minux itself.
 fn system(doom: bool, own: &[&str], usr: Vec<Entry>) -> Result<Distro> {
     let mut boot = Vec::new();
@@ -2555,6 +2756,7 @@ fn system(doom: bool, own: &[&str], usr: Vec<Entry>) -> Result<Distro> {
     }
     Ok(Distro {
         mode: "weston".to_owned(),
+        key: None,
         boot,
         usr,
         rest: first_files(None)?,

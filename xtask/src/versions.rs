@@ -11,6 +11,7 @@ use crate::{
 };
 use blake2::Blake2b512;
 use sha2::{Digest, Sha256};
+use signed::Statement;
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -34,6 +35,12 @@ const STORE_SECTORS: u64 = disk::BLOCKS as u64 * ext2::BLOCK as u64 / SECTOR;
 
 const MENU: &str = "limine.conf";
 const LIST: &str = crate::USR_LIST;
+/// A version's signature and the key for the next one, beside its other files.
+const SIGNATURE: &str = "signature";
+const KEY: &str = "key";
+/// Which key the disk trusts, and the number of the newest version that it ever had.
+/// Disks without this file take everything.
+const TRUST: &str = "trust";
 
 pub struct Version {
     /// Names its directory. It's a hash of everything else but the title.
@@ -45,7 +52,71 @@ pub struct Version {
     usr: Vec<Entry>,
 }
 
-impl Version {
+/// A version that isn't on a disk yet.
+pub struct Offer {
+    title: String,
+    /// The whole hash that its name is the start of. A signature is for this.
+    pub hash: [u8; 32],
+    key: Option<signed::Key>,
+    signature: Option<String>,
+    version: Version,
+}
+
+impl Offer {
+    pub fn with_signature(mut self, signature: String) -> Self {
+        self.signature = Some(signature);
+        self
+    }
+
+    /// Whether a disk takes this as its newest version, and what it trusts after that.
+    fn check(&self, trust: Option<Trust>) -> Result<Option<Trust>> {
+        let trust = match (trust, self.key) {
+            (Some(trust), _) => trust,
+            // Whoever starts with a distro has to trust it once.
+            (None, Some(key)) => Trust { key, newest: 0 },
+            (None, None) if self.signature.is_some() => {
+                return Err("the image is signed, but has no public key".into());
+            }
+            (None, None) => return Ok(None),
+        };
+        let key = signed::to_hex(&trust.key);
+        let refuse = |why: &dyn std::fmt::Display| {
+            format!("didn't take {:?}: {why}. The key is {key}", self.title)
+        };
+        let signature = self.signature.as_deref();
+        let signature = signature.ok_or_else(|| refuse(&"it isn't signed"))?;
+        let (newest, title) = (trust.newest, &self.title);
+        let statement = Statement::check(signature, &trust.key, newest, title, &self.hash);
+        Ok(Some(Trust {
+            // The old key vouches for the next one.
+            key: self.key.unwrap_or(trust.key),
+            newest: statement.map_err(|refusal| refuse(&refusal))?.number,
+        }))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Trust {
+    key: signed::Key,
+    newest: u64,
+}
+
+impl Trust {
+    fn parse(text: &str) -> Option<Self> {
+        let (key, newest) = text.trim_end().split_once('\n')?;
+        Some(Self {
+            key: signed::from_hex(key.strip_prefix("key ")?)?,
+            newest: newest.strip_prefix("newest ")?.parse().ok()?,
+        })
+    }
+
+    fn text(&self) -> String {
+        let key = signed::to_hex(&self.key);
+        format!("key {key}\nnewest {}\n", self.newest)
+    }
+}
+
+impl Offer {
     /// The kernel must be the first file. Then come the modules, and after those, files
     /// that are only there for people.
     pub fn new(
@@ -54,24 +125,35 @@ impl Version {
         mut files: Vec<(String, Vec<u8>)>,
         modules: usize,
         usr: Vec<Entry>,
+        key: Option<signed::Key>,
     ) -> Result<Self> {
         let list = files.iter_mut().find(|(name, _)| name == LIST);
         list.ok_or("a version needs a list")?.1 = disk::list(&usr)?.into();
+        if let Some(key) = key {
+            files.push((KEY.to_owned(), key.into()));
+        }
         let mut id = Sha256::new().chain_update(options);
         for (name, contents) in &files {
             id.update(format!("\n{name} {}\n", contents.len()));
             id.update(contents);
         }
-        let id = hex(&id.finalize()[..8]);
+        let hash: [u8; 32] = id.finalize().into();
+        let id = hex(&hash[..8]);
         let named: Vec<_> = files[..=modules]
             .iter()
             .map(|(name, contents)| (name.as_str(), hex(&Blake2b512::digest(contents))))
             .collect();
         Ok(Self {
-            entry: entry(title, &format!("versions/{id}"), options, &named),
-            id,
-            files,
-            usr,
+            title: title.to_owned(),
+            hash,
+            key,
+            signature: None,
+            version: Version {
+                entry: entry(title, &format!("versions/{id}"), options, &named),
+                id,
+                files,
+                usr,
+            },
         })
     }
 }
@@ -104,19 +186,28 @@ pub fn entry(title: &str, directory: &str, options: &str, files: &[(&str, String
 /// `settings` go before the menu. Returns how many versions there are.
 ///
 /// It writes a whole new disk, which replaces the old one at the very end. So stopping it
-/// halfway does no harm.
+/// halfway does no harm. A disk that trusts a key only takes what [`Offer::check`] allows.
 pub fn install(
     path: &Path,
-    new: Version,
+    new: Offer,
     limine: &Path,
     settings: impl Fn(usize) -> String,
 ) -> Result<usize> {
     // Most of the time nothing changed. The rest takes a lot longer than this.
     if let Ok((menu, count)) = read_menu(path)
         && menu.starts_with(&settings(count))
-        && ids(&menu).next().is_some_and(|id| id == new.id)
+        && ids(&menu).next().is_some_and(|id| id == new.version.id)
     {
         return Ok(count);
+    }
+    let trust = match path.exists() {
+        true => read_trust(path)?,
+        false => None,
+    };
+    let trust = new.check(trust)?;
+    let mut version = new.version;
+    if let Some(signature) = new.signature {
+        version.files.push((SIGNATURE.to_owned(), signature.into()));
     }
     let mut versions = match path.exists() {
         true => read(path).unwrap_or_else(|error| {
@@ -125,17 +216,29 @@ pub fn install(
         }),
         false => Vec::new(),
     };
-    versions.retain(|version| version.id != new.id);
-    versions.insert(0, new);
+    versions.retain(|old| old.id != version.id);
+    versions.insert(0, version);
     versions.truncate(KEPT);
 
     let unfinished = path.with_extension("img.new");
-    write(&unfinished, &versions, &settings(versions.len()), limine)?;
+    write(
+        &unfinished,
+        &versions,
+        &settings(versions.len()),
+        limine,
+        trust,
+    )?;
     fs::rename(&unfinished, path)?;
     Ok(versions.len())
 }
 
-fn write(path: &Path, versions: &[Version], settings: &str, limine: &Path) -> Result<()> {
+fn write(
+    path: &Path,
+    versions: &[Version],
+    settings: &str,
+    limine: &Path,
+    trust: Option<Trust>,
+) -> Result<()> {
     let mut file = File::options()
         .read(true)
         .write(true)
@@ -161,6 +264,9 @@ fn write(path: &Path, versions: &[Version], settings: &str, limine: &Path) -> Re
     let entries: Vec<_> = versions.iter().map(|v| v.entry.as_str()).collect();
     let menu = format!("{settings}\n{}", entries.join("\n"));
     put(&root, MENU, menu.as_bytes())?;
+    if let Some(trust) = trust {
+        put(&root, TRUST, trust.text().as_bytes())?;
+    }
     let loader = "limine-bios.sys";
     put(&root, loader, &fs::read(limine.join(loader))?)?;
     let all = root.create_dir("versions")?;
@@ -213,6 +319,27 @@ fn read_menu(path: &Path) -> Result<(String, usize)> {
     boot.root_dir().open_file(MENU)?.read_to_string(&mut menu)?;
     let count = ids(&menu).count();
     Ok((menu, count))
+}
+
+/// Fails if it isn't clear. Then nobody can tell what the disk may take.
+fn read_trust(path: &Path) -> Result<Option<Trust>> {
+    let read = || -> Result<_> {
+        let boot = fatfs::FileSystem::new(Part::new(File::open(path)?), fatfs::FsOptions::new())?;
+        let mut text = String::new();
+        match boot.root_dir().open_file(TRUST) {
+            Ok(mut file) => file.read_to_string(&mut text)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Some(Trust::parse(&text).ok_or("it makes no sense")?))
+    };
+    let explain = |error| {
+        format!(
+            "can't read which key {} trusts: {error}. Delete it to start over",
+            path.display()
+        )
+    };
+    Ok(read().map_err(explain)?)
 }
 
 /// The versions that a part of the menu is for.
@@ -380,7 +507,7 @@ impl Seek for Part {
 mod tests {
     use super::*;
 
-    fn version(name: &str) -> Version {
+    fn version(name: &str, key: Option<signed::Key>) -> Offer {
         let file = |name: &str, contents: &[u8]| (name.to_owned(), contents.to_owned());
         let files = vec![
             file("kernel", name.as_bytes()),
@@ -396,7 +523,7 @@ mod tests {
             entry("lib/name", Some(name.into())),
             entry("lib/same", Some(vec![7; 1_000_000])),
         ];
-        Version::new(name, "some options", files, 1, usr).unwrap()
+        Offer::new(name, "some options", files, 1, usr, key).unwrap()
     }
 
     fn setup(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -414,7 +541,8 @@ mod tests {
     #[test]
     fn keeps_a_few() {
         let (path, limine) = setup("keeps");
-        let add = |name| install(&path, version(name), &limine, |n| format!("# {n}")).unwrap();
+        let add =
+            |name| install(&path, version(name, None), &limine, |n| format!("# {n}")).unwrap();
         for name in ["a", "b", "c", "d"] {
             add(name);
         }
@@ -430,7 +558,7 @@ mod tests {
 
         // They are still what they were.
         for (found, name) in read(&path).unwrap().iter().zip(["b", "d", "c"]) {
-            let expected = version(name);
+            let expected = version(name, None).version;
             assert_eq!(found.id, expected.id);
             assert_eq!(found.entry, expected.entry);
             assert_eq!(found.files, expected.files);
@@ -444,9 +572,76 @@ mod tests {
     }
 
     #[test]
+    fn takes_only_signed_updates() {
+        let (path, limine) = setup("signed");
+        // Only for this test.
+        let (private, other) = ([1; 32], [2; 32]);
+        let public = signed::public_key(&private);
+        let sign = |name: &str, number, private| {
+            let new = version(name, Some(public));
+            let statement = Statement {
+                title: name,
+                number,
+                hash: new.hash,
+            };
+            let signature = statement.sign(private).unwrap();
+            new.with_signature(signature)
+        };
+        let add = |new| install(&path, new, &limine, |_| String::new());
+        let refused = |new, why: &str| {
+            let before = fs::metadata(&path)
+                .ok()
+                .map(|data| data.modified().unwrap());
+            let error = add(new).unwrap_err().to_string();
+            assert!(error.contains(why), "{error}");
+            let after = fs::metadata(&path)
+                .ok()
+                .map(|data| data.modified().unwrap());
+            assert_eq!(before, after);
+        };
+        // Also at the start, a distro with a key must be signed with that.
+        refused(version("a", Some(public)), "it isn't signed.");
+        refused(sign("a", 1, &other), "with the key");
+        add(sign("a", 10, &private)).unwrap();
+        refused(version("b", Some(public)), "it isn't signed.");
+        refused(version("b", None), "it isn't signed.");
+        refused(sign("b", 20, &other), "with the key");
+        let theirs = version("b", Some(signed::public_key(&other)));
+        let statement = Statement {
+            title: "b",
+            number: 20,
+            hash: theirs.hash,
+        };
+        let signature = statement.sign(&other).unwrap();
+        refused(theirs.with_signature(signature), "with the key");
+        add(sign("b", 20, &private)).unwrap();
+        // The older one isn't an update, but stays in the menu.
+        refused(sign("a", 10, &private), "older");
+        assert_eq!(titles(&path), ["b", "a"]);
+        // Also after it left the menu.
+        for (i, name) in ["c", "d", "e"].into_iter().enumerate() {
+            add(sign(name, 30 + i as u64, &private)).unwrap();
+        }
+        refused(sign("b", 20, &private), "older");
+        assert_eq!(titles(&path), ["e", "d", "c"]);
+
+        // A signed version can bring another key, and then only that one counts.
+        let next = version("f", Some(signed::public_key(&other)));
+        let statement = Statement {
+            title: "f",
+            number: 40,
+            hash: next.hash,
+        };
+        let signature = statement.sign(&private).unwrap();
+        add(next.with_signature(signature)).unwrap();
+        refused(sign("g", 50, &private), "with the key");
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn leaves_out_damage() {
         let (path, limine) = setup("damage");
-        let add = |name| install(&path, version(name), &limine, |_| String::new()).unwrap();
+        let add = |name| install(&path, version(name, None), &limine, |_| String::new()).unwrap();
         add("first version");
         add("second version");
         // The contents of `lib/name`, which has a block of its own in the store.

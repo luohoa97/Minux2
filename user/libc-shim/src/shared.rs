@@ -32,8 +32,8 @@ pub struct Memory {
 enum Source {
     /// Only this program.
     Heap,
-    /// A program that connected to this one. It can't change its size.
-    Program { _area: Rc<Area> },
+    /// A program that connected to this one. Only that can change its size.
+    Program(Rc<Area>),
     /// The compositor can use it too.
     Compositor(Rc<Pages>),
 }
@@ -42,7 +42,7 @@ impl Source {
     fn allocate(&self, length: usize) -> Option<*mut u8> {
         match self {
             Self::Heap => zeroed_pages(length),
-            Self::Program { .. } => None,
+            Self::Program(_) => None,
             Self::Compositor(pages) => pages.allocate(length),
         }
     }
@@ -75,7 +75,7 @@ impl Memory {
             room: Cell::new(size),
             size: Cell::new(size),
             seals: Cell::new(0),
-            source: Source::Program { _area: area },
+            source: Source::Program(area),
         }
     }
 
@@ -88,6 +88,14 @@ impl Memory {
             seals: Cell::new(0),
             source: Source::Compositor(pages),
         }
+    }
+
+    /// Memory for a program that expects something to write to.
+    pub fn unseen() -> Result<Rc<Self>, Failure> {
+        let memory = Self::new(Source::Heap);
+        // Programs can't get nothing at all.
+        memory.resize(1)?;
+        Ok(Rc::new(memory))
     }
 
     /// Where it is, if it's part of these.
@@ -105,13 +113,22 @@ impl Memory {
     }
 
     pub fn resize(&self, size: usize) -> Result<(), Failure> {
-        if matches!(self.source, Source::Program { .. }) {
+        if matches!(self.source, Source::Program(_)) {
             return Err(Failure::BadArgument);
         }
         let old = self.size.get();
         let seal = if size > old { GROW } else { SHRINK };
         if size != old && self.seals.get() & seal != 0 {
             return Err(Failure::NotAllowed);
+        }
+        let room = self.room.get();
+        if let Source::Compositor(pages) = &self.source
+            && old > 0
+            && size > room
+            && pages.extend(self.start.get(), room, size)
+        {
+            // It stays where it is, so the compositor sees the same.
+            self.room.set(size.next_multiple_of(PAGE));
         }
         if size > self.room.get() {
             let start = self.start.get();
@@ -143,6 +160,17 @@ impl Memory {
         Ok(())
     }
 
+    /// Notices that a program made its memory larger. libwayland maps it again when the
+    /// program says so.
+    fn follow(&self, size: usize) {
+        if let Source::Program(area) = &self.source
+            && size > self.size.get()
+            && area.has(self.start.get(), size)
+        {
+            self.size.set(size);
+        }
+    }
+
     pub fn seals(&self) -> i32 {
         self.seals.get()
     }
@@ -160,7 +188,7 @@ impl Memory {
         match &self.source {
             _ if room == 0 => {}
             Source::Heap => release_pages(start, room),
-            Source::Program { .. } => {}
+            Source::Program(_) => {}
             Source::Compositor(pages) => pages.give_back(start, room),
         }
     }
@@ -207,6 +235,7 @@ pub fn map(number: i32, offset: i64, length: usize) -> Result<Option<*mut u8>, F
     let What::Memory(memory) = &open.what else {
         return Ok(None);
     };
+    memory.follow(length);
     // On Linux, using what is behind the end is what fails.
     if offset != 0 || length > memory.size() {
         return Err(Failure::BadArgument);
