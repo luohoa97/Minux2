@@ -920,7 +920,7 @@ fn start_in(
     }
     fits = fits.and(page.variable("PWD", current));
     if command.unknown.is_some()
-        && needs.only().any(|path| path.starts_with('~'))
+        && needs.only().any(|only| only.path.starts_with('~'))
         && let Some(home) = downloads::home().and_then(|home| home.to_str().ok())
     {
         fits = fits.and(page.variable(USER_HOME, home));

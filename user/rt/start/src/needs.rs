@@ -350,7 +350,7 @@ impl<'a> Needs<'a> {
             network: Network::Nothing,
             only: self
                 .only
-                .map(|path| path.filter(|path| !path.starts_with('~'))),
+                .map(|only| only.filter(|only| !only.path.starts_with('~'))),
             ..self
         }
     }

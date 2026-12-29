@@ -387,7 +387,7 @@ fn limits_downloads() {
     let less = needs.without_wants();
     assert_eq!(less.wants().count(), 0);
     // Everybody can read those.
-    assert!(less.only().eq(["/usr/share/fonts"]));
+    assert!(less.only().map(|only| only.path).eq(["/usr/share/fonts"]));
     assert!(less.window && less.network == Network::Nothing);
 
     // What it asks for reads the same again.
