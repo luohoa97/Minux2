@@ -56,6 +56,7 @@ int lchown(const char *path, uid_t user, gid_t group);
 int setuid(uid_t user);
 int setgid(gid_t group);
 int chroot(const char *path);
+int initgroups(const char *user, gid_t group);
 pid_t vfork(void);
 int execv(const char *path, char *const arguments[]);
 ssize_t sendto(int socket, const void *from, size_t length, int flags,

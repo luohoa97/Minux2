@@ -21,7 +21,7 @@ pub const REFUSED: u64 = 2;
 /// hangs. Ask again instead.
 pub const MAX_WAIT: u64 = 500;
 
-pub use vt::Key;
+pub use vt::{Decoder, Key};
 
 /// The keyboard driver.
 #[derive(Clone, Copy)]

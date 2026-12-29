@@ -13,6 +13,6 @@
 #define WIFSIGNALED(status) (((status) & 0x7f) != 0)
 #define WTERMSIG(status) ((status) & 0x7f)
 
-/* There are never any children. */
+/* For programs from <spawn.h>. */
 pid_t wait(int *status);
 pid_t waitpid(pid_t which, int *status, int options);

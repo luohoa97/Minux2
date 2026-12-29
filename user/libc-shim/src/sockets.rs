@@ -6,6 +6,7 @@ use crate::{
     events::{ERROR, HANG_UP, IN, OUT, wait_until_ready},
     files::Failure,
     lock::hold,
+    pipes::{Side, are_shared, make_pipe},
     posix::{EINVAL, set_errno},
 };
 use alloc::{collections::VecDeque, rc::Rc, vec::Vec};
@@ -194,15 +195,41 @@ unsafe extern "C" fn socketpair(
     0
 }
 
-/// Both ends can do both here, but nobody has to know.
+/// In programs that start no others, both ends can do both, but nobody has to know.
 ///
 /// # Safety
 /// As for [`socketpair`].
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pipe2(result: *mut [i32; 2], flags: i32) -> i32 {
     let _lock = hold();
-    // SAFETY: passed on to the caller.
-    unsafe { socketpair(AF_UNIX, SOCK_STREAM | flags & O_NONBLOCK, 0, result) }
+    if !are_shared() {
+        // SAFETY: passed on to the caller.
+        return unsafe { socketpair(AF_UNIX, SOCK_STREAM | flags & O_NONBLOCK, 0, result) };
+    }
+    let [read, write] = match make_pipe() {
+        Ok(ends) => ends.map(|end| {
+            let reads = end.side == Side::Read;
+            let open = Open::new(What::Pipe(end), reads, !reads);
+            open.is_impatient.set(flags & O_NONBLOCK != 0);
+            Rc::new(open)
+        }),
+        Err(why) => return fail(why),
+    };
+    let read = match add(read) {
+        Ok(read) => read,
+        Err(why) => return fail(why),
+    };
+    match add(write) {
+        Ok(write) => {
+            // SAFETY: the caller guarantees it.
+            unsafe { result.write([read, write]) };
+            0
+        }
+        Err(why) => {
+            close(read);
+            fail(why)
+        }
+    }
 }
 
 /// # Safety

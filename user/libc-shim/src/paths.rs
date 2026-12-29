@@ -152,16 +152,20 @@ unsafe extern "C" fn mkdir(name: *const c_char, mode: u32) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mkdirat(directory: i32, name: *const c_char, _mode: u32) -> i32 {
     let _lock = hold();
-    let make = |name: Name| match files::find(&name)? {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { name_at(directory, name) };
+    name.and_then(|name| make_directory(&name))
+        .map_or_else(fail, |()| 0)
+}
+
+pub fn make_directory(name: &Name) -> Result<(), Failure> {
+    match files::find(name)? {
         None => Ok(()),
         Some(Kind::File(_) | Kind::Directory) => Err(Failure::Exists),
         // A connection starts there, so it exists.
         Some(Kind::Served(_, rest)) if rest.get().is_empty() => Err(Failure::Exists),
         Some(Kind::Served(at, rest)) => service::with(|files| files.make_directory(at, rest.get())),
-    };
-    // SAFETY: the caller guarantees it.
-    let name = unsafe { name_at(directory, name) };
-    name.and_then(make).map_or_else(fail, |()| 0)
+    }
 }
 
 // The current directory.

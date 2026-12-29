@@ -80,3 +80,4 @@ int sigprocmask(int how, const sigset_t *set, sigset_t *old);
 int pthread_sigmask(int how, const sigset_t *set, sigset_t *old);
 int raise(int number);
 int kill(pid_t process, int number);
+int killpg(pid_t group, int number);

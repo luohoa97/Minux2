@@ -8,13 +8,12 @@
 #![no_std]
 #![no_main]
 
-use abi::{Error, kind};
+use abi::Error;
 use core::ffi::{c_char, c_int};
 use libc_shim::{files::keep_none, internet::use_network, terminal::use_terminal};
 use mbedtls as _;
 use rt::{
-    Endpoint, Notification,
-    object::make,
+    Endpoint,
     shell::{CONSOLE, MEMORY, NETWORK, SPACE},
     start::{self, capability},
 };
@@ -40,8 +39,10 @@ fn start() -> Result<u64, Error> {
     let memory = capability(MEMORY)?;
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { libc_shim::init(capability(SPACE)?, memory, |_| {}) }?;
-    let events = Notification(make(memory, kind::NOTIFICATION)?);
-    use_terminal(Endpoint(capability(CONSOLE)?), events)?;
+    // Its files can all lead somewhere else.
+    if let Ok(console) = capability(CONSOLE) {
+        use_terminal(Endpoint(console))?;
+    }
     keep_none();
     if let Ok(grant) = capability(NETWORK) {
         use_network(Endpoint(grant));

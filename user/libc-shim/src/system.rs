@@ -1,0 +1,535 @@
+//! What programs ask about the computer and who uses it: limits, names and settings.
+//!
+//! There is one user, who can't become another. That name gives no rights: programs may
+//! do what their capabilities let them do.
+
+use crate::{
+    Local,
+    descriptors::{fail, name_at},
+    events::select,
+    files::Failure,
+    lock::hold,
+    posix::{EINVAL, ENOSYS, Time, set_errno, strerror},
+    status::status_of,
+    threads,
+};
+use core::{
+    ffi::{CStr, c_char, c_void},
+    ptr::{null, null_mut},
+};
+use rt::random;
+
+const EPERM: i32 = 1;
+const ENOTTY: i32 = 25;
+const ERANGE: i32 = 34;
+
+const HOST: &CStr = c"minux";
+const USER: &CStr = c"me";
+pub const USER_NUMBER: u32 = 1000;
+
+#[unsafe(no_mangle)]
+extern "C" fn getuid() -> u32 {
+    USER_NUMBER
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn geteuid() -> u32 {
+    USER_NUMBER
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn getgid() -> u32 {
+    USER_NUMBER
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn getegid() -> u32 {
+    USER_NUMBER
+}
+
+/// Only works for the one that it already is.
+fn become_user(number: u32) -> i32 {
+    match number {
+        USER_NUMBER => 0,
+        _ => set_errno(EPERM),
+    }
+}
+
+macro_rules! become_functions {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        extern "C" fn $name(number: u32) -> i32 {
+            become_user(number)
+        }
+    )* };
+}
+
+become_functions!(setuid seteuid setgid setegid);
+
+#[unsafe(no_mangle)]
+extern "C" fn setgroups(_count: usize, _groups: *const u32) -> i32 {
+    set_errno(EPERM)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn chroot(_path: *const c_char) -> i32 {
+    set_errno(EPERM)
+}
+
+/// `struct passwd`.
+#[repr(C)]
+struct User {
+    name: *const c_char,
+    password: *const c_char,
+    user: u32,
+    group: u32,
+    about: *const c_char,
+    home: *const c_char,
+    shell: *const c_char,
+}
+
+fn the_user() -> User {
+    // SAFETY: it's a C string.
+    let home = unsafe { crate::posix::getenv(c"HOME".as_ptr()) };
+    User {
+        name: USER.as_ptr(),
+        password: c"".as_ptr(),
+        user: USER_NUMBER,
+        group: USER_NUMBER,
+        about: c"".as_ptr(),
+        home: if home.is_null() { c"/".as_ptr() } else { home },
+        shell: c"/usr/bin/fish".as_ptr(),
+    }
+}
+
+/// Fills in the user, if it's that one. The texts don't need the caller's room.
+///
+/// # Safety
+/// Both must be valid for a write.
+unsafe fn give_user(is_it: bool, to: *mut User, result: *mut *mut User) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        if is_it {
+            to.write(the_user());
+        }
+        result.write(if is_it { to } else { null_mut() });
+    }
+    0
+}
+
+/// # Safety
+/// `to` and `result` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getpwuid_r(
+    number: u32,
+    to: *mut User,
+    _room: *mut c_char,
+    _size: usize,
+    result: *mut *mut User,
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { give_user(number == USER_NUMBER, to, result) }
+}
+
+/// # Safety
+/// As for [`getpwuid_r`], and `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getpwnam_r(
+    name: *const c_char,
+    to: *mut User,
+    _room: *mut c_char,
+    _size: usize,
+    result: *mut *mut User,
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { give_user(CStr::from_ptr(name) == USER, to, result) }
+}
+
+/// For those that want it to stay, until the next call.
+fn keep_user(is_it: bool) -> *const User {
+    static LAST: Local<User> = Local::new(User {
+        name: null(),
+        password: null(),
+        user: 0,
+        group: 0,
+        about: null(),
+        home: null(),
+        shell: null(),
+    });
+    if !is_it {
+        return null();
+    }
+    LAST.with(|last| {
+        *last = the_user();
+        &raw const *last
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn getpwuid(number: u32) -> *const User {
+    keep_user(number == USER_NUMBER)
+}
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getpwnam(name: *const c_char) -> *const User {
+    // SAFETY: the caller guarantees it.
+    keep_user(unsafe { CStr::from_ptr(name) } == USER)
+}
+
+/// `struct group`.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Group {
+    name: *const c_char,
+    password: *const c_char,
+    number: u32,
+    members: *const *const c_char,
+}
+
+// SAFETY: it never changes.
+unsafe impl Sync for Group {}
+
+/// The user's own, with the same name and number.
+static GROUP: Group = {
+    static NOBODY: usize = 0;
+    Group {
+        name: USER.as_ptr(),
+        password: c"".as_ptr(),
+        number: USER_NUMBER,
+        members: (&raw const NOBODY).cast(),
+    }
+};
+
+/// # Safety
+/// Both must be valid for a write.
+unsafe fn give_group(is_it: bool, to: *mut Group, result: *mut *mut Group) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        if is_it {
+            to.write(GROUP);
+        }
+        result.write(if is_it { to } else { null_mut() });
+    }
+    0
+}
+
+/// # Safety
+/// `to` and `result` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getgrgid_r(
+    number: u32,
+    to: *mut Group,
+    _room: *mut c_char,
+    _size: usize,
+    result: *mut *mut Group,
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { give_group(number == USER_NUMBER, to, result) }
+}
+
+/// # Safety
+/// As for [`getgrgid_r`], and `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getgrnam_r(
+    name: *const c_char,
+    to: *mut Group,
+    _room: *mut c_char,
+    _size: usize,
+    result: *mut *mut Group,
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { give_group(CStr::from_ptr(name) == USER, to, result) }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn getgrgid(number: u32) -> *const Group {
+    if number == USER_NUMBER {
+        &raw const GROUP
+    } else {
+        null()
+    }
+}
+
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getgrnam(name: *const c_char) -> *const Group {
+    // SAFETY: the caller guarantees it.
+    getgrgid(if unsafe { CStr::from_ptr(name) } == USER {
+        USER_NUMBER
+    } else {
+        0
+    })
+}
+
+/// The list of users is empty, for programs that want all of them.
+#[unsafe(no_mangle)]
+extern "C" fn getpwent() -> *const c_void {
+    null()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn setpwent() {}
+
+#[unsafe(no_mangle)]
+extern "C" fn endpwent() {}
+
+/// Copies a text with its end. Returns whether there is room.
+///
+/// # Safety
+/// `to` must have room for `size` bytes.
+unsafe fn copy(text: &CStr, to: *mut c_char, size: usize) -> bool {
+    let text = text.to_bytes_with_nul();
+    if text.len() > size {
+        return false;
+    }
+    // SAFETY: there is room.
+    unsafe { to.copy_from_nonoverlapping(text.as_ptr().cast(), text.len()) };
+    true
+}
+
+/// # Safety
+/// `to` must have room for `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gethostname(to: *mut c_char, size: usize) -> i32 {
+    // SAFETY: the caller guarantees it.
+    match unsafe { copy(HOST, to, size) } {
+        true => 0,
+        false => fail(Failure::NameTooLong),
+    }
+}
+
+/// # Safety
+/// `to` must have room for `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __xpg_strerror_r(error: i32, to: *mut c_char, size: usize) -> i32 {
+    // SAFETY: the text is one, and the caller guarantees the rest.
+    match unsafe { copy(CStr::from_ptr(strerror(error)), to, size) } {
+        true => 0,
+        false => ERANGE,
+    }
+}
+
+const TERMINAL: &CStr = c"/dev/tty";
+
+/// # Safety
+/// `to` must have room for `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ttyname_r(number: i32, to: *mut c_char, size: usize) -> i32 {
+    if !crate::descriptors::is_terminal_number(number) {
+        return ENOTTY;
+    }
+    // SAFETY: the caller guarantees it.
+    match unsafe { copy(TERMINAL, to, size) } {
+        true => 0,
+        false => ERANGE,
+    }
+}
+
+/// # Safety
+/// `to` must be null or have room for 20 bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ctermid(to: *mut c_char) -> *const c_char {
+    if to.is_null() {
+        return TERMINAL.as_ptr();
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe { copy(TERMINAL, to, 20) };
+    to
+}
+
+/// Knows only where the programs are.
+///
+/// # Safety
+/// `to` must have room for `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn confstr(name: i32, to: *mut c_char, size: usize) -> usize {
+    const PATH: &CStr = c"/usr/bin";
+    if name != 0 {
+        set_errno(EINVAL);
+        return 0;
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe { copy(PATH, to, size) };
+    PATH.count_bytes() + 1
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn sysconf(name: i32) -> i64 {
+    match name {
+        // _SC_ARG_MAX: a start page, see `processes`.
+        0 => 4096,
+        // _SC_CLK_TCK
+        2 => 100,
+        // _SC_OPEN_MAX
+        4 => crate::descriptors::MAX_DESCRIPTORS as i64,
+        // _SC_PAGESIZE
+        30 => abi::FRAME_SIZE as i64,
+        // _SC_GETPW_R_SIZE_MAX
+        70 => 64,
+        // _SC_NPROCESSORS_CONF, _SC_NPROCESSORS_ONLN
+        83 | 84 => 1,
+        _ => set_errno(EINVAL).into(),
+    }
+}
+
+const UNLIMITED: u64 = u64::MAX;
+
+/// # Safety
+/// `result` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getrlimit(what: i32, result: *mut [u64; 2]) -> i32 {
+    let limit = match what {
+        // RLIMIT_STACK
+        3 => threads::main_stack() as u64,
+        // RLIMIT_CORE
+        4 => 0,
+        // RLIMIT_NOFILE
+        7 => crate::descriptors::MAX_DESCRIPTORS as u64,
+        0..16 => UNLIMITED,
+        _ => return set_errno(EINVAL),
+    };
+    // SAFETY: the caller guarantees it.
+    unsafe { result.write([limit; 2]) };
+    0
+}
+
+/// Memory is what limits a program, and that is up to whoever starts it.
+#[unsafe(no_mangle)]
+extern "C" fn setrlimit(_what: i32, _limits: *const [u64; 2]) -> i32 {
+    set_errno(EPERM)
+}
+
+/// Nobody counts what programs use.
+///
+/// # Safety
+/// `result` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getrusage(_who: i32, result: *mut [u64; 34]) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { result.write([0; 34]) };
+    0
+}
+
+/// # Safety
+/// `to` must have room for `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn getrandom(to: *mut u8, size: usize, _flags: u32) -> isize {
+    let mut bytes = [0; 256];
+    let bytes = &mut bytes[..size.min(256)];
+    if random::fill(bytes).is_err() {
+        return set_errno(ENOSYS) as isize;
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe { to.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
+    bytes.len() as isize
+}
+
+/// Nobody can watch files yet.
+#[unsafe(no_mangle)]
+extern "C" fn inotify_init1(_flags: i32) -> i32 {
+    set_errno(ENOSYS)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn inotify_add_watch(_number: i32, _path: *const c_char, _what: u32) -> i32 {
+    set_errno(ENOSYS)
+}
+
+/// Programs have no parts that load later.
+#[unsafe(no_mangle)]
+extern "C" fn dl_iterate_phdr(_f: *const c_void, _argument: *mut c_void) -> i32 {
+    0
+}
+
+/// `struct statfs`. Only says that it's a usual file system.
+///
+/// # Safety
+/// `path` must be a C string, and `result` valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn statfs(path: *const c_char, result: *mut [u64; 15]) -> i32 {
+    const EXT: u64 = 0xef53;
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { name_at(crate::descriptors::AT_FDCWD, path) };
+    if let Err(why) = name.and_then(|name| status_of(&name)) {
+        return fail(why);
+    }
+    let mut all = [0; 15];
+    (all[0], all[1]) = (EXT, abi::FRAME_SIZE);
+    // SAFETY: as above.
+    unsafe { result.write(all) };
+    0
+}
+
+/// # Safety
+/// `time` must be valid.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn clock_nanosleep(
+    clock: i32,
+    flags: i32,
+    time: *const Time,
+    _left: *mut Time,
+) -> i32 {
+    const TIMER_ABSTIME: i32 = 1;
+    // SAFETY: the caller guarantees it.
+    let Some(mut time) = (unsafe { (*time).milliseconds() }) else {
+        return EINVAL;
+    };
+    if flags & TIMER_ABSTIME != 0 {
+        if crate::posix::has_date(clock) {
+            time = threads::since_boot(time);
+        }
+        time = time.saturating_sub(rt::clock());
+    }
+    rt::sleep(time);
+    0
+}
+
+/// # Safety
+/// The sets must be null or valid, and so must `limit`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pselect(
+    count: i32,
+    reads: *mut u64,
+    writes: *mut u64,
+    errors: *mut u64,
+    limit: *const Time,
+    _mask: *const u64,
+) -> i32 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    let limit = match unsafe { limit.as_ref() }.map(Time::milliseconds) {
+        None => None,
+        Some(Some(limit)) => Some(limit),
+        Some(None) => return set_errno(EINVAL),
+    };
+    // SAFETY: as above.
+    unsafe { select(count, [reads, writes, errors], limit) }
+}
+
+/// # Safety
+/// As for [`pselect`]. The limit is in seconds and microseconds.
+#[unsafe(export_name = "select")]
+unsafe extern "C" fn select_until(
+    count: i32,
+    reads: *mut u64,
+    writes: *mut u64,
+    errors: *mut u64,
+    limit: *const [i64; 2],
+) -> i32 {
+    let _lock = hold();
+    // SAFETY: the caller guarantees it.
+    let limit = match unsafe { limit.as_ref() } {
+        None => None,
+        Some([seconds, rest]) if *seconds >= 0 && *rest >= 0 => {
+            let seconds = (*seconds as u64).saturating_mul(1000);
+            Some(seconds.saturating_add((*rest as u64).div_ceil(1000)))
+        }
+        Some(_) => return set_errno(EINVAL),
+    };
+    // SAFETY: as above.
+    unsafe { select(count, [reads, writes, errors], limit) }
+}

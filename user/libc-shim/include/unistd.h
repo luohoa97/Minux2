@@ -8,6 +8,12 @@
 #define STDOUT_FILENO 1
 #define STDERR_FILENO 2
 
+#define _SC_ARG_MAX 0
+#define _SC_CLK_TCK 2
+#define _SC_OPEN_MAX 4
+#define _SC_PAGESIZE 30
+#define _SC_NPROCESSORS_ONLN 84
+
 #define F_OK 0
 #define X_OK 1
 #define W_OK 2
@@ -49,19 +55,39 @@ int rmdir(const char *path);
 int ftruncate(int file, off_t size);
 int fsync(int file);
 
+/* Every program is number 1 for itself, and its own children count from 2. */
 int getpid(void);
 int getppid(void);
+pid_t getpgrp(void);
+pid_t getpgid(pid_t process);
+int setpgid(pid_t process, pid_t group);
+pid_t tcgetpgrp(int file);
+int tcsetpgrp(int file, pid_t group);
+/* There is one user, with a number that gives no rights. */
 uid_t getuid(void);
+uid_t geteuid(void);
+gid_t getgid(void);
+gid_t getegid(void);
+int setuid(uid_t user);
 int seteuid(uid_t user);
+int setgid(gid_t group);
+int setegid(gid_t group);
 char *ttyname(int file);
+int ttyname_r(int file, char *to, size_t size);
+char *ctermid(char *to);
+int gethostname(char *to, size_t size);
+long sysconf(int name);
 int getpagesize(void);
 int pipe(int ends[2]);
 int pipe2(int ends[2], int flags);
 
-/* These always fail. */
-pid_t fork(void);
+/* Like the functions in <spawn.h>, only for a program that has memory for others. This one
+ * stays until the other ends, and ends with it. */
 int execve(const char *path, char *const arguments[], char *const environment[]);
 int execvp(const char *name, char *const arguments[]);
+
+/* These always fail. */
+pid_t fork(void);
 int execl(const char *path, const char *argument, ...);
 pid_t setsid(void);
 _Noreturn void _exit(int code);

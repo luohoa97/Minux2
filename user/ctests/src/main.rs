@@ -38,6 +38,7 @@ unsafe extern "C" {
     safe fn test_drawing() -> i32;
     safe fn test_unicode_and_dates() -> i32;
     safe fn test_threads() -> i32;
+    safe fn test_programs() -> i32;
 }
 
 fn main(argument: usize) -> u64 {
@@ -70,8 +71,14 @@ fn main(argument: usize) -> u64 {
         6 => test_waiting(),
         7 => test_wayland(),
         8 => test_unicode_and_dates(),
-        11 => {
-            let why = threads::run(run_with_threads, null_mut(), 64 << 10);
+        12 => test_programs(),
+        // The same with threads.
+        11 | 13 => {
+            let test: extern "C" fn(_) -> _ = match argument as u32 {
+                11 => run_threads,
+                _ => run_programs,
+            };
+            let why = threads::run(test, null_mut(), 64 << 10);
             let _ = Log(LOG.load(Relaxed)).line(format_args!("{why:?}"));
             return 6;
         }
@@ -91,8 +98,15 @@ fn main(argument: usize) -> u64 {
     failed as u64
 }
 
-extern "C" fn run_with_threads(_: *mut c_void) -> *mut c_void {
-    let failed = test_threads();
+extern "C" fn run_threads(_: *mut c_void) -> *mut c_void {
+    end_with(test_threads())
+}
+
+extern "C" fn run_programs(_: *mut c_void) -> *mut c_void {
+    end_with(test_programs())
+}
+
+fn end_with(failed: i32) -> ! {
     if failed == 0 {
         print(b"all as expected\n");
     }

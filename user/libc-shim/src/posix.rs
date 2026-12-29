@@ -111,23 +111,9 @@ extern "C" fn setsid() -> i32 {
     1
 }
 
-/// Starting other programs takes capabilities that C code doesn't have.
+/// A copy of a program would need everything that it has. See `posix_spawn` instead.
 #[unsafe(no_mangle)]
 extern "C" fn fork() -> i32 {
-    set_errno(ENOSYS)
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn execve(
-    _path: *const c_char,
-    _arguments: *const *const c_char,
-    _environment: *const *const c_char,
-) -> i32 {
-    set_errno(ENOSYS)
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn execvp(_name: *const c_char, _arguments: *const *const c_char) -> i32 {
     set_errno(ENOSYS)
 }
 
@@ -144,17 +130,6 @@ extern "C" fn system(command: *const c_char) -> i32 {
         return 0;
     }
     set_errno(ENOSYS)
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn waitpid(_which: i32, _status: *mut i32, _options: i32) -> i32 {
-    const ECHILD: i32 = 10;
-    set_errno(ECHILD)
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn wait(status: *mut i32) -> i32 {
-    waitpid(-1, status, 0)
 }
 
 /// Every C program has the same name here. It's only for messages.
@@ -183,24 +158,6 @@ extern "C" fn __popcountdi2(number: u64) -> i32 {
 #[unsafe(no_mangle)]
 extern "C" fn getpid() -> i32 {
     1
-}
-
-/// There are no users.
-#[unsafe(no_mangle)]
-extern "C" fn getuid() -> u32 {
-    0
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn seteuid(_user: u32) -> i32 {
-    0
-}
-
-/// No file is a terminal.
-#[unsafe(no_mangle)]
-extern "C" fn ttyname(_number: i32) -> *mut c_char {
-    set_errno(25);
-    core::ptr::null_mut()
 }
 
 #[unsafe(no_mangle)]
@@ -275,12 +232,17 @@ pub fn set_environment() {
     unsafe { *environ.0.get() = first };
 }
 
+pub fn environment() -> *const *const c_char {
+    // SAFETY: only one thread at a time may change the environment.
+    unsafe { *environ.0.get() }
+}
+
 /// Finds a variable in `environ`.
 ///
 /// # Safety
 /// `name` must be a C string.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn getenv(name: *const c_char) -> *const c_char {
+pub unsafe extern "C" fn getenv(name: *const c_char) -> *const c_char {
     let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { CStr::from_ptr(name) }.to_bytes();

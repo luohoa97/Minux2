@@ -37,7 +37,7 @@ const SHARED: u64 = 1 << 32;
 
 /// Bits of the notification that [`Terminal`] uses. The others are for the program.
 const INPUT: u64 = 1 << 0;
-const INTERRUPTED: u64 = 1 << 1;
+pub const INTERRUPTED: u64 = 1 << 1;
 pub const FIRST_FREE_BIT: u64 = 1 << 2;
 
 /// How long an escape waits for the rest of a longer code, in milliseconds.
@@ -60,7 +60,14 @@ pub struct Terminal {
 impl Terminal {
     /// `events` must have all rights and no badge.
     pub fn new(endpoint: Endpoint, events: Notification) -> Result<Self, Error> {
-        let terminal = Self {
+        let terminal = Self::quiet(endpoint, events);
+        terminal.listen()?;
+        Ok(terminal)
+    }
+
+    /// The same, but nothing tells it about input before [`Self::listen`].
+    pub fn quiet(endpoint: Endpoint, events: Notification) -> Self {
+        Self {
             endpoint,
             events,
             other: 0,
@@ -69,9 +76,7 @@ impl Terminal {
             input: [0; text::SHORT],
             next: 0,
             end: 0,
-        };
-        terminal.listen()?;
-        Ok(terminal)
+        }
     }
 
     /// Call this again after another program used the terminal.
@@ -140,6 +145,17 @@ impl Terminal {
         Ok((columns.max(1) as usize, rows.max(1) as usize))
     }
 
+    /// Takes some of the input as it is, without waiting. Returns how many bytes that
+    /// are. Don't use this together with the functions that return keys.
+    pub fn read_bytes(&self) -> Result<([u8; text::SHORT], usize), Error> {
+        let reply = self.call(READ, Extra::default())?.message;
+        let words = reply.words.map(u64::to_le_bytes);
+        let mut bytes = [0; text::SHORT];
+        bytes.copy_from_slice(words.as_flattened());
+        let count = (reply.label >> 32) as usize;
+        Ok((bytes, count.min(text::SHORT)))
+    }
+
     /// Waits for the next key.
     pub fn read(&mut self) -> Result<Key, Error> {
         loop {
@@ -157,11 +173,8 @@ impl Terminal {
     fn read_with(&mut self, end: Option<u64>) -> Result<Option<Key>, Error> {
         loop {
             if self.next == self.end {
-                let reply = self.call(READ, Extra::default())?.message;
-                let bytes = reply.words.map(u64::to_le_bytes);
-                self.input.copy_from_slice(bytes.as_flattened());
+                (self.input, self.end) = self.read_bytes()?;
                 self.next = 0;
-                self.end = ((reply.label >> 32) as usize).min(text::SHORT);
             }
             while self.next < self.end {
                 self.next += 1;

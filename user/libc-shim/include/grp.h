@@ -1,4 +1,5 @@
-/* For toybox. Minux has none of this, so everything here fails. */
+/* Part of Minux's C library. There is one user, called "me", and one group. Neither gives
+ * any rights. */
 #pragma once
 
 #include <sys/types.h>
@@ -16,4 +17,3 @@ int getgrnam_r(const char *name, struct group *to, char *space, size_t size,
                struct group **result);
 int getgrgid_r(gid_t group, struct group *to, char *space, size_t size,
                struct group **result);
-int initgroups(const char *user, gid_t group);
