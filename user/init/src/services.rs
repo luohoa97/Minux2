@@ -33,6 +33,13 @@ pub enum Extra {
     Programs,
     /// The list of services and how they are, only to read.
     Services,
+    /// The registers of the first virtio device of a [`virtio::kind`]. The start page
+    /// says where they are. Without that device, this is like a missing
+    /// [`Self::File`]. Only one program may have it.
+    Virtio(u16),
+    /// Lets the program find out where its memory is, to tell a device. The device can
+    /// use any memory, so this program is as trusted as the kernel.
+    Dma,
     /// The endpoint where others call it. With this it can make copies that tell
     /// callers apart, and hand them out.
     OwnEndpoint,
@@ -75,6 +82,8 @@ pub enum Keep {
     Running,
     /// Starts it again, and also if it stops answering calls.
     Answering,
+    /// The same, but it may take longer, because it waits for a disk.
+    AnsweringSlowly,
 }
 
 const NAMES: &[u8] = include_bytes!(env!("PROGRAM_NAMES"));
@@ -259,7 +268,14 @@ const SHELL_WITH_DOOM: Service = Service {
 };
 
 /// What people get.
-pub const DESKTOP: &[Service] = &[NAME_SERVER, INPUT_DRIVER, COMPOSITOR, SHELL_WITH_DOOM];
+pub const DESKTOP: &[Service] = &[
+    NAME_SERVER,
+    INPUT_DRIVER,
+    COMPOSITOR,
+    SHELL_WITH_DOOM,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+];
 
 /// The same, but it ends with the shell.
 pub const DESKTOP_ONCE: &[Service] = &[
@@ -411,7 +427,7 @@ const FILE_SERVICE: Service = Service {
     name: "files",
     file: FILES,
     // Most of it is for the contents of files, about 16 MB.
-    frames: 5500,
+    frames: 5800,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
@@ -420,6 +436,34 @@ const FILE_SERVICE: Service = Service {
         Extra::File("files.tar"),
     ],
     ..NAME_SERVER
+};
+
+const DISK: &[u8] = include_bytes!(env!("PROGRAM_DISK"));
+
+/// The driver of the virtual machine's disk. It's trusted with everything, see
+/// [`Extra::Dma`].
+const DISK_DRIVER: Service = Service {
+    name: "disk",
+    file: DISK,
+    frames: 96,
+    extras: &[
+        Extra::Virtio(virtio::kind::DISK),
+        Extra::Dma,
+        Extra::OwnSpace,
+        Extra::Memory(16),
+    ],
+    keep: Keep::AnsweringSlowly,
+    ..NAME_SERVER
+};
+
+/// The file service with `/var` on that disk, if there is one.
+const FILE_SERVICE_ON_DISK: Service = Service {
+    uses: &[Use {
+        role: "disk",
+        provider: "disk",
+    }],
+    keep: Keep::AnsweringSlowly,
+    ..FILE_SERVICE
 };
 
 const USES_FILES: &[Use] = &[Use {
@@ -460,6 +504,37 @@ pub const WITH_FILES: &[Service] = &[
         ..DEMO_CLIENT
     },
 ];
+
+/// A program that leaves something in `/var`, and finds it after a restart.
+pub const WITH_DISK: &[Service] = &[NAME_SERVER, DISK_DRIVER, FILE_SERVICE_ON_DISK, DISK_USER];
+
+/// The same, but the driver crashes in the middle of a write.
+pub const WITH_FRAGILE_DISK: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        argument: 1,
+        ..DISK_DRIVER
+    },
+    FILE_SERVICE_ON_DISK,
+    Service {
+        argument: 10,
+        ..DISK_USER
+    },
+];
+
+const DISK_USER: Service = Service {
+    argument: 9,
+    frames: 240,
+    uses: USES_FILES,
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::Directory("/var/users", rights::READ | rights::WRITE),
+        Extra::Directory("/etc", rights::READ | rights::WRITE),
+    ],
+    ..DEMO_CLIENT
+};
 
 /// C code that uses files. Its program is only in the images of its own tests.
 pub const C_FILES: &[Service] = &[

@@ -5,6 +5,7 @@ use crate::{
     content::Memory,
     tree::{TOP, Tree},
 };
+use ext2::Disk;
 use files_protocol::{Failure, MAX_NAME};
 
 const BLOCK: usize = 512;
@@ -26,7 +27,7 @@ pub enum Problem {
 
 /// Adds everything in the tree's image. Tells `report` what doesn't work, with the
 /// name, and goes on with the rest.
-pub fn load<M: Memory>(tree: &mut Tree<M>, mut report: impl FnMut(&[u8], Problem)) {
+pub fn load<M: Memory, D: Disk>(tree: &mut Tree<M, D>, mut report: impl FnMut(&[u8], Problem)) {
     let image = tree.image();
     let mut at = 0;
     // Whether the last entry only describes this one, in a way that this doesn't
@@ -122,8 +123,8 @@ fn read_path<'b>(header: &[u8], buffer: &'b mut [u8; 256]) -> &'b [u8] {
 
 /// Adds a file, or a directory if there is no place for its contents. Also adds the
 /// directories it's in.
-fn add<M: Memory>(
-    tree: &mut Tree<M>,
+fn add<M: Memory, D: Disk>(
+    tree: &mut Tree<M, D>,
     path: &[u8],
     contents: Option<(usize, usize)>,
 ) -> Result<(), Problem> {

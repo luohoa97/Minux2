@@ -4,10 +4,16 @@
 #![no_std]
 #![no_main]
 
+mod pci;
 mod services;
 
-use abi::{Error, access, init, kind, rights};
-use core::{fmt, num::NonZeroU32, ops::Range};
+use abi::{Error, FRAME_SIZE, access, init, kind, rights};
+use core::{
+    fmt::{self, Write},
+    num::NonZeroU32,
+    ops::Range,
+};
+use pci::Found;
 use rt::{
     Endpoint, Log, Message, Notification, clock, files,
     loader::{Child, LoadError, WINDOW, add_tables, map_whole_file},
@@ -19,6 +25,7 @@ use rt::{
     start::{Builder, Full, Needs},
 };
 use services::{Extra, Keep, Service};
+use virtio::LOCATION;
 
 rt::entry!(main);
 
@@ -37,6 +44,9 @@ const CHECK_EVERY: u32 = 1000;
 /// How long a service may take to answer. One that works on a single request
 /// for longer than this looks like it hangs.
 const ANSWER_WITHIN: NonZeroU32 = NonZeroU32::new(3000).unwrap();
+/// How often in a row one that may wait for a disk can miss that. If the computer
+/// that runs the virtual machine is busy, a disk can take many seconds.
+const MAX_MISSED: u32 = 20;
 /// How long a service may take from its start until it's ready.
 const READY_WITHIN: u64 = 10_000;
 
@@ -71,6 +81,8 @@ struct Running {
     /// When the thread started.
     started: u64,
     restarts: u32,
+    /// How often in a row it didn't answer in time.
+    missed: u32,
 }
 
 struct Init {
@@ -81,6 +93,8 @@ struct Init {
     events: u64,
     /// The files loaded with the kernel.
     files: Files,
+    /// The device of each service that drives one.
+    devices: [Option<Found>; MAX_SERVICES],
     /// What everyone who may see it can read about the services.
     list: &'static List,
     /// The frame with that.
@@ -120,6 +134,8 @@ fn main(argument: usize) -> u64 {
         8 => services::ONE_SHELL,
         13 => services::WITH_FILES,
         15 => services::C_FILES,
+        16 => services::WITH_DISK,
+        17 => services::WITH_FRAGILE_DISK,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
@@ -199,6 +215,7 @@ impl Init {
                 thread: 0,
                 started: 0,
                 restarts: 0,
+                missed: 0,
             });
         }
         let list_frame = make(memory, kind::FRAME)?;
@@ -209,6 +226,16 @@ impl Init {
         };
         let first = init::FIRST_REGION + regions;
         let files = Files::new(first..first + files, memory)?;
+        let mut devices = [None; MAX_SERVICES];
+        for (service, device) in services.iter().zip(&mut devices) {
+            let kinds = service.extras.iter().filter_map(|extra| match extra {
+                Extra::Virtio(kind) => Some(*kind),
+                _ => None,
+            });
+            for kind in kinds {
+                *device = pci::find(kind)?;
+            }
+        }
         let mut programs = [&[][..]; MAX_SERVICES];
         for (i, service) in services.iter().enumerate() {
             programs[i] = match service.loaded {
@@ -229,6 +256,7 @@ impl Init {
             running,
             events: make(memory, kind::NOTIFICATION)?,
             files,
+            devices,
             list,
             list_frame,
         })
@@ -306,6 +334,15 @@ impl Init {
             // The file service has just ended. This one waits for the next.
             return Ok(());
         };
+        if let Some(device) = &self.devices[i] {
+            // The firmware may have used it.
+            if !device.stop()? {
+                log!("init: the device of {} doesn't stop", service.name);
+                self.running(i).state = State::Stopped;
+                return Ok(());
+            }
+            device.allow()?;
+        }
         let child = Child::load(init::SPACE, region, self.programs[i])?;
         // What `rt::service` expects, in this order.
         let names = self.running(0).endpoint;
@@ -318,7 +355,7 @@ impl Init {
             fits = fits.and(page.variable(name, value));
         }
         for (extra, directory) in service.extras.iter().zip(directories) {
-            let grant = self.grant_extra(child, region, endpoint, directory, *extra, &mut page);
+            let grant = self.grant_extra(i, child, directory, *extra, &mut page);
             fits = fits.and(grant?);
         }
         fits.map_err(|Full| Error::TooLong)?;
@@ -333,6 +370,7 @@ impl Init {
         let running = self.running(i);
         running.thread = child.thread;
         running.started = clock();
+        running.missed = 0;
         running.state = State::Starting;
         Ok(())
     }
@@ -380,13 +418,15 @@ impl Init {
     /// isn't enough. That can fail to fit.
     fn grant_extra(
         &self,
+        i: usize,
         child: Child,
-        region: u64,
-        endpoint: u64,
         directory: Option<u64>,
         extra: Extra,
         page: &mut Builder,
     ) -> Result<Result<(), Full>, Error> {
+        let Running {
+            region, endpoint, ..
+        } = self.running[i].expect("every service has one");
         let read_write = rights::READ | rights::WRITE;
         let (handle, keep) = match extra {
             Extra::Log => (copy(init::LOG, rights::ALL, 0)?, rights::WRITE),
@@ -410,6 +450,15 @@ impl Init {
                 Some(directory) => (directory, rights::SEND | rights::GRANT),
                 None => (copy(init::LOG, rights::GRANT, 0)?, 0),
             },
+            Extra::Virtio(_) => match self.devices[i] {
+                Some(Found { location, .. }) => {
+                    let first = location.start / FRAME_SIZE;
+                    let last = first + location.pages - 1;
+                    (narrow(init::REGISTERS, first, last)?, read_write)
+                }
+                None => (copy(init::LOG, rights::GRANT, 0)?, 0),
+            },
+            Extra::Dma => (copy(init::DMA, rights::ALL, 0)?, rights::READ),
             Extra::Services => (copy(self.list_frame, rights::ALL, 0)?, rights::READ),
             Extra::OwnEndpoint => (
                 copy(endpoint, rights::ALL, 0)?,
@@ -432,6 +481,14 @@ impl Init {
             Extra::ProgramMemory(_) => shell::PROGRAM_MEMORY,
             Extra::Services => shell::SERVICES,
             Extra::Directory(path, _) if directory.is_some() => path,
+            Extra::Virtio(_) => {
+                let Some(Found { location, .. }) = self.devices[i] else {
+                    return Ok(Ok(()));
+                };
+                let mut text = Text::EMPTY;
+                let written = write!(text, "{location}").map_err(|_| Full);
+                return Ok(written.and_then(|()| page.variable(LOCATION, text.as_str())));
+            }
             _ => return Ok(Ok(())),
         };
         Ok(page.capability(name, granted))
@@ -449,13 +506,14 @@ impl Init {
     }
 
     /// Returns whether it had to restart a service, which can be one that this
-    /// one waits for.
+    /// one waits for. Also says so if that one only needs more time.
     fn replace_if_stuck(&mut self, i: usize) -> Result<bool, Error> {
         let service = &self.services[i];
         let running = *self.running(i);
         let runs = matches!(running.state, State::Starting | State::Ready);
         // If it ended, there is an event for that.
-        if service.keep != Keep::Answering || !runs || status(running.thread)? != Status::Running {
+        let answers = matches!(service.keep, Keep::Answering | Keep::AnsweringSlowly);
+        if !answers || !runs || status(running.thread)? != Status::Running {
             return Ok(false);
         }
         if running.state == State::Starting {
@@ -469,6 +527,7 @@ impl Init {
             };
             let answer = Endpoint(running.endpoint).call_for(ping, ANSWER_WITHIN);
             if answer != Err(Error::TimedOut) {
+                self.running(i).missed = 0;
                 return Ok(false);
             }
             // It may only be waiting for another one.
@@ -481,6 +540,10 @@ impl Init {
                     return Ok(true);
                 }
             }
+        }
+        if service.keep == Keep::AnsweringSlowly && running.missed < MAX_MISSED {
+            self.running(i).missed += 1;
+            return Ok(true);
         }
         self.clean_up(i, format_args!("it stopped answering"))?;
         Ok(true)
@@ -553,6 +616,15 @@ impl Init {
         let name = self.services[i].name;
         let running = *self.running(i);
         delete(running.thread)?;
+        if let Some(device) = &self.devices[i]
+            && !device.stop()?
+        {
+            // It could still write to the driver's memory, so nobody may get that again.
+            reset(running.endpoint_region)?;
+            self.running(i).state = State::Stopped;
+            log!("init: giving up on {name}: its device doesn't stop");
+            return Ok(());
+        }
         match reset(running.region) {
             Err(Error::InUse) => {
                 // Others have its memory mapped, like the windows of a
@@ -595,6 +667,33 @@ impl Init {
                 self.end(user, Next::Restart, format_args!("it used {provider}"))?;
             }
         }
+        Ok(())
+    }
+}
+
+/// A short text.
+struct Text {
+    bytes: [u8; 100],
+    length: usize,
+}
+
+impl Text {
+    const EMPTY: Self = Self {
+        bytes: [0; 100],
+        length: 0,
+    };
+
+    fn as_str(&self) -> &str {
+        str::from_utf8(&self.bytes[..self.length]).expect("only whole strings were added")
+    }
+}
+
+impl Write for Text {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let end = self.length + text.len();
+        let place = self.bytes.get_mut(self.length..end).ok_or(fmt::Error)?;
+        place.copy_from_slice(text.as_bytes());
+        self.length = end;
         Ok(())
     }
 }

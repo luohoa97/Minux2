@@ -1,15 +1,25 @@
 use crate::{
     archive::Problem,
     content::{Content, MAX_SIZE, Memory, PAGE, Pages},
+    mount::LeftOut,
     server::{Client, Grant, MAX_OPEN, Server},
     tree::Node,
 };
 use abi::rights;
+use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, Slot};
 use files_protocol::{
     Failure::{self, *},
     entry, flags, node,
 };
-use std::{boxed::Box, cell::Cell, format, rc::Rc, string::String, vec, vec::Vec};
+use std::{
+    boxed::Box,
+    cell::{Cell, RefCell},
+    format,
+    rc::Rc,
+    string::String,
+    vec,
+    vec::Vec,
+};
 
 const READ: u8 = rights::READ;
 const WRITE: u8 = rights::WRITE;
@@ -50,8 +60,51 @@ fn heap(limit: usize) -> Heap {
     }
 }
 
+/// A disk whose contents outlive the server.
+#[derive(Clone)]
+struct Fake {
+    data: Rc<RefCell<Vec<u8>>>,
+    works: Rc<Cell<bool>>,
+}
+
+impl Disk for Fake {
+    fn read(&mut self, block: u32, data: &mut Block) -> Result<(), Broken> {
+        data.copy_from_slice(&self.data.borrow()[block as usize * BLOCK..][..BLOCK]);
+        self.works.get().then_some(()).ok_or(Broken)
+    }
+
+    fn write(&mut self, block: u32, data: &Block) -> Result<(), Broken> {
+        self.data.borrow_mut()[block as usize * BLOCK..][..BLOCK].copy_from_slice(data);
+        self.works.get().then_some(()).ok_or(Broken)
+    }
+
+    fn flush(&mut self) -> Result<(), Broken> {
+        Ok(())
+    }
+}
+
+const BLOCKS: u32 = 2048;
+
+fn new_disk() -> Fake {
+    let mut disk = Fake {
+        data: Rc::new(RefCell::new(vec![0; BLOCKS as usize * BLOCK])),
+        works: Rc::new(Cell::new(true)),
+    };
+    let label = Label {
+        name: "test",
+        id: [7; 16],
+        time: 0,
+    };
+    ext2::format(&mut disk, BLOCKS, &label).unwrap();
+    disk
+}
+
+fn open(disk: &Fake) -> Ext2<'static, Fake> {
+    Ext2::open(disk.clone(), BLOCKS, vec![Slot::EMPTY; 96].leak()).unwrap()
+}
+
 /// Client 0 has all of `/var` open as 0, and `/etc` as 1.
-type TestServer = Server<'static, Heap>;
+type TestServer = Server<'static, Heap, Fake>;
 
 fn server_with(image: Vec<u8>, nodes: usize, pages: usize) -> (TestServer, Vec<(String, Problem)>) {
     let nodes = vec![Node::FREE; nodes].leak();
@@ -85,7 +138,7 @@ impl TestServer {
     }
 
     fn get(
-        &self,
+        &mut self,
         client: usize,
         open: u64,
         offset: u64,
@@ -369,7 +422,7 @@ fn grants_fit_in_a_badge_and_run_out() {
     let nodes = vec![Node::FREE; 64].leak();
     let clients = vec![Client::NEW; 1].leak();
     let old = s.grant(b"/var", READ).unwrap();
-    let mut new = Server::new(nodes, clients, heap(1), &[], 1 << 20);
+    let mut new: TestServer = Server::new(nodes, clients, heap(1), &[], 1 << 20);
     assert_eq!(new.adopt(0, old), Err(NotFound));
 
     assert_eq!(s.grant(b"/var", 0), Err(NotAllowed));
@@ -805,4 +858,161 @@ fn pages_match_an_array() {
         // If anything stayed behind, the later rounds would run out.
         pages.cut(&mut content, 0);
     }
+}
+
+/// The image for tests with a disk.
+fn image_with_var() -> Vec<u8> {
+    archive(&[
+        ("etc/name", b'0', b"minux"),
+        ("var/users/", b'5', b""),
+        ("var/users/hello", b'0', b"from the image"),
+        ("var/log/", b'5', b""),
+    ])
+}
+
+/// Starts with a disk. Also returns what was left out.
+fn start_with(image: Vec<u8>, nodes: usize, disk: &Fake) -> (TestServer, Vec<(String, LeftOut)>) {
+    let (mut server, _) = server_with(image, nodes, 64);
+    let mut left_out = Vec::new();
+    let result = server.mount(open(disk), |name, why| {
+        left_out.push((String::from_utf8_lossy(name).into_owned(), why));
+    });
+    assert_eq!(result, Ok(()));
+    (server, left_out)
+}
+
+fn start(disk: &Fake) -> TestServer {
+    let (server, left_out) = start_with(image_with_var(), 64, disk);
+    assert_eq!(left_out, []);
+    server
+}
+
+#[test]
+fn files_on_a_disk_stay() {
+    let disk = new_disk();
+    let mut s = start(&disk);
+    assert_eq!(s.contents(0, "users/hello"), Ok("from the image".into()));
+    s.make("users/new", "1");
+    s.make("users/gone", "2");
+    s.make("users/moved", "3");
+    s.make("log/replaced", "4");
+    s.dir("users/me").unwrap();
+    s.rm("users/gone").unwrap();
+    s.rm("users/hello").unwrap();
+    s.mv("users/moved", "log/replaced").unwrap();
+    s.mv("users/me", "log/you").unwrap();
+    let long: Vec<u8> = (0..50_000).map(|i| ((i * 7) >> 3) as u8).collect();
+    let f = s.o(0, "long", NEW).unwrap();
+    assert_eq!(s.put(f, 100, &long), Ok((50_000, 50_100)));
+    assert_eq!(s.get(0, f, 100, 60_000).unwrap(), long);
+    s.resize(0, f, 40_100, 0).unwrap();
+    s.settle(5000).unwrap();
+    drop(s);
+
+    let mut s = start(&disk);
+    assert_eq!(s.ls(0, "users"), ["new"]);
+    assert_eq!(s.contents(0, "users/new"), Ok("1".into()));
+    let mut log = s.ls(0, "log");
+    log.sort();
+    assert_eq!(log, ["replaced", "you"]);
+    assert_eq!(s.contents(0, "log/replaced"), Ok("3".into()));
+    let f = s.o(0, "long", RW).unwrap();
+    assert_eq!(s.status(0, f, b"").unwrap().size, 40_100);
+    assert_eq!(s.get(0, f, 100, 60_000).unwrap(), long[..40_000]);
+    // The rest isn't on the disk.
+    assert_eq!(s.contents(1, "name"), Ok("minux".into()));
+    // Numbers of files that are gone get used again.
+    s.make("users/more", "5");
+    assert_eq!(s.contents(0, "users/new"), Ok("1".into()));
+}
+
+#[test]
+fn directories_of_the_image_come_back() {
+    let disk = new_disk();
+    let mut s = start(&disk);
+    s.rm("users/hello").unwrap();
+    s.rmdir("users").unwrap();
+    s.rmdir("log").unwrap();
+    s.make("log", "in the way");
+    drop(s);
+    let (mut s, left_out) = start_with(image_with_var(), 64, &disk);
+    assert_eq!(left_out, [("log".into(), LeftOut::InTheWay)]);
+    assert!(s.ls(0, "users").is_empty());
+    assert_eq!(s.contents(0, "log"), Ok("in the way".into()));
+}
+
+#[test]
+fn nothing_moves_between_disk_and_memory() {
+    let mut s = start(&new_disk());
+    s.make("f", "");
+    assert_eq!(s.rename(0, (0, b"f"), (1, b"f"), 0), Err(Elsewhere));
+    assert_eq!(s.rename(0, (1, b"name"), (0, b"name"), 0), Err(Elsewhere));
+    assert_eq!(s.rename(0, (1, b"name"), (1, b"other"), 0), Ok(()));
+}
+
+#[test]
+fn removed_files_on_a_disk_stay_while_open() {
+    let disk = new_disk();
+    let mut s = start(&disk);
+    let f = s.o(0, "f", NEW).unwrap();
+    // More than the disk has room for if the last one stayed.
+    for _ in 0..10 {
+        let g = s.o(0, "g", NEW).unwrap();
+        for i in 0..64 {
+            s.put(g, i * 65536, &[3; 65536]).unwrap();
+        }
+        s.rm("g").unwrap();
+        assert_eq!(s.get(0, g, 5, 1).unwrap(), [3]);
+        s.close(0, g).unwrap();
+    }
+    s.put(f, 0, b"x").unwrap();
+    let full = loop {
+        match s.write(0, f, None, 65536, 0, |_, to| to.fill(1)) {
+            Ok(_) => {}
+            Err(failure) => break failure,
+        }
+    };
+    assert_eq!(full, NoSpace);
+    s.make("still", "");
+}
+
+#[test]
+fn a_disk_that_breaks() {
+    let disk = new_disk();
+    let mut s = start(&disk);
+    disk.works.set(false);
+    assert_eq!(s.o(0, "f", NEW), Err(Failure::Broken));
+    assert_eq!(s.dir("users/d"), Err(Failure::Broken));
+    disk.works.set(true);
+    // Nothing of that is there.
+    assert_eq!(s.ls(0, ""), ["lost+found", "users", "log"]);
+    s.make("f", "");
+
+    disk.works.set(false);
+    let (mut s, _) = server_with(image_with_var(), 64, 64);
+    disk.works.set(true);
+    let fs = open(&disk);
+    disk.works.set(false);
+    assert_eq!(s.mount(fs, |_, _| ()), Err(ext2::Problem::Broken));
+    // Then it's all in memory.
+    assert_eq!(s.contents(0, "users/hello"), Ok("from the image".into()));
+    s.make("users/new", "1");
+}
+
+#[test]
+fn too_many_files_on_a_disk() {
+    let disk = new_disk();
+    let mut s = start(&disk);
+    for i in 0..20 {
+        s.make(&format!("{i}"), "");
+    }
+    let (mut s, left_out) = start_with(image_with_var(), 20, &disk);
+    assert_eq!(left_out.len(), 1);
+    assert_eq!(left_out[0].1, LeftOut::TooMany);
+    // The names that are missing can't be used either.
+    assert_eq!(s.o(0, "19", NEW), Err(NoSpace));
+    s.rm("0").unwrap();
+    s.rm("1").unwrap();
+    assert_eq!(s.o(0, "19", NEW), Err(Exists));
+    assert_eq!(s.mv("2", "19"), Err(Exists));
 }

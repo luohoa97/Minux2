@@ -12,6 +12,7 @@ bench = false
 
 [dependencies]
 abi = { path = "../../abi" }
+ext2 = { path = "../ext2" }
 files-core = { path = "core" }
 rt = { path = "../rt" }
 

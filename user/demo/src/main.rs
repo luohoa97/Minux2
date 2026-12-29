@@ -35,6 +35,8 @@ fn main(what: usize) -> u64 {
         6 => type_and_draw(),
         7 => files::use_everything(),
         8 => files::only_read_settings(),
+        9 => files::use_disk(),
+        10 => files::crash_disk(),
         _ => None,
     };
     result.is_none().into()

@@ -5,6 +5,7 @@
 
 pub mod compositor;
 pub mod console;
+pub mod disk;
 pub mod display;
 pub mod files;
 pub mod greeter;

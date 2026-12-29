@@ -25,7 +25,8 @@ impl From<files::Failure> for Failure {
             files::Failure::NameTooLong => Self::NameTooLong,
             files::Failure::TooManyOpen => Self::TooManyOpen,
             files::Failure::BadArgument => Self::BadArgument,
-            files::Failure::Unreachable => Self::Broken,
+            files::Failure::Unreachable | files::Failure::Broken => Self::Broken,
+            files::Failure::Elsewhere => Self::Elsewhere,
         }
     }
 }

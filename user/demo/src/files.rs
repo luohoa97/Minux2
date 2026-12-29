@@ -181,6 +181,61 @@ fn fill_up(files: &mut Files, temporary: Open) -> Option<()> {
     Some(())
 }
 
+/// Leaves something on the disk, or finds what an earlier run left there.
+pub fn use_disk() -> Option<()> {
+    // Its two directories are in the places of the first two.
+    let (mut files, users) = connect(SYSTEM, MEMORY, FIRST).ok()?;
+    let settings = files.adopt(SETTINGS).ok()?;
+    let new = flags::READ | flags::WRITE | flags::CREATE | flags::EXCLUSIVE;
+    let mut text = [0; 5000];
+    if let Ok(note) = files.open(users, b"neil/note", flags::READ) {
+        let length = files.read(note, 0, &mut text).ok()?;
+        let right = length == text.len() && text.iter().enumerate().all(|(i, b)| *b == pattern(i));
+        expect("the note", right)?;
+        let gone = files.status(users, b"draft");
+        expect("the draft", gone == Err(Failure::NotFound))?;
+        return LOG.line(format_args!("demo: the note is still here")).ok();
+    }
+    for (i, byte) in text.iter_mut().enumerate() {
+        *byte = pattern(i);
+    }
+    files.make_directory(users, b"neil").ok()?;
+    let draft = files.open(users, b"draft", new).ok()?;
+    files.write(draft, 0, &text).ok()?;
+    let result = files.rename((users, b"draft"), (settings, b"draft"));
+    if result.is_ok() {
+        return LOG.line(format_args!("demo: there is only memory")).ok();
+    }
+    expect("no way off the disk", result == Err(Failure::Elsewhere))?;
+    files
+        .rename((users, b"draft"), (users, b"neil/note"))
+        .ok()?;
+    // By then, the file service has made sure that it stays.
+    rt::sleep(1500);
+    LOG.line(format_args!("demo: left a note")).ok()
+}
+
+/// Crashes the driver of the disk while that writes. Init then starts this program
+/// again, too.
+pub fn crash_disk() -> Option<()> {
+    let (mut files, users) = connect(SYSTEM, MEMORY, FIRST).ok()?;
+    let new = flags::READ | flags::WRITE | flags::CREATE | flags::EXCLUSIVE;
+    let mut text = [0; 20];
+    if let Ok(file) = files.open(users, b"before", flags::READ) {
+        let length = files.read(file, 0, &mut text).ok()?;
+        expect("the file from before", text[..length] == *b"safe")?;
+        let file = files.open(users, b"after", new).ok()?;
+        files.write(file, 0, b"works").ok()?;
+        return LOG.line(format_args!("demo: nothing is lost")).ok();
+    }
+    let file = files.open(users, b"before", new).ok()?;
+    files.write(file, 0, b"safe").ok()?;
+    let file = files.open(users, b"crash", new).ok()?;
+    LOG.line(format_args!("demo: crashing the driver")).ok()?;
+    let result = files.write(file, 0, rt::disk::CRASH);
+    expect("a crash", result.is_err())
+}
+
 /// Only has the settings, and only to read. `SYSTEM` is where its one directory is.
 pub fn only_read_settings() -> Option<()> {
     let (mut files, settings) = connect(SYSTEM, MEMORY, FIRST).ok()?;

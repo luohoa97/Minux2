@@ -3,7 +3,7 @@
 //! All of the memory is this service's, so a program that ends leaves nothing
 //! behind that would keep its own memory from being freed.
 
-use crate::{ENDPOINT, MEMORY, SPACE, memory::Heap};
+use crate::{ENDPOINT, MEMORY, SPACE, disk::DiskDriver, memory::Heap};
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use files_core::server::Server;
 use rt::{
@@ -87,7 +87,7 @@ impl Programs {
     /// Takes over the notification, also if it fails.
     pub fn connect(
         &mut self,
-        server: &mut Server<Heap>,
+        server: &mut Server<Heap, DiskDriver>,
         notification: u64,
     ) -> Result<New, Failure> {
         let free = |all: &[Program]| all.iter().position(|p| p.state == State::Free);
@@ -170,13 +170,13 @@ impl Programs {
         core::mem::take(&mut self.programs[client].invites).then_some(client)
     }
 
-    pub fn disconnect(&mut self, server: &mut Server<Heap>, client: usize) {
+    pub fn disconnect(&mut self, server: &mut Server<Heap, DiskDriver>, client: usize) {
         server.disconnect(client);
         self.programs[client].state = State::Leaving;
     }
 
     /// Closes everything of programs that ended.
-    pub fn free_dead(&mut self, server: &mut Server<Heap>) -> Result<(), Error> {
+    pub fn free_dead(&mut self, server: &mut Server<Heap, DiskDriver>) -> Result<(), Error> {
         for client in 0..MAX_PROGRAMS {
             let program = &self.programs[client];
             // When the memory of a program is freed, so is its notification. Using it

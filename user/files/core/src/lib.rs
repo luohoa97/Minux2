@@ -7,6 +7,7 @@
 
 pub mod archive;
 pub mod content;
+pub mod mount;
 pub mod server;
 pub mod tree;
 

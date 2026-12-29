@@ -8,7 +8,7 @@ use rt::{
     object::{delete, make, map},
 };
 
-/// Nothing else in this program uses addresses from here on, up to the image.
+/// Nothing else in this program uses addresses from here on, up to where the image is.
 pub const START: u64 = 0x20_0000_0000;
 const MAX_PAGES: u64 = (crate::IMAGE_START - START) / PAGE as u64;
 

@@ -3,9 +3,11 @@
 use crate::{
     archive::{self, Problem},
     content::Memory,
-    tree::{NUMBER_BITS, Node, TOP, Tree},
+    mount::{self, LeftOut},
+    tree::{NUMBER_BITS, Node, TOP, Tree, seconds},
 };
 use abi::rights::{READ, WRITE};
+use ext2::{Disk, Ext2};
 use files_protocol::{Failure, flags, node};
 
 /// How much one program can have open.
@@ -74,12 +76,12 @@ pub struct Status {
     pub modified: u64,
 }
 
-pub struct Server<'a, M> {
-    tree: Tree<'a, M>,
+pub struct Server<'a, M, D> {
+    tree: Tree<'a, M, D>,
     clients: &'a mut [Client],
 }
 
-impl<'a, M: Memory> Server<'a, M> {
+impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     /// See [`Tree::new`]. The clients must be new.
     pub fn new(
         nodes: &'a mut [Node],
@@ -97,6 +99,24 @@ impl<'a, M: Memory> Server<'a, M> {
     /// Adds the files of the image. See [`archive::load`].
     pub fn load(&mut self, report: impl FnMut(&[u8], Problem)) {
         archive::load(&mut self.tree, report);
+    }
+
+    /// Has `/var` on a disk from now on. See [`mount::mount`].
+    pub fn mount(
+        &mut self,
+        disk: Ext2<'a, D>,
+        report: impl FnMut(&[u8], LeftOut),
+    ) -> Result<(), ext2::Problem> {
+        mount::mount(&mut self.tree, disk, report)
+    }
+
+    /// Makes changes so far safe, even if the computer loses its power. Call this now
+    /// and then.
+    pub fn settle(&mut self, now: u64) -> Result<(), ext2::Problem> {
+        match &mut self.tree.disk {
+            Some(disk) => disk.settle(seconds(now)),
+            None => Ok(()),
+        }
     }
 
     /// Makes a grant of an absolute path, for whoever decides who gets what.
@@ -235,7 +255,7 @@ impl<'a, M: Memory> Server<'a, M> {
     /// Gives a part of a file to `out`, in parts with where they start. Returns how
     /// many bytes there were.
     pub fn read(
-        &self,
+        &mut self,
         client: usize,
         open: u64,
         offset: u64,
@@ -243,7 +263,7 @@ impl<'a, M: Memory> Server<'a, M> {
         out: impl FnMut(usize, &[u8]),
     ) -> Result<usize, Failure> {
         let file = self.file(client, open, READ)?;
-        Ok(self.tree.read(file, offset, length, out))
+        self.tree.read(file, offset, length, out)
     }
 
     /// Has `input` write a part of a file, or at its end without an offset. Returns
