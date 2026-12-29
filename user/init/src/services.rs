@@ -188,9 +188,9 @@ const KEYBOARD_DRIVER: Service = Service {
 const SHELL: &[u8] = include_bytes!(env!("PROGRAM_SHELL"));
 
 /// People type the hosts that programs may reach, so the shell itself has all.
-const fn online_shell_extras(program_frames: u64) -> [Extra; 6] {
-    let [a, b, c, d, e] = shell_extras(program_frames);
-    [a, b, c, d, e, Extra::Network("*")]
+const fn online_shell_extras(program_frames: u64) -> [Extra; 10] {
+    let [a, b, c, d, e, f, g, h, i] = shell_extras_with_files(program_frames);
+    [a, b, c, d, e, f, g, h, i, Extra::Network("*")]
 }
 
 const fn shell_extras(program_frames: u64) -> [Extra; 5] {
@@ -202,6 +202,27 @@ const fn shell_extras(program_frames: u64) -> [Extra; 5] {
         Extra::Programs,
     ]
 }
+
+const READ_WRITE: u8 = rights::READ | rights::WRITE;
+
+/// Everything but `/var` belongs to the system. Settings change with another image.
+const fn shell_extras_with_files(program_frames: u64) -> [Extra; 9] {
+    let [a, b, c, d, e] = shell_extras(program_frames);
+    [
+        a,
+        b,
+        c,
+        d,
+        e,
+        Extra::Directory("/usr", rights::READ),
+        Extra::Directory("/etc", rights::READ),
+        Extra::Directory("/var/users", READ_WRITE),
+        Extra::Directory("/var/tmp", READ_WRITE),
+    ]
+}
+
+/// The shell makes the second one if it's missing, and starts there.
+const SHELL_ENVIRONMENT: &[(&str, &str)] = &[("PROMPT", "sh> "), ("HOME", "/var/users/me")];
 
 const TERMINAL: &[u8] = include_bytes!(env!("PROGRAM_TERMINAL"));
 
@@ -331,7 +352,7 @@ const SHELL_WITH_DOOM: Service = Service {
     ..WINDOWED_SHELL
 };
 
-/// The same with internet, for its programs.
+/// The same with internet and files, for its programs.
 const ONLINE_SHELL: Service = Service {
     uses: &[
         Use {
@@ -346,7 +367,12 @@ const ONLINE_SHELL: Service = Service {
             role: "network",
             provider: "net",
         },
+        Use {
+            role: "files",
+            provider: "files",
+        },
     ],
+    environment: SHELL_ENVIRONMENT,
     extras: &online_shell_extras(5500),
     ..SHELL_WITH_DOOM
 };
@@ -480,7 +506,7 @@ const WESTON_SHELL: Service = Service {
     ..SHELL_WITH_DOOM
 };
 
-/// That with internet.
+/// That with internet and files.
 const ONLINE_WESTON_SHELL: Service = Service {
     uses: &[
         Use {
@@ -495,7 +521,12 @@ const ONLINE_WESTON_SHELL: Service = Service {
             role: "network",
             provider: "net",
         },
+        Use {
+            role: "files",
+            provider: "files",
+        },
     ],
+    environment: SHELL_ENVIRONMENT,
     extras: &online_shell_extras(5500),
     ..SHELL_WITH_DOOM
 };
@@ -547,7 +578,29 @@ const SHELL_ONCE: Service = Service {
 };
 
 /// Without windows: the terminal has the whole screen.
-pub const CONSOLE: &[Service] = &[NAME_SERVER, KEYBOARD_DRIVER, TERMINAL_SCREEN, SHELL_PROGRAM];
+pub const CONSOLE: &[Service] = &[
+    NAME_SERVER,
+    KEYBOARD_DRIVER,
+    TERMINAL_SCREEN,
+    Service {
+        uses: &[
+            Use {
+                role: "console",
+                provider: "terminal",
+            },
+            Use {
+                role: "files",
+                provider: "files",
+            },
+        ],
+        environment: SHELL_ENVIRONMENT,
+        extras: &shell_extras_with_files(1400),
+        ..SHELL_PROGRAM
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+];
 
 /// The same, but it ends with the shell.
 pub const ONE_SHELL: &[Service] = &[NAME_SERVER, KEYBOARD_DRIVER, TERMINAL_SCREEN, SHELL_ONCE];
@@ -567,7 +620,12 @@ const ONLINE_SERIAL_SHELL: Service = Service {
             role: "network",
             provider: "net",
         },
+        Use {
+            role: "files",
+            provider: "files",
+        },
     ],
+    environment: SHELL_ENVIRONMENT,
     extras: &online_shell_extras(1400),
     ..SHELL_PROGRAM
 };
@@ -579,6 +637,9 @@ pub const HEADLESS: &[Service] = &[
     ONLINE_SERIAL_SHELL,
     CARD_DRIVER,
     NETWORK_SERVICE,
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
 ];
 
 /// The same, but it ends with the shell.
@@ -591,6 +652,7 @@ pub const ONLINE_ONCE: &[Service] = &[
     },
     CARD_DRIVER,
     NETWORK_SERVICE,
+    FILE_SERVICE,
 ];
 
 /// That without a network.

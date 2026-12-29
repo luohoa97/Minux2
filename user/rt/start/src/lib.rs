@@ -7,11 +7,15 @@
 
 mod environment;
 mod needs;
+mod path;
 #[cfg(test)]
 mod tests;
+mod words;
 
 pub use environment::Environment;
 pub use needs::{MAX_FILES, Needs, Network};
+pub use path::Path;
+pub use words::{Unclear, Words};
 
 use core::ffi::CStr;
 

@@ -5,13 +5,14 @@
 //! it ends. There are no directories of their own there. If a file is called
 //! `etc/fonts/a.conf`, then `etc` and `etc/fonts` are directories.
 //!
-//! A program that was handed a capability named `.` starts there, and `PWD` in its
-//! environment says where that is. All others start at the top, where `/etc` and `etc`
-//! are the same.
+//! A program starts in the directory that `PWD` in its environment names. A capability
+//! named `.` is for that one. Without either, it starts at the top, where `/etc` and
+//! `etc` are the same.
 
 use crate::{
     Local,
     heap::{free, realloc},
+    paths::change_directory,
     service,
 };
 use core::ptr::{self, null_mut};
@@ -212,7 +213,7 @@ pub fn mount(path: &str, grant: Endpoint) -> Result<(), Failure> {
 }
 
 /// Mounts every directory that this program was started with, where it really is, and
-/// starts in the current one.
+/// starts where `PWD` says, if that's a directory.
 pub(crate) fn mount_given() -> Result<(), Failure> {
     let current = rt::start::variable("PWD").filter(|path| path.starts_with('/'));
     for (name, handle) in rt::start::page().capabilities() {
@@ -222,8 +223,11 @@ pub(crate) fn mount_given() -> Result<(), Failure> {
             // If nobody says where it is, it's the top.
             let path = current.unwrap_or("/");
             mount(path, Endpoint(handle))?;
-            Name::new(path.as_bytes())?.make_current();
         }
+    }
+    if let Some(path) = current {
+        // Otherwise it starts at the top.
+        let _ = Name::new(path.as_bytes()).and_then(change_directory);
     }
     Ok(())
 }

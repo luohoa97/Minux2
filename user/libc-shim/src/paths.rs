@@ -188,7 +188,7 @@ unsafe extern "C" fn getcwd(to: *mut c_char, size: usize) -> *mut c_char {
     to.cast()
 }
 
-fn change_directory(name: Name) -> Result<(), Failure> {
+pub(crate) fn change_directory(name: Name) -> Result<(), Failure> {
     let is_directory = match files::find(&name)? {
         None => return Err(Failure::NotFound),
         Some(Kind::Directory) => true,
