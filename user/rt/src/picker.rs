@@ -14,6 +14,7 @@ use crate::{
     object::{delete, make},
 };
 use abi::{Error, kind, rights};
+use core::num::NonZeroU32;
 
 /// The badge of the capability that may use [`INTRODUCE`]. Init's own badges are small
 /// numbers.
@@ -41,6 +42,10 @@ pub const BUSY: u64 = 2;
 pub const WAITING: u64 = 3;
 /// The user doesn't want to.
 pub const CANCELLED: u64 = 4;
+
+/// How long [`introduce`] waits, in milliseconds. A program starts without a connection
+/// rather than hold up the one that starts it.
+const ANSWER_WITHIN: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
 /// How much text fits in one message.
 pub const SHORT: usize = 32;
@@ -102,7 +107,7 @@ pub fn introduce(picker: Endpoint, name: &str, region: u64) -> Result<u64, Failu
         send: Some((notification, rights::SEND)),
         accept: true,
     };
-    let reply = picker.call_with(request, extra);
+    let reply = picker.call_with_for(request, extra, ANSWER_WITHIN);
     delete(notification)?;
     let reply = reply?;
     check(reply.message)?;
