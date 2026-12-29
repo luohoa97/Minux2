@@ -20,7 +20,16 @@ undocumented_unsafe_blocks = "deny"
 [profile.dev]
 panic = "abort"
 
-# Hashing a large file takes long without these.
+# Making an image takes long without these.
+[profile.dev.package.store]
+opt-level = 3
+
+[profile.dev.package.ext2]
+opt-level = 3
+
+[profile.dev.package.fatfs]
+opt-level = 3
+
 [profile.dev.package.blake2]
 opt-level = 3
 

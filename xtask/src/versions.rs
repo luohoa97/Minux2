@@ -111,6 +111,13 @@ pub fn install(
     limine: &Path,
     settings: impl Fn(usize) -> String,
 ) -> Result<usize> {
+    // Most of the time nothing changed. The rest takes a lot longer than this.
+    if let Ok((menu, count)) = read_menu(path)
+        && menu.starts_with(&settings(count))
+        && ids(&menu).next().is_some_and(|id| id == new.id)
+    {
+        return Ok(count);
+    }
     let mut versions = match path.exists() {
         true => read(path).unwrap_or_else(|error| {
             println!("Can't read the older versions, so they're gone: {error}");
@@ -118,9 +125,6 @@ pub fn install(
         }),
         false => Vec::new(),
     };
-    if versions.first().is_some_and(|first| first.id == new.id) {
-        return Ok(versions.len());
-    }
     versions.retain(|version| version.id != new.id);
     versions.insert(0, new);
     versions.truncate(KEPT);
@@ -200,6 +204,28 @@ fn partitions() -> [u8; SECTOR as usize] {
     }
     sector[510..].copy_from_slice(&[0x55, 0xaa]);
     sector
+}
+
+/// The text of the boot menu, and how many versions it has.
+fn read_menu(path: &Path) -> Result<(String, usize)> {
+    let boot = fatfs::FileSystem::new(Part::new(File::open(path)?), fatfs::FsOptions::new())?;
+    let mut menu = String::new();
+    boot.root_dir().open_file(MENU)?.read_to_string(&mut menu)?;
+    let count = ids(&menu).count();
+    Ok((menu, count))
+}
+
+/// The versions that a part of the menu is for.
+fn ids(menu: &str) -> impl Iterator<Item = &str> {
+    let paths = menu.split("path: boot():/versions/").skip(1);
+    // Only the kernel's path starts like that. Those of the modules have more before it.
+    let is_kernel = |path: &&str| {
+        path.split_once('/')
+            .is_some_and(|(_, rest)| rest.starts_with("kernel"))
+    };
+    paths
+        .filter(is_kernel)
+        .filter_map(|path| Some(path.split_once('/')?.0))
 }
 
 /// The versions on a disk, in the order of the menu. Leaves out those with damage.

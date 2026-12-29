@@ -43,8 +43,13 @@ const MAX_ARGUMENTS: usize = 32;
 /// How much text to keep for when something goes wrong.
 const MAX_TEXT: usize = 600;
 
+/// How often the window shows new text, in milliseconds. Doom prints some of it one
+/// character at a time, and a compositor can take a whole frame for each.
+const TEXT_EVERY: u64 = 50;
+
 unsafe extern "C" {
     fn minux_start(count: c_int, arguments: *const *const c_char, quit: extern "C" fn());
+    fn minux_button(down: c_int);
     fn doomgeneric_Tick();
     fn chdir(path: *const c_char) -> c_int;
     fn atexit(function: extern "C" fn()) -> c_int;
@@ -57,6 +62,8 @@ struct Game {
     playing: bool,
     /// Whether Doom just heard of a key that went down.
     pressed: bool,
+    /// When the window last showed new text.
+    shown: u64,
     /// The last text that Doom printed.
     text: [u8; MAX_TEXT],
     length: usize,
@@ -97,6 +104,7 @@ fn start() -> Result<(), Error> {
         window,
         playing: false,
         pressed: false,
+        shown: 0,
         text: [0; MAX_TEXT],
         length: 0,
     };
@@ -175,7 +183,13 @@ fn print(text: &[u8]) {
             return Ok(());
         }
         game.window.console().print(text);
-        game.window.present()
+        let now = clock();
+        if now < game.shown + TEXT_EVERY {
+            return Ok(());
+        }
+        game.window.present()?;
+        game.shown = clock();
+        Ok(())
     });
 }
 
@@ -208,28 +222,14 @@ extern "C" fn DG_SetWindowTitle(_title: *const c_char) {}
 /// Both must be valid for writes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
-    let next = game(|game| {
-        // Doom asks until there are no more, and then moves the game on by one
-        // step. A key that also went up by then would do nothing.
-        if core::mem::take(&mut game.pressed) {
-            return Ok(None);
+    let next = loop {
+        match next_input() {
+            // SAFETY: Doom is ready for events when it asks for keys.
+            Some(Event::Button(down)) => unsafe { minux_button(down.into()) },
+            Some(Event::Key(code, down)) => break Some((code, down)),
+            None => break None,
         }
-        loop {
-            match game.window.next_input()? {
-                None => return Ok(None),
-                Some(Input::Close) => {
-                    game.window.close()?;
-                    rt::exit(0);
-                }
-                Some(Input::Key(number, down)) => {
-                    if let Some(key) = doom_key(number) {
-                        game.pressed = down;
-                        return Ok(Some((key, down)));
-                    }
-                }
-            }
-        }
-    });
+    };
     let Some((code, down)) = next else { return 0 };
     // SAFETY: the caller guarantees it.
     unsafe {
@@ -237,6 +237,43 @@ unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, key: *mut u8) -> c_int {
         key.write(code);
     }
     1
+}
+
+/// What Doom wants to know about.
+enum Event {
+    /// By Doom's number.
+    Key(u8, bool),
+    /// The left mouse button.
+    Button(bool),
+}
+
+/// Doom asks until there are no more, and then moves the game on by one step.
+fn next_input() -> Option<Event> {
+    game(|game| {
+        // If this also went up by then, it would do nothing.
+        if core::mem::take(&mut game.pressed) {
+            return Ok(None);
+        }
+        loop {
+            match game.window.next_input()? {
+                None => return Ok(None),
+                Some(Input::Button(down)) => {
+                    game.pressed = down;
+                    return Ok(Some(Event::Button(down)));
+                }
+                Some(Input::Close) => {
+                    game.window.close()?;
+                    rt::exit(0);
+                }
+                Some(Input::Key(number, down)) => {
+                    if let Some(key) = doom_key(number) {
+                        game.pressed = down;
+                        return Ok(Some(Event::Key(key, down)));
+                    }
+                }
+            }
+        }
+    })
 }
 
 /// Doom's own number for a key, from `doomkeys.h`.

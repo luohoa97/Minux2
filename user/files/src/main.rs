@@ -178,10 +178,6 @@ fn run() -> Result<(), Error> {
         match CALLS.recv_for(true, CHECK_EVERY) {
             Ok(request) => {
                 service.answer(&request)?;
-                if let Some(name) = service.server.take_damaged() {
-                    let name = name.utf8_chunks().next().map_or("", |chunk| chunk.valid());
-                    let _ = LOG.line(format_args!("files: {name:?} in /usr is damaged"));
-                }
             }
             Err(Error::TimedOut) => {}
             Err(error) => return Err(error),
@@ -207,6 +203,11 @@ impl Service {
         };
         if let Some(handle) = unused {
             delete(handle)?;
+        }
+        // Before the answer, so that it's in the log even if the caller ends right away.
+        if let Some(name) = self.server.take_damaged() {
+            let name = name.utf8_chunks().next().map_or("", |chunk| chunk.valid());
+            let _ = LOG.line(format_args!("files: {name:?} in /usr is damaged"));
         }
         let (label, Answer { words, send }) = match result {
             Ok(answer) => (OK, answer),

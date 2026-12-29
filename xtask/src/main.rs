@@ -7,6 +7,7 @@ mod versions;
 use disk::Entry;
 use network::Wire;
 use sha2::{Digest, Sha256};
+use start_page::Needs;
 use std::{
     collections::HashMap,
     env, fs,
@@ -67,8 +68,6 @@ enum Step {
     Log(&'static str),
     /// Presses keys, by QEMU's names for them.
     Keys(&'static str),
-    /// Presses a key again and again, until the serial output contains this.
-    KeyUntil(&'static str, &'static str),
     /// Waits until the screen shows this text.
     Screen(&'static str),
     /// The same for text in a window. Says where its first column and row are, in
@@ -92,9 +91,7 @@ enum Step {
     /// Turns the computer off.
     Quit,
 }
-use Step::{
-    Button, KeyUntil, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Type, Window,
-};
+use Step::{Button, Keys, Log, Move, Pixel, Point, Quit, Screen, Serial, Shake, Type, Window};
 
 struct Test {
     name: &'static str,
@@ -671,6 +668,11 @@ const TESTS: &[Test] = &[
             Type("cd /\r"),
             Type("ls\r"),
             Serial("etc"),
+            // Each command is a file, and says what it needs in another one.
+            Type("cat /usr/share/needs/ls.needs\r"),
+            Serial("\r\ndirectories\r\n"),
+            Type("cmp /usr/bin/ls /usr/bin/wget\r"),
+            Serial("/usr/bin/wget\r\n\x1b[0m\x1b[?25hsh> "),
             // It isn't an error of the program.
             Type("false\r"),
             Serial("sh> false\r\n\x1b[0m\x1b[?25hsh> "),
@@ -865,6 +867,12 @@ const TESTS: &[Test] = &[
             Keys("ret"),
             Keys("a"),
             Keys("ret"),
+            // The mouse fires, too, so 48. It may have to wait for the last shot.
+            Move(-579, -400),
+            Button(true),
+            Pixel(180, 461, 0x30_30_30),
+            Button(false),
+            Move(1000, 1000),
             Keys("f10"),
             Keys("y"),
             // The window is gone, and there was no error.
@@ -1148,6 +1156,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "versions-newest",
         options: "exit argument=23",
+        steps: &[Log("Minux before"), Keys("ret")],
         output: &["demo: VERSION=after", "init: demo finished: Exited(0)"],
         versions: true,
         ..Test::DEFAULT
@@ -1155,8 +1164,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "versions-rollback",
         options: "exit argument=23",
-        // As someone who holds a key while the computer starts.
-        steps: &[KeyUntil("x", "Minux before"), Keys("down ret")],
+        steps: &[Log("Minux before"), Keys("down ret")],
         output: &["demo: VERSION=before", "init: demo finished: Exited(0)"],
         versions: true,
         ..Test::DEFAULT
@@ -1420,10 +1428,8 @@ fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let weston = options == WESTON_OPTIONS;
     // The others don't have windows.
     let doom = weston || options == EASTON_OPTIONS;
-    build_guest(options == BLOOD_OPTIONS, doom)?;
-    if weston {
-        build(&[WESTON])?;
-    }
+    let more: &[_] = if weston { &[WESTON] } else { &[] };
+    build_guest(options == BLOOD_OPTIONS, doom, more)?;
     // In the person's own time zone, which only this knows.
     let date = Command::new("date").arg("+%Y-%m-%d %H:%M:%S").output()?;
     let title = format!("Minux from {}", str::from_utf8(&date.stdout)?.trim());
@@ -1484,7 +1490,7 @@ fn run(name: &str, options: &str) -> Result<()> {
         println!("Booting Minux. Close its window to quit.");
         if versions > 1 {
             println!(
-                "To pick one of the last {versions} versions, run it again and hold a key while it starts."
+                "The menu has the last {versions} versions. Enter starts the newest right away."
             );
         }
     } else {
@@ -1543,14 +1549,15 @@ fn test(name: &str) -> Result<()> {
         "store",
         "--package",
         "net-core",
+        "--package",
+        "build-c",
         "xtask",
     ]))?;
-    build_guest(true, tests.iter().any(|test| test.doom))?;
-    for program in [C_TESTS, WESTON] {
-        if tests.iter().any(|test| test.own_program() == Some(program)) {
-            build(&[program])?;
-        }
-    }
+    let doom = tests.iter().any(|test| test.doom);
+    let mut more = vec![C_TESTS, WESTON];
+    more.retain(|program| tests.iter().any(|test| test.own_program() == Some(program)));
+    build_guest(true, doom, &more)?;
+    make_system_disk(doom)?;
     let isos = tests
         .iter()
         .map(|test| {
@@ -1927,18 +1934,19 @@ const COMMANDS: &[(&str, &str)] = &[("toybox", "wget")];
 
 const TARGET: &str = "x86_64-unknown-none";
 
-/// Builds the kernel and the user programs.
-fn build_guest(blood: bool, doom: bool) -> Result<()> {
-    make_system_disk(doom)?;
-    build(PROGRAMS)?;
-    build(EMBEDDED)?;
+/// Builds the kernel, the user programs, and `more` of them. Each call of Cargo takes a
+/// moment, so there are only two.
+fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
+    let mut programs = [PROGRAMS, EMBEDDED, more].concat();
     if blood {
         blood_library()?;
-        build(&["greeter"])?;
+        programs.push("greeter");
     }
     if doom {
-        build(&["doom"])?;
+        programs.push("doom");
     }
+    build(&programs)?;
+    // These have some of the others inside.
     build(&[&["kernel"], FIRST_PROGRAMS].concat())
 }
 
@@ -2028,12 +2036,6 @@ impl Step {
                     }
                     true
                 }
-                KeyUntil(key, text) => {
-                    writeln!(monitor, "sendkey {key} 20")?;
-                    thread::sleep(Duration::from_millis(30));
-                    fs::read(log)
-                        .is_ok_and(|output| String::from_utf8_lossy(&output).contains(text))
-                }
                 Screen(text) => {
                     last = Picture::take(monitor, iso)?.text(0, 0);
                     last.contains(text)
@@ -2113,7 +2115,6 @@ impl Step {
             _ if !looked => format!("no time left for {self:?}"),
             Log(text) => format!("the log never said {text:?}"),
             Keys(keys) => format!("ended before pressing {keys:?}"),
-            KeyUntil(key, text) => format!("pressing {key:?} never led to {text:?}"),
             Type(text) => format!("ended before typing {text:?}"),
             Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
             Quit => "ended by itself".into(),
@@ -2317,7 +2318,8 @@ fn install(
     title: &str,
     more_settings: &str,
 ) -> Result<(PathBuf, usize)> {
-    let modules = boot_files(name, doom, own, None)?;
+    // The version makes its own list.
+    let modules = boot_files(name, doom, own, None, "")?;
     let target = root().join("target");
     let boot = target.join("images").join(name).join("boot");
     let mut files = Vec::new();
@@ -2327,36 +2329,73 @@ fn install(
     let version = versions::Version::new(title, options, files, modules.len(), usr)?;
     let disk = target.join("images").join(format!("{name}.img"));
     let count = versions::install(&disk, version, &limine(&target)?, |count| {
-        // The menu only shows if someone holds a key while the computer starts, and
-        // only if there's a choice.
-        let wait = if count > 1 { MENU_WAIT } else { "0" };
-        format!("timeout: {wait}\nquiet: yes\ninterface_branding: Minux\n{more_settings}")
+        // Only if there's a choice.
+        let menu = match count {
+            0 | 1 => "timeout: 0\nquiet: yes".into(),
+            // Without a list of files after it. A mouse would stop the countdown.
+            _ => format!("timeout: {MENU_SECONDS}\nterse: yes\nmouse: no"),
+        };
+        format!("{menu}\ninterface_branding: Minux\n{more_settings}")
     })?;
     Ok((disk, count))
 }
 
-/// For how many seconds the bootloader looks for a key that opens the menu. Without any
-/// wait, it doesn't look at all.
-const MENU_WAIT: &str = "0.1";
+/// How long the boot menu shows before the newest version starts. Enter starts it at once,
+/// and other keys stop the countdown.
+const MENU_SECONDS: u32 = 3;
 
-/// The files of `/usr`.
+/// The files of `/usr`: those of `image/usr`, the programs in `bin`, what each of them
+/// needs in `share/needs`, and the data for Doom.
 fn usr(doom: bool) -> Result<Vec<Entry>> {
     let mut all = entries(&root().join("image/usr"))?;
+    let mut add = |path: String, contents: Option<Vec<u8>>| {
+        // Something else may have made the directory.
+        if contents.is_some() || all.iter().all(|entry| entry.path != path) {
+            all.push(Entry { path, contents });
+        }
+    };
+    for directory in ["bin", "share", "share/needs"] {
+        add(directory.to_owned(), None);
+    }
+    let user = root().join("user");
+    let doom_program = doom.then_some("doom");
+    for name in PROGRAMS.iter().copied().chain(doom_program) {
+        let program = fs::read(
+            root()
+                .join("target")
+                .join(TARGET)
+                .join("release")
+                .join(name),
+        )?;
+        let needs = fs::read_to_string(user.join(name).join(format!("{name}.needs")))?;
+        let parsed = Needs::parse(&needs);
+        let parsed = parsed.map_err(|line| format!("{name}.needs: line {line} makes no sense"))?;
+        // The disk keeps the same contents only once.
+        let mut names: Vec<_> = parsed
+            .commands()
+            .map(|name| (name, needs.clone()))
+            .collect();
+        if names.is_empty() {
+            names.push((name, needs.clone()));
+        }
+        for (_, command) in COMMANDS.iter().filter(|(program, _)| *program == name) {
+            let needs = user.join(name).join(format!("{command}.needs"));
+            names.push((command, fs::read_to_string(needs)?));
+        }
+        for (name, needs) in names {
+            add(format!("bin/{name}"), Some(program.clone()));
+            add(format!("share/needs/{name}.needs"), Some(needs.into()));
+        }
+    }
     if doom {
         let data = freedoom(&root().join("target"))?;
-        let mut add = |path: &str, contents| {
-            all.push(Entry {
-                path: path.to_owned(),
-                contents,
-            })
-        };
-        if !root().join("image/usr/share").exists() {
-            add("share", None);
-        }
-        add("share/doom", None);
-        add("share/doom/freedoom1.wad", Some(fs::read(&data)?));
         let license = fs::read(data.with_file_name("COPYING.txt"))?;
-        add("share/doom/license.txt", Some(license));
+        add("share/doom".to_owned(), None);
+        add(
+            "share/doom/freedoom1.wad".to_owned(),
+            Some(fs::read(&data)?),
+        );
+        add("share/doom/license.txt".to_owned(), Some(license));
     }
     Ok(all)
 }
@@ -2368,6 +2407,7 @@ fn boot_files(
     doom: bool,
     own: Option<&str>,
     trusted: Option<&str>,
+    list: &str,
 ) -> Result<Vec<String>> {
     let target = root().join("target");
     let files = target.join("images").join(name);
@@ -2381,10 +2421,7 @@ fn boot_files(
     files_archive(&files.join("boot").join(FILES), trusted)?;
     let mut modules: Vec<_> = FIRST_PROGRAMS.iter().map(|name| name.to_string()).collect();
     modules.push(FILES.to_owned());
-    fs::copy(
-        system_disk().with_file_name(USR_LIST),
-        files.join("boot").join(USR_LIST),
-    )?;
+    fs::write(files.join("boot").join(USR_LIST), list)?;
     modules.push(USR_LIST.to_owned());
     let mut programs = PROGRAMS.to_vec();
     if doom {
@@ -2420,7 +2457,8 @@ fn image(
     own: Option<&str>,
     trusted: Option<&str>,
 ) -> Result<PathBuf> {
-    let modules = boot_files(name, doom, own, trusted)?;
+    let list = fs::read_to_string(system_disk().with_file_name(USR_LIST))?;
+    let modules = boot_files(name, doom, own, trusted, &list)?;
     let target = root().join("target");
     let limine = limine(&target)?;
     let files = target.join("images").join(name);

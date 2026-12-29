@@ -131,7 +131,7 @@ impl Programs {
         terminal: &mut Terminal,
         words: Words,
         environment: &Environment,
-        mut directories: Option<&mut Directories>,
+        directories: Option<&mut Directories>,
     ) -> Result<(), Error> {
         let name = words.iter().next().unwrap_or("");
         let say = |text: &str| {
@@ -153,29 +153,15 @@ impl Programs {
             return say(line!(" needs {program}, which isn't there\n").as_str());
         };
         let file = self.open(file)?;
-        let current = match &mut directories {
-            Some(directories) if needs.directory => directories.share_current()?,
-            _ => None,
-        };
         terminal.catch_interrupts(true)?;
-        let thread = self.start(
-            terminal,
-            file,
-            &needs,
-            words,
-            environment,
-            current,
-            directories,
-        );
-        if let Some(current) = current {
-            delete(current.0)?;
-        }
-        let thread = match thread {
+        let thread = match self.start(terminal, file, &needs, words, environment, directories) {
             Ok(thread) => thread,
             Err(error) => {
                 reset(self.region)?;
                 terminal.catch_interrupts(false)?;
                 return match error {
+                    // The file service is about to come back, and so is this shell.
+                    LoadError::Kernel(Error::Disconnected) => Err(Error::Disconnected),
                     LoadError::Kernel(Error::OutOfMemory) => say(": not enough memory\n"),
                     error => say(line!(": can't start it: {error:?}\n").as_str()),
                 };
@@ -215,7 +201,6 @@ impl Programs {
         needs: &Needs,
         words: Words,
         environment: &Environment,
-        current: Option<Endpoint>,
         directories: Option<&mut Directories>,
     ) -> Result<u64, LoadError> {
         let child = Child::load(self.space, self.region, file)?;
@@ -260,10 +245,6 @@ impl Programs {
             let handle = child.grant(start::file(name)?, rights::READ, 0)?;
             fits = fits.and(page.file(name, handle));
         }
-        if let Some(current) = current {
-            let handle = child.grant(current.0, rights::SEND, 0)?;
-            fits = fits.and(page.capability(CURRENT, handle));
-        }
         if needs.directories {
             for (path, handle) in directories::given() {
                 let handle = child.grant(handle, rights::SEND, 0)?;
@@ -271,6 +252,13 @@ impl Programs {
             }
         }
         if let Some(directories) = directories {
+            if needs.directory
+                && let Some(current) = directories.share_current()?
+            {
+                let handle = child.grant(current.0, rights::SEND, 0)?;
+                delete(current.0)?;
+                fits = fits.and(page.capability(CURRENT, handle));
+            }
             for path in needs.only() {
                 // Without one, the program can say best what it misses.
                 if let Ok((path, grant)) = directories.share(path, environment.get("HOME")) {

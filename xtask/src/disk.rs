@@ -3,6 +3,7 @@
 use crate::Result;
 use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, Slot};
 use std::{
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{Read, Write},
     os::unix::fs::FileExt,
@@ -74,6 +75,8 @@ pub fn create_system(path: &Path, entries: &[Entry]) -> Result<String> {
 /// The list of these files, with their hashes.
 pub fn list(entries: &[Entry]) -> Result<String> {
     let mut list = store::list::START.to_owned();
+    // Many commands are the same program.
+    let mut known = HashMap::new();
     for Entry { path, contents } in entries {
         if path.contains('\n') {
             return Err(format!("the list can't have a file called {path:?}").into());
@@ -81,7 +84,8 @@ pub fn list(entries: &[Entry]) -> Result<String> {
         list += &match contents {
             None => format!("directory {path}\n"),
             Some(contents) => {
-                let (file, _) = store::make::measure(contents);
+                let file = known.entry(contents);
+                let file = file.or_insert_with(|| store::make::measure(contents).0);
                 let hash = store::digits(&file.hash);
                 format!("file {} {} {path}\n", str::from_utf8(&hash)?, file.size)
             }
@@ -96,11 +100,9 @@ pub fn fill_store<'a>(mut image: Image, all: impl IntoIterator<Item = &'a [Entry
     let failed = |problem| format!("can't write the store: {problem:?}");
     let mut slots = vec![Slot::EMPTY; 256];
     let mut disk = Ext2::open(image, BLOCKS, &mut slots).map_err(failed)?;
-    for contents in all
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.contents.as_ref())
-    {
+    let all = all.into_iter().flatten();
+    let all: HashSet<_> = all.filter_map(|entry| entry.contents.as_ref()).collect();
+    for contents in all {
         store::make::add(&mut disk, contents).map_err(failed)?;
     }
     disk.settle(0).map_err(failed)?;
