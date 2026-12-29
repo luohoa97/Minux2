@@ -5,6 +5,7 @@
 
 #![no_std]
 
+mod arguments;
 mod environment;
 mod needs;
 mod path;
@@ -12,6 +13,7 @@ mod path;
 mod tests;
 mod words;
 
+pub use arguments::{Arguments, Mode};
 pub use environment::Environment;
 pub use needs::{MAX_FILES, Needs, Network};
 pub use path::Path;

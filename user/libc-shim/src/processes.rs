@@ -2,6 +2,7 @@
 //!
 //! Only a program with memory for others can do that. A program that it starts gets what
 //! its file of needs asks for, as far as this one has it, and the files 0 to 2 besides.
+//! Of the files in its arguments, it gets those that the needs say it uses, and no others.
 //! Nothing else reaches it, so what C code calls "inherited" is only that.
 //!
 //! The other program finds its open files on the start page, among the capabilities. The
@@ -32,8 +33,8 @@ use rt::{
     loader::{self, LoadError},
     network::{self, MAX_RULES, host_in, www_form},
     object::{Status, copy, delete, make_region, reset, status, watch},
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SPACE},
-    start::{self, Builder, Full, Needs, Network},
+    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SOUND, SPACE},
+    start::{self, Builder, Full, Mode, Needs, Network},
 };
 
 const ESRCH: i32 = 3;
@@ -489,6 +490,21 @@ fn number_of(error: Error) -> i32 {
     }
 }
 
+/// The one that programs with a window get.
+static COMPOSITOR_TO_SHARE: Local<Option<Endpoint>> = Local::new(None);
+
+/// Hands this compositor to the programs that this one starts. Without a call, that's the
+/// one on its start page.
+pub fn share_compositor(compositor: Endpoint) {
+    COMPOSITOR_TO_SHARE.with(|shared| *shared = Some(compositor));
+}
+
+fn compositor() -> Option<u64> {
+    let shared = COMPOSITOR_TO_SHARE.with(|shared| *shared);
+    let shared = shared.map(|Endpoint(handle)| handle);
+    shared.or_else(|| start::capability(COMPOSITOR).ok())
+}
+
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
 fn start_in(
     region: u64,
@@ -523,8 +539,8 @@ fn start_in(
         Ok::<_, i32>(())
     };
     let mut has_terminal = false;
-    match start::capability(COMPOSITOR) {
-        Ok(compositor) if needs.window => give(COMPOSITOR, compositor, rights::SEND)?,
+    match compositor() {
+        Some(compositor) if needs.window => give(COMPOSITOR, compositor, rights::SEND)?,
         _ if needs.console => {
             if let Some(shared) = terminal::share() {
                 let result = give(CONSOLE, shared, rights::SEND);
@@ -547,10 +563,22 @@ fn start_in(
         let _ = delete(grant);
         result?;
     }
-    if needs.directories {
-        let all = start::page().capabilities();
-        for (path, handle) in all.filter(|(name, _)| name.starts_with('/')) {
-            give(path, handle, rights::SEND)?;
+    if needs.sound
+        && let Ok(sound) = start::capability(SOUND)
+    {
+        give(SOUND, sound, rights::SEND)?;
+    }
+    for (name, rights) in files_for(needs, command)? {
+        // It may be gone by now.
+        if let Some(grant) = share_file(&name, rights) {
+            let path = match name.inside(&command.directory) {
+                Some(rest) => [b"./", rest].concat(),
+                None => [b"/", name.get()].concat(),
+            };
+            let result = str::from_utf8(&path).map_err(|_| EILSEQ);
+            let result = result.and_then(|path| give(path, grant.0, rights::SEND));
+            let _ = delete(grant.0);
+            result?;
         }
     }
     if needs.directory
@@ -625,15 +653,90 @@ const PIPE_RIGHTS: [u8; HANDLES] = {
     [FRAME, FRAME, BOTH, BOTH, rights::SEND]
 };
 
+const CHANGE: u8 = rights::READ | rights::WRITE;
+
+/// More would leave too few handles for the rest.
+const MAX_GIVEN: usize = 96;
+
+/// The files that a command gets because of its arguments, and what it may do with them.
+/// That's the least that lets it do what it says about itself, and never more than this
+/// program may do.
+fn files_for(needs: &Needs, command: &Command) -> Result<Vec<(Name, u8)>, i32> {
+    let mut files: Vec<(Name, u8)> = Vec::new();
+    let mut add = |name: Name, rights| {
+        let same = files
+            .iter_mut()
+            .find(|(other, _)| other.get() == name.get());
+        match same {
+            Some((_, old)) => *old |= rights,
+            None => files.push((name, rights)),
+        }
+    };
+    let words: Vec<_> = command.arguments.iter().map(String::as_str).collect();
+    needs.files_in(&words, |word, mode| {
+        // The command can say best what is wrong with a path.
+        let Ok(name) = command.directory.join(word.as_bytes()) else {
+            return;
+        };
+        let parent = name.parent();
+        let kind = crate::status::status_of(&name).map(|status| status.is_directory());
+        match (mode, kind) {
+            (Mode::Read, Ok(true)) if is_above(&name) => {
+                for inside in files::mounts_in(&name) {
+                    add(inside, rights::READ);
+                }
+            }
+            (Mode::Read, Ok(_)) => add(name, rights::READ),
+            (Mode::Read, Err(_)) => {}
+            (Mode::Write, Ok(_)) | (Mode::Into, Ok(true)) => add(name, CHANGE),
+            (Mode::Make, _) => {
+                let mut place = parent;
+                while place.get() != b"" && crate::status::status_of(&place).is_err() {
+                    place = place.parent();
+                }
+                add(place, CHANGE);
+            }
+            _ => add(parent, CHANGE),
+        }
+    });
+    // What is in a directory that it gets anyway needs no capability of its own.
+    let all = files.clone();
+    files.retain(|(name, rights)| {
+        let covers = |(other, more): &(Name, u8)| {
+            name.get() != other.get() && name.inside(other).is_some() && rights & !more == 0
+        };
+        is_above(name) || !all.iter().any(|other| !is_above(&other.0) && covers(other))
+    });
+    if files.len() > MAX_GIVEN {
+        return Err(E2BIG);
+    }
+    Ok(files)
+}
+
+/// Whether a directory is only on the way to those that this program has.
+fn is_above(name: &Name) -> bool {
+    matches!(files::find(name), Ok(Some(Kind::Directory)))
+}
+
 /// Makes a grant of a directory, to write there too if this program can.
 fn share_directory(name: &Name) -> Option<Endpoint> {
+    share_file(name, CHANGE)
+}
+
+fn share_file(name: &Name, rights: u8) -> Option<Endpoint> {
     let Ok(Some(Kind::Served(at, rest))) = files::find(name) else {
         // It's only on the way to others.
         return None;
     };
     let share = |files: &mut rt::files::Files| {
-        let rights = files.status(at, rest.get())?.rights;
-        let open = files.open(at, rest.get(), u64::from(rights) | flags::DIRECTORY)?;
+        let status = files.status(at, rest.get())?;
+        let rights = status.rights & rights;
+        let kind = if status.is_directory {
+            flags::DIRECTORY
+        } else {
+            0
+        };
+        let open = files.open(at, rest.get(), u64::from(rights) | kind)?;
         let grant = files.share(open, rights);
         files.close(open)?;
         grant

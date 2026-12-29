@@ -1,4 +1,37 @@
 console
 memory 1024
-directories
-commands basename cat cksum clear cmp comm cp cut diff dirname du egrep expand false fgrep file find grep head hexdump ls md5sum mkdir mv nl od paste printf rev rm rmdir sed seq sha256sum sleep sort split stat strings tac tail tee test touch tr true truncate uniq wc yes
+commands basename cat cksum clear cmp comm cp cut diff dirname du echo egrep expand false fgrep file find grep head hexdump ls md5sum mkdir mv nl od paste printf pwd rev rm rmdir sed seq sha256sum sleep sort split stat strings tac tail tee test touch tr true truncate uname uniq wc yes
+# Which arguments are files, and what the command does with them. It gets only those. One
+# that isn't here gets none. What the words mean is in user/rt/start/src/arguments.rs.
+arguments toybox: command
+arguments cat cksum comm file rev tac wc: read
+arguments cmp: -n read read text
+arguments cp: -t=write -F?into --remove-destination?into read last-t=write
+arguments cut: -bcfFCOd --regex-fields --output-delimiter read
+arguments diff: -FSLU --unchanged-line-format --old-line-format --new-line-format --starting-file --show-function-line --label --unified read
+arguments du: -d read:.
+arguments expand: -t read
+arguments find: expression -newer=read -delete?write read:.
+arguments grep egrep fgrep: -e -f=read -SMCBAm --exclude-dir --exclude --include -r.=read -R.=read text-ef read
+arguments head tail: -ncs --lines --bytes read
+arguments hexdump: -ns read
+arguments ls: -w --block-size read:.
+# The files to check are only named in another one.
+arguments md5sum sha256sum: -c+read --check+read read
+arguments mkdir: -m make
+arguments mv: -t=write folder last-t=into
+arguments nl: -vlwbns read
+arguments od: -jwNAt read
+arguments paste: -d read
+arguments rm rmdir: folder
+arguments sed: -e -f=read -i?folder text-ef read
+arguments sort: -STkt -o=write read
+# It makes its files where the second argument says, or else in the current directory.
+arguments split: -abln read folder:x
+arguments stat: -c --format read
+arguments strings: -tn read
+arguments tee: write
+arguments test: words read
+arguments touch: -dt -r=read write
+arguments truncate: -s write
+arguments uniq: -fsw read write
