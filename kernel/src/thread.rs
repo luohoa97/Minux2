@@ -94,9 +94,19 @@ struct Thread {
     wake: Wake,
     /// The tick at which it stops being blocked.
     deadline: u64,
+    /// For how many [`timer::cycles`] it ran, until it last stopped. It also has those of
+    /// threads of the same program that are gone.
+    cycles: u64,
+    /// The highest answer of [`cpu_time`] so far.
+    cpu_time: u64,
 }
 
 impl Thread {
+    /// Whether it belongs to the program with this address space.
+    fn is_in(&self, space: ObjectId) -> bool {
+        self.program.is_some_and(|program| program.space == space)
+    }
+
     const EMPTY: Self = Self {
         state: State::Empty,
         stack_pointer: 0,
@@ -107,6 +117,8 @@ impl Thread {
         watcher: None,
         wake: Ok(()),
         deadline: NEVER,
+        cycles: 0,
+        cpu_time: 0,
     };
 }
 
@@ -125,6 +137,8 @@ struct Scheduler {
     threads: [Thread; SLOTS],
     /// Which one each CPU runs.
     current: [usize; MAX_CPUS],
+    /// What the CPU's [`timer::cycles`] were when that started.
+    since: [u64; MAX_CPUS],
     cpus: [Cpu; MAX_CPUS],
     /// How many threads wait for a CPU.
     ready: usize,
@@ -137,6 +151,7 @@ struct Scheduler {
 static mut SCHEDULER: Scheduler = Scheduler {
     threads: [const { Thread::EMPTY }; SLOTS],
     current: [MAIN; MAX_CPUS],
+    since: [0; MAX_CPUS],
     cpus: [Cpu::Busy; MAX_CPUS],
     ready: 0,
     next_number: 0,
@@ -363,7 +378,15 @@ pub fn destroy(kernel: &mut AddressSpace, object: ObjectId) -> Option<Program> {
     }
     ipc::thread_ended(slot);
     let program = threads()[slot].program;
+    let (cycles, cpu_time) = (threads()[slot].cycles, threads()[slot].cpu_time);
     threads()[slot] = Thread::EMPTY;
+    // Its program still used that time.
+    if let Some(space) = program.map(|program| program.space)
+        && let Some(other) = threads().iter_mut().find(|t| t.is_in(space))
+    {
+        other.cycles += cycles;
+        other.cpu_time = other.cpu_time.max(cpu_time);
+    }
     for page in 0..STACK_PAGES {
         // SAFETY: the thread is gone, and isn't running now.
         unsafe { kernel.unmap(stack_bottom(slot) + page * FRAME_SIZE) };
@@ -378,9 +401,37 @@ fn take_away(slot: usize) {
     let cpu = current.take(smp::count()).position(|s| *s == slot);
     let cpu = cpu.expect("a running thread has a CPU");
     smp::make_leave(cpu);
+    count_cycles(cpu);
     // It waits for the lock now, so it hasn't looked at these yet.
     scheduler().current[cpu] = idle_slot(cpu);
     scheduler().cpus[cpu] = Cpu::Waking;
+}
+
+/// Adds the time since the last call to the thread that the CPU ran.
+fn count_cycles(cpu: usize) {
+    let now = timer::cycles();
+    let scheduler = scheduler();
+    // Another CPU's counter can be a little ahead of this one's.
+    let ran = now.saturating_sub(scheduler.since[cpu]);
+    scheduler.threads[scheduler.current[cpu]].cycles += ran;
+    scheduler.since[cpu] = now;
+}
+
+/// How long CPUs worked for the program that the thread belongs to, in microseconds.
+/// This never goes down.
+pub fn cpu_time(slot: usize) -> u64 {
+    for cpu in 0..smp::count() {
+        count_cycles(cpu);
+    }
+    let space = program_of(slot).space;
+    let (mut cycles, mut last) = (0, 0);
+    for thread in threads().iter().filter(|thread| thread.is_in(space)) {
+        cycles += thread.cycles;
+        last = last.max(thread.cpu_time);
+    }
+    let time = timer::microseconds(cycles).max(last);
+    threads()[slot].cpu_time = time;
+    time
 }
 
 /// Makes the other CPUs that run threads in this address space forget what they know
@@ -390,7 +441,7 @@ pub fn flush_space(space: ObjectId) {
     let scheduler = scheduler();
     let uses = |cpu: &usize| {
         let thread = &scheduler.threads[scheduler.current[*cpu]];
-        *cpu != this && thread.program.is_some_and(|program| program.space == space)
+        *cpu != this && thread.is_in(space)
     };
     smp::flush_others((0..smp::count()).filter(uses));
 }
@@ -463,6 +514,11 @@ fn find(object: ObjectId) -> Option<usize> {
     threads().iter().position(|t| t.object == Some(object))
 }
 
+/// The slot of a thread that a program may have started.
+pub fn slot(object: ObjectId) -> Option<usize> {
+    find(object).filter(|slot| threads()[*slot].program.is_some())
+}
+
 /// The object of a thread, unless it's a kernel thread.
 pub fn object(slot: usize) -> Option<ObjectId> {
     threads()[slot].object
@@ -529,6 +585,7 @@ pub fn yield_now() -> bool {
 fn switch_to(next: usize) {
     let cpu = smp::this_cpu();
     let old = current();
+    count_cycles(cpu);
     let state = match threads()[next].state {
         State::Ready(_) => {
             scheduler().ready -= 1;
