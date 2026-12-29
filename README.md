@@ -20,6 +20,7 @@ cargo xtask verify # run the Kani proofs (takes several minutes)
 cargo xtask build  # only build target/images/minux.img
 cargo xtask base   # make the container images that distros start from, see below
 cargo xtask sysroot # make what compilers need to build C programs for Minux, see below
+cargo xtask toolchain # the same for programs in Rust
 cargo xtask test snake # only the tests with this in their name
 ```
 
@@ -58,6 +59,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/picker/` | The file picker, which asks the user where to save something, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
+| `examples/rust/` | A small program in Rust, to start your own from. `xtask/src/toolchain.rs` has the target |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
@@ -265,6 +267,20 @@ With Make and most `configure` scripts, `CC="clang --config=$config"` is enough.
 A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goes a file `/usr/share/needs/NAME.needs` that says what it gets, since it can't have anything else. `console` lets it write in the terminal, and `memory` lets it have as much as it needs, which every C program should have. Files need an `arguments` line, as in `user/toybox/toybox.needs`.
 
 Not there: `fork`, dynamic libraries, `popen`, `wordexp`, and languages other than English in messages. A C++ program needs a C++ library of its own.
+
+## Programs in Rust
+
+Minux is a target for Rust too, also called `x86_64-unknown-minux`, with the whole standard library: files, threads, `HashMap`, TCP and so on. `cargo xtask toolchain` makes `target/toolchain`, which is your installed Rust plus that target. Tell rustup about it once, and then build like for any other system:
+
+```fish
+rustup toolchain link minux (cargo xtask toolchain | tail -1)
+cd examples/rust
+cargo +minux build --release --target x86_64-unknown-minux
+```
+
+Run `cargo xtask toolchain` again after a change in the C library or to another version of Rust, and `cargo clean` in your program, because Cargo doesn't notice a new C library. The standard library is Rust's own, unchanged, on top of our C library. That one has the names and types of musl, so crates see `target_os = "linux"` and `target_env = "musl"`, and most build as they are. What asks the Linux kernel directly, without the C library, doesn't work. Code only for Minux can check for `target_vendor = "minux"`.
+
+The program goes to `/usr/bin` with a file of needs, as in C. A panic ends the whole program, since nothing here can unwind.
 
 ## Making a distro
 
