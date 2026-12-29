@@ -58,12 +58,18 @@ fn label(program: &Name) -> String {
     }
 }
 
+/// The user's directory, if this program knows one.
+pub fn home() -> Option<&'static CStr> {
+    // SAFETY: the name is a C string.
+    let home = unsafe { getenv(c"HOME".as_ptr()) };
+    // SAFETY: so is the value, if there is one. Callers use it right away.
+    (!home.is_null()).then(|| unsafe { CStr::from_ptr(home) })
+}
+
 /// Finds the directory of a program, or makes it. There is none if this program doesn't
 /// have the user's files itself.
 pub fn directory_for(program: &Name, identity: Identity) -> Option<Name> {
-    // SAFETY: both are C strings.
-    let home = unsafe { CStr::from_ptr(Some(getenv(c"HOME".as_ptr()))?) };
-    let home = Name::new(home.to_bytes()).ok()?;
+    let home = Name::new(home()?.to_bytes()).ok()?;
     // Anywhere else, nothing would limit it.
     if home.parent().get() != apps::USERS {
         return None;

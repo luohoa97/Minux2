@@ -876,9 +876,7 @@ fn share_file(name: &Name, rights: u8) -> Option<Endpoint> {
 fn share_only(path: &str) -> Option<(String, Endpoint)> {
     let path = match path.strip_prefix("~/") {
         Some(rest) => {
-            // SAFETY: both are C strings.
-            let home = unsafe { CStr::from_ptr(Some(getenv(c"HOME".as_ptr()))?) };
-            let path = alloc::format!("{}/{rest}", home.to_str().ok()?);
+            let path = alloc::format!("{}/{rest}", apps::home()?.to_str().ok()?);
             // It may be there already.
             let _ = paths::make_directory(&Name::new(path.as_bytes()).ok()?);
             path
