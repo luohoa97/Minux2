@@ -18,7 +18,16 @@ extern "C" {
 #define MAP_ANONYMOUS 0x20
 #define MAP_ANON MAP_ANONYMOUS
 #define MAP_NORESERVE 0x4000
+#define MAP_STACK 0x20000
+#define MAP_FIXED_NOREPLACE 0x100000
 #define MAP_FAILED ((void *)-1)
+
+#define MADV_NORMAL 0
+#define MADV_RANDOM 1
+#define MADV_SEQUENTIAL 2
+#define MADV_WILLNEED 3
+#define MADV_DONTNEED 4
+#define MADV_FREE 8
 
 #define MS_ASYNC 1
 #define MS_SYNC 4
@@ -26,7 +35,8 @@ extern "C" {
 #define MFD_CLOEXEC 1u
 #define MFD_ALLOW_SEALING 2u
 
-/* A mapped file is a copy, except for memory from memfd_create or shm_open. */
+/* A mapped file is a copy, except for memory from memfd_create or shm_open. Other memory
+ * only takes room once the program uses it. Nothing is writable and executable at once. */
 void *mmap(void *hint, size_t size, int protection, int flags, int file, off_t offset);
 int munmap(void *start, size_t size);
 int memfd_create(const char *name, unsigned flags);
@@ -35,6 +45,7 @@ int shm_open(const char *name, int flags, mode_t mode);
 int shm_unlink(const char *name);
 int msync(void *start, size_t size, int flags);
 int mprotect(void *start, size_t size, int protection);
+int madvise(void *start, size_t size, int advice);
 
 #ifdef __cplusplus
 }

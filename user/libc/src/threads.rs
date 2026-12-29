@@ -10,7 +10,7 @@
 //! Linux's `futex` does, needs nothing from the kernel.
 
 use crate::{
-    Local, heap,
+    Local, heap, lazy,
     lock::{self, hold, pause},
     news,
     posix::{EINVAL, Time, set_errno},
@@ -40,11 +40,12 @@ const ETIMEDOUT: i32 = 110;
 
 /// Nothing else in a program uses addresses from here on. Each thread has a part of
 /// it, and its stack ends where that does. What is below the stack stays unmapped, so
-/// running over it ends the program.
+/// running over it ends the program. At the start is the one for page faults, see [`lazy`].
 const STACKS: u64 = 0x30_0000_0000;
 const STACK_ROOM: u64 = 64 << 20;
 const MAX_THREADS: usize = 240;
 const DEFAULT_STACK: usize = 256 << 10;
+const FAULT_STACK: u64 = lazy::STACK as u64;
 const SMALLEST_STACK: usize = 16 << 10;
 
 /// What a thread knows about itself. It never moves.
@@ -125,7 +126,7 @@ struct Slot {
 
 static SLOTS: Local<Vec<Slot>> = Local::new(Vec::new());
 /// The thread that runs `main`.
-const MAIN: usize = 2;
+pub const MAIN: usize = 2;
 static NEXT_NUMBER: Local<usize> = Local::new(MAIN);
 /// Those that clean up what a thread has for a key. None if the key is free.
 static KEYS: Local<Vec<Option<Destructor>>> = Local::new(Vec::new());
@@ -311,6 +312,12 @@ fn take_slot(stack: u64) -> Result<usize, Error> {
             if SLOTS.with(|slots| slots.len()) == MAX_THREADS {
                 return Err(Error::TooManyThreads);
             }
+            let bottom = STACKS + SLOTS.with(|slots| slots.len()) as u64 * STACK_ROOM;
+            if lazy::is_on() {
+                for page in (0..FAULT_STACK).step_by(FRAME_SIZE as usize) {
+                    heap::add_page_at(bottom + page)?;
+                }
+            }
             // The region can't use one frame itself, and there is the notification.
             let region = make_region(memory, THREAD_FRAMES + 2)?;
             SLOTS.with(|slots| {
@@ -385,7 +392,7 @@ fn start(
         .max(SMALLEST_STACK)
         .next_multiple_of(FRAME_SIZE as usize);
     let all = (stack + size).next_multiple_of(FRAME_SIZE as usize) as u64;
-    if all >= STACK_ROOM {
+    if all >= STACK_ROOM - 2 * FAULT_STACK {
         return Err(Error::OutOfMemory);
     }
     let slot = take_slot(all)?;
@@ -449,6 +456,11 @@ extern "C" fn begin(pointer: u64) -> ! {
     let result = unsafe { syscall(abi::SET_THREAD_POINTER, [pointer, 0, 0, 0, 0, 0]) };
     result.expect("the address is fine");
     let this = current();
+    if lazy::is_on() {
+        let bottom = STACKS + this.slot as u64 * STACK_ROOM;
+        let result = lazy::handle_faults((bottom + FAULT_STACK) as usize);
+        result.expect("the addresses are fine");
+    }
     let start = this.start.expect("`start` set it");
     pthread_exit(start(this.argument))
 }
