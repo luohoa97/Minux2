@@ -61,6 +61,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+use panel panel
 takes-users-along
 env XDG_RUNTIME_DIR /var/run
 space
@@ -184,6 +185,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+use panel panel
 takes-users-along
 env XDG_RUNTIME_DIR /var/run
 space
@@ -235,6 +237,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+use panel panel
 takes-users-along
 env XDG_RUNTIME_DIR /var/run
 space
@@ -286,6 +289,7 @@ frames 1600
 use compositor compositor
 use files files
 use memory memory
+use panel panel
 takes-users-along
 env XDG_RUNTIME_DIR /var/run
 space

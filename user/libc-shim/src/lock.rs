@@ -41,7 +41,7 @@ pub fn is_on() -> bool {
 fn take(times: u32) {
     let this = threads::number();
     if OWNER.load(Ordering::Relaxed) != this {
-        // Nobody holds it for long, and there is only one CPU.
+        // Nobody holds it for long, unless that thread waits for a CPU itself.
         while OWNER
             .compare_exchange(0, this, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
