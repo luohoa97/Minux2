@@ -157,6 +157,26 @@ find_cursor(struct output *output)
 	return cursor;
 }
 
+/* Weston only draws where there is a window or a background. Without one, the old picture
+ * would stay there, with a trail behind everything that moves. */
+static void
+clear(struct output *output, pixman_region32_t *region)
+{
+	pixman_region32_t visible;
+	pixman_box32_t *boxes;
+	int count;
+
+	pixman_region32_init(&visible);
+	pixman_region32_intersect_rect(&visible, region, 0, 0, output->mode.width,
+				       output->mode.height);
+	boxes = pixman_region32_rectangles(&visible, &count);
+	for (int i = 0; i < count; i++)
+		for (int y = boxes[i].y1; y < boxes[i].y2; y++)
+			memset(output->pixels + (size_t)y * output->mode.width + boxes[i].x1,
+			       0, (boxes[i].x2 - boxes[i].x1) * sizeof *output->pixels);
+	pixman_region32_fini(&visible);
+}
+
 static int
 repaint(struct weston_output *base)
 {
@@ -169,6 +189,7 @@ repaint(struct weston_output *base)
 
 	pixman_region32_init(&damage);
 	weston_output_flush_damage_for_primary_plane(base, &damage);
+	clear(output, &damage);
 	renderer->repaint_output(base, &damage, output->renderbuffer);
 	add_change(output, &damage);
 	pixman_region32_fini(&damage);
