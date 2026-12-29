@@ -666,6 +666,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpu-test"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "minux-libc",
+ "rt",
+ "window",
+]
+
+[[package]]
 name = "greeter"
 version = "0.1.0"
 dependencies = [

@@ -33,7 +33,7 @@ use std::{
     iter,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    process::{Command, ExitCode, Stdio},
+    process::{Child, Command, ExitCode, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -180,6 +180,17 @@ enum Sound {
     Doom(&'static str),
 }
 
+/// A graphics card in tests without a desktop.
+#[derive(Clone, Copy, PartialEq)]
+enum Gpu {
+    /// Only the picture that the bootloader sets up, or whatever a desktop has.
+    None,
+    /// The card for virtual machines, which only shows pictures.
+    Flat,
+    /// The same, but it also draws on the GPU of this computer, or on something like it.
+    Shared,
+}
+
 struct Test {
     name: &'static str,
     /// Kernel command line.
@@ -197,6 +208,8 @@ struct Test {
     /// Whether a desktop has the graphics card for virtual machines, as it does for people.
     /// Otherwise there is only the picture that the bootloader sets up.
     graphics_card: bool,
+    /// What the shell without a desktop can use for 3D.
+    gpu: Gpu,
     /// How many CPUs it has.
     cores: usize,
     /// Whether `--cores` doesn't change that.
@@ -257,6 +270,7 @@ impl Test {
         steps: &[],
         absolute_mouse: false,
         graphics_card: true,
+        gpu: Gpu::None,
         cores: 1,
         fixed_cores: false,
         as_run: false,
@@ -410,6 +424,15 @@ const MANY_WINDOWS: [Step; 41] = {
     steps[40] = Keys("e x i t ret");
     steps
 };
+
+/// What a program says that can't draw in 3D.
+const NO_3D: &[Step] = &[
+    Attach,
+    Serial("me\x1b[m@"),
+    Type("gpu-test\r"),
+    Serial("gpu-test: this computer shares no graphics card for 3D\r\n"),
+    Type("exit\r"),
+];
 
 const TESTS: &[Test] = &[
     Test {
@@ -3530,6 +3553,97 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // A program draws on this computer's GPU, even after the driver restarted. One
+        // that nobody handed it can't.
+        name: "fish-gpu",
+        options: "exit argument=53",
+        gpu: Gpu::Shared,
+        slow: true,
+        system: true,
+        disk: true,
+        output: &[
+            "gpu: using the graphics card, also for 3D",
+            "init: restarting gpu: someone asked for it",
+            "gpu: using the graphics card, also for 3D",
+            "init: all done",
+        ],
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("gpu-test\r"),
+            Serial("3D by "),
+            Serial("The card drew a cube\r\n"),
+            Serial("And its back\r\n"),
+            Serial("Nobody else can reach it\r\n"),
+            Serial("\x1b]133;D;0"),
+            Type("service restart gpu\r"),
+            Log("init: restarting gpu"),
+            Type("gpu-test; gpu-test\r"),
+            Serial("Nobody else can reach it\r\n"),
+            Serial("Nobody else can reach it\r\n"),
+            Serial("\x1b]133;D;0"),
+            Type("cp /usr/bin/gpu-test copy; chmod +x copy; ./copy\r"),
+            Serial("gpu-test: this program may not use the graphics card\r\n"),
+            Type("exit\r"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // The driver restarts while a window shows what the card draws. The window goes on,
+        // and so does the desktop.
+        name: "weston-gpu",
+        options: "exit argument=18",
+        gpu: Gpu::Shared,
+        slow: true,
+        system: true,
+        disk: true,
+        output: &[
+            "gpu: using the graphics card, also for 3D",
+            "init: restarting gpu: someone asked for it",
+            "gpu: using the graphics card, also for 3D",
+            "init: fish finished: Exited(0)",
+            "init: all done",
+        ],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Pause(6000),
+            // All in one line, because the window takes the keyboard. Fish ends with 0 if
+            // the program still runs after that.
+            Keys("g p u minus t e s t spc shift-7 spc s l e e p spc 5 semicolon spc"),
+            Keys(
+                "s e r v i c e spc r e s t a r t spc g p u semicolon spc s l e e p spc 5 semicolon spc",
+            ),
+            Keys(
+                "j o b s spc minus q semicolon spc s e t spc k spc shift-4 s t a t u s semicolon spc",
+            ),
+            Keys(
+                "k i l l spc shift-4 l a s t shift-minus p i d semicolon spc e x i t spc shift-4 k ret",
+            ),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // The card is there, but can't draw.
+        name: "fish-gpu-flat",
+        options: "exit argument=53",
+        gpu: Gpu::Flat,
+        system: true,
+        output: &["gpu: using the graphics card\r\n", "init: all done"],
+        steps: NO_3D,
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "fish-gpu-none",
+        options: "exit argument=53",
+        system: true,
+        output: &[
+            "gpu: using the picture from the bootloader",
+            "init: all done",
+        ],
+        steps: NO_3D,
+        ..Test::DEFAULT
+    },
+    Test {
         name: "circular-services",
         options: "exit argument=3",
         exit: FAILURE,
@@ -3544,16 +3658,16 @@ fn main() -> ExitCode {
         Task::Build => {
             normal_image("minux", WESTON_OPTIONS).map(|(disk, _)| println!("{}", disk.display()))
         }
-        Task::Run { what } => match what {
-            What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, cores),
-            What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, cores),
-            What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, cores),
-            What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, cores),
-            What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, cores),
-            What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, cores),
-            What::Mode(Mode::Qt) => run_qt(cores),
-            What::Mode(Mode::Lxqt) => run_lxqt(cores),
-            What::Image(file) => run_distro(&file, cores),
+        Task::Run { what, gpu } => match what {
+            What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Qt) => run_qt((cores, gpu)),
+            What::Mode(Mode::Lxqt) => run_lxqt((cores, gpu)),
+            What::Image(file) => run_distro(&file, (cores, gpu)),
         },
         Task::Base => base(),
         Task::Image { file } => {
@@ -3585,6 +3699,10 @@ fn main() -> ExitCode {
         }
     }
 }
+
+/// How many CPUs Minux gets, if someone chose that, and whether it can draw on this
+/// computer's GPU.
+type Hardware = (Option<usize>, bool);
 
 /// How many CPUs people get: some, but never more than the computer has.
 fn usual_cores() -> usize {
@@ -3731,13 +3849,19 @@ fn can_open_windows() -> bool {
     cfg!(not(target_os = "linux")) || set("DISPLAY") || set("WAYLAND_DISPLAY")
 }
 
-fn run(name: &str, options: &str, cores: Option<usize>) -> Result<()> {
+fn run(name: &str, options: &str, hardware: Hardware) -> Result<()> {
     let (system, versions) = normal_image(name, options)?;
-    start(&system, versions, options, &root().join("disk.img"), cores)
+    start(
+        &system,
+        versions,
+        options,
+        &root().join("disk.img"),
+        hardware,
+    )
 }
 
 /// The desktop with one more program: the one that tests Qt.
-fn run_qt(cores: Option<usize>) -> Result<()> {
+fn run_qt(hardware: Hardware) -> Result<()> {
     let options = WESTON_OPTIONS;
     let own = own_programs(options);
     build_guest(false, true, own)?;
@@ -3748,11 +3872,17 @@ fn run_qt(cores: Option<usize>) -> Result<()> {
     let system = system(own, usr, None)?;
     let (system, versions) = install("minux-qt", new_version(options, system, &title)?, "")?;
     println!("Click the terminal in the panel and type qt-test to open a window from Qt.");
-    start(&system, versions, options, &root().join("disk.img"), cores)
+    start(
+        &system,
+        versions,
+        options,
+        &root().join("disk.img"),
+        hardware,
+    )
 }
 
 /// LXQt in place of Weston.
-fn run_lxqt(cores: Option<usize>) -> Result<()> {
+fn run_lxqt(hardware: Hardware) -> Result<()> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
     let lxqt = lxqt::parts()?;
@@ -3766,7 +3896,7 @@ fn run_lxqt(cores: Option<usize>) -> Result<()> {
     let offer = new_version(WESTON_OPTIONS, system, &title)?;
     let (system, versions) = install("minux-lxqt", offer, "")?;
     let disk = root().join("disk.img");
-    start(&system, versions, WESTON_OPTIONS, &disk, cores)
+    start(&system, versions, WESTON_OPTIONS, &disk, hardware)
 }
 
 /// Puts a program in `/usr`, with what it needs.
@@ -3782,10 +3912,10 @@ fn add_program(usr: &mut Vec<Entry>, name: &str, program: PathBuf, needs: &str) 
 }
 
 /// Each distro has its own disk, because the settings on it are for that one.
-fn run_distro(file: &Path, cores: Option<usize>) -> Result<()> {
+fn run_distro(file: &Path, hardware: Hardware) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
     let disk = root().join(format!("disk-{}.img", distro_name(file)?));
-    start(&system, versions, options, &disk, cores)
+    start(&system, versions, options, &disk, hardware)
 }
 
 fn start(
@@ -3793,8 +3923,14 @@ fn start(
     versions: usize,
     options: &str,
     disk: &Path,
-    cores: Option<usize>,
+    (cores, gpu): Hardware,
 ) -> Result<()> {
+    // Easton and the shell without windows draw to the bootloader's picture, which is
+    // smaller with a card for virtual machines.
+    let has_desktop = own_programs(options)
+        .iter()
+        .any(|name| DESKTOPS.contains(name));
+    let window = gpu.then(|| shared_window(has_desktop)).transpose()?;
     if !disk.exists() {
         disk::create(disk)?;
         println!("Made an empty disk for Minux: {}", disk.display());
@@ -3804,11 +3940,11 @@ fn start(
         MEMORY,
         cores.unwrap_or_else(usual_cores),
         true,
-        // Easton and the shell without windows draw to the bootloader's picture, which is
-        // smaller with that card.
-        own_programs(options)
-            .iter()
-            .any(|name| DESKTOPS.contains(name)),
+        match has_desktop {
+            _ if gpu => Gpu::Shared,
+            true => Gpu::Flat,
+            false => Gpu::None,
+        },
         &[Drive::writable(disk), Drive::bootable(system)],
     );
     if let Some(zone) = zone::of_this_computer() {
@@ -3841,6 +3977,9 @@ fn start(
                 ]),
         );
     }
+    if let Some(window) = window {
+        qemu.args(["-display", window]);
+    }
     if can_open_windows() {
         println!("Booting Minux. Close its window to quit.");
         if versions > 1 {
@@ -3858,6 +3997,100 @@ fn start(
             .args(["-serial", "chardev:terminal", "-serial", "chardev:terminal"])
             .args(["-monitor", "chardev:terminal"]),
     )
+}
+
+/// QEMU's name for a window that the GPU of this computer draws to.
+fn shared_window(has_desktop: bool) -> Result<&'static str> {
+    if !has_desktop {
+        return Err("--gpu only works with Weston's or labwc's desktop".into());
+    }
+    if !can_open_windows() {
+        return Err("--gpu needs a window, and this terminal can't open any".into());
+    }
+    if !qemu_has("-device", "\"virtio-vga-gl\"") {
+        return Err(
+            "this QEMU can't share the GPU. Fedora has that in the package qemu-device-display-virtio-vga-gl"
+                .into(),
+        );
+    }
+    // It lists one per line. QEMU 8.2 crashes with GTK's window if the driver restarts,
+    // because it draws from the wrong thread then.
+    let windows = [("sdl\n", "sdl,gl=on"), ("gtk\n", "gtk,gl=on")];
+    let found = windows.iter().find(|(name, _)| qemu_has("-display", name));
+    Ok(found.ok_or("this QEMU can't open windows")?.1)
+}
+
+/// Where tests draw in 3D, without a window that anyone sees.
+struct Hidden {
+    display: &'static str,
+    /// A screen that is only in memory, for QEMU's window.
+    screen: Option<(Child, String)>,
+}
+
+impl Hidden {
+    /// None if this computer can't do that.
+    fn find() -> Option<Self> {
+        let mut hidden = Self {
+            display: "egl-headless",
+            screen: None,
+        };
+        if hidden.works() {
+            return Some(hidden);
+        }
+        // That takes a real GPU. Without one, Mesa draws on the CPU, but only for a window.
+        let mut screen = Command::new("Xvfb")
+            .args(["-displayfd", "1", "-screen", "0", "1280x800x24"])
+            .args(["-nolisten", "tcp"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut number = String::new();
+        // It says its number once it's ready.
+        let output = screen.stdout.take().expect("it's a pipe");
+        let read = BufReader::new(output).read_line(&mut number);
+        hidden.display = "sdl,gl=on";
+        hidden.screen = Some((screen, format!(":{}", number.trim())));
+        (read.is_ok() && hidden.works()).then_some(hidden)
+    }
+
+    fn add(&self, qemu: &mut Command) {
+        qemu.args(["-display", self.display]);
+        if let Some((_, name)) = &self.screen {
+            qemu.env("DISPLAY", name)
+                .env("SDL_VIDEODRIVER", "x11")
+                .env_remove("WAYLAND_DISPLAY");
+        }
+    }
+
+    /// Whether QEMU starts like that. It stops before it runs anything.
+    fn works(&self) -> bool {
+        let mut qemu = Command::new("qemu-system-x86_64");
+        qemu.args(["-machine", "q35", "-nodefaults", "-S", "-monitor", "stdio"])
+            .args(["-device", "virtio-vga-gl"]);
+        self.add(&mut qemu);
+        let child = qemu
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(mut child) = child else {
+            return false;
+        };
+        let mut monitor = child.stdin.take().expect("it's a pipe");
+        // If it ended already, its status says so.
+        let _ = writeln!(monitor, "quit");
+        child.wait().is_ok_and(|status| status.success())
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        if let Some((screen, _)) = &mut self.screen {
+            let _ = screen.kill();
+            let _ = screen.wait();
+        }
+    }
 }
 
 /// Runs the Kani proofs, one per CPU at a time.
@@ -3880,6 +4113,12 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
     if name.is_empty() && !qt::is_built() {
         println!("Leaving out the test of Qt. `cargo xtask test qt` builds Qt first.");
         tests.retain(|test| !test.qt_test);
+    }
+    let shares = |test: &&Test| test.gpu == Gpu::Shared;
+    let hidden = tests.iter().any(shares).then(Hidden::find).flatten();
+    if hidden.is_none() && tests.iter().any(shares) {
+        println!("Leaving out the test of 3D. It needs QEMU's virtio-vga-gl, and a GPU or Xvfb.");
+        tests.retain(|test| !shares(test));
     }
     check(Command::new(env!("CARGO")).current_dir(root()).args([
         "test",
@@ -3960,7 +4199,7 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
                         };
                         let cores = cores.filter(|_| !test.fixed_cores);
                         let cores = cores.unwrap_or(test.cores);
-                        results.push((i, run_test(test, &isos[i], cores)));
+                        results.push((i, run_test(test, &isos[i], cores, hidden.as_ref())));
                     }
                 })
             })
@@ -4110,7 +4349,7 @@ fn example_distro(name: &str) -> Result<PathBuf> {
     Ok(disk)
 }
 
-fn run_test(test: &Test, iso: &Path, cores: usize) -> Result<()> {
+fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> Result<()> {
     let disk = iso.with_extension("disk");
     let _ = fs::remove_file(&disk);
     let damaged = iso.with_extension("system");
@@ -4133,7 +4372,7 @@ fn run_test(test: &Test, iso: &Path, cores: usize) -> Result<()> {
         disks.push(Drive::read_only(&system));
     }
     let run = |expected| {
-        boot_test(test, iso, cores, &disks, expected)?;
+        boot_test(test, iso, cores, hidden, &disks, expected)?;
         match test.disk {
             true => disk::check(&disk, test.crashes_disk),
             false => Ok(()),
@@ -4174,6 +4413,7 @@ fn boot_test(
     test: &Test,
     iso: &Path,
     cores: usize,
+    hidden: Option<&Hidden>,
     disks: &[Drive],
     expected: &[&str],
 ) -> Result<()> {
@@ -4191,16 +4431,19 @@ fn boot_test(
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
+    let has_desktop = test
+        .own_programs()
+        .iter()
+        .any(|name| DESKTOPS.contains(name));
     let mut qemu = qemu(
         cd,
         memory,
         cores,
         test.absolute_mouse,
-        test.graphics_card
-            && test
-                .own_programs()
-                .iter()
-                .any(|name| DESKTOPS.contains(name)),
+        match test.gpu {
+            Gpu::None if test.graphics_card && has_desktop => Gpu::Flat,
+            gpu => gpu,
+        },
         disks,
     );
     zone::add(&mut qemu, TEST_ZONE);
@@ -4212,12 +4455,18 @@ fn boot_test(
         let _ = fs::remove_file(&recording);
         sound::add_file(&mut qemu, &recording);
     }
+    match hidden.filter(|_| test.gpu == Gpu::Shared) {
+        // Nobody can watch such a screen over VNC.
+        Some(hidden) => hidden.add(&mut qemu),
+        None => {
+            qemu.args(["-display", "none"])
+                .arg("-vnc")
+                .arg(format!("unix:{}", viewer_socket(iso).display()));
+        }
+    }
     let mut qemu = qemu
         .arg("-qmp")
         .arg(format!("unix:{},server=on,wait=off", socket.display()))
-        .args(["-display", "none"])
-        .arg("-vnc")
-        .arg(format!("unix:{}", viewer_socket(iso).display()))
         .arg("-serial")
         .arg(format!("file:{}", log.display()))
         .arg("-serial")
@@ -4427,16 +4676,19 @@ impl<'a> Drive<'a> {
     }
 }
 
-/// Whether this QEMU has the graphics card for virtual machines. Some systems have it in a
-/// package of its own.
+/// Whether QEMU's help for an option contains this. Some systems have parts of QEMU in
+/// packages of their own.
+fn qemu_has(option: &str, part: &str) -> bool {
+    let output = Command::new("qemu-system-x86_64")
+        .args([option, "help"])
+        .output();
+    output.is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(part))
+}
+
+/// Whether this QEMU has the graphics card for virtual machines.
 fn has_graphics_card() -> bool {
-    static ANSWER: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        let output = Command::new("qemu-system-x86_64")
-            .args(["-device", "help"])
-            .output();
-        output
-            .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("\"virtio-vga\""))
-    });
+    static ANSWER: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| qemu_has("-device", "\"virtio-vga\""));
     *ANSWER
 }
 
@@ -4446,12 +4698,18 @@ fn qemu(
     memory: &str,
     cores: usize,
     absolute_mouse: bool,
-    graphics_card: bool,
+    gpu: Gpu,
     disks: &[Drive],
 ) -> Command {
     let mut command = Command::new("qemu-system-x86_64");
-    if graphics_card && has_graphics_card() {
-        command.args(["-vga", "virtio"]);
+    match gpu {
+        Gpu::Shared => {
+            command.args(["-vga", "none", "-device", "virtio-vga-gl"]);
+        }
+        Gpu::Flat if has_graphics_card() => {
+            command.args(["-vga", "virtio"]);
+        }
+        _ => {}
     }
     command
         .args([
@@ -4574,7 +4832,7 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 /// what it needs. Doom is another one, but not in every image.
 const PROGRAMS: &[&str] = &[
     "snake", "hang", "printenv", "toybox", "ping", "sudo", "service", "curl", "bsdtar", "bsdunzip",
-    "netsurf", "nano", "tree",
+    "netsurf", "nano", "tree", "gpu-test",
 ];
 
 /// Commands that another program does, but with needs of their own.

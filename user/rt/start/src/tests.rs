@@ -176,6 +176,8 @@ fn reads_needs() {
     assert!(!needs.sound && Needs::parse("sound").unwrap().sound);
     assert!(!needs.picker && Needs::parse("picker").unwrap().picker);
     assert_eq!(Needs::parse("picker all"), Err(1));
+    assert!(!needs.gpu && Needs::parse("gpu").unwrap().gpu);
+    assert_eq!(Needs::parse("gpu all"), Err(1));
     assert!(!needs.launcher && Needs::parse("launcher").unwrap().launcher);
     assert_eq!(needs.commands().count(), 0);
     let needs = Needs::parse("commands ls cat").unwrap();
