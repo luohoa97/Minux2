@@ -17,6 +17,7 @@ cargo xtask run blood # with the Blood service instead (x86-64 Linux only)
 cargo xtask test   # boot once per test and check the output and exit code (needs Blood too)
 cargo xtask verify # run the Kani proofs (takes several minutes)
 cargo xtask build  # only build target/images/minux.img
+cargo xtask base   # make the container images that distros start from, see below
 cargo xtask test snake # only the tests with this in their name
 ```
 
@@ -50,6 +51,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/netcard/` | The driver for the network card, which only moves packets |
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `image/` | The files that Minux starts with |
+| `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
 | `user/display/` | The driver for the screen without windows (text and rectangles) |
 | `user/hang/`, `user/printenv/`, `user/ping/` | Hangs, to try Ctrl-C in the shell on, prints the environment variables, and asks other computers to answer |
@@ -183,6 +185,32 @@ The driver in `user/disk/` only moves blocks, and runs once per disk. A disk rea
 - About 16 MB for changes in memory, 4096 files and directories, and 32 programs at a time. One program can use all of that up.
 - Nothing can move between `/var` and `/etc`, only be copied.
 - No links, owners or permission bits. Files that came with the image have no dates.
+
+## Making a distro
+
+A distro of Minux is a container image, made with Podman or Docker outside of this repository. Two commands here do the rest: one makes the images to start from, the other turns yours into a disk that boots.
+
+```sh
+cargo xtask base                                # makes target/minux-base.tar and target/minux-doom.tar
+podman load -i target/minux-base.tar
+podman load -i target/minux-doom.tar            # only if you want Doom
+podman build -t example examples/distro
+rm -f example.tar                               # podman doesn't replace it
+podman save -o example.tar example
+cargo xtask run example.tar                     # or image, to only make the disk
+```
+
+[`examples/distro/`](examples/distro/Containerfile) is a small one. It adds Doom, and has its own name and hostname.
+
+- An image can only have files in `/usr`, `/etc` and `/var`. `/usr` is read-only and checked, like in Minux itself. `/etc` has the default settings, and `/var` what an empty disk starts with.
+- The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
+- `/usr/lib/minux/mode` says what starts: `weston` (the default), `easton`, `console` or `headless`. A distro can't have its own list of services yet, because that list is part of init.
+- `/usr/lib/minux/boot/` has the kernel and what the bootloader loads with it. The running system doesn't see `/usr/lib/minux/`.
+- Only `FROM` and `COPY` work in the `Containerfile`. `RUN` can't, because the programs in the image are for Minux and not for Linux. The image says that it's for Linux anyway, or the tools would refuse to build on it.
+- Minux has no links. A link to a file becomes a copy, which takes no more space, and a link to a directory is an error. Permissions and owners are ignored.
+- Layers can be compressed with gzip, but not with zstd.
+
+A newer image in a file with the same name becomes a new version on the same disk, `target/images/distro-example.img`, with the older ones still in the boot menu. Each distro also has its own `/var` and changes to `/etc`, on `disk-example.img` in this directory.
 
 ## Limits of the shell
 
