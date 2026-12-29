@@ -1,5 +1,5 @@
 console
-memory 2048
+memory
 commands tar
 # Which arguments are files, see user/rt/start/src/arguments.rs. That depends on what tar
 # should do, which has to be a letter: `x`, not `--extract`.

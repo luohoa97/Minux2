@@ -461,6 +461,8 @@ impl Visitor {
             "/large" => ("200 OK", (0..LARGE).map(|i| (i % 251) as u8).collect()),
             // Made with Info-ZIP's `zip`: a directory with two files, one of them compressed.
             "/example.zip" => ("200 OK", include_bytes!("example.zip").to_vec()),
+            // The same files, from `tar c album | xz -9`.
+            "/example.tar.xz" => ("200 OK", include_bytes!("example.tar.xz").to_vec()),
             // Its names lead out of the directory where it's unpacked, except for `good`.
             "/evil.zip" => ("200 OK", include_bytes!("evil.zip").to_vec()),
             "/visits" => {
