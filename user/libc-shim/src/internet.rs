@@ -234,13 +234,19 @@ fn with_stream(number: i32, f: impl FnOnce(&Open, &Stream) -> Result<(), Failure
     result.map_or_else(fail, |()| 0)
 }
 
-/// Programs on this computer can't be reached this way, only others.
+/// With an address on this computer, this leads to the compositor, if the program may
+/// use it.
 ///
 /// # Safety
 /// `address` must have as many bytes as `length` says.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn connect(number: i32, address: *const Address, length: u32) -> i32 {
     let _lock = hold();
+    if let Ok(open) = get(number)
+        && let What::Compositor(client) = &open.what
+    {
+        return client.connect().map_or_else(fail, |()| 0);
+    }
     with_stream(number, |open, stream| {
         if (length as usize) < size_of::<Address>() {
             return Err(Failure::BadArgument);

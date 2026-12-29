@@ -7,10 +7,14 @@
 //! compositor uses the notification it got instead, so that it never waits.
 //!
 //! Where Wayland sends a file descriptor for `wl_shm.create_pool`, the program
-//! asks for as many frames as the pool needs before it sends the request. The
-//! compositor sends no memory for `wl_keyboard.keymap`, because there is no
-//! keymap: keys have their Linux numbers, and modifiers the bits in
-//! [`wayland::protocol::modifier`].
+//! asks for as many frames as the pool needs before it sends the request. Those that
+//! no pool has yet are for the next one. With [`POOL`], a program can say which frames
+//! instead, so it can use them again.
+//!
+//! The other way, the compositor counts what it sent in [`memories_sent`], and the
+//! program gets it with [`RECEIVE`]. That's how it sends a keymap. A program that
+//! doesn't care leaves it there: keys have their Linux numbers, and modifiers the
+//! bits in [`wayland::protocol::modifier`]. Easton has neither of the two calls.
 
 use abi::FRAME_SIZE;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -29,6 +33,14 @@ pub const WAKE: u64 = 3;
 /// only. The first word says what, and the next two depend on that.
 pub const INPUT: u64 = 4;
 
+/// The next pool has these frames of the connection: the first, and how many. The first
+/// frame of all is 0. From then on, new frames only go to pools that this names.
+pub const POOL: u64 = 5;
+/// Copies what the compositor sent next to these frames, and forgets it. As for
+/// [`POOL`], and they must have been asked for. The reply says how large it is, in
+/// bytes. With too few frames, such as none, that's all it does.
+pub const RECEIVE: u64 = 6;
+
 pub const OK: u64 = 0;
 pub const REFUSED: u64 = 1;
 
@@ -46,6 +58,10 @@ pub const POSITION_END: u64 = 1 << 16;
 
 /// One frame for the positions, one for requests, and four for events.
 pub const RING_FRAMES: u64 = 6;
+
+/// Which word of the first frame counts what the compositor sent. The positions of the
+/// rings come before it.
+const SENT: usize = 4;
 
 const FRAME_WORDS: usize = FRAME_SIZE as usize / 4;
 const REQUESTS: Place = Place {
@@ -114,6 +130,15 @@ unsafe fn rings(address: u64) -> (Ring, Ring) {
         words: &all[place.start..place.start + place.words],
     };
     (ring(REQUESTS), ring(EVENTS))
+}
+
+/// How many times the compositor sent memory on this connection.
+///
+/// # Safety
+/// As for [`program_side`], but both can be in use.
+pub unsafe fn memories_sent(address: u64) -> &'static AtomicU32 {
+    // SAFETY: the caller promises that it's mapped, and it's only used like this.
+    unsafe { &*(address as *const AtomicU32).add(SENT) }
 }
 
 /// A program's side of a new connection.

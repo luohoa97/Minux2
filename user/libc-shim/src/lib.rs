@@ -12,6 +12,7 @@
 
 extern crate alloc;
 
+pub mod compositor;
 pub mod connections;
 mod descriptors;
 mod directories;

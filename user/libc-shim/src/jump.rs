@@ -43,3 +43,13 @@ unsafe extern "C" fn _longjmp(_buffer: *const u64, _value: i32) -> ! {
         "jmp [rdi + 56]",
     )
 }
+
+/// The same, since there are no signals.
+///
+/// # Safety
+/// As for [`_longjmp`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn longjmp(buffer: *const u64, value: i32) -> ! {
+    // SAFETY: passed on to the caller.
+    unsafe { _longjmp(buffer, value) }
+}

@@ -7,7 +7,7 @@ use crate::{
     heap::{free, malloc, realloc},
     lock::hold,
     posix::{EINVAL, ENOSYS, errno, output, set_errno, strerror},
-    shared::memfd_create,
+    shared::private_memory,
     stdlib::abort,
 };
 use core::{
@@ -290,7 +290,7 @@ unsafe extern "C" fn fdopen(number: i32, mode: *const c_char) -> *mut Stream {
 #[unsafe(no_mangle)]
 extern "C" fn tmpfile() -> *mut Stream {
     let _lock = hold();
-    let number = memfd_create(c"tmpfile".as_ptr(), 0);
+    let number = private_memory();
     if number < 0 {
         return null_mut();
     }

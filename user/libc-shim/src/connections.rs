@@ -6,11 +6,12 @@
 //! says makes no difference.
 //!
 //! What a program shares for a `wl_shm` pool comes with its next requests, as a
-//! number of shared memory. The other way, memory can't be sent yet. That's only for
-//! keymaps, which Minux's own programs don't need.
+//! number of shared memory. What C code sends the other way, such as a keymap, waits
+//! here until the program asks for a copy.
 
 use crate::{
     Local,
+    compositor::{self, Client},
     descriptors::{Open, What, add, add_new, fail, get},
     events::{ERROR, HANG_UP, IN, OUT},
     files::Failure,
@@ -28,14 +29,16 @@ use alloc::{
     vec::Vec,
 };
 use core::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     ffi::c_void,
     num::NonZeroU32,
+    sync::atomic::Ordering,
 };
 use rt::{
     Extra, Message, Notification, Received, clock,
     compositor::{
-        CONNECT, FRAME, INPUT, OK, REFUSED, RING_FRAMES, Receiver, Sender, WAKE, compositor_side,
+        CONNECT, FRAME, INPUT, OK, POOL, RECEIVE, REFUSED, RING_FRAMES, Receiver, Sender, WAKE,
+        compositor_side, memories_sent,
     },
     loader::add_tables,
     object::{copy, delete, make, make_region, map, reset, unmap},
@@ -50,8 +53,17 @@ const MAX_PROGRAMS: usize = 8;
 /// How much memory each can share, in frames. That's enough for two buffers of 800 by
 /// 600 pixels.
 const SHARED_FRAMES: u64 = 1024;
+/// The same for the one that [`expect`] is about: three buffers for a background of
+/// 1280 by 800 pixels.
+const EXPECTED_FRAMES: u64 = 3072;
+/// The place of that one, after the others.
+const EXPECTED: usize = MAX_PROGRAMS;
 /// How much untyped memory [`allow`] takes, in frames, with some for page tables.
-pub const MEMORY: u64 = MAX_PROGRAMS as u64 * (SHARED_FRAMES + 1) + 32;
+pub const MEMORY: u64 = MAX_PROGRAMS as u64 * (SHARED_FRAMES + 1) + EXPECTED_FRAMES + 1 + 48;
+/// How much C code can send that the program didn't take yet. Programs in Rust never do.
+const MOST_SENT: usize = 16;
+/// How many pools a program can name before it sends requests for them.
+const MOST_POOLS: usize = 32;
 
 /// Nothing else in a program uses addresses from here on, up to the end of the last
 /// program's memory.
@@ -85,6 +97,19 @@ enum State {
 
 static SLOTS: Local<Vec<Slot>> = Local::new(Vec::new());
 
+fn address(slot: usize, page: u64) -> u64 {
+    START + (slot as u64 * SHARED_FRAMES + page) * FRAME_SIZE
+}
+
+/// How many frames there can be.
+fn room(slot: usize) -> u64 {
+    if slot == EXPECTED {
+        EXPECTED_FRAMES
+    } else {
+        SHARED_FRAMES
+    }
+}
+
 /// The memory that a program shares. It stays until nothing here uses it, which can
 /// be long after the connection is closed.
 pub struct Area {
@@ -94,14 +119,18 @@ pub struct Area {
 
 impl Area {
     fn address(&self, page: u64) -> u64 {
-        START + (self.slot as u64 * SHARED_FRAMES + page) * FRAME_SIZE
+        address(self.slot, page)
+    }
+
+    fn room(&self) -> u64 {
+        room(self.slot)
     }
 
     /// Makes one more frame, and returns its handle.
     fn add_frame(&self) -> Option<u64> {
         let (space, _) = heap::source();
         let page = self.frames.get();
-        if page == SHARED_FRAMES {
+        if page == self.room() {
             return None;
         }
         let region = SLOTS.with(|slots| slots[self.slot].region);
@@ -132,12 +161,17 @@ impl Drop for Area {
 /// Another program that is connected.
 pub struct Connection {
     badge: u64,
-    notification: Notification,
+    /// There is none while it's only [expected](expect).
+    notification: Cell<Option<Notification>>,
     /// There are none until the program has the first frames.
     rings: RefCell<Option<(Receiver, Sender)>>,
-    area: Rc<Area>,
-    /// The first frame that nobody here has got yet.
-    next_pool: Cell<u64>,
+    area: OnceCell<Rc<Area>>,
+    /// The first frame that nobody here has got yet, until the program names a pool.
+    next_pool: Cell<Option<u64>>,
+    /// The first frame and the number of frames of pools that the program named.
+    pools: RefCell<Vec<(u64, u64)>>,
+    /// What C code sent.
+    sent: RefCell<VecDeque<Rc<Memory>>>,
     incoming: RefCell<Queue>,
     /// Events that the ring had no room for.
     outgoing: RefCell<Vec<u32>>,
@@ -146,7 +180,9 @@ pub struct Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        let _ = delete(self.notification.0);
+        if let Some(notification) = self.notification.get() {
+            let _ = delete(notification.0);
+        }
     }
 }
 
@@ -183,12 +219,17 @@ impl Connection {
             return;
         }
         let mut with = Vec::new();
-        let (first, end) = (self.next_pool.get(), self.area.frames.get());
-        if first < end {
-            self.next_pool.set(end);
-            let start = self.area.address(first) as *mut u8;
-            let size = ((end - first) * FRAME_SIZE) as usize;
-            let memory = Memory::of_program(start, size, self.area.clone());
+        let area = self.area.get().expect("the rings are in there");
+        let mut pools = core::mem::take(&mut *self.pools.borrow_mut());
+        let end = area.frames.get();
+        if let Some(first) = self.next_pool.get().filter(|first| *first < end) {
+            self.next_pool.set(Some(end));
+            pools.push((first, end - first));
+        }
+        for (first, count) in pools {
+            let start = area.address(first) as *mut u8;
+            let size = (count * FRAME_SIZE) as usize;
+            let memory = Memory::of_program(start, size, area.clone());
             with.push(Rc::new(Open::new(
                 What::Memory(Rc::new(memory)),
                 true,
@@ -211,7 +252,7 @@ impl Connection {
     }
 
     /// Takes all of it, or nothing if there is still something from before.
-    pub fn send(&self, from: &[&[u8]]) -> Result<usize, Failure> {
+    pub fn send(&self, from: &[&[u8]], with: &[Rc<Open>]) -> Result<usize, Failure> {
         self.push();
         if self.is_gone.get() {
             return Err(Failure::Disconnected);
@@ -224,10 +265,61 @@ impl Connection {
         if !rest.is_empty() {
             return Err(Failure::BadArgument);
         }
+        for open in with {
+            let What::Memory(memory) = &open.what else {
+                return Err(Failure::NotSupported);
+            };
+            self.send_memory(memory.clone());
+        }
         let words = words.iter().map(|word| u32::from_le_bytes(*word));
         self.outgoing.borrow_mut().extend(words);
         self.push();
         Ok(bytes.len())
+    }
+
+    /// The program sees the count before the message that this belongs to.
+    fn send_memory(&self, memory: Rc<Memory>) {
+        let mut sent = self.sent.borrow_mut();
+        // Whoever takes nothing doesn't miss it either.
+        if self.rings.borrow().is_none() || sent.len() == MOST_SENT {
+            return;
+        }
+        sent.push_back(memory);
+        let area = self.area.get().expect("the rings are in there");
+        // SAFETY: that's where the rings are, and they stay as long as the area.
+        let count = unsafe { memories_sent(area.address(0)) };
+        count.fetch_add(1, Ordering::Release);
+    }
+
+    /// Whether the program can say that these frames are for something.
+    fn owns(&self, first: u64, count: u64) -> bool {
+        let end = self.area.get().map_or(0, |area| area.frames.get());
+        first >= RING_FRAMES && first.checked_add(count).is_some_and(|last| last <= end)
+    }
+
+    fn name_pool(&self, first: u64, count: u64) -> bool {
+        let mut pools = self.pools.borrow_mut();
+        if count == 0 || !self.owns(first, count) || pools.len() == MOST_POOLS {
+            return false;
+        }
+        self.next_pool.set(None);
+        pools.push((first, count));
+        true
+    }
+
+    /// Returns the size of what C code sent first, after copying it to these frames if
+    /// it fits.
+    fn give(&self, first: u64, count: u64) -> Option<u64> {
+        let mut sent = self.sent.borrow_mut();
+        let memory = sent.front()?;
+        let size = memory.size();
+        if count * FRAME_SIZE < size as u64 {
+            return Some(size as u64);
+        }
+        let area = self.area.get().filter(|_| self.owns(first, count))?;
+        memory.copy_to(area.address(first) as *mut u8);
+        sent.pop_front();
+        Some(size as u64)
     }
 
     /// Moves as many whole messages as possible to the ring.
@@ -260,7 +352,8 @@ impl Connection {
     /// using that is the only way to find out. A program that wakes up for nothing
     /// goes back to sleep.
     fn is_there(&self) {
-        if self.notification.notify().is_err() {
+        let notification = self.notification.get();
+        if notification.is_some_and(|notification| notification.notify().is_err()) {
             self.is_gone.set(true);
         }
     }
@@ -270,6 +363,8 @@ struct Listening {
     endpoint: u64,
     /// The badge of the input driver.
     driver: u64,
+    /// The badge that [`expect`] is about.
+    expected: Option<u64>,
     /// What it said, and the end of a socket that shows it to C code.
     input: Rc<RefCell<Queue>>,
     input_end: Weak<Open>,
@@ -284,25 +379,31 @@ struct Listening {
 static LISTENING: Local<Option<Listening>> = Local::new(None);
 
 /// Lets C code listen. `endpoint` is this program's own, and `driver` the badge of
-/// the input driver. Takes [`MEMORY`] from the C library's memory.
-pub fn allow(endpoint: u64, driver: u64) -> Result<(), Error> {
+/// the input driver. `expected` is the badge of the program that [`expect`] waits for,
+/// if any. Takes [`MEMORY`] from the C library's memory.
+pub fn allow(endpoint: u64, driver: u64, expected: Option<u64>) -> Result<(), Error> {
     let (space, memory) = heap::source();
     let mut slots = Vec::new();
-    for slot in 0..MAX_PROGRAMS as u64 {
+    let count = if expected.is_some() {
+        EXPECTED + 1
+    } else {
+        EXPECTED
+    };
+    for slot in 0..count {
         slots.push(Slot {
-            region: make_region(memory, SHARED_FRAMES + 1)?,
+            region: make_region(memory, room(slot) + 1)?,
             state: State::Free,
         });
         // The page tables stay when the frames go. Each covers 512 pages.
-        for page in (0..SHARED_FRAMES).step_by(512) {
-            let address = START + (slot * SHARED_FRAMES + page) * FRAME_SIZE;
-            add_tables(memory, space, address)?;
+        for page in (0..room(slot)).step_by(512) {
+            add_tables(memory, space, address(slot, page))?;
         }
     }
     SLOTS.with(|all| *all = slots);
     let listening = Listening {
         endpoint,
         driver,
+        expected,
         input: Rc::default(),
         input_end: Weak::new(),
         all: Vec::new(),
@@ -322,46 +423,76 @@ impl Listening {
             .find(|c| c.badge == badge && !c.is_gone.get())
     }
 
-    /// Returns a handle for the new connection.
-    fn connect(&mut self, notification: u64) -> Result<Option<u64>, Error> {
-        let slot = SLOTS.with(|slots| {
-            let slot = slots.iter().position(|slot| slot.state == State::Free)?;
-            slots[slot].state = State::Used;
-            Some(slot)
-        });
-        let Some(slot) = slot else {
-            delete(notification)?;
-            return Ok(None);
-        };
+    /// Adds a connection that no program has yet.
+    fn add_connection(&mut self) -> Rc<Connection> {
         self.connections += 1;
-        // Nobody else can use it, because it changes with each connection.
-        let badge = CONNECTION | self.connections;
-        self.all.push(Rc::new(Connection {
-            badge,
-            notification: Notification(notification),
+        let connection = Rc::new(Connection {
+            // Nobody else can use it, because it changes with each connection.
+            badge: CONNECTION | self.connections,
+            notification: Cell::new(None),
             rings: RefCell::new(None),
-            area: Rc::new(Area {
-                slot,
-                frames: Cell::new(0),
-            }),
-            next_pool: Cell::new(RING_FRAMES),
+            area: OnceCell::new(),
+            next_pool: Cell::new(Some(RING_FRAMES)),
+            pools: RefCell::default(),
+            sent: RefCell::default(),
             incoming: RefCell::default(),
             outgoing: RefCell::default(),
             is_gone: Cell::new(false),
-        }));
-        copy(self.endpoint, rights::SEND | rights::GRANT, badge).map(Some)
+        });
+        self.all.push(connection.clone());
+        connection
+    }
+
+    /// Returns a handle for the new connection. `caller` is who asks.
+    fn connect(&mut self, caller: u64, notification: u64) -> Result<Option<u64>, Error> {
+        let is_expected = self.expected == Some(caller);
+        let waiting = |c: &&Rc<Connection>| c.notification.get().is_none() && !c.is_gone.get();
+        let waiting = self.all.iter().find(waiting).cloned();
+        let slot = SLOTS.with(|slots| {
+            let mut free = (0..slots.len()).filter(|slot| slots[*slot].state == State::Free);
+            let slot = free.find(|slot| (*slot == EXPECTED) == is_expected)?;
+            if !is_expected || waiting.is_some() {
+                slots[slot].state = State::Used;
+                return Some(slot);
+            }
+            None
+        });
+        let Some(slot) = slot else {
+            // It can try again when what is left of the last one is gone.
+            delete(notification)?;
+            return Ok(None);
+        };
+        let connection = match waiting {
+            Some(connection) if is_expected => connection,
+            _ => self.add_connection(),
+        };
+        connection
+            .notification
+            .set(Some(Notification(notification)));
+        let frames = Cell::new(0);
+        let area = connection.area.set(Rc::new(Area { slot, frames }));
+        assert!(area.is_ok(), "it had no notification, so it's new");
+        copy(
+            self.endpoint,
+            rights::SEND | rights::GRANT,
+            connection.badge,
+        )
+        .map(Some)
     }
 
     fn add_frame(&mut self, badge: u64) -> Option<u64> {
         let connection = self.find(badge)?.clone();
-        let frame = connection.area.add_frame()?;
-        if connection.area.frames.get() == RING_FRAMES {
+        let area = connection.area.get()?.clone();
+        let frame = area.add_frame()?;
+        if area.frames.get() == RING_FRAMES {
             // SAFETY: the frames were just mapped, one after the other. They stay as
             // long as the connection has the area, and are used for nothing else,
             // since pools only get later ones.
-            let rings = unsafe { compositor_side(connection.area.address(0)) };
+            let rings = unsafe { compositor_side(area.address(0)) };
             *connection.rings.borrow_mut() = Some(rings);
-            self.new.push_back(connection);
+            if area.slot != EXPECTED {
+                self.new.push_back(connection);
+            }
         }
         Some(frame)
     }
@@ -371,10 +502,12 @@ impl Listening {
         let mut unused = request.capability;
         // A capability for the caller, and the rights to pass on.
         let mut send = None;
+        let mut size = 0;
+        let [first, second, ..] = request.message.words;
         let done = match request.message.label {
             CONNECT if badge & CONNECTION == 0 => match unused.take() {
                 Some(notification) => {
-                    let connection = self.connect(notification)?;
+                    let connection = self.connect(badge, notification)?;
                     send = connection.map(|connection| (connection, rights::SEND));
                     connection.is_some()
                 }
@@ -392,6 +525,14 @@ impl Listening {
                 }
                 None => false,
             },
+            POOL => self
+                .find(badge)
+                .is_some_and(|connection| connection.name_pool(first, second)),
+            RECEIVE => {
+                let given = self.find(badge).and_then(|c| c.give(first, second));
+                size = given.unwrap_or(0);
+                given.is_some()
+            }
             INPUT if badge == self.driver => {
                 let words = request.message.words.iter();
                 let bytes: Vec<u8> = words.flat_map(|word| word.to_le_bytes()).collect();
@@ -409,7 +550,7 @@ impl Listening {
         }
         let answer = Message {
             label: if done { OK } else { REFUSED },
-            ..Message::default()
+            words: [size, 0, 0, 0],
         };
         let extra = Extra {
             send,
@@ -439,7 +580,9 @@ impl Listening {
         }
         // `accept` can still return it, or C code has it open.
         self.all.retain(|connection| {
-            let is_starting = connection.rings.borrow().is_none() && !connection.is_gone.get();
+            let is_starting = connection.notification.get().is_some()
+                && connection.rings.borrow().is_none()
+                && !connection.is_gone.get();
             is_starting || Rc::strong_count(connection) > 1
         });
         SLOTS.with(|slots| {
@@ -476,7 +619,7 @@ pub fn wait_for_others(limit: Option<u64>) {
     let limit = limit.unwrap_or(CHECK_EVERY);
     LISTENING.with(|listening| match listening {
         // Nobody can reach this program, so it can wait for everything else at once.
-        None => news::wait(limit),
+        None => news::wait(compositor::tidy(Some(limit)).unwrap_or(limit)),
         Some(this) => {
             // It can't wait for calls and for the network at once.
             let retry = if this.is_sending() || internet::is_used() {
@@ -501,6 +644,16 @@ pub fn look_at_others() {
             }
         }
     });
+}
+
+/// Makes the socket for the program that [`allow`] was told to expect, before that
+/// connects. It never comes from `accept`, so C code can tell that it's the one.
+/// Returns -1 if there is no such program.
+pub fn expect() -> i32 {
+    LISTENING.with(|listening| match listening {
+        Some(this) if this.expected.is_some() => add_new(What::Program(this.add_connection()), 0),
+        _ => fail(Failure::NotPermitted),
+    })
 }
 
 /// Whether someone waits for `accept`.
@@ -532,10 +685,16 @@ extern "C" fn socket(family: i32, kind: i32, protocol: i32) -> i32 {
     if family == internet::AF_INET {
         return internet::socket(kind, protocol);
     }
-    if family != AF_UNIX || LISTENING.with(|this| this.is_none()) {
+    if family != AF_UNIX {
         return fail(Failure::WrongFamily);
     }
-    add_new(What::Listener, 0)
+    if LISTENING.with(|this| this.is_some()) {
+        add_new(What::Listener, kind)
+    } else if compositor::is_granted() {
+        add_new(What::Compositor(Client::default()), kind)
+    } else {
+        fail(Failure::WrongFamily)
+    }
 }
 
 /// Runs only for a socket that can listen.

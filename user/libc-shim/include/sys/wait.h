@@ -1,6 +1,8 @@
 /* Part of Minux's C library. */
 #pragma once
 
+#include <signal.h>
+
 #include <sys/types.h>
 
 #define WNOHANG 1

@@ -1,0 +1,21 @@
+[package]
+name = "libpng"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND libpng-2.0"
+publish.workspace = true
+links = "png"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+libc-shim = { path = "../libc-shim" }
+zlib = { path = "../zlib" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

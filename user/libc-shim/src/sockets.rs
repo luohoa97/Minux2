@@ -292,7 +292,8 @@ unsafe fn send_message(number: i32, message: &Envelope, flags: i32) -> Result<us
         .collect();
     match &open.what {
         What::Socket(socket) => socket.send(&open, &from, with, flags & MSG_DONTWAIT != 0),
-        What::Program(program) => program.send(&from),
+        What::Program(program) => program.send(&from, &with),
+        What::Compositor(client) => client.send(&open, &from, &with, flags & MSG_DONTWAIT != 0),
         What::Stream(stream) => stream.write(&open, &from.concat(), flags & MSG_DONTWAIT == 0),
         _ => Err(Failure::NotSocket),
     }
@@ -338,6 +339,7 @@ unsafe fn receive_message(
     let (count, came) = match &open.what {
         What::Socket(socket) => socket.receive(&open, &mut to, flags & MSG_DONTWAIT != 0)?,
         What::Program(program) => program.receive(&mut to)?,
+        What::Compositor(client) => client.receive(&open, &mut to, flags & MSG_DONTWAIT != 0)?,
         What::Stream(stream) => {
             let waits = flags & MSG_DONTWAIT == 0;
             // The others may stay empty.
@@ -438,7 +440,14 @@ unsafe extern "C" fn getsockopt(
     const SO_ERROR: i32 = 4;
     const SO_PEERCRED: i32 = 17;
     let error = match get(number) {
-        Ok(open) if matches!(open.what, What::Socket(_) | What::Program(_)) => 0,
+        Ok(open)
+            if matches!(
+                open.what,
+                What::Socket(_) | What::Program(_) | What::Compositor(_)
+            ) =>
+        {
+            0
+        }
         Ok(open) => match &open.what {
             What::Stream(stream) if option == SO_ERROR => stream.error(),
             What::Stream(_) => return set_errno(EINVAL),

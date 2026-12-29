@@ -52,6 +52,8 @@ const HEADLESS_OPTIONS: &str = "argument=21";
 const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "128M";
+/// Weston and its panel keep several pictures as large as the screen.
+const WESTON_MEMORY: &str = "192M";
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
@@ -167,12 +169,13 @@ impl Test {
         self.as_run || self.versions
     }
 
-    /// The large program that only the image of this test has, if any.
-    fn own_program(&self) -> Option<&'static str> {
+    /// The large programs that only the image of this test has.
+    fn own_programs(&self) -> &'static [&'static str] {
         match self.name.split('-').next() {
-            Some("c") => Some(C_TESTS),
-            Some("weston") => Some(WESTON),
-            _ => (self.options == WESTON_OPTIONS).then_some(WESTON),
+            Some("c") => C_TESTS,
+            Some("weston") => WESTON,
+            _ if self.options == WESTON_OPTIONS => WESTON,
+            _ => &[],
         }
     }
 }
@@ -614,7 +617,7 @@ const TESTS: &[Test] = &[
     Test {
         name: "run",
         options: WESTON_OPTIONS,
-        steps: &[Window(316, 165, "sh> _"), Quit],
+        steps: &[Window(316, 151, "sh> _"), Quit],
         doom: true,
         ..Test::AS_RUN
     },
@@ -957,32 +960,40 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             // The desktop shell picks places at random, but always the same ones.
-            Window(316, 165, "Type help for a list of commands.\nsh> _"),
-            Pixel(20, 20, 0x2b_3a_4a),
+            Window(316, 151, "Type help for a list of commands.\nsh> _"),
+            // The panel, with the icon of its only button, and the background.
+            Pixel(600, 16, 0x29_27_26),
+            Pixel(20, 20, 0x55_55_55),
+            Pixel(600, 700, 0x8a_84_81),
             // A white part of the pointer.
             Move(-1000, -1000),
             Pixel(1, 2, 0xff_ff_ff),
             Move(1000, 1000),
-            Pixel(1, 2, 0x2b_3a_4a),
+            Pixel(1, 2, 0x2e_2c_2b),
+            // The panel notices a click. It can't start anything yet.
+            Move(-1259, -783),
+            Button(true),
+            Button(false),
+            Log("fork failed: "),
             // Drags the window by its title. The program asks for that itself, so it's
             // sure to have started once the program shows a later key.
-            Move(-589, -647),
+            Move(670, 122),
             Button(true),
             Keys("e"),
-            Window(316, 165, "sh> e_"),
+            Window(316, 151, "sh> e_"),
             Move(150, 80),
-            Window(466, 245, "sh> e_"),
+            Window(466, 231, "sh> e_"),
             Button(false),
             Move(1000, 1000),
             Keys("c h o spc shift-h i ret"),
-            Window(466, 245, "sh> echo Hi\nHi\nsh> _"),
+            Window(466, 231, "sh> echo Hi\nHi\nsh> _"),
             Keys("s n a k e spc 1 2 4 ret"),
-            Window(438, 160, "Score: 0     Best: 0     Arrows or WASD steer"),
+            Window(438, 226, "Score: 0     Best: 0     Arrows or WASD steer"),
             // Only the window in front gets keys.
             Keys("up"),
-            Window(438, 160, "Score: 1     Best: 1     Game over"),
+            Window(438, 226, "Score: 1     Best: 1     Game over"),
             Keys("q"),
-            Window(466, 245, "sh> snake 124\nsh> _"),
+            Window(466, 231, "sh> snake 124\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -997,15 +1008,15 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: ps2 is ready"),
             Move(1000, 1000),
-            Window(316, 165, "sh> _"),
+            Window(316, 151, "sh> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
-            Pixel(778, 466, 0x28_54_1c),
+            Pixel(778, 498, 0x28_54_1c),
             Keys("esc ret ret ret"),
-            Pixel(778, 498, 0x80_01_01),
+            Pixel(778, 530, 0x80_01_01),
             Keys("f10"),
             Keys("y"),
-            Window(316, 165, "sh> doom\nsh> _"),
+            Window(316, 151, "sh> doom\nsh> _"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
@@ -1428,12 +1439,12 @@ fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     let weston = options == WESTON_OPTIONS;
     // The others don't have windows.
     let doom = weston || options == EASTON_OPTIONS;
-    let more: &[_] = if weston { &[WESTON] } else { &[] };
+    let more = if weston { WESTON } else { &[] };
     build_guest(options == BLOOD_OPTIONS, doom, more)?;
     // In the person's own time zone, which only this knows.
     let date = Command::new("date").arg("+%Y-%m-%d %H:%M:%S").output()?;
     let title = format!("Minux from {}", str::from_utf8(&date.stdout)?.trim());
-    let own = weston.then_some(WESTON);
+    let own = if weston { WESTON } else { &[] };
     install(name, options, doom, own, usr(doom)?, &title, "")
 }
 
@@ -1555,8 +1566,8 @@ fn test(name: &str) -> Result<()> {
     ]))?;
     let doom = tests.iter().any(|test| test.doom);
     let mut more = vec![C_TESTS, WESTON];
-    more.retain(|program| tests.iter().any(|test| test.own_program() == Some(program)));
-    build_guest(true, doom, &more)?;
+    more.retain(|programs| tests.iter().any(|test| test.own_programs() == *programs));
+    build_guest(true, doom, &more.concat())?;
     make_system_disk(doom)?;
     let isos = tests
         .iter()
@@ -1566,7 +1577,7 @@ fn test(name: &str) -> Result<()> {
                 true => test_disk(&name, test),
                 false => {
                     let trusted = test.trusts_fake.then(internet::authority);
-                    image(&name, test.options, test.doom, test.own_program(), trusted)
+                    image(&name, test.options, test.doom, test.own_programs(), trusted)
                 }
             }
         })
@@ -1631,7 +1642,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
                 contents.extend(change.as_bytes());
             }
         }
-        let own = test.own_program();
+        let own = test.own_programs();
         // So that the test sees the menu.
         let settings = "serial: yes\n";
         install(name, test.options, test.doom, own, usr, title, settings)
@@ -1692,7 +1703,11 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
         fs::write(log, "")?;
     }
     let socket = control_socket(iso);
-    let memory = if test.as_run { MEMORY } else { TEST_MEMORY };
+    let memory = match test.own_programs() {
+        _ if test.as_run => MEMORY,
+        programs if programs == WESTON => WESTON_MEMORY,
+        _ => TEST_MEMORY,
+    };
     let cd = (!test.is_installed()).then_some(iso);
     let mut qemu = qemu(cd, memory, test.absolute_mouse, disks);
     let _internet = test
@@ -1922,8 +1937,9 @@ const EMBEDDED: &[&str] = &[
 const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 
 /// These are only in the images of their own tests, because they're large.
-const C_TESTS: &str = "ctests";
-const WESTON: &str = "weston";
+const C_TESTS: &[&str] = &["ctests"];
+/// The compositor, and its program for the panel and the background.
+const WESTON: &[&str] = &["weston", "weston-panel"];
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
@@ -2313,7 +2329,7 @@ fn install(
     name: &str,
     options: &str,
     doom: bool,
-    own: Option<&str>,
+    own: &[&str],
     usr: Vec<Entry>,
     title: &str,
     more_settings: &str,
@@ -2405,7 +2421,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
 fn boot_files(
     name: &str,
     doom: bool,
-    own: Option<&str>,
+    own: &[&str],
     trusted: Option<&str>,
     list: &str,
 ) -> Result<Vec<String>> {
@@ -2441,10 +2457,10 @@ fn boot_files(
         fs::copy(source, files.join("boot").join(&needs))?;
         modules.push(needs);
     }
-    if let Some(name) = own {
+    for name in own {
         let program = target.join(TARGET).join("release").join(name);
         fs::copy(program, files.join("boot").join(name))?;
-        modules.push(name.to_owned());
+        modules.push(name.to_string());
     }
     Ok(modules)
 }
@@ -2454,7 +2470,7 @@ fn image(
     name: &str,
     options: &str,
     doom: bool,
-    own: Option<&str>,
+    own: &[&str],
     trusted: Option<&str>,
 ) -> Result<PathBuf> {
     let list = fs::read_to_string(system_disk().with_file_name(USR_LIST))?;

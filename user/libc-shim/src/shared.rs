@@ -2,6 +2,7 @@
 
 use crate::{
     Local,
+    compositor::{self, Pages},
     connections::Area,
     descriptors::{What, add_new, get},
     files::Failure,
@@ -15,6 +16,8 @@ use core::{
     ptr::{self, null_mut},
 };
 
+const PAGE: usize = 4096;
+
 pub struct Memory {
     start: Cell<*mut u8>,
     /// How much there is. More than its size, so that it can grow without moving.
@@ -22,8 +25,27 @@ pub struct Memory {
     size: Cell<usize>,
     /// What can't be done any more, as `F_SEAL_` bits.
     seals: Cell<i32>,
-    /// If another program shares it, what keeps it there.
-    area: Option<Rc<Area>>,
+    source: Source,
+}
+
+/// Where memory comes from, and with that who else can use it.
+enum Source {
+    /// Only this program.
+    Heap,
+    /// A program that connected to this one. It can't change its size.
+    Program { _area: Rc<Area> },
+    /// The compositor can use it too.
+    Compositor(Rc<Pages>),
+}
+
+impl Source {
+    fn allocate(&self, length: usize) -> Option<*mut u8> {
+        match self {
+            Self::Heap => zeroed_pages(length),
+            Self::Program { .. } => None,
+            Self::Compositor(pages) => pages.allocate(length),
+        }
+    }
 }
 
 // `F_SEAL_`.
@@ -36,13 +58,13 @@ const WRITE: i32 = 8;
 static MAPPINGS: Local<Vec<(usize, Rc<Memory>)>> = Local::new(Vec::new());
 
 impl Memory {
-    const fn new() -> Self {
+    const fn new(source: Source) -> Self {
         Self {
             start: Cell::new(null_mut()),
             room: Cell::new(0),
             size: Cell::new(0),
             seals: Cell::new(0),
-            area: None,
+            source,
         }
     }
 
@@ -53,7 +75,28 @@ impl Memory {
             room: Cell::new(size),
             size: Cell::new(size),
             seals: Cell::new(0),
-            area: Some(area),
+            source: Source::Program { _area: area },
+        }
+    }
+
+    /// Memory that the compositor has, too.
+    pub fn shared(start: *mut u8, size: usize, pages: Rc<Pages>) -> Self {
+        Self {
+            start: Cell::new(start),
+            room: Cell::new(size.next_multiple_of(PAGE)),
+            size: Cell::new(size),
+            seals: Cell::new(0),
+            source: Source::Compositor(pages),
+        }
+    }
+
+    /// Where it is, if it's part of these.
+    pub fn start_in(&self, pages: &Rc<Pages>) -> Option<*mut u8> {
+        match &self.source {
+            Source::Compositor(own) if Rc::ptr_eq(own, pages) && self.size() > 0 => {
+                Some(self.start.get())
+            }
+            _ => None,
         }
     }
 
@@ -62,7 +105,7 @@ impl Memory {
     }
 
     pub fn resize(&self, size: usize) -> Result<(), Failure> {
-        if self.area.is_some() {
+        if matches!(self.source, Source::Program { .. }) {
             return Err(Failure::BadArgument);
         }
         let old = self.size.get();
@@ -77,9 +120,14 @@ impl Memory {
                 // it large enough first is what works.
                 return Err(Failure::NoMemory);
             }
-            let room = size.checked_next_power_of_two().ok_or(Failure::NoMemory)?;
-            let room = room.max(4096);
-            let new = zeroed_pages(room).ok_or(Failure::NoMemory)?;
+            // More than it needs lets it grow in place. The compositor only has room for
+            // the size that pictures really have.
+            let room = match (&self.source, old) {
+                (Source::Compositor(_), 0) => size.checked_next_multiple_of(PAGE),
+                _ => size.checked_next_power_of_two(),
+            };
+            let room = room.ok_or(Failure::NoMemory)?.max(PAGE);
+            let new = self.source.allocate(room).ok_or(Failure::NoMemory)?;
             if old > 0 {
                 // SAFETY: both have that much, and the new one is separate.
                 unsafe { ptr::copy_nonoverlapping(start, new, old) };
@@ -108,8 +156,12 @@ impl Memory {
     }
 
     fn release(&self) {
-        if self.room.get() > 0 && self.area.is_none() {
-            release_pages(self.start.get(), self.room.get());
+        let (start, room) = (self.start.get(), self.room.get());
+        match &self.source {
+            _ if room == 0 => {}
+            Source::Heap => release_pages(start, room),
+            Source::Program { .. } => {}
+            Source::Compositor(pages) => pages.give_back(start, room),
         }
     }
 
@@ -121,6 +173,12 @@ impl Memory {
             unsafe { ptr::copy(self.start.get().add(from), to.as_mut_ptr(), count) };
         }
         count
+    }
+
+    /// Copies all of it to memory that another program can write to.
+    pub fn copy_to(&self, to: *mut u8) {
+        // SAFETY: the caller has that much room there, and it isn't part of this.
+        unsafe { ptr::copy_nonoverlapping(self.start.get(), to, self.size.get()) };
     }
 
     pub fn write(&self, at: usize, from: &[u8]) -> Result<usize, Failure> {
@@ -170,9 +228,15 @@ pub fn unmap(start: usize) -> bool {
 
 /// The name is only for people who debug.
 #[unsafe(no_mangle)]
-pub extern "C" fn memfd_create(_name: *const c_char, _flags: u32) -> i32 {
+extern "C" fn memfd_create(_name: *const c_char, _flags: u32) -> i32 {
     let _lock = hold();
-    add_new(What::Memory(Rc::new(Memory::new())), 0)
+    let source = compositor::pages().map_or(Source::Heap, Source::Compositor);
+    add_new(What::Memory(Rc::new(Memory::new(source))), 0)
+}
+
+/// The same, but nobody else ever sees it.
+pub fn private_memory() -> i32 {
+    add_new(What::Memory(Rc::new(Memory::new(Source::Heap))), 0)
 }
 
 /// Shared memory is the same everywhere at once.

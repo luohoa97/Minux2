@@ -5,8 +5,9 @@
 //! Programs reach it through [`libc_shim::connections`], and what it would load from
 //! files is built in, see [`MODULES`].
 //!
-//! The argument is the badge of the input driver. Nobody else can say that a key was
-//! pressed.
+//! The lower half of the argument is the badge of the input driver. Nobody else can say
+//! that a key was pressed. The upper half is the badge of the program for the panel and
+//! the background, see `panel.c`.
 //!
 //! `config/generated/` has what `wayland-scanner` 1.26.0 makes from the protocols of
 //! Weston and of wayland-protocols 1.47, with `server-header` and `private-code`.
@@ -59,11 +60,6 @@ unsafe extern "C" {
         count: *mut c_int,
         arguments: *mut *mut c_char,
     ) -> c_int;
-    fn minux_background_init(
-        compositor: *mut c_void,
-        count: *mut c_int,
-        arguments: *mut *mut c_char,
-    ) -> c_int;
 }
 
 /// Where Weston finds its settings, only in the memory of this program.
@@ -86,11 +82,6 @@ static MODULES: &[Symbol] = &[
         name: "wet_shell_init",
         address: wet_shell_init as *const c_void,
     },
-    Symbol {
-        module: "background.so",
-        name: "wet_module_init",
-        address: minux_background_init as *const c_void,
-    },
 ];
 
 fn main(argument: usize) -> u64 {
@@ -103,14 +94,15 @@ fn main(argument: usize) -> u64 {
     }
 }
 
-fn run(driver: u64) -> Result<i32, Error> {
+fn run(argument: u64) -> Result<i32, Error> {
+    let (driver, panel) = (argument & 0xffff_ffff, argument >> 32);
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { libc_shim::init(SPACE, MEMORY, print) }?;
     let size = screen(SCREEN)?;
     let pixels = Pixels::map_pictures(SCREEN, SPACE, MEMORY, PICTURES)?;
     let flipper = Flipper::new(FLIP_PORTS, &pixels)?;
     DISPLAY.0.replace(Some((pixels, flipper)));
-    connections::allow(ENDPOINT, driver)?;
+    connections::allow(ENDPOINT, driver, Some(panel))?;
     modules::set(MODULES);
     files::add(config!(), include_bytes!("../weston.ini")).map_err(|_| Error::OutOfMemory)?;
     xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
@@ -122,7 +114,6 @@ fn run(driver: u64) -> Result<i32, Error> {
         "--backend=headless",
         "--renderer=pixman",
         "--shell=desktop",
-        "--modules=background.so",
         concat!("--config=", config!()),
         // Nothing could turn the screen off.
         "--idle-time=0",
@@ -196,6 +187,12 @@ extern "C" fn minux_show(picture: c_int) {
         // It has the ports, so nothing can go wrong.
         let _ = flipper.show(picture as usize);
     }
+}
+
+/// See [`connections::expect`].
+#[unsafe(no_mangle)]
+extern "C" fn minux_expect_panel() -> c_int {
+    connections::expect()
 }
 
 /// Text for the log that isn't a whole line yet.

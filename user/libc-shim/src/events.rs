@@ -6,7 +6,7 @@
 //! the first timer.
 
 use crate::{
-    connections,
+    compositor, connections,
     descriptors::{Open, What, add_new, fail, get},
     files::Failure,
     lock::{self, hold},
@@ -53,6 +53,7 @@ fn ready(open: &Open) -> u32 {
         What::Socket(socket) => socket.ready(),
         What::Program(program) => program.ready(),
         What::Stream(stream) => stream.ready(),
+        What::Compositor(client) => client.ready(),
         What::Listener => {
             if connections::is_anyone_new() {
                 IN
@@ -96,7 +97,7 @@ pub fn wait<R>(
         let until = [end, next()].into_iter().flatten().min();
         let limit = until.map(|until| until.saturating_sub(now));
         if lock::is_on() {
-            threads::wait_for_change(limit);
+            threads::wait_for_change(compositor::tidy(limit));
         } else {
             connections::wait_for_others(limit);
         }

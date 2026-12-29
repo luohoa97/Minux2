@@ -10,10 +10,12 @@ use rt::{Notification, object::make, sleep};
 // The first two bits belong to `rt::terminal`.
 /// A thread of this program ended.
 pub const THREAD_ENDED: u64 = 1 << 4;
-/// A thread of this program wants the first one to do something.
-pub const FIRST_NEEDED: u64 = 1 << 7;
 /// Something changed for a stream to another computer.
 pub const NETWORK: u64 = 1 << 5;
+/// The compositor sent something.
+pub const COMPOSITOR: u64 = 1 << 6;
+/// A thread of this program wants the first one to do something.
+pub const FIRST_NEEDED: u64 = 1 << 7;
 
 static NEWS: Local<Option<Notification>> = Local::new(None);
 
