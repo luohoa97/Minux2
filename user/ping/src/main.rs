@@ -8,12 +8,13 @@ use core::{
     fmt::{self, Write},
     net::Ipv4Addr,
 };
+use libc_shim::text::{self, Text};
 use rt::{
     Endpoint, Notification, clock,
     network::{Failure, Network, Pong, host_in},
     object::make,
-    shell::{CONSOLE, MEMORY, NETWORK, SPACE},
-    sleep, start, text,
+    shell::{MEMORY, NETWORK, SPACE},
+    sleep, start,
 };
 
 rt::entry!(main);
@@ -28,27 +29,20 @@ const WAIT: u64 = 1000;
 /// How long to look for the address. Without a network, the service says so before.
 const WAIT_FOR_NAME: u64 = 60_000;
 
-/// Nothing else here uses addresses like that.
-const BUFFER: u64 = 0x10_0000_0000;
-
-struct Console(Endpoint);
-
-impl Write for Console {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        text::write_all(self.0, text.as_bytes()).map_err(|_| fmt::Error)
-    }
-}
+/// Neither the C library nor anything else here uses addresses like that.
+const BUFFER: u64 = 0x40_0000_0000;
 
 fn main(_: usize) -> u64 {
-    let Ok(console) = start::capability(CONSOLE) else {
+    // SAFETY: nothing else ran yet, and there is one thread.
+    let Ok((mut console, mut problems)) = (unsafe { text::start() }) else {
         return 2;
     };
-    // It has nothing to do if the terminal is gone.
-    run(&mut Console(Endpoint(console))).unwrap_or(2)
+    // It has nothing to do if nobody reads that.
+    run(&mut console, &mut problems).unwrap_or(2)
 }
 
 /// Returns 0 if there was any answer.
-fn run(console: &mut Console) -> Result<u64, fmt::Error> {
+fn run(console: &mut Text, problems: &mut Text) -> Result<u64, fmt::Error> {
     let page = start::page();
     let mut arguments = page.arguments().skip(1).map(|a| a.to_str().unwrap_or(""));
     let (mut count, mut target) = (4_u16, None);
@@ -56,30 +50,30 @@ fn run(console: &mut Console) -> Result<u64, fmt::Error> {
         if argument == "-c" {
             let number = arguments.next().and_then(|number| number.parse().ok());
             let Some(number) = number.filter(|number| *number > 0) else {
-                console.write_str(USAGE)?;
+                problems.write_str(USAGE)?;
                 return Ok(2);
             };
             count = number;
         } else if target.is_none() && !argument.starts_with('-') {
             target = Some(argument);
         } else {
-            console.write_str(USAGE)?;
+            problems.write_str(USAGE)?;
             return Ok(2);
         }
     }
     let Some(target) = target else {
-        console.write_str(USAGE)?;
+        problems.write_str(USAGE)?;
         return Ok(2);
     };
     // Only that has no port, and nothing around it.
     if host_in(target) != Some(target) || target.contains(':') {
-        writeln!(console, "ping: {target}: that's no host")?;
+        writeln!(problems, "ping: {target}: that's no host")?;
         return Ok(2);
     }
     let (mut network, news, address) = match find(target) {
         Ok(found) => found,
         Err(failure) => {
-            writeln!(console, "ping: {target}: {}", failure.text())?;
+            writeln!(problems, "ping: {target}: {}", failure.text())?;
             return Ok(1);
         }
     };
@@ -109,7 +103,7 @@ fn run(console: &mut Console) -> Result<u64, fmt::Error> {
             }
             Err(Failure::TimedOut) => writeln!(console, "seq={number} got no answer")?,
             Err(failure) => {
-                writeln!(console, "ping: {}", failure.text())?;
+                writeln!(problems, "ping: {}", failure.text())?;
                 return Ok(1);
             }
         }

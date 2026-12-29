@@ -401,7 +401,6 @@ The limits of all that:
 - Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.
 - `kill` always ends a program at once, whichever signal you name, so that program can't save anything first or refuse. Those that would stop a program or wake it up don't work. There is no `killall`, because no program can see all others.
 - Its manuals and translations aren't built in. In Weston, `help` opens the manual on the web.
-- `service`, `pstree` and `ping` write to the terminal even in a pipe, so `service | grep net` finds nothing.
 - `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it. For the same reason, it waits until the server hangs up, which can take seconds after the last byte. `curl` does neither.
 - Our own terminal, in Easton and without windows, shows only ASCII and can't scroll back. Weston's can, with the wheel.
 - At the serial port, Minux can't know the terminal's size and assumes 80 by 24 characters. If nothing reads the port's output, its driver stops, and init restarts it with the shell.
