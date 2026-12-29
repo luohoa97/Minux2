@@ -1141,6 +1141,8 @@ const TESTS: &[Test] = &[
             Pause(500),
             Keys("c l e a r semicolon spc c a t spc l ret"),
             Terminal(280, 173, "\ncat     yes     ~/cat   ~/D"),
+            Keys("c l e a r semicolon spc p e r m i s s i o n s spc f o r g e t spc c a t ret"),
+            Terminal(280, 173, "cat asks again when it starts next"),
             Quit,
         ],
         ..Test::AS_RUN
