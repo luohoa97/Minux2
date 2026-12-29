@@ -597,10 +597,10 @@ impl Init {
     fn decide_more(&mut self, badge: u64, message: Message) -> (Answer, Option<Asked>) {
         match (badge, message.label) {
             (MAY_RESTART, RESTART) => {
-                let [a, b, ..] = message.words.map(u64::to_le_bytes);
+                let words = message.words.map(u64::to_le_bytes);
                 let mut services = self.services.iter();
-                let wanted =
-                    services.position(|s| list::short(s.name)[..] == *[a, b].as_flattened());
+                let wanted = services
+                    .position(|s| list::short(s.name)[..] == words.as_flattened()[..list::NAME]);
                 let Some(i) = wanted else {
                     return (Answer::Unknown, None);
                 };

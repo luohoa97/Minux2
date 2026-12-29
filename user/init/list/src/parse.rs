@@ -6,7 +6,7 @@ use abi::rights;
 use core::{fmt, ops::Range};
 
 /// As in the list that programs can read.
-pub const MAX_NAME: usize = 16;
+pub const MAX_NAME: usize = 24;
 
 /// What's wrong with a file, and in which line, counted from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,7 +136,7 @@ pub fn parse<'a>(
         }
         if let Some(name) = line.strip_prefix("service ") {
             if name.is_empty() || name.contains(char::is_whitespace) || name.len() > MAX_NAME {
-                return Err(at("a name has 1 to 16 letters, and no spaces"));
+                return Err(at("a name has 1 to 24 letters, and no spaces"));
             }
             let place = drafts.get_mut(count).ok_or(at("too many services"))?;
             let here = |length| length..length;

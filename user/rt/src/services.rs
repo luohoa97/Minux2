@@ -1,14 +1,14 @@
 //! The page where init says which services there are. A program that got it can
 //! only read it, and learns nothing but this.
 
-use crate::{Endpoint, Message};
+use crate::{Endpoint, Message, picker::words};
 use abi::Error;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 /// Where init and the shell map it. The page tables for the start page are enough.
 pub const ADDRESS: u64 = abi::START_PAGE + abi::FRAME_SIZE;
 
-pub const NAME: usize = 16;
+pub const NAME: usize = 24;
 pub const MAX: usize = 28;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,12 +169,11 @@ pub fn restart(init: Endpoint, name: &str) -> Result<Answer, Error> {
     if name.len() > NAME {
         return Ok(Answer::Unknown);
     }
-    let name = u128::from_le_bytes(short(name));
     ask(
         init,
         Message {
             label: RESTART,
-            words: [name as u64, (name >> 64) as u64, 0, 0],
+            words: words(&short(name)),
         },
     )
 }

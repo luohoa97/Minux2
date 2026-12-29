@@ -5,8 +5,8 @@
 # those that Ubuntu has as `NAME_VERSION.orig.tar.xz`:
 #   kf6-extra-cmake-modules 6.30.0, kf6-kwindowsystem 6.30.0, layer-shell-qt 6.7.5,
 #   liblxqt 2.5.0, libqtxdg 4.5.0, lxqt-build-tools 2.5.0, lxqt-config 2.5.0,
-#   lxqt-globalkeys 2.5.0, lxqt-menu-data 2.5.0, lxqt-panel 2.5.0, lxqt-qtplugin 2.5.0,
-#   lxqt-themes 2.5.0, qt6-svg 6.11.2,
+#   lxqt-globalkeys 2.5.0, lxqt-menu-data 2.5.0, lxqt-notificationd 2.5.0,
+#   lxqt-panel 2.5.0, lxqt-qtplugin 2.5.0, lxqt-themes 2.5.0, qt6-svg 6.11.2,
 #   wayland-protocols 1.50
 # `minux.patch` has our changes. They get made in a copy for the build.
 set -eu
@@ -15,8 +15,8 @@ cd "$(dirname "$0")"
 rm -rf source
 mkdir source
 packages="kf6-extra-cmake-modules kf6-kwindowsystem layer-shell-qt liblxqt libqtxdg
-    lxqt-build-tools lxqt-config lxqt-globalkeys lxqt-menu-data lxqt-panel lxqt-qtplugin
-    lxqt-themes qt6-svg wayland-protocols"
+    lxqt-build-tools lxqt-config lxqt-globalkeys lxqt-menu-data lxqt-notificationd
+    lxqt-panel lxqt-qtplugin lxqt-themes qt6-svg wayland-protocols"
 for package in $packages; do
     cp -r "$from/$package" source/
 done
