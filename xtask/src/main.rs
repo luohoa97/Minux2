@@ -249,6 +249,8 @@ struct Test {
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
     cxx_test: bool,
+    /// Adds the programs that test the bus.
+    bus_test: bool,
     /// Whether it also has the test of Qt.
     qt_test: bool,
     /// Whether it also has the programs that use GTK.
@@ -295,6 +297,7 @@ impl Test {
         rust_example: false,
         services: None,
         cxx_test: false,
+        bus_test: false,
         qt_test: false,
         gtk: false,
         distro: false,
@@ -1469,8 +1472,17 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started lxqt-config"),
-            // The one page that is about looks.
             Pixel(354, 236, 0x3d_ae_e9),
+            // Another one finds the first over the bus, and leaves it to that.
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(396, 731),
+            Button(true),
+            Button(false),
+            Log("launcher: lxqt-config ended"),
+            // The one page that is about looks.
             Point(368, 246),
             Button(true),
             Button(false),
@@ -1547,6 +1559,35 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started netsurf"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "lxqt-bus",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        bus_test: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            // What their needs files say decides who hears whom.
+            Keys("b u s minus s p y spc shift-7 ret"),
+            Terminal(280, 157, "listening"),
+            Keys("b u s minus s e r v e r spc shift-7 ret"),
+            Keys("b u s minus c l i e n t ret"),
+            Terminal(280, 157, "heard it"),
+            Terminal(280, 157, "heard nothing"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -4500,9 +4541,14 @@ fn verify() -> Result<()> {
     ]))
 }
 
-/// Runs the tests whose name contains `name`. `cores` overrides how many CPUs each has.
+/// Runs the tests whose name contains `name`, or the only one that is called `=name`. `cores`
+/// overrides how many CPUs each has.
 fn test(name: &str, cores: Option<usize>) -> Result<()> {
-    let mut tests: Vec<_> = TESTS.iter().filter(|t| t.name.contains(name)).collect();
+    let is_wanted = |test: &&Test| match name.strip_prefix('=') {
+        Some(name) => test.name == name,
+        None => test.name.contains(name),
+    };
+    let mut tests: Vec<_> = TESTS.iter().filter(is_wanted).collect();
     if name.is_empty() && !qt::is_built() {
         println!("Leaving out the test of Qt. `cargo xtask test qt` builds Qt first.");
         tests.retain(|test| !test.qt_test);
@@ -4540,6 +4586,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "signed",
         "--package",
         "net-core",
+        "--package",
+        "bus-core",
         "--package",
         "memory-core",
         "--package",
@@ -4663,6 +4711,13 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         if test.rust_example {
             add_program("words", toolchain::example()?, "examples/rust/words.needs")?;
+        }
+        if test.bus_test {
+            let program = sysroot::bus_test()?;
+            for name in ["bus-server", "bus-client", "bus-spy"] {
+                let needs = format!("user/dbus/test/{name}.needs");
+                add_program(name, program.clone(), &needs)?;
+            }
         }
         if test.cxx_test {
             add_program(
@@ -5231,6 +5286,7 @@ const LABWC: &[&str] = &[
 const LXQT: &[&str] = &[
     "labwc",
     "launcher",
+    "bus",
     "picker",
     "ask-permission",
     "give-permission",

@@ -321,7 +321,7 @@ unsafe fn send_message(number: i32, message: &Envelope, flags: i32) -> Result<us
     match &open.what {
         What::Socket(socket) => socket.send(&open, &from, with, flags & MSG_DONTWAIT != 0),
         What::Program(program) => program.send(&from, &with),
-        What::Compositor(client) => client.send(&open, &from, &with, flags & MSG_DONTWAIT != 0),
+        What::Client(client) => client.send(&open, &from, &with, flags & MSG_DONTWAIT != 0),
         What::Stream(stream) => stream.write(&open, &from.concat(), flags & MSG_DONTWAIT == 0),
         _ => Err(Failure::NotSocket),
     }
@@ -367,7 +367,7 @@ unsafe fn receive_message(
     let (count, came) = match &open.what {
         What::Socket(socket) => socket.receive(&open, &mut to, flags & MSG_DONTWAIT != 0)?,
         What::Program(program) => program.receive(&mut to)?,
-        What::Compositor(client) => client.receive(&open, &mut to, flags & MSG_DONTWAIT != 0)?,
+        What::Client(client) => client.receive(&open, &mut to, flags & MSG_DONTWAIT != 0)?,
         What::Stream(stream) => {
             let waits = flags & MSG_DONTWAIT == 0;
             // The others may stay empty.
@@ -509,7 +509,7 @@ unsafe extern "C" fn getsockopt(
         Ok(open)
             if matches!(
                 open.what,
-                What::Socket(_) | What::Program(_) | What::Compositor(_)
+                What::Socket(_) | What::Program(_) | What::Client(_)
             ) =>
         {
             0

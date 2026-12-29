@@ -30,9 +30,7 @@ const SETTINGS: &[&str] = &[
     "-DQT_BUILD_EXAMPLES=OFF",
     "-DQT_BUILD_TESTS=OFF",
     "-DQT_GENERATE_SBOM=OFF",
-    // Looks for the library of D-Bus when a program uses it. Without one, there is no bus.
     "-DFEATURE_dbus=ON",
-    "-DINPUT_dbus=runtime",
     "-DFEATURE_glib=OFF",
     "-DFEATURE_icu=OFF",
     "-DFEATURE_network=OFF",
@@ -48,6 +46,8 @@ const HOST_SETTINGS: &[&str] = &[
     "-DFEATURE_gui=OFF",
     "-DFEATURE_wayland=ON",
     "-DFEATURE_qtwaylandscanner=ON",
+    // Only for a tool that writes code. It never talks to a bus.
+    "-DINPUT_dbus=runtime",
     // What this computer has shouldn't matter.
     "-DFEATURE_system_pcre2=OFF",
     "-DFEATURE_system_zlib=OFF",
@@ -56,6 +56,8 @@ const HOST_SETTINGS: &[&str] = &[
 
 /// Only for Minux.
 const MINUX_SETTINGS: &[&str] = &[
+    // Minux can't load a library later.
+    "-DINPUT_dbus=linked",
     "-DQT_QMAKE_TARGET_MKSPEC=minux-clang",
     "-DQT_QPA_DEFAULT_PLATFORM=wayland",
     // Otherwise it only looks for the keyboard library on systems that it knows.

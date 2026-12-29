@@ -61,11 +61,11 @@ struct sockaddr {
     char sa_data[14];
 };
 
-/* Has room for every kind of address. */
+/* Has room for any address. */
 struct sockaddr_storage {
     sa_family_t ss_family;
-    char __room[128 - sizeof(long) - sizeof(sa_family_t)];
-    unsigned long __align;
+    char __room[128 - sizeof(sa_family_t) - sizeof(long)];
+    long __align;
 };
 
 struct ucred {

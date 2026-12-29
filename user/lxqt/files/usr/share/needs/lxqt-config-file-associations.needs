@@ -7,3 +7,5 @@ directory /etc/fonts
 # The list of default programs is right in there. And its messages.
 directory ~/.config
 directory ~/.cache
+# So that it only opens once.
+bus own org.lxqt.lxqt-config-file-associations
