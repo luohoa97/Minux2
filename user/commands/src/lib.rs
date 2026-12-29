@@ -166,7 +166,7 @@ pub struct User<'a> {
 
 #[derive(Debug, PartialEq, Subcommand)]
 pub enum UserAction<'a> {
-    /// Add a user, with an empty home.
+    /// Add a user, with an empty home. With a password, it's encrypted.
     Add {
         /// Up to 16 of a to z, 0 to 9, - and _, starting with a letter.
         name: &'a str,

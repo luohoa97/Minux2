@@ -170,6 +170,9 @@ enum Step {
     Resize(u16, u16),
     /// Waits until the screen has this size.
     Size(usize, usize),
+    /// Looks for the key of this user's encrypted home in all of the computer's memory, and for
+    /// the password, which is the second. Says whether they must be there.
+    Secrets(&'static str, &'static str, bool),
     /// Presses the computer's power button.
     PowerButton,
     /// Stops the virtual machine, like pulling the plug.
@@ -177,7 +180,7 @@ enum Step {
 }
 use Step::{
     Attach, Button, Follow, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, Resize,
-    RightButton, Screen, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
+    RightButton, Screen, Secrets, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -239,6 +242,8 @@ struct Test {
     damages_system: bool,
     /// Whether there is a disk. It starts out empty.
     disk: bool,
+    /// What can't be anywhere on that afterwards.
+    hidden: &'static [&'static str],
     /// Whether that has a home where older versions of Minux had it.
     old_home: bool,
     /// Whether the test stops something in the middle of a change to the disk.
@@ -296,6 +301,7 @@ impl Test {
         system: false,
         damages_system: false,
         disk: false,
+        hidden: &[],
         old_home: false,
         reboots: false,
         crashes_disk: false,
@@ -341,6 +347,7 @@ impl Test {
             Some("weston") if self.name == "weston-rights" => WESTON_AND_C_TESTS,
             Some("weston") => WESTON,
             Some("lxqt") => LXQT,
+            Some("home") => HOME_TESTS,
             _ if self.services.is_some() => FISH,
             Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
             Some("labwc") => LABWC,
@@ -1054,9 +1061,9 @@ const TESTS: &[Test] = &[
             // Not the old window, which has more in it.
             Terminal(489, 159, "> _"),
             Pixel(20, 20, 0x55_55_55),
-            Keys("s e r v i c e ret"),
-            // The first lines are gone already.
-            Terminal(489, 159, "\npicker           running\n"),
+            // All of them don't fit in the window.
+            Keys("s e r v i c e spc shift-backslash spc h e a d ret"),
+            Terminal(489, 159, "\ncompositor       running\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1170,7 +1177,11 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Terminal(489, 159, "The same again:\n  @minux  > _"),
             Keys("u s e r ret"),
-            Terminal(489, 159, "\n  bob              has a password\n"),
+            Terminal(
+                489,
+                159,
+                "\n  bob              has a password, encrypted home\n",
+            ),
             Keys("l o g o u t ret"),
             // The blue button, once it stopped moving. The other user is the second one.
             Pixel(520, 460, 0x40_78_e8),
@@ -3965,6 +3976,59 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "home-cuts",
+        options: "exit argument=71",
+        exit: 0,
+        output: &[
+            "home: opened the one of eve",
+            "home-demo: found",
+            "home-demo: saved",
+        ],
+        steps: &[Log("demo: saved"), Quit],
+        slow: true,
+        disk: true,
+        crashes_disk: true,
+        cuts: 8,
+        ..Test::DEFAULT
+    },
+    Test {
+        // Nothing of it can be read on the disk, and no key stays after logging out.
+        name: "home-encrypted",
+        options: "exit argument=70",
+        exit: 0,
+        output: &[
+            "init: me is logged in",
+            "home-demo: added a user in ",
+            "init: me logs out",
+            "accounts: wrong password for eve",
+            "home-demo: unlocked in ",
+            "init: eve is logged in",
+            "home: opened the one of eve",
+            "home-demo: wrote a secret",
+            "home-demo: encrypted: ",
+            "home-demo: plain: ",
+            "init: eve logs out",
+            "init: the files in the encrypted home are on the disk",
+            "init: home finished: nobody is logged in",
+        ],
+        second_run: &[
+            "home: opened the one of eve",
+            "home-demo: the secret is still here",
+            "init: home finished: nobody is logged in",
+        ],
+        steps: &[
+            Log("home-demo: ready to log out"),
+            Secrets("eve", "correct horse", true),
+            Log("home-demo: nobody logs in again"),
+            Secrets("eve", "correct horse", false),
+            Quit,
+        ],
+        slow: true,
+        disk: true,
+        hidden: &["nobody else reads this", "a-secret-name", "correct horse"],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "disk-driver-crash",
         options: "exit argument=17",
         output: &[
@@ -5057,6 +5121,16 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "ext2",
         "--package",
+        "luks",
+        "--package",
+        "homes",
+        "--package",
+        "aesni",
+        "--package",
+        "accounts-core",
+        "--package",
+        "service-list",
+        "--package",
         "vt",
         "--package",
         "store",
@@ -5348,6 +5422,7 @@ fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> R
         }
     }
     if test.disk {
+        disk::check_hidden(&disk, test.hidden)?;
         fs::remove_file(&disk)?;
     }
     if test.damages_system {
@@ -5378,7 +5453,15 @@ fn boot_test(
         _ if test.hatpaks => WESTON_MEMORY,
         _ if [ONE_DESKTOP, FRAGILE_DESKTOP, TWO_FISHES].contains(&test.options) => WESTON_MEMORY,
         programs
-            if [WESTON, LABWC, LXQT, LABWC_AND_C_TESTS, WESTON_AND_C_TESTS].contains(&programs) =>
+            if [
+                WESTON,
+                LABWC,
+                LXQT,
+                LABWC_AND_C_TESTS,
+                WESTON_AND_C_TESTS,
+                HOME_TESTS,
+            ]
+            .contains(&programs) =>
         {
             WESTON_MEMORY
         }
@@ -5722,7 +5805,7 @@ fn qemu(
                 "q35,vmport=off"
             },
             "-cpu",
-            "qemu64,+smep,+smap,+rdrand",
+            "qemu64,+smep,+smap,+rdrand,+aes",
             "-smp",
             &cores.to_string(),
             "-m",
@@ -5763,6 +5846,7 @@ fn root() -> &'static Path {
 const EMBEDDED: &[&str] = &[
     "adder",
     "demo",
+    "home-demo",
     "disk",
     "display",
     "easton",
@@ -5830,6 +5914,8 @@ const LXQT: &[&str] = &[
     "accounts",
     "login",
 ];
+/// Without a desktop.
+const HOME_TESTS: &[&str] = &["accounts"];
 const LABWC_AND_C_TESTS: &[&str] = &["labwc", "ctests"];
 const WESTON_AND_C_TESTS: &[&str] = &["weston", "ctests"];
 /// What distros can choose from.
@@ -5980,6 +6066,43 @@ fn blood_library() -> Result<()> {
     ])
 }
 
+/// See [`Step::Secrets`].
+fn look_for_secrets(
+    monitor: &mut impl Write,
+    iso: &Path,
+    user: &str,
+    password: &str,
+    expected: bool,
+) -> Result<()> {
+    let key = disk::home_key(&iso.with_extension("disk"), user, password)?;
+    let path = iso.with_extension("memory");
+    let size: u64 = 1 << 30;
+    fs::write(&path, "")?;
+    writeln!(monitor, "pmemsave 0 {size} \"{}\"", path.display())?;
+    let mut tries = 0;
+    while fs::metadata(&path)?.len() < size {
+        tries += 1;
+        if tries == 1000 {
+            return Err("QEMU didn't save the computer's memory".into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let memory = fs::read(&path)?;
+    fs::remove_file(path)?;
+    let key = disk::find_parts(&memory, &*key);
+    let words: Vec<_> = memchr::memmem::find_iter(&memory, password.as_bytes()).collect();
+    match expected {
+        true if key.is_empty() => Err("the key isn't in the memory, so this looks wrong".into()),
+        false if !key.is_empty() => {
+            Err(format!("the key is still in the memory, at {key:#x?}").into())
+        }
+        false if !words.is_empty() => {
+            Err(format!("the password is still in the memory, at {words:#x?}").into())
+        }
+        _ => Ok(()),
+    }
+}
+
 impl Step {
     /// `running` says whether there is still time.
     fn run(
@@ -6100,6 +6223,10 @@ impl Step {
                     last = format!("{} by {}", picture.width, picture.height);
                     (picture.width, picture.height) == (width, height)
                 }
+                Secrets(user, password, expected) => {
+                    look_for_secrets(monitor, iso, user, password, expected)?;
+                    true
+                }
                 PowerButton => {
                     writeln!(monitor, "system_powerdown")?;
                     true
@@ -6129,6 +6256,7 @@ impl Step {
             Pause(_) => "ended during a pause".into(),
             Resize(..) => "ended before the window got another size".into(),
             Size(width, height) => format!("the screen never was {width} by {height}, but {last}"),
+            Secrets(..) => "ended before looking at the memory".into(),
             PowerButton => "ended before someone pressed the power button".into(),
             Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | RightButton(_) | Follow(_) | Shake(_) | Wheel(_)
@@ -6327,7 +6455,7 @@ impl Picture {
 const FILES: &str = "files.tar";
 
 /// Directories that start out empty, which Git doesn't keep.
-const EMPTY: [&str; 3] = ["var/log", "var/tmp", "var/home"];
+const EMPTY: [&str; 5] = ["var/log", "var/tmp", "var/home", "var/lib", "var/lib/homes"];
 
 /// Packs files for the file service. Nothing about this computer gets in, such as who built
 /// it.

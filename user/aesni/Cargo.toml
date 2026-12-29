@@ -1,0 +1,19 @@
+[package]
+name = "aesni"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND (Apache-2.0 OR GPL-2.0-or-later)"
+publish.workspace = true
+
+[dependencies]
+cipher = "0.5"
+zeroize = { version = "1.9", default-features = false }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[dev-dependencies]
+aes = "0.9"
+
+[lints]
+workspace = true

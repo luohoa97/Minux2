@@ -100,6 +100,25 @@ pub fn yield_now() {
     let _ = unsafe { syscall(abi::YIELD, [0; 6]) };
 }
 
+/// Overwrites what earlier calls left on the stack, such as copies of a key. The compiler makes
+/// those wherever it likes, so wiping a variable isn't enough. Only for a program's first
+/// thread, from where it does nothing with a secret.
+pub fn wipe_stack() {
+    // SAFETY: nothing uses the stack below its pointer. Compilers may do that in functions that
+    // call no others, but not for this target.
+    unsafe {
+        asm!(
+            "mov rcx, rsp",
+            "sub rcx, rdi",
+            "rep stosb",
+            inout("rdi") loader::STACK_START => _,
+            out("rcx") _,
+            in("al") 0u8,
+            options(nostack),
+        );
+    }
+}
+
 /// Milliseconds since boot, in steps of [`abi::CLOCK_STEP`].
 pub fn clock() -> u64 {
     object::value(abi::CLOCK, [0; 4]).expect("reading the clock can't fail")

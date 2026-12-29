@@ -7,10 +7,12 @@
 //! next 1002
 //! user me 1000 manages home plain
 //! user bob 1001 home plain password $argon2id$v=19$m=19456,t=2,p=1$...
+//! user eve 1002 home encrypted
 //! ```
 //!
 //! `next` is the number of the next user, so that nobody gets that of someone who is gone. A
-//! user without the word `password` has none. A file that doesn't look like this is a mistake as a
+//! user without the word `password` has none, unless the home is encrypted: then the right
+//! password is the one that opens the home, and it isn't in this file. A file that doesn't look like this is a mistake as a
 //! whole. Otherwise a broken disk could turn a user with a password into one without.
 
 #![no_std]
@@ -41,17 +43,21 @@ pub const MAX_USERS: usize = 32;
 pub enum Home {
     /// As a directory like any other.
     Plain,
+    /// In a container that only opens with the password.
+    Encrypted,
 }
 
 impl Home {
     fn word(self) -> &'static str {
         match self {
             Self::Plain => "plain",
+            Self::Encrypted => "encrypted",
         }
     }
 
     fn new(word: &str) -> Option<Self> {
-        (word == Self::Plain.word()).then_some(Self::Plain)
+        let all = [Self::Plain, Self::Encrypted];
+        all.into_iter().find(|home| home.word() == word)
     }
 }
 
@@ -70,14 +76,25 @@ impl Account {
         User {
             name: Name::new(&self.name),
             number: self.number,
+            is_encrypted: self.is_encrypted(),
         }
     }
 
-    /// Whether someone with this password may log in.
+    pub fn is_encrypted(&self) -> bool {
+        self.home == Home::Encrypted
+    }
+
+    pub fn has_password(&self) -> bool {
+        self.password.is_some() || self.is_encrypted()
+    }
+
+    /// Whether someone with this password may log in. If the home is encrypted, only that can
+    /// tell, so nobody gets in here.
     pub fn lets_in(&self, password: &[u8]) -> bool {
-        match &self.password {
-            Some(hash) => hash.fits(password),
-            None => password.is_empty(),
+        match (&self.password, self.home) {
+            (_, Home::Encrypted) => false,
+            (Some(hash), Home::Plain) => hash.fits(password),
+            (None, Home::Plain) => password.is_empty(),
         }
     }
 }
@@ -121,7 +138,7 @@ impl Accounts {
     /// password.
     pub fn without_asking(&self) -> Option<&Account> {
         match self.all.as_slice() {
-            [only] if only.password.is_none() => Some(only),
+            [only] if !only.has_password() => Some(only),
             _ => None,
         }
     }
@@ -253,6 +270,10 @@ fn read_account(line: &str) -> Option<Account> {
         Some(_) => return None,
         None => None,
     };
+    // There can't be two passwords.
+    if home == Home::Encrypted && password.is_some() {
+        return None;
+    }
     words.next().is_none().then(|| Account {
         name: name.into(),
         number,

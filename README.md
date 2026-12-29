@@ -61,6 +61,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/window/` | A library for programs that run in a window |
 | `user/files/` | The file service. Its rules are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
 | `user/ext2/` | The ext2 file system, with ext3's journal, and with unit tests that run on your computer. The build uses it too, to make disks |
+| `user/homes/`, `user/luks/`, `user/aesni/` | Encrypted homes: an ext2 file system in a container, the container in the format LUKS2, and AES with the CPU's own instructions, which is code from Mbed TLS. With unit tests that run on your computer, some of them against `cryptsetup` and `e2fsck` if it has those |
 | `user/store/` | Keeps the files of `/usr` and checks them against their hashes, with unit tests that run on your computer. The build uses it too |
 | `user/signed/` | Decides which signed versions, programs and repositories a computer takes, with unit tests that run on your computer |
 | `user/hatpak/` | The command [`hatpak`](#hatpaks), which installs programs. What the files and repositories look like is in `core/`, with unit tests that run on your computer |
@@ -91,7 +92,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/snake/` | Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `kill`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
 | `user/memory/` | Has all memory that no service has for itself, and gives it to programs while they run. Who has what is in `core/`, with unit tests that run on your computer |
-| `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
+| `user/adder/`, `user/demo/`, `user/home-demo/` | A tiny service, a client of all the services, and one for encrypted homes |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock |
 | `user/libc/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start other programs with `posix_spawn`, if they were handed the directory `/usr/bin`, and connect them with pipes. A program that starts another one hands it only what its file in `/usr/share/needs` asks for, out of what it has itself, and one without such a file gets only the terminal and some memory. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
@@ -402,6 +403,43 @@ To start over, delete `disk.img`. Changes collect in memory for half a second, o
 
 An older `disk.img` without a journal gets one the next time Minux starts, and keeps all its files. If the disk is too full for the 4 MB, it works as before, and Minux says so.
 
+### Encrypted homes
+
+A user who gets a password with `user add` has an encrypted home. **The password is the only way in. If it's lost, so are the files**, and nobody can reset it, so write it down somewhere safe. Homes that were there before stay as they are: the first user, `me`, isn't encrypted, not even after `user password`.
+
+Each encrypted home is one file, `/var/lib/homes/NAME.luks`, with a file system of its own in it. The format is LUKS2, which Linux knows too:
+
+- A random key encrypts everything with AES-256 in XTS mode, in blocks of 4 KB. The file has this key only encrypted, with another key that Argon2id makes from the password with 64 MB of memory. So each guess at a password is expensive.
+- A new password only encrypts the same key again, and the files stay as they are. There can be more ways to unlock a home later, such as a TPM, without touching the files either.
+- `user remove NAME --with-home` destroys the key first. After that, even the right password opens nothing.
+
+After a login, one more file service starts. It has only this user's home, and is the only program that gets the key. The main file service just sees encrypted blocks. When the user logs out, init ends everything of theirs, saves the home, and wipes the memory of that service.
+
+What this protects from:
+
+- Someone with `disk.img`, or the computer while nobody is logged in, can't read files, their names, their sizes or their dates.
+- Programs of another user can't get to the home. The key isn't in the computer's memory unless its user is logged in. The test `home-encrypted` looks for it there.
+
+And what it doesn't:
+
+- While you are logged in, your home is open for the programs that you gave it to.
+- Someone who can change the kernel or the boot files can wait for your password. Nothing checks those yet.
+- XTS hides files, but doesn't notice changes. Someone with the disk can damage files, or put back an older state of a home.
+- Someone who copied the disk while you had an old password can still open that copy with it. The same goes for a copy from before you removed the user.
+- The disk shows the names of the users, and how much room a home took at most. That room stays with the home when you remove files.
+- After logging out, what programs had in their windows and their memory can stay in the computer's memory until something else needs that room. No program can read it, but someone who can read the memory of the whole virtual machine can.
+- Without a random number instruction in the CPU, there are no encrypted homes.
+
+To open one on Linux while Minux isn't running:
+
+```sh
+sudo mount -o loop disk.img /mnt
+sudo cryptsetup open /mnt/lib/homes/NAME.luks home
+sudo mount /dev/mapper/home /media
+```
+
+It takes more work than a plain home. On an emulated CPU, which has to do the encryption step by step, writing and saving 4 MB takes about four times as long, and 50 small files about three times. A real CPU has instructions for it: there, the encryption alone does about 350 MB in a second. `cargo xtask test home-encrypted` measures it, in its log in `target/images/`.
+
 The driver in `user/disk/` only moves blocks, and runs once per disk. A disk reads and writes memory by itself, and there is no IOMMU to limit it, so that driver is as trusted as the kernel. Init resets the disk before it frees the memory of a driver that crashed.
 
 
@@ -587,7 +625,7 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 | Command | What it does |
 | --- | --- |
 | `user` | Shows all users |
-| `user add NAME` | Asks for a password and adds a user with an empty home. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
+| `user add NAME` | Asks for a password and adds a user with an empty home, which is [encrypted](#encrypted-homes) if there is one. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
 | `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too. Minux asks you first |
 | `user password` | Changes your own password. An empty one means none |
 | `logout` | Ends all your programs and shows the login screen. So does the last button in the panel, which asks first |

@@ -33,7 +33,7 @@
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
 //! `ask-for-files`, `bus RULES`, `restart`, `power`, `accounts`, `log-in`, `confirm`,
-//! `sessions`, `file NAME`,
+//! `sessions`, `home-key`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading; in a service with `user`, a path
 //! can be `~` or start with `~/`, for the user's home), `network RULES`,
 //! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`, `gpu SERVICE`,
@@ -43,6 +43,10 @@
 //!
 //! In a list where no service has `sessions`, one user is always there, see
 //! `rt::accounts::FIRST`. Otherwise nobody is logged in until that service says so.
+//!
+//! A user's home can be encrypted. Then the service with `home-key` runs while they are logged
+//! in, and all directories in the home come from that one instead of the service with the role
+//! `files`. Services say nothing about that: for them it's the same.
 
 #![no_std]
 
@@ -76,11 +80,11 @@ pub const INSIDE: [&str; 18] = [
     "sound",
 ];
 
-pub const MAX_SERVICES: usize = 28;
+pub const MAX_SERVICES: usize = 30;
 /// How many [`Use`]s all of them can have together. The name server has room for that.
 pub const MAX_USES: usize = 192;
 /// How many openers a whole list can have.
-pub const MAX_OPENERS: usize = 8;
+pub const MAX_OPENERS: usize = 4;
 /// How many extras a service can have.
 pub const MAX_EXTRAS: usize = 24;
 /// The role of the service that has the directories.
@@ -161,6 +165,9 @@ pub enum Extra<'a> {
     Confirm,
     /// Lets the program tell init who is logged in. Only one may have it.
     Sessions,
+    /// Lets the program ask the service for accounts for the key of the user's encrypted home.
+    /// It's a file service that has only that home. Only one may have it.
+    HomeKey,
     /// The list of services and how they are, only to read.
     Services,
     /// Restarting services, but none that keeps files.
