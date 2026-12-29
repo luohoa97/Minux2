@@ -1480,7 +1480,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 320, 0x3c_8c_e6),
-            Pixel(55, 609, 0x3e_46_47),
+            Pixel(55, 645, 0x3e_46_47),
             Point(108, 321),
             Button(true),
             Button(false),
