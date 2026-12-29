@@ -11,7 +11,7 @@
 
 use crate::{
     Endpoint, Extra, Message,
-    object::{delete, make},
+    object::{Source, delete, make},
 };
 use abi::{Error, kind, rights};
 use core::num::NonZeroU32;
@@ -96,7 +96,7 @@ pub fn bytes(words: [u64; 4]) -> [u8; SHORT] {
 /// Makes a connection for a program that is about to start. `region` pays for what tells
 /// the picker that the program is gone, so it must go away with the program. Only the
 /// first [`SHORT`] bytes of the name count. Delete the result once the program has it.
-pub fn introduce(picker: Endpoint, name: &str, region: u64) -> Result<u64, Failure> {
+pub fn introduce(picker: Endpoint, name: &str, region: impl Source) -> Result<u64, Failure> {
     let name = &name.as_bytes()[..name.floor_char_boundary(SHORT)];
     let notification = make(region, kind::NOTIFICATION)?;
     let request = Message {

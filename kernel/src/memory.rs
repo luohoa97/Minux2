@@ -40,6 +40,26 @@ impl Occupied {
         all
     }
 
+    /// Memory that belongs to the firmware.
+    fn collect_firmware() -> Self {
+        let mut all = Self {
+            ranges: [(0, 0); Self::MAX],
+            count: 0,
+        };
+        for region in limine::memory_map().into_iter().flatten() {
+            if matches!(
+                region.kind,
+                RegionKind::Reserved
+                    | RegionKind::AcpiTables
+                    | RegionKind::AcpiMemory
+                    | RegionKind::ReservedMapped
+            ) {
+                all.add(region.range());
+            }
+        }
+        all
+    }
+
     fn add(&mut self, range: Range<u64>) {
         let first = u32::try_from(range.start / FRAME_SIZE);
         let end = range.end.div_ceil(FRAME_SIZE);
@@ -72,6 +92,7 @@ pub struct Memory {
     /// For the objects that programs make after boot. One for every frame.
     pub records: &'static mut [Record],
     pub occupied: Occupied,
+    pub firmware: Occupied,
     next_device: u64,
 }
 
@@ -142,6 +163,7 @@ pub unsafe fn init() -> Memory {
         direct_map,
         records,
         occupied: Occupied::collect(),
+        firmware: Occupied::collect_firmware(),
         next_device: DEVICES,
     }
 }

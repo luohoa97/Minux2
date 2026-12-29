@@ -43,7 +43,7 @@ use rt::{
         STREAM, Sender, WAKE, WRITE, compositor_side, memories_sent,
     },
     loader::add_tables,
-    object::{copy, delete, make, make_region, map, reset, unmap},
+    object::{copy, delete, make, map, unmap},
     reply_with,
     service::{self, CALLS},
     sleep,
@@ -52,19 +52,12 @@ use wayland::wire::{HEADER, Header, MAX_MESSAGE};
 
 /// How many programs can be connected at once.
 const MAX_PROGRAMS: usize = 8;
-/// How much memory each can share at most, in frames. That's enough for three buffers of
-/// 1920 by 1080 pixels.
-const SHARED_FRAMES: u64 = 6144;
+/// How much memory each can share at most, in frames. That's enough for eight buffers of
+/// 1920 by 1080 pixels. The pool only counts it as this program's own, so there has to be
+/// some limit.
+const SHARED_FRAMES: u64 = 1 << 14;
 /// The place of the one that [`expect`] is about, after the others.
 const EXPECTED: usize = MAX_PROGRAMS;
-/// Programs get memory in chunks, because it can only be freed one region at a time. This
-/// is as much as one page table covers.
-const CHUNK_FRAMES: u64 = 512;
-/// How many chunks there are for all programs together.
-const CHUNKS: u64 = 22;
-/// How much untyped memory [`allow`] takes, in frames, with some for page tables.
-pub const MEMORY: u64 =
-    CHUNKS * (CHUNK_FRAMES + 1) + (EXPECTED as u64 + 1) * (SHARED_FRAMES / CHUNK_FRAMES) * 2 + 4;
 /// How much C code can send that the program didn't take yet. Programs in Rust never do.
 const MOST_SENT: usize = 16;
 /// How many pools and streams a program can name before it sends requests for them.
@@ -89,10 +82,8 @@ const MOST_WAITING: usize = 64 << 10;
 /// Memory for one program.
 #[derive(Default)]
 struct Slot {
-    /// The regions of its chunks, in the order of their addresses.
-    chunks: Vec<u64>,
-    /// How many chunks there are page tables for. Those stay for the next program.
-    tables: usize,
+    /// The last piece of memory from the pool. The slot's number is the mark for all of them.
+    region: Option<u64>,
     state: State,
 }
 
@@ -106,27 +97,32 @@ enum State {
 }
 
 static SLOTS: Local<Vec<Slot>> = Local::new(Vec::new());
-/// The regions of chunks that nobody has.
-static CHUNKS_LEFT: Local<Vec<u64>> = Local::new(Vec::new());
+
+/// What the pool calls the memory of a slot. The C library's own marks are much larger.
+const fn mark(slot: usize) -> u64 {
+    slot as u64 + 1
+}
 
 fn address(slot: usize, page: u64) -> u64 {
     START + (slot as u64 * SHARED_FRAMES + page) * FRAME_SIZE
 }
 
-/// The region for a page of a program, which gets another chunk if it needs one.
-fn region(slot: usize, page: u64) -> Option<u64> {
-    let chunk = (page / CHUNK_FRAMES) as usize;
-    let (space, memory) = heap::source();
+/// Makes a frame for a program, from another piece of the pool if it needs one.
+fn make_frame(slot: usize) -> Option<u64> {
+    let pool = heap::pool()?;
     SLOTS.with(|slots| {
-        let this = &mut slots[slot];
-        if chunk == this.chunks.len() {
-            if chunk == this.tables {
-                add_tables(memory, space, address(slot, page)).ok()?;
-                this.tables += 1;
+        let region = &mut slots[slot].region;
+        if let Some(old) = *region {
+            match make(old, kind::FRAME) {
+                Err(Error::OutOfMemory) => {}
+                result => return result.ok(),
             }
-            this.chunks.push(CHUNKS_LEFT.with(Vec::pop)?);
         }
-        Some(this.chunks[chunk])
+        let new = pool.take(mark(slot)).ok()?;
+        if let Some(old) = region.replace(new) {
+            let _ = delete(old);
+        }
+        make(new, kind::FRAME).ok()
     })
 }
 
@@ -144,16 +140,22 @@ impl Area {
 
     /// Makes one more frame, and returns its handle.
     fn add_frame(&self) -> Option<u64> {
-        let (space, _) = heap::source();
+        let (space, memory) = heap::source();
         let page = self.frames.get();
         if page == SHARED_FRAMES {
             return None;
         }
-        let frame = make(region(self.slot, page)?, kind::FRAME).ok()?;
+        let address = self.address(page);
+        let frame = make_frame(self.slot)?;
         // SAFETY: nothing uses this part of the memory yet. The program can always
         // write to it, so Rust code here never has references to it. C code expects
         // the same of memory from another program.
-        if unsafe { map(space, frame, self.address(page), access::READ_WRITE) }.is_err() {
+        let map = || unsafe { map(space, frame, address, access::READ_WRITE) };
+        let result = match map() {
+            Err(Error::NoPageTable) => add_tables(memory, space, address).and_then(|()| map()),
+            result => result,
+        };
+        if result.is_err() {
             let _ = delete(frame);
             return None;
         }
@@ -475,14 +477,9 @@ static LISTENING: Local<Option<Listening>> = Local::new(None);
 
 /// Lets C code listen. `endpoint` is this program's own, and `driver` the badge of
 /// the input driver. `expected` is the badge of the program that [`expect`] waits for,
-/// if any. Takes [`MEMORY`] from the C library's memory.
+/// if any. The memory that programs share comes from the pool.
 pub fn allow(endpoint: u64, driver: u64, expected: Option<u64>) -> Result<(), Error> {
-    let (_, memory) = heap::source();
-    let chunks: Result<_, _> = (0..CHUNKS)
-        .map(|_| make_region(memory, CHUNK_FRAMES + 1))
-        .collect();
-    let chunks = chunks?;
-    CHUNKS_LEFT.with(|left| *left = chunks);
+    heap::pool().ok_or(Error::OutOfMemory)?;
     SLOTS.with(|slots| slots.resize_with(EXPECTED + 1, Slot::default));
     let listening = Listening {
         endpoint,
@@ -694,12 +691,13 @@ impl Listening {
             is_starting || Rc::strong_count(connection) > 1
         });
         SLOTS.with(|slots| {
-            for slot in slots.iter_mut().filter(|slot| slot.state == State::Leaving) {
-                // It fails while the program has it mapped.
-                while let Some(chunk) = slot.chunks.pop_if(|chunk| reset(*chunk).is_ok()) {
-                    CHUNKS_LEFT.with(|left| left.push(chunk));
+            let slots = slots.iter_mut().enumerate();
+            for (number, slot) in slots.filter(|(_, slot)| slot.state == State::Leaving) {
+                if let Some(region) = slot.region.take() {
+                    let _ = delete(region);
                 }
-                if slot.chunks.is_empty() {
+                // It fails while the program has some of it mapped.
+                if heap::pool().is_some_and(|pool| pool.give_back(mark(number)).is_ok()) {
                     slot.state = State::Free;
                 }
             }

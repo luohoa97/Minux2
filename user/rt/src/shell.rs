@@ -8,8 +8,10 @@ pub const COMPOSITOR: &str = "compositor";
 pub const CONSOLE: &str = "console";
 /// The program's own address space.
 pub const SPACE: &str = "space";
-/// Untyped memory.
+/// A small region of untyped memory.
 pub const MEMORY: &str = "memory";
+/// The program's own [account](crate::pool) in the pool, for more memory than that.
+pub const POOL: &str = "pool";
 /// A grant of the [network](crate::network).
 pub const NETWORK: &str = "network";
 /// Lets the program play [sound](crate::sound).
@@ -20,10 +22,17 @@ pub const PICKER: &str = "picker";
 /// Comes after the name of a program, and makes that the file of its needs.
 pub const NEEDS: &str = ".needs";
 
-/// Only shells get these. The first is memory for the programs that they start.
+/// Restarts services. See [`crate::services::restart`].
+pub const RESTART: &str = "restart";
+/// Turns the computer off. See [`crate::services::power`].
+pub const POWER: &str = "power";
+
 /// The name server, if init started the program. Then it finds the console, the compositor
 /// and so on there, and says when it's ready.
 pub const NAMES: &str = "names";
-pub const PROGRAM_MEMORY: &str = "program-memory";
-/// See [`crate::services`].
+/// What the [pool](crate::pool) gives out, which only the service for that gets.
+pub const POOL_MEMORY: &str = "pool-memory";
+/// The list of [`crate::services`]. Programs can get it from a shell, too.
 pub const SERVICES: &str = "services";
+/// The names of the programs that a shell started. See [`crate::services::Programs`].
+pub const PROGRAMS: &str = "programs";

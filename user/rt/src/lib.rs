@@ -18,6 +18,7 @@ pub mod netcard;
 pub mod network;
 pub mod object;
 pub mod picker;
+pub mod pool;
 pub mod random;
 pub mod screen;
 pub mod service;

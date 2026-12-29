@@ -1,0 +1,209 @@
+//! What init's service lists say, and how to read one from a file. Init uses this, and
+//! the tool that makes images checks lists with it.
+//!
+//! # The file
+//!
+//! Each line is a word and its values, with one space between them. `service` starts a
+//! new service, and everything until the next one belongs to it. The first one must be
+//! the name server. Empty lines and those that start with `#` don't count.
+//!
+//! | Line | Meaning |
+//! | --- | --- |
+//! | `service NAME` | Every name exists once |
+//! | `program NAME` | One of [`INSIDE`], or a program that was loaded with the kernel |
+//! | `argument N` | A number for the program. The default is 0 |
+//! | `argument caller NAME [NAME]` | What tells this program that those services call it |
+//! | `frames N` | All its memory, in pages of 4 KB |
+//! | `keep HOW` | See [`Keep`]: `once`, `running`, `answering`, `answering-slowly` or `when-asked` |
+//! | `use ROLE NAME` | It may call that service, and calls it `ROLE` |
+//! | `shares` | It may pass those on to programs that it starts |
+//! | `takes-users-along` | The programs that use it end when it does |
+//! | `env NAME VALUE` | An environment variable. The value is the rest of the line |
+//!
+//! `program`, `frames` and `keep` are necessary. All other lines give the service one
+//! [`Extra`] each, and it gets nothing that isn't listed. Their order matters to some
+//! programs, because it decides the numbers of the capabilities:
+//!
+//! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
+//! `pool`, `all-memory`, `loaded-programs`, `services`, `sound`, `window`, `picker`,
+//! `ask-for-files`, `restart`, `power`, `file NAME`,
+//! `directory PATH read` or `write` (which includes reading), `network RULES`,
+//! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `endpoint` and `opener NAME...`.
+
+#![no_std]
+
+mod check;
+mod parse;
+#[cfg(test)]
+mod tests;
+
+pub use check::check;
+pub use parse::{MAX_NAME, Problem, Storage, parse};
+
+/// The programs that are part of init, so an image always has them.
+pub const INSIDE: [&str; 17] = [
+    "names",
+    "memory",
+    "serial",
+    "adder",
+    "demo",
+    "greeter",
+    "display",
+    "keyboard",
+    "shell",
+    "easton",
+    "files",
+    "disk",
+    "terminal",
+    "netcard",
+    "net",
+    "soundcard",
+    "sound",
+];
+
+pub const MAX_SERVICES: usize = 28;
+/// How many openers a whole list can have.
+pub const MAX_OPENERS: usize = 8;
+/// How many extras a service can have.
+pub const MAX_EXTRAS: usize = 16;
+/// The role of the service that has the directories.
+pub const FILES: &str = "files";
+/// The role of the one that has the internet.
+pub const NETWORK: &str = "network";
+/// The role of the one that shows windows.
+pub const COMPOSITOR: &str = "compositor";
+/// The role of the one that plays sound.
+pub const SOUND: &str = "sound";
+/// The role of the one that asks people for files.
+pub const PICKER: &str = "picker";
+/// The role of the one that has the memory for programs.
+pub const MEMORY: &str = "memory";
+
+/// Tells services and the name server which program calls. Never zero, which
+/// would mean no badge.
+pub const fn client_badge(i: usize) -> u64 {
+    i as u64 + 1
+}
+
+/// Something init gives a program directly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extra<'a> {
+    /// The kernel's log.
+    Log,
+    /// I/O ports, first and last.
+    Ports(u16, u16),
+    /// An interrupt line.
+    Interrupt(u16),
+    /// The screen.
+    Screen,
+    /// Its own address space, to map memory.
+    OwnSpace,
+    /// Untyped memory of its own, in frames.
+    Memory(u64),
+    /// An account in the pool that all programs share, for itself and the programs that it
+    /// starts. It must use the role "memory". See `rt::pool`.
+    Pool,
+    /// All memory that no service has for itself, for the one that looks after the pool. Only
+    /// one program may have it. All that use the role "memory" end with that program, because
+    /// it has their memory.
+    AllMemory,
+    /// A file that was loaded with the kernel, only to read. Without that file, the
+    /// program gets a capability that can't do anything, so that the ones after it
+    /// stay in place.
+    File(&'a str),
+    /// A directory by its absolute path, or a file, and the [`abi::rights`] to read
+    /// or write there. The program must use the role "files". If it doesn't exist,
+    /// this is like a missing [`Self::File`], but if the program may write there, the
+    /// directory gets made.
+    Directory(&'a str, u8),
+    /// Every program that was loaded with the kernel, with the files that those
+    /// need, only to read.
+    Programs,
+    /// The list of services and how they are, only to read.
+    Services,
+    /// Restarting services, but none that keeps files.
+    Restart,
+    /// Turning the computer off, or restarting it.
+    Power,
+    /// The registers of a virtio device of a `virtio::kind`. The number says how many
+    /// of that kind come before it. The start page says where they are. Without that device, this is like a missing
+    /// [`Self::File`]. Only one program may have it.
+    Virtio(u16, u8),
+    /// The interrupt line of that device. If there is none, or another service's device
+    /// shares it, this is like a missing [`Self::File`].
+    VirtioInterrupt,
+    /// Some of the internet, by the rules of `rt::network` for that. The program
+    /// must use the role "network".
+    Network(&'a str),
+    /// Lets the program play sound. It must use the role "sound".
+    Sound,
+    /// Lets the program introduce those that it starts to the picker, so that they can ask
+    /// the user for a file. It must use the role "picker".
+    Picker,
+    /// Lets the program itself ask the user for a file, like a line `picker` in a file of
+    /// needs. It must use the role "picker".
+    AskForFiles,
+    /// Lets the program open windows, as if a shell had started it: it finds the compositor
+    /// on its start page, and never says that it's ready. It must use the role
+    /// "compositor".
+    Window,
+    /// Lets the program find out where its memory is, to tell a device. The device can
+    /// use any memory, so this program is as trusted as the kernel.
+    Dma,
+    /// The endpoint where others call it. With this it can make copies that tell
+    /// callers apart, and hand them out.
+    OwnEndpoint,
+    /// A notification that makes init start the first of these services that doesn't run.
+    /// A program can have several.
+    Opener(&'a [&'a str]),
+}
+
+/// Lets a program find another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Use<'a> {
+    /// What the program calls it. This is a role such as "display".
+    pub role: &'a str,
+    /// The service that plays the role. Only this list decides which.
+    pub provider: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Service<'a> {
+    pub name: &'a str,
+    pub file: &'a [u8],
+    /// If the program was loaded with the kernel, what it's called there. Then
+    /// `file` doesn't count.
+    pub loaded: Option<&'a str>,
+    pub argument: u64,
+    /// Everything it has comes from this many frames, its extra memory included.
+    pub frames: u64,
+    /// It starts once all of these are ready.
+    pub uses: &'a [Use<'a>],
+    /// Whether it may pass those on to programs that it starts itself.
+    pub shares: bool,
+    /// Environment variables. They are only settings.
+    pub environment: &'a [(&'a str, &'a str)],
+    /// Handles from `rt::service::EXTRAS` on, in this order.
+    pub extras: &'a [Extra<'a>],
+    pub keep: Keep,
+    /// Whether the programs that use it end when it does, because the next one knows
+    /// nothing about them. If it ends on purpose, those that run once have finished.
+    pub takes_users_along: bool,
+}
+
+/// What init does when a program ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    /// Nothing. It runs once.
+    Once,
+    /// Starts it again.
+    Running,
+    /// Starts it again, and also if it stops answering calls.
+    Answering,
+    /// The same, but it may take longer, because it waits for a disk.
+    AnsweringSlowly,
+    /// For what someone opens and closes. It starts when a program with [`Extra::Opener`]
+    /// asks, together with those like it that use it. Once one of them ends, the others
+    /// do too, and all stay stopped.
+    WhenAsked,
+}

@@ -1,13 +1,15 @@
 //! The page where init says which services there are. A program that got it can
 //! only read it, and learns nothing but this.
 
+use crate::{Endpoint, Message};
+use abi::Error;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 /// Where init and the shell map it. The page tables for the start page are enough.
 pub const ADDRESS: u64 = abi::START_PAGE + abi::FRAME_SIZE;
 
 pub const NAME: usize = 16;
-pub const MAX: usize = 21;
+pub const MAX: usize = 28;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -52,13 +54,10 @@ impl List {
     pub unsafe fn create<'a>(address: u64, names: impl Iterator<Item = &'a str>) -> &'static Self {
         let entries = address as *mut Entry;
         for (i, name) in names.take(MAX).enumerate() {
-            let mut copy = [0; NAME];
-            let length = name.len().min(NAME);
-            copy[..length].copy_from_slice(&name.as_bytes()[..length]);
             // SAFETY: it's inside the page, as checked above.
             unsafe {
                 entries.add(i).write(Entry {
-                    name: copy,
+                    name: short(name),
                     state: AtomicU32::new(State::Waiting as u32),
                     restarts: AtomicU32::new(0),
                 });
@@ -88,4 +87,103 @@ impl List {
             Some((str::from_utf8(name).ok()?, state, restarts))
         })
     }
+}
+
+/// Where a program maps the names that it got as [`PROGRAMS`](crate::shell::PROGRAMS).
+pub const PROGRAMS_ADDRESS: u64 = ADDRESS + abi::FRAME_SIZE;
+
+/// The names of the programs that a shell started, as they were when it wrote them down.
+/// In memory it's a page of lines that ends with a zero. The first is the shell itself.
+pub struct Programs(&'static str);
+
+impl Programs {
+    /// Finds the names in memory.
+    ///
+    /// # Safety
+    /// The page must be mapped there, and stay the same.
+    pub unsafe fn at(address: u64) -> Self {
+        // SAFETY: the caller guarantees it.
+        let page = unsafe { &*(address as *const [u8; abi::FRAME_SIZE as usize]) };
+        let text = page.split(|byte| *byte == 0).next().unwrap_or_default();
+        Self(str::from_utf8(text).unwrap_or_default())
+    }
+
+    pub fn shell(&self) -> &str {
+        self.0.lines().next().unwrap_or_default()
+    }
+
+    pub fn started(&self) -> impl Iterator<Item = &str> {
+        self.0.lines().skip(1)
+    }
+}
+
+/// Labels of the calls to init. Each needs its own capability, so a program that may
+/// restart services can't turn the computer off.
+pub const RESTART: u64 = 1;
+pub const POWER_OFF: u64 = 2;
+pub const REBOOT: u64 = 3;
+
+/// What init answers. It does what it was asked for only after that, because the one
+/// who asked could end with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u64)]
+pub enum Answer {
+    Done = 0,
+    /// The capability isn't for that.
+    NotAllowed,
+    /// There is no such service.
+    Unknown,
+    /// It doesn't run, so it can't restart.
+    NotRunning,
+    /// Open files are only safe while it runs.
+    Needed,
+    /// The computer doesn't say how that works.
+    Impossible,
+}
+
+/// The name as init compares it.
+pub fn short(name: &str) -> [u8; NAME] {
+    let mut short = [0; NAME];
+    let length = name.len().min(NAME);
+    short[..length].copy_from_slice(&name.as_bytes()[..length]);
+    short
+}
+
+fn ask(init: Endpoint, message: Message) -> Result<Answer, Error> {
+    Ok(match init.call(message)?.label {
+        0 => Answer::Done,
+        1 => Answer::NotAllowed,
+        2 => Answer::Unknown,
+        3 => Answer::NotRunning,
+        4 => Answer::Needed,
+        _ => Answer::Impossible,
+    })
+}
+
+/// Asks init to restart a service, with the capability called
+/// [`RESTART`](crate::shell::RESTART).
+pub fn restart(init: Endpoint, name: &str) -> Result<Answer, Error> {
+    if name.len() > NAME {
+        return Ok(Answer::Unknown);
+    }
+    let name = u128::from_le_bytes(short(name));
+    ask(
+        init,
+        Message {
+            label: RESTART,
+            words: [name as u64, (name >> 64) as u64, 0, 0],
+        },
+    )
+}
+
+/// Asks init for [`POWER_OFF`] or [`REBOOT`], with the capability called
+/// [`POWER`](crate::shell::POWER).
+pub fn power(init: Endpoint, label: u64) -> Result<Answer, Error> {
+    ask(
+        init,
+        Message {
+            label,
+            ..Message::default()
+        },
+    )
 }
