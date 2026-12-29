@@ -29,6 +29,7 @@ fn main() {
         .file("c/internet.c")
         .file("c/keyboard.c")
         .file("c/library.c")
+        .file("c/memory.c")
         .file("c/pictures.c")
         .file("c/programs.c")
         .file("c/text.c")

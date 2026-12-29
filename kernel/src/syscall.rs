@@ -96,6 +96,15 @@ pub fn handle(frame: *mut TrapFrame) {
                 let region = kernel.find(a, Kind::Untyped, Rights::WRITE)?;
                 kernel.reset(region).map(|()| None)
             }
+            abi::REGION_AT => {
+                let outer = kernel.find(a, Kind::Untyped, Rights::WRITE)?;
+                let offset = u32::try_from(b).map_err(|_| Error::BadArgument)?;
+                let inner = kernel.objects.region_at(outer, offset as usize);
+                let inner = Capability::new(Object::Memory(inner.ok_or(Error::BadArgument)?));
+                kernel
+                    .insert(thread::program().capabilities, inner)
+                    .map(Some)
+            }
             abi::COPY => kernel.copy(a, Rights::from_bits(b as u8), c, d).map(Some),
             abi::NARROW => kernel.narrow(a, b, c).map(Some),
             abi::DELETE => kernel

@@ -63,10 +63,11 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/fish/` | What changes in fish, and what it needs. The build downloads the rest |
 | `user/shell/`, `user/snake/` | Our own shell, which only tests use now, and Snake, which gets only a way to open windows, or the shell's terminal. Its rules are in `game/`, with unit tests that run on your computer |
 | `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
+| `user/memory/` | Has all memory that no service has for itself, and gives it to programs while they run. Who has what is in `core/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys, sound and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they have memory for programs, and connect them with pipes. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
+| `user/libc-shim/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they were handed that directory, and connect them with pipes. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only the library and only for `http://` and `https://`. NetSurf needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version |
@@ -283,6 +284,18 @@ cargo xtask run example.tar
 - A signature covers everything in the version, and its name and date in the boot menu. Each version keeps its own on the boot partition. `sign` and `run` must be from the same version of this repository, or they may not agree on what's in it.
 - This is about updates. Someone who can write to the disk directly can still change everything, the trusted key too, because nothing checks the bootloader.
 - Minux itself, with a plain `cargo xtask run`, isn't signed.
+
+## Memory
+
+Services have a fixed amount of memory, which the service list says. Everything else is in one pool, and programs take it from there when they need it. So a browser can have nearly all of the computer's memory, and it goes back when the browser ends.
+
+- The memory service in `user/memory/` has the pool. It hands out pieces of 512 KB, and never sees what's in them. The kernel only knows regions, as before.
+- A program needs a capability for its account there, which a line `memory` in its needs file asks for. With a number behind it, as in `memory 4096`, it can have only that many pages of 4 KB. All limits together can be more than there is.
+- What a program takes also counts for the one that started it. When a program ends, everything goes back, together with the programs that it started.
+- In C, `malloc` and `mmap` fail when nothing is left, and nobody else has to end for that. A thirty-second of the pool is only for services such as the desktop.
+- `free` and `munmap` give blocks of 1 MB or more back at once. Smaller ones stay with the program, which uses them again.
+- `mmap` takes all of its memory right away, not when the program first touches it. So a program that reserves much more than it uses doesn't work yet.
+- If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
 
 ## Services
 

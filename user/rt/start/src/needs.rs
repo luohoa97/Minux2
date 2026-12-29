@@ -43,8 +43,9 @@ pub struct Needs<'a> {
     pub restart: bool,
     /// `power`: turning the computer off.
     pub power: bool,
-    /// `memory` and a number: untyped memory, in frames.
-    pub memory: u64,
+    /// `memory`: it may ask for memory while it runs, as much as there is. With a number, it
+    /// can have at most so many frames.
+    pub memory: Option<u64>,
     pub network: Network,
     /// `sound`: a way to play sound. Nothing can listen.
     pub sound: bool,
@@ -74,7 +75,7 @@ impl<'a> Needs<'a> {
             programs: false,
             restart: false,
             power: false,
-            memory: 0,
+            memory: None,
             network: Network::Nothing,
             sound: false,
             directory: false,
@@ -106,7 +107,8 @@ impl<'a> Needs<'a> {
             ("network", "www") => self.network = Network::NamedWithWww,
             ("network", "internet") => self.network = Network::Internet,
             ("network", "all") => self.network = Network::All,
-            ("memory", frames) => self.memory = frames.parse().ok()?,
+            ("memory", "") => self.memory = Some(u64::MAX),
+            ("memory", frames) => self.memory = Some(frames.parse().ok()?),
             ("directory", "") => self.directory = true,
             ("arguments", rules) => {
                 Arguments::parse(rules)?;

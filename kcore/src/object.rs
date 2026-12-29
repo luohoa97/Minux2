@@ -193,6 +193,19 @@ impl<'a> Objects<'a> {
         Some((self.id(frame.index() as u32), kind))
     }
 
+    /// The region of untyped memory that starts this many frames after the start of
+    /// another one, if there is one in there.
+    pub fn region_at(&self, outer: ObjectId, offset: usize) -> Option<ObjectId> {
+        let frame = outer.frame as usize + offset;
+        if offset == 0 || !self.contents(outer).contains(&frame) {
+            return None;
+        }
+        match self.at(Frame::number(frame)) {
+            Some((id, Kind::Untyped)) => Some(id),
+            _ => None,
+        }
+    }
+
     /// Destroys every object in a region, so that all its frames but its own
     /// are unused again. Changes nothing if any of them is still needed.
     pub fn reset(&mut self, region: ObjectId) -> Result<(), ResetError> {
@@ -389,6 +402,27 @@ mod tests {
         assert!(objects.is_live(inner) && objects.is_live(sibling));
         assert_eq!(objects.reset(outer), Ok(()));
         assert!(!objects.is_live(inner) && !objects.is_live(sibling));
+    }
+
+    #[test]
+    fn regions_are_found_by_their_place() {
+        let mut records = [Record::RESERVED; 12];
+        let mut objects = Objects::new(&mut records);
+        let outer = objects.add_region(1..10).unwrap();
+        let a = objects.retype(outer, Kind::Untyped, 4).unwrap();
+        let b = objects.retype(outer, Kind::Untyped, 3).unwrap();
+        objects.retype(a, Kind::Frame, 0).unwrap();
+        let nested = objects.retype(a, Kind::Untyped, 2).unwrap();
+        assert_eq!(objects.region_at(outer, 1), Some(a));
+        assert_eq!(objects.region_at(outer, 5), Some(b));
+        assert_eq!(objects.region_at(outer, 3), Some(nested));
+        // Not itself, no other kind, and nothing that is unused or outside.
+        for offset in [0, 2, 4, 6, 8, 9, usize::from(u16::MAX)] {
+            assert_eq!(objects.region_at(outer, offset), None, "{offset}");
+        }
+        assert_eq!(objects.region_at(a, 4), None);
+        objects.reset(outer).unwrap();
+        assert_eq!(objects.region_at(outer, 1), None);
     }
 
     #[test]

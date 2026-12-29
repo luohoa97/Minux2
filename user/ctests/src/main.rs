@@ -38,6 +38,7 @@ unsafe extern "C" {
     safe fn test_files() -> i32;
     safe fn test_fonts() -> i32;
     safe fn test_keyboard() -> i32;
+    safe fn test_memory() -> i32;
     safe fn test_file_service() -> i32;
     safe fn test_waiting() -> i32;
     safe fn test_internet() -> i32;
@@ -96,6 +97,7 @@ fn main(argument: usize) -> u64 {
             use_fonts(Endpoint(EXTRAS + 3), Endpoint(EXTRAS + 4));
             test_fonts()
         }
+        14 => test_memory(),
         9 => {
             let Ok(grant) = capability(shell::NETWORK) else {
                 return 5;

@@ -22,7 +22,7 @@
 use crate::{
     Endpoint, Extra, Message,
     loader::add_tables,
-    object::{delete, make, map},
+    object::{Source, delete, make, map},
 };
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use core::{arch::asm, num::NonZeroU32};
@@ -70,7 +70,7 @@ impl Files {
     pub unsafe fn connect(
         grant: Endpoint,
         space: u64,
-        memory: u64,
+        memory: impl Source,
         address: u64,
     ) -> Result<(Self, Open), Failure> {
         // Only the handle to this is deleted below. The object stays until the

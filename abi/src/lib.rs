@@ -173,6 +173,13 @@ pub const FIRMWARE_TABLES: u64 = 39;
 /// keeps for itself, such as those tables.
 pub const MAP_FIRMWARE: u64 = 40;
 
+/// Returns a new handle, with all rights, to a region of untyped memory that was made
+/// from the one in `rdi` or something in it, in `rdi`. `rsi` is how many frames after the
+/// start of the outer region it starts. The first object made from a region is at 1.
+/// Needs the write right, which already allows to destroy the inner region. So whoever
+/// has a large region can look after more pieces than it has handles.
+pub const REGION_AT: u64 = 41;
+
 pub const FILE_NAME: usize = 16;
 
 /// The version of Minux. The kernel and all programs are built together, and the

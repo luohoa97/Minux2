@@ -19,6 +19,7 @@ use rt::{
     loader::{Child, LoadError, WINDOW, add_tables, map_whole_file},
     names, network,
     object::{self, Status, copy, delete, make, make_region, narrow, reset, status, watch},
+    pool::{self, Account, Opened},
     reply,
     service::PING,
     services::{self as list, Answer, List, POWER_OFF, REBOOT, RESTART, State},
@@ -26,8 +27,8 @@ use rt::{
     start::{Builder, Full, Needs},
 };
 use service_list::{
-    COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, NETWORK, SOUND, Service,
-    Storage, check, client_badge,
+    COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY, NETWORK, SOUND,
+    Service, Storage, check, client_badge,
 };
 use virtio::LOCATION;
 
@@ -101,6 +102,8 @@ struct Running {
     restarts: u32,
     /// How often in a row it didn't answer in time.
     missed: u32,
+    /// The number of its account in the pool.
+    account: Option<u64>,
 }
 
 struct Init {
@@ -121,6 +124,26 @@ struct Init {
     list: &'static List,
     /// The frame with that.
     list_frame: u64,
+    /// All memory for the pool. It stays the same when the service for that restarts.
+    pool: [Option<u64>; MAX_POOL_REGIONS],
+}
+
+/// The kernel's memory is mostly in one or two regions.
+const MAX_POOL_REGIONS: usize = 8;
+/// Smaller ones aren't worth a handle. In frames.
+const SMALLEST_POOL_REGION: u64 = 1024;
+
+/// Takes what is left of one of the kernel's regions, but for less than a hundredth.
+fn take_rest(region: u64) -> Option<u64> {
+    // Nothing says how much is left, but asking for too much is harmless.
+    let mut frames = u64::from(u32::MAX >> 4);
+    while frames >= SMALLEST_POOL_REGION {
+        if let Ok(rest) = make_region(region, frames) {
+            return Some(rest);
+        }
+        frames -= (frames / 128).max(1);
+    }
+    None
 }
 
 /// The kernel accepts no more.
@@ -179,6 +202,8 @@ fn main(argument: usize) -> u64 {
         24 => services::WITH_SOUND,
         25 => services::WITHOUT_SOUND,
         26 => services::WITH_BUSY_DISK,
+        41 => services::WITH_POOL,
+        42 => services::C_MEMORY,
         _ => services::CIRCLE,
     };
     let watched = matches!(list, 0 | 5 | 9 | 19 | 21 | 40);
@@ -298,6 +323,7 @@ impl Init {
                 started: 0,
                 restarts: 0,
                 missed: 0,
+                account: None,
             });
         }
         let list_frame = make(memory, kind::FRAME)?;
@@ -353,10 +379,18 @@ impl Init {
                 }
             };
         }
+        let mut pool = [None; MAX_POOL_REGIONS];
+        if services.iter().any(|s| s.extras.contains(&Extra::AllMemory)) {
+            let regions = init::FIRST_REGION..init::FIRST_REGION + regions;
+            for (place, rest) in pool.iter_mut().zip(regions.filter_map(take_rest)) {
+                *place = Some(rest);
+            }
+        }
         Ok(Self {
             services,
             programs,
             running,
+            pool,
             events: make(memory, kind::NOTIFICATION)?,
             calls: make(memory, kind::ENDPOINT)?,
             // Before any program gets loaded.
@@ -489,10 +523,14 @@ impl Init {
         log!("init: turning off");
         let runs =
             |init: &mut Self, i| matches!(init.running(i).state, State::Starting | State::Ready);
+        // All that use it would end with this one.
+        let has_memory = |init: &Self, i: usize| {
+            init.services[i].extras.contains(&Extra::AllMemory)
+        };
         // Those that use others mostly come after them.
         let all = || (1..self.services.len()).rev();
         for i in all() {
-            if runs(self, i) && !self.keeps_files(i) {
+            if runs(self, i) && !self.keeps_files(i) && !has_memory(self, i) {
                 self.end(i, Next::Stop, format_args!("the computer turns off"))?;
             }
         }
@@ -591,6 +629,7 @@ impl Init {
                 // The others may still be of use.
                 log!("init: {} can't start: {error:?}", service.name);
                 reset(self.running(i).region)?;
+                self.end_account(i)?;
                 self.running(i).state = State::Stopped;
             }
         }
@@ -602,7 +641,7 @@ impl Init {
         let Running {
             region, endpoint, ..
         } = *self.running(i);
-        let Some(grants) = self.ask_for_grants(service)? else {
+        let Some(grants) = self.ask_for_grants(i)? else {
             // The service that has them just ended. This one waits for the next.
             return Ok(());
         };
@@ -653,18 +692,20 @@ impl Init {
         Ok(())
     }
 
-    /// Asks the services that have files and the internet for what a program gets of
+    /// Asks the services that have files, the internet and memory for what a program gets of
     /// those, in the places of its extras. Returns nothing if one doesn't answer.
     fn ask_for_grants(
         &mut self,
-        service: &Service,
+        i: usize,
     ) -> Result<Option<[Option<u64>; MAX_EXTRAS]>, Error> {
+        let service = &self.services[i];
         let mut grants = [None; MAX_EXTRAS];
         let mut result = Ok(());
         for (extra, place) in service.extras.iter().zip(&mut grants) {
             let (role, root) = match extra {
                 Extra::Directory(..) => (FILES, files::ROOT),
                 Extra::Network(_) => (NETWORK, network::ROOT),
+                Extra::Pool => (MEMORY, pool::ROOT),
                 _ => continue,
             };
             let mut uses = service.uses.iter();
@@ -675,6 +716,13 @@ impl Init {
             let granted = match *extra {
                 Extra::Directory(path, rights) => files::grant(root, path, rights, ANSWER_WITHIN),
                 Extra::Network(rules) => network::grant(root, rules, ANSWER_WITHIN),
+                Extra::Pool => {
+                    let opened = Account(root.0).open_within(pool::NO_LIMIT, Some(ANSWER_WITHIN));
+                    opened.map(|Opened { account, number }| {
+                        self.running(i).account = Some(number);
+                        Some(account.0)
+                    })
+                }
                 _ => Ok(None),
             };
             delete(root.0)?;
@@ -700,6 +748,7 @@ impl Init {
             for grant in grants.into_iter().flatten() {
                 delete(grant)?;
             }
+            self.end_account(i)?;
         }
         match result {
             Ok(()) => Ok(Some(grants)),
@@ -715,6 +764,37 @@ impl Init {
         let provider = self.services.iter().position(|s| s.name == used.provider);
         let provider = self.running[provider.expect("checked before")];
         provider.expect("every service has one").endpoint
+    }
+
+    /// Ends what a service has in the pool, if it has anything, and the programs that it
+    /// started. Returns whether something still uses some of that memory.
+    fn end_account(&mut self, i: usize) -> Result<bool, Error> {
+        match self.running(i).account.take() {
+            Some(number) => self.ask_pool(|pool| pool.end_within(number, Some(ANSWER_WITHIN))),
+            None => Ok(false),
+        }
+    }
+
+    /// Whether something still uses memory whose account ended.
+    fn is_pool_used(&mut self) -> Result<bool, Error> {
+        self.ask_pool(|pool| pool.settle_within(ANSWER_WITHIN))
+    }
+
+    /// Returns whether the answer is that something still uses memory.
+    fn ask_pool(&mut self, f: impl Fn(Account) -> Result<(), Error>) -> Result<bool, Error> {
+        let mut provider = self.services.iter();
+        let provider = provider
+            .position(|service| service.extras.contains(&Extra::AllMemory))
+            .expect("checked before");
+        if self.running(provider).state != State::Ready {
+            // Its memory goes back all at once.
+            return Ok(false);
+        }
+        let root = copy(self.running(provider).endpoint, rights::SEND, pool::ROOT)?;
+        let result = f(Account(root));
+        delete(root)?;
+        // With any other error, that service is about to end too.
+        Ok(result == Err(Error::InUse))
     }
 
     /// Also writes down what the program's new handle is called, where its number
@@ -742,14 +822,20 @@ impl Init {
             ),
             Extra::Screen => (copy(init::SCREEN, rights::ALL, 0)?, read_write),
             Extra::OwnSpace => (copy(child.space, rights::ALL, 0)?, rights::WRITE),
-            Extra::Memory(frames) | Extra::ProgramMemory(frames) => {
-                (make_region(region, frames)?, rights::WRITE)
+            Extra::Memory(frames) => (make_region(region, frames)?, rights::WRITE),
+            Extra::AllMemory => {
+                let mut fits = Ok(());
+                for memory in self.pool.into_iter().flatten() {
+                    let handle = child.grant(memory, rights::WRITE, 0)?;
+                    fits = fits.and(page.capability(shell::POOL_MEMORY, handle));
+                }
+                return Ok(fits);
             }
             Extra::File(wanted) => match self.files.find(wanted) {
                 Some(file) => (copy(file, rights::ALL, 0)?, rights::READ | rights::GRANT),
                 None => (copy(init::LOG, rights::GRANT, 0)?, 0),
             },
-            Extra::Directory(..) | Extra::Network(_) => match granted {
+            Extra::Directory(..) | Extra::Network(_) | Extra::Pool => match granted {
                 Some(granted) => (granted, rights::SEND | rights::GRANT),
                 None => (copy(init::LOG, rights::GRANT, 0)?, 0),
             },
@@ -816,7 +902,7 @@ impl Init {
         let name = match extra {
             Extra::OwnSpace => shell::SPACE,
             Extra::Memory(_) => shell::MEMORY,
-            Extra::ProgramMemory(_) => shell::PROGRAM_MEMORY,
+            Extra::Pool if granted.is_some() => shell::POOL,
             Extra::Services => shell::SERVICES,
             Extra::Restart => shell::RESTART,
             Extra::Power => shell::POWER,
@@ -980,16 +1066,32 @@ impl Init {
             log!("init: giving up on {name}: its device doesn't stop");
             return Ok(());
         }
+        let is_pool = self.services[i].extras.contains(&Extra::AllMemory);
+        // First, because its other threads use its space, which is in its region. The space
+        // uses what it has from the pool, so that can only go back afterwards.
+        if is_pool {
+            for memory in self.pool.into_iter().flatten() {
+                let _ = reset(memory);
+            }
+        }
+        let has_more = self.end_account(i)?;
         let result = reset(running.region);
+        let shares_pool = has_more && self.is_pool_used()?;
         // Others may have its memory mapped, like the windows of a compositor. They
-        // can't go on without it.
-        if self.services[i].takes_users_along || result == Err(Error::InUse) {
+        // can't go on without it. The pool finds out by itself when that is over.
+        if self.services[i].takes_users_along || shares_pool || result == Err(Error::InUse) {
             // First, because its users can use each other.
             self.running(i).state = State::Stopped;
             self.end_users(i, on_purpose, matches!(next, Next::Stop))?;
             reset(running.region)?;
         } else {
             result?;
+        }
+        if is_pool {
+            // The next one starts with everything. All programs that used any are gone.
+            for memory in self.pool.into_iter().flatten() {
+                reset(memory)?;
+            }
         }
         self.running(i).state = match next {
             Next::Restart => State::Waiting,

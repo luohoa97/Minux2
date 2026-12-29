@@ -1,5 +1,6 @@
 use crate::{
-    COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, NETWORK, SOUND, Service,
+    COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY, NETWORK, SOUND,
+    Service,
 };
 
 /// Looks for mistakes in a service list. Returns which service has one, and what it is.
@@ -84,9 +85,26 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
                     return Err("a service opens only ones that don't wait to be asked");
                 }
             }
-            Extra::Memory(frames) | Extra::ProgramMemory(frames) => {
-                memory = memory.saturating_add(*frames);
+            Extra::Pool => {
+                let mut uses = service.uses.iter();
+                let used = uses.find(|used| used.role == MEMORY);
+                let provider = used.and_then(|used| find(services, used.provider));
+                if !provider.is_some_and(|i| services[i].extras.contains(&Extra::AllMemory)) {
+                    return Err("a service gets memory from the pool, but uses none");
+                }
+                if service.extras[..j].contains(&Extra::Pool) {
+                    return Err("a service has two accounts in the pool");
+                }
             }
+            Extra::AllMemory => {
+                let mut others = services[..i].iter().flat_map(|s| s.extras);
+                if others.any(|other| *other == Extra::AllMemory)
+                    || service.extras[..j].contains(&Extra::AllMemory)
+                {
+                    return Err("two services have all memory");
+                }
+            }
+            Extra::Memory(frames) => memory = memory.saturating_add(*frames),
             Extra::Virtio(kind, skip) => {
                 devices += 1;
                 let others = services[..i].iter().flat_map(|s| s.extras);

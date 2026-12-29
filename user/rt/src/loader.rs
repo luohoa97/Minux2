@@ -1,7 +1,7 @@
 //! Loads other programs, with memory and capabilities that this one holds.
 
 use crate::{
-    object::{self, copy_to, delete, make, map, map_table, unmap},
+    object::{self, Source, copy_to, delete, make, map, map_table, unmap},
     syscall,
 };
 use abi::{Error, FRAME_SIZE, access, kind, rights};
@@ -58,10 +58,11 @@ pub fn frames_for(file: &[u8]) -> Result<u64, LoadError> {
 }
 
 impl Child {
-    /// Loads a program, with all its memory from `region`. `own_space` is the
+    /// Loads a program, with all its memory from `region`, or an
+    /// [account](crate::pool::Account) of its own. `own_space` is the
     /// address space of the calling program, which must have page tables for
-    /// [`WINDOW`]. After an error, reset the region.
-    pub fn load(own_space: u64, region: u64, file: &[u8]) -> Result<Self, LoadError> {
+    /// [`WINDOW`]. After an error, free the memory.
+    pub fn load(own_space: u64, region: impl Source, file: &[u8]) -> Result<Self, LoadError> {
         let elf = Elf::parse(file).map_err(|_| LoadError::BadProgram)?;
         let space = make(region, kind::SPACE)?;
         for segment in elf.segments() {
@@ -143,7 +144,7 @@ impl Child {
 }
 
 /// Adds the page tables that an address still needs.
-pub fn add_tables(region: u64, space: u64, address: u64) -> Result<(), Error> {
+pub fn add_tables(region: impl Source, space: u64, address: u64) -> Result<(), Error> {
     // There are three levels below the root.
     for _ in 0..3 {
         let table = make(region, kind::PAGE_TABLE)?;
@@ -160,7 +161,7 @@ pub fn add_tables(region: u64, space: u64, address: u64) -> Result<(), Error> {
 
 /// Maps a frame in another program.
 fn map_with_tables(
-    region: u64,
+    region: impl Source,
     space: u64,
     frame: u64,
     address: u64,
@@ -226,7 +227,7 @@ pub const SHARE_READ_ONLY: u8 = rights::READ;
 pub unsafe fn map_whole_file(
     file: u64,
     space: u64,
-    memory: u64,
+    memory: impl Source,
     start: u64,
 ) -> Result<&'static [u8], Error> {
     let (length, _) = object::file(file)?;

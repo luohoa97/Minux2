@@ -25,7 +25,7 @@
 //! programs, because it decides the numbers of the capabilities:
 //!
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
-//! `programs FRAMES`, `loaded-programs`, `services`, `sound`, `window`, `restart`, `power`, `file NAME`,
+//! `pool`, `all-memory`, `loaded-programs`, `services`, `sound`, `window`, `restart`, `power`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading), `network RULES`,
 //! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `endpoint` and `opener NAME...`.
 
@@ -40,8 +40,9 @@ pub use check::check;
 pub use parse::{MAX_NAME, Problem, Storage, parse};
 
 /// The programs that are part of init, so an image always has them.
-pub const INSIDE: [&str; 16] = [
+pub const INSIDE: [&str; 17] = [
     "names",
+    "memory",
     "serial",
     "adder",
     "demo",
@@ -72,6 +73,8 @@ pub const NETWORK: &str = "network";
 pub const COMPOSITOR: &str = "compositor";
 /// The role of the one that plays sound.
 pub const SOUND: &str = "sound";
+/// The role of the one that has the memory for programs.
+pub const MEMORY: &str = "memory";
 
 /// Tells services and the name server which program calls. Never zero, which
 /// would mean no badge.
@@ -94,8 +97,13 @@ pub enum Extra<'a> {
     OwnSpace,
     /// Untyped memory of its own, in frames.
     Memory(u64),
-    /// The same, for the programs that it starts.
-    ProgramMemory(u64),
+    /// An account in the pool that all programs share, for itself and the programs that it
+    /// starts. It must use the role "memory". See `rt::pool`.
+    Pool,
+    /// All memory that no service has for itself, for the one that looks after the pool. Only
+    /// one program may have it. All that use the role "memory" end with that program, because
+    /// it has their memory.
+    AllMemory,
     /// A file that was loaded with the kernel, only to read. Without that file, the
     /// program gets a capability that can't do anything, so that the ones after it
     /// stay in place.

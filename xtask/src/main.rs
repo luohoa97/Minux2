@@ -590,6 +590,45 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "c-memory",
+        options: "exit argument=42",
+        output: &["all as expected", "init: ctests finished: Exited(0)"],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "memory-pool",
+        options: "exit argument=41",
+        output: &[
+            "demo: limits hold, and all of it came back",
+            "demo: one program took everything, and there was still some for services",
+            "init: demo finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "fish-memory-restart",
+        options: "exit argument=38",
+        system: true,
+        output: &[
+            "init: restarting fish: it used memory",
+            "init: restarting memory: someone asked for it",
+            "init: fish finished: ",
+            "init: all done",
+        ],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("service restart memory\r"),
+            Log("init: restarting memory"),
+            // The new fish has memory again, and so do its programs.
+            Serial("me\x1b[m@"),
+            Type("seq 3 | sort -r\r"),
+            Serial("3\r\n2\r\n1\r\n"),
+            Type("exit\r"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "c-network",
         options: "exit argument=34",
         network: Wire::Fake,
@@ -955,7 +994,7 @@ const TESTS: &[Test] = &[
             Serial("etc"),
             // Each command is a file, and says what it needs in another one.
             Type("cat /usr/share/needs/ls.needs\r"),
-            Serial("\r\nmemory 1024\r\n"),
+            Serial("\r\nmemory\r\n"),
             // Those two are the same program.
             Type("cmp /usr/bin/ls /usr/bin/wget; echo it was $status\r"),
             Serial("it was 0\r\n"),
@@ -1059,7 +1098,7 @@ const TESTS: &[Test] = &[
                 " x86_64\nsh> _"
             )),
             Keys("c l e a r ret p s t r e e ret"),
-            Screen("sh> pstree\ninit\n|-names\n|-ps2\n|-terminal\n`-shell\nsh> _"),
+            Screen("sh> pstree\ninit\n|-names\n|-ps2\n|-terminal\n|-shell\n`-memory\nsh> _"),
             Keys("e x p o r t spc shift-a equal apostrophe h i spc y o u apostrophe ret"),
             Keys("e c h o spc shift-4 shift-a shift-1 ret e n v ret"),
             Screen("\nhi you!\nsh> env\nPROMPT=sh>\nA=hi you\nsh> _"),
@@ -2569,6 +2608,8 @@ fn test(name: &str) -> Result<()> {
         "--package",
         "net-core",
         "--package",
+        "memory-core",
+        "--package",
         "sound-core",
         "--package",
         "build-c",
@@ -3048,6 +3089,7 @@ const EMBEDDED: &[&str] = &[
     "files",
     "ipc",
     "keyboard",
+    "memory",
     "names",
     "net",
     "netcard",

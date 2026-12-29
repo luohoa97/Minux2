@@ -1,5 +1,5 @@
 console
-memory 1024
+memory
 commands basename cat cksum clear cmp comm cp cut diff dirname du echo egrep expand false fgrep file find grep head hexdump ls md5sum mkdir mv nl od paste printf pwd rev rm rmdir sed seq sha256sum sleep sort split stat strings tac tail tee test touch tr true truncate uname uniq wc yes
 # Which arguments are files, and what the command does with them. It gets only those. One
 # that isn't here gets none. What the words mean is in user/rt/start/src/arguments.rs.

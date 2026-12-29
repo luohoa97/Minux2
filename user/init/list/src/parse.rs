@@ -328,7 +328,6 @@ fn read_line<'a>(
         "virtio" => Extra::Virtio(small(next()?)?, small(next()?)?),
         "interrupt" => Extra::Interrupt(small(one(rest)?)?),
         "memory" => Extra::Memory(number(one(rest)?)?),
-        "programs" => Extra::ProgramMemory(number(one(rest)?)?),
         plain => {
             let extra = match plain {
                 "log" => Extra::Log,
@@ -342,6 +341,8 @@ fn read_line<'a>(
                 "power" => Extra::Power,
                 "virtio-interrupt" => Extra::VirtioInterrupt,
                 "dma" => Extra::Dma,
+                "pool" => Extra::Pool,
+                "all-memory" => Extra::AllMemory,
                 "endpoint" => Extra::OwnEndpoint,
                 _ => return Err("this word doesn't exist"),
             };

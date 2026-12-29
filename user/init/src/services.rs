@@ -16,6 +16,7 @@ const DEMO: &[u8] = include_bytes!(env!("PROGRAM_DEMO"));
 pub fn inside(name: &str) -> Option<&'static [u8]> {
     Some(match name {
         "names" => NAMES,
+        "memory" => MEMORY,
         "serial" => SERIAL,
         "adder" => ADDER,
         "demo" => DEMO,
@@ -37,7 +38,13 @@ pub fn inside(name: &str) -> Option<&'static [u8]> {
 
 /// What starts if an image's own list doesn't work: a shell on the whole screen. It has
 /// no files, because those could be the problem.
-pub const RESCUE: &[Service] = &[NAME_SERVER, KEYBOARD_DRIVER, TERMINAL_SCREEN, SHELL_PROGRAM];
+pub const RESCUE: &[Service] = &[
+    NAME_SERVER,
+    KEYBOARD_DRIVER,
+    TERMINAL_SCREEN,
+    SHELL_PROGRAM,
+    MEMORY_SERVICE,
+];
 
 /// The first must be the name server, since every other program uses it.
 const NAME_SERVER: Service = Service {
@@ -52,6 +59,25 @@ const NAME_SERVER: Service = Service {
     extras: &[],
     keep: Keep::Answering,
     takes_users_along: false,
+};
+
+const MEMORY: &[u8] = include_bytes!(env!("PROGRAM_MEMORY"));
+
+/// Has all memory that the others don't have for themselves, and gives it to programs when
+/// they need it.
+const MEMORY_SERVICE: Service = Service {
+    name: "memory",
+    file: MEMORY,
+    // Mostly for the list of who has what.
+    frames: 160,
+    extras: &[Extra::Log, Extra::OwnEndpoint, Extra::AllMemory],
+    takes_users_along: true,
+    ..NAME_SERVER
+};
+
+const FROM_POOL: Use = Use {
+    role: "memory",
+    provider: "memory",
 };
 
 const ADDER_SERVICE: Service = Service {
@@ -127,16 +153,16 @@ const KEYBOARD_DRIVER: Service = Service {
 const SHELL: &[u8] = include_bytes!(env!("PROGRAM_SHELL"));
 
 /// People type the hosts that programs may reach, so the shell itself has all.
-const fn online_shell_extras(program_frames: u64) -> [Extra<'static>; 12] {
-    let [a, b, c, d, e, f, g, h, i, j, k] = shell_extras_with_files(program_frames);
+const fn online_shell_extras() -> [Extra<'static>; 12] {
+    let [a, b, c, d, e, f, g, h, i, j, k] = shell_extras_with_files();
     [a, b, c, d, e, f, g, h, i, j, k, Extra::Network("*")]
 }
 
-const fn shell_extras(program_frames: u64) -> [Extra<'static>; 7] {
+const fn shell_extras() -> [Extra<'static>; 7] {
     [
         Extra::OwnSpace,
         Extra::Memory(64),
-        Extra::ProgramMemory(program_frames),
+        Extra::Pool,
         Extra::Services,
         Extra::Restart,
         Extra::Power,
@@ -145,16 +171,16 @@ const fn shell_extras(program_frames: u64) -> [Extra<'static>; 7] {
 }
 
 /// The same with sound, for a desktop.
-const fn desktop_shell_extras(program_frames: u64) -> [Extra<'static>; 13] {
-    let [a, b, c, d, e, f, g, h, i, j, k, l] = online_shell_extras(program_frames);
+const fn desktop_shell_extras() -> [Extra<'static>; 13] {
+    let [a, b, c, d, e, f, g, h, i, j, k, l] = online_shell_extras();
     [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Sound]
 }
 
 const READ_WRITE: u8 = rights::READ | rights::WRITE;
 
 /// Everything but `/var` belongs to the system. Settings change with another image.
-const fn shell_extras_with_files(program_frames: u64) -> [Extra<'static>; 11] {
-    let [a, b, c, d, e, f, g] = shell_extras(program_frames);
+const fn shell_extras_with_files() -> [Extra<'static>; 11] {
+    let [a, b, c, d, e, f, g] = shell_extras();
     [
         a,
         b,
@@ -219,21 +245,24 @@ const TERMINAL_SERIAL: Service = Service {
     ..SERIAL_DRIVER
 };
 
-const USES_TERMINAL: &[Use] = &[Use {
-    role: "console",
-    provider: "terminal",
-}];
+const USES_TERMINAL: &[Use] = &[
+    Use {
+        role: "console",
+        provider: "terminal",
+    },
+    FROM_POOL,
+];
 
 const SHELL_PROGRAM: Service = Service {
     name: "shell",
     file: SHELL,
     loaded: None,
     argument: 0,
-    frames: 1650,
+    frames: 256,
     uses: USES_TERMINAL,
     shares: true,
     environment: &[("PROMPT", "sh> ")],
-    extras: &shell_extras(1400),
+    extras: &shell_extras(),
     keep: Keep::Running,
     takes_users_along: false,
 };
@@ -282,6 +311,7 @@ const INPUT_DRIVER: Service = Service {
 /// Its programs can open windows. The shell itself has no use for that.
 const WINDOWED_SHELL: Service = Service {
     uses: &[
+        FROM_POOL,
         Use {
             role: "console",
             provider: "terminal",
@@ -294,16 +324,10 @@ const WINDOWED_SHELL: Service = Service {
     ..SHELL_PROGRAM
 };
 
-/// The same, with enough memory for Doom.
-const SHELL_WITH_DOOM: Service = Service {
-    frames: 5750,
-    extras: &shell_extras(5500),
-    ..WINDOWED_SHELL
-};
-
 /// The same with internet and files, for its programs.
 const ONLINE_SHELL: Service = Service {
     uses: &[
+        FROM_POOL,
         Use {
             role: "console",
             provider: "terminal",
@@ -326,8 +350,8 @@ const ONLINE_SHELL: Service = Service {
         },
     ],
     environment: SHELL_ENVIRONMENT,
-    extras: &desktop_shell_extras(5500),
-    ..SHELL_WITH_DOOM
+    extras: &desktop_shell_extras(),
+    ..WINDOWED_SHELL
 };
 
 /// What people get.
@@ -344,6 +368,7 @@ pub const DESKTOP: &[Service] = &[
     NETWORK_SERVICE,
     SOUND_CARD_DRIVER,
     SOUND_SERVICE,
+    MEMORY_SERVICE,
 ];
 
 /// The same, but it ends with the shell.
@@ -355,6 +380,7 @@ pub const DESKTOP_ONCE: &[Service] = &[
     Service {
         keep: Keep::Once,
         uses: &[
+            FROM_POOL,
             Use {
                 role: "console",
                 provider: "terminal",
@@ -369,15 +395,16 @@ pub const DESKTOP_ONCE: &[Service] = &[
             },
         ],
         environment: SHELL_ENVIRONMENT,
-        extras: &shell_extras_with_files(5500),
-        ..SHELL_WITH_DOOM
+        extras: &shell_extras_with_files(),
+        ..WINDOWED_SHELL
     },
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
+    MEMORY_SERVICE,
 ];
 
-/// That without Doom.
+/// That without files.
 pub const ONE_WINDOW: &[Service] = &[
     NAME_SERVER,
     INPUT_DRIVER,
@@ -387,6 +414,7 @@ pub const ONE_WINDOW: &[Service] = &[
         keep: Keep::Once,
         ..WINDOWED_SHELL
     },
+    MEMORY_SERVICE,
 ];
 
 /// One shell that comes back, and one that ends all this. The second waits for the
@@ -414,6 +442,7 @@ pub const TWO_SHELLS: &[Service] = &[
     Service {
         name: "other",
         uses: &[
+            FROM_POOL,
             Use {
                 role: "console",
                 provider: "second",
@@ -426,6 +455,7 @@ pub const TWO_SHELLS: &[Service] = &[
         keep: Keep::Once,
         ..WINDOWED_SHELL
     },
+    MEMORY_SERVICE,
 ];
 
 /// Weston, which can take Easton's place. Its program is only in the images that use
@@ -437,19 +467,20 @@ const WESTON: Service = Service {
     // As for Easton, and in the upper half the badge of the fourth service, which draws
     // the panel and the background.
     argument: client_badge(1) | client_badge(3) << 32,
-    frames: 14700,
-    uses: &[FROM_FILES],
+    frames: 1100,
+    uses: &[FROM_FILES, FROM_POOL],
     // It makes a path from this, but there is no such directory.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
     extras: &[
         Extra::Screen,
         Extra::OwnSpace,
-        // Of this, 8232 frames are for eight programs, and 3121 for the panel.
-        Extra::Memory(13900),
+        // Page tables for the screen. All else comes from the pool.
+        Extra::Memory(128),
         Extra::OwnEndpoint,
         Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
         Extra::Log,
         WESTON_SETTINGS,
+        Extra::Pool,
     ],
     ..NAME_SERVER
 };
@@ -482,30 +513,30 @@ const WESTON_PANEL: Service = Service {
     file: &[],
     loaded: Some("weston-panel"),
     argument: 0,
-    // Room for a picture of 2560x1440 pixels as the background.
-    frames: 7300,
-    uses: &[USES_WESTON[0], FROM_FILES],
+    frames: 1500,
+    uses: &[USES_WESTON[0], FROM_FILES, FROM_POOL],
     // Any directory would do, since a program can't choose its compositor.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
     extras: &[
         Extra::OwnSpace,
-        Extra::Memory(6000),
+        Extra::Memory(64),
         Extra::Log,
         WESTON_SETTINGS,
         Extra::Directory("/usr/share/backgrounds", rights::READ),
         Extra::Opener(TERMINALS),
         FONTS,
         FONT_SETTINGS,
+        Extra::Pool,
     ],
     keep: Keep::Running,
     ..NAME_SERVER
 };
 
 /// That with a button for the browser. Without this, the button does nothing.
-const fn online_panel_extras(terminals: &'static [&'static str]) -> [Extra<'static>; 9] {
+const fn online_panel_extras(terminals: &'static [&'static str]) -> [Extra<'static>; 10] {
     [
         Extra::OwnSpace,
-        Extra::Memory(6000),
+        Extra::Memory(64),
         Extra::Log,
         WESTON_SETTINGS,
         Extra::Directory("/usr/share/backgrounds", rights::READ),
@@ -513,6 +544,7 @@ const fn online_panel_extras(terminals: &'static [&'static str]) -> [Extra<'stat
         FONTS,
         FONT_SETTINGS,
         Extra::Opener(&[BROWSER.name]),
+        Extra::Pool,
     ]
 }
 
@@ -523,10 +555,11 @@ const BROWSER: Service = Service {
     file: &[],
     loaded: Some("netsurf"),
     argument: 0,
-    frames: 34600,
+    frames: 2000,
     uses: &[
         USES_WESTON[0],
         FROM_FILES,
+        FROM_POOL,
         Use {
             role: "network",
             provider: "net",
@@ -536,12 +569,13 @@ const BROWSER: Service = Service {
     extras: &[
         Extra::Window,
         Extra::OwnSpace,
-        Extra::Memory(32768),
+        Extra::Memory(64),
         Extra::Network("internet"),
         Extra::Directory("/usr/share/netsurf", rights::READ),
         Extra::Directory("/usr/share/certificates", rights::READ),
         Extra::Directory("/etc/certificates", rights::READ),
         Extra::Directory("/var/users/me/.netsurf", READ_WRITE),
+        Extra::Pool,
     ],
     keep: Keep::WhenAsked,
     ..NAME_SERVER
@@ -551,19 +585,18 @@ const WESTON_TERMINAL: Service = Service {
     file: &[],
     loaded: Some("weston-terminal"),
     argument: 0,
-    // The picture of a window as large as the screen takes a thousand, and while
-    // someone changes its size, there are several.
-    frames: 9500,
-    uses: &[USES_WESTON[0], FROM_FILES],
+    frames: 1600,
+    uses: &[USES_WESTON[0], FROM_FILES, FROM_POOL],
     environment: WESTON_PANEL.environment,
     extras: &[
         Extra::OwnSpace,
-        Extra::Memory(8000),
+        Extra::Memory(64),
         Extra::OwnEndpoint,
         Extra::Log,
         WESTON_SETTINGS,
         FONTS,
         FONT_SETTINGS,
+        Extra::Pool,
     ],
     ..TERMINAL_WINDOW
 };
@@ -572,6 +605,7 @@ const WESTON_TERMINAL: Service = Service {
 macro_rules! uses_terminal {
     ($terminal:literal $(, $role:literal: $provider:literal)*) => {
         &[
+            FROM_POOL,
             Use {
                 role: "console",
                 provider: $terminal,
@@ -592,24 +626,7 @@ macro_rules! uses_terminal {
     };
 }
 
-const WESTON_SHELL: Service = Service {
-    uses: uses_terminal!("terminal"),
-    environment: SHELL_ENVIRONMENT,
-    extras: &shell_extras_with_files(5500),
-    ..SHELL_WITH_DOOM
-};
-
-/// That with internet too, and enough memory for a browser.
-const ONLINE_WESTON_SHELL: Service = Service {
-    uses: uses_terminal!("terminal", "network": "net", "sound": "sound"),
-    environment: SHELL_ENVIRONMENT,
-    frames: 34900,
-    extras: &desktop_shell_extras(34600),
-    ..SHELL_WITH_DOOM
-};
-
-/// The terminals that the panel can open, each with a fish that waits for it. All have
-/// their memory from the start.
+/// The terminals that the panel can open, each with a fish that waits for it.
 const TERMINALS: &[&str] = &["terminal", "terminal-2", "terminal-3", "terminal-4"];
 
 /// Not the first one.
@@ -674,6 +691,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
         ..WESTON_FISH
     },
     BROWSER,
+    MEMORY_SERVICE,
 ];
 
 /// The same, but it ends with fish, and has only one.
@@ -699,6 +717,7 @@ pub const ONLINE_WESTON_ONCE: &[Service] = &[
     SOUND_CARD_DRIVER,
     SOUND_SERVICE,
     BROWSER,
+    MEMORY_SERVICE,
 ];
 
 /// That without internet, and with more terminals.
@@ -745,6 +764,7 @@ pub const WESTON_ONCE: &[Service] = &[
         keep: Keep::WhenAsked,
         ..OFFLINE_WESTON_FISH
     },
+    MEMORY_SERVICE,
 ];
 
 /// That of one shell, but the compositor crashes when someone presses F12.
@@ -760,6 +780,7 @@ pub const FRAGILE: &[Service] = &[
         keep: Keep::Once,
         ..WINDOWED_SHELL
     },
+    MEMORY_SERVICE,
 ];
 
 const SHELL_ONCE: Service = Service {
@@ -776,18 +797,29 @@ pub const CONSOLE: &[Service] = &[
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
+    MEMORY_SERVICE,
 ];
 
 /// The same, but it ends with the shell.
-pub const ONE_SHELL: &[Service] = &[NAME_SERVER, KEYBOARD_DRIVER, TERMINAL_SCREEN, SHELL_ONCE];
+pub const ONE_SHELL: &[Service] = &[
+    NAME_SERVER,
+    KEYBOARD_DRIVER,
+    TERMINAL_SCREEN,
+    SHELL_ONCE,
+    MEMORY_SERVICE,
+];
 
-const USES_SERIAL: &[Use] = &[Use {
-    role: "console",
-    provider: "serial",
-}];
+const USES_SERIAL: &[Use] = &[
+    Use {
+        role: "console",
+        provider: "serial",
+    },
+    FROM_POOL,
+];
 
 const ONLINE_SERIAL_SHELL: Service = Service {
     uses: &[
+        FROM_POOL,
         Use {
             role: "console",
             provider: "serial",
@@ -802,29 +834,27 @@ const ONLINE_SERIAL_SHELL: Service = Service {
         },
     ],
     environment: SHELL_ENVIRONMENT,
-    // Checking certificates takes some memory.
-    frames: 2750,
-    extras: &online_shell_extras(2500),
+    extras: &online_shell_extras(),
     ..SHELL_PROGRAM
 };
 
-const fn fish_extras(memory: u64, program_frames: u64) -> [Extra<'static>; 11] {
-    let [a, b, c, d, e, f, g, h, i, j] = fish_extras_offline(memory, program_frames);
+const fn fish_extras() -> [Extra<'static>; 11] {
+    let [a, b, c, d, e, f, g, h, i, j] = fish_extras_offline();
     [a, b, c, d, e, f, g, h, i, j, Extra::Network("*")]
 }
 
 /// The same with sound, for a desktop.
-const fn desktop_fish_extras(memory: u64, program_frames: u64) -> [Extra<'static>; 12] {
-    let [a, b, c, d, e, f, g, h, i, j, k] = fish_extras(memory, program_frames);
+const fn desktop_fish_extras() -> [Extra<'static>; 12] {
+    let [a, b, c, d, e, f, g, h, i, j, k] = fish_extras();
     [a, b, c, d, e, f, g, h, i, j, k, Extra::Sound]
 }
 
 /// The commands of the system, and a place for files.
-const fn fish_extras_offline(memory: u64, program_frames: u64) -> [Extra<'static>; 10] {
+const fn fish_extras_offline() -> [Extra<'static>; 10] {
     [
         Extra::OwnSpace,
-        Extra::Memory(memory),
-        Extra::ProgramMemory(program_frames),
+        Extra::Memory(64),
+        Extra::Pool,
         // For `service`, `pstree`, `poweroff` and `reboot`.
         Extra::Services,
         Extra::Restart,
@@ -861,40 +891,37 @@ const SERIAL_FISH: Service = Service {
     file: &[],
     loaded: Some("fish"),
     environment: FISH_ENVIRONMENT,
-    frames: 17500,
-    extras: &fish_extras(10000, 4500),
+    frames: 3100,
+    extras: &fish_extras(),
     ..ONLINE_SERIAL_SHELL
 };
 
 const EASTON_FISH: Service = Service {
     uses: ONLINE_SHELL.uses,
-    // With room for Doom.
-    frames: 18500,
-    extras: &desktop_fish_extras(10000, 5500),
+    extras: &desktop_fish_extras(),
     ..SERIAL_FISH
 };
 
-/// This has enough memory for a browser, so it also says which one opens links.
+/// This also says which browser opens links.
 const WESTON_FISH: Service = Service {
-    uses: ONLINE_WESTON_SHELL.uses,
+    uses: uses_terminal!("terminal", "network": "net", "sound": "sound"),
     environment: &fish_environment_with(("BROWSER", "netsurf")),
-    frames: 47600,
-    extras: &desktop_fish_extras(10000, 34600),
+    extras: &desktop_fish_extras(),
     ..EASTON_FISH
 };
 
-/// Without internet, sound and a browser.
+/// Without internet and sound.
 const OFFLINE_WESTON_FISH: Service = Service {
-    uses: WESTON_SHELL.uses,
+    uses: uses_terminal!("terminal"),
     environment: FISH_ENVIRONMENT,
-    frames: 18500,
-    extras: &fish_extras_offline(10000, 5500),
+    extras: &fish_extras_offline(),
     ..WESTON_FISH
 };
 
 /// Without internet.
 const CONSOLE_FISH: Service = Service {
     uses: &[
+        FROM_POOL,
         Use {
             role: "console",
             provider: "terminal",
@@ -904,7 +931,7 @@ const CONSOLE_FISH: Service = Service {
             provider: "files",
         },
     ],
-    extras: &fish_extras_offline(10000, 4500),
+    extras: &fish_extras_offline(),
     ..SERIAL_FISH
 };
 
@@ -921,6 +948,7 @@ pub const FISH_ONCE: &[Service] = &[
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
+    MEMORY_SERVICE,
 ];
 
 /// Without any screen: the shell is at the serial port.
@@ -933,6 +961,7 @@ pub const HEADLESS: &[Service] = &[
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
+    MEMORY_SERVICE,
 ];
 
 /// The same, but it ends with the shell.
@@ -946,6 +975,7 @@ pub const ONLINE_ONCE: &[Service] = &[
     CARD_DRIVER,
     NETWORK_SERVICE,
     FILE_SERVICE,
+    MEMORY_SERVICE,
 ];
 
 /// That without a network.
@@ -956,6 +986,7 @@ pub const HEADLESS_ONCE: &[Service] = &[
         uses: USES_SERIAL,
         ..SHELL_ONCE
     },
+    MEMORY_SERVICE,
 ];
 
 /// Shows what is typed.
@@ -1440,14 +1471,13 @@ const C_PROGRAMS_SERVICE: Service = Service {
     name: "ctests",
     loaded: Some("ctests"),
     argument: 12,
-    frames: 8300,
-    uses: USES_FILES,
+    frames: 1800,
+    uses: &[USES_FILES[0], FROM_POOL],
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(2048),
-        // Enough for three that run at once.
-        Extra::ProgramMemory(4500),
+        Extra::Memory(64),
+        Extra::Pool,
         Extra::Directory("/usr", rights::READ),
         Extra::Directory("/var/tmp", rights::READ | rights::WRITE),
     ],
@@ -1460,6 +1490,7 @@ pub const C_PROGRAMS: &[Service] = &[
     DISK_DRIVER,
     FILE_SERVICE_ON_DISK,
     C_PROGRAMS_SERVICE,
+    MEMORY_SERVICE,
 ];
 
 /// The same with threads.
@@ -1471,6 +1502,34 @@ pub const C_PROGRAMS_WITH_THREADS: &[Service] = &[
         argument: 13,
         ..C_PROGRAMS_SERVICE
     },
+    MEMORY_SERVICE,
+];
+
+/// A program that tries out the pool.
+pub const WITH_POOL: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        argument: 21,
+        uses: &[FROM_POOL],
+        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(8), Extra::Pool],
+        ..DEMO_CLIENT
+    },
+    MEMORY_SERVICE,
+];
+
+/// C code that uses more memory than there is.
+pub const C_MEMORY: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 14,
+        frames: 1800,
+        uses: &[FROM_POOL],
+        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],
+        ..DEMO_CLIENT
+    },
+    MEMORY_SERVICE,
 ];
 
 /// The C library's tests, with the internet.

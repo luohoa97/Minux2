@@ -16,14 +16,32 @@ pub(crate) fn value(number: u64, [a, b, c, d]: [u64; 4]) -> Result<u64, Error> {
     unsafe { syscall(number, [a, b, c, d, 0, 0]) }.map(|[value, ..]| value)
 }
 
+/// Where objects can get their memory: a handle to a region of untyped memory, or
+/// something that has more than one.
+pub trait Source: Copy {
+    /// Makes an object, as [`abi::RETYPE`] says, and returns its handle.
+    fn retype(self, kind: u64, frames: u64) -> Result<u64, Error>;
+}
+
+impl Source for u64 {
+    fn retype(self, kind: u64, frames: u64) -> Result<u64, Error> {
+        value(abi::RETYPE, [self, kind, frames, 0])
+    }
+}
+
 /// Makes an object of an [`abi::kind`] and returns its handle.
-pub fn make(region: u64, kind: u64) -> Result<u64, Error> {
-    value(abi::RETYPE, [region, kind, 0, 0])
+pub fn make(source: impl Source, kind: u64) -> Result<u64, Error> {
+    source.retype(kind, 0)
 }
 
 /// Splits off a smaller region of untyped memory.
-pub fn make_region(region: u64, frames: u64) -> Result<u64, Error> {
-    value(abi::RETYPE, [region, abi::kind::UNTYPED, frames, 0])
+pub fn make_region(source: impl Source, frames: u64) -> Result<u64, Error> {
+    source.retype(abi::kind::UNTYPED, frames)
+}
+
+/// Finds a region inside another one. See [`abi::REGION_AT`].
+pub fn region_at(outer: u64, offset: u64) -> Result<u64, Error> {
+    value(abi::REGION_AT, [outer, offset, 0, 0])
 }
 
 /// Destroys everything made from a region. The kernel refuses while any of it is
