@@ -1,0 +1,26 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+new file mode 100644
+index 0000000..f724ce6
+--- /dev/null
++++ b/CMakeLists.txt
+@@ -0,0 +1,20 @@
++# The same as qView.pro, for Minux, where Qt's programs are built with CMake.
++cmake_minimum_required(VERSION 3.22)
++project(qview VERSION 7.1 LANGUAGES CXX)
++include(GNUInstallDirs)
++
++set(CMAKE_AUTOUIC ON)
++find_package(Qt6 REQUIRED COMPONENTS Network Svg Widgets)
++qt_standard_project_setup()
++
++file(GLOB sources src/*.cpp src/*.h src/*.ui)
++list(FILTER sources EXCLUDE REGEX "/(qvwin32functions|qvlinuxx11functions|qvcocoafunctions|updatechecker)\\.")
++qt_add_executable(qview ${sources} resources/resources.qrc)
++target_compile_definitions(qview PRIVATE
++    VERSION=${PROJECT_VERSION} QT_NO_FOREACH QV_DISABLE_ONLINE_VERSION_CHECK)
++target_link_libraries(qview PRIVATE Qt6::Network Qt6::Svg Qt6::Widgets)
++
++install(TARGETS qview)
++install(FILES dist/linux/com.interversehq.qView.desktop
++    DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
++install(DIRECTORY dist/linux/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)

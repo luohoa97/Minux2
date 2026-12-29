@@ -30,6 +30,14 @@ pub struct Program {
     pub name: String,
     pub suggestion: Vec<u8>,
     pub answer: Answer,
+    /// It can't change what it opens.
+    pub only_reads: bool,
+    /// Whether it can read what it saves now.
+    pub and_read: bool,
+    /// The paths of the files that the user picked for it. Their places are their numbers.
+    picked: Vec<String>,
+    /// Which of them was the last one.
+    last: usize,
 }
 
 impl Program {
@@ -37,6 +45,26 @@ impl Program {
     pub fn forget(&mut self) {
         self.suggestion.clear();
         self.set_answer(Answer::Nothing);
+    }
+
+    /// Keeps the path of a file that the user picked.
+    pub fn remember(&mut self, path: String) {
+        let old = self.picked.iter().position(|old| *old == path);
+        self.last = old.unwrap_or_else(|| {
+            self.picked.push(path);
+            self.picked.len() - 1
+        });
+    }
+
+    /// The number of the last picked file.
+    pub fn number(&self) -> u64 {
+        self.last as u64 + 1
+    }
+
+    /// The name of the last picked file, without its directory.
+    pub fn picked_name(&self) -> &str {
+        let path = self.picked.get(self.last).map_or("", |path| path);
+        path.rsplit('/').next().unwrap_or("")
     }
 
     pub fn set_answer(&mut self, answer: Answer) {
@@ -55,7 +83,12 @@ pub struct Programs {
 impl Programs {
     /// Returns a new handle for the program, unless there are too many. Takes over the
     /// notification, also then.
-    pub fn add(&mut self, name: String, notification: Notification) -> Result<Option<u64>, Error> {
+    pub fn add(
+        &mut self,
+        name: String,
+        only_reads: bool,
+        notification: Notification,
+    ) -> Result<Option<u64>, Error> {
         self.drop_dead();
         if self.programs.len() >= MAX_PROGRAMS {
             delete(notification.0)?;
@@ -70,6 +103,10 @@ impl Programs {
             name,
             suggestion: Vec::new(),
             answer: Answer::Nothing,
+            only_reads,
+            and_read: false,
+            picked: Vec::new(),
+            last: 0,
         });
         Ok(Some(connection))
     }
