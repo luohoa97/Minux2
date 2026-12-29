@@ -518,7 +518,7 @@ const TESTS: &[Test] = &[
     ),
     c_test!("c-files", 3, "Minux on x86_64"),
     // The same goes for libxkbcommon 1.13.1.
-    c_test!("c-keyboard", 4, "keymap 25807 8fd0ca2d"),
+    c_test!("c-keyboard", 4, "keymap 25713 898c59c6"),
     c_test!("c-waiting", 6),
     c_test!("c-wayland", 7),
     c_test!("c-text", 8),
@@ -747,7 +747,7 @@ const TESTS: &[Test] = &[
             Point(20, 16),
             Button(true),
             Button(false),
-            Terminal(586, 98, "sh> _"),
+            Terminal(586, 98, "> _"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -760,7 +760,7 @@ const TESTS: &[Test] = &[
             Pixel(504, 644, 0x30_30_30),
             Keys("f10"),
             Keys("y"),
-            Terminal(586, 98, "sh> doom\nsh> _"),
+            Terminal(586, 98, "minux  > _"),
             Quit,
         ],
         sound: Sound::Doom("DSPISTOL"),

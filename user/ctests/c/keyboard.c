@@ -8,7 +8,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 /* Linux key numbers. XKB adds 8. */
-enum { KEY_Q = 16, KEY_Z = 44, KEY_LEFTSHIFT = 42, KEY_RIGHTALT = 100, KEY_CAPSLOCK = 58 };
+enum { KEY_1 = 2, KEY_Q = 16, KEY_Z = 44, KEY_LEFTSHIFT = 42, KEY_RIGHTALT = 100, KEY_CAPSLOCK = 58 };
 
 static struct xkb_state *state;
 
@@ -46,6 +46,11 @@ int test_keyboard(void) {
     state = xkb_state_new(keymap);
     CHECK(state != NULL);
     CHECK(strcmp(typed(KEY_Z), "z") == 0);
+    /* In the library's own test layouts, some of them type whole words. */
+    for (int i = 0; i < 10; i++) {
+        const char digit[] = {"1234567890"[i], 0};
+        CHECK(strcmp(typed(KEY_1 + i), digit) == 0);
+    }
     press(KEY_LEFTSHIFT, 1);
     CHECK(strcmp(typed(KEY_Z), "Z") == 0);
     press(KEY_LEFTSHIFT, 0);
