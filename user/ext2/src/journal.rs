@@ -414,7 +414,12 @@ impl<'a, D: Disk> Ext2<'a, D> {
         }
         // Each block may need a second slot, to undo the change.
         let needed = 2 * (self.groups as usize + 32);
-        if self.cache.free_slots() < needed && self.cache.has_changes() {
+        // That includes data which goes away before it was on the disk.
+        let data = match order {
+            Order::Grow => 0,
+            Order::Shrink => self.cache.changed_data(),
+        };
+        if self.cache.free_slots() < needed + data && self.cache.has_changes() {
             // Nothing points to new data yet, so it can go first.
             self.cache.write_data()?;
             if self.cache.free_slots() < needed {

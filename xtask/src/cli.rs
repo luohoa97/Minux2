@@ -45,7 +45,7 @@ pub enum Task {
         #[arg(value_name = "FILE.tar", value_hint = ValueHint::FilePath)]
         file: PathBuf,
     },
-    /// Make a private key to sign versions of a distro with
+    /// Make a private key to sign versions of a distro, or programs
     Key {
         /// Where it goes. The public one goes beside it
         #[arg(value_hint = ValueHint::FilePath)]
@@ -59,6 +59,26 @@ pub enum Task {
         /// The private key
         #[arg(value_hint = ValueHint::FilePath)]
         key: PathBuf,
+    },
+    /// Pack a directory with a program into a .hatpak file
+    Hatpak {
+        /// What goes into the file. The README says what has to be in there
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+        /// The private key
+        #[arg(value_hint = ValueHint::FilePath)]
+        key: PathBuf,
+    },
+    /// Sign a list of all .hatpak files in a directory, for any web server
+    Repository {
+        /// Where they are. The list goes there too
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+        /// The private key that signed them
+        #[arg(value_hint = ValueHint::FilePath)]
+        key: PathBuf,
+        /// What people see as its name
+        title: String,
     },
     /// Make what compilers need to build C programs for Minux
     Sysroot,
@@ -181,7 +201,8 @@ pub fn completions(output: &mut impl Write) -> Result<()> {
                 task.get_name()
             );
             // Otherwise fish offers files.
-            let takes_files = argument.get_value_hint() == ValueHint::FilePath;
+            let hint = argument.get_value_hint();
+            let takes_files = [ValueHint::FilePath, ValueHint::DirPath].contains(&hint);
             let values = argument.get_value_parser().possible_values();
             if !takes_files || values.is_some() {
                 writeln!(output, "complete -c cargo -n '{here}' -f")?;
@@ -261,6 +282,7 @@ mod tests {
             ("test --cores 17", ErrorKind::ValueValidation),
             ("image", ErrorKind::MissingRequiredArgument),
             ("sign a.tar", ErrorKind::MissingRequiredArgument),
+            ("repository a b", ErrorKind::MissingRequiredArgument),
             ("buidl", ErrorKind::InvalidSubcommand),
         ] {
             assert_eq!(read(line).err(), Some(kind), "{line}");
