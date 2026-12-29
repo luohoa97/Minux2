@@ -1,3 +1,220 @@
+--- a/share/completions/ping.fish
++++ b/share/completions/ping.fish
+@@ -1,131 +1,3 @@
++# Minux's own `ping` knows only one option.
+ complete -c ping -xa "(__fish_print_hostnames)"
+-
+-set -l ping_version (ping -V 2>&1 | string collect)
+-
+-switch $ping_version
+-    case '*iputils*'
+-        # completions for ping from iputils
+-        complete -c ping -s 4 -d "Use IPv4"
+-        complete -c ping -s 6 -d "Use IPv6"
+-        complete -c ping -s a -d "Audible ping"
+-        complete -c ping -s A -d "Adaptive ping"
+-        complete -c ping -s b -d "Allow pinging a broadcast address (IPv4 only)"
+-        complete -c ping -s B -d "Sticky source address"
+-        complete -c ping -s c -d "Stop after specified number of packets" -x
+-        complete -c ping -s D -d "Print timestamps"
+-        complete -c ping -s d -d "Set SO_DEBUG socket option"
+-        complete -c ping -s f -d "Flood ping"
+-        complete -c ping -s F -d "Define flow label (IPv6 only)" -x
+-        complete -c ping -s h -d "Print help and exit"
+-        complete -c ping -s I -d "Set source address to specified interface address" -xa "(__fish_print_interfaces; __fish_print_addresses)"
+-        complete -c ping -s i -d "Seconds between sending each packet" -x
+-        complete -c ping -s L -d "Suppress loopback of multicast packets"
+-        complete -c ping -s l -d "Send the specified number of packets without waiting for reply" -x
+-        complete -c ping -s m -d "Tag the packets going out" -x
+-        complete -c ping -s M -d "Select Path MTU Discovery strategy" -xa "do want dont"
+-        complete -c ping -s n -d "No dns name resolution"
+-        complete -c ping -s N -d "Send ICMPv6 Node Information Queries (IPv6 only)" -x
+-        complete -c ping -s O -d "Report outstanding replies"
+-        complete -c ping -s p -d "Contents of padding byte" -x
+-        complete -c ping -s R -d "Record route (IPv4 only)"
+-        complete -c ping -s q -d "Quiet mode"
+-        complete -c ping -s Q -d "Set QoS bits in ICMP datagrams" -x
+-        complete -c ping -s s -d "Number of data bytes to be sent" -x
+-        complete -c ping -s S -d "Set socket buffer size" -x
+-        complete -c ping -s t -d "Set the IP Time to Live" -x
+-        complete -c ping -s T -d "Set IP timestamp options (IPv4 only)" -xa "tsonly tsandaddr tsprespec"
+-        complete -c ping -s U -d "Print full user-to-user latency"
+-        complete -c ping -s v -d "Verbose mode"
+-        complete -c ping -s V -d "Display version and exit"
+-        complete -c ping -s w -d "Specify a timeout, in seconds, before ping exits" -x
+-        complete -c ping -s W -d "Time to wait for a response, in seconds" -x
+-
+-    case '*inetutils*'
+-        # completions for ping from GNU inetutils
+-        complete -c ping -l address -l mask -d "Send ICMP_ADDRESS packets"
+-        complete -c ping -l echo -d "Send ICMP_ECHO packets"
+-        complete -c ping -l timestamp -d "Send ICMP_TIMESTAMP packets"
+-        complete -c ping -s t -l type -d "Set packet type" -x
+-        complete -c ping -s c -l count -d "Set number of packets to send" -x
+-        complete -c ping -s d -l debug -d "Set the SO_DEBUG option"
+-        complete -c ping -s i -l interval -d "Set seconds to wait between sending each packet" -x
+-        complete -c ping -s n -l numeric -d "Do not resolve host addresses"
+-        complete -c ping -s r -l ignore-routing -d "Send directly to a host on an attached network"
+-        complete -c ping -l ttl -d "Set time-to-live" -x
+-        complete -c ping -s T -l tos -d "Set type of service" -x
+-        complete -c ping -s v -l verbose -d "Verbose output"
+-        complete -c ping -s w -l timeout -d "Stop after N seconds" -x
+-        complete -c ping -s W -l linger -d "Number of seconds to wait for response" -x
+-        complete -c ping -s f -l flood -d "Flood ping"
+-        complete -c ping -l ip-timestamp -d "Set IP timestamp type" -xa "tsonly tsaddr"
+-        complete -c ping -s l -l preload -d "Send number of packets as fast as possible" -x
+-        complete -c ping -s p -l pattern -d "Fill ICMP packet with given pattern" -x
+-        complete -c ping -s q -l quiet -d "Quiet output"
+-        complete -c ping -s R -l route -d "Record route"
+-        complete -c ping -s s -l size -d "Set number of data octets" -x
+-        complete -c ping -s \? -l help -d "Show help"
+-        complete -c ping -l usage -d "Short usage message"
+-        complete -c ping -s V -l version -d "Print program version"
+-
+-    case '*BusyBox*'
+-        # completions for ping from busybox
+-        complete -c ping -s 4 -d "Use IPv4"
+-        complete -c ping -s 6 -d "Use IPv6"
+-        complete -c ping -s c -d "Set number of pings to send" -x
+-        complete -c ping -s s -d "Set data size" -x
+-        complete -c ping -s i -d "Interval (seconds)" -x
+-        complete -c ping -s A -d "Ping as soon as reply is received"
+-        complete -c ping -s t -d "Set TTL" -x
+-        complete -c ping -s I -d "Source interface or IP address" -xa "(__fish_print_interfaces; __fish_print_addresses)"
+-        complete -c ping -s W -d "Seconds to wait for the first response" -x
+-        complete -c ping -s w -d "Seconds until ping exits" -x
+-        complete -c ping -s q -d Quiet
+-        complete -c ping -s p -d "Payload pattern" -x
+-
+-    case '*'
+-        set -l ping_os_version (uname)
+-        switch $ping_os_version
+-            case '*FreeBSD*' '*Darwin*'
+-                # In common with FreeBSD and Apple
+-                complete -c ping -s A -d "Audible ping"
+-                complete -c ping -s a -d "Audible ping"
+-                complete -c ping -s C -d "Prohibit the socket from using the cellular network interface"
+-                complete -c ping -s c -d "Stop after specified number of packets" -x
+-                complete -c ping -s D -d "Set the Don't Fragment bit"
+-                complete -c ping -s d -d "Set the SO_DEBUG socket option"
+-                complete -c ping -s f -d "Flood ping"
+-                complete -c ping -s G -d "Maximum payload size for sweeping pings" -x
+-                complete -c ping -s g -d "Minimum payload size for sweeping pings" -x
+-                complete -c ping -s h -d "Payload size increment for sweeping pings" -x
+-                complete -c ping -s I -d "Source multicast packets with the given interface address" -x
+-                complete -c ping -s i -d "Seconds between sending each packet" -x
+-                complete -c ping -s L -d "Suppress loopback of multicast packets"
+-                complete -c ping -s l -d "Send specified number of packets as fast as possible" -x
+-                complete -c ping -s M -d "Use ICMP_MASKREQ or ICMP_TSTAMP instead of ICMP_ECHO" -xa "mask time"
+-                complete -c ping -s m -d "Time To Live for outgoing packets" -x
+-                complete -c ping -s n -d "Numeric output only"
+-                complete -c ping -s o -d "Exit successfully after receiving one reply packet"
+-                complete -c ping -s P -d "Specify IPsec policy for the ping session" -x
+-                complete -c ping -s p -d "Pattern to fill the sent packets" -x
+-                complete -c ping -s Q -d "Somewhat quiet output"
+-                complete -c ping -s q -d "Quiet output"
+-                complete -c ping -s R -d "Record route"
+-                complete -c ping -s r -d "Bypass the normal routing tables"
+-                complete -c ping -s S -d "Source address for outgoing packets" -xa "(__fish_print_addresses)"
+-                complete -c ping -s s -d "The number of data bytes to be sent" -x
+-                complete -c ping -s T -d "Time To Live for multicasted packets" -x
+-                complete -c ping -s t -d "Timeout (seconds) before ping exits" -x
+-                complete -c ping -s v -d "Verbose output"
+-                complete -c ping -s W -d "Time (milliseconds) to wait for a reply for each packet sent" -x
+-                complete -c ping -s z -d "Use the specified type of service" -x
+-
+-                if string match -q '*Darwin*' $ping_os_version
+-                    # Apple specific
+-                    complete -c ping -s b -d "Bind the socket to specified interface for sending" -xa "(__fish_print_interfaces)"
+-                    complete -c ping -s k -d "Traffic class to use for sending ICMP packets" -xa "BK_SYS BK BE RD OAM AV RV VI VO CTL"
+-                    complete -c ping -s K -d "Network service type to use for sending ICMP packets" -xa "BK_SYS BK BE RV AV RD OAM VI SIG VO"
+-                    complete -c ping -l apple-connect -d "Connects the socket to the destination address"
+-                    complete -c ping -l apple-time -d "Prints the time a packet was received"
+-                end
+-        end
+-end
++complete -c ping -s c -x -d "Stop after this many answers"
+--- a/share/completions/service.fish
++++ b/share/completions/service.fish
+@@ -1,25 +1,3 @@
+-# First argument is the names of the service, i.e. a file in /etc/init.d
+-complete -c service -n "__fish_is_nth_token 1" -xa "(__fish_print_service_names)" -d Service
+-
+-# as found in __fish_print_service_names.fish
+-if test -d /run/systemd/system # Systemd systems
+-    complete -c service -n 'not __fish_is_nth_token 1' -xa "start stop restart status enable disable"
+-else if command -sq rc-service # OpenRC (Gentoo)
+-    complete -c service -n 'not __fish_is_nth_token 1' -xa "start stop restart"
+-else if test -d /etc/init.d # SysV on Debian and other linuxen
+-    complete -c service -n 'not __fish_is_nth_token 1' -xa "start stop --full-restart"
+-else # FreeBSD
+-    # Use the output of `service -v foo` to retrieve the list of service-specific verbs
+-    complete -c service -n 'not __fish_is_nth_token 1' -xa "(__fish_complete_freebsd_service_actions)"
+-end
+-
+-function __fish_complete_freebsd_service_actions
+-    # Use the output of `service -v foo` to retrieve the list of service-specific verbs
+-    # Output takes the form "[prefix1 prefix2 ..](cmd1 cmd2 cmd3)" where any combination
+-    # of zero or one prefixe(s) and any one command is a valid verb.
+-    set -l service_name (commandline --tokens-expanded --cut-at-cursor)[-1]
+-    set -l results (service $service_name -v 2>| string match -r '\\[(.*)\\]\\((.*)\\)')
+-    set -l prefixes "" (string split '|' -- $results[2])
+-    set -l commands (string split '|' -- $results[3])
+-    printf '%s\n' $prefixes$commands
+-end
++# Minux's own `service`: alone it lists the services, and it can restart one.
++complete -c service -f
++complete -c service -n "__fish_is_nth_token 1" -a restart -d "Restart a service"
+--- a/share/completions/su.fish
++++ /dev/null
+@@ -1,26 +0,0 @@
+-function __fish_complete_su_env_whitelist
+-    env | string match -v -e -r '^(?:HOME|SHELL|USER|LOGNAME|PATH)=' | string replace -r '([^=]+)=(.*)' '$1\t$2'
+-end
+-
+-complete -c su -x -a "(__fish_complete_users)"
+-
+-set -l is_gnu
+-__fish_supports_version su; and set is_gnu --is-gnu
+-
+-__fish_gnu_complete -c su -s l -l login -d "Make login shell" $is_gnu
+-
+-if test -n "$is_gnu"
+-    complete -c su -s c -l command -d "Pass command to shell" -xa "(complete -C '')"
+-    complete -c su -s f -l fast -d "Pass -f to the shell"
+-    complete -c su -s g -l group -x -a "(__fish_complete_groups)" -d "Specify the primary group"
+-    complete -c su -s G -l supp-group -x -a "(__fish_complete_groups)" -d "Specify a supplemental group"
+-    complete -c su -s m -s p -l preserve_environment -d "Preserve environment"
+-    complete -c su -s P -l pty -d "Create pseudo-terminal for the session"
+-    complete -c su -s s -l shell -x -a "(command cat /etc/shells)" -d "Run the specified shell"
+-    complete -c su -s w -l whitelist-environment -x -a "(__fish_stripprefix='^(--whitelist-environment=|-\w*w)' __fish_complete_list , __fish_complete_su_env_whitelist)" -d "Don't reset these environment variables"
+-    complete -c su -s h -l help -d "Display help and exit"
+-    complete -c su -s V -l version -d "Display version and exit"
+-else
+-    complete -c su -s f -d "Do not read the shell startup files"
+-    complete -c su -s m -d "Preserve environment"
+-end
+--- a/src/complete.rs
++++ b/src/complete.rs
+@@ -2536,6 +2536,10 @@
+     flags: CompletionRequestOptions,
+     ctx: &mut OperationContext<'_>,
+ ) -> (Vec<Completion>, Vec<WString>) {
++    let _quiet = ctx
++        .maybe_parser()
++        .map(|parser| parser.push_scope(|s| s.is_completing = true));
++
+     // Determine the innermost subcommand.
+     let cmdsubst = get_cmdsubst_extent(cmd_with_subcmds, cmd_with_subcmds.len());
+     let cmd = cmd_with_subcmds[cmdsubst].to_owned();
+@@ -2643,6 +2647,7 @@
+         return false;
+     }
+ 
++    let _quiet = parser.push_scope(|s| s.is_completing = true);
+     let mut loaded_new = false;
+ 
+     // We have to load this as a function, since it may define a --wraps or signature.
 --- a/src/exec.rs
 +++ b/src/exec.rs
 @@ -457,6 +457,13 @@
@@ -14,3 +231,40 @@
      // Is it globally disabled?
      if !use_posix_spawn() {
          return false;
+--- a/src/parse_execution.rs
++++ b/src/parse_execution.rs
+@@ -253,6 +253,14 @@
+         // We couldn't find the specified command. This is a non-fatal error. We want to set the exit
+         // status to 127, which is the standard number used by other shells like bash and zsh.
+ 
++        // Completions run while someone still types, and many of them use commands that Minux
++        // doesn't have. Nobody asked for those, so nobody is told.
++        if ctx.parser().scope().is_completing {
++            ctx.parser()
++                .set_last_statuses(Statuses::just(STATUS_CMD_UNKNOWN));
++            return EndExecutionReason::Error;
++        }
++
+         if err.kind() != ErrorKind::NotFound {
+             // TODO: We currently handle all errors here the same,
+             // but this mainly applies to EACCES. We could also feasibly get:
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -235,6 +235,9 @@
+     /// Whether the command line is closed for modification from fish script.
+     pub readonly_commandline: bool,
+ 
++    /// Whether completions are being loaded or computed.
++    pub is_completing: bool,
++
+     /// Whether to suppress fish_trace output. This occurs in the prompt, event handlers, and key
+     /// bindings.
+     pub suppress_fish_trace: bool,
+@@ -258,6 +261,7 @@
+             is_event: false,
+             readonly_commandline: false,
+             is_interactive: false,
++            is_completing: false,
+             suppress_fish_trace: false,
+             read_limit: 0,
+             is_cleaning_procs: false,

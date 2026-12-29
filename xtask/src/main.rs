@@ -1114,6 +1114,31 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "fish-completions",
+        options: ONE_SERIAL,
+        slow: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            // Fish loads them while someone types, so nothing in there may print an error.
+            Type(concat!(
+                "echo start; for c in (command ls /usr/bin) (functions -na) (builtin -n); ",
+                "for end in '' -; complete -C \"$c $end\" >/dev/null; end; end; ",
+                "echo all (math 1 + 1)\r"
+            )),
+            Serial("start\r\nall 2\r\n"),
+            // Its own errors still show.
+            Type("kill 1\r"),
+            Serial("Unknown command: kill"),
+            Serial("me\x1b[m@"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    Test {
         name: "sysroot",
         options: HEADLESS_OPTIONS,
         c_example: true,
@@ -1249,6 +1274,7 @@ const TESTS: &[Test] = &[
             Serial("Score: 1     Best: 1     Game over"),
             Type("q"),
             Serial("\x1b[?1049l"),
+            Serial("\x1b]133;D;0"),
             // This one is C code. Control and U starts the line over, and D ends the
             // input.
             Type("sort -r\r"),
