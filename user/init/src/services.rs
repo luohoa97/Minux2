@@ -1936,6 +1936,36 @@ pub const C_MEMORY: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
+/// C code that reserves much more memory than there is, and uses some of it.
+pub const C_LAZY: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 30,
+        frames: 2800,
+        uses: &[FROM_POOL],
+        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],
+        ..DEMO_CLIENT
+    },
+    MEMORY_SERVICE,
+];
+
+/// C code that touches a page that it closed.
+pub const C_GUARD: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 31,
+        frames: 2800,
+        uses: &[FROM_POOL],
+        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],
+        ..DEMO_CLIENT
+    },
+    MEMORY_SERVICE,
+];
+
 /// The C library's tests, with the internet.
 pub const C_NETWORK: &[Service] = &[
     NAME_SERVER,

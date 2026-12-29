@@ -214,6 +214,8 @@ fn main(argument: usize) -> u64 {
         44 => services::WITH_BUSY_DISK,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
+        60 => services::C_LAZY,
+        61 => services::C_GUARD,
         _ => services::CIRCLE,
     };
     if list == 45 {

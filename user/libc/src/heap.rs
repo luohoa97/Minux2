@@ -1,4 +1,4 @@
-//! Memory: whole pages for `mmap`, and `malloc` on top.
+//! Memory: whole pages, and `malloc` on top. `mmap` has them in [`lazy`] if it can.
 //!
 //! It comes from the pool that all programs share, see [`rt::pool`], a piece at a time.
 //! Large blocks have pieces of their own, which go back when the program frees them. Smaller
@@ -8,8 +8,9 @@
 use crate::{
     Local,
     descriptors::copy_to_pages,
+    lazy::{self, Place},
     lock::hold,
-    posix::{EINVAL, ENOMEM, output, set_errno},
+    posix::{EACCES, EINVAL, ENOMEM, output, set_errno},
     shared,
 };
 use abi::{Error, FRAME_SIZE, access, kind};
@@ -29,7 +30,7 @@ const START: u64 = 0x10_0000_0000;
 const LARGE: u64 = 0x18_0000_0000;
 pub const END: u64 = 0x20_0000_0000;
 
-const PAGE: usize = FRAME_SIZE as usize;
+pub const PAGE: usize = FRAME_SIZE as usize;
 /// From here on, a block gets pieces of its own. For smaller ones, that would waste too
 /// much.
 const LARGE_FROM: usize = 1 << 20;
@@ -117,7 +118,7 @@ static PAGES: Local<Pages> = Local::new(Pages {
 
 /// With an account in the pool, everything comes from there, and nothing here touches
 /// `memory`.
-pub fn init(space: u64, memory: u64) {
+pub fn init(space: u64, memory: u64) -> Result<(), Error> {
     PAGES.with(|pages| pages.space = space);
     let pool = start::capability(POOL).ok().map(Account);
     let region = match pool {
@@ -125,6 +126,7 @@ pub fn init(space: u64, memory: u64) {
         None => memory,
     };
     SUPPLY.with(|supply| *supply = Supply { region, pool });
+    pool.map_or(Ok(()), |pool| lazy::init(space, pool))
 }
 
 /// The program's own address space, and the memory for everything here.
@@ -333,14 +335,30 @@ const PROT_EXECUTE: i32 = 4;
 const MAP_SHARED: i32 = 1;
 const MAP_FIXED: i32 = 0x10;
 const MAP_ANONYMOUS: i32 = 0x20;
+const MAP_NORESERVE: i32 = 0x4000;
+const MAP_FIXED_NOREPLACE: i32 = 0x10_0000;
 const MAP_FAILED: *mut u8 = usize::MAX as *mut u8;
 
-/// Gives new memory, which is always readable and writable. For a file, that's a
-/// copy, so nobody may expect to change the file through it. Only memory from
-/// `memfd_create` is really shared.
+/// What a program may do with memory, as one of [`access`]. Nothing can be writable and
+/// executable at once.
+fn access_for(protection: i32) -> Result<u64, i32> {
+    match protection {
+        _ if protection & !PROT_ALL != 0 => Err(EINVAL),
+        0 => Ok(access::NONE),
+        _ if protection & PROT_WRITE != 0 && protection & PROT_EXECUTE != 0 => Err(EACCES),
+        _ if protection & PROT_WRITE != 0 => Ok(access::READ_WRITE),
+        _ if protection & PROT_EXECUTE != 0 => Ok(access::EXECUTE),
+        _ => Ok(access::READ),
+    }
+}
+
+/// Memory that isn't from a file only takes room once the program uses it, see [`lazy`].
+/// If the program has no account in the pool, it gets all of it now, always readable and
+/// writable. That's also so for a file, whose memory is a copy, so nobody may expect to
+/// change the file through it. Only memory from `memfd_create` is really shared.
 #[unsafe(no_mangle)]
 extern "C" fn mmap(
-    _hint: *mut u8,
+    hint: *mut u8,
     length: usize,
     protection: i32,
     flags: i32,
@@ -349,8 +367,32 @@ extern "C" fn mmap(
 ) -> *mut u8 {
     let _lock = hold();
     let is_file = flags & MAP_ANONYMOUS == 0;
+    if !is_file && lazy::is_on() {
+        let place = match flags {
+            _ if flags & MAP_FIXED_NOREPLACE != 0 => Place::Free,
+            _ if flags & MAP_FIXED != 0 => Place::Fixed,
+            _ => Place::Near,
+        };
+        let result = (|| {
+            let length = length.checked_next_multiple_of(PAGE).ok_or(ENOMEM)?;
+            if length == 0 {
+                return Err(EINVAL);
+            }
+            let access = access_for(protection)?;
+            let promise = access == access::READ_WRITE && flags & MAP_NORESERVE == 0;
+            lazy::reserve(hint as usize, length, access, place, promise)
+        })();
+        return match result {
+            Ok(start) => start as *mut u8,
+            Err(error) => {
+                set_errno(error);
+                MAP_FAILED
+            }
+        };
+    }
     let changes_file = is_file && flags & MAP_SHARED != 0 && protection & PROT_WRITE != 0;
-    let unsupported = flags & MAP_FIXED != 0 || protection & PROT_EXECUTE != 0;
+    let unsupported =
+        flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0 || protection & PROT_EXECUTE != 0;
     if is_file && flags & MAP_SHARED != 0 && !unsupported {
         match shared::map(file, offset, length) {
             Ok(Some(start)) => return start,
@@ -386,29 +428,46 @@ unsafe extern "C" fn munmap(start: *mut u8, length: usize) -> i32 {
     if !start.is_multiple_of(PAGE) || length == 0 {
         return set_errno(EINVAL);
     }
+    if lazy::is_here(start) {
+        return lazy::release(start, length).map_or_else(set_errno, |()| 0);
+    }
     if !shared::unmap(start) {
         PAGES.with(|pages| pages.release(start, length));
     }
     0
 }
 
-/// Changes nothing. Blood only uses this to make stray accesses fault earlier,
-/// so guard pages don't work here.
+/// This only changes something for memory in [`lazy`]. All other memory stays readable
+/// and writable, so guard pages don't work there.
 #[unsafe(no_mangle)]
-extern "C" fn mprotect(_start: *mut u8, _length: usize, protection: i32) -> i32 {
-    if protection & !PROT_ALL != 0 || protection & PROT_EXECUTE != 0 {
-        return set_errno(EINVAL);
-    }
-    0
+extern "C" fn mprotect(start: *mut u8, length: usize, protection: i32) -> i32 {
+    let result = access_for(protection).and_then(|access| {
+        if lazy::is_here(start as usize) {
+            return lazy::change(start as usize, length, access);
+        }
+        match access {
+            access::EXECUTE => Err(EACCES),
+            _ => Ok(()),
+        }
+    });
+    result.map_or_else(set_errno, |()| 0)
 }
 
-/// `MADV_DONTNEED` must leave zeros behind. Any other advice can be ignored.
+/// `MADV_DONTNEED` must leave zeros behind, and `MADV_FREE` may do the same. Any other
+/// advice can be ignored.
 ///
 /// # Safety
 /// As for [`munmap`], but the memory stays usable.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn madvise(start: *mut u8, length: usize, advice: i32) -> i32 {
     const DONT_NEED: i32 = 4;
+    const FREE: i32 = 8;
+    if lazy::is_here(start as usize) {
+        return match advice {
+            DONT_NEED | FREE => lazy::empty(start as usize, length).map_or_else(set_errno, |()| 0),
+            _ => 0,
+        };
+    }
     if advice == DONT_NEED {
         // SAFETY: the caller gives up what is in this memory.
         unsafe { start.write_bytes(0, length.next_multiple_of(PAGE)) };

@@ -713,6 +713,29 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "c-lazy",
+        options: "exit argument=60",
+        output: &["all as expected", "init: ctests finished: Exited(0)"],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "c-lazy-smp",
+        options: "exit argument=60",
+        output: &["all as expected", "init: ctests finished: Exited(0)"],
+        cores: 4,
+        fixed_cores: true,
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "c-guard",
+        options: "exit argument=61",
+        output: &[
+            "the guard page is next",
+            "init: ctests finished: Exited(139)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "memory-pool",
         options: "exit argument=41",
         output: &[
