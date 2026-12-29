@@ -2229,3 +2229,28 @@ pub const HANGS: &[Service] = &[
         ..DEMO_CLIENT
     },
 ];
+
+/// The adder uses a service that may be slow, so it may take longer too, but not forever.
+pub const SLOW: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        name: "slow",
+        keep: Keep::AnsweringSlowly,
+        ..ADDER_SERVICE
+    },
+    Service {
+        uses: &[Use {
+            role: "slow",
+            provider: "slow",
+        }],
+        ..ADDER_SERVICE
+    },
+    Service {
+        argument: 24,
+        uses: &[Use {
+            role: "adder",
+            provider: "adder",
+        }],
+        ..DEMO_CLIENT
+    },
+];

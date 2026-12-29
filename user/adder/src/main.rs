@@ -9,6 +9,7 @@ use rt::{
     Endpoint, Message,
     names::look_up,
     service::{self, CALLS},
+    sleep,
 };
 
 rt::entry!(main);
@@ -17,6 +18,8 @@ rt::entry!(main);
 const CRASH: u64 = 666;
 /// And this one makes it hang.
 const HANG: u64 = 667;
+/// This makes it answer after as many milliseconds as the first number.
+const TAKE_LONG: u64 = 668;
 
 /// The label of a reply when the other adder failed.
 const FAILED: u64 = 1;
@@ -56,6 +59,7 @@ fn add(request: Message) -> Message {
         HANG => loop {
             core::hint::spin_loop();
         },
+        TAKE_LONG => sleep(request.words[0]),
         _ => {}
     }
     let [a, b, ..] = request.words;

@@ -54,6 +54,9 @@ const ANSWER_WITHIN: NonZeroU32 = NonZeroU32::new(3000).unwrap();
 /// How often in a row one that may wait for a disk can miss that. If the computer
 /// that runs the virtual machine is busy, a disk can take many seconds.
 const MAX_MISSED: u32 = 20;
+/// The same for one that uses such a service, as a compositor reads its fonts. Between its
+/// calls the other one answers, so only the time tells whether it hangs.
+const MAX_MISSED_BY_USERS: u32 = 4;
 /// How long a service may take from its start until it's ready.
 const READY_WITHIN: u64 = 10_000;
 
@@ -193,6 +196,7 @@ fn main(argument: usize) -> u64 {
         2 => services::CRASHES,
         4 | 5 => services::BLOOD,
         6 => services::HANGS,
+        62 => services::SLOW,
         7 => services::TYPING,
         8 => services::CONSOLE_ONCE,
         13 => services::WITH_FILES,
@@ -1245,12 +1249,28 @@ impl Init {
                 }
             }
         }
-        if service.keep == Keep::AnsweringSlowly && running.missed < MAX_MISSED {
+        if running.missed < self.may_miss(i) {
             self.running(i).missed += 1;
             return Ok(true);
         }
         self.clean_up(i, format_args!("it stopped answering"))?;
         Ok(true)
+    }
+
+    /// How often in a row a service may miss a check.
+    fn may_miss(&self, i: usize) -> u32 {
+        let is_slow = |name| {
+            let mut slow = self.services.iter();
+            slow.any(|s| s.name == name && s.keep == Keep::AnsweringSlowly)
+        };
+        let service = &self.services[i];
+        if service.keep == Keep::AnsweringSlowly {
+            MAX_MISSED
+        } else if service.uses.iter().any(|used| is_slow(used.provider)) {
+            MAX_MISSED_BY_USERS
+        } else {
+            0
+        }
     }
 
     fn is_ready(&mut self, i: usize) -> Result<(), Error> {

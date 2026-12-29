@@ -586,6 +586,11 @@ unsafe extern "C" fn writev(number: i32, pieces: *const Piece, count: i32) -> is
     total
 }
 
+/// Whether there is a place in it to read or write next, so that [`size`] works.
+fn has_size(open: &Open) -> bool {
+    matches!(open.what, What::File(_) | What::Served(_) | What::Memory(_))
+}
+
 /// Fails for what has no size.
 fn size(open: &Open) -> Result<usize, Failure> {
     match &open.what {
@@ -655,11 +660,12 @@ pub extern "C" fn lseek(number: i32, offset: i64, from: i32) -> i64 {
     let _lock = hold();
     let place = || {
         let open = get(number)?;
-        let end = size(&open)?;
+        // Asking for a size can take a call, and C code goes to known places all the time.
         let start = match from {
+            0 | 1 if !has_size(&open) => return Err(Failure::NotSeekable),
             0 => 0,
             1 => open.position.get(),
-            2 => end,
+            2 => size(&open)?,
             _ => return Err(Failure::BadArgument),
         };
         let place = (start as i64).checked_add(offset);
