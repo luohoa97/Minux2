@@ -48,6 +48,42 @@ const TESTS: &[Test] = &[
         exit: FAILURE,
         output: &["KERNEL PANIC"],
     },
+    Test {
+        name: "breakpoint",
+        exit: SUCCESS,
+        output: &["breakpoint at 0xffffffff8", "test breakpoint: ok"],
+    },
+    Test {
+        name: "timer",
+        exit: SUCCESS,
+        output: &["ticks in one second", "test timer: ok"],
+    },
+    Test {
+        name: "invalid-opcode",
+        exit: FAILURE,
+        output: &["invalid opcode (vector 6, error 0x0)"],
+    },
+    Test {
+        name: "page-fault",
+        exit: FAILURE,
+        output: &[
+            "faulting address 0x12345000",
+            "page fault (vector 14, error 0x0)",
+        ],
+    },
+    Test {
+        name: "protection-fault",
+        exit: FAILURE,
+        output: &["general protection fault (vector 13, error 0x50)"],
+    },
+    Test {
+        name: "double-fault",
+        exit: FAILURE,
+        output: &[
+            "running on the double-fault stack",
+            "double fault (vector 8, error 0x0)",
+        ],
+    },
 ];
 
 fn main() -> ExitCode {

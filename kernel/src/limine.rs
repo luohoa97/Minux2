@@ -11,7 +11,10 @@ use core::{
 };
 
 const COMMON_MAGIC: [u64; 2] = [0xc7b1_dd30_df4c_8b88, 0x0a82_e883_a194_f07b];
-const BASE_REVISION: u64 = 6;
+/// From revision 5 on, Limine masks the local APIC input that the legacy
+/// interrupt controller uses, and the kernel can't unmask it until it can map
+/// the APIC's registers. Revision 4 leaves it as the firmware set it up.
+const BASE_REVISION: u64 = 4;
 
 #[used]
 #[unsafe(link_section = ".limine_requests_start")]
