@@ -3018,9 +3018,11 @@ const TESTS: &[Test] = &[
             Button(false),
             Pause(500),
             Keys(
-                "c l e a r semicolon spc c a t spc l semicolon spc l s spc minus d spc shift-d ret",
+                "c l e a r semicolon spc c a t spc l semicolon spc l s spc minus d spc shift-d spc shift-backslash spc c a t ret",
             ),
-            Terminal(489, 159, "curl    yes     ~/curl  the internet, ~/D\nD/\n"),
+            Terminal(489, 159, "curl    yes     ~/curl  the internet, ~/D\nD\n"),
+            // Fish says first that the browser still runs.
+            Keys("e x i t ret"),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
