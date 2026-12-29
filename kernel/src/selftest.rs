@@ -179,7 +179,7 @@ fn map_and_unmap(memory: &mut Memory) {
 /// Which thread ran in each turn, one decimal digit per turn.
 static TURNS: AtomicU64 = AtomicU64::new(0);
 
-/// Threads that yield must run in order, and each must find the registers it
+/// Threads that yield must take turns in order, and each must find the registers it
 /// is entitled to keep unchanged.
 fn threads_take_turns(memory: &mut Memory) {
     extern "C" fn worker(id: usize) {

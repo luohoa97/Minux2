@@ -65,13 +65,13 @@ fn counting(t: &mut Tests) {
 }
 
 /// Threads of this program, with the same memory and capabilities.
-struct Helpers<const N: usize> {
+pub struct Helpers<const N: usize> {
     region: u64,
     threads: [u64; N],
 }
 
 /// Runs `entry` with 0, 1 and so on. All memory is from `region`.
-fn help<const N: usize>(region: u64, entry: extern "C" fn(u64) -> !) -> Helpers<N> {
+pub fn help<const N: usize>(region: u64, entry: extern "C" fn(u64) -> !) -> Helpers<N> {
     /// The stack is aligned as for a function that was called.
     #[repr(align(16))]
     struct Stacks(UnsafeCell<[[u8; 4096]; HELPERS]>);
@@ -113,7 +113,7 @@ impl<const N: usize> Helpers<N> {
     }
 
     /// Ends them, whatever they are doing.
-    fn destroy(self) {
+    pub fn destroy(self) {
         ok(reset(self.region));
         for thread in self.threads {
             ok(delete(thread));

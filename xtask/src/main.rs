@@ -147,6 +147,9 @@ enum Step {
     /// Moves the mouse back and forth this many times, as fast as it goes. It ends where
     /// it was after a multiple of 8.
     Wiggle(usize),
+    /// Puts the mouse at one place and then another, many times, and waits until it's there
+    /// on the screen. Half of the times that takes must be below this, in milliseconds.
+    Follow(u128),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
     /// Waits for some milliseconds, for what can't be seen.
@@ -162,8 +165,8 @@ enum Step {
     Quit,
 }
 use Step::{
-    Attach, Button, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, Resize, RightButton,
-    Screen, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
+    Attach, Button, Follow, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, Resize,
+    RightButton, Screen, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -602,9 +605,26 @@ const TESTS: &[Test] = &[
     program_test!("screen", 24),
     program_test!("files", 25),
     program_test!("registers", 26),
+    program_test!("urgencies", 32),
     stress_test!("stress-1", 1),
     stress_test!("stress-2", 2),
     stress_test!("stress-4", 4),
+    Test {
+        name: "busy-4",
+        options: "init=tests exit argument=31",
+        cores: 4,
+        fixed_cores: true,
+        output: &["all as expected"],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "busy-1",
+        slow: true,
+        options: "init=tests exit argument=31",
+        fixed_cores: true,
+        output: &["all as expected"],
+        ..Test::DEFAULT
+    },
     c_test!(
         "c-library",
         1,
@@ -2553,6 +2573,30 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // The mouse stays quick while programs use all CPUs.
+        name: "weston-busy",
+        slow: true,
+        options: "exit argument=18",
+        cores: CORES,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Follow(1000),
+            Keys("f o r spc i spc i n spc shift-9 s e q spc 1 2 shift-0 semicolon"),
+            Keys("y e s spc shift-dot spc slash d e v slash n u l l spc shift-7 semicolon"),
+            Keys("e n d ret"),
+            Pause(3000),
+            Follow(1000),
+            Keys("k i l l spc shift-9 j o b s spc minus p shift-0 ret"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "weston-wheel",
         slow: true,
         options: "exit argument=18",
@@ -3198,6 +3242,19 @@ const TESTS: &[Test] = &[
     Test {
         name: "sound",
         options: "exit argument=24",
+        sound: Sound::Tones([480.0, 960.0]),
+        output: &[
+            "demo: played a tone",
+            "demo: played a tone",
+            "demo: played again",
+            "init: second finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // There are no gaps while programs use all CPU time.
+        name: "sound-busy",
+        options: "exit argument=53",
         sound: Sound::Tones([480.0, 960.0]),
         output: &[
             "demo: played a tone",
@@ -4352,8 +4409,8 @@ fn control_socket(iso: &Path) -> PathBuf {
     env::temp_dir().join(format!("minux-{}-{name}", std::process::id()))
 }
 
-/// Moves the pointer to a pixel, as QEMU's window does.
-fn point(iso: &Path, x: u32, y: u32) -> Result<()> {
+/// Moves the pointer to these pixels, one right after the other, as QEMU's window does.
+fn point(iso: &Path, places: impl Iterator<Item = (u32, u32)>) -> Result<()> {
     let mut socket = UnixStream::connect(control_socket(iso))?;
     socket.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut answers = BufReader::new(socket.try_clone()?).lines();
@@ -4361,21 +4418,57 @@ fn point(iso: &Path, x: u32, y: u32) -> Result<()> {
         let value = place * 0x7fff / size;
         format!(r#"{{"type":"abs","data":{{"axis":"{name}","value":{value}}}}}"#)
     };
-    let (x, y) = (axis("x", x, 1280), axis("y", y, 800));
+    let moves = places.map(|(x, y)| {
+        let (x, y) = (axis("x", x, 1280), axis("y", y, 800));
+        format!(r#"{{"execute":"input-send-event","arguments":{{"events":[{x},{y}]}}}}"#)
+    });
+    let hello = r#"{"execute":"qmp_capabilities"}"#.to_owned();
     // It says hello first.
     answers.next().ok_or("QEMU closed the socket")??;
-    for command in [
-        r#"{"execute":"qmp_capabilities"}"#.to_owned(),
-        format!(r#"{{"execute":"input-send-event","arguments":{{"events":[{x},{y}]}}}}"#),
-    ] {
+    for command in iter::once(hello).chain(moves) {
         writeln!(socket, "{command}")?;
         let answer = answers.next().ok_or("QEMU closed the socket")??;
         if !answer.contains("return") {
             return Err(format!("QEMU refused to move the mouse: {answer}").into());
         }
     }
-    thread::sleep(Duration::from_millis(40));
     Ok(())
+}
+
+/// How long the pointer usually takes to be where the mouse is after a quick movement, in
+/// milliseconds. Both places must be on the wallpaper.
+fn follow(monitor: &mut impl Write, iso: &Path) -> Result<u128> {
+    const PLACES: [(u32, u32); 2] = [(150, 300), (250, 500)];
+    let mut times = [0; 24];
+    let mut look = |(x, y): (u32, u32)| -> Result<u32> {
+        // A bit further than its tip.
+        Ok(Picture::take(monitor, iso)?.pixel(x as usize + 2, y as usize + 5))
+    };
+    point(iso, iter::once(PLACES[1]))?;
+    thread::sleep(Duration::from_secs(2));
+    for (i, time) in times.iter_mut().enumerate() {
+        let place = PLACES[i % 2];
+        let before = look(place)?;
+        const STEPS: u32 = 100;
+        let from = PLACES[(i + 1) % 2];
+        let between = |from, to, step| (from * (STEPS - step) + to * step) / STEPS;
+        let way = (1..=STEPS).map(|step| {
+            let [x, y] = [(from.0, place.0), (from.1, place.1)];
+            (between(x.0, x.1, step), between(y.0, y.1, step))
+        });
+        point(iso, way)?;
+        let start = Instant::now();
+        while look(place)? == before {
+            if start.elapsed() > Duration::from_secs(5) {
+                return Err("the pointer never got there".into());
+            }
+        }
+        *time = start.elapsed().as_millis();
+        thread::sleep(Duration::from_millis(100));
+    }
+    times.sort_unstable();
+    println!("the mouse, in ms: {times:?}");
+    Ok(times[times.len() / 2])
 }
 
 /// Changes the size of the window that shows the screen, like dragging its corner. Tests
@@ -4786,7 +4879,16 @@ impl Step {
                     true
                 }
                 Point(x, y) => {
-                    point(iso, x, y)?;
+                    point(iso, iter::once((x, y)))?;
+                    thread::sleep(Duration::from_millis(40));
+                    true
+                }
+                Follow(most) => {
+                    let time = follow(monitor, iso)?;
+                    println!("{:?}: the mouse took {time} ms", iso.file_stem());
+                    if time > most {
+                        return Err(format!("the mouse took {time} ms, not {most}").into());
+                    }
                     true
                 }
                 Button(down) | RightButton(down) => {
@@ -4839,9 +4941,8 @@ impl Step {
             Size(width, height) => format!("the screen never was {width} by {height}, but {last}"),
             PowerButton => "ended before someone pressed the power button".into(),
             Quit => "ended by itself".into(),
-            Move(..) | Point(..) | Button(_) | RightButton(_) | Shake(_) | Wheel(_) | Wiggle(_) => {
-                "ended before using the mouse".into()
-            }
+            Move(..) | Point(..) | Button(_) | RightButton(_) | Follow(_) | Shake(_) | Wheel(_)
+            | Wiggle(_) => "ended before using the mouse".into(),
             Screen(text) | Window(_, _, text) | Terminal(_, _, text) => {
                 format!("the screen never showed {text:?}, but:\n{last}\n")
             }

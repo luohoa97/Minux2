@@ -15,6 +15,7 @@
 //! | `argument caller NAME [NAME]` | What tells this program that those services call it |
 //! | `allow NAME N` | That service may do more here, by the bits of `N`, up to 7. labwc reads this from the upper half of its argument, with a byte for each of up to four services |
 //! | `frames N` | All its memory, in pages of 4 KB |
+//! | `urgency HOW` | How large its share of the CPUs is, if there isn't enough for all: `background`, `normal`, `high` or `highest`, each four times the one before. The default is `normal`. Everyone gets some, and whoever rarely needs a CPU gets it right away in any case. Programs that it starts have the same |
 //! | `keep HOW` | See [`Keep`]: `once`, `running`, `answering`, `answering-slowly` or `when-asked` |
 //! | `use ROLE NAME` | It may call that service, and calls it `ROLE` |
 //! | `shares` | It may pass those on to programs that it starts |
@@ -220,6 +221,8 @@ pub struct Service<'a> {
     pub argument: u64,
     /// Everything it has comes from this many frames, its extra memory included.
     pub frames: u64,
+    /// One of [`abi::urgency`].
+    pub urgency: u64,
     /// It starts once all of these are ready.
     pub uses: &'a [Use<'a>],
     /// Whether it may pass those on to programs that it starts itself.

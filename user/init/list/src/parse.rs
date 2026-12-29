@@ -2,7 +2,7 @@ use crate::{
     Extra, INSIDE, Keep, MAX_OPENERS, MAX_SERVICES, MAX_USES, Service, USER_ENVIRONMENT, Use,
     check, client_badge,
 };
-use abi::rights;
+use abi::{rights, urgency};
 use core::{fmt, ops::Range};
 
 /// As in the list that programs can read.
@@ -49,6 +49,7 @@ const EMPTY: Service = Service {
     loaded: None,
     argument: 0,
     frames: 0,
+    urgency: urgency::NORMAL,
     uses: &[],
     shares: false,
     environment: &[],
@@ -99,6 +100,7 @@ struct Draft<'a> {
     argument: Option<Argument<'a>>,
     allowed: [Option<(&'a str, u8)>; MAX_ALLOWED],
     frames: Option<u64>,
+    urgency: Option<u64>,
     keep: Option<Keep>,
     shares: bool,
     takes_users_along: bool,
@@ -142,6 +144,7 @@ pub fn parse<'a>(
                 argument: None,
                 allowed: [None; MAX_ALLOWED],
                 frames: None,
+                urgency: None,
                 keep: None,
                 shares: false,
                 takes_users_along: false,
@@ -204,6 +207,7 @@ pub fn parse<'a>(
                     }
                 },
             frames: draft.frames.ok_or(at("this service has no frames"))?,
+            urgency: draft.urgency.unwrap_or(urgency::NORMAL),
             uses: &uses[draft.uses.clone()],
             shares: draft.shares,
             environment: &environment[draft.environment.clone()],
@@ -282,6 +286,16 @@ fn read_line<'a>(
             let place = draft.allowed.iter_mut().find(|allowed| allowed.is_none());
             *place.ok_or("it can't allow more services something")? = Some((name, rights));
             return Ok(());
+        }
+        "urgency" => {
+            let urgency = match one(rest)? {
+                "background" => urgency::BACKGROUND,
+                "normal" => urgency::NORMAL,
+                "high" => urgency::HIGH,
+                "highest" => urgency::HIGHEST,
+                _ => return Err(WRONG),
+            };
+            return set(&mut draft.urgency, urgency);
         }
         "keep" => {
             let keep = match one(rest)? {

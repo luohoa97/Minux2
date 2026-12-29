@@ -186,6 +186,12 @@ pub const REGION_AT: u64 = 41;
 /// threads in the same address space count, also those that ended.
 pub const CPU_TIME: u64 = 42;
 
+/// Sets the [`urgency`] of the thread in `rdi`, or of the calling one for [`OWN_THREAD`],
+/// to `rsi`. Needs the write right on another thread. To make a thread more urgent than it
+/// is, `rdx` must be a capability for that urgency, with the write right. Otherwise, it can
+/// be [`NO_CAPABILITY`]. A new thread is as urgent as the one that made it.
+pub const SET_URGENCY: u64 = 47;
+
 pub const FILE_NAME: usize = 16;
 
 /// The version of Minux. The kernel and all programs are built together, and the
@@ -311,6 +317,16 @@ pub mod access {
     pub const EXECUTE: u64 = 2;
 }
 
+/// How large a thread's share of the CPUs is, if there isn't enough for all. Each level
+/// gets four times as much as the one below. Every thread gets some, and one that rarely
+/// needs a CPU gets it right away, whatever its urgency is.
+pub mod urgency {
+    pub const BACKGROUND: u64 = 0;
+    pub const NORMAL: u64 = 1;
+    pub const HIGH: u64 = 2;
+    pub const HIGHEST: u64 = 3;
+}
+
 pub mod state {
     pub const NOT_STARTED: u64 = 0;
     pub const RUNNING: u64 = 1;
@@ -331,7 +347,9 @@ pub mod init {
     pub const REGISTERS: u64 = 6;
     /// Allows [`super::FRAME_ADDRESS`].
     pub const DMA: u64 = 7;
+    /// Allows every [`super::urgency`], for [`super::SET_URGENCY`].
+    pub const URGENCY: u64 = 8;
     /// Its argument has the number of regions in bits 32 to 47. After them come
     /// the files loaded with the kernel, and bits 48 to 63 say how many.
-    pub const FIRST_REGION: u64 = 8;
+    pub const FIRST_REGION: u64 = 9;
 }

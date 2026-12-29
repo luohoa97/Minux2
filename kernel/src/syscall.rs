@@ -14,6 +14,7 @@ use abi::Error;
 use kcore::{
     capability::{Capability, Object, Rights},
     object::Kind,
+    schedule::Urgency,
 };
 
 pub fn handle(frame: *mut TrapFrame) {
@@ -52,6 +53,7 @@ pub fn handle(frame: *mut TrapFrame) {
             unsafe { (*frame).rdi = time };
         }),
         abi::WATCH => watch(a, b),
+        abi::SET_URGENCY => set_urgency(a, b, c),
         abi::SET_THREAD_POINTER => thread::set_thread_pointer(a),
         abi::BIND => bind(a, b),
         abi::SCREEN => kernel::with(|k| k.screen(a, Rights::READ)).map(|screen| {
@@ -306,6 +308,27 @@ fn cpu_time(thread: u64) -> Result<u64, Error> {
         thread::slot(kernel::with(find)?).ok_or(Error::BadHandle)?
     };
     Ok(thread::cpu_time(slot))
+}
+
+fn set_urgency(thread: u64, level: u64, allowed: u64) -> Result<(), Error> {
+    let urgency = Urgency::new(level).ok_or(Error::BadArgument)?;
+    let slot = if thread == abi::OWN_THREAD {
+        thread::current()
+    } else {
+        let find = |kernel: &mut Kernel| kernel.find(thread, Kind::Thread, Rights::WRITE);
+        thread::find(kernel::with(find)?).ok_or(Error::BadHandle)?
+    };
+    if urgency > thread::urgency(slot) {
+        kernel::with(|kernel| {
+            kernel.check_device(
+                allowed,
+                Rights::WRITE,
+                |object| matches!(object, Object::Urgency(levels) if levels.contains(level as u32)),
+            )
+        })?;
+    }
+    thread::set_urgency(slot, urgency);
+    Ok(())
 }
 
 fn bind(interrupt: u64, notification: u64) -> Result<(), Error> {

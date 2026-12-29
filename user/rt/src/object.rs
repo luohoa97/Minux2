@@ -238,6 +238,12 @@ pub fn cpu_time(thread: u64) -> Result<u64, Error> {
     value(abi::CPU_TIME, [thread, 0, 0, 0])
 }
 
+/// Sets how urgent a thread is, an [`abi::urgency`]. `allowed` is a capability for that, or
+/// [`abi::NO_CAPABILITY`] to make it less urgent than before.
+pub fn set_urgency(thread: u64, urgency: u64, allowed: u64) -> Result<(), Error> {
+    simple(abi::SET_URGENCY, [thread, urgency, allowed])
+}
+
 pub fn status(thread: u64) -> Result<Status, Error> {
     // SAFETY: only returns values.
     let [state, code, error, address] = unsafe { syscall(abi::STATUS, [thread, 0, 0, 0, 0, 0]) }?;

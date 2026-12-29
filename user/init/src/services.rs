@@ -2,7 +2,7 @@
 //! [`service_list`]. These are for the tests, for the other ways to start Minux, and for
 //! images without one.
 
-use abi::rights;
+use abi::{rights, urgency};
 use rt::screen::Flipper;
 
 use rt::files::HOMES;
@@ -50,6 +50,7 @@ const NAME_SERVER: Service = Service {
     loaded: None,
     argument: 0,
     frames: 64,
+    urgency: urgency::NORMAL,
     uses: &[],
     shares: false,
     environment: &[],
@@ -90,6 +91,7 @@ const DEMO_CLIENT: Service = Service {
     loaded: None,
     argument: 0,
     frames: 96,
+    urgency: urgency::NORMAL,
     uses: &[
         Use {
             role: "adder",
@@ -144,6 +146,7 @@ const KEYBOARD_DRIVER: Service = Service {
         Extra::Interrupt(1),
         Extra::Memory(4),
     ],
+    urgency: urgency::HIGHEST,
     ..NAME_SERVER
 };
 
@@ -205,6 +208,7 @@ const COMPOSITOR: Service = Service {
     argument: client_badge(1),
     // Room for the windows of eight programs, 1024 frames each.
     frames: 8510,
+    urgency: urgency::HIGH,
     extras: &[
         Extra::Screen,
         Extra::OwnSpace,
@@ -327,6 +331,7 @@ const WESTON: Service = Service {
     // the panel and the background.
     argument: client_badge(1) | client_badge(3) << 32,
     frames: 1600,
+    urgency: urgency::HIGH,
     uses: &[FROM_FILES, FROM_POOL],
     // It makes a path from this, but there is no such directory.
     environment: &[("XDG_RUNTIME_DIR", "/var/run")],
@@ -353,6 +358,7 @@ const SCREEN_DRIVER: Service = Service {
     // It has the compositor's pictures mapped, so it has to end with the pool.
     uses: &[FROM_POOL],
     frames: 256,
+    urgency: urgency::HIGH,
     extras: &[
         Extra::Virtio(virtio::kind::GRAPHICS, 0),
         Extra::Dma,
@@ -1088,6 +1094,7 @@ const SERIAL_FISH: Service = Service {
     loaded: Some("fish"),
     argument: 0,
     frames: 3100,
+    urgency: urgency::NORMAL,
     uses: &[
         FROM_POOL,
         Use {
@@ -1506,6 +1513,7 @@ const SOUND_CARD_DRIVER: Service = Service {
     name: "soundcard",
     file: SOUNDCARD,
     frames: 96,
+    urgency: urgency::HIGHEST,
     uses: USES_SOUND,
     extras: &[
         Extra::Virtio(virtio::kind::SOUND, 0),
@@ -1528,6 +1536,7 @@ const SOUND_SERVICE: Service = Service {
     file: SOUND,
     // Mostly for what waits to be played.
     frames: 208,
+    urgency: urgency::HIGHEST,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
@@ -1583,6 +1592,48 @@ pub const WITH_FRAGILE_SOUND: &[Service] = &[
         ..SOUND_USER
     },
 ];
+
+/// Two programs play while others use all CPU time.
+pub const WITH_SOUND_AND_NO_TIME: &[Service] = &[
+    NAME_SERVER,
+    SOUND_SERVICE,
+    SOUND_CARD_DRIVER,
+    SOUND_USER,
+    Service {
+        name: "second",
+        argument: 18,
+        ..SOUND_USER
+    },
+    BUSY,
+    Service {
+        name: "busy-2",
+        ..BUSY
+    },
+    Service {
+        name: "busy-3",
+        ..BUSY
+    },
+    Service {
+        name: "busy-4",
+        ..BUSY
+    },
+    Service {
+        name: "busy-5",
+        ..BUSY
+    },
+    Service {
+        name: "busy-6",
+        ..BUSY
+    },
+];
+
+const BUSY: Service = Service {
+    name: "busy",
+    argument: 23,
+    uses: USES_SOUND,
+    extras: &[],
+    ..DEMO_CLIENT
+};
 
 /// The computer has no sound card.
 pub const WITHOUT_SOUND: &[Service] = &[

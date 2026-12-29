@@ -8,6 +8,7 @@ mod calls;
 mod cores;
 mod memory;
 mod programs;
+mod turns;
 
 use abi::{Error, init, kind, rights};
 use core::{fmt::Debug, panic::Location};
@@ -59,6 +60,8 @@ fn main(argument: usize) -> u64 {
         25 => memory::files(&mut t, init::FIRST_REGION + regions, files),
         26 => memory::registers(&mut t),
         30 => cores::stress(&mut t),
+        31 => turns::busy(&mut t),
+        32 => turns::urgencies(&mut t),
         _ => return 1,
     }
     log!("all as expected");

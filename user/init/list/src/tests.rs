@@ -31,6 +31,7 @@ keep answering
 service panel
 program weston-panel
 frames 200
+urgency high
 use compositor weston
 use files files
 env PROMPT a> \n\
@@ -67,6 +68,7 @@ fn a_list_has_what_the_file_says() {
     let list = read(LIST).unwrap();
     assert_eq!(list.len(), 6);
     assert_eq!(list[1].argument, 1);
+    assert_eq!(list[1].urgency, abi::urgency::NORMAL);
     assert_eq!(
         list[1].extras,
         [
@@ -84,6 +86,7 @@ fn a_list_has_what_the_file_says() {
             loaded: Some("weston-panel"),
             argument: 0,
             frames: 200,
+            urgency: abi::urgency::HIGH,
             uses: &[
                 Use {
                     role: "compositor",
