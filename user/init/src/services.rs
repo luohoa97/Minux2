@@ -495,10 +495,13 @@ pub const TWO_SHELLS: &[Service] = &[
     },
 ];
 
+/// Weston or labwc. The programs for a desktop run with either.
+const DESKTOP_COMPOSITOR: &str = "compositor";
+
 /// Weston, which can take Easton's place. Its program is only in the images that use
 /// it.
 const WESTON: Service = Service {
-    name: "weston",
+    name: DESKTOP_COMPOSITOR,
     file: &[],
     loaded: Some("weston"),
     // As for Easton, and in the upper half the badge of the fourth service, which draws
@@ -523,7 +526,7 @@ const WESTON: Service = Service {
 
 const USES_WESTON: &[Use] = &[Use {
     role: "compositor",
-    provider: "weston",
+    provider: DESKTOP_COMPOSITOR,
 }];
 
 const WESTON_INPUT_DRIVER: Service = Service {
@@ -599,7 +602,7 @@ macro_rules! uses_terminal {
             },
             Use {
                 role: "compositor",
-                provider: "weston",
+                provider: DESKTOP_COMPOSITOR,
             },
             Use {
                 role: "files",
@@ -629,6 +632,33 @@ const ONLINE_WESTON_SHELL: Service = Service {
     ..SHELL_WITH_DOOM
 };
 
+/// labwc, which can take Weston's place. Its program is only in the images that use it.
+const LABWC: Service = Service {
+    loaded: Some("labwc"),
+    // In the upper half would be the badge of a panel, but there is none yet.
+    argument: crate::client_badge(1),
+    frames: 17900,
+    uses: &[FROM_FILES],
+    environment: &[
+        ("XDG_RUNTIME_DIR", "/var/run"),
+        // There is no graphics card, so it doesn't have to look for one.
+        ("WLR_RENDERER", "pixman"),
+    ],
+    extras: &[
+        Extra::Screen,
+        Extra::OwnSpace,
+        Extra::Memory(16000),
+        Extra::OwnEndpoint,
+        Extra::Ports(Flipper::PORTS.0, Flipper::PORTS.1),
+        Extra::Log,
+        Extra::Directory("/etc/xdg/labwc", rights::READ),
+        Extra::Opener(TERMINALS),
+        FONTS,
+        FONT_SETTINGS,
+    ],
+    ..WESTON
+};
+
 /// The terminals that the panel can open, each with a shell that waits for it. All have
 /// their memory from the start.
 const TERMINALS: &[&str] = &["terminal", "terminal-2", "terminal-3", "terminal-4"];
@@ -646,6 +676,58 @@ pub const WESTON_DESKTOP: &[Service] = &[
     WESTON_INPUT_DRIVER,
     WESTON,
     WESTON_PANEL,
+    Service {
+        keep: Keep::WhenAsked,
+        ..WESTON_TERMINAL
+    },
+    Service {
+        keep: Keep::WhenAsked,
+        ..ONLINE_WESTON_SHELL
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    CARD_DRIVER,
+    NETWORK_SERVICE,
+    SOUND_CARD_DRIVER,
+    SOUND_SERVICE,
+    Service {
+        name: "terminal-2",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-2",
+        uses: uses_terminal!("terminal-2", "network": "net", "sound": "sound"),
+        keep: Keep::WhenAsked,
+        ..ONLINE_WESTON_SHELL
+    },
+    Service {
+        name: "terminal-3",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-3",
+        uses: uses_terminal!("terminal-3", "network": "net", "sound": "sound"),
+        keep: Keep::WhenAsked,
+        ..ONLINE_WESTON_SHELL
+    },
+    Service {
+        name: "terminal-4",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-4",
+        uses: uses_terminal!("terminal-4", "network": "net", "sound": "sound"),
+        keep: Keep::WhenAsked,
+        ..ONLINE_WESTON_SHELL
+    },
+];
+
+/// The same with labwc. A right click opens a menu for terminals.
+pub const LABWC_DESKTOP: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    LABWC,
     Service {
         keep: Keep::WhenAsked,
         ..WESTON_TERMINAL
@@ -728,6 +810,51 @@ pub const WESTON_ONCE: &[Service] = &[
     WESTON_INPUT_DRIVER,
     WESTON,
     WESTON_PANEL,
+    WESTON_TERMINAL,
+    Service {
+        keep: Keep::Once,
+        ..WESTON_SHELL
+    },
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    Service {
+        name: "terminal-2",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-2",
+        uses: uses_terminal!("terminal-2"),
+        keep: Keep::WhenAsked,
+        ..WESTON_SHELL
+    },
+    Service {
+        name: "terminal-3",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-3",
+        uses: uses_terminal!("terminal-3"),
+        keep: Keep::WhenAsked,
+        ..WESTON_SHELL
+    },
+    Service {
+        name: "terminal-4",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-4",
+        uses: uses_terminal!("terminal-4"),
+        keep: Keep::WhenAsked,
+        ..WESTON_SHELL
+    },
+];
+
+/// labwc without internet. It ends with the first shell.
+pub const LABWC_ONCE: &[Service] = &[
+    NAME_SERVER,
+    WESTON_INPUT_DRIVER,
+    LABWC,
     WESTON_TERMINAL,
     Service {
         keep: Keep::Once,

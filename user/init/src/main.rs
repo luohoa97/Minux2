@@ -145,6 +145,8 @@ fn main(argument: usize) -> u64 {
         17 => services::WITH_FRAGILE_DISK,
         18 => services::WESTON_ONCE,
         19 => services::WESTON_DESKTOP,
+        26 => services::LABWC_DESKTOP,
+        27 => services::LABWC_ONCE,
         20 => services::WITH_DAMAGE,
         30 => services::WITH_NETWORK,
         31 => services::WITH_FRAGILE_NETWORK,

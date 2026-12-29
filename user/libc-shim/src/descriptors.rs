@@ -26,7 +26,10 @@ use core::{
     ffi::{CStr, c_char, c_void},
     slice,
 };
-use rt::files::{END, flags};
+use rt::{
+    files::{END, flags},
+    random,
+};
 
 pub const MAX_DESCRIPTORS: usize = 256;
 
@@ -51,6 +54,8 @@ pub enum What {
     Terminal,
     /// Takes everything, and has nothing.
     Null,
+    /// Takes everything, and has as many random bytes as someone wants.
+    Random,
     File(OwnFile),
     Directory,
     Served(ServedFile),
@@ -142,6 +147,7 @@ pub fn put(number: usize, open: Rc<Open>) {
 pub fn special(name: &Name) -> Option<What> {
     match name.get() {
         b"dev/null" => Some(What::Null),
+        b"dev/random" | b"dev/urandom" => Some(What::Random),
         b"dev/tty" if terminal::is_there() => Some(What::Terminal),
         _ => None,
     }
@@ -369,6 +375,10 @@ unsafe fn read_at(
     let count = match &open.what {
         What::Terminal => return terminal::read(&open, bytes()),
         What::Null => return Ok(0),
+        What::Random => {
+            random::fill(bytes()).map_err(|_| Failure::Broken)?;
+            return Ok(length);
+        }
         What::Directory => return Err(Failure::IsDirectory),
         // SAFETY: the caller guarantees that there is room.
         What::File(file) => unsafe { files::read(file.0, from, to, length) },
@@ -474,7 +484,7 @@ pub fn write_to(open: &Open, bytes: &[u8]) -> Result<usize, Failure> {
             output(bytes);
             Ok(bytes.len())
         }
-        What::Null => Ok(bytes.len()),
+        What::Null | What::Random => Ok(bytes.len()),
         What::Pipe(end) => end.write(open, bytes),
         What::File(file) => {
             if open.appends.get() {

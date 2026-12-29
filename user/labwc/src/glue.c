@@ -103,3 +103,4 @@ spawn_async_no_shell(const char *command)
 	}
 	g_strfreev(arguments);
 }
+int stub_text_w;

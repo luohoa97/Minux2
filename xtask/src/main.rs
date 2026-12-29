@@ -51,12 +51,16 @@ const EASTON_OPTIONS: &str = "";
 /// Starts the desktop with Weston, which is what people get.
 const WESTON_OPTIONS: &str = "argument=19";
 
+/// The same with labwc, which is going to be for LXQt.
+const LABWC_OPTIONS: &str = "argument=26";
+
 /// Starts the shell at the second serial port, without any screen.
 const HEADLESS_OPTIONS: &str = "argument=21";
 
 /// What a distro can start, by the names that `cargo xtask run` has for them.
-const MODES: [(&str, &str); 4] = [
+const MODES: [(&str, &str); 5] = [
     ("weston", WESTON_OPTIONS),
+    ("labwc", LABWC_OPTIONS),
     ("easton", EASTON_OPTIONS),
     ("console", CONSOLE_OPTIONS),
     ("headless", HEADLESS_OPTIONS),
@@ -219,7 +223,9 @@ impl Test {
         match self.name.split('-').next() {
             Some("c") => C_TESTS,
             Some("weston") => WESTON,
+            Some("labwc") => LABWC,
             _ if self.options == WESTON_OPTIONS => WESTON,
+            _ if self.options == LABWC_OPTIONS => LABWC,
             _ => &[],
         }
     }
@@ -1171,6 +1177,20 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "labwc",
+        options: "exit argument=27",
+        system: true,
+        disk: true,
+        absolute_mouse: true,
+        output: &["init: shell finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(586, 98, "Type help for a list of commands.\nsh> _"),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         // The button in the panel opens another terminal.
         name: "weston-button",
         options: "exit argument=18",
@@ -1892,6 +1912,7 @@ fn main() -> ExitCode {
         }
         Some("run") => match env::args().nth(2).as_deref() {
             None | Some("weston") => run("minux", WESTON_OPTIONS),
+            Some("labwc") => run("minux-labwc", LABWC_OPTIONS),
             Some("easton") => run("minux-easton", EASTON_OPTIONS),
             Some("console") => run("minux-console", CONSOLE_OPTIONS),
             Some("headless") => run("minux-headless", HEADLESS_OPTIONS),
@@ -1919,7 +1940,7 @@ fn main() -> ExitCode {
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|test [name]|verify>"
+            "usage: cargo xtask <build|run [labwc|easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|test [name]|verify>"
                 .into(),
         ),
     };
@@ -1934,10 +1955,13 @@ fn main() -> ExitCode {
 
 /// An image for people. Blood takes a large download, so it's only in there if they ask.
 fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
-    let weston = options == WESTON_OPTIONS;
+    let own = match options {
+        WESTON_OPTIONS => WESTON,
+        LABWC_OPTIONS => LABWC,
+        _ => &[],
+    };
     // The others don't have windows.
-    let doom = weston || options == EASTON_OPTIONS;
-    let own = if weston { WESTON } else { &[] };
+    let doom = !own.is_empty() || options == EASTON_OPTIONS;
     build_guest(options == BLOOD_OPTIONS, doom, own)?;
     let title = format!("Minux from {}", now()?);
     let system = system(doom, own, usr(doom)?)?;
@@ -1956,7 +1980,7 @@ const DOOM: &str = "localhost/minux-doom:latest";
 
 /// Makes the images that distros start from.
 fn base() -> Result<()> {
-    build_guest(false, true, WESTON)?;
+    build_guest(false, true, DISTRO)?;
     let (base, doom) = base_trees()?;
     let target = root().join("target");
     for (file, name, tree) in [
@@ -1972,7 +1996,7 @@ fn base() -> Result<()> {
 
 /// The files of the base image, and what Doom adds to them.
 fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
-    let tree = |doom| -> Result<_> { Ok(system(doom, WESTON, usr(doom)?)?.into_tree()) };
+    let tree = |doom| -> Result<_> { Ok(system(doom, DISTRO, usr(doom)?)?.into_tree()) };
     let base = tree(false)?;
     let mut doom = tree(true)?;
     doom.retain(|path, node| *node == oci::Node::Directory || base.get(path) != Some(node));
@@ -2195,7 +2219,7 @@ fn test(name: &str) -> Result<()> {
         "xtask",
     ]))?;
     let doom = tests.iter().any(|test| test.doom);
-    let mut more = vec![C_TESTS, WESTON];
+    let mut more = vec![C_TESTS, WESTON, LABWC];
     more.retain(|programs| tests.iter().any(|test| test.own_programs() == *programs));
     build_guest(true, doom, &more.concat())?;
     make_system_disk(doom)?;
@@ -2387,7 +2411,7 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
     let socket = control_socket(iso);
     let memory = match test.own_programs() {
         _ if test.as_run => MEMORY,
-        programs if programs == WESTON => WESTON_MEMORY,
+        programs if programs == WESTON || programs == LABWC => WESTON_MEMORY,
         _ => TEST_MEMORY,
     };
     let cd = (!test.is_installed()).then_some(iso);
@@ -2650,6 +2674,10 @@ const FIRST_PROGRAMS: &[&str] = &["init", "tests"];
 const C_TESTS: &[&str] = &["ctests"];
 /// The compositor, and its program for the panel and the background.
 const WESTON: &[&str] = &["weston", "weston-panel", "weston-terminal"];
+/// The other compositor, with the same terminal.
+const LABWC: &[&str] = &["labwc", "weston-terminal"];
+/// What distros can choose from.
+const DISTRO: &[&str] = &["weston", "weston-panel", "weston-terminal", "labwc"];
 
 /// Programs that the shell can start. Beside the source of each is a file that says
 /// what it needs. Doom is another one, but not in every image.
@@ -3171,7 +3199,7 @@ fn shell_files(doom: bool, own: &[&str]) -> Vec<(String, PathBuf)> {
     let user = root().join("user");
     let mut all = Vec::new();
     let doom = doom.then_some("doom");
-    let desktop = if own.contains(&"weston") {
+    let desktop = if own.contains(&"weston-terminal") {
         DESKTOP
     } else {
         &[]

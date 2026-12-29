@@ -11,6 +11,7 @@
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
 #include <wlr/backend/interface.h>
+#include <wlr/backend/multi.h>
 #include <wlr/backend/wayland.h>
 #include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/interfaces/wlr_output.h>
@@ -24,8 +25,10 @@
 #define MOST_PICTURES 2
 
 /* What the input driver says, as in user/rt/src/compositor.rs. */
-enum { KEY, MOTION, BUTTON, POSITION };
+enum { KEY, MOTION, BUTTON, POSITION, WHEEL };
 #define POSITION_END 65536.0
+/* How far one click of the wheel scrolls, as with libinput. */
+#define WHEEL_STEP 15
 
 int minux_open_input(void);
 int minux_screen_width(void);
@@ -270,6 +273,21 @@ handle_input(struct backend *backend, const uint64_t event[4])
 		wlr_pointer_notify_button(pointer, &button);
 		break;
 	}
+	case WHEEL: {
+		int32_t clicks = (int32_t)event[1];
+		struct wlr_pointer_axis_event axis = {
+			.pointer = pointer,
+			.time_msec = now(),
+			.source = WL_POINTER_AXIS_SOURCE_WHEEL,
+			.orientation = WL_POINTER_AXIS_VERTICAL_SCROLL,
+			.relative_direction = WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL,
+			.delta = clicks * WHEEL_STEP,
+			.delta_discrete = clicks * WLR_POINTER_AXIS_DISCRETE_STEP,
+		};
+
+		wl_signal_emit_mutable(&pointer->events.axis, &axis);
+		break;
+	}
 	case MOTION: {
 		double x = (int64_t)event[1], y = (int64_t)event[2];
 		struct wlr_pointer_motion_event motion = {
@@ -372,14 +390,11 @@ handle_loop_destroy(struct wl_listener *listener, void *data)
 	backend_destroy(&backend->base);
 }
 
-/* Takes the place of the one in wlroots, which looks for a graphics card. */
-struct wlr_backend *
-wlr_backend_autocreate(struct wl_event_loop *loop, struct wlr_session **session)
+static struct wlr_backend *
+create_backend(struct wl_event_loop *loop)
 {
 	struct backend *backend = calloc(1, sizeof *backend);
 
-	if (session)
-		*session = NULL;
 	if (!backend)
 		return NULL;
 	backend->loop = loop;
@@ -398,6 +413,25 @@ wlr_backend_autocreate(struct wl_event_loop *loop, struct wlr_session **session)
 	return &backend->base;
 }
 
+/* Takes the place of the one in wlroots, which looks for a graphics card. Compositors expect
+ * one that they can add others to. */
+struct wlr_backend *
+wlr_backend_autocreate(struct wl_event_loop *loop, struct wlr_session **session)
+{
+	struct wlr_backend *all = wlr_multi_backend_create(loop), *backend;
+
+	if (session)
+		*session = NULL;
+	if (!all)
+		return NULL;
+	backend = create_backend(loop);
+	if (!backend || !wlr_multi_backend_add(all, backend)) {
+		wlr_backend_destroy(all);
+		return NULL;
+	}
+	return all;
+}
+
 /* For wlroots in a window of another compositor. The function that would call these is
  * the one above. */
 struct wlr_backend *
@@ -410,4 +444,21 @@ struct wlr_output *
 wlr_wl_output_create(struct wlr_backend *backend)
 {
 	return NULL;
+}
+
+/* There is no other compositor around this one either. */
+bool
+wlr_output_is_wl(struct wlr_output *output)
+{
+	return false;
+}
+
+void
+wlr_wl_output_set_title(struct wlr_output *output, const char *title)
+{
+}
+
+void
+wlr_wl_output_set_app_id(struct wlr_output *output, const char *app_id)
+{
 }
