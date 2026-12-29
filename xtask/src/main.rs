@@ -8,6 +8,7 @@ mod network;
 mod oci;
 mod sound;
 mod sysroot;
+mod toolchain;
 mod versions;
 
 use disk::Entry;
@@ -171,6 +172,8 @@ struct Test {
     trusts_fake: bool,
     /// Whether it also has the program in `examples/c/`, built with nothing but the sysroot.
     c_example: bool,
+    /// Whether it also has the one in `examples/rust/`, built with the toolchain for that.
+    rust_example: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -203,6 +206,7 @@ impl Test {
         sound: Sound::None,
         trusts_fake: false,
         c_example: false,
+        rust_example: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -913,6 +917,26 @@ const TESTS: &[Test] = &[
             Serial("From the shortest to the longest: os minux kernel\r\n"),
             Serial("The square root of 3 is 1.7321.\r\n"),
             Serial(", and home is /var/users/me.\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "toolchain",
+        options: HEADLESS_OPTIONS,
+        rust_example: true,
+        steps: &[
+            Serial("me\x1b[m@"),
+            Type("words\r"),
+            Serial("usage: words FILE...\r\n"),
+            Type("echo one two two > a; echo two three > b; echo no > c\r"),
+            Type("words a b nothing\r"),
+            Serial("words: nothing: No such file or directory (os error 2)\r\n"),
+            Serial("3 two\r\n1 one\r\n1 three\r\n"),
+            // Without the name in the arguments, it can't open anything.
+            Type("words --also=c a\r"),
+            Serial("words: c: "),
+            Serial("2 two\r\n1 one\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2139,10 +2163,13 @@ fn main() -> ExitCode {
             _ => Err("sign needs the image, and the path of the private key".into()),
         },
         Some("sysroot") => sysroot::make().map(|path| println!("{}", path.display())),
+        Some("toolchain") => sysroot::archive()
+            .and_then(|()| toolchain::make())
+            .map(|path| println!("{}", path.display())),
         Some("test") => test(env::args().nth(2).as_deref().unwrap_or("")),
         Some("verify") => verify(),
         _ => Err(
-            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|test [name]|verify>"
+            "usage: cargo xtask <build|run [easton|console|headless|blood|FILE.tar]|base|image FILE.tar|key FILE|sign FILE.tar KEY|sysroot|toolchain|test [name]|verify>"
                 .into(),
         ),
     };
@@ -2495,14 +2522,20 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
+        let mut examples = Vec::new();
         if test.c_example {
-            let needs = root().join("examples/c/hello.needs");
+            examples.push(("hello", sysroot::example()?, "examples/c/hello.needs"));
+        }
+        if test.rust_example {
+            examples.push(("words", toolchain::example()?, "examples/rust/words.needs"));
+        }
+        for (name, program, needs) in examples {
             for (path, file) in [
-                ("bin/hello", sysroot::example()?),
-                ("share/needs/hello.needs", needs),
+                (format!("bin/{name}"), program),
+                (format!("share/needs/{name}.needs"), root().join(needs)),
             ] {
                 usr.push(Entry {
-                    path: path.to_owned(),
+                    path,
                     contents: Some(fs::read(file)?),
                 });
             }

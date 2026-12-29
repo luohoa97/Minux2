@@ -1,7 +1,10 @@
-//! Builds fish. It's written in Rust and uses its standard library, which finds a C library
-//! with the names and types of musl here.
+//! Builds fish. It's written in Rust and uses its standard library, so our toolchain
+//! builds it like any other program.
 
-use crate::{Result, built, check, download, root, sysroot};
+use crate::{
+    Result, built, check, download, root, sysroot,
+    toolchain::{self, TARGET},
+};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
@@ -12,12 +15,11 @@ use std::{
 const VERSION: &str = "4.10.0";
 const SHA256: &str = "bb9e3147840f6160f0e45c495981ae78409e699df1f99df81f93f0b408482e98";
 
-const TARGET: &str = "x86_64-unknown-linux-musl";
-
 /// Builds `fish`, and puts it beside our own programs. The library must be built already.
 pub fn build() -> Result<()> {
     let target = root().join("target");
     let source = source(&target)?;
+    let toolchain = toolchain::make()?;
     let library = sysroot::library()?;
     let script = root().join("user/user.ld");
     // Cargo doesn't know what the linker reads.
@@ -36,31 +38,19 @@ pub fn build() -> Result<()> {
         own.trim(),
     );
     check(
-        Command::new(env!("CARGO"))
-            .current_dir(&source)
+        toolchain::cargo(&toolchain, &source)
             .args(["rustc", "--quiet", "--release", "--locked", "--bin", "fish"])
             // Manuals need Sphinx, and translations need gettext.
             .args(["--no-default-features", "--target", TARGET])
             .args(["--", &format!("-Cmetadata={hash}")])
-            .arg(format!("-Clink-arg=-L{}", library.display()))
-            .arg(format!("-Clink-arg=-T{}", script.display()))
-            .args(["-Clink-arg=--strip-all", "-Clink-self-contained=no"])
+            .arg("-Clink-arg=--strip-all")
             // Its build script looks for this, and not for the option.
             .env("CARGO_TARGET_DIR", target.join("fish"))
-            .env("CC_x86_64_unknown_linux_musl", compiler)
-            .env("CFLAGS_x86_64_unknown_linux_musl", flags)
-            .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER", "rust-lld")
-            .env(
-                "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS",
-                "-Clinker-flavor=ld.lld -Crelocation-model=static --cfg=minux \
-                 --check-cfg=cfg(minux)",
-            )
+            .env("CC_x86_64_unknown_minux", compiler)
+            .env("CFLAGS_x86_64_unknown_minux", flags)
             .env("CARGO_PROFILE_RELEASE_LTO", "false")
             .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "2")
-            .env("CARGO_PROFILE_RELEASE_PANIC", "abort")
-            // The flags of whoever builds this are for something else.
-            .env_remove("RUSTFLAGS")
-            .env_remove("CARGO_ENCODED_RUSTFLAGS"),
+            .env("CARGO_PROFILE_RELEASE_PANIC", "abort"),
     )?;
     let program = target.join("fish").join(TARGET).join("release/fish");
     let contents = fs::read(program)?;
