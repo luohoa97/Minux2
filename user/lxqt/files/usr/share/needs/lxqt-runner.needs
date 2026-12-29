@@ -1,0 +1,13 @@
+window
+memory
+# For what you pick. The programs get what their own needs say, not what this one has.
+launcher
+directory /usr/share
+directory /usr/bin
+directory /etc/xdg
+directory /etc/fonts
+# What you started before, and its messages.
+directory ~/.config/lxqt
+directory ~/.cache
+# So that it only opens once.
+bus own org.lxqt.lxqt-runner
