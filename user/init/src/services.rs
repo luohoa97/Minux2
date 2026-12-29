@@ -49,6 +49,9 @@ pub enum Extra {
     /// The endpoint where others call it. With this it can make copies that tell
     /// callers apart, and hand them out.
     OwnEndpoint,
+    /// A notification that makes init start the first of these services that doesn't run.
+    /// A program can have one of these.
+    Opener(&'static [&'static str]),
 }
 
 /// Lets a program find another one.
@@ -94,6 +97,10 @@ pub enum Keep {
     Answering,
     /// The same, but it may take longer, because it waits for a disk.
     AnsweringSlowly,
+    /// For what someone opens and closes. It starts when a program with [`Extra::Opener`]
+    /// asks, together with those like it that use it. Once one of them ends, the others
+    /// do too, and all stay stopped.
+    WhenAsked,
 }
 
 const NAMES: &[u8] = include_bytes!(env!("PROGRAM_NAMES"));
@@ -535,6 +542,7 @@ const WESTON_PANEL: Service = Service {
         Extra::Log,
         WESTON_SETTINGS,
         Extra::Directory("/usr/share/backgrounds", rights::READ),
+        Extra::Opener(TERMINALS),
     ],
     keep: Keep::Running,
     ..NAME_SERVER
@@ -544,12 +552,14 @@ const WESTON_TERMINAL: Service = Service {
     file: &[],
     loaded: Some("weston-terminal"),
     argument: 0,
-    frames: 2800,
+    // The picture of a window as large as the screen takes a thousand, and while
+    // someone changes its size, there are several.
+    frames: 9000,
     uses: &[USES_WESTON[0], FROM_FILES],
     environment: WESTON_PANEL.environment,
     extras: &[
         Extra::OwnSpace,
-        Extra::Memory(2000),
+        Extra::Memory(8000),
         Extra::OwnEndpoint,
         Extra::Log,
         WESTON_SETTINGS,
@@ -557,21 +567,32 @@ const WESTON_TERMINAL: Service = Service {
     ..TERMINAL_WINDOW
 };
 
+/// What the shell in a terminal of Weston uses.
+macro_rules! uses_terminal {
+    ($terminal:literal $(, $role:literal: $provider:literal)*) => {
+        &[
+            Use {
+                role: "console",
+                provider: $terminal,
+            },
+            Use {
+                role: "compositor",
+                provider: "weston",
+            },
+            Use {
+                role: "files",
+                provider: "files",
+            },
+            $(Use {
+                role: $role,
+                provider: $provider,
+            },)*
+        ]
+    };
+}
+
 const WESTON_SHELL: Service = Service {
-    uses: &[
-        Use {
-            role: "console",
-            provider: "terminal",
-        },
-        Use {
-            role: "compositor",
-            provider: "weston",
-        },
-        Use {
-            role: "files",
-            provider: "files",
-        },
-    ],
+    uses: uses_terminal!("terminal"),
     environment: SHELL_ENVIRONMENT,
     extras: &shell_extras_with_files(5500),
     ..SHELL_WITH_DOOM
@@ -579,43 +600,73 @@ const WESTON_SHELL: Service = Service {
 
 /// That with internet too, and enough memory for a browser.
 const ONLINE_WESTON_SHELL: Service = Service {
-    uses: &[
-        Use {
-            role: "console",
-            provider: "terminal",
-        },
-        Use {
-            role: "compositor",
-            provider: "weston",
-        },
-        Use {
-            role: "network",
-            provider: "net",
-        },
-        Use {
-            role: "files",
-            provider: "files",
-        },
-    ],
+    uses: uses_terminal!("terminal", "network": "net"),
     environment: SHELL_ENVIRONMENT,
     frames: 34900,
     extras: &online_shell_extras(34600),
     ..SHELL_WITH_DOOM
 };
 
-/// What people get, with Weston instead of Easton.
+/// The terminals that the panel can open, each with a shell that waits for it. All have
+/// their memory from the start.
+const TERMINALS: &[&str] = &["terminal", "terminal-2", "terminal-3", "terminal-4"];
+
+/// Not the first one.
+const MORE_TERMINAL: Service = Service {
+    name: TERMINALS[1],
+    keep: Keep::WhenAsked,
+    ..WESTON_TERMINAL
+};
+
+/// What people get, with Weston instead of Easton. It starts without any window.
 pub const WESTON_DESKTOP: &[Service] = &[
     NAME_SERVER,
     WESTON_INPUT_DRIVER,
     WESTON,
     WESTON_PANEL,
-    WESTON_TERMINAL,
-    ONLINE_WESTON_SHELL,
+    Service {
+        keep: Keep::WhenAsked,
+        ..WESTON_TERMINAL
+    },
+    Service {
+        keep: Keep::WhenAsked,
+        ..ONLINE_WESTON_SHELL
+    },
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
     CARD_DRIVER,
     NETWORK_SERVICE,
+    Service {
+        name: "terminal-2",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-2",
+        uses: uses_terminal!("terminal-2", "network": "net"),
+        keep: Keep::WhenAsked,
+        ..ONLINE_WESTON_SHELL
+    },
+    Service {
+        name: "terminal-3",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-3",
+        uses: uses_terminal!("terminal-3", "network": "net"),
+        keep: Keep::WhenAsked,
+        ..ONLINE_WESTON_SHELL
+    },
+    Service {
+        name: "terminal-4",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-4",
+        uses: uses_terminal!("terminal-4", "network": "net"),
+        keep: Keep::WhenAsked,
+        ..ONLINE_WESTON_SHELL
+    },
 ];
 
 /// The same, but it ends with the shell.
@@ -650,6 +701,36 @@ pub const WESTON_ONCE: &[Service] = &[
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
     FILE_SERVICE_ON_DISKS,
+    Service {
+        name: "terminal-2",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-2",
+        uses: uses_terminal!("terminal-2"),
+        keep: Keep::WhenAsked,
+        ..WESTON_SHELL
+    },
+    Service {
+        name: "terminal-3",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-3",
+        uses: uses_terminal!("terminal-3"),
+        keep: Keep::WhenAsked,
+        ..WESTON_SHELL
+    },
+    Service {
+        name: "terminal-4",
+        ..MORE_TERMINAL
+    },
+    Service {
+        name: "shell-4",
+        uses: uses_terminal!("terminal-4"),
+        keep: Keep::WhenAsked,
+        ..WESTON_SHELL
+    },
 ];
 
 /// That of one shell, but the compositor crashes when someone presses F12.

@@ -6,12 +6,13 @@ use crate::{
     Local,
     descriptors::copy_to_pages,
     lock::hold,
-    posix::{EINVAL, ENOMEM, set_errno},
+    posix::{EINVAL, ENOMEM, output, set_errno},
     shared,
 };
 use abi::{Error, FRAME_SIZE, access, kind};
 use core::ptr::{self, null_mut};
 use rt::{
+    line,
     loader::add_tables,
     object::{delete, make, map},
 };
@@ -59,7 +60,9 @@ pub fn source() -> (u64, u64) {
 impl Pages {
     /// Returns zeroed pages. `length` must be a multiple of the page size.
     fn allocate(&mut self, length: usize) -> Result<usize, Error> {
-        if let Some(range) = self.free.iter_mut().find(|r| r.length >= length) {
+        let fitting = self.free.iter_mut().filter(|r| r.length >= length);
+        // The smallest, so that large ones stay whole.
+        if let Some(range) = fitting.min_by_key(|r| r.length) {
             let start = range.start;
             range.start += length;
             range.length -= length;
@@ -67,7 +70,15 @@ impl Pages {
             unsafe { (start as *mut u8).write_bytes(0, length) };
             return Ok(start);
         }
-        let start = self.end;
+        // If the last pages are free, only add to those. A window that grows needs that.
+        let mut start = self.end;
+        let mut last = self.free.iter_mut();
+        if let Some(last) = last.find(|r| r.length > 0 && (r.start + r.length) as u64 == start) {
+            start = last.start as u64;
+            // SAFETY: the range is mapped, and nothing uses it any more.
+            unsafe { (last.start as *mut u8).write_bytes(0, last.length) };
+            last.length = 0;
+        }
         let end = start.checked_add(length as u64);
         let end = end.filter(|end| *end <= END).ok_or(Error::OutOfMemory)?;
         while self.end < end {
@@ -130,8 +141,15 @@ fn pages(length: usize) -> *mut u8 {
     let Some(length) = length.checked_next_multiple_of(PAGE).filter(|l| *l > 0) else {
         return null_mut();
     };
-    let result = PAGES.with(|pages| pages.allocate(length));
-    result.map_or(null_mut(), |start| start as *mut u8)
+    match PAGES.with(|pages| pages.allocate(length)) {
+        Ok(start) => start as *mut u8,
+        Err(_) => {
+            // Some programs carry on, and only draw nothing.
+            let line = line!("out of memory: no {} KiB in one piece\n", length >> 10);
+            output(line.as_str().as_bytes());
+            null_mut()
+        }
+    }
 }
 
 pub fn zeroed_pages(length: usize) -> Option<*mut u8> {

@@ -37,8 +37,13 @@ fn main() {
         .uses("wayland")
         .uses("xkbcommon");
     for file in FILES {
-        library = library.file(format!("../weston/source/{file}.c"));
+        let path = format!("../weston/source/{file}.c");
+        library = match *file {
+            "clients/window" => library.file_with(path, &["-Dframe_create=minux_frame_create"]),
+            _ => library.file(path),
+        };
     }
+    library = library.file("src/buttons.c");
     // The compositor's crate has the code of all protocols. Only the headers differ.
     let mut headers: Vec<_> = fs::read_dir("config/generated")
         .unwrap()

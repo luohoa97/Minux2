@@ -6,9 +6,11 @@
 
 #include "config.h"
 
+#include <string.h>
 #include <unistd.h>
 
 #include <libweston/libweston.h>
+#include <libweston/shell-utils.h>
 
 int
 minux_expect_panel(void);
@@ -26,4 +28,27 @@ minux_wait_for_panel(struct weston_compositor *compositor, const char *path)
 	if (!client)
 		close(socket);
 	return client;
+}
+
+static void
+nothing_committed(struct weston_surface *surface, struct weston_coord_surface origin)
+{
+}
+
+/* `desktop-shell/shell.c` calls this instead of `weston_shell_utils_curtain_create`.
+ *
+ * While the screen fades in, there is a black surface in front of everything. The shell
+ * marks it like the one behind a fullscreen window, where the private data is the window's
+ * view, but here it's the shell itself. A click on that crashes Weston 16.0.2. So this
+ * marks it as something else. */
+struct weston_curtain *
+minux_create_curtain(struct weston_compositor *compositor, struct weston_curtain_params *params)
+{
+	if (params->label && strcmp(params->label, "desktop shell fade surface") == 0) {
+		params->surface_committed = nothing_committed;
+		params->surface_private = NULL;
+		/* The panel is already visible then, so clicks are for that. */
+		params->capture_input = false;
+	}
+	return weston_shell_utils_curtain_create(compositor, params);
 }
