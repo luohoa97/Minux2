@@ -102,6 +102,7 @@ fn main() {
         .uses("pixman")
         .uses("wayland")
         .uses("xkbcommon")
+        .flag("-Drandom=minux_random")
         .file("src/backend.c")
         .file("src/panel.c");
     for (dir, files) in FILES {

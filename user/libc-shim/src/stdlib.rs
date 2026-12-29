@@ -170,16 +170,6 @@ extern "C" fn rand() -> i32 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn srandom(seed: u32) {
-    srand(seed);
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn random() -> i64 {
-    rand().into()
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn labs(number: i64) -> i64 {
     number.wrapping_abs()
 }

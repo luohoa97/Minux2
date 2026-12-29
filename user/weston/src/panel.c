@@ -7,6 +7,7 @@
 #include "config.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -74,4 +75,15 @@ minux_create_curtain(struct weston_compositor *compositor, struct weston_curtain
 		params->capture_input = false;
 	}
 	return weston_shell_utils_curtain_create(compositor, params);
+}
+
+long
+minux_random(void);
+
+/* Weston calls this instead of `random`, for example to find a place for a new window. The
+ * tests know these numbers, and where the windows are because of them. */
+long
+minux_random(void)
+{
+	return rand();
 }
