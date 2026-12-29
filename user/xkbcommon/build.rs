@@ -49,7 +49,6 @@ const FILES: &[&str] = &[
 fn main() {
     export_headers(&["source/include"]);
     let mut library = Library::new()
-        .flag("-w")
         // Every file expects it to be there already.
         .flag("-include")
         .flag("config.h")

@@ -40,7 +40,6 @@ fn main() {
     // `source` has the headers for programs too.
     export_headers(&["source", "config"]);
     let mut library = Library::new()
-        .flag("-w")
         .flag("-DHAVE_CONFIG_H")
         .include("config")
         .include("source");

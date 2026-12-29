@@ -7,7 +7,6 @@ fn main() {
     let source = Path::new(&dir).join("musl/source");
     println!("cargo:rerun-if-changed={}", source.display());
     let mut library = Library::new()
-        .flag("-w")
         .flag("-include")
         .flag(&format!("{dir}/musl/glue/musl.h"))
         .include("musl/glue")

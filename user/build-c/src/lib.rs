@@ -28,6 +28,11 @@ const FLAGS: &[&str] = &[
     "-fcf-protection=none",
     "-fno-asynchronous-unwind-tables",
     "-U_FORTIFY_SOURCE",
+    // GCC 14 and later refuse these anyway. Older ones only warn, which nobody sees.
+    "-Werror=implicit-function-declaration",
+    "-Werror=implicit-int",
+    "-Werror=int-conversion",
+    "-Werror=incompatible-pointer-types",
 ];
 
 /// C files that become one static library.
