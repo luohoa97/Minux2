@@ -70,7 +70,7 @@ const FILES: &str = r#"<!DOCTYPE html>
 <html><head><title>Files</title><link rel="stylesheet" href="/style.css"></head>
 <body><h1>Files</h1>
 <p><a class="big" href="/hello%20you.zip">Fine</a></p>
-<p><a class="big" href="/evil.zip">Evil</a></p>
+<p><a class="big" href="/sneaky.zip">Evil</a></p>
 <p><a class="big" href="/cut.zip">Cut off</a></p>
 <p><a class="big" href="/large.zip">Large</a></p>
 </body></html>
@@ -498,7 +498,7 @@ impl Visitor {
             "/files" => ("200 OK", FILES.into()),
             "/hello%20you.zip" => ("200 OK", b"This is a file\n".to_vec()),
             // Its name leads out of the directory, and hides itself.
-            "/evil.zip" => (
+            "/sneaky.zip" => (
                 "200 OK\r\nContent-Disposition: attachment; filename=\"../.config/.evil.zip\"",
                 b"This one is evil\n".to_vec(),
             ),
