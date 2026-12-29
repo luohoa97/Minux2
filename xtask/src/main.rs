@@ -891,7 +891,7 @@ const TESTS: &[Test] = &[
             Point(54, 16),
             Button(true),
             Button(false),
-            Log("init: started browser"),
+            Log("launcher: started netsurf"),
             Quit,
         ],
         doom: true,
@@ -1846,7 +1846,7 @@ const TESTS: &[Test] = &[
             Keys("e c h o spc"),
             Keys("ctrl-shift-v"),
             // The text comes a little after the key, and moves the cursor here.
-            Pixel(474, 329, 0xeb_eb_eb),
+            Pixel(824, 329, 0xeb_eb_eb),
             Keys("ret"),
             Terminal(589, 219, "\nelcome\n"),
             // The button that makes the window as large as the screen.
@@ -2139,8 +2139,6 @@ const TESTS: &[Test] = &[
         options: WESTON_OPTIONS,
         network: Wire::Fake,
         absolute_mouse: true,
-        services: Some(include_str!("../services/launcher")),
-        output: &["init: using the service list of this image"],
         steps: &[
             Log("init: panel is ready"),
             Pixel(20, 20, 0x55_55_55),
@@ -2385,7 +2383,7 @@ const TESTS: &[Test] = &[
             Point(864, 97),
             Button(true),
             Button(false),
-            Log("init: browser finished: Exited(0)"),
+            Log("launcher: netsurf ended"),
             // It could make its own directory, though no shell started it.
             Keys("l s spc dot n e t s u r f ret"),
             Terminal(489, 159, "\nCookies  log\n"),
@@ -2564,7 +2562,7 @@ const TESTS: &[Test] = &[
             Point(864, 97),
             Button(true),
             Button(false),
-            Log("init: browser finished: Exited(0)"),
+            Log("launcher: netsurf ended"),
             Keys("c l e a r semicolon c d spc shift-d o w n l o a d s semicolon"),
             Keys("l s spc minus shift-a semicolon w c spc minus c spc shift-8 ret"),
             Terminal(
@@ -2591,7 +2589,7 @@ const TESTS: &[Test] = &[
             Point(54, 16),
             Button(true),
             Button(false),
-            Log("init: browser can't start: Kernel(OutOfMemory)"),
+            Log("init: large can't start: Kernel(OutOfMemory)"),
             Keys("e c h o spc shift-h i ret"),
             Terminal(489, 159, "\nHi\n"),
             Keys("e x i t ret"),
@@ -4686,10 +4684,8 @@ fn built(name: &str) -> PathBuf {
 
 /// The names and paths of the large programs that the bootloader loads for init.
 fn loaded(own: &[&str]) -> Vec<(String, PathBuf)> {
-    // The panel's button opens the browser.
-    let browser = own.contains(&"weston-panel").then_some("netsurf");
-    let all = own.iter().copied().chain(browser);
-    all.map(|name| (name.to_owned(), built(name))).collect()
+    let all = own.iter();
+    all.map(|name| ((*name).to_owned(), built(name))).collect()
 }
 
 /// How long the boot menu shows before the newest version starts. Enter starts it at once,
