@@ -1,0 +1,5 @@
+# People start programs in it, and those can only get what fish has. In a shell or a terminal
+# from the launcher, that's the same as the one that starts it has.
+shell
+console
+memory

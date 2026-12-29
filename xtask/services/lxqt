@@ -30,6 +30,7 @@ use files files
 use memory memory
 env XDG_RUNTIME_DIR /var/run
 env WLR_RENDERER pixman
+env TERMINAL weston-terminal
 space
 memory 128
 endpoint
@@ -69,6 +70,9 @@ use picker picker
 shares
 user
 env PATH /usr/bin
+env SHELL /usr/bin/fish
+env TERM xterm-256color
+env XDG_RUNTIME_DIR /var/run
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP LXQt:labwc
 env XDG_SESSION_TYPE wayland
@@ -78,11 +82,14 @@ env XDG_DATA_DIRS /usr/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME lxqt
 log
-opener terminal terminal-2
 space
 memory 64
 pool
 endpoint
+# For the shells in terminals.
+services
+restart
+power
 directory /usr read
 directory /etc read
 directory /var/home write
@@ -92,6 +99,7 @@ sound
 picker
 calls permissions
 gpu gpu
+calls permissions
 keep running
 
 service lxqt-panel

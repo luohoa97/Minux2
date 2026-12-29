@@ -357,7 +357,7 @@ impl Init {
         // The rest is for init's own objects, of which a long list needs more.
         let mut total = 96;
         for (i, service) in services.iter().enumerate() {
-            total += service.frames + 2;
+            total += service.frames + abi::TABLE_FRAMES + 2;
             let is_new = !services[..i].iter().any(|s| s.loaded == service.loaded);
             if let Some(file) = service.loaded.and_then(|name| files.find(name))
                 && is_new
@@ -379,7 +379,7 @@ impl Init {
                     Keep::WhenAsked => State::Stopped,
                     _ => State::Waiting,
                 },
-                region: make_region(memory, service.frames)?,
+                region: make_region(memory, service.frames + abi::TABLE_FRAMES)?,
                 endpoint_region,
                 endpoint: make(endpoint_region, kind::ENDPOINT)?,
                 thread: 0,
@@ -998,10 +998,13 @@ impl Init {
                 let called = self.running[called.expect("checked before")];
                 let endpoint = called.expect("every service has one").endpoint;
                 let badge = client_badge(i);
-                (
-                    copy(endpoint, rights::SEND | rights::GRANT, badge)?,
-                    rights::SEND,
-                )
+                let all = rights::SEND | rights::GRANT;
+                // A shell hands it to those in the terminals that it opens.
+                let keep = match name {
+                    PERMISSIONS => all,
+                    _ => rights::SEND,
+                };
+                (copy(endpoint, all, badge)?, keep)
             }
             Extra::Gpu(name) => {
                 let driver = self.services.iter().position(|s| s.name == name);

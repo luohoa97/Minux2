@@ -25,6 +25,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
+use commands::{Hatpak, HatpakAction, RemoteAction};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use files::{Result, exists};
 use hatpak_core::{Installed, Item, Remote, is_name, repository_url, to_hex};
@@ -42,20 +43,6 @@ use web::Fetched;
 
 rt::entry!(main);
 
-const HELP: &str = "usage:
-hatpak install FILE.hatpak    installs a program from a file
-hatpak install https://...    the same from the web
-hatpak install NAME           the same from a repository that you added
-hatpak update [NAME...]       gets new versions, of all programs or of these
-hatpak remove NAME...         removes programs
-hatpak list                   shows what is installed
-hatpak find [WORD]            shows what your repositories have
-hatpak remote                 shows your repositories
-hatpak remote add https://... adds one
-hatpak remote remove https://...
-With -y, install doesn't ask.
-";
-
 /// For a program from an address that nothing says the size of.
 const MAX_SIZE: u64 = 1 << 30;
 
@@ -66,25 +53,25 @@ unsafe extern "C" {
 
 fn main(_: usize) -> u64 {
     // SAFETY: nothing else ran yet, and there is one thread.
-    let Ok((results, problems)) = (unsafe { text::start() }) else {
+    let Ok((mut results, mut problems)) = (unsafe { text::start() }) else {
         return 2;
     };
     if let Ok(grant) = capability(NETWORK) {
         use_network(Endpoint(grant));
     }
-    let words = start::page().arguments().skip(1);
-    let mut words: Vec<_> = words.map(|word| word.to_str().unwrap_or("")).collect();
-    let before = words.len();
-    words.retain(|word| *word != "-y");
-    let asks = words.len() == before;
+    let words = start::page().arguments().skip(1).map(CStr::to_bytes);
+    let action = match commands::read(words, &mut results, &mut problems) {
+        Ok(Hatpak { action }) => action,
+        Err(code) => return code,
+    };
     let result = Store::new(&home()).and_then(|store| {
         let command = Command {
             store,
             results,
             problems,
-            asks,
+            asks: !matches!(action, HatpakAction::Install { yes: true, .. }),
         };
-        command.run(&words)
+        command.run(&action)
     });
     match result {
         Ok(true) => 0,
@@ -116,25 +103,20 @@ struct Command {
 
 impl Command {
     /// Whether all of it worked.
-    fn run(&self, words: &[&str]) -> Result<bool> {
-        match words {
-            ["install", what] => self.install(what),
-            ["update", names @ ..] => self.update(names),
-            ["remove", names @ ..] if !names.is_empty() => self.remove(names),
-            ["list"] => self.list(),
-            ["find"] => self.find(""),
-            ["find", word] => self.find(word),
-            ["remote" | "remotes"] | ["remote", "list"] => self.list_remotes(),
-            ["remote", "add", url] => self.add_remote(url),
-            ["remote", "remove", url] => self.remove_remote(url),
-            [] | ["help" | "--help" | "-h"] => {
-                self.say(HELP);
-                Ok(true)
-            }
-            _ => {
-                let _ = self.problems.print(HELP.as_bytes());
-                Ok(false)
-            }
+    fn run(&self, action: &HatpakAction) -> Result<bool> {
+        match action {
+            HatpakAction::Install { what, .. } => self.install(what),
+            HatpakAction::Update { names } => self.update(names.as_slice()),
+            HatpakAction::Remove { names } => self.remove(names.as_slice()),
+            HatpakAction::List => self.list(),
+            HatpakAction::Find { word } => self.find(word.unwrap_or_default()),
+            HatpakAction::Remote { action: None } => self.list_remotes(),
+            HatpakAction::Remote {
+                action: Some(RemoteAction::Add { address }),
+            } => self.add_remote(address),
+            HatpakAction::Remote {
+                action: Some(RemoteAction::Remove { address }),
+            } => self.remove_remote(address),
         }
     }
 

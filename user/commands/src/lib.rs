@@ -1,0 +1,209 @@
+//! What someone can type after our own commands. The help, the errors and the completions for
+//! fish all come from the types here.
+//!
+//! To add an option, add a field with a comment for the help, and use it in the program. A
+//! new command also needs a line in [`commands!`].
+
+#![no_std]
+
+#[cfg(feature = "completions")]
+extern crate std;
+
+#[cfg(feature = "completions")]
+pub mod completions;
+#[cfg(test)]
+mod tests;
+
+use core::fmt::Write;
+use getargs_derive::{Error, GetArgs, Subcommand};
+
+/// The exit code after a mistake in the arguments.
+const MISTAKE: u64 = 2;
+
+/// Shows all services and how they are, or restarts one.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "service")]
+pub struct Service<'a> {
+    #[command(subcommand)]
+    pub action: Option<ServiceAction<'a>>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum ServiceAction<'a> {
+    /// End a service and start it again.
+    Restart {
+        /// Which one.
+        name: &'a str,
+    },
+}
+
+/// Shows the services that run, and the programs that you started from this shell.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "pstree")]
+pub struct Pstree {}
+
+/// Ends all programs, saves everything and turns the computer off.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "poweroff")]
+pub struct Poweroff {}
+
+/// Ends all programs, saves everything and restarts the computer.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "reboot")]
+pub struct Reboot {}
+
+/// Asks another computer to answer, and says how long that takes.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "ping")]
+pub struct Ping<'a> {
+    /// How often to ask.
+    #[arg(short, default_value_t = 4, value_parser = 1..=65535)]
+    pub count: u16,
+    /// The name or address of the other computer.
+    pub host: &'a str,
+}
+
+/// Prints environment variables, each as NAME=VALUE.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "printenv")]
+pub struct Printenv<'a> {
+    /// Only the values of these.
+    #[arg(value_name = "NAME")]
+    pub names: getargs_derive::Values<&'a [u8], 64>,
+}
+
+/// Snake, in a window or in the terminal.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "snake")]
+pub struct Snake {
+    /// A number that decides where the food is. Without one, every game is different.
+    pub seed: Option<u64>,
+}
+
+/// Installs programs from .hatpak files and repositories, without changing the system.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "hatpak")]
+pub struct Hatpak<'a> {
+    #[command(subcommand)]
+    pub action: HatpakAction<'a>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum HatpakAction<'a> {
+    /// Install a program, after a question.
+    Install {
+        /// Don't ask.
+        #[arg(short, long)]
+        yes: bool,
+        /// A .hatpak file, its https:// address, or a name from your repositories.
+        #[arg(value_name = "FILE|ADDRESS|NAME")]
+        what: &'a str,
+    },
+    /// Get newer versions of what you installed.
+    Update {
+        /// Only these.
+        #[arg(value_name = "NAME")]
+        names: getargs_derive::Values<&'a str, 64>,
+    },
+    /// Remove programs. What they saved in ~/Programs stays.
+    Remove {
+        /// Which ones.
+        #[arg(value_name = "NAME", num_args = 1..)]
+        names: getargs_derive::Values<&'a str, 64>,
+    },
+    /// Show what you installed.
+    List,
+    /// Look for programs in your repositories.
+    Find {
+        /// Something in the name or the summary. Without it, this shows everything.
+        word: Option<&'a str>,
+    },
+    /// Show your repositories, or change which ones you have.
+    Remote {
+        #[command(subcommand)]
+        action: Option<RemoteAction<'a>>,
+    },
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum RemoteAction<'a> {
+    /// Add a repository.
+    Add {
+        /// Its https:// address.
+        address: &'a str,
+    },
+    /// Forget a repository. Programs from it stay, and get no more updates.
+    Remove {
+        /// Its https:// address.
+        address: &'a str,
+    },
+}
+
+/// The arguments of a command.
+pub trait Arguments<'a>: Sized {
+    const NAME: &'static str;
+    const USAGE: getargs_derive::Usage;
+
+    fn from_words(words: impl Iterator<Item = &'a [u8]>) -> Result<Self, Error<'a>>;
+}
+
+macro_rules! commands {
+    ($($name:ident $(<$life:lifetime>)?, $more:expr;)*) => {
+        $(impl<'a> Arguments<'a> for $name $(<$life>)? {
+            const NAME: &'static str = <Self as getargs_derive::Command>::COMMAND.name;
+            const USAGE: getargs_derive::Usage = Self::USAGE;
+
+            fn from_words(words: impl Iterator<Item = &'a [u8]>) -> Result<Self, Error<'a>> {
+                Self::from_bytes(words)
+            }
+        })*
+
+        /// All commands, and what else fish should offer: when, and what.
+        #[cfg(feature = "completions")]
+        const ALL: &[(getargs_derive::CommandInfo, &[(&str, &str)])] =
+            &[$((<$name as getargs_derive::Command>::COMMAND, $more)),*];
+    };
+}
+
+commands! {
+    Service<'a>, &[(
+        "__fish_seen_subcommand_from restart; and __fish_is_nth_token 2",
+        r"(command service | string replace -r '\s+' \t)",
+    )];
+    Pstree, &[];
+    Poweroff, &[];
+    Reboot, &[];
+    Ping<'a>, &[("true", "(__fish_print_hostnames)")];
+    Printenv<'a>, &[("true", "(set -nx)")];
+    Snake, &[];
+    Hatpak<'a>, &[
+        (
+            "__fish_seen_subcommand_from install",
+            "(__fish_complete_suffix .hatpak)",
+        ),
+        (
+            "__fish_seen_subcommand_from update remove; and not __fish_seen_subcommand_from remote",
+            r"(command hatpak list | string split -m 1 -f 1 \t)",
+        ),
+    ];
+}
+
+/// Makes sense of the words after a command's name. If that fails, or if they ask for help,
+/// it prints what there is to say and returns the exit code.
+pub fn read<'a, A: Arguments<'a>>(
+    words: impl Iterator<Item = &'a [u8]>,
+    results: &mut impl Write,
+    problems: &mut impl Write,
+) -> Result<A, u64> {
+    // It has nothing to do if nobody reads that.
+    A::from_words(words).map_err(|error| match error {
+        Error::Help(text) => {
+            let _ = writeln!(results, "{text}");
+            0
+        }
+        error => {
+            let _ = writeln!(problems, "{}: {}", A::NAME, error.with_usage(A::USAGE));
+            MISTAKE
+        }
+    })
+}

@@ -654,6 +654,8 @@ const LABWC: Service = Service {
         ("XDG_RUNTIME_DIR", "/var/run"),
         // There is no graphics card, so it doesn't have to look for one.
         ("WLR_RENDERER", "pixman"),
+        // The one command in its settings that opens a terminal.
+        ("TERMINAL", "weston-terminal"),
     ],
     extras: &labwc_extras(TERMINALS),
     ..WESTON

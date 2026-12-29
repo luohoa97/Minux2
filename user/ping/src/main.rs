@@ -4,7 +4,9 @@
 #![no_main]
 
 use abi::kind;
+use commands::Ping;
 use core::{
+    ffi::CStr,
     fmt::{self, Write},
     net::Ipv4Addr,
 };
@@ -19,7 +21,6 @@ use rt::{
 
 rt::entry!(main);
 
-const USAGE: &str = "usage: ping [-c count] host\n";
 /// How many bytes go along, as with other pings.
 const DATA: [u8; 56] = [b'm'; 56];
 /// How many bytes the start of each packet has.
@@ -43,27 +44,10 @@ fn main(_: usize) -> u64 {
 
 /// Returns 0 if there was any answer.
 fn run(console: &mut Text, problems: &mut Text) -> Result<u64, fmt::Error> {
-    let page = start::page();
-    let mut arguments = page.arguments().skip(1).map(|a| a.to_str().unwrap_or(""));
-    let (mut count, mut target) = (4_u16, None);
-    while let Some(argument) = arguments.next() {
-        if argument == "-c" {
-            let number = arguments.next().and_then(|number| number.parse().ok());
-            let Some(number) = number.filter(|number| *number > 0) else {
-                problems.write_str(USAGE)?;
-                return Ok(2);
-            };
-            count = number;
-        } else if target.is_none() && !argument.starts_with('-') {
-            target = Some(argument);
-        } else {
-            problems.write_str(USAGE)?;
-            return Ok(2);
-        }
-    }
-    let Some(target) = target else {
-        problems.write_str(USAGE)?;
-        return Ok(2);
+    let words = start::page().arguments().skip(1).map(CStr::to_bytes);
+    let (count, target) = match commands::read(words, console, problems) {
+        Ok(Ping { count, host }) => (count, host),
+        Err(code) => return Ok(code),
     };
     // Only that has no port, and nothing around it.
     if host_in(target) != Some(target) || target.contains(':') {
