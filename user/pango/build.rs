@@ -22,6 +22,7 @@ fn main() {
         .flag("-DSYSCONFDIR=\"/etc\"")
         .flag("-DLIBDIR=\"/usr/lib\"")
         .include("src")
+        .include("src/included")
         .include("config")
         .include("config/pango")
         .include("source")
@@ -39,8 +40,8 @@ fn main() {
         .chain(c_files("source/pango/json"))
     {
         let name = file.file_name().unwrap().to_str().unwrap();
-        // break.c and pango-emoji.c include these.
-        if name.starts_with("break-") || name == "emoji_presentation_scanner.c" {
+        // break.c includes these.
+        if name.starts_with("break-") {
             continue;
         }
         // This one starts a thread to look for fonts, see src/jobs.h.

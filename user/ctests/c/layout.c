@@ -23,6 +23,12 @@ static int ink(cairo_surface_t *surface, int from, int to) {
     return count;
 }
 
+/* How many pieces with one font each the text has. */
+static int runs(PangoLayout *layout, const char *text) {
+    pango_layout_set_text(layout, text, -1);
+    return g_slist_length(pango_layout_get_line_readonly(layout, 0)->runs);
+}
+
 int test_layout(void) {
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 400, 100);
     cairo_t *cairo = cairo_create(surface);
@@ -78,6 +84,15 @@ int test_layout(void) {
     CHECK(ink(surface, 0, 99) == 0);
     CHECK(ink(surface, 99, 102 + wide) > 100);
     CHECK(ink(surface, 102 + wide, 400) == 0);
+
+    /* How many different runs there are: text, a face, a flag, and a number in a box. A heart is
+     * text, unless something asks for an emoji. */
+    CHECK(runs(layout, "ab") == 1);
+    CHECK(runs(layout, "a😀b") == 3);
+    CHECK(runs(layout, "a🇦🇺b") == 3);
+    CHECK(runs(layout, "a👩‍👧b") == 3);
+    CHECK(runs(layout, "a1️⃣b") == 3);
+    CHECK(runs(layout, "a❤️b") == 3);
 
     /* A name that no font has still finds one. */
     PangoFontDescription *unknown = pango_font_description_from_string("No Such Font 12");

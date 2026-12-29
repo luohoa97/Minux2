@@ -1,5 +1,6 @@
 //! Pango 1.58.3, which lays out text in any language, for C programs. Its code is in `source/`,
-//! unchanged, and `COPYING` has its license. `src/jobs.c` lets it work without threads.
+//! unchanged, and `COPYING` has its license. `src/jobs.c` lets it work without threads. Only
+//! the scanner for emoji is our own, see `src/included/`.
 
 #![no_std]
 

@@ -1319,9 +1319,11 @@ const TESTS: &[Test] = &[
             Terminal(140, 120, "> _"),
             // Another one, which gets the keys.
             Keys("meta_l-ret"),
-            Log("init: fish-2 is ready"),
+            Terminal(240, 170, "> _"),
             Keys("e x i t ret"),
             Log("init: terminal-2 finished: fish-2 ended"),
+            // Its title turns white when the first window gets the keys again.
+            Pixel(300, 100, 0xffffff),
             Keys("e x i t ret"),
         ],
         ..Test::DEFAULT
