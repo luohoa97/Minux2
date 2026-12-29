@@ -105,6 +105,8 @@ struct File {
     /// How much memory there is. None if the file can't change, because its memory
     /// isn't from the heap.
     room: Option<usize>,
+    /// How often it's open.
+    users: usize,
 }
 
 static FILES: Local<[Option<Entry>; MAX_FILES]> = Local::new([None; MAX_FILES]);
@@ -117,6 +119,7 @@ pub enum Failure {
     /// The file service is gone.
     Broken = 5,
     NotOpen = 9,
+    TryAgain = 11,
     NoMemory = 12,
     NotAllowed = 13,
     Busy = 16,
@@ -127,9 +130,14 @@ pub enum Failure {
     IsDirectory = 21,
     BadArgument = 22,
     TooManyOpen = 24,
+    NotTerminal = 25,
     NoSpace = 28,
+    NotSeekable = 29,
+    /// Nobody is at the other end.
+    Disconnected = 32,
     NameTooLong = 36,
     NotEmpty = 39,
+    NotSocket = 88,
 }
 
 /// What a path leads to. It never stays around for long, so its size is fine.
@@ -159,6 +167,7 @@ pub fn add(name: &str, data: &'static [u8]) -> Result<(), Failure> {
         data: data.as_ptr().cast_mut(),
         length: data.len(),
         room: None,
+        users: 0,
     };
     new(Entry::File(file)).map(|_| ())
 }
@@ -264,6 +273,7 @@ pub(crate) fn create(path: &[u8]) -> Result<usize, Failure> {
         data: null_mut(),
         length: 0,
         room: Some(0),
+        users: 0,
     }))
 }
 
@@ -276,6 +286,17 @@ pub(crate) fn prepare_to_write(i: usize, empty: bool) -> Result<(), Failure> {
         }
         Ok(())
     })?
+}
+
+/// Keeps track of how often a file is open.
+pub(crate) fn count_open(i: usize, change: isize) {
+    let _ = with(i, |file| {
+        file.users = file.users.saturating_add_signed(change)
+    });
+}
+
+pub(crate) fn is_open(i: usize) -> bool {
+    with(i, |file| file.users > 0).unwrap_or(false)
 }
 
 pub(crate) fn can_change(i: usize) -> bool {

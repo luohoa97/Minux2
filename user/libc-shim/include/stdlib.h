@@ -32,6 +32,8 @@ double strtod(const char *text, char **end);
 float strtof(const char *text, char **end);
 
 char *getenv(const char *name);
+int setenv(const char *name, const char *value, int replaces);
+int unsetenv(const char *name);
 char *secure_getenv(const char *name);
 
 void qsort(void *items, size_t count, size_t size, int (*compare)(const void *, const void *));

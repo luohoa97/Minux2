@@ -3,8 +3,10 @@
 
 #define EPERM 1
 #define ENOENT 2
+#define ESRCH 3
 #define EINTR 4
 #define EIO 5
+#define E2BIG 7
 #define EBADF 9
 #define EAGAIN 11
 #define ENOMEM 12
@@ -30,7 +32,11 @@
 #define ENOTEMPTY 39
 #define EPROTO 71
 #define EOVERFLOW 75
+#define ENOTSOCK 88
 #define EOPNOTSUPP 95
+#define EAFNOSUPPORT 97
+#define EADDRINUSE 98
+#define ENOTCONN 107
 #define ECONNRESET 104
 #define ETIMEDOUT 110
 #define ECONNREFUSED 111

@@ -23,5 +23,6 @@
 #define F_DUPFD_CLOEXEC 1030
 #define FD_CLOEXEC 1
 
+int posix_fallocate(int file, off_t offset, off_t length);
 int open(const char *path, int flags, ...);
 int fcntl(int file, int command, ...);

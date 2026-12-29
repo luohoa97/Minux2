@@ -391,6 +391,8 @@ const TESTS: &[Test] = &[
     c_test!("c-files", 3, "Minux on x86_64"),
     // The same goes for libxkbcommon 1.13.1.
     c_test!("c-keyboard", 4, "keymap 25807 8fd0ca2d"),
+    c_test!("c-waiting", 6),
+    c_test!("c-wayland", 7),
     Test {
         name: "c-file-service",
         options: "exit argument=15",

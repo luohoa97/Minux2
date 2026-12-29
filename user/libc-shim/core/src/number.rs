@@ -63,7 +63,7 @@ pub fn integer(text: &[u8], base: u32) -> Option<Integer> {
         }
         count += 1;
     }
-    (count > 0).then_some(Integer {
+    (count > 0).then(|| Integer {
         size: if too_large { u64::MAX } else { size },
         negative: text[0] == b'-',
         too_large,

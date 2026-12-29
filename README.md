@@ -46,11 +46,12 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
 | `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
-| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom, Pixman and libxkbcommon need, and isn't complete. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
+| `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Sockets only connect a program to itself so far. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. The Weston port needs it |
 | `user/xkbcommon/` | [libxkbcommon](https://xkbcommon.org) 1.13.1, which knows keyboard layouts. For the Weston port too |
+| `user/libwayland/` | [libwayland](https://wayland.freedesktop.org) 1.26.0, for compositors and windows written in C. For the Weston port too. Easton and the Rust programs use `wayland/` |
 | `user/build-c/` | Compiles C code for Minux, for build scripts. Needs `cc` and `ar` |
-| `user/ctests/` | Tests the C library, Pixman and libxkbcommon, with tests written in C |
+| `user/ctests/` | Tests the C library, Pixman, libxkbcommon and libwayland, with tests written in C |
 | `user/tests/` | Runs instead of init to test the kernel, with help from `probe` and `ipc` |
 | `xtask/` | Build, image, run and test commands |
 
@@ -136,4 +137,4 @@ The first files come from `boot/files.tar` in the image, which the build makes f
 
 ## License
 
-[GPL-3.0-only](LICENSE), except for the font, Terminus, under the [SIL Open Font License](user/rt/font/OFL.txt), and two libraries under MIT licenses: [Pixman](user/pixman/COPYING) and [libxkbcommon](user/xkbcommon/LICENSE), with the [keyboard layouts](user/ctests/data/README.md) for its test.
+[GPL-3.0-only](LICENSE), except for the font, Terminus, under the [SIL Open Font License](user/rt/font/OFL.txt), and three libraries under MIT licenses: [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE), with the [keyboard layouts](user/ctests/data/README.md) for its test.

@@ -6,6 +6,7 @@ use crate::{
     Local,
     descriptors::copy_to_pages,
     posix::{EINVAL, ENOMEM, set_errno},
+    shared,
 };
 use abi::{Error, FRAME_SIZE, access, kind};
 use core::ptr::{self, null_mut};
@@ -140,7 +141,8 @@ const MAP_ANONYMOUS: i32 = 0x20;
 const MAP_FAILED: *mut u8 = usize::MAX as *mut u8;
 
 /// Gives new memory, which is always readable and writable. For a file, that's a
-/// copy, so nobody may expect to change the file through it.
+/// copy, so nobody may expect to change the file through it. Only memory from
+/// `memfd_create` is really shared.
 #[unsafe(no_mangle)]
 extern "C" fn mmap(
     _hint: *mut u8,
@@ -153,6 +155,17 @@ extern "C" fn mmap(
     let is_file = flags & MAP_ANONYMOUS == 0;
     let changes_file = is_file && flags & MAP_SHARED != 0 && protection & PROT_WRITE != 0;
     let unsupported = flags & MAP_FIXED != 0 || protection & PROT_EXECUTE != 0;
+    if is_file && flags & MAP_SHARED != 0 && !unsupported {
+        match shared::map(file, offset, length) {
+            Ok(Some(start)) => return start,
+            // Another kind of file.
+            Ok(None) => {}
+            Err(why) => {
+                set_errno(why as i32);
+                return MAP_FAILED;
+            }
+        }
+    }
     if unsupported || changes_file || length == 0 {
         set_errno(EINVAL);
         return MAP_FAILED;
@@ -176,7 +189,9 @@ unsafe extern "C" fn munmap(start: *mut u8, length: usize) -> i32 {
     if !start.is_multiple_of(PAGE) || length == 0 {
         return set_errno(EINVAL);
     }
-    PAGES.with(|pages| pages.release(start, length));
+    if !shared::unmap(start) {
+        PAGES.with(|pages| pages.release(start, length));
+    }
     0
 }
 
@@ -227,7 +242,7 @@ fn class_of(length: usize) -> usize {
     (length.trailing_zeros() - SMALLEST.trailing_zeros()) as usize
 }
 
-fn allocate(size: usize, alignment: usize) -> *mut u8 {
+pub fn allocate(size: usize, alignment: usize) -> *mut u8 {
     let alignment = alignment.max(HEADER);
     // Everything is aligned to 16 bytes anyway.
     let Some(needed) = size.checked_add(HEADER + alignment - 16) else {

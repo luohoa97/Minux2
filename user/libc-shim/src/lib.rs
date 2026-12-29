@@ -11,7 +11,12 @@
 // calls to one with another. In here, that makes functions call themselves.
 #![no_builtins]
 
+extern crate alloc;
+
 mod descriptors;
+mod directories;
+mod events;
+mod ffi;
 pub mod files;
 mod float;
 mod heap;
@@ -19,9 +24,13 @@ mod jump;
 mod paths;
 mod posix;
 mod service;
+mod shared;
+mod sockets;
+mod status;
 mod stdio;
 mod stdlib;
 mod string;
+mod threads;
 mod tls;
 
 use abi::Error;
@@ -43,6 +52,7 @@ pub unsafe fn init(space: u64, memory: u64, output: Output) -> Result<(), Error>
         posix::set_environment();
         tls::init()?;
     }
+    descriptors::init();
     files::mount_given().map_err(|_| Error::Disconnected)
 }
 
@@ -51,6 +61,25 @@ struct Local<T>(core::cell::UnsafeCell<T>);
 
 // SAFETY: `init` requires that there is only one thread.
 unsafe impl<T> Sync for Local<T> {}
+
+/// Rust code in here gets its memory from `malloc`, too. If there is none left where
+/// that can't be reported, the program ends.
+struct Heap;
+
+#[global_allocator]
+static HEAP: Heap = Heap;
+
+// SAFETY: that's what these functions do.
+unsafe impl core::alloc::GlobalAlloc for Heap {
+    unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
+        heap::allocate(layout.size(), layout.align())
+    }
+
+    unsafe fn dealloc(&self, block: *mut u8, _: core::alloc::Layout) {
+        // SAFETY: passed on to the caller.
+        unsafe { heap::free(block) }
+    }
+}
 
 impl<T> Local<T> {
     const fn new(value: T) -> Self {

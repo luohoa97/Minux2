@@ -219,6 +219,9 @@ fn reads_integers() {
     assert_eq!(read("99999999999999999999", 10), Some((i64::MAX, 20)));
     assert_eq!(read("-99999999999999999999", 10), Some((i64::MIN, 21)));
     assert_eq!(integer(b"-1", 10).unwrap().unsigned(), u64::MAX);
+    // Nothing at all isn't a number.
+    assert_eq!(integer(b"", 10), None);
+    assert_eq!(integer(b"-", 0), None);
 }
 
 #[test]

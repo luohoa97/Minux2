@@ -13,6 +13,8 @@ int test_library(void);
 int test_pictures(void);
 int test_files(void);
 int test_keyboard(void);
+int test_waiting(void);
+int test_wayland(void);
 
 static int failures;
 

@@ -19,6 +19,7 @@ extern FILE *const stderr;
 /* Files are only in memory. See `files.rs`. */
 FILE *fopen(const char *path, const char *mode);
 FILE *fdopen(int file, const char *mode);
+FILE *open_memstream(char **text, size_t *length);
 int fileno(FILE *file);
 int fclose(FILE *file);
 int fflush(FILE *file);
