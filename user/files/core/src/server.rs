@@ -103,6 +103,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     /// Adds the files of the image. See [`archive::load`].
     pub fn load(&mut self, report: impl FnMut(&[u8], Problem)) {
         archive::load(&mut self.tree, report);
+        self.tree.count_apps();
     }
 
     /// Has the files of `/usr` in a store from now on. The list says which, and must be
@@ -443,8 +444,11 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         match kind {
             node::FILE if is_directory => return Err(Failure::IsDirectory),
             node::FILE if last.must_be_directory => return Err(Failure::NotDirectory),
-            node::DIRECTORY if !is_directory => return Err(Failure::NotDirectory),
-            node::FILE | node::DIRECTORY => {}
+            node::DIRECTORY | node::UNUSED_DIRECTORY if !is_directory => {
+                return Err(Failure::NotDirectory);
+            }
+            node::UNUSED_DIRECTORY if self.tree.is_open(found) => return Err(Failure::NotAllowed),
+            node::FILE | node::DIRECTORY | node::UNUSED_DIRECTORY => {}
             _ => return Err(Failure::BadArgument),
         }
         self.tree.remove(found, now)

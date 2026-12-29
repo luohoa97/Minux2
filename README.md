@@ -366,13 +366,24 @@ Commands such as `cat` get only the files in their arguments, so `cat file.txt` 
 - Fish replaces `*.txt` with the names before that, so those are files like any others. 96 are the most for one command.
 - What a script for `sed` names with `r` or `w` isn't in the arguments, so that doesn't work. `find -delete` empties a directory, but can't remove that directory itself.
 
-Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal and at most a quarter of the memory: no files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. A `.needs` file beside it means nothing either. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
+Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal, at most a quarter of the memory, and a [directory of its own](#downloaded-programs): no other files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. A `.needs` file beside it means nothing either. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
+
+### Downloaded programs
+
+A program outside `/usr/bin` can save things in one directory, such as `~/Apps/thing-33d18558…` for `./thing`. It has no other, and it finds this one as its home, in `HOME`. The [C library](user/libc-shim/src/apps.rs) makes it when the program starts, and removes it when the program ends without having saved anything. To see them all, use `ls ~/Apps`, and `rm -r` to delete one.
+
+- The directory belongs to that exact file, by its SHA-256 hash. The name in front is only for you. So another program that is also called `thing` gets another directory, and you can rename or move the program and it still finds its own.
+- A new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
+- For a script, the hash is of the script and of the program after `#!`, if that is a download too.
+- The file service limits each directory to a quarter of the disk and 512 files and directories. What you put there counts too. Several programs together can still fill the disk.
+- This only works in `/var/users/NAME/Apps`. With another `HOME` in the shell, a download gets no directory.
+- If the shell ends before the program does, an empty directory can stay.
 
 `unzip album.zip` and `tar xf album.tar.gz` can only read the archive, and change the current directory or the one after `-d` or `-C`. So whatever names are in an archive, nothing lands anywhere else. To only list one, with `unzip -l` or `tar tf`, takes no directory. `tar czf album.tar.gz album` makes one, and `tar xf` reads zip files too.
 
 The limits of all that:
 
-- There is no way yet to give a downloaded program more than that.
+- There is no way yet to give a downloaded program other files, the network or a window.
 - `tar` and `unzip` know gzip, xz and what most zip files use, but not bzip2 or zstd. Links in archives can't be unpacked, and files get the present as their date. If the directory after `-d` isn't there yet, `unzip` can change the one that it will be in. `tar` needs its action as a letter: `x`, not `--extract`.
 - `wget` and `curl` get the whole current directory, to save files there.
 - Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.

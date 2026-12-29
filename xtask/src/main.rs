@@ -1274,6 +1274,58 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // They can save things, each in a directory of its own.
+    Test {
+        name: "fish-own-directory",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type(
+                "cat /usr/bin/cat > game; cp game env; cp game tee; cp game ls; cp game truncate\r",
+            ),
+            // What saved nothing leaves nothing.
+            Type("./env | grep HOME; echo left (command ls Apps | wc -l)\r"),
+            Serial("=/var/users/me/Apps/env-"),
+            Serial("left 0\r\n"),
+            Type(
+                "set own (./env | string replace -f HOME= '' | string replace env- tee-); echo level 3 | ./tee $own/save\r",
+            ),
+            Serial("level 3\r\n"),
+            // It's the same file with another name, so it finds the same directory, but
+            // nothing else of the user's.
+            Type("mv tee cat; ./cat $own/save; ./ls (pwd)/list\r"),
+            Serial("level 3\r\n"),
+            Serial("ls: "),
+            Type("echo dirs (command ls Apps | cut -c 1-4)\r"),
+            Serial("dirs tee-\r\n"),
+            // Another file with the same name can't see that.
+            Type(
+                "rm cat; cp env fake; echo >> fake; mv fake cat; ./cat $own/save; echo it was $status\r",
+            ),
+            Serial("No such file or directory\r\n"),
+            Serial("it was 1\r\n"),
+            // A quarter of the disk, and the rest is for others.
+            Type(
+                "./truncate -s 65M $own/big; echo big $status; ./truncate -s 63M $own/big; echo less $status\r",
+            ),
+            Serial("big 1\r\n"),
+            Serial("less 0\r\n"),
+            // A script has one, too, and it isn't the one of the program it names.
+            Type("printf '#!/usr/bin/printenv HOME\\n' > script; ./script\r"),
+            Serial("/var/users/me/Apps/script-"),
+            // Programs of the system have none.
+            Type("printenv HOME\r"),
+            Serial("/var/users/me\r\n"),
+            Type("rm -r $own; echo gone (command ls Apps | wc -l)\r"),
+            Serial("gone 0\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
     // Programs that didn't come with the system.
     Test {
         name: "fish-downloads",
