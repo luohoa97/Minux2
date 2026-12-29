@@ -5,6 +5,7 @@ mod distro;
 mod keys;
 mod network;
 mod oci;
+mod sound;
 mod versions;
 
 use disk::Entry;
@@ -120,6 +121,17 @@ use Step::{
     Type, Wiggle, Window,
 };
 
+/// What a test's sound card has to play.
+#[derive(Clone, Copy)]
+enum Sound {
+    /// There is no card.
+    None,
+    /// A tone on each side, with this many waves in a second.
+    Tones([f64; 2]),
+    /// One of Doom's sounds, by its name in the game's data.
+    Doom(&'static str),
+}
+
 struct Test {
     name: &'static str,
     /// Kernel command line.
@@ -147,6 +159,8 @@ struct Test {
     /// Whether the test stops something in the middle of a change to the disk.
     crashes_disk: bool,
     network: Wire,
+    /// Whether there is a sound card.
+    sound: Sound,
     /// Whether the system trusts the certificates of the fake internet. Only for a CD.
     trusts_fake: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
@@ -175,6 +189,7 @@ impl Test {
         disk: false,
         crashes_disk: false,
         network: Wire::None,
+        sound: Sound::None,
         trusts_fake: false,
         distro: false,
         versions: false,
@@ -715,6 +730,35 @@ const TESTS: &[Test] = &[
             Terminal(586, 98, "sh> _"),
             Quit,
         ],
+        doom: true,
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "doom-sound-run",
+        options: WESTON_OPTIONS,
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(586, 98, "sh> _"),
+            // The title picture, and the pistol in a new game.
+            Keys("d o o m ret"),
+            Pixel(778, 498, 0x28_54_1c),
+            Keys("esc ret ret ret"),
+            Pixel(1060, 678, 0x38_38_38),
+            Pixel(504, 644, 0x5c_01_01),
+            Pixel(778, 530, 0x80_01_01),
+            // One shot, so there are 49 bullets left. Then Doom's window closes.
+            Keys("ctrl"),
+            Pixel(504, 644, 0x30_30_30),
+            Keys("f10"),
+            Keys("y"),
+            Terminal(586, 98, "sh> doom\nsh> _"),
+            Quit,
+        ],
+        sound: Sound::Doom("DSPISTOL"),
         doom: true,
         ..Test::AS_RUN
     },
@@ -1594,6 +1638,39 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "sound",
+        options: "exit argument=24",
+        sound: Sound::Tones([480.0, 960.0]),
+        output: &[
+            "demo: played a tone",
+            "demo: played a tone",
+            "demo: played again",
+            "init: second finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "sound-not-allowed",
+        options: "exit argument=24",
+        sound: Sound::Tones([480.0, 960.0]),
+        output: &[
+            "demo: may not play",
+            "init: silent finished: Exited(0)",
+            "init: all done",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "sound-missing",
+        options: "exit argument=25",
+        output: &[
+            "sound: there is no sound card",
+            "demo: there is no sound",
+            "init: demo finished: Exited(0)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "network-one-host",
         options: "exit argument=30",
         network: Wire::Fake,
@@ -1968,6 +2045,9 @@ fn start(system: &Path, versions: usize, options: &str, disk: &Path) -> Result<(
         &[Drive::writable(disk), Drive::bootable(system)],
     );
     network::add_real(&mut qemu);
+    if !sound::add_real(&mut qemu) {
+        println!("QEMU can't play sound here, so Minux is silent.");
+    }
     if can_use_kvm() {
         // Tried in this order.
         qemu.args(["-accel", "kvm", "-accel", "tcg"]);
@@ -2056,6 +2136,8 @@ fn test(name: &str) -> Result<()> {
         "signed",
         "--package",
         "net-core",
+        "--package",
+        "sound-core",
         "--package",
         "build-c",
         "xtask",
@@ -2261,6 +2343,11 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
+    let recording = iso.with_extension("wav");
+    if !matches!(test.sound, Sound::None) {
+        let _ = fs::remove_file(&recording);
+        sound::add_file(&mut qemu, &recording);
+    }
     let mut qemu = qemu
         .arg("-qmp")
         .arg(format!("unix:{},server=on,wait=off", socket.display()))
@@ -2322,7 +2409,15 @@ fn boot_test(test: &Test, iso: &Path, disks: &[Drive], expected: &[&str]) -> Res
     }
     contains_in_order(&output, expected)?;
     let second = String::from_utf8_lossy(&fs::read(&second_log)?).into_owned();
-    contains_in_order(&second, test.second_output)
+    contains_in_order(&second, test.second_output)?;
+    match test.sound {
+        Sound::None => Ok(()),
+        Sound::Tones(tones) => sound::check_tones(&recording, tones),
+        Sound::Doom(name) => {
+            let data = fs::read(freedoom(&root().join("target"))?)?;
+            sound::check_doom(&recording, &data, name)
+        }
+    }
 }
 
 fn contains_in_order(output: &str, expected: &[&str]) -> Result<()> {
@@ -2477,8 +2572,23 @@ fn root() -> &'static Path {
 
 /// Programs that others contain, so they get built first.
 const EMBEDDED: &[&str] = &[
-    "adder", "demo", "disk", "display", "easton", "files", "ipc", "keyboard", "names", "net",
-    "netcard", "probe", "serial", "shell", "terminal",
+    "adder",
+    "demo",
+    "disk",
+    "display",
+    "easton",
+    "files",
+    "ipc",
+    "keyboard",
+    "names",
+    "net",
+    "netcard",
+    "probe",
+    "serial",
+    "shell",
+    "sound",
+    "soundcard",
+    "terminal",
 ];
 
 /// Programs that the kernel can start first.

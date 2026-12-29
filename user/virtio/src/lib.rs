@@ -9,7 +9,7 @@
 
 mod ring;
 
-pub use ring::{RING_ROOM, Ring, SLOTS};
+pub use ring::{RING_ROOM, Ring, slots};
 
 use abi::{Error, FRAME_SIZE, access, kind as object_kind};
 use core::{
@@ -25,6 +25,7 @@ use rt::{
 pub mod kind {
     pub const NETWORK: u16 = 1;
     pub const DISK: u16 = 2;
+    pub const SOUND: u16 = 25;
 }
 
 /// The environment variable where init puts the [`Location`].

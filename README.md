@@ -51,6 +51,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/netcard/` | The driver for the network card, which only moves packets |
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
+| `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
+| `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
@@ -60,7 +62,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/toybox/` | `ls`, `cat`, `grep`, `sort`, `sed`, `wget` and about 50 more commands, from [toybox](https://landley.net/toybox/) 0.8.15. What is in `source/` is unchanged, and `import.sh` brings a newer version or more commands |
 | `user/adder/`, `user/demo/` | A tiny service, and a client of all the services |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
-| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys and a clock |
+| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, and `src/` gives it a window, keys, sound and a clock |
 | `user/libc-shim/` | The C library, on top of Minux. It has what Blood, Doom and the C libraries below need, and isn't complete. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start the programs in `/usr/bin` with `posix_spawn`, if they have memory for programs, and connect them with pipes. There is no `fork`. A program that starts another one hands it only what its `.needs` file asks for, out of what it has itself. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. Regular expressions, UTF-8 and dates come from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. `core/` has the parts that also run on your computer, with unit tests |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
@@ -150,6 +152,15 @@ The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7
 - Saved games and settings are in `~/.doom`, on `disk.img`, so they are still there after a restart. `doom -loadgame 0` starts with the first one.
 - Its data is in `/usr/share/doom`, and Doom reads what it needs from the disk while it runs. Those two directories are all that it can reach.
 - Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is beside it in `/usr/share/doom`.
+
+## Sound
+
+A program can play sound if it was handed a capability for that. In the shell, that takes a line `sound` in its `.needs` file. Up to eight programs can play at the same time, in stereo with 48000 samples in a second. Nothing in Minux can listen: there is no way to ask for it, and QEMU gets a sound card without a microphone.
+
+`cargo xtask run` tries which way of playing sound works in your QEMU: PipeWire, PulseAudio, ALSA or SDL. If none does, it says so, and Minux is silent. On Fedora, QEMU needs the package `qemu-audio-pipewire` or `qemu-audio-pa` for that.
+
+- Doom has sound effects, but no music yet.
+- There is no volume control inside Minux.
 
 ## Files
 

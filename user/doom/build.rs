@@ -12,6 +12,7 @@ fn main() {
     let mut library = Library::new()
         .flag("-DNORMALUNIX")
         .flag("-DLINUX")
+        .flag("-DFEATURE_SOUND")
         .include("glue")
         .include("source");
     for part in ["source", "glue"] {

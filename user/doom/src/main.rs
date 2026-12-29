@@ -7,6 +7,8 @@
 #![no_std]
 #![no_main]
 
+mod sound;
+
 use abi::Error;
 use core::{
     cell::UnsafeCell,

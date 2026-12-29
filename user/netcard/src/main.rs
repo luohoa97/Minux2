@@ -21,7 +21,7 @@ use rt::{
     service::{self, CALLS, EXTRAS},
     start,
 };
-use virtio::{Device, LOCATION, Location, Part, Problem, RING_ROOM, Ring, SLOTS, map_for_device};
+use virtio::{Device, LOCATION, Location, Part, Problem, RING_ROOM, Ring, map_for_device, slots};
 
 rt::entry!(main);
 
@@ -46,8 +46,8 @@ const LEAVING: u16 = 1;
 
 /// Comes before every packet. It asks for nothing special, so it's all zeros.
 const HEADER: usize = 12;
-const _: () = assert!(RING_ROOM + SLOTS * HEADER <= FRAME_SIZE as usize);
-const _: () = assert!(PACKETS == SLOTS);
+const _: () = assert!(RING_ROOM + PACKETS * HEADER <= FRAME_SIZE as usize);
+const _: () = assert!(PACKETS == slots(2));
 
 /// How often to look for packets if there is no interrupt, in milliseconds. Otherwise
 /// only in case one got lost.
@@ -56,8 +56,8 @@ const LOOK_ANYWAY_EVERY: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
 struct Card {
     device: Device,
-    arriving: Ring,
-    leaving: Ring,
+    arriving: Ring<2>,
+    leaving: Ring<2>,
     address: u64,
     /// The shared frames: handles and physical addresses.
     frames: [(u64, u64); 2 * FRAMES as usize],
@@ -224,7 +224,7 @@ impl Card {
         };
         // SAFETY: the header is in the ring's page, and the data in frames from
         // `map_for_device`.
-        unsafe { self.arriving.send(number, header, data) };
+        unsafe { self.arriving.send(number, [header, data]) };
     }
 
     fn tell(&self) {
@@ -278,7 +278,7 @@ impl Card {
             device_writes: false,
         };
         // SAFETY: as in `expect`.
-        unsafe { self.leaving.send(number, header, data) };
+        unsafe { self.leaving.send(number, [header, data]) };
         self.leaving.notify();
     }
 
