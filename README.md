@@ -129,12 +129,12 @@ The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7
 
 ## Files
 
-`/var` is on a disk. `cargo xtask run` makes that once, as `disk.img` in this directory (256 MB, but it only takes up what is used), and never empties it. `/usr` is on another one that nobody can write to, and the rest is in memory, so changes there are gone after a restart. The shell starts in `/var/users/me`, and has `cd`, `pwd` and commands like `ls` and `cp`. At the top there are only three directories:
+`/var` is on a disk. `cargo xtask run` makes that once, as `disk.img` in this directory (256 MB, but it only takes up what is used), and never empties it. `/usr` is on another one that nobody can write to, and `/etc` comes from the image, with changes to it on `disk.img`. The shell starts in `/var/users/me`, and has `cd`, `pwd` and commands like `ls` and `cp`. At the top there are only three directories:
 
 | Path | Contents |
 | --- | --- |
 | `/usr` | The system. Nobody can change it while Minux runs |
-| `/etc` | Settings |
+| `/etc` | Settings. The image has the defaults |
 | `/var` | Everything that changes, such as `/var/users`, `/var/log` and `/var/tmp` |
 
 No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
@@ -143,9 +143,21 @@ The first files of `/etc` and `/var` come from `boot/files.tar` in the image, wh
 
 What is in `image/usr/` goes to the disk that Minux starts from, `target/images/minux.img`. Each version of Minux has a list of the files in its `/usr` with their hashes, which the bootloader loads with the kernel. The file service checks each block of a file against that when it's read, and a block that doesn't match is an error, never data. The hashes are the ones of Linux's [fs-verity](https://www.kernel.org/doc/html/latest/filesystems/fsverity.html), and files with the same contents are stored once. The bootloader checks the kernel and the other files that it loads. All that protects from damage and from changes to `/usr`, but not from someone who can also change the boot menu.
 
+### Changing settings
+
+Changes to `/etc` are kept as whole files on `disk.img`, in a directory called `.etc` that programs can't see. A changed file hides the default with the same name, and one that was removed stays away, also when another version of Minux has a new default. Files that nobody changed always come from the version that's running. To go back to all defaults, delete that directory from Linux:
+
+```sh
+sudo mount -o loop disk.img /mnt
+sudo rm -r /mnt/.etc
+sudo umount /mnt
+```
+
+A default directory can't be renamed or moved, only copied.
+
 ### Going back to an older version
 
-When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. The menu shows for 3 seconds. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var`.
+When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. The menu shows for 3 seconds. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var` and the changes to `/etc`.
 
 `run weston`, `run console`, `run headless` and `run blood` each have their own disk with their own versions. `run headless` has no screen to show the menu on, so it always starts the newest. `cargo clean` deletes all of these disks, but not `disk.img`.
 
