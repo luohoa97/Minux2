@@ -4,7 +4,7 @@
  *   Copyright (C) 2001-2011, 2013-2026 Free Software Foundation, Inc.    *
  *   Copyright (C) 2014 Mike Frysinger                                    *
  *   Copyright (C) 2019 Brand Huntsman                                    *
- *   Copyright (C) 2014-2021, 2024 Benno Schulenberg                      *
+ *   Copyright (C) 2014-2021, 2024, 2026 Benno Schulenberg                *
  *                                                                        *
  *   GNU nano is free software: you can redistribute it and/or modify     *
  *   it under the terms of the GNU General Public License as published    *
@@ -38,8 +38,25 @@
 #define HOME_RC_NAME  RCFILE_NAME
 #endif
 
+/* Array of option names, ordered alphabetically for binary search. */
 static const rcoption rcopts[] = {
+#ifndef NANO_TINY
+	{"afterends", AFTER_ENDS},
+	{"allow_insecure_backup", INSECURE_BACKUP},
+#endif
+#ifdef ENABLE_COLOR
+	{"arrowcolor", SIDE_ARROW + _FENCE_},
+#endif
+#ifndef NANO_TINY
+	{"atblanks", AT_BLANKS},
+	{"autoindent", AUTOINDENT},
+	{"backup", MAKE_BACKUP},
+	{"backupdir", 0},
+#endif
 	{"boldtext", BOLD_TEXT},
+#ifndef NANO_TINY
+	{"bookstyle", BOOKSTYLE},
+#endif
 #ifdef ENABLE_JUSTIFY
 	{"brackets", 0},
 #endif
@@ -47,19 +64,53 @@ static const rcoption rcopts[] = {
 	{"breaklonglines", BREAK_LONG_LINES},
 #endif
 	{"casesensitive", CASE_SENSITIVE},
+#ifndef NANO_TINY
+	{"colonparsing", COLON_PARSING},
+#endif
 	{"constantshow", CONSTANT_SHOW},
+#ifndef NANO_TINY
+	{"cutfromcursor", CUT_FROM_CURSOR},
+	{"emptyline", EMPTY_LINE},
+#endif
+#ifdef ENABLE_COLOR
+	{"errorcolor", ERROR_MESSAGE + _FENCE_},
+#endif
 #ifdef ENABLED_WRAPORJUSTIFY
 	{"fill", 0},
+#endif
+#ifdef ENABLE_COLOR
+	{"functioncolor", FUNCTION_TAG + _FENCE_},
+#endif
+#ifndef NANO_TINY
+	{"guidestripe", 0},
 #endif
 #ifdef ENABLE_HISTORIES
 	{"historylog", HISTORYLOG},
 #endif
+#ifndef NANO_TINY
+	{"indicator", INDICATOR},
+	{"jumpyscrolling", JUMPY_SCROLLING},
+#endif
+#ifdef ENABLE_COLOR
+	{"keycolor", KEY_COMBO + _FENCE_},
+#endif
 #ifdef ENABLE_LINENUMBERS
 	{"linenumbers", LINE_NUMBERS},
+#endif
+#ifndef NANO_TINY
+	{"locking", LOCKING},
 #endif
 #ifdef HAVE_LIBMAGIC
 	{"magic", USE_MAGIC},
 #endif
+#ifndef NANO_TINY
+	{"matchbrackets", 0},
+	{"minibar", MINIBAR},
+#endif
+#ifdef ENABLE_COLOR
+	{"minicolor", MINI_INFOBAR + _FENCE_},
+#endif
+	{"modernbindings", MODERN_BINDINGS},
 #ifdef ENABLE_MOUSE
 	{"mouse", USE_MOUSE},
 #endif
@@ -67,10 +118,16 @@ static const rcoption rcopts[] = {
 	{"multibuffer", NEW_BUFFER},  /* Deprecated; remove in 2031. */
 	{"newbuffer", NEW_BUFFER},
 #endif
+#ifndef NANO_TINY
+	{"noconvert", NO_CONVERT},
+#endif
 	{"nohelp", NO_HELP},
 	{"nonewlines", NO_NEWLINES},
 #ifdef ENABLE_WRAPPING
 	{"nowrap", NO_WRAP},  /* Deprecated; remove in 2027. */
+#endif
+#ifdef ENABLE_COLOR
+	{"numbercolor", LINE_NUMBER + _FENCE_},
 #endif
 #ifdef ENABLE_OPERATINGDIR
 	{"operatingdir", 0},
@@ -79,43 +136,51 @@ static const rcoption rcopts[] = {
 	{"positionlog", POSITIONLOG},
 #endif
 	{"preserve", PRESERVE},
+#ifdef ENABLE_COLOR
+	{"promptcolor", PROMPT_BAR + _FENCE_},
+#endif
 #ifdef ENABLE_JUSTIFY
 	{"punct", 0},
-	{"quotestr", 0},
 #endif
 	{"quickblank", QUICK_BLANK},
+#ifdef ENABLE_JUSTIFY
+	{"quotestr", 0},
+#endif
 	{"rawsequences", RAW_SEQUENCES},
 	{"rebinddelete", REBIND_DELETE},
 	{"regexp", USE_REGEXP},
 	{"saveonexit", SAVE_ON_EXIT},
-#ifdef ENABLE_SPELLER
-	{"speller", 0},
+#ifdef ENABLE_COLOR
+	{"scrollercolor", SCROLL_BAR + _FENCE_},
+	{"selectedcolor", SELECTED_TEXT + _FENCE_},
 #endif
 #ifndef NANO_TINY
-	{"afterends", AFTER_ENDS},
-	{"allow_insecure_backup", INSECURE_BACKUP},
-	{"atblanks", AT_BLANKS},
-	{"autoindent", AUTOINDENT},
-	{"backup", MAKE_BACKUP},
-	{"backupdir", 0},
-	{"bookstyle", BOOKSTYLE},
-	{"colonparsing", COLON_PARSING},
-	{"cutfromcursor", CUT_FROM_CURSOR},
-	{"emptyline", EMPTY_LINE},
-	{"guidestripe", 0},
-	{"indicator", INDICATOR},
-	{"jumpyscrolling", JUMPY_SCROLLING},
-	{"locking", LOCKING},
-	{"matchbrackets", 0},
-	{"minibar", MINIBAR},
-	{"noconvert", NO_CONVERT},
 	{"showcursor", SHOW_CURSOR},
 	{"smarthome", SMART_HOME},
 	{"softwrap", SOFTWRAP},
 	{"solosidescroll", SOLO_SIDESCROLL},
+#endif
+#ifdef ENABLE_SPELLER
+	{"speller", 0},
+#endif
+#ifdef ENABLE_COLOR
+	{"spotlightcolor", SPOTLIGHTED + _FENCE_},
+#endif
+#ifndef NANO_TINY
 	{"stateflags", STATEFLAGS},
+#endif
+#ifdef ENABLE_COLOR
+	{"statuscolor", STATUS_BAR + _FENCE_},
+	{"stripecolor", GUIDE_STRIPE + _FENCE_},
+#endif
+#ifndef NANO_TINY
 	{"tabsize", 0},
 	{"tabstospaces", TABS_TO_SPACES},
+#endif
+#ifdef ENABLE_COLOR
+	{"titlecolor", TITLE_BAR + _FENCE_},
+#endif
+#ifndef NANO_TINY
 	{"trimblanks", TRIM_BLANKS},
 	{"unix", MAKE_IT_UNIX},
 	{"whitespace", 0},
@@ -125,27 +190,14 @@ static const rcoption rcopts[] = {
 	{"zap", LET_THEM_ZAP},
 	{"zero", ZERO},
 #endif
-#ifdef ENABLE_COLOR
-	{"titlecolor", 0},
-	{"numbercolor", 0},
-	{"stripecolor", 0},
-	{"scrollercolor", 0},
-	{"selectedcolor", 0},
-	{"spotlightcolor", 0},
-	{"minicolor", 0},
-	{"promptcolor", 0},
-	{"statuscolor", 0},
-	{"errorcolor", 0},
-	{"keycolor", 0},
-	{"functioncolor", 0},
-#endif
-	{NULL, 0}
 };
 
 static size_t lineno = 0;
 		/* The line number of the last encountered error. */
 static char *nanorc = NULL;
 		/* The path to the rcfile we're parsing. */
+static bool seen_bind_command = FALSE;
+		/* Whether a `bind` command was encountered. */
 #ifdef ENABLE_COLOR
 static bool opensyntax = FALSE;
 		/* Whether we're allowed to add to the last syntax.  When a file ends,
@@ -494,11 +546,11 @@ keystruct *strtosc(const char *input)
 }
 
 #define NUMBER_OF_MENUS  16
-char *menunames[NUMBER_OF_MENUS] = { "main", "search", "replace", "replacewith",
-									"yesno", "gotoline", "writeout", "insert",
-									"execute", "help", "spell", "linter",
-									"browser", "whereisfile", "gotodir",
-									"all" };
+const char *menunames[NUMBER_OF_MENUS] = { "main", "search", "replace", "replacewith",
+											"yesno", "gotoline", "writeout", "insert",
+											"execute", "help", "spell", "linter",
+											"browser", "whereisfile", "gotodir",
+											"all" };
 int menusymbols[NUMBER_OF_MENUS] = { MMAIN, MWHEREIS, MREPLACE, MREPLACEWITH,
 									MYESNO, MGOTOLINE, MWRITEFILE, MINSERTFILE,
 									MEXECUTE, MHELP, MSPELL, MLINTER,
@@ -518,7 +570,7 @@ int name_to_menu(const char *name)
 }
 
 /* Return the name that corresponds to the given menu symbol. */
-char *menu_to_name(int menu)
+const char *menu_to_name(int menu)
 {
 	int index = -1;
 
@@ -872,15 +924,8 @@ void parse_binding(char *ptr, bool dobind)
 		return;
 	}
 
-#ifndef NANO_TINY
-	/* If this is a toggle, find and copy its sequence number. */
-	if (newsc->func == do_toggle) {
-		for (keystruct *s = sclist; s != NULL; s = s->next)
-			if (s->func == do_toggle && s->toggle == newsc->toggle)
-				newsc->ordinal = s->ordinal;
-	} else
-		newsc->ordinal = 0;
-#endif
+	seen_bind_command = TRUE;
+
 	/* Add the new shortcut at the start of the list. */
 	newsc->next = sclist;
 	sclist = newsc;
@@ -956,7 +1001,7 @@ void parse_one_include(char *file, syntaxtype *syntax)
 		lineno = extra->lineno;
 
 		if (!parse_syntax_commands(keyword, therest))
-			jot_error(N_("Command \"%s\" not understood"), keyword);
+			jot_error(N_("Command '%s' not understood"), keyword);
 
 		extra = extra->next;
 	}
@@ -1330,7 +1375,7 @@ void pick_up_name(const char *kind, char *ptr, char **storage)
 		ptr++;
 	}
 
-	*storage = mallocstrcpy(*storage, ptr);
+	*storage = reuse_with_copy(*storage, ptr);
 }
 
 /* Handle the six syntax-only commands. */
@@ -1382,6 +1427,27 @@ static void check_vitals_mapped(void)
 	}
 }
 
+/* Return the index of the given option name in the array of options. */
+int find_index_of(char *name)
+{
+	int left = 0;
+	int right = sizeof(rcopts) / sizeof(rcopts[0]) - 1;
+
+	while (left <= right) {
+		int middle = (left + right) / 2;
+		int value = strcmp(rcopts[middle].name, name);
+
+		if (value == 0)
+			return middle;
+		else if (value < 0)
+			left = middle + 1;
+		else
+			right = middle - 1;
+	}
+
+	return -1;
+}
+
 /* Parse the rcfile, once it has been opened successfully at rcstream,
  * and close it afterwards.  If just_syntax is TRUE, allow the file to
  * contain only color syntax commands. */
@@ -1397,7 +1463,7 @@ void parse_rcfile(FILE *rcstream, bool just_syntax, bool intros_only)
 		bool drop_open = FALSE;
 #endif
 		int set = 0;
-		size_t i;
+		int index;
 
 		lineno++;
 
@@ -1497,7 +1563,7 @@ void parse_rcfile(FILE *rcstream, bool just_syntax, bool intros_only)
 								strcmp(keyword, "include") == 0 ||
 								strcmp(keyword, "extendsyntax") == 0)) {
 			if (intros_only)
-				jot_error(N_("Command \"%s\" not allowed in included file"), keyword);
+				jot_error(N_("Command '%s' not allowed in included file"), keyword);
 			else
 				break;
 		} else if (intros_only && (strcmp(keyword, "color") == 0 ||
@@ -1526,7 +1592,7 @@ void parse_rcfile(FILE *rcstream, bool just_syntax, bool intros_only)
 		else if (strcmp(keyword, "unbind") == 0)
 			parse_binding(ptr, FALSE);
 		else if (intros_only)
-			jot_error(N_("Command \"%s\" not understood"), keyword);
+			jot_error(N_("Command '%s' not understood"), keyword);
 
 #ifdef ENABLE_COLOR
 		if (drop_open)
@@ -1545,34 +1611,41 @@ void parse_rcfile(FILE *rcstream, bool just_syntax, bool intros_only)
 		option = ptr;
 		ptr = parse_next_word(ptr);
 
-		/* Find the just parsed option name among the existing names. */
-		for (i = 0; rcopts[i].name != NULL; i++) {
-			if (strcmp(option, rcopts[i].name) == 0)
-				break;
-		}
+		index = find_index_of(option);
 
-		if (rcopts[i].name == NULL) {
+		if (index < 0) {
 			jot_error(N_("Unknown option: %s"), option);
 			continue;
 		}
 
 		/* If the option has a flag, set it or unset it, as requested. */
-		if (rcopts[i].flag) {
+		if (rcopts[index].flag && rcopts[index].flag < _FENCE_) {
+			if (rcopts[index].flag == MODERN_BINDINGS) {
+				if (seen_bind_command)
+					jot_error(N_("Put '%s %s' before first 'bind' command"), keyword, option);
+				if (set < 0) {
+					if (first_old_binding)
+						sclist = first_old_binding;
+					else
+						continue;
+				} else if (!ISSET(MODERN_BINDINGS))
+					make_modern_bindings(TRUE);
+			}
 			if (set == 1)
-				SET(rcopts[i].flag);
+				SET(rcopts[index].flag);
 			else
-				UNSET(rcopts[i].flag);
+				UNSET(rcopts[index].flag);
 			continue;
 		}
 
 		/* An option that takes an argument cannot be unset. */
 		if (set == -1) {
-			jot_error(N_("Cannot unset option \"%s\""), option);
+			jot_error(N_("Cannot unset option '%s'"), option);
 			continue;
 		}
 
 		if (*ptr == '\0') {
-			jot_error(N_("Option \"%s\" requires an argument"), option);
+			jot_error(N_("Option '%s' requires an argument"), option);
 			continue;
 		}
 
@@ -1581,96 +1654,25 @@ void parse_rcfile(FILE *rcstream, bool just_syntax, bool intros_only)
 			argument++;
 		parse_argument(ptr);
 
-#ifdef ENABLE_UTF8
-		/* When in a UTF-8 locale, ignore arguments with invalid sequences. */
-		if (using_utf8 && mbstowcs(NULL, argument, 0) == (size_t)-1) {
-			jot_error(N_("Argument is not a valid multibyte string"));
-			continue;
-		}
-#endif
+		if (FALSE)  /* Start an if-else chain. */
+			;
 #ifdef ENABLE_COLOR
-		if (strcmp(option, "titlecolor") == 0)
-			set_interface_color(TITLE_BAR, argument);
-		else if (strcmp(option, "numbercolor") == 0)
-			set_interface_color(LINE_NUMBER, argument);
-		else if (strcmp(option, "stripecolor") == 0)
-			set_interface_color(GUIDE_STRIPE, argument);
-		else if (strcmp(option, "scrollercolor") == 0)
-			set_interface_color(SCROLL_BAR, argument);
-		else if (strcmp(option, "selectedcolor") == 0)
-			set_interface_color(SELECTED_TEXT, argument);
-		else if (strcmp(option, "spotlightcolor") == 0)
-			set_interface_color(SPOTLIGHTED, argument);
-		else if (strcmp(option, "minicolor") == 0)
-			set_interface_color(MINI_INFOBAR, argument);
-		else if (strcmp(option, "promptcolor") == 0)
-			set_interface_color(PROMPT_BAR, argument);
-		else if (strcmp(option, "statuscolor") == 0)
-			set_interface_color(STATUS_BAR, argument);
-		else if (strcmp(option, "errorcolor") == 0)
-			set_interface_color(ERROR_MESSAGE, argument);
-		else if (strcmp(option, "keycolor") == 0)
-			set_interface_color(KEY_COMBO, argument);
-		else if (strcmp(option, "functioncolor") == 0)
-			set_interface_color(FUNCTION_TAG, argument);
-		else
-#endif
-#ifdef ENABLE_OPERATINGDIR
-		if (strcmp(option, "operatingdir") == 0)
-			operating_dir = mallocstrcpy(operating_dir, argument);
-		else
+		else if (rcopts[index].flag)
+			set_interface_color(rcopts[index].flag - _FENCE_, argument);
 #endif
 #ifdef ENABLED_WRAPORJUSTIFY
-		if (strcmp(option, "fill") == 0) {
+		else if (strcmp(option, "fill") == 0) {
 			if (!parse_num(argument, &fill)) {
 				jot_error(N_("Requested fill size \"%s\" is invalid"), argument);
 				fill = -COLUMNS_FROM_EOL;
 			}
-		} else
-#endif
-#ifndef NANO_TINY
-		if (strcmp(option, "matchbrackets") == 0) {
-			if (has_blank_char(argument))
-				jot_error(N_("Non-blank characters required"));
-			else if (mbstrlen(argument) % 2 != 0)
-				jot_error(N_("Even number of characters required"));
-			else
-				matchbrackets = mallocstrcpy(matchbrackets, argument);
-		} else if (strcmp(option, "whitespace") == 0) {
-			if (mbstrlen(argument) != 2 || breadth(argument) != 2)
-				jot_error(N_("Two single-column characters required"));
-			else {
-				whitespace = mallocstrcpy(whitespace, argument);
-				whitelen[0] = char_length(whitespace);
-				whitelen[1] = char_length(whitespace + whitelen[0]);
-			}
-		} else
-#endif
-#ifdef ENABLE_JUSTIFY
-		if (strcmp(option, "punct") == 0) {
-			if (has_blank_char(argument))
-				jot_error(N_("Non-blank characters required"));
-			else
-				punct = mallocstrcpy(punct, argument);
-		} else if (strcmp(option, "brackets") == 0) {
-			if (has_blank_char(argument))
-				jot_error(N_("Non-blank characters required"));
-			else
-				brackets = mallocstrcpy(brackets, argument);
-		} else if (strcmp(option, "quotestr") == 0)
-			quotestr = mallocstrcpy(quotestr, argument);
-		else
+		}
 #endif
 #ifdef ENABLE_SPELLER
-		if (strcmp(option, "speller") == 0)
-			alt_speller = mallocstrcpy(alt_speller, argument);
-		else
+		else if (strcmp(option, "speller") == 0)
+			alt_speller = reuse_with_copy(alt_speller, argument);
 #endif
 #ifndef NANO_TINY
-		if (strcmp(option, "backupdir") == 0)
-			backup_dir = mallocstrcpy(backup_dir, argument);
-		else if (strcmp(option, "wordchars") == 0)
-			word_chars = mallocstrcpy(word_chars, argument);
 		else if (strcmp(option, "guidestripe") == 0) {
 			if (!parse_num(argument, &stripe_column) || stripe_column <= 0) {
 				jot_error(N_("Guide column \"%s\" is invalid"), argument);
@@ -1681,9 +1683,48 @@ void parse_rcfile(FILE *rcstream, bool just_syntax, bool intros_only)
 				jot_error(N_("Requested tab size \"%s\" is invalid"), argument);
 				tabsize = -1;
 			}
+		} else if (strcmp(option, "matchbrackets") == 0) {
+			if (has_blank_char(argument))
+				jot_error(N_("Non-blank characters required"));
+			else if (mbstrlen(argument) % 2 != 0)
+				jot_error(N_("Even number of characters required"));
+			else
+				matchbrackets = reuse_with_copy(matchbrackets, argument);
+		} else if (strcmp(option, "wordchars") == 0)
+			word_chars = reuse_with_copy(word_chars, argument);
+#endif
+#ifdef ENABLE_JUSTIFY
+		else if (strcmp(option, "brackets") == 0) {
+			if (has_blank_char(argument))
+				jot_error(N_("Non-blank characters required"));
+			else
+				brackets = reuse_with_copy(brackets, argument);
+		} else if (strcmp(option, "punct") == 0) {
+			if (has_blank_char(argument))
+				jot_error(N_("Non-blank characters required"));
+			else
+				punct = reuse_with_copy(punct, argument);
+		} else if (strcmp(option, "quotestr") == 0)
+			quotestr = reuse_with_copy(quotestr, argument);
+#endif
+#ifndef NANO_TINY
+		else if (strcmp(option, "backupdir") == 0)
+			backup_dir = reuse_with_copy(backup_dir, argument);
+#endif
+#ifdef ENABLE_OPERATINGDIR
+		else if (strcmp(option, "operatingdir") == 0)
+			operating_dir = reuse_with_copy(operating_dir, argument);
+#endif
+#ifndef NANO_TINY
+		else if (strcmp(option, "whitespace") == 0) {
+			if (mbstrlen(argument) != 2 || breadth(argument) != 2)
+				jot_error(N_("Two single-column characters required"));
+			else {
+				whitespace = reuse_with_copy(whitespace, argument);
+				whitelen[0] = char_length(whitespace);
+				whitelen[1] = char_length(whitespace + whitelen[0]);
+			}
 		}
-#else
-		;  /* Properly terminate any earlier 'else'. */
 #endif
 	}
 

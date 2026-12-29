@@ -182,7 +182,7 @@ size_t recode_LF_to_NUL(char *string)
 	return (string - beginning);
 }
 
-#if !defined(ENABLE_TINY) || defined(ENABLE_TABCOMP) || defined(ENABLE_BROWSER)
+#if !defined(NANO_TINY) || defined(ENABLE_TABCOMP) || defined(ENABLE_BROWSER)
 /* Free the memory of the given array, which should contain len elements. */
 void free_chararray(char **array, size_t len)
 {
@@ -301,16 +301,16 @@ void *nrealloc(void *section, size_t howmuch)
 	return section;
 }
 
-/* Return an appropriately reallocated dest string holding a copy of src.
- * Usage: "dest = mallocstrcpy(dest, src);". */
-char *mallocstrcpy(char *dest, const char *src)
+/* Return the reallocated `target` string holding a copy of `source`.
+ * Use like this: target = reuse_with_copy(target, source). */
+char *reuse_with_copy(char *target, const char *source)
 {
-	size_t count = strlen(src) + 1;
+	size_t count = strlen(source) + 1;
 
-	dest = nrealloc(dest, count);
-	strncpy(dest, src, count);
+	target = nrealloc(target, count);
+	memcpy(target, source, count);
 
-	return dest;
+	return target;
 }
 
 /* Return an allocated copy of the first count characters

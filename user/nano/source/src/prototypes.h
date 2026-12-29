@@ -88,6 +88,8 @@ extern int shiftaltleft, shiftaltright;
 extern int shiftaltup, shiftaltdown;
 #endif
 extern int mousefocusin, mousefocusout;
+extern int operatorslash, operatorstar;
+extern int operatorminus, operatorplus;
 
 #ifdef ENABLED_WRAPORJUSTIFY
 extern ssize_t fill;
@@ -194,6 +196,8 @@ extern char *custom_nanorc;
 extern char *commandname;
 extern keystruct *planted_shortcut;
 #endif
+
+extern keystruct *first_old_binding;
 
 extern bool spotlighted;
 extern size_t light_from_col;
@@ -333,6 +337,7 @@ functionptrtype func_from_key(const int keycode);
 #if defined(ENABLE_BROWSER) || defined(ENABLE_HELP)
 functionptrtype interpret(const int keycode);
 #endif
+void make_modern_bindings(bool putathead);
 int keycode_from_string(const char *keystring);
 void shortcut_init(void);
 const char *epithet_of_flag(int flag);
@@ -517,7 +522,7 @@ void do_enter(void);
 #ifndef NANO_TINY
 void discard_until(const undostruct *thisitem);
 void add_undo(undo_type action, const char *message);
-void update_multiline_undo(ssize_t lineno, char *indentation);
+void update_multiline_undo(ssize_t lineno, const char *indentation);
 void update_undo(undo_type action);
 #endif /* !NANO_TINY */
 #ifdef ENABLE_WRAPPING
@@ -562,7 +567,7 @@ bool parse_num(const char *str, ssize_t *result);
 bool parse_line_column(const char *str, ssize_t *line, ssize_t *column);
 void recode_NUL_to_LF(char *string, size_t length);
 size_t recode_LF_to_NUL(char *string);
-#if !defined(ENABLE_TINY) || defined(ENABLE_TABCOMP) || defined(ENABLE_BROWSER)
+#if !defined(NANO_TINY) || defined(ENABLE_TABCOMP) || defined(ENABLE_BROWSER)
 void free_chararray(char **array, size_t len);
 #endif
 #ifdef ENABLE_SPELLER
@@ -572,7 +577,7 @@ const char *strstrwrapper(const char *haystack, const char *needle,
 		const char *start);
 void *nmalloc(size_t howmuch);
 void *nrealloc(void *ptr, size_t howmuch);
-char *mallocstrcpy(char *dest, const char *src);
+char *reuse_with_copy(char *dest, const char *src);
 char *measured_copy(const char *string, size_t count);
 char *copy_of(const char *string);
 char *free_and_assign(char *dest, char *src);

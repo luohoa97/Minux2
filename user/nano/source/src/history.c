@@ -2,7 +2,7 @@
  *   history.c  --  This file is part of GNU nano.                        *
  *                                                                        *
  *   Copyright (C) 2003-2011, 2013-2026 Free Software Foundation, Inc.    *
- *   Copyright (C) 2016, 2017, 2019, 2025 Benno Schulenberg               *
+ *   Copyright (C) 2016, 2017, 2019, 2025, 2026 Benno Schulenberg         *
  *                                                                        *
  *   GNU nano is free software: you can redistribute it and/or modify     *
  *   it under the terms of the GNU General Public License as published    *
@@ -136,7 +136,7 @@ void update_history(linestruct **item, const char *text, bool avoid_duplicates)
 	}
 
 	/* Store the fresh string in the last item, then create a new item. */
-	(*hbot)->data = mallocstrcpy((*hbot)->data, text);
+	(*hbot)->data = reuse_with_copy((*hbot)->data, text);
 	(*hbot)->next = make_new_node(*hbot);
 	*hbot = (*hbot)->next;
 	(*hbot)->data = copy_of("");
@@ -178,7 +178,7 @@ char *get_history_completion(linestruct **here, char *string, size_t len)
 
 	if (item) {
 		*here = item;
-		return mallocstrcpy(string, item->data);
+		return reuse_with_copy(string, item->data);
 	}
 
 	/* Now search from the bottom of the list to the original position. */
@@ -189,7 +189,7 @@ char *get_history_completion(linestruct **here, char *string, size_t len)
 
 	if (item) {
 		*here = item;
-		return mallocstrcpy(string, item->data);
+		return reuse_with_copy(string, item->data);
 	}
 
 	/* When no useful match was found, simply return the given string. */
@@ -212,9 +212,10 @@ bool have_statedir(void)
 			registername = concatenate(statedir, POSITION_HISTORY);
 			return TRUE;
 		}
+
+		free(statedir);
 	}
 
-	free(statedir);
 	xdgdatadir = getenv("XDG_DATA_HOME");
 
 	if (homedir == NULL && xdgdatadir == NULL)
@@ -532,18 +533,17 @@ void reload_positions_if_needed(void)
  * current buffer.  If no existing entry is found, add a new one at the top. */
 void update_positions_register(void)
 {
-	char *fullpath = get_full_path(openfile->filename);
 	positionstruct *previous = NULL;
 	positionstruct *item;
 
-	if (fullpath == NULL)
+	if (openfile->fullname == NULL)
 		return;
 
 	reload_positions_if_needed();
 
 	/* Look for a matching filename in the list. */
 	for (item = positions_register; item != NULL; item = item->next) {
-		if (!strcmp(item->filename, fullpath))
+		if (!strcmp(item->filename, openfile->fullname))
 			break;
 		previous = item;
 	}
@@ -551,7 +551,7 @@ void update_positions_register(void)
 	/* If no match was found, make a new node; otherwise, unlink the match. */
 	if (item == NULL) {
 		item = nmalloc(sizeof(positionstruct));
-		item->filename = copy_of(fullpath);
+		item->filename = copy_of(openfile->fullname);
 		item->anchors = NULL;
 	} else if (previous)
 		previous->next = item->next;
@@ -568,8 +568,6 @@ void update_positions_register(void)
 	free(item->anchors);
 	item->anchors = stringify_anchors();
 
-	free(fullpath);
-
 	save_positions_register();
 }
 
@@ -577,19 +575,16 @@ void update_positions_register(void)
  * recorded positions.  If yes, restore the relevant cursor position. */
 void restore_cursor_position_if_any(void)
 {
-	char *fullpath = get_full_path(openfile->filename);
 	positionstruct *item;
 
-	if (fullpath == NULL)
+	if (openfile->fullname == NULL)
 		return;
 
 	reload_positions_if_needed();
 
 	item = positions_register;
-	while (item && strcmp(item->filename, fullpath) != 0)
+	while (item && strcmp(item->filename, openfile->fullname) != 0)
 		item = item->next;
-
-	free(fullpath);
 
 	if (item && item->anchors)
 		restore_anchors(item->anchors);

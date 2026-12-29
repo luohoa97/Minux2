@@ -788,7 +788,7 @@ _GL_WARN_ON_USE (readdir, "readdir is not portable - "
 # endif
 #endif
 
-#if 0
+#if 1
 # if 0
 #  if !(defined __cplusplus && defined GNULIB_NAMESPACE)
 #   undef rewinddir
@@ -914,7 +914,7 @@ _GL_WARN_ON_USE (scandir, "scandir is unportable - "
 /* Compare two 'struct dirent' entries alphabetically.  */
 # if !1
 _GL_FUNCDECL_SYS (alphasort, int,
-                  (const struct dirent **, const struct dirent **),
+                  (const struct dirent * /*const*/ *, const struct dirent * /*const*/ *),
                   _GL_ATTRIBUTE_PURE
                   _GL_ARG_NONNULL ((1, 2)));
 # endif

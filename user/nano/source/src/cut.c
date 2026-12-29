@@ -138,6 +138,8 @@ void do_delete(void)
  * when mark is on and --zap is active, delete the marked region. */
 void do_backspace(void)
 {
+	static bool give_a_hint = TRUE;
+
 #ifndef NANO_TINY
 	if (openfile->mark && ISSET(LET_THEM_ZAP))
 		zap_text();
@@ -149,7 +151,10 @@ void do_backspace(void)
 	} else if (openfile->current != openfile->filetop) {
 		do_left();
 		expunge(BACK);
-	}
+	} else if (give_a_hint && !ISSET(NO_HELP))
+		statusbar(_("^F = Ctrl+F    M-F = Alt+F"));
+
+	give_a_hint = FALSE;
 }
 
 /* Return FALSE when a cut command would not actually cut anything: when
@@ -357,10 +362,8 @@ void extract_segment(linestruct *top, size_t top_x, linestruct *bot, size_t bot_
 	renumber_from(openfile->current);
 
 	/* When the beginning of the viewport was inside the excision, adjust. */
-	if (edittop_inside) {
+	if (edittop_inside)
 		adjust_viewport(STATIONARY);
-		refresh_needed = TRUE;
-	}
 
 	/* If the text doesn't end with a newline, and it should, add one. */
 	if (!ISSET(NO_NEWLINES) && openfile->filebot->data[0])
@@ -398,18 +401,16 @@ void ingraft_buffer(linestruct *topline)
 	}
 
 	if (topline != botline) {
-		/* When inserting at end-of-buffer, update the relevant pointer. */
-		if (line->next == NULL)
-			openfile->filebot = botline;
-
 		line->data[xpos + extralen] = '\0';
 
-		/* Hook the grafted lines in after the current one. */
-		botline->next = openfile->current->next;
-		if (botline->next)
-			botline->next->prev = botline;
-		openfile->current->next = topline->next;
-		topline->next->prev = openfile->current;
+		/* Hook the rest of the grafted lines in after the current one. */
+		botline->next = line->next;
+		if (line->next)
+			line->next->prev = botline;
+		else
+			openfile->filebot = botline;
+		line->next = topline->next;
+		line->next->prev = line;
 
 		/* Add the text after the cursor position at the end of botline. */
 		length = strlen(botline->data);

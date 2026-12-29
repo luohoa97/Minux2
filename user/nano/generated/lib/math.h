@@ -3014,7 +3014,7 @@ _GL_EXTERN_C int _gl_isfinitef (float x);
 _GL_EXTERN_C int _gl_isfinited (double x);
 _GL_EXTERN_C int _gl_isfinitel (long double x);
 #  ifdef __cplusplus
-template <typename T> int isfinite (T);
+template <typename _T_> int isfinite (_T_);
 template <> inline int isfinite<float> (float x) { return _gl_isfinitef (x); }
 template <> inline int isfinite<double> (double x) { return _gl_isfinited (x); }
 template <> inline int isfinite<long double> (long double x) { return _gl_isfinitel (x); }
@@ -3056,7 +3056,7 @@ _GL_EXTERN_C int _gl_isinff (float x);
 _GL_EXTERN_C int _gl_isinfd (double x);
 _GL_EXTERN_C int _gl_isinfl (long double x);
 #  ifdef __cplusplus
-template <typename T> int isinf (T);
+template <typename _T_> int isinf (_T_);
 template <> inline int isinf<float> (float x) { return _gl_isinff (x); }
 template <> inline int isinf<double> (double x) { return _gl_isinfd (x); }
 template <> inline int isinf<long double> (long double x) { return _gl_isinfl (x); }
@@ -3072,7 +3072,7 @@ template <> inline int isinf<long double> (long double x) { return _gl_isinfl (x
 #  if defined isinf || defined GNULIB_NAMESPACE
 _GL_MATH_CXX_REAL_FLOATING_DECL_1 (isinf)
 #   undef isinf
-#   if __GNUC__ >= 6 || (defined __clang__ && !((defined __APPLE__ && defined __MACH__) || defined __FreeBSD__ || defined __OpenBSD__ || (defined _WIN32 && !defined __CYGWIN__)))
+#   if __GNUC__ >= 6 || (defined __clang__ && !((defined __APPLE__ && defined __MACH__) || defined __FreeBSD__ || defined __OpenBSD__ || (defined _WIN32 && !defined __CYGWIN__) || defined __FILC__))
   /* This platform's <cmath> possibly defines isinf through a set of inline
      functions.  */
 _GL_MATH_CXX_REAL_FLOATING_DECL_2 (isinf, rpl_isinf, bool)
@@ -3198,7 +3198,7 @@ _GL_EXTERN_C int rpl_isnanl (long double x) _GL_ATTRIBUTE_CONST;
 #  endif
 #  ifdef __cplusplus
 #   undef isnan
-template <typename T> int isnan (T);
+template <typename _T_> int isnan (_T_);
 template <> inline int isnan<float> (float x) { return _gl_isnanf (x); }
 template <> inline int isnan<double> (double x) { return _gl_isnand (x); }
 template <> inline int isnan<long double> (long double x) { return _gl_isnanl (x); }
@@ -3212,7 +3212,7 @@ template <> inline int isnan<long double> (long double x) { return _gl_isnanl (x
 # elif (__GNUC__ >= 4) || (__clang_major__ >= 4)
 #  ifdef __cplusplus
 #   undef isnan
-template <typename T> int isnan (T);
+template <typename _T_> int isnan (_T_);
 template <> inline int isnan<float> (float x) { return __builtin_isnan (x); }
 template <> inline int isnan<double> (double x) { return __builtin_isnan (x); }
 template <> inline int isnan<long double> (long double x) { return __builtin_isnan (x); }
@@ -3266,7 +3266,7 @@ _GL_WARN_REAL_FLOATING_DECL (isnan);
 #  undef signbit
    /* GCC >= 4.0 and clang provide three built-ins for signbit.  */
 #  if defined __cplusplus && !defined __clang__
-template <typename T> int signbit (T);
+template <typename _T_> int signbit (_T_);
 template <> inline int signbit<float> (float x) { return __builtin_signbitf (x); }
 template <> inline int signbit<double> (double x) { return __builtin_signbit (x); }
 template <> inline int signbit<long double> (long double x) { return __builtin_signbitl (x); }
@@ -3320,7 +3320,7 @@ _GL_EXTERN_C int _gl_signbitl (long double arg);
 #   endif
 #  endif
 #  if defined __cplusplus && !defined __clang__
-template <typename T> int signbit (T);
+template <typename _T_> int signbit (_T_);
 template <> inline int signbit<float> (float x) { return _gl_signbitf (x); }
 template <> inline int signbit<double> (double x) { return _gl_signbitd (x); }
 template <> inline int signbit<long double> (long double x) { return _gl_signbitl (x); }

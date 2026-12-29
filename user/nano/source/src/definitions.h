@@ -214,9 +214,6 @@
 #define SHIFT_DELETE    0x45D
 #define SHIFT_TAB       0x45F
 
-#define FOCUS_IN   0x491
-#define FOCUS_OUT  0x499
-
 /* Custom keycodes for signaling the start and end of a bracketed paste. */
 #define START_OF_PASTE  0x4B5
 #define END_OF_PASTE    0x4BE
@@ -315,6 +312,7 @@ enum {
 	TITLE_BAR = 0,
 	LINE_NUMBER,
 	GUIDE_STRIPE,
+	SIDE_ARROW,
 	SCROLL_BAR,
 	SELECTED_TEXT,
 	SPOTLIGHTED,
@@ -330,57 +328,58 @@ enum {
 /* Enumeration used in the flags array.  See the definition of FLAGMASK. */
 enum {
 	DONTUSE = 0,
-	CASE_SENSITIVE,
-	CONSTANT_SHOW,
+	ZERO,			/* The thirteen togglable flags should come first... */
 	NO_HELP,
-	NO_WRAP,
+	CONSTANT_SHOW,
+	LINE_NUMBERS,
+	WHITESPACE_DISPLAY,
+	NO_SYNTAX,
+	SOFTWRAP,
+	BREAK_LONG_LINES,
+	TABS_TO_SPACES,
 	AUTOINDENT,
-	VIEW_MODE,
-	USE_MOUSE,
-	USE_REGEXP,
-	SAVE_ON_EXIT,
+	SMART_HOME,
 	CUT_FROM_CURSOR,
+	USE_MOUSE,		/* ... and in this exact order. */
+	CASE_SENSITIVE,
+	USE_REGEXP,
 	BACKWARDS_SEARCH,
+	COLON_PARSING,
+	NOREAD_MODE,
+	LOCKING,
+	RESTRICTED,
+	VIEW_MODE,
+	USE_MAGIC,
 	NEW_BUFFER,
-	REBIND_DELETE,
-	RAW_SEQUENCES,
 	NO_CONVERT,
+	NO_NEWLINES,
+	HISTORYLOG,
+	POSITIONLOG,
 	MAKE_BACKUP,
 	INSECURE_BACKUP,
-	NO_SYNTAX,
-	PRESERVE,
-	HISTORYLOG,
-	RESTRICTED,
-	SMART_HOME,
-	WHITESPACE_DISPLAY,
-	TABS_TO_SPACES,
-	QUICK_BLANK,
-	WORD_BOUNDS,
-	NO_NEWLINES,
-	BOLD_TEXT,
-	SOFTWRAP,
-	POSITIONLOG,
-	LOCKING,
-	NOREAD_MODE,
+	SAVE_ON_EXIT,
 	MAKE_IT_UNIX,
-	TRIM_BLANKS,
-	SHOW_CURSOR,
-	LINE_NUMBERS,
-	AT_BLANKS,
-	AFTER_ENDS,
+	PRESERVE,
+	REBIND_DELETE,
+	RAW_SEQUENCES,
+	MODERN_BINDINGS,
 	LET_THEM_ZAP,
-	BREAK_LONG_LINES,
+	AFTER_ENDS,
+	WORD_BOUNDS,
+	AT_BLANKS,
+	TRIM_BLANKS,
+	BOOKSTYLE,
+	NO_WRAP,
 	JUMPY_SCROLLING,
+	SOLO_SIDESCROLL,
+	QUICK_BLANK,
+	SHOW_CURSOR,
+	BOLD_TEXT,
 	EMPTY_LINE,
 	INDICATOR,
-	BOOKSTYLE,
-	COLON_PARSING,
 	STATEFLAGS,
-	USE_MAGIC,
 	MINIBAR,
-	ZERO,
-	MODERN_BINDINGS,
-	SOLO_SIDESCROLL
+	_FENCE_
 };
 
 /* Structure types. */
@@ -548,7 +547,11 @@ typedef struct positionstruct {
 
 typedef struct openfilestruct {
 	char *filename;
-		/* The file's name. */
+		/* The file's name as given by the user (but with tilde expanded). */
+	char *fullname;
+		/* The canonical absolute path of the file, when determinable. */
+	struct stat *statinfo;
+		/* The file's stat information from when it was opened or last saved. */
 	linestruct *filetop;
 		/* The file's first line. */
 	linestruct *filebot;
@@ -556,22 +559,20 @@ typedef struct openfilestruct {
 	linestruct *edittop;
 		/* The current top of the edit window for this file. */
 	linestruct *current;
-		/* The current line for this file. */
-	size_t totsize;
-		/* The file's total number of characters. */
+		/* The line where the cursor is in this file. */
+	size_t current_x;
+		/* The byte position of the cursor in the current line. */
+	size_t placewewant;
+		/* The preferred column for the cursor when moving vertically. */
 	size_t firstcolumn;
 		/* The starting column of the top line of the edit window.
 		 * When not in softwrap mode, it's always zero. */
-	size_t current_x;
-		/* The file's x-coordinate position. */
-	size_t placewewant;
-		/* The preferred column for the cursor. */
 	size_t brink;
 		/* From which column the edit window is drawn (when panning). */
 	ssize_t cursor_row;
 		/* The row in the edit window that the cursor is on. */
-	struct stat *statinfo;
-		/* The file's stat information from when it was opened or last saved. */
+	size_t totsize;
+		/* The file's total number of characters. */
 #ifdef ENABLE_WRAPPING
 	linestruct *spillage_line;
 		/* The line for prepending stuff to during automatic hard-wrapping. */
@@ -585,7 +586,7 @@ typedef struct openfilestruct {
 		/* Whether a marked region was made by holding Shift. */
 	format_type fmt;
 		/* The file's format -- Unix or DOS. */
-	char *lock_filename;
+	char *lockfilename;
 		/* The path of the lockfile, if we created one. */
 	undostruct *undotop;
 		/* The top of the undo list. */
@@ -633,9 +634,6 @@ typedef struct keystruct {
 #ifndef NANO_TINY
 	int toggle;
 		/* If a toggle, what we're toggling. */
-	int ordinal;
-		/* The how-manieth toggle this is, in order to be able to
-		 * keep them in sequence. */
 #endif
 #ifdef ENABLE_NANORC
 	char *expansion;

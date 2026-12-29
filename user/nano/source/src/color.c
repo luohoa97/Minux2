@@ -60,7 +60,7 @@ void set_interface_colorpairs(void)
 			else if (index == GUIDE_STRIPE)
 				interface_color_pair[index] = A_REVERSE;
 			else if (index == SPOTLIGHTED) {
-				init_pair(index + 1, COLOR_BLACK, COLOR_YELLOW + (COLORS > 15 ? 8 : 0));
+				init_pair(index + 1, COLOR_BLACK, COLOR_YELLOW + ((COLORS > 15) ? 8 : 0));
 				interface_color_pair[index] = COLOR_PAIR(index + 1);
 			} else if (index == MINI_INFOBAR || index == PROMPT_BAR)
 				interface_color_pair[index] = interface_color_pair[TITLE_BAR];
@@ -159,16 +159,11 @@ void find_and_prime_applicable_syntax(void)
 	/* If no syntax-override string was specified, or it didn't match,
 	 * try finding a syntax based on the filename (extension). */
 	if (sntx == NULL && !inhelp) {
-		char *fullname = get_full_path(openfile->filename);
-
-		if (fullname == NULL)
-			fullname = mallocstrcpy(fullname, openfile->filename);
+		char *thename = (openfile->fullname) ? openfile->fullname : openfile->filename;
 
 		for (sntx = syntaxes; sntx != NULL; sntx = sntx->next)
-			if (found_in_list(sntx->extensions, fullname))
+			if (found_in_list(sntx->extensions, thename))
 				break;
-
-		free(fullname);
 	}
 
 	/* If the filename didn't match anything, try the first line. */

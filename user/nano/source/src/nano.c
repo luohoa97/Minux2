@@ -267,8 +267,8 @@ void finish(void)
 void close_and_go(void)
 {
 #ifndef NANO_TINY
-	if (openfile->lock_filename)
-		delete_lockfile(openfile->lock_filename);
+	if (openfile->lockfilename)
+		delete_lockfile(openfile->lockfilename);
 #endif
 #ifdef ENABLE_HISTORIES
 	if (ISSET(POSITIONLOG) && openfile->filename[0])
@@ -370,8 +370,8 @@ void die(const char *msg, ...)
 	while (openfile) {
 #ifndef NANO_TINY
 		/* If the current buffer has a lock file, remove it. */
-		if (openfile->lock_filename)
-			delete_lockfile(openfile->lock_filename);
+		if (openfile->lockfilename)
+			delete_lockfile(openfile->lockfilename);
 #endif
 		/* When modified, save the current buffer.  But not when in restricted
 		 * mode, as it would write a file not mentioned on the command line. */
@@ -404,15 +404,15 @@ void window_init(void)
 
 	/* If the terminal is very flat, don't set up a title bar. */
 	if (LINES < 3) {
-		editwinrows = (ISSET(ZERO) ? LINES : 1);
+		editwinrows = ISSET(ZERO) ? LINES : 1;
 		/* Set up two subwindows.  If the terminal is just one line,
 		 * edit window and status-bar window will cover each other. */
 		midwin = newwin(editwinrows, COLS, 0, 0);
 		footwin = newwin(1, COLS, LINES - 1, 0);
 	} else {
-		int minimum = (ISSET(ZERO) ? 3 : ISSET(MINIBAR) ? 4 : 5);
-		int toprows = ((ISSET(EMPTY_LINE) && LINES > minimum) ? 2 : 1);
-		int bottomrows = ((ISSET(NO_HELP) || LINES < minimum) ? 1 : 3);
+		int minimum = ISSET(ZERO) ? 3 : ISSET(MINIBAR) ? 4 : 5;
+		int toprows = (ISSET(EMPTY_LINE) && LINES > minimum) ? 2 : 1;
+		int bottomrows = (ISSET(NO_HELP) || LINES < minimum) ? 1 : 3;
 
 		if (ISSET(MINIBAR) || ISSET(ZERO))
 			toprows = 0;
@@ -604,7 +604,7 @@ void usage(void)
 #endif
 #ifdef ENABLE_OPERATINGDIR
 	print_opt(_("-o <dir>"), _("--operatingdir=<dir>"),
-					N_("Set operating directory"));
+					N_("Stay within this directory"));
 #endif
 	print_opt("-p", "--preserve", N_("Preserve XON (^Q) and XOFF (^S) keys"));
 #ifndef NANO_TINY
@@ -1578,7 +1578,6 @@ void process_a_keystroke(void)
 #ifndef NANO_TINY
 	linestruct *was_mark = openfile->mark;
 #endif
-	static bool give_a_hint = TRUE;
 	const keystruct *shortcut;
 	functionptrtype function;
 
@@ -1654,13 +1653,6 @@ void process_a_keystroke(void)
 		print_view_warning();
 		return;
 	}
-
-	if (input == '\b' && give_a_hint && openfile->current_x == 0 &&
-				openfile->current == openfile->filetop && !ISSET(NO_HELP)) {
-		statusbar(_("^W = Ctrl+W    M-W = Alt+W"));
-		give_a_hint = FALSE;
-	} else if (meta_key)
-		give_a_hint = FALSE;
 
 #ifdef ENABLE_NANORC
 	if (function == (functionptrtype)implant) {
@@ -1889,7 +1881,7 @@ int main(int argc, char **argv)
 				SET(MAKE_BACKUP);
 				break;
 			case 'C':
-				backup_dir = mallocstrcpy(backup_dir, optarg);
+				backup_dir = reuse_with_copy(backup_dir, optarg);
 				break;
 #endif
 			case 'D':
@@ -1957,7 +1949,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef ENABLE_JUSTIFY
 			case 'Q':
-				quotestr = mallocstrcpy(quotestr, optarg);
+				quotestr = reuse_with_copy(quotestr, optarg);
 				break;
 #endif
 			case 'R':
@@ -1986,12 +1978,12 @@ int main(int argc, char **argv)
 				SET(WORD_BOUNDS);
 				break;
 			case 'X':
-				word_chars = mallocstrcpy(word_chars, optarg);
+				word_chars = reuse_with_copy(word_chars, optarg);
 				break;
 #endif
 #ifdef ENABLE_COLOR
 			case 'Y':
-				syntaxstr = mallocstrcpy(syntaxstr, optarg);
+				syntaxstr = reuse_with_copy(syntaxstr, optarg);
 				break;
 #endif
 #ifndef NANO_TINY
@@ -2020,7 +2012,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef ENABLE_NANORC
 			case 'f':
-				custom_nanorc = mallocstrcpy(custom_nanorc, optarg);
+				custom_nanorc = reuse_with_copy(custom_nanorc, optarg);
 				break;
 #endif
 #if defined(ENABLE_BROWSER) || defined(ENABLE_HELP)
@@ -2059,7 +2051,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef ENABLE_OPERATINGDIR
 			case 'o':
-				operating_dir = mallocstrcpy(operating_dir, optarg);
+				operating_dir = reuse_with_copy(operating_dir, optarg);
 				break;
 #endif
 			case 'p':
@@ -2084,7 +2076,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef ENABLE_SPELLER
 			case 's':
-				alt_speller = mallocstrcpy(alt_speller, optarg);
+				alt_speller = reuse_with_copy(alt_speller, optarg);
 				break;
 #endif
 			case 't':
@@ -2418,6 +2410,7 @@ int main(int argc, char **argv)
 		interface_color_pair[TITLE_BAR] = hilite_attribute;
 		interface_color_pair[LINE_NUMBER] = hilite_attribute;
 		interface_color_pair[GUIDE_STRIPE] = A_REVERSE;
+		interface_color_pair[SIDE_ARROW] = hilite_attribute;
 		interface_color_pair[SCROLL_BAR] = A_NORMAL;
 		interface_color_pair[SELECTED_TEXT] = hilite_attribute;
 		interface_color_pair[SPOTLIGHTED] = A_REVERSE;
@@ -2489,12 +2482,21 @@ int main(int argc, char **argv)
 	shiftaltup = get_keycode("kUP4", SHIFT_ALT_UP);
 	shiftaltdown = get_keycode("kDN4", SHIFT_ALT_DOWN);
 
+#ifdef HAVE_DEFINE_KEY
 	/* Tell ncurses to transform bracketed-paste sequences into keycodes. */
 	define_key("\e[200~", START_OF_PASTE);
 	define_key("\e[201~", END_OF_PASTE);
 #endif
-	mousefocusin = get_keycode("kxIN", FOCUS_IN);
-	mousefocusout = get_keycode("kxOUT", FOCUS_OUT);
+#endif /* NANO_TINY */
+
+#if (NCURSES_VERSION_PATCH > 20230506) && (NCURSES_VERSION_PATCH < 20231028)
+	mousefocusin = get_keycode("kxIN", ERR);
+	mousefocusout = get_keycode("kxOUT", ERR);
+#endif
+	operatorslash = get_keycode("kpDIV", ERR);
+	operatorstar  = get_keycode("kpMUL", ERR);
+	operatorminus = get_keycode("kpSUB", ERR);
+	operatorplus  = get_keycode("kpADD", ERR);
 
 	/* Disable the type-ahead checking that ncurses normally does. */
 	typeahead(-1);
@@ -2555,7 +2557,8 @@ int main(int argc, char **argv)
 		} else
 #endif
 		{
-			char *filename = argv[optind++];
+			char *filename = expand_leading_tilde(argv[optind++]);
+			bool opened;
 #ifndef NANO_TINY
 			struct stat fileinfo;
 
@@ -2582,7 +2585,10 @@ int main(int argc, char **argv)
 				}
 			}
 #endif
-			if (!open_buffer(filename, TRUE))
+			opened = open_buffer(filename, TRUE);
+			free(filename);
+
+			if (!opened)
 				continue;
 		}
 

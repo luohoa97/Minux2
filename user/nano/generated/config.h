@@ -195,6 +195,11 @@
 #define GNULIB_FSTATAT 1
 
 /* Define to a C preprocessor expression that evaluates to 1 or 0, depending
+   whether the gnulib module glibc-internal/scratch_buffer shall be considered
+   present. */
+#define GNULIB_GLIBC_INTERNAL_SCRATCH_BUFFER 1
+
+/* Define to a C preprocessor expression that evaluates to 1 or 0, depending
    whether the gnulib module isblank shall be considered present. */
 #define GNULIB_ISBLANK 1
 
@@ -544,6 +549,9 @@
 /* Define to 1 when the gnulib module realpath should be tested. */
 #define GNULIB_TEST_REALPATH 1
 
+/* Define to 1 when the gnulib module rewinddir should be tested. */
+#define GNULIB_TEST_REWINDDIR 1
+
 /* Define to 1 when the gnulib module scanf should be tested. */
 #define GNULIB_TEST_SCANF 1
 
@@ -634,10 +642,6 @@
 
 /* Define to 1 if you have the `canonicalize_file_name' function. */
 /* #undef HAVE_CANONICALIZE_FILE_NAME */
-
-/* Define to 1 if you have the Mac OS X function CFLocaleCopyCurrent in the
-   CoreFoundation framework. */
-/* #undef HAVE_CFLOCALECOPYCURRENT */
 
 /* Define to 1 if you have the Mac OS X function
    CFLocaleCopyPreferredLanguages in the CoreFoundation framework. */
@@ -859,6 +863,9 @@
 /* Define to 1 if you have the declaration of `__argv', and to 0 if you don't.
    */
 #define HAVE_DECL___ARGV 0
+
+/* Define this if your curses library has the define_key() function. */
+/* #undef HAVE_DEFINE_KEY */
 
 /* Define to 1 if you have the <dirent.h> header file. */
 #define HAVE_DIRENT_H 1
@@ -1196,6 +1203,9 @@
 /* Define to 1 if you have the `realpath' function. */
 #define HAVE_REALPATH 1
 
+/* Define to 1 if you have the `rewinddir' function. */
+#define HAVE_REWINDDIR 1
+
 /* Define to 1 if 'long double' and 'double' have the same representation. */
 #define HAVE_SAME_LONG_DOUBLE_AS_DOUBLE 1
 
@@ -1365,6 +1375,9 @@
 
 /* Define to 1 if you have the <termios.h> header file. */
 #define HAVE_TERMIOS_H 1
+
+/* Define to 1 if you have the <term.h> header file. */
+#define HAVE_TERM_H 1
 
 /* Define to 1 if you have the `thrd_create' function. */
 /* #undef HAVE_THRD_CREATE */
@@ -1650,6 +1663,10 @@
    */
 /* #undef MBRTOC32_IN_C_LOCALE_MAYBE_EILSEQ */
 
+/* Define if the mbrtoc32 function in the C locale may work like in an
+   ISO-8859-1 locale. */
+/* #undef MBRTOC32_IN_C_LOCALE_MAYBE_LIKE_ISO_8859 */
+
 /* Define if the mbrtoc32 function does not accept the input bytes one-by-one.
    */
 /* #undef MBRTOC32_MULTIBYTE_LOCALE_BUG */
@@ -1761,6 +1778,10 @@
    large precisions without arbitrary bounds. */
 /* #undef NEED_PRINTF_UNBOUNDED_PRECISION */
 
+/* Define if the vasnprintf implementation needs special code for supporting
+   large widths without arbitrary bounds. */
+/* #undef NEED_PRINTF_UNBOUNDED_WIDTH */
+
 /* Define to 1 if realloc should abort upon undefined behaviour. */
 /* #undef NEED_SANITIZED_REALLOC */
 
@@ -1784,7 +1805,7 @@
 #define PACKAGE_NAME "GNU nano"
 
 /* Define to the full name and version of this package. */
-#define PACKAGE_STRING "GNU nano 9.2"
+#define PACKAGE_STRING "GNU nano 9.4"
 
 /* Define to the one symbol short name of this package. */
 #define PACKAGE_TARNAME "nano"
@@ -1793,7 +1814,7 @@
 #define PACKAGE_URL "https://www.gnu.org/software/nano/"
 
 /* Define to the version of this package. */
-#define PACKAGE_VERSION "9.2"
+#define PACKAGE_VERSION "9.4"
 
 /* Where data are placed to. */
 #define PKGDATADIR "/usr/share/nano"
@@ -2017,7 +2038,7 @@
 /* #undef USE_WINDOWS_THREADS */
 
 /* Version number of package */
-#define VERSION "9.2"
+#define VERSION "9.4"
 
 /* Define to l, ll, u, ul, ull, etc., as suitable for constants of type
    'wchar_t'. */
@@ -2183,6 +2204,7 @@
 /* The following lines list the first GCC version that supports the attribute.
    Although the lines are not used in GCC 5 and later (as GCC 5 introduced
    __has_attribute support), list GCC versions 5+ anyway for completeness.  */
+#  define _GL_ATTR_access _GL_GNUC_PREREQ (10, 1)
 #  define _GL_ATTR_alloc_size _GL_GNUC_PREREQ (4, 3)
 #  define _GL_ATTR_always_inline _GL_GNUC_PREREQ (3, 2)
 #  define _GL_ATTR_artificial _GL_GNUC_PREREQ (4, 3)
@@ -2367,11 +2389,9 @@
    we cannot omit the storage-class specifier.  Therefore, the following rule
    applies:
      * The macros
-         _GL_ATTRIBUTE_CONST
          _GL_ATTRIBUTE_DEPRECATED
          _GL_ATTRIBUTE_MAYBE_UNUSED
          _GL_ATTRIBUTE_NODISCARD
-         _GL_ATTRIBUTE_PURE
          _GL_ATTRIBUTE_REPRODUCIBLE
          _GL_ATTRIBUTE_UNSEQUENCED
        which may expand to bracket syntax [[...]], must come first, before the
@@ -2428,6 +2448,59 @@
        - In C, before the 'extern' keyword.
        - In C++, between the 'extern "C"' and the variable's type.
  */
+
+/* _GL_ATTRIBUTE_ACCESS_READ_ONLY ((N, S)) declares that the Nth argument of
+   the function is used to read the referenced object but not to write to it.
+   _GL_ATTRIBUTE_ACCESS_WRITE_ONLY ((N, S)) declares that the Nth argument of
+   the function is used to write the referenced object but not to read from it.
+   _GL_ATTRIBUTE_ACCESS_READ_WRITE ((N, S)) declares that the Nth argument of
+   the function is used to both read from and write to the referenced object.
+   _GL_ATTRIBUTE_ACCESS_NONE ((N, S)) declares that the Nth argument of the
+   function is not used to access the referenced object at all.
+
+   Each of the _GL_ATTRIBUTE_ACCESS_* macros accepts an optional size index S,
+   which specifies the position of the argument indicating the maximum size of
+   the access, in elements.  The size of each element is determined by the type
+   of the Nth argument, or is 1 if that argument is a void pointer.  The memory
+   pointed to by the sized object is not required to be initialized.  These
+   macros specify how the object being pointed to can be accessed, not that the
+   access will happen.  They also do not imply whether or not the pointer is or
+   can be NULL.  This information can be specified by combining the
+   _GL_ATTRIBUTE_ACCESS_* macros with _GL_ATTRIBUTE_NONNULL or
+   _GL_ATTRIBUTE_NONNULL_IF_NONZERO.
+ */
+/* Applies to: functions.  */
+/* Clang does not support these attributes.  */
+#ifndef _GL_ATTRIBUTE_ACCESS_READ_ONLY
+# define _GL_ATTRIBUTE_ACCESS_READ_ONLY(args) \
+    _GL_ATTRIBUTE_ACCESS_READ_ONLY_AUX args
+# define _GL_ATTRIBUTE_ACCESS_WRITE_ONLY(args) \
+    _GL_ATTRIBUTE_ACCESS_WRITE_ONLY_AUX args
+# define _GL_ATTRIBUTE_ACCESS_READ_WRITE(args) \
+    _GL_ATTRIBUTE_ACCESS_READ_WRITE_AUX args
+# define _GL_ATTRIBUTE_ACCESS_NONE(args) \
+    _GL_ATTRIBUTE_ACCESS_NONE_AUX args
+# if _GL_HAS_ATTRIBUTE (access) && ! defined __clang__
+#  define _GL_ATTRIBUTE_ACCESS_READ_ONLY_AUX(...) \
+     __attribute__ ((__access__ (__read_only__, __VA_ARGS__)))
+#  define _GL_ATTRIBUTE_ACCESS_WRITE_ONLY_AUX(...) \
+     __attribute__ ((__access__ (__write_only__, __VA_ARGS__)))
+#  define _GL_ATTRIBUTE_ACCESS_READ_WRITE_AUX(...) \
+     __attribute__ ((__access__ (__read_write__, __VA_ARGS__)))
+#  if _GL_GNUC_PREREQ (11, 1)
+#   define _GL_ATTRIBUTE_ACCESS_NONE_AUX(...) \
+      __attribute__ ((__access__ (__none__, __VA_ARGS__)))
+#  else
+#   define _GL_ATTRIBUTE_ACCESS_NONE_AUX(...)
+#  endif
+# else
+#  define _GL_ATTRIBUTE_ACCESS_READ_ONLY_AUX(...)
+#  define _GL_ATTRIBUTE_ACCESS_WRITE_ONLY_AUX(...)
+#  define _GL_ATTRIBUTE_ACCESS_READ_WRITE_AUX(...)
+#  define _GL_ATTRIBUTE_ACCESS_NONE_AUX(...)
+# endif
+#endif
+
 
 /* _GL_ATTRIBUTE_ALLOC_SIZE ((N)) declares that the Nth argument of the function
    is the size of the returned memory block.
@@ -2514,9 +2587,8 @@
 #ifndef _GL_ATTRIBUTE_COUNTED_BY
 /* This attributes is supported
      - for fields of array type: by gcc >= 16, clang >= 18,
-     - for fields of pointer type: by gcc when <https://gcc.gnu.org/PR125072>
-       will be fixed, clang >= 19.  */
-# if defined __clang__ && __clang_major__ >= 19
+     - for fields of pointer type: by gcc >= 16.2, clang >= 19.  */
+# if _GL_GNUC_PREREQ (16, 2) || (defined __clang__ && __clang_major__ >= 19)
 #  define _GL_ATTRIBUTE_COUNTED_BY(c) __attribute__ ((__counted_by__ (c)))
 # else
 #  define _GL_ATTRIBUTE_COUNTED_BY(c)
@@ -2983,7 +3055,7 @@
    -Wthread-safety is enabled.  For usage, see
    <https://clang.llvm.org/docs/ThreadSafetyAnalysis.html>.  */
 #ifndef _GL_ATTRIBUTE_CAPABILITY_TYPE
-# if __clang_major__ >= 15
+# if defined __clang__ && __clang_major__ >= 15
 #  define _GL_ATTRIBUTE_CAPABILITY_TYPE(concept) \
      __attribute__ ((__capability__ (concept)))
 # else
@@ -2991,7 +3063,7 @@
 # endif
 #endif
 #ifndef _GL_ATTRIBUTE_ACQUIRE_CAPABILITY
-# if __clang_major__ >= 15
+# if defined __clang__ && __clang_major__ >= 15
 #  define _GL_ATTRIBUTE_ACQUIRE_CAPABILITY(resource) \
      __attribute__ ((__acquire_capability__ (resource)))
 # else
@@ -2999,7 +3071,7 @@
 # endif
 #endif
 #ifndef _GL_ATTRIBUTE_RELEASE_CAPABILITY
-# if __clang_major__ >= 15
+# if defined __clang__ && __clang_major__ >= 15
 #  define _GL_ATTRIBUTE_RELEASE_CAPABILITY(resource) \
      __attribute__ ((__release_capability__ (resource)))
 # else
@@ -3141,6 +3213,31 @@
 # define _Restrict
 # define __restrict__
 #endif
+
+/* Sanitizer features.  */
+#ifdef __has_feature
+# if !defined __SANITIZE_ADDRESS__ && __has_feature (address_sanitizer)
+#  define __SANITIZE_ADDRESS__ 1
+# endif
+# if !defined __SANITIZE_HWADDRESS__ && __has_feature (hwaddress_sanitizer)
+#  define __SANITIZE_HWADDRESS__ 1
+# endif
+# if !defined __SANITIZE_LEAK__ && __has_feature (leak_sanitizer)
+#  define __SANITIZE_LEAK__ 1
+# endif
+# if !defined __SANITIZE_THREAD__ && __has_feature (thread_sanitizer)
+#  define __SANITIZE_THREAD__ 1
+# endif
+  /* Although the following sanitizers are in Clang not GCC,
+     define GCC-like macro names for consistency and convenience.  */
+# if !defined __SANITIZE_MEMORY__ && __has_feature (memory_sanitizer)
+#  define __SANITIZE_MEMORY__ 1
+# endif
+# if !defined __SANITIZE_SCUDO__ && __has_feature (scudo_sanitizer)
+#  define __SANITIZE_SCUDO__ 1
+# endif
+#endif
+
 
 /* Define to `unsigned int' if <sys/types.h> does not define. */
 /* #undef size_t */

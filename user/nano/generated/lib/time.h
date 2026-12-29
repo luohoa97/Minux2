@@ -46,9 +46,11 @@
 # define _GL_TIME_H
 
 /* mingw's <time.h> provides the functions asctime_r, ctime_r, gmtime_r,
-   localtime_r only if <unistd.h> or <pthread.h> has been included before.  */
+   localtime_r only if <unistd.h> or <pthread.h> has been included before
+   or if _POSIX_THREAD_SAFE_FUNCTIONS is defined.  */
 # if defined __MINGW32__
-#  include <unistd.h>
+#  undef _POSIX_THREAD_SAFE_FUNCTIONS
+#  define _POSIX_THREAD_SAFE_FUNCTIONS 200112L
 # endif
 
 # include_next <time.h>
@@ -957,20 +959,73 @@ _GL_CXXALIASWARN (gmtime);
    the resulting broken-down time into TM.  See
    <https://pubs.opengroup.org/onlinepubs/9699919799/functions/strptime.html>.  */
 # if 0
-#  if ! 1
+#  if 0
+#   if !(defined __cplusplus && defined GNULIB_NAMESPACE)
+#    define strptime rpl_strptime
+#   endif
+_GL_FUNCDECL_RPL (strptime, char *, (char const *restrict __buf,
+                                     char const *restrict __format,
+                                     struct tm *restrict __tm),
+                                    _GL_ARG_NONNULL ((1, 2, 3)));
+_GL_CXXALIAS_RPL (strptime, char *, (char const *restrict __buf,
+                                     char const *restrict __format,
+                                     struct tm *restrict __tm));
+#  else
+#   if ! 1
 _GL_FUNCDECL_SYS (strptime, char *, (char const *restrict __buf,
                                      char const *restrict __format,
                                      struct tm *restrict __tm),
                                     _GL_ARG_NONNULL ((1, 2, 3)));
-#  endif
+#   endif
 _GL_CXXALIAS_SYS (strptime, char *, (char const *restrict __buf,
                                      char const *restrict __format,
                                      struct tm *restrict __tm));
+#  endif
+#  if __GLIBC__ >= 2
 _GL_CXXALIASWARN (strptime);
+#  endif
 # elif defined GNULIB_POSIXCHECK
 #  if HAVE_RAW_DECL_STRPTIME
 _GL_WARN_ON_USE (strptime, "strptime is unportable - "
                  "use gnulib module strptime for portability");
+#  endif
+# endif
+
+/* Parse STRING as a timestamp, assuming its layout matches one of the patterns
+   contained in the file named by getenv ("DATEMSK"), and store the resulting
+   broken-down time into TM.  See
+   <https://pubs.opengroup.org/onlinepubs/9799919799/functions/getdate.html>.  */
+# if 0
+#  if 0
+#   if !(defined __cplusplus && defined GNULIB_NAMESPACE)
+#    define getdate rpl_getdate
+#   endif
+_GL_FUNCDECL_RPL (getdate, struct tm *, (const char *__string),
+                                        _GL_ARG_NONNULL ((1)));
+_GL_CXXALIAS_RPL (getdate, struct tm *, (const char *__string));
+#  else
+#   if ! 1
+_GL_FUNCDECL_SYS (getdate, struct tm *, (const char *__string),
+                                        _GL_ARG_NONNULL ((1)));
+#   endif
+_GL_CXXALIAS_SYS (getdate, struct tm *, (const char *__string));
+#  endif
+#  if __GLIBC__ >= 2
+_GL_CXXALIASWARN (getdate);
+#  endif
+/* Define getdate_err through a function macro, to avoid problems with
+   shared libraries on Windows.  */
+#  if ! 1
+#   if !GNULIB_defined_getdate_err
+_GL_EXTERN_C int *_gl_getdate_location (void);
+#    define getdate_err (* _gl_getdate_location ())
+#    define GNULIB_defined_getdate_err 1
+#   endif
+#  endif
+# elif defined GNULIB_POSIXCHECK
+#  if HAVE_RAW_DECL_GETDATE
+_GL_WARN_ON_USE (getdate, "getdate is unportable - "
+                 "use gnulib module getdate for portability");
 #  endif
 # endif
 

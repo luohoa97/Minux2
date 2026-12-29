@@ -230,7 +230,8 @@
           || (defined __APPLE__ && defined __MACH__) \
           || (defined __FreeBSD__ || defined __DragonFly__) \
           || defined __OpenBSD__ \
-          || defined __ANDROID__ || defined _UCRT))
+          || defined __ANDROID__ || defined _UCRT) \
+      && !defined __FILC__)
 #  define USE_SNPRINTF 1
 # else
 #  define USE_SNPRINTF 0
@@ -645,6 +646,20 @@ num_thousands_separators (const signed char *grouping, size_t ndigits)
     }
 }
 # endif
+#endif
+
+/* Whether the native printf has a minimum of 3 exponent digits.
+   (Most implementations have a minimum of 2 exponent digits.)
+   This is the case only on native Windows:
+     - With mingw __USE_MINGW_ANSI_STDIO=0 or MSVC it depends on the runtime
+       library: MSVCRT -> 3 digits, UCRT -> 2 digits.
+     - With mingw __USE_MINGW_ANSI_STDIO=1, it was changed on 2018-05-06:
+       mingw < 6.0.0 -> 3 digits, mingw >= 6.0.0 -> 2 digits.  */
+#if defined _WIN32 && !defined __CYGWIN__ \
+    && (defined __MINGW32__ && __USE_MINGW_ANSI_STDIO \
+        ? __MINGW64_VERSION_MAJOR < 6 \
+        : !defined _UCRT)
+# define THREE_EXPONENT_DIGITS 1
 #endif
 
 #if NEED_PRINTF_INFINITE_DOUBLE && !NEED_PRINTF_DOUBLE
@@ -2469,7 +2484,15 @@ MAX_ROOM_NEEDED (const arguments *ap, size_t arg_index, FCHAR_T conversion,
       abort ();
     }
 
+  /* If !pad_ourselves, the underlying snprintf or sprintf does the padding when
+     writing into the tmp buffer.
+     If (DCHAR_IS_TCHAR && !USE_SNPRINTF) && pad_ourselves, we do the padding in
+     the tmp buffer, therefore need to take into account the width here.
+     If (!DCHAR_IS_TCHAR || USE_SNPRINTF) && pad_ourselves, we do the padding in
+     the result buffer, therefore don't need to take it into account here.  */
+# if !DCHAR_IS_TCHAR || USE_SNPRINTF
   if (!pad_ourselves)
+# endif
     {
 # if ENABLE_UNISTDIO
       /* Padding considers the number of characters, therefore the number of
@@ -2501,7 +2524,7 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
 
   if (PRINTF_PARSE (format, &d, &a) < 0)
     /* errno is already set.  */
-    return NULL;
+    goto fail_2_with_errno;
 
   /* Frees the memory allocated by this function.  Preserves errno.  */
 #define CLEANUP() \
@@ -5912,7 +5935,7 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
                                   static const wchar_t decimal_format[] =
                                     /* Produce the same number of exponent digits
                                        as the native printf implementation.  */
-#    if defined _WIN32 && ! defined __CYGWIN__
+#    if THREE_EXPONENT_DIGITS
                                     { '%', '+', '.', '3', 'd', '\0' };
 #    else
                                     { '%', '+', '.', '2', 'd', '\0' };
@@ -5926,7 +5949,7 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
                                   static const char decimal_format[] =
                                     /* Produce the same number of exponent digits
                                        as the native printf implementation.  */
-#    if defined _WIN32 && ! defined __CYGWIN__
+#    if THREE_EXPONENT_DIGITS
                                     "%+.3d";
 #    else
                                     "%+.2d";
@@ -6174,7 +6197,7 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
                                           static const wchar_t decimal_format[] =
                                             /* Produce the same number of exponent digits
                                                as the native printf implementation.  */
-#    if defined _WIN32 && ! defined __CYGWIN__
+#    if THREE_EXPONENT_DIGITS
                                             { '%', '+', '.', '3', 'd', '\0' };
 #    else
                                             { '%', '+', '.', '2', 'd', '\0' };
@@ -6188,7 +6211,7 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
                                           static const char decimal_format[] =
                                             /* Produce the same number of exponent digits
                                                as the native printf implementation.  */
-#    if defined _WIN32 && ! defined __CYGWIN__
+#    if THREE_EXPONENT_DIGITS
                                             "%+.3d";
 #    else
                                             "%+.2d";
@@ -6245,7 +6268,7 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
                                 *p++ = '+';
                                 /* Produce the same number of exponent digits as
                                    the native printf implementation.  */
-#   if defined _WIN32 && ! defined __CYGWIN__
+#   if THREE_EXPONENT_DIGITS
                                 *p++ = '0';
 #   endif
                                 *p++ = '0';
@@ -6349,7 +6372,7 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
 #endif
 #if (WIDE_CHAR_VERSION && MUSL_LIBC) || NEED_PRINTF_FLAG_LEFTADJUST
 #               define pad_ourselves 1
-#elif !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT
+#elif !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT || NEED_PRINTF_UNBOUNDED_WIDTH
                 int pad_ourselves;
 #else
 #               define pad_ourselves 0
@@ -6364,10 +6387,10 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
                 TCHAR_T *tmp;
 #endif
 
-#if (WIDE_CHAR_VERSION && MUSL_LIBC) || NEED_PRINTF_FLAG_LEFTADJUST || !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT
+#if (WIDE_CHAR_VERSION && MUSL_LIBC) || NEED_PRINTF_FLAG_LEFTADJUST || !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT || NEED_PRINTF_UNBOUNDED_WIDTH
                 int has_width = 0;
 #endif
-#if !USE_SNPRINTF || WIDE_CHAR_VERSION || !HAVE_SNPRINTF_RETVAL_C99 || USE_MSVC__SNPRINTF || NEED_PRINTF_FLAG_LEFTADJUST || !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT
+#if !USE_SNPRINTF || WIDE_CHAR_VERSION || !HAVE_SNPRINTF_RETVAL_C99 || USE_MSVC__SNPRINTF || NEED_PRINTF_FLAG_LEFTADJUST || !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT || NEED_PRINTF_UNBOUNDED_WIDTH
                 size_t width = 0;
                 if (dp->width_start != dp->width_end)
                   {
@@ -6396,7 +6419,7 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
                     if (width > (size_t) INT_MAX)
                       goto overflow;
 # define WIDTH_IS_CHECKED 1
-# if (WIDE_CHAR_VERSION && MUSL_LIBC) || NEED_PRINTF_FLAG_LEFTADJUST || !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT
+# if (WIDE_CHAR_VERSION && MUSL_LIBC) || NEED_PRINTF_FLAG_LEFTADJUST || !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT || NEED_PRINTF_UNBOUNDED_WIDTH
                     has_width = 1;
 # endif
                   }
@@ -6495,10 +6518,10 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
 #endif
 
                 /* Decide whether to perform the padding ourselves.  */
-#if !((WIDE_CHAR_VERSION && MUSL_LIBC) || NEED_PRINTF_FLAG_LEFTADJUST) && (!DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT)
+#if !((WIDE_CHAR_VERSION && MUSL_LIBC) || NEED_PRINTF_FLAG_LEFTADJUST) && (!DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT || NEED_PRINTF_UNBOUNDED_WIDTH)
                 switch (dp->conversion)
                   {
-# if !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO
+# if !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_UNBOUNDED_WIDTH
 #  if !DCHAR_IS_TCHAR || ENABLE_UNISTDIO
                   /* If we need conversion from TCHAR_T[] to DCHAR_T[], we need
                      to perform the padding after this conversion.  Functions
@@ -6509,6 +6532,9 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
 #  if NEED_PRINTF_FLAG_ZERO
                   case 'f': case 'F': case 'e': case 'E': case 'g': case 'G':
                   case 'a': case 'A':
+#  endif
+#  if NEED_PRINTF_UNBOUNDED_WIDTH
+                  case 'd': case 'i': case 'u':
 #  endif
                     pad_ourselves = 1;
                     break;
@@ -6822,7 +6848,7 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
                        Windows Vista, the use of %n in format strings by default
                        crashes the program. See
                          <https://gcc.gnu.org/ml/gcc/2007-06/msg00122.html> and
-                         <https://docs.microsoft.com/en-us/cpp/c-runtime-library/reference/set-printf-count-output>
+                         <https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/set-printf-count-output>
                    On the first four of these platforms, if !WIDE_CHAR_VERSION,
                    it is not a big deal to avoid %n, because on these platforms,
                    HAVE_SNPRINTF_RETVAL_C99 and HAVE_SNPRINTF_TRUNCATION_C99 are
@@ -7641,37 +7667,45 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
                     /* Here count <= allocated - length.  */
 
                     /* Perform padding.  */
-#if (WIDE_CHAR_VERSION && MUSL_LIBC) || NEED_PRINTF_FLAG_LEFTADJUST || !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT
+#if (WIDE_CHAR_VERSION && MUSL_LIBC) || NEED_PRINTF_FLAG_LEFTADJUST || !DCHAR_IS_TCHAR || ENABLE_UNISTDIO || NEED_PRINTF_FLAG_ZERO || NEED_PRINTF_FLAG_ALT_PRECISION_ZERO || NEED_PRINTF_UNBOUNDED_PRECISION || NEED_PRINTF_FLAG_GROUPING || NEED_PRINTF_FLAG_GROUPING_INT || NEED_PRINTF_UNBOUNDED_WIDTH
                     if (pad_ourselves && has_width)
                       {
                         size_t w;
-# if ENABLE_UNISTDIO
-                        /* Outside POSIX, it's preferable to compare the width
-                           against the number of _characters_ of the converted
-                           value.  */
-                        w = DCHAR_MBSNLEN (result + length, count);
-# elif __GLIBC__ >= 2
-                        /* glibc prefers to compare the width against the number
-                           of characters as well, but only for numeric conversion
-                           specifiers.  See
-                           <https://sourceware.org/PR28943>
-                           <https://sourceware.org/PR30883>
-                           <https://sourceware.org/PR31542>  */
-                        switch (dp->conversion)
-                          {
-                          case 'd': case 'i': case 'u':
-                          case 'f': case 'F': case 'g': case 'G':
-                            w = DCHAR_MBSNLEN (result + length, count);
-                            break;
-                          default:
-                            w = count;
-                            break;
-                          }
+                        {
+# if !DCHAR_IS_TCHAR || USE_SNPRINTF
+                          DCHAR_T * const rp = result + length;
 # else
-                        /* The width is compared against the number of _bytes_
-                           of the converted value, says POSIX.  */
-                        w = count;
+                          DCHAR_T * const rp = tmp;
 # endif
+# if ENABLE_UNISTDIO
+                          /* Outside POSIX, it's preferable to compare the width
+                             against the number of _characters_ of the converted
+                             value.  */
+                          w = DCHAR_MBSNLEN (rp, count);
+# elif __GLIBC__ >= 2
+                          /* glibc prefers to compare the width against the
+                             number of characters as well, but only for numeric
+                             conversion specifiers.  See
+                             <https://sourceware.org/PR28943>
+                             <https://sourceware.org/PR30883>
+                             <https://sourceware.org/PR31542>  */
+                          switch (dp->conversion)
+                            {
+                            case 'd': case 'i': case 'u':
+                            case 'f': case 'F': case 'g': case 'G':
+                              w = DCHAR_MBSNLEN (rp, count);
+                              break;
+                            default:
+                              w = count;
+                              break;
+                            }
+# else
+                          /* The width is compared against the number of _bytes_
+                             of the converted value, says POSIX.  */
+                          (void) rp;
+                          w = count;
+# endif
+                        }
                         if (w < width)
                           {
                             size_t pad = width - w;
@@ -7712,7 +7746,10 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
                               else
 # endif
                                 {
-                                  pad_ptr = (*rp == '-' ? rp + 1 : rp);
+                                  pad_ptr =
+                                    (*rp == '-' || *rp == '+' || *rp == ' '
+                                     ? rp + 1
+                                     : rp);
                                   /* No zero-padding of "inf" and "nan".  */
                                   if ((*pad_ptr >= 'A' && *pad_ptr <= 'Z')
                                       || (*pad_ptr >= 'a' && *pad_ptr <= 'z'))
@@ -7720,18 +7757,18 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
                                   else
                                     /* Do the zero-padding after the "0x" or
                                        "0b" prefix, not before.  */
-                                    if (p - rp >= 2
-                                        && *rp == '0'
+                                    if (p - pad_ptr >= 2
+                                        && *pad_ptr == '0'
                                         && (((dp->conversion == 'a'
                                               || dp->conversion == 'x')
-                                             && rp[1] == 'x')
+                                             && pad_ptr[1] == 'x')
                                             || ((dp->conversion == 'A'
                                                  || dp->conversion == 'X')
-                                                && rp[1] == 'X')
+                                                && pad_ptr[1] == 'X')
                                             || (dp->conversion == 'b'
-                                                && rp[1] == 'b')
+                                                && pad_ptr[1] == 'b')
                                             || (dp->conversion == 'B'
-                                                && rp[1] == 'B')))
+                                                && pad_ptr[1] == 'B')))
                                       pad_ptr += 2;
                                 }
                               /* The generated string now extends from rp to p,
@@ -7858,6 +7895,16 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
 #endif
 
   fail_with_errno:
+    /* For sloppy callers: Move a truncated partial result back into
+       resultbuf and NUL-terminate it.  */
+    if (resultbuf != NULL && *lengthp > 0)
+      {
+        if (length >= *lengthp)
+          length = *lengthp - 1;
+        if (result != resultbuf)
+          memcpy (resultbuf, result, length);
+        *(resultbuf + length) = 0;
+      }
     if (result != resultbuf)
       free (result);
     if (buf_malloced != NULL)
@@ -7876,6 +7923,10 @@ VASNPRINTF (DCHAR_T *resultbuf, size_t *lengthp,
 
  fail_1_with_errno:
   CLEANUP ();
+ fail_2_with_errno:
+  /* For sloppy callers: NUL-terminate the result.  */
+  if (resultbuf != NULL && *lengthp > 0)
+    *resultbuf = 0;
   return NULL;
 }
 

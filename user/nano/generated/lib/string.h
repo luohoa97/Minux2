@@ -859,7 +859,8 @@ _GL_EXTERN_C void *memset_explicit (void *__s, int __c, size_t __n)
 #if 0
 # if ! 1
 _GL_FUNCDECL_SYS (explicit_bzero, void,
-                  (void *__dest, size_t __n), _GL_ARG_NONNULL ((1)));
+                  (void *__dest, size_t __n),
+                  _GL_ATTRIBUTE_NONNULL_IF_NONZERO (1, 2));
 # endif
 _GL_CXXALIAS_SYS (explicit_bzero, void, (void *__dest, size_t __n));
 _GL_CXXALIASWARN (explicit_bzero);
@@ -1029,7 +1030,8 @@ _GL_WARN_ON_USE (memmem, "memmem is unportable and often quadratic - "
 _GL_FUNCDECL_RPL (mempcpy, void *,
                   (void *restrict __dest, void const *restrict __src,
                    size_t __n),
-                  _GL_ARG_NONNULL ((1, 2)));
+                  _GL_ATTRIBUTE_NONNULL_IF_NONZERO (1, 3)
+                  _GL_ATTRIBUTE_NONNULL_IF_NONZERO (2, 3));
 _GL_CXXALIAS_RPL (mempcpy, void *,
                   (void *restrict __dest, void const *restrict __src,
                    size_t __n));
@@ -1038,7 +1040,8 @@ _GL_CXXALIAS_RPL (mempcpy, void *,
 _GL_FUNCDECL_SYS (mempcpy, void *,
                   (void *restrict __dest, void const *restrict __src,
                    size_t __n),
-                  _GL_ARG_NONNULL ((1, 2)));
+                  _GL_ATTRIBUTE_NONNULL_IF_NONZERO (1, 3)
+                  _GL_ATTRIBUTE_NONNULL_IF_NONZERO (2, 3));
 #  endif
 _GL_CXXALIAS_SYS (mempcpy, void *,
                   (void *restrict __dest, void const *restrict __src,
@@ -1192,7 +1195,8 @@ _GL_WARN_ON_USE (stpcpy, "stpcpy is unportable - "
 _GL_FUNCDECL_RPL (stpncpy, char *,
                   (char *restrict __dst, char const *restrict __src,
                    size_t __n),
-                  _GL_ARG_NONNULL ((1, 2)));
+                  _GL_ATTRIBUTE_NONNULL_IF_NONZERO (1, 3)
+                  _GL_ATTRIBUTE_NONNULL_IF_NONZERO (2, 3));
 _GL_CXXALIAS_RPL (stpncpy, char *,
                   (char *restrict __dst, char const *restrict __src,
                    size_t __n));
@@ -1201,7 +1205,8 @@ _GL_CXXALIAS_RPL (stpncpy, char *,
 _GL_FUNCDECL_SYS (stpncpy, char *,
                   (char *restrict __dst, char const *restrict __src,
                    size_t __n),
-                  _GL_ARG_NONNULL ((1, 2)));
+                  _GL_ATTRIBUTE_NONNULL_IF_NONZERO (1, 3)
+                  _GL_ATTRIBUTE_NONNULL_IF_NONZERO (2, 3));
 #  endif
 _GL_CXXALIAS_SYS (stpncpy, char *,
                   (char *restrict __dst, char const *restrict __src,
@@ -1408,7 +1413,8 @@ _GL_WARN_ON_USE (strncat, "strncat is unportable - "
 _GL_FUNCDECL_RPL (strncpy, char *,
                   (char *restrict __dst, char const *restrict __src,
                    size_t __n),
-                  _GL_ARG_NONNULL ((1, 2)));
+                  _GL_ATTRIBUTE_NONNULL_IF_NONZERO (1, 3)
+                  _GL_ATTRIBUTE_NONNULL_IF_NONZERO (2, 3));
 _GL_CXXALIAS_RPL (strncpy, char *,
                   (char *restrict __dst, char const *restrict __src,
                    size_t __n));
@@ -1493,13 +1499,13 @@ _GL_WARN_ON_USE (strndup, "strndup is unportable - "
 #  endif
 _GL_FUNCDECL_RPL (strnlen, size_t, (char const *__s, size_t __maxlen),
                                    _GL_ATTRIBUTE_PURE
-                                   _GL_ARG_NONNULL ((1)));
+                                   _GL_ATTRIBUTE_NONNULL_IF_NONZERO (1, 2));
 _GL_CXXALIAS_RPL (strnlen, size_t, (char const *__s, size_t __maxlen));
 # else
 #  if ! 1
 _GL_FUNCDECL_SYS (strnlen, size_t, (char const *__s, size_t __maxlen),
                                    _GL_ATTRIBUTE_PURE
-                                   _GL_ARG_NONNULL ((1)));
+                                   _GL_ATTRIBUTE_NONNULL_IF_NONZERO (1, 2));
 #  endif
 _GL_CXXALIAS_SYS (strnlen, size_t, (char const *__s, size_t __maxlen));
 # endif
@@ -1821,7 +1827,7 @@ _GL_STRNUL_INLINE const char *_gl_strnul (const char *string)
 #  ifdef __cplusplus
 extern "C++" { /* needed for AIX and Solaris 10 */
 _GL_BEGIN_NAMESPACE
-template <typename T> T strnul (T);
+template <typename _T_> _T_ strnul (_T_);
 template <> inline const char *strnul<const char *> (const char *s)
 { return _gl_strnul (s); }
 template <> inline       char *strnul<      char *> (      char *s)
@@ -1899,7 +1905,7 @@ _GL_CXXALIASWARN (mbslen);
    at STRING and ending at STRING + LEN.  */
 _GL_EXTERN_C size_t mbsnlen (const char *string, size_t len)
      _GL_ATTRIBUTE_PURE
-     _GL_ARG_NONNULL ((1));
+     _GL_ATTRIBUTE_NONNULL_IF_NONZERO (1, 2);
 #endif
 
 #if 0
@@ -1959,8 +1965,8 @@ _GL_EXTERN_C char * mbsstr (const char *haystack, const char *needle)
    compiler warnings for 'const' related mistakes.  */
 #  ifdef __cplusplus
 extern "C++" { /* needed for AIX and Solaris 10 */
-template <typename T>
-  T * mbsstr_template (T* haystack, const char *needle);
+template <typename _T_>
+  _T_ * mbsstr_template (_T_* haystack, const char *needle);
 template <>
   inline char * mbsstr_template (char *haystack, const char *needle)
   { return mbsstr (haystack, needle); }
@@ -2007,7 +2013,8 @@ _GL_EXTERN_C int mbscasecmp (const char *s1, const char *s2)
    But beware that N is not a byte count but a character count!  */
 _GL_EXTERN_C int mbsncasecmp (const char *s1, const char *s2, size_t n)
      _GL_ATTRIBUTE_PURE
-     _GL_ARG_NONNULL ((1, 2));
+     _GL_ATTRIBUTE_NONNULL_IF_NONZERO (1, 3)
+     _GL_ATTRIBUTE_NONNULL_IF_NONZERO (2, 3);
 #endif
 
 #if 0
@@ -2027,8 +2034,8 @@ _GL_EXTERN_C char * mbspcasecmp (const char *string, const char *prefix)
    compiler warnings for 'const' related mistakes.  */
 #  ifdef __cplusplus
 extern "C++" { /* needed for AIX and Solaris 10 */
-template <typename T>
-  T * mbspcasecmp_template (T* string, const char *prefix);
+template <typename _T_>
+  _T_ * mbspcasecmp_template (_T_* string, const char *prefix);
 template <>
   inline char * mbspcasecmp_template (char *string, const char *prefix)
   { return mbspcasecmp (string, prefix); }
@@ -2065,8 +2072,8 @@ _GL_EXTERN_C char * mbscasestr (const char *haystack, const char *needle)
    compiler warnings for 'const' related mistakes.  */
 #  ifdef __cplusplus
 extern "C++" { /* needed for AIX and Solaris 10 */
-template <typename T>
-  T * mbscasestr_template (T* haystack, const char *needle);
+template <typename _T_>
+  _T_ * mbscasestr_template (_T_* haystack, const char *needle);
 template <>
   inline char * mbscasestr_template (char *haystack, const char *needle)
   { return mbscasestr (haystack, needle); }

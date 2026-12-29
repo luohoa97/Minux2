@@ -3,7 +3,7 @@
  *                                                                        *
  *   Copyright (C) 2000-2011, 2013-2026 Free Software Foundation, Inc.    *
  *   Copyright (C) 2017 Rishabh Dave                                      *
- *   Copyright (C) 2014-2019 Benno Schulenberg                            *
+ *   Copyright (C) 2014-2020, 2026 Benno Schulenberg                      *
  *                                                                        *
  *   GNU nano is free software: you can redistribute it and/or modify     *
  *   it under the terms of the GNU General Public License as published    *
@@ -40,16 +40,15 @@ static size_t location;
  * and concatenate the different pieces of text into it. */
 void help_init(void)
 {
-	size_t allocsize = 0;
-		/* Space needed for help_text. */
 	const char *htx[3];
-		/* Untranslated help introduction.  We break it up into three chunks
-		 * in case the full string is too long for the compiler to handle. */
+		/* Holds the introductory part of the help text -- broken into three
+		 * chunks to avoid a single string getting too long for the compiler. */
+	size_t textsize = 0;
 	const funcstruct *f;
 	const keystruct *s;
 	char *ptr;
 
-	/* First, set up the initial help text for the current function. */
+	/* Pick the introduction appropriate for the current menu. */
 	if (currmenu & (MWHEREIS|MREPLACE)) {
 		htx[0] = N_("Search Command Help Text\n\n "
 				"Enter the words or characters you would like to "
@@ -88,9 +87,9 @@ void help_init(void)
 				"location.\n\n If you have compiled nano with multiple "
 				"file buffer support, and enable multiple file buffers "
 				"with the -F or --multibuffer command line flags, the "
-				"Meta-F toggle, or a nanorc file, inserting a file "
+				"M-F toggle, or a nanorc file, inserting a file "
 				"will cause it to be loaded into a separate buffer "
-				"(use Meta-< and > to switch between file buffers).  ");
+				"(use M-, and M-. to switch between file buffers).  ");
 		htx[1] = N_("If you need another blank buffer, do not enter "
 				"any filename, or type in a nonexistent filename at "
 				"the prompt and press Enter.\n\n The following "
@@ -108,9 +107,8 @@ void help_init(void)
 				"are available in Write File mode:\n\n");
 		htx[1] = NULL;
 		htx[2] = NULL;
-	}
 #ifdef ENABLE_BROWSER
-	else if (currmenu == MBROWSER) {
+	} else if (currmenu == MBROWSER) {
 		htx[0] = N_("File Browser Help Text\n\n "
 				"The file browser is used to visually browse the "
 				"directory structure to select a file for reading "
@@ -146,23 +144,9 @@ void help_init(void)
 				"To Directory mode:\n\n");
 		htx[1] = NULL;
 		htx[2] = NULL;
-	}
-#endif /* ENABLE_BROWSER */
-#ifdef ENABLE_SPELLER
-	else if (currmenu == MSPELL) {
-		htx[0] = N_("=== Spelling correction ===\n\n "
-				"The spell checker has examined the spelling of all text "
-				"in the current buffer or marked region.  An unknown word "
-				"has been encountered -- it is highlighted and a replacement "
-				"can now be edited.  After this you will be asked whether "
-				"to replace each instance of that unknown word.\n\n");
-		htx[1] = N_(" The following function keys "
-				"are available at this prompt:\n\n");
-		htx[2] = NULL;
-	}
-#endif /* ENABLE_SPELLER */
+#endif
 #ifndef NANO_TINY
-	else if (currmenu == MEXECUTE) {
+	} else if (currmenu == MEXECUTE) {
 		htx[0] = N_("Execute Command Help Text\n\n "
 				"This mode allows you to insert the output of a "
 				"command run by the shell into the current buffer (or "
@@ -174,6 +158,20 @@ void help_init(void)
 				"large piece of the buffer, or put the editor to sleep.\n\n");
 		htx[2] = N_(" The following function keys "
 				"are available at this prompt:\n\n");
+#endif
+#ifdef ENABLE_SPELLER
+	} else if (currmenu == MSPELL) {
+		htx[0] = N_("=== Spelling correction ===\n\n "
+				"The spell checker has examined the spelling of all text "
+				"in the current buffer or marked region.  An unknown word "
+				"has been encountered -- it is highlighted and a replacement "
+				"can now be edited.  After this you will be asked whether "
+				"to replace each instance of that unknown word.\n\n");
+		htx[1] = N_(" The following function keys "
+				"are available at this prompt:\n\n");
+		htx[2] = NULL;
+#endif
+#ifdef ENABLE_LINTER
 	} else if (currmenu == MLINTER) {
 		htx[0] = N_("=== Linter ===\n\n "
 				"In this mode, the status bar shows an error message or "
@@ -183,10 +181,8 @@ void help_init(void)
 		htx[1] = N_(" The following function keys are "
 				"available in Linter mode:\n\n");
 		htx[2] = NULL;
-	}
-#endif /* !NANO_TINY */
-	else {
-		/* Default to the main help list. */
+#endif
+	} else {
 		htx[0] = N_("Main nano help text\n\n "
 				"The nano editor is designed to emulate the "
 				"functionality and ease-of-use of the UW Pico text "
@@ -212,24 +208,18 @@ void help_init(void)
 				"parentheses:\n\n");
 	}
 
-	htx[0] = _(htx[0]);
-	if (htx[1])
-		htx[1] = _(htx[1]);
-	if (htx[2])
-		htx[2] = _(htx[2]);
-
-	allocsize += strlen(htx[0]);
-	if (htx[1])
-		allocsize += strlen(htx[1]);
-	if (htx[2])
-		allocsize += strlen(htx[2]);
+	/* Translate the introduction and determine its total size. */
+	for (int k = 0; k < 3 && htx[k]; k++) {
+		htx[k] = _(htx[k]);
+		textsize += strlen(htx[k]);
+	}
 
 	/* Calculate the length of the descriptions of the shortcuts.
 	 * Each entry has one or two keystrokes, which fill 17 cells,
 	 * plus translated text, plus one or two \n's. */
 	for (f = allfuncs; f != NULL; f = f->next)
 		if (f->menus & currmenu)
-			allocsize += strlen(_(f->phrase)) + 21;
+			textsize += strlen(_(f->phrase)) + 21;
 
 #ifndef NANO_TINY
 	/* If we're on the main list, we also count the toggle help text.
@@ -240,12 +230,12 @@ void help_init(void)
 
 		for (s = sclist; s != NULL; s = s->next)
 			if (s->func == do_toggle)
-				allocsize += strlen(_(epithet_of_flag(s->toggle))) + onoff_len + 9;
+				textsize += strlen(_(epithet_of_flag(s->toggle))) + onoff_len + 9;
 	}
 #endif
 
 	/* Allocate memory for the help text. */
-	help_text = nmalloc(allocsize + 1);
+	help_text = nmalloc(textsize + 1);
 
 	/* Now add the text we want. */
 	strcpy(help_text, htx[0]);
@@ -294,23 +284,15 @@ void help_init(void)
 	}
 
 #ifndef NANO_TINY
-	/* And the toggles... */
+	/* In the main help text, show the toggles in their original order. */
 	if (currmenu == MMAIN) {
-		int maximum = 0, counter = 0;
-
-		/* First see how many toggles there are. */
-		for (s = sclist; s != NULL; s = s->next)
-			maximum = (s->toggle && s->ordinal > maximum) ? s->ordinal : maximum;
-
-		/* Now show them in the original order. */
-		while (counter < maximum) {
-			counter++;
+		for (int flag = ZERO; flag <= USE_MOUSE; flag++) {
 			for (s = sclist; s != NULL; s = s->next)
-				if (s->toggle && s->ordinal == counter) {
+				if (s->toggle == flag) {
 					ptr += sprintf(ptr, "%s\t\t %s %s\n", (s->menus & MMAIN ? s->keystr : ""),
 								_(epithet_of_flag(s->toggle)), _("enable/disable"));
-					/* Add a blank like between two groups. */
-					if (s->toggle == NO_SYNTAX)
+					/* Add blank line in three places to separate four grouplets. */
+					if (s->toggle == LINE_NUMBERS || s->toggle == SOFTWRAP || s->toggle == AUTOINDENT)
 						ptr += sprintf(ptr, "\n");
 					break;
 				}
@@ -331,7 +313,7 @@ void wrap_help_text_into_buffer(void)
 
 	/* Ensure there is a blank line at the top of the text, for esthetics. */
 	if ((ISSET(MINIBAR) || !ISSET(EMPTY_LINE)) && LINES > 6) {
-		openfile->current->data = mallocstrcpy(openfile->current->data, " ");
+		openfile->current->data = reuse_with_copy(openfile->current->data, " ");
 		openfile->current->next = make_new_node(openfile->current);
 		openfile->current = openfile->current->next;
 	}
@@ -589,7 +571,7 @@ void do_help(void)
 	show_help();
 #else
 	if (currmenu & (MMAIN|MBROWSER))
-		statusbar(_("^W = Ctrl+W    M-W = Alt+W"));
+		statusbar(_("^F = Ctrl+F    M-F = Alt+F"));
 	else
 		beep();
 #endif

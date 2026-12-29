@@ -130,7 +130,7 @@ void do_indent(void)
 
 #ifdef ENABLE_COLOR
 	if (openfile->syntax && openfile->syntax->tabstring)
-		indentation = mallocstrcpy(indentation, openfile->syntax->tabstring);
+		indentation = reuse_with_copy(indentation, openfile->syntax->tabstring);
 	else
 #endif
 	/* Set the indentation to either a bunch of spaces or a single tab. */
@@ -433,7 +433,7 @@ void handle_comment_action(undostruct *u, bool undoing, bool add_comment)
 		linestruct *line = line_from_number(group->top_line);
 
 		while (line && line->lineno <= group->bottom_line) {
-			comment_line(undoing ^ add_comment ? COMMENT : UNCOMMENT, line, u->strdata);
+			comment_line((undoing ^ add_comment) ? COMMENT : UNCOMMENT, line, u->strdata);
 			line = line->next;
 		}
 
@@ -1097,7 +1097,7 @@ void add_undo(undo_type action, const char *message)
 /* Update a multiline undo item.  This should be called once for each line
  * affected by a multiple-line-altering feature.  The indentation that is
  * added or removed is saved separately for each line in the undo item. */
-void update_multiline_undo(ssize_t lineno, char *indentation)
+void update_multiline_undo(ssize_t lineno, const char *indentation)
 {
 	undostruct *u = openfile->current_undo;
 
@@ -1722,7 +1722,7 @@ void justify_paragraph(linestruct **line, size_t count)
 		/* The quote+indent stuff that is copied from the sample line. */
 
 	/* The sample line is either the only line or the second line. */
-	sampleline = (count == 1 ? *line : (*line)->next);
+	sampleline = (count == 1) ? *line : (*line)->next;
 
 	/* Copy the leading part (quoting + indentation) of the sample line. */
 	quot_len = quote_length(sampleline->data);
@@ -1855,7 +1855,7 @@ void justify_text(bool whole_buffer)
 		openfile->current = endline;
 		openfile->current_x = end_x;
 
-		linecount = endline->lineno - startline->lineno + (end_x > 0 ? 1 : 0);
+		linecount = endline->lineno - startline->lineno + ((end_x > 0) ? 1 : 0);
 
 		/* Remember whether the end of the region was before the end-of-line. */
 		before_eol = (endline->data[end_x] != '\0');
@@ -2217,7 +2217,7 @@ void treat(char *tempfile_name, char *theprogram, bool spelling)
 #endif
 		replaced = replace_buffer(tempfile_name, CUT_TO_EOF,
 					/* TRANSLATORS: The next two go with Undid/Redid messages. */
-					(spelling ? N_("spelling correction") : N_("formatting")));
+					spelling ? N_("spelling correction") : N_("formatting"));
 
 	/* Go back to the old position. */
 	goto_line_posx(was_lineno, was_x);
@@ -2590,20 +2590,33 @@ void do_spell(void)
 #endif /* ENABLE_SPELLER */
 
 #ifdef ENABLE_LINTER
+/* Free the given lint record, and return a pointer to the next. */
+lintstruct* free_one_lint(lintstruct *thisone)
+{
+	lintstruct *nextone = thisone->next;
+
+	free(thisone->msg);
+	free(thisone->filename);
+	free(thisone);
+
+	return nextone;
+}
+
 /* Run a linting program on the current buffer. */
 void do_linter(void)
 {
 #if defined(HAVE_FORK) && defined(HAVE_WAITPID)
 	char *lintings, *pointer, *onelint;
-	long pipesize;
 	size_t buffersize, totalread;
 	ssize_t bytesread;
-	int errornumber;
-	bool parsesuccess = FALSE;
-	int lint_status, lint_fd[2];
-	pid_t pid_lint;
+	long pipesize;
+	pid_t thepid;
+	int lint_fd[2], lint_status, errornumber;;
 	bool helpless = ISSET(NO_HELP);
-	lintstruct *lints = NULL, *tmplint = NULL, *curlint = NULL;
+	lintstruct *curlint = NULL;
+	lintstruct *lints = NULL;
+	lintstruct *lastone;
+	char *fullname = NULL;
 	time_t last_wait = 0;
 
 	ran_a_tool = TRUE;
@@ -2642,7 +2655,7 @@ void do_linter(void)
 	statusbar(_("Invoking linter..."));
 
 	/* Fork a process to run the linter in. */
-	if ((pid_lint = fork()) == 0) {
+	if ((thepid = fork()) == 0) {
 		char **lintargs = NULL;
 
 		/* Redirect standard output and standard error into the pipe. */
@@ -2667,7 +2680,7 @@ void do_linter(void)
 	close(lint_fd[1]);
 
 	/* If the child process was not forked successfully... */
-	if (pid_lint < 0) {
+	if (thepid < 0) {
 		statusline(ALERT, _("Could not fork: %s"), strerror(errno));
 		close(lint_fd[0]);
 		return;
@@ -2741,13 +2754,10 @@ void do_linter(void)
 									colnumber = strtol(colstring, NULL, 10);
 							}
 
-							parsesuccess = TRUE;
-							tmplint = curlint;
+							lastone = curlint;
 							curlint = nmalloc(sizeof(lintstruct));
+							curlint->prev = lastone;
 							curlint->next = NULL;
-							curlint->prev = tmplint;
-							if (curlint->prev)
-								curlint->prev->next = curlint;
 							curlint->filename = copy_of(filename);
 							curlint->lineno = linenumber;
 							curlint->colno = colnumber;
@@ -2755,6 +2765,8 @@ void do_linter(void)
 
 							if (lints == NULL)
 								lints = curlint;
+							else
+								lastone->next = curlint;
 						}
 					}
 				}
@@ -2769,25 +2781,20 @@ void do_linter(void)
 	free(lintings);
 
 	/* Process the end of the linting process. */
-	waitpid(pid_lint, &lint_status, 0);
+	waitpid(thepid, &lint_status, 0);
 
 	if (!WIFEXITED(lint_status) || WEXITSTATUS(lint_status) > 2) {
 		statusline(ALERT, _("Error invoking '%s'"), openfile->syntax->linter);
-		for (curlint = lints; curlint != NULL;) {
-			tmplint = curlint;
-			curlint = curlint->next;
-			free(tmplint->msg);
-			free(tmplint->filename);
-			free(tmplint);
-		}
+		for (curlint = lints; curlint != NULL;)
+			curlint = free_one_lint(curlint);
 		return;
 	} else if (bytesread < 0) {
 		statusline(ALERT, _("Error reading pipe: %s"), strerror(errornumber));
 		return;
 	}
 
-	if (!parsesuccess) {
-		statusline(REMARK, _("Got 0 parsable lines from command: %s"), openfile->syntax->linter);
+	if (!lints) {
+		statusline(REMARK, _("Zero messages from '%s'"), openfile->syntax->linter);
 		return;
 	}
 
@@ -2801,59 +2808,53 @@ void do_linter(void)
 	titlebar(NULL);
 	bottombars(MLINTER);
 
-	tmplint = NULL;
+	lastone = NULL;
 	curlint = lints;
 
 	while (TRUE) {
 		int kbinput;
 		functionptrtype function;
-		struct stat lintfileinfo;
 
-		if (stat(curlint->filename, &lintfileinfo) == 0 &&
-					(openfile->statinfo == NULL ||
-					openfile->statinfo->st_ino != lintfileinfo.st_ino)) {
+		fullname = free_and_assign(fullname, get_full_path(curlint->filename));
+
+		if (openfile->fullname && fullname && strcmp(openfile->fullname, fullname) != 0) {
 #ifdef ENABLE_MULTIBUFFER
 			const openfilestruct *started_at = openfile;
 
-			openfile = openfile->next;
-			while (openfile != started_at && (openfile->statinfo == NULL ||
-						openfile->statinfo->st_ino != lintfileinfo.st_ino))
-				openfile = openfile->next;
+			do { openfile = openfile->next;
+			} while (openfile != started_at && (openfile->fullname == NULL ||
+								strcmp(openfile->fullname, fullname) != 0));
 
-			if (openfile->statinfo == NULL ||
-						openfile->statinfo->st_ino != lintfileinfo.st_ino) {
-				char *msg = nmalloc(1024 + strlen(curlint->filename));
+			if (openfile == started_at) {
+				char *question = nmalloc(1024 + strlen(curlint->filename));
 				int choice;
 
-				sprintf(msg, _("This message is for unopened file %s,"
-							" open it in a new buffer?"), curlint->filename);
-				choice = ask_user(YESORNO, msg);
+				sprintf(question, _("Message for '%s'. Open this file? "), curlint->filename);
+				choice = ask_user(YESORNO, question);
 				currmenu = MLINTER;
-				free(msg);
+				free(question);
 
 				if (choice == CANCEL) {
 					statusbar(_("Cancelled"));
 					break;
 				} else if (choice == YES) {
 					open_buffer(curlint->filename, TRUE);
+					prepare_for_display();
 				} else {
 #endif
-					char *dontwantfile = copy_of(curlint->filename);
+					char *unwantedfile = copy_of(curlint->filename);
 					lintstruct *restlint = NULL;
 
+					/* Discard the messages for an unwanted file. */
 					while (curlint) {
-						if (strcmp(curlint->filename, dontwantfile) == 0) {
+						if (strcmp(curlint->filename, unwantedfile) == 0) {
 							if (curlint == lints)
 								lints = curlint->next;
 							else
 								curlint->prev->next = curlint->next;
 							if (curlint->next)
 								curlint->next->prev = curlint->prev;
-							tmplint = curlint;
-							curlint = curlint->next;
-							free(tmplint->msg);
-							free(tmplint->filename);
-							free(tmplint);
+							curlint = free_one_lint(curlint);
 						} else {
 							if (restlint == NULL)
 								restlint = curlint;
@@ -2861,7 +2862,7 @@ void do_linter(void)
 						}
 					}
 
-					free(dontwantfile);
+					free(unwantedfile);
 
 					if (restlint == NULL) {
 						statusline(REMARK, _("No messages for this file"));
@@ -2876,7 +2877,7 @@ void do_linter(void)
 #endif
 		}
 
-		if (tmplint != curlint) {
+		if (lastone != curlint) {
 			/* Put the cursor at the reported position, but don't go beyond EOL
 			 * when the second number is a column number instead of an index. */
 			goto_line_posx(curlint->lineno, curlint->colno - 1);
@@ -2902,13 +2903,13 @@ void do_linter(void)
 			continue;
 #endif
 		function = func_from_key(kbinput);
-		tmplint = curlint;
+		lastone = curlint;
 
 		if (function == do_cancel || function == do_enter) {
 			wipe_statusbar();
 			break;
 		} else if (function == do_help) {
-			tmplint = NULL;
+			lastone = NULL;
 			do_help();
 		} else if (function == do_page_up || function == to_prev_block) {
 			if (curlint->prev)
@@ -2934,21 +2935,18 @@ void do_linter(void)
 			beep();
 	}
 
-	for (curlint = lints; curlint != NULL;) {
-		tmplint = curlint;
-		curlint = curlint->next;
-		free(tmplint->msg);
-		free(tmplint->filename);
-		free(tmplint);
-	}
+	free(fullname);
+
+	for (curlint = lints; curlint != NULL;)
+		curlint = free_one_lint(curlint);
 
 	if (helpless) {
 		SET(NO_HELP);
 		window_init();
+		lastmessage = VACUUM;
 		refresh_needed = TRUE;
 	}
 
-	lastmessage = VACUUM;
 	currmenu = MMOST;
 	titlebar(NULL);
 #endif
@@ -3001,8 +2999,9 @@ void count_lines_words_and_characters(void)
 	size_t was_x = openfile->current_x;
 	linestruct *topline, *botline;
 	size_t top_x, bot_x;
-	size_t words = 0, chars = 0;
 	ssize_t lines = 0;
+	size_t words = 0;
+	size_t chars = 0;
 
 	/* Set the start and end point of the area to measure: either the marked
 	 * region or the whole buffer.  Then compute the number of characters. */
@@ -3098,8 +3097,9 @@ void do_verbatim_input(void)
 /* Return a copy of the found completion candidate. */
 char *copy_completion(char *text)
 {
+	size_t length = 0;
+	size_t index = 0;
 	char *word;
-	size_t length = 0, index = 0;
 
 	/* Find the end of the candidate word to get its length. */
 	while (is_word_char(&text[length], FALSE))
