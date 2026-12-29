@@ -12,25 +12,38 @@ use std::{
 };
 
 /// 256 MB. It only takes up what Minux writes.
-const BLOCKS: u32 = 65536;
+pub const BLOCKS: u32 = 65536;
 
-struct Image(File);
+/// A file system in a file.
+pub struct Image {
+    file: File,
+    start: u64,
+}
 
-fn place(block: u32) -> u64 {
-    u64::from(block) * BLOCK as u64
+impl Image {
+    /// `start` says where it is, in bytes.
+    pub fn new(file: File, start: u64) -> Self {
+        Self { file, start }
+    }
+
+    fn place(&self, block: u32) -> u64 {
+        self.start + u64::from(block) * BLOCK as u64
+    }
 }
 
 impl Disk for Image {
     fn read(&mut self, block: u32, data: &mut Block) -> std::result::Result<(), Broken> {
-        self.0.read_exact_at(data, place(block)).map_err(|_| Broken)
+        let place = self.place(block);
+        self.file.read_exact_at(data, place).map_err(|_| Broken)
     }
 
     fn write(&mut self, block: u32, data: &Block) -> std::result::Result<(), Broken> {
-        self.0.write_all_at(data, place(block)).map_err(|_| Broken)
+        let place = self.place(block);
+        self.file.write_all_at(data, place).map_err(|_| Broken)
     }
 
     fn flush(&mut self) -> std::result::Result<(), Broken> {
-        self.0.flush().map_err(|_| Broken)
+        self.file.flush().map_err(|_| Broken)
     }
 }
 
@@ -38,7 +51,7 @@ impl Disk for Image {
 pub fn create(path: &Path) -> Result<()> {
     // Only a finished one gets the name.
     let new = path.with_extension("img.new");
-    format(&new, "minux")?;
+    format(&mut make_file(&new)?, "minux")?;
     fs::rename(new, path)?;
     Ok(())
 }
@@ -49,14 +62,17 @@ pub struct Entry {
     pub contents: Option<Vec<u8>>,
 }
 
-/// Makes the disk with the contents of `/usr`, in place of an older one. Returns the list
-/// for the file service. Directories must come before what is in them.
+/// Makes a disk with only the store, in place of an older one. Returns the list for the
+/// file service. Directories must come before what is in them.
 pub fn create_system(path: &Path, entries: &[Entry]) -> Result<String> {
     let new = path.with_extension("img.new");
-    let image = format(&new, store::LABEL)?;
-    let mut slots = vec![Slot::EMPTY; 256];
-    let failed = |problem| format!("can't write {}: {problem:?}", new.display());
-    let mut disk = Ext2::open(image, BLOCKS, &mut slots).map_err(failed)?;
+    fill_store(make_file(&new)?, [entries])?;
+    fs::rename(&new, path)?;
+    list(entries)
+}
+
+/// The list of these files, with their hashes.
+pub fn list(entries: &[Entry]) -> Result<String> {
     let mut list = store::list::START.to_owned();
     for Entry { path, contents } in entries {
         if path.contains('\n') {
@@ -65,15 +81,52 @@ pub fn create_system(path: &Path, entries: &[Entry]) -> Result<String> {
         list += &match contents {
             None => format!("directory {path}\n"),
             Some(contents) => {
-                let file = store::make::add(&mut disk, contents).map_err(failed)?;
+                let (file, _) = store::make::measure(contents);
                 let hash = store::digits(&file.hash);
                 format!("file {} {} {path}\n", str::from_utf8(&hash)?, file.size)
             }
         };
     }
-    disk.settle(0).map_err(failed)?;
-    fs::rename(&new, path)?;
     Ok(list)
+}
+
+/// Makes a store with the contents of all these.
+pub fn fill_store<'a>(mut image: Image, all: impl IntoIterator<Item = &'a [Entry]>) -> Result<()> {
+    format(&mut image, store::LABEL)?;
+    let failed = |problem| format!("can't write the store: {problem:?}");
+    let mut slots = vec![Slot::EMPTY; 256];
+    let mut disk = Ext2::open(image, BLOCKS, &mut slots).map_err(failed)?;
+    for contents in all
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.contents.as_ref())
+    {
+        store::make::add(&mut disk, contents).map_err(failed)?;
+    }
+    disk.settle(0).map_err(failed)?;
+    Ok(())
+}
+
+pub type Store<'a> = store::Store<'a, Image>;
+
+/// Opens a store to read from it.
+pub fn with_store<T>(image: Image, run: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+    let mut slots = vec![Slot::EMPTY; 256];
+    let mut checked = vec![store::Slot::EMPTY; 64];
+    let disk = Ext2::open(image, BLOCKS, &mut slots)
+        .map_err(|problem| format!("can't open the store: {problem:?}"))?;
+    run(&mut Store::new(disk, &mut checked))
+}
+
+/// Reads a whole file, which must have the size of `contents`.
+pub fn read_store(store: &mut Store, file: &store::File, contents: &mut [u8]) -> Result<()> {
+    let length = contents.len();
+    store
+        .read(file, 0, length, |at, part| {
+            contents[at..][..part.len()].copy_from_slice(part);
+        })
+        .map_err(|problem| format!("can't read a file from the store: {problem:?}"))?;
+    Ok(())
 }
 
 /// Copies a disk, and changes one byte in a block that starts like this.
@@ -86,7 +139,18 @@ pub fn copy_with_damage(from: &Path, to: &Path, start: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn format(path: &Path, name: &str) -> Result<Image> {
+fn make_file(path: &Path) -> Result<Image> {
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    file.set_len(u64::from(BLOCKS) * BLOCK as u64)?;
+    Ok(Image::new(file, 0))
+}
+
+fn format(image: &mut Image, name: &str) -> Result<()> {
     let mut id = [0; 16];
     File::open("/dev/urandom")?.read_exact(&mut id)?;
     // Marks it as a random UUID.
@@ -98,17 +162,7 @@ fn format(path: &Path, name: &str) -> Result<Image> {
         id,
         time: u32::try_from(time)?,
     };
-    let file = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)?;
-    file.set_len(place(BLOCKS))?;
-    let mut image = Image(file);
-    ext2::format(&mut image, BLOCKS, &label)
-        .map_err(|Broken| format!("can't write {}", path.display()))?;
-    Ok(image)
+    ext2::format(image, BLOCKS, &label).map_err(|Broken| "can't write to the disk".into())
 }
 
 /// Has Linux's own tool look for mistakes, if this computer has it. After a crash, some

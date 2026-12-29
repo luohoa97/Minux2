@@ -1,9 +1,9 @@
 //! The disks, through their drivers.
 
 use crate::{LOG, MEMORY, SPACE};
-use ext2::{Block, Broken, Disk, Ext2, Problem, Slot, read_name};
+use ext2::{BLOCK, Block, Broken, Disk, Ext2, Problem, Slot, read_name};
 use rt::{disk, names::look_up};
-use store::{LABEL, Store};
+use store::{LABEL, Store, find_partition};
 
 /// Where to find the drivers. Init's service list doesn't always have them, and which one
 /// has which disk is up to the computer.
@@ -19,19 +19,35 @@ const SLOTS: usize = 256;
 const STORE_SLOTS: usize = 96;
 const CHECKED_SLOTS: usize = 64;
 
-pub struct DiskDriver(disk::Disk);
+pub struct DiskDriver {
+    disk: disk::Disk,
+    /// Which part of the disk this is about, in blocks.
+    start: u32,
+    count: u32,
+}
+
+impl DiskDriver {
+    fn place(&self, block: u32) -> Result<u64, Broken> {
+        match block < self.count {
+            true => Ok(u64::from(self.start) + u64::from(block)),
+            false => Err(Broken),
+        }
+    }
+}
 
 impl Disk for DiskDriver {
     fn read(&mut self, block: u32, data: &mut Block) -> Result<(), Broken> {
-        self.0.read(block.into(), data).map_err(|_| Broken)
+        let place = self.place(block)?;
+        self.disk.read(place, data).map_err(|_| Broken)
     }
 
     fn write(&mut self, block: u32, data: &Block) -> Result<(), Broken> {
-        self.0.write(block.into(), data).map_err(|_| Broken)
+        let place = self.place(block)?;
+        self.disk.write(place, data).map_err(|_| Broken)
     }
 
     fn flush(&mut self) -> Result<(), Broken> {
-        self.0.flush().map_err(|_| Broken)
+        self.disk.flush().map_err(|_| Broken)
     }
 }
 
@@ -68,7 +84,7 @@ pub fn open() -> Disks {
     if var.is_none() {
         let _ = LOG.line(format_args!("files: there is no disk, so /var won't last"));
     }
-    let var = var.and_then(|disk| match disk.0.is_read_only() {
+    let var = var.and_then(|disk| match disk.disk.is_read_only() {
         true => {
             let _ = LOG.line(format_args!(
                 "files: nobody can write to the disk, so /var won't last"
@@ -95,7 +111,22 @@ unsafe fn connect(role: &str, buffer: u64) -> Option<DiskDriver> {
     let driver = look_up(role).ok()?;
     // SAFETY: the caller guarantees it.
     match unsafe { disk::Disk::connect(driver, SPACE, MEMORY, buffer) } {
-        Ok(disk) => disk.map(DiskDriver),
+        Ok(disk) => {
+            let disk = disk?;
+            let count = disk.blocks().try_into().unwrap_or(u32::MAX);
+            let mut whole = DiskDriver {
+                disk,
+                start: 0,
+                count,
+            };
+            // If there are partitions, only one of them is for this program.
+            let mut first = [0; BLOCK];
+            whole.read(0, &mut first).ok()?;
+            if let Some((start, length)) = find_partition(&first) {
+                (whole.start, whole.count) = (start, length.min(count.saturating_sub(start)));
+            }
+            Some(whole)
+        }
         Err(error) => {
             let _ = LOG.line(format_args!("files: no answer from {role}: {error:?}"));
             None
@@ -108,7 +139,7 @@ fn open_ext2(
     slots: &'static mut [Slot],
     otherwise: &str,
 ) -> Option<Ext2<'static, DiskDriver>> {
-    let blocks = disk.0.blocks().try_into().unwrap_or(u32::MAX);
+    let blocks = disk.count;
     let opened = Ext2::open(disk, blocks, slots);
     let failed = |problem: &Problem| {
         let _ = LOG.line(format_args!(

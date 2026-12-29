@@ -1039,6 +1039,26 @@ pub const C_NETWORK: &[Service] = &[
     },
 ];
 
+/// Says which version of `/usr` this is.
+pub const WITH_VERSIONS: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    Service {
+        argument: 16,
+        frames: 240,
+        uses: USES_FILES,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(64),
+            Extra::Directory("/usr", rights::READ),
+        ],
+        ..DEMO_CLIENT
+    },
+];
+
 /// Something on the disk with `/usr` is damaged.
 pub const WITH_DAMAGE: &[Service] = &[
     NAME_SERVER,

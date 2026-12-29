@@ -273,3 +273,15 @@ pub fn read_damaged() -> Option<()> {
     LOG.line(format_args!("demo: the damage didn't get through"))
         .ok()
 }
+
+/// The test adds a line with the version to one of the files.
+pub fn read_version() -> Option<()> {
+    let (mut files, system) = connect(SYSTEM, MEMORY, FIRST).ok()?;
+    let release = files.open(system, b"lib/os-release", flags::READ).ok()?;
+    let mut text = [0; 1000];
+    let length = files.read(release, 0, &mut text).ok()?;
+    let text = str::from_utf8(&text[..length]).ok()?;
+    let version = text.lines().find(|line| line.starts_with("VERSION="));
+    expect("a version", version.is_some())?;
+    LOG.line(format_args!("demo: {}", version?)).ok()
+}

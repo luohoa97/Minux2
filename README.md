@@ -16,7 +16,7 @@ cargo xtask run headless # without a screen: the shell is in your terminal
 cargo xtask run blood # with the Blood service instead (x86-64 Linux only)
 cargo xtask test   # boot once per test and check the output and exit code (needs Blood too)
 cargo xtask verify # run the Kani proofs (takes several minutes)
-cargo xtask build  # only build target/images/minux.iso
+cargo xtask build  # only build target/images/minux.img
 cargo xtask test snake # only the tests with this in their name
 ```
 
@@ -141,7 +141,13 @@ No program sees all of that. Init's service list says which directories each one
 
 The first files of `/etc` and `/var` come from `boot/files.tar` in the image, which the build makes from `image/`. Any other archive with those works too, for example from `tar --format=ustar -cf files.tar etc var`. Whatever doesn't fit in is left out, and the log says so. An empty disk gets a copy of the image's `/var`. After that only directories that are missing come from the image.
 
-What is in `image/usr/` goes to `target/images/system.img`, a disk that every build makes anew. The image only has a list of the files with their hashes, in `boot/usr.list`. The file service checks each block of a file against that when it's read, and a block that doesn't match is an error, never data. The hashes are the ones of Linux's [fs-verity](https://www.kernel.org/doc/html/latest/filesystems/fsverity.html), and files with the same contents are stored once. That protects from damage and from changes to the disk, but not from someone who can also change the list or the kernel beside it.
+What is in `image/usr/` goes to the disk that Minux starts from, `target/images/minux.img`. Each version of Minux has a list of the files in its `/usr` with their hashes, which the bootloader loads with the kernel. The file service checks each block of a file against that when it's read, and a block that doesn't match is an error, never data. The hashes are the ones of Linux's [fs-verity](https://www.kernel.org/doc/html/latest/filesystems/fsverity.html), and files with the same contents are stored once. The bootloader checks the kernel and the other files that it loads. All that protects from damage and from changes to `/usr`, but not from someone who can also change the boot menu.
+
+### Going back to an older version
+
+When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. The menu shows for 3 seconds. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var`.
+
+`run weston`, `run console`, `run headless` and `run blood` each have their own disk with their own versions. `run headless` has no screen to show the menu on, so it always starts the newest. `cargo clean` deletes all of these disks, but not `disk.img`.
 
 `disk.img` has an ext2 file system, so Linux can open it while Minux isn't running:
 
