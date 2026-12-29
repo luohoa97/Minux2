@@ -7,7 +7,7 @@ use rt::{
     loader::{Child, LoadError, map_whole_file},
     network::{self, Failure, MAX_RULES, host_in, www_form},
     object::{Status, copy, delete, make_region, reset, status, watch},
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, PROGRAM_MEMORY, SPACE},
+    shell::{COMPOSITOR, CONSOLE, MEMORY, NEEDS, NETWORK, PROGRAM_MEMORY, SOUND, SPACE},
     start::{self, Builder, Environment, Full, Needs, Network, Page, Words, capability},
     terminal::{FIRST_FREE_BIT, Terminal},
 };
@@ -35,6 +35,7 @@ pub struct Programs {
     compositor: Option<Endpoint>,
     /// A grant for all of the internet, if there is any.
     network: Option<Endpoint>,
+    sound: Option<Endpoint>,
     space: u64,
     memory: u64,
     /// Each program gets everything from this, and gives it back at the end.
@@ -57,6 +58,7 @@ impl Programs {
         Ok(Self {
             compositor,
             network: capability(NETWORK).ok().map(Endpoint),
+            sound: capability(SOUND).ok().map(Endpoint),
             space: capability(SPACE)?,
             memory: capability(MEMORY)?,
             region: capability(PROGRAM_MEMORY)?,
@@ -240,6 +242,11 @@ impl Programs {
         {
             give(&mut page, NETWORK, grant, rights::SEND)?;
             delete(grant)?;
+        }
+        if needs.sound
+            && let Some(sound) = self.sound
+        {
+            give(&mut page, SOUND, sound.0, rights::SEND)?;
         }
         for name in needs.files() {
             let handle = child.grant(start::file(name)?, rights::READ, 0)?;

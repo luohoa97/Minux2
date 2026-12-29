@@ -32,7 +32,7 @@ use rt::{
     loader::{self, LoadError},
     network::{self, MAX_RULES, host_in, www_form},
     object::{Status, copy, delete, make_region, reset, status, watch},
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SPACE},
+    shell::{COMPOSITOR, CONSOLE, MEMORY, NETWORK, PROGRAM_MEMORY, SOUND, SPACE},
     start::{self, Builder, Full, Needs, Network},
 };
 
@@ -544,6 +544,11 @@ fn start_in(
         let result = give(NETWORK, grant, rights::SEND);
         let _ = delete(grant);
         result?;
+    }
+    if needs.sound
+        && let Ok(sound) = start::capability(SOUND)
+    {
+        give(SOUND, sound, rights::SEND)?;
     }
     if needs.directories {
         let all = start::page().capabilities();
