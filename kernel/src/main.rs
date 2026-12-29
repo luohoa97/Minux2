@@ -3,6 +3,7 @@
 
 mod cpu;
 mod gdt;
+mod ipc;
 mod limine;
 mod memory;
 mod paging;
@@ -139,14 +140,30 @@ extern "C" fn main_thread(_: usize) {
     let log = Capability {
         object: Object::Log,
         rights: Rights::WRITE,
+        badge: 0,
     };
     let hello = process::start(&mut memory, programs.get("hello"), 0, &[log]);
     let status = thread::wait(&mut memory, hello.expect("starting hello"));
     println!("hello ended: {status:?}");
 
+    // A server that adds numbers, and a client that asks it to.
+    let endpoint = ipc::create_endpoint().expect("creating an endpoint");
+    let endpoint = |rights, badge| Capability {
+        object: Object::Endpoint(endpoint),
+        rights,
+        badge,
+    };
+    let file = programs.get("adder");
+    let server = process::start(&mut memory, file, 0, &[log, endpoint(Rights::RECV, 0)]);
+    let client = process::start(&mut memory, file, 1, &[log, endpoint(Rights::SEND, 7)]);
+    for program in [client, server] {
+        let status = thread::wait(&mut memory, program.expect("starting adder"));
+        println!("adder ended: {status:?}");
+    }
+
     println!("nothing left to do, idling");
     loop {
-        trap::wait_for_interrupt();
+        thread::idle();
     }
 }
 

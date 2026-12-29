@@ -2,7 +2,7 @@
 //! kernel command line. `xtask` checks the serial output and exit code.
 
 use crate::{
-    Programs,
+    Programs, ipc,
     memory::Memory,
     paging::{Access, MapError},
     println,
@@ -92,6 +92,10 @@ pub fn run(name: &str, memory: &mut Memory, programs: &Programs) -> ! {
         "user-preempt" => busy_program_is_preempted(memory, programs.get("probe")),
         "user-sse" => programs_keep_their_sse_state(memory, programs.get("probe")),
         "user-reuse" => ended_programs_leak_nothing(memory, programs.get("probe")),
+        "ipc-calls" => clients_get_their_own_replies(memory, programs.get("ipc")),
+        "ipc-death" => dead_servers_release_their_callers(memory, programs.get("ipc")),
+        "ipc-rules" => ipc_needs_the_right_capability(memory, programs.get("ipc")),
+        "ipc-notify" => notifications_arrive(memory, programs.get("ipc")),
         "bad-elf" => bad_files_are_refused(memory, programs),
         _ => panic!("unknown test {name:?}"),
     }
@@ -383,6 +387,7 @@ extern "C" fn overflow(depth: usize) {
 const LOG: Capability = Capability {
     object: Object::Log,
     rights: Rights::WRITE,
+    badge: 0,
 };
 
 /// Runs a program to its end.
@@ -500,6 +505,199 @@ fn ended_programs_leak_nothing(memory: &mut Memory, probe: &[u8]) {
         memory.frames.free(frame).expect("it was allocated");
     }
     assert_eq!(memory.frames.count_free(), free);
+}
+
+/// Roles of the `ipc` program.
+const SERVE: u64 = 0;
+const CLIENT: u64 = 1;
+const STOP_SERVER: u64 = 2;
+const RECEIVE_AND_EXIT: u64 = 3;
+const RECEIVE_AND_CRASH: u64 = 4;
+const EXPECT_DISCONNECT: u64 = 5;
+const MISUSE: u64 = 6;
+const WAIT: u64 = 7;
+const NOTIFY_TWICE: u64 = 8;
+const FORWARD: u64 = 9;
+const CALL_ONCE: u64 = 10;
+const REPLY_LATE: u64 = 11;
+
+/// A new endpoint. Returns a function that makes capabilities to it.
+fn new_endpoint() -> impl Fn(Rights, u64) -> Capability {
+    let id = ipc::create_endpoint().expect("creating an endpoint");
+    move |rights, badge| Capability {
+        object: Object::Endpoint(id),
+        rights,
+        badge,
+    }
+}
+
+fn new_notification() -> impl Fn(Rights, u64) -> Capability {
+    let id = ipc::create_notification().expect("creating a notification");
+    move |rights, badge| Capability {
+        object: Object::Notification(id),
+        rights,
+        badge,
+    }
+}
+
+fn run_until_blocked(thread: usize) {
+    while !thread::is_blocked(thread) {
+        thread::idle();
+    }
+}
+
+/// Runs an IPC test on the normal path and on the fast path. The programs must
+/// end the same way.
+fn on_both_paths<T: PartialEq + core::fmt::Debug>(mut test: impl FnMut() -> T) {
+    ipc::use_fast_path(false);
+    let before = ipc::fast_switches();
+    let normal = test();
+    assert_eq!(ipc::fast_switches(), before);
+    ipc::use_fast_path(true);
+    let fast = test();
+    println!("normal and fast path: {fast:?}");
+    assert_eq!(normal, fast);
+}
+
+/// Two servers with two clients each. Every client checks its replies, and that
+/// they carry its badge. A mixed-up message would change a server's exit code.
+fn clients_get_their_own_replies(memory: &mut Memory, file: &[u8]) {
+    on_both_paths(|| {
+        let mut start = |role, caps: &[Capability]| {
+            process::start(memory, file, role, caps).expect("starting a program")
+        };
+        let endpoints = [new_endpoint(), new_endpoint()];
+        // One client starts before its server, and one after.
+        let early = [0, 1].map(|i| start(CLIENT, &[endpoints[i](Rights::SEND, 10 + i as u64)]));
+        let servers = [0, 1].map(|i| start(SERVE, &[endpoints[i](Rights::RECV, 0)]));
+        let late = [0, 1].map(|i| start(CLIENT, &[endpoints[i](Rights::SEND, 20 + i as u64)]));
+        for i in [0, 1] {
+            let badge = i as u64;
+            assert_eq!(
+                thread::wait(memory, early[i]),
+                ExitStatus::Exited(10 + badge)
+            );
+            assert_eq!(
+                thread::wait(memory, late[i]),
+                ExitStatus::Exited(20 + badge)
+            );
+            let stop = run_program(memory, file, STOP_SERVER, &[endpoints[i](Rights::SEND, 0)]);
+            assert_eq!(stop, ExitStatus::Exited(0));
+        }
+        let sums = servers.map(|server| thread::wait(memory, server));
+        assert_ne!(sums[0], sums[1], "the servers got different badges");
+        sums
+    });
+    // Each server has two clients with 200 calls each, and most of their calls
+    // and replies find the other side waiting.
+    let fast = ipc::fast_switches();
+    println!("{fast} fast switches");
+    assert!(fast > 400);
+}
+
+fn dead_servers_release_their_callers(memory: &mut Memory, file: &[u8]) {
+    let free = memory.frames.count_free();
+    on_both_paths(|| {
+        for role in [RECEIVE_AND_EXIT, RECEIVE_AND_CRASH] {
+            let endpoint = new_endpoint();
+            let mut start = |role, rights, badge| {
+                process::start(memory, file, role, &[endpoint(rights, badge)])
+                    .expect("starting a program")
+            };
+            // The server takes one call. The others are still queued.
+            let clients = [1, 2, 3].map(|badge| start(EXPECT_DISCONNECT, Rights::SEND, badge));
+            let server = start(role, Rights::RECV, 0);
+            for client in clients {
+                assert_eq!(thread::wait(memory, client), ExitStatus::Exited(0));
+            }
+            let status = thread::wait(memory, server);
+            assert_eq!(
+                matches!(status, ExitStatus::Killed(_)),
+                role == RECEIVE_AND_CRASH
+            );
+        }
+        // As long as one server is left, the endpoint keeps working.
+        let endpoint = new_endpoint();
+        let mut start = |role, rights, badge| {
+            process::start(memory, file, role, &[endpoint(rights, badge)])
+                .expect("starting a program")
+        };
+        let crasher = start(RECEIVE_AND_CRASH, Rights::RECV, 0);
+        // Whoever receives first gets the first call.
+        run_until_blocked(crasher);
+        let survivor = start(SERVE, Rights::RECV, 0);
+        let victim = start(CALL_ONCE, Rights::SEND, 5);
+        assert_eq!(thread::wait(memory, victim), ExitStatus::Exited(1));
+        assert!(matches!(
+            thread::wait(memory, crasher),
+            ExitStatus::Killed(_)
+        ));
+        let caps = [endpoint(Rights::SEND, 9)];
+        assert_eq!(
+            run_program(memory, file, CLIENT, &caps),
+            ExitStatus::Exited(9)
+        );
+        assert_eq!(
+            run_program(memory, file, STOP_SERVER, &caps),
+            ExitStatus::Exited(0)
+        );
+        thread::wait(memory, survivor)
+    });
+    // Only kernel stacks may stay behind, for reuse.
+    let stacks = MAX_THREADS as u32 * 6;
+    assert!(memory.frames.count_free() as u32 + stacks >= free as u32);
+}
+
+fn ipc_needs_the_right_capability(memory: &mut Memory, file: &[u8]) {
+    on_both_paths(|| {
+        let caps = [
+            new_endpoint()(Rights::SEND, 0),
+            new_endpoint()(Rights::RECV, 0),
+            new_notification()(Rights::NONE, 0),
+        ];
+        let misuse = run_program(memory, file, MISUSE, &caps);
+        assert_eq!(misuse, ExitStatus::Exited(0));
+
+        // A server that calls another server, which breaks the reply rules. The
+        // client gets the badge of the server in the middle.
+        let (front, back) = (new_endpoint(), new_endpoint());
+        let mut start = |role, caps: &[Capability]| {
+            process::start(memory, file, role, caps).expect("starting a program")
+        };
+        let threads = [
+            start(FORWARD, &[front(Rights::RECV, 0), back(Rights::SEND, 77)]),
+            start(REPLY_LATE, &[back(Rights::RECV, 0)]),
+            start(CALL_ONCE, &[front(Rights::SEND, 5)]),
+        ];
+        let statuses = threads.map(|thread| thread::wait(memory, thread));
+        assert_eq!(statuses, [0, 0, 77].map(ExitStatus::Exited));
+        statuses
+    });
+}
+
+fn notifications_arrive(memory: &mut Memory, file: &[u8]) {
+    on_both_paths(|| {
+        // Bits set before anyone waits are kept, and they add up.
+        let early = new_notification();
+        for bit in [1, 4] {
+            let caps = [early(Rights::SEND, bit)];
+            let status = run_program(memory, file, NOTIFY_TWICE, &caps);
+            assert_eq!(status, ExitStatus::Exited(0));
+        }
+        let got = run_program(memory, file, WAIT, &[early(Rights::RECV, 0)]);
+        assert_eq!(got, ExitStatus::Exited(5));
+
+        // A thread that waits first is woken up.
+        let late = new_notification();
+        let waiter = process::start(memory, file, WAIT, &[late(Rights::RECV, 0)])
+            .expect("starting a program");
+        run_until_blocked(waiter);
+        let status = run_program(memory, file, NOTIFY_TWICE, &[late(Rights::SEND, 8)]);
+        assert_eq!(status, ExitStatus::Exited(0));
+        let got = thread::wait(memory, waiter);
+        assert_eq!(got, ExitStatus::Exited(8));
+        got
+    });
 }
 
 fn bad_files_are_refused(memory: &mut Memory, programs: &Programs) {
