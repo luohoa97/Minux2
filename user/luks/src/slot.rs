@@ -5,14 +5,13 @@
 
 use crate::{
     Key, Problem, Random, Storage, room,
-    sectors::{KEY, cipher},
+    sectors::{Cipher, KEY},
 };
 use alloc::{string::String, vec::Vec};
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use core::ops::Range;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use xts_mode::get_tweak_default;
 use zeroize::{Zeroize, Zeroizing};
 
 const STRIPES: usize = 4000;
@@ -114,8 +113,10 @@ pub(crate) fn lock(
     for ((to, a), b) in last.iter_mut().zip(mixed.iter()).zip(key.iter()) {
         *to = a ^ b;
     }
-    let wrapping = cipher(&*derive(password, &salt, cost)?);
-    wrapping.encrypt_area(&mut spread, SECTOR, 0, get_tweak_default);
+    let wrapping = Cipher::new(&*derive(password, &salt, cost)?);
+    for (i, sector) in (0..).zip(spread.chunks_mut(SECTOR)) {
+        wrapping.encrypt(i, sector);
+    }
     storage.write(area.start, &spread)?;
     Ok(json!({
         "type": "luks2",
@@ -147,8 +148,10 @@ pub(crate) fn unlock(
     let slot = Slot::parse(slot)?;
     let mut spread = Zeroizing::new(room(0, SPREAD)?);
     storage.read(slot.area, &mut spread)?;
-    let wrapping = cipher(&*derive(password, &slot.salt, slot.cost)?);
-    wrapping.decrypt_area(&mut spread, SECTOR, 0, get_tweak_default);
+    let wrapping = Cipher::new(&*derive(password, &slot.salt, slot.cost)?);
+    for (i, sector) in (0..).zip(spread.chunks_mut(SECTOR)) {
+        wrapping.decrypt(i, sector);
+    }
     let (first, last) = spread.split_at(SPREAD - KEY);
     let mut key = mix(first);
     for (byte, other) in key.iter_mut().zip(last) {

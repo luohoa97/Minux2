@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+aesni = { path = "../aesni" }
 aes = { version = "0.9", features = ["zeroize"] }
 argon2 = { version = "0.6", default-features = false, features = ["zeroize"] }
 base64ct = { version = "1.7", features = ["alloc"] }

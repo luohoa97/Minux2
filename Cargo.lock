@@ -31,6 +31,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "aesni"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "build-c",
+ "cipher",
+ "zeroize",
+]
+
+[[package]]
 name = "argon2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -971,6 +981,7 @@ name = "luks"
 version = "0.1.0"
 dependencies = [
  "aes",
+ "aesni",
  "argon2",
  "base64ct",
  "pbkdf2",
