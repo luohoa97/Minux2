@@ -79,7 +79,7 @@ const FILES: &str = r#"<!DOCTYPE html>
 /// ending in its name, and a directory.
 const LOCAL: &str = r#"<!DOCTYPE html>
 <html><head><title>Local</title></head><body style="background: #203050">
-<iframe src="file:///var/users/me/.netsurf/a" width="300" height="200"></iframe>
+<iframe src="file:///var/home/me/.netsurf/a" width="300" height="200"></iframe>
 <iframe src="file:///usr/share/fonts" width="300" height="200"></iframe>
 </body></html>
 "#;

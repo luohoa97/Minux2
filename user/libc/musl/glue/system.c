@@ -232,11 +232,14 @@ int getgroups(int count, gid_t *groups) {
     return 1;
 }
 
-char *getlogin(void) { return "me"; }
+char *getlogin(void) { return getenv("USER"); }
 int getlogin_r(char *to, size_t size) {
-    if (size < sizeof "me")
+    const char *name = getlogin();
+    if (!name)
+        return ENXIO;
+    if (size <= strlen(name))
         return ERANGE;
-    strcpy(to, "me");
+    strcpy(to, name);
     return 0;
 }
 

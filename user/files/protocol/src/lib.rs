@@ -112,11 +112,13 @@ pub mod node {
     pub const UNUSED_DIRECTORY: u64 = 3;
 }
 
+/// The directory with the homes of all users. Each is called like its user.
+pub const HOMES: &str = "/var/home";
+
 /// The directories of programs that didn't come with the system. Each has one of its own,
-/// in the directory [`NAME`](downloads::NAME) of a user, who is one in [`USERS`](downloads::USERS).
+/// in the directory [`NAME`](downloads::NAME) of a user, who is one in [`HOMES`].
 /// The service limits what is in it, so that none of them can fill the disk.
 pub mod downloads {
-    pub const USERS: &[u8] = b"var/users";
     pub const NAME: &[u8] = b"Programs";
     /// How many files and directories each can have.
     pub const MAX_FILES: u32 = 512;

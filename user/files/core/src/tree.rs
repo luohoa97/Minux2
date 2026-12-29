@@ -16,7 +16,7 @@
 
 use crate::content::{Content, MAX_SIZE, Memory, PAGE, Pages};
 use ext2::{Disk, Ext2, Problem};
-use files_protocol::{Failure, MAX_NAME, downloads, entry, node};
+use files_protocol::{Failure, HOMES, MAX_NAME, downloads, entry, node};
 use store::{Store, list};
 
 /// More than fit in a [`crate::server::Grant`] make no sense.
@@ -481,12 +481,12 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
             here = self.node(here).parent;
         }
         let at = |level: usize| path[(depth - level) % 5];
-        let mut users = downloads::USERS.split(|byte| *byte == b'/');
+        let mut homes = HOMES.as_bytes().split(|byte| *byte == b'/').skip(1);
         let is_owner = depth >= 5
             && self.node(at(5)).is_directory
             && self.node(at(4)).name() == downloads::NAME
-            && users.next() == Some(self.node(at(1)).name())
-            && users.next() == Some(self.node(at(2)).name());
+            && homes.next() == Some(self.node(at(1)).name())
+            && homes.next() == Some(self.node(at(2)).name());
         if is_owner { at(5) } else { NONE }
     }
 
