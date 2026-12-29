@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["abi", "elf", "kcore", "kernel", "user/*", "user/easton/core", "user/files/core", "user/files/protocol", "user/snake/game", "user/libc-shim/core", "user/rt/start", "user/rt/vt", "wayland", "xtask"]
+members = ["abi", "elf", "kcore", "kernel", "user/*", "user/easton/core", "user/files/core", "user/files/protocol", "user/net/core", "user/net/protocol", "user/snake/game", "user/libc-shim/core", "user/rt/start", "user/rt/vt", "wayland", "xtask", "xtask/internet"]
 # The kernel and programs only build for x86_64-unknown-none, so plain `cargo build` skips them.
 default-members = ["abi", "elf", "kcore", "wayland", "xtask"]
 

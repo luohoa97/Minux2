@@ -4,6 +4,7 @@
 #![no_main]
 
 mod files;
+mod network;
 
 use abi::{Error, kind};
 use core::num::NonZeroU32;
@@ -38,6 +39,10 @@ fn main(what: usize) -> u64 {
         9 => files::use_disk(),
         10 => files::crash_disk(),
         11 => files::read_damaged(),
+        12 => network::use_everything(),
+        13 => network::use_one_host(),
+        14 => network::crash_driver(),
+        15 => network::ping_router(),
         _ => None,
     };
     result.is_none().into()

@@ -17,6 +17,7 @@ const COMMAND: u8 = 0x04;
 const BARS: u8 = 0x10;
 const SUBSYSTEM: u8 = 0x2c;
 const CAPABILITIES: u8 = 0x34;
+const INTERRUPT: u8 = 0x3c;
 
 /// Bits of the command register.
 const MEMORY: u32 = 1 << 1;
@@ -41,6 +42,8 @@ const TRIES: u32 = 1000;
 pub struct Found {
     slot: u32,
     pub location: Location,
+    /// The interrupt line that the firmware chose, if there is one.
+    pub line: Option<u16>,
 }
 
 fn select(slot: u32, register: u8) -> Result<(), Error> {
@@ -75,9 +78,15 @@ pub fn find(kind: u16, mut skip: u8) -> Result<Option<Found>, Error> {
         if this == u32::from(kind)
             && let Some(location) = locate(slot)?
         {
+            let line = read(slot, INTERRUPT)? as u8;
+            let found = Found {
+                slot,
+                location,
+                line: (1..16).contains(&line).then_some(line.into()),
+            };
             match skip.checked_sub(1) {
                 Some(left) => skip = left,
-                None => return Ok(Some(Found { slot, location })),
+                None => return Ok(Some(found)),
             }
         }
     }
@@ -90,8 +99,9 @@ fn locate(slot: u32) -> Result<Option<Location>, Error> {
     if read(slot, COMMAND)? & HAS_CAPABILITIES == 0 {
         return Ok(None);
     }
-    // The common ones, those to notify, and those of this kind, in memory.
-    let (mut parts, mut multiplier) = ([None; 3], 0);
+    // The common ones, those to notify, those of this kind, and the reason of an
+    // interrupt, in memory.
+    let (mut parts, mut multiplier) = ([None; 4], 0);
     let mut at = read(slot, CAPABILITIES)? as u8 & !3;
     // More don't fit, unless they go in circles.
     for _ in 0..48 {
@@ -104,6 +114,7 @@ fn locate(slot: u32) -> Result<Option<Location>, Error> {
             1 => Some(0),
             2 => Some(1),
             4 => Some(2),
+            3 => Some(3),
             _ => None,
         };
         if head & 0xff == VENDOR
@@ -122,10 +133,10 @@ fn locate(slot: u32) -> Result<Option<Location>, Error> {
         }
         at = (head >> 8) as u8 & !3;
     }
-    let [Some(common), Some(notify), Some(device)] = parts else {
+    let [Some(common), Some(notify), Some(device), Some(interrupt)] = parts else {
         return Ok(None);
     };
-    let all = [common, notify, device];
+    let all = [common, notify, device, interrupt];
     let start = all.iter().map(|(start, _)| *start).min().unwrap_or(0) & !(FRAME_SIZE - 1);
     let end = all.iter().map(|(start, length)| start + length).max();
     let pages = (end.unwrap_or(0) - start).div_ceil(FRAME_SIZE);
@@ -137,6 +148,7 @@ fn locate(slot: u32) -> Result<Option<Location>, Error> {
         notify: notify.0 - start,
         device: device.0 - start,
         multiplier,
+        interrupt: interrupt.0 - start,
     };
     Ok(location.makes_sense().then_some(location))
 }
@@ -173,6 +185,7 @@ impl Found {
             notify: 0,
             device: 0,
             multiplier: 0,
+            interrupt: 0,
         };
         if !location.makes_sense() {
             return Ok(false);
@@ -196,8 +209,10 @@ impl Found {
         Ok(stopped)
     }
 
-    /// Lets the device use memory again, for a driver that is about to start.
-    pub fn allow(&self) -> Result<(), Error> {
-        command(self.slot, MEMORY | BUS_MASTER | NO_INTERRUPTS)
+    /// Lets the device use memory again, for a driver that is about to start, and maybe
+    /// interrupts.
+    pub fn allow(&self, interrupts: bool) -> Result<(), Error> {
+        let without = if interrupts { 0 } else { NO_INTERRUPTS };
+        command(self.slot, MEMORY | BUS_MASTER | without)
     }
 }

@@ -17,7 +17,7 @@ use pci::Found;
 use rt::{
     Endpoint, Log, Message, Notification, clock, files,
     loader::{Child, LoadError, WINDOW, add_tables, map_whole_file},
-    names,
+    names, network,
     object::{self, Status, copy, delete, make, make_region, narrow, reset, status, watch},
     service::PING,
     services::{self as list, List, State},
@@ -36,6 +36,8 @@ const MAX_SERVICES: usize = list::MAX;
 const MAX_EXTRAS: usize = 16;
 /// The role of the service that has the directories.
 const FILES: &str = "files";
+/// The role of the one that has the internet.
+const NETWORK: &str = "network";
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
 
@@ -102,7 +104,7 @@ struct Init {
 }
 
 /// The kernel accepts no more.
-const MAX_FILES: usize = 16;
+const MAX_FILES: usize = 32;
 
 /// Where init reads some of the files, and how much room there is for each.
 /// Nothing else uses addresses like that.
@@ -141,6 +143,10 @@ fn main(argument: usize) -> u64 {
         18 => services::WESTON_ONCE,
         19 => services::WESTON_DESKTOP,
         20 => services::WITH_DAMAGE,
+        30 => services::WITH_NETWORK,
+        31 => services::WITH_FRAGILE_NETWORK,
+        32 => services::WITH_REAL_NETWORK,
+        33 => services::ONLINE_ONCE,
         _ => services::CIRCLE,
     };
     if let Err(problem) = check(services) {
@@ -182,10 +188,14 @@ fn check(services: &[Service]) -> Result<(), &'static str> {
         }
     }
     for service in services {
-        let has_files = service.uses.iter().any(|used| used.role == FILES);
+        let has = |role| service.uses.iter().any(|used| used.role == role);
         let wants_files = |extra: &Extra| matches!(extra, Extra::Directory(..));
-        if !has_files && service.extras.iter().any(wants_files) {
+        if !has(FILES) && service.extras.iter().any(wants_files) {
             return Err("a service has a directory, but doesn't use files");
+        }
+        let wants_network = |extra: &Extra| matches!(extra, Extra::Network(_));
+        if !has(NETWORK) && service.extras.iter().any(wants_network) {
+            return Err("a service has internet, but doesn't use the network");
         }
     }
     // Start them in theory, until nothing changes.
@@ -339,8 +349,8 @@ impl Init {
         let Running {
             region, endpoint, ..
         } = *self.running(i);
-        let Some(directories) = self.open_directories(service)? else {
-            // The file service has just ended. This one waits for the next.
+        let Some(grants) = self.ask_for_grants(service)? else {
+            // The service that has them just ended. This one waits for the next.
             return Ok(());
         };
         if let Some(device) = &self.devices[i] {
@@ -350,7 +360,7 @@ impl Init {
                 self.running(i).state = State::Stopped;
                 return Ok(());
             }
-            device.allow()?;
+            device.allow(service.extras.contains(&Extra::VirtioInterrupt))?;
         }
         let child = Child::load(init::SPACE, region, self.programs[i])?;
         // What `rt::service` expects, in this order.
@@ -363,9 +373,9 @@ impl Init {
         for (name, value) in service.environment {
             fits = fits.and(page.variable(name, value));
         }
-        for (extra, directory) in service.extras.iter().zip(directories) {
-            let grant = self.grant_extra(i, child, directory, *extra, &mut page);
-            fits = fits.and(grant?);
+        for (extra, granted) in service.extras.iter().zip(grants) {
+            let result = self.grant_extra(i, child, granted, *extra, &mut page);
+            fits = fits.and(result?);
         }
         fits.map_err(|Full| Error::TooLong)?;
         child.describe(init::SPACE, &page)?;
@@ -384,43 +394,59 @@ impl Init {
         Ok(())
     }
 
-    /// Asks the file service for the directories that a program gets, in the places
-    /// of its extras. Returns nothing if the service doesn't answer.
-    fn open_directories(
+    /// Asks the services that have files and the internet for what a program gets of
+    /// those, in the places of its extras. Returns nothing if one doesn't answer.
+    fn ask_for_grants(
         &mut self,
         service: &Service,
     ) -> Result<Option<[Option<u64>; MAX_EXTRAS]>, Error> {
-        let mut directories = [None; MAX_EXTRAS];
-        let Some(used) = service.uses.iter().find(|used| used.role == FILES) else {
-            return Ok(Some(directories));
-        };
-        let provider = self.services.iter().position(|s| s.name == used.provider);
-        let provider = self.running(provider.expect("checked before")).endpoint;
-        let root = copy(provider, rights::SEND, files::ROOT)?;
-        let mut answers = true;
-        for (extra, directory) in service.extras.iter().zip(&mut directories) {
-            let Extra::Directory(path, rights) = *extra else {
-                continue;
+        let mut grants = [None; MAX_EXTRAS];
+        let mut result = Ok(());
+        for (extra, place) in service.extras.iter().zip(&mut grants) {
+            let (role, root) = match extra {
+                Extra::Directory(..) => (FILES, files::ROOT),
+                Extra::Network(_) => (NETWORK, network::ROOT),
+                _ => continue,
             };
-            match files::grant(Endpoint(root), path, rights, ANSWER_WITHIN) {
-                Ok(None) => {
-                    log!("init: there is no {path} for {}", service.name);
-                }
-                Ok(granted) => *directory = granted,
-                Err(Error::Disconnected | Error::TimedOut) => {
-                    answers = false;
+            let mut uses = service.uses.iter();
+            let used = uses.find(|used| used.role == role).expect("checked before");
+            let provider = self.services.iter().position(|s| s.name == used.provider);
+            let provider = self.running(provider.expect("checked before")).endpoint;
+            let root = Endpoint(copy(provider, rights::SEND, root)?);
+            let granted = match *extra {
+                Extra::Directory(path, rights) => files::grant(root, path, rights, ANSWER_WITHIN),
+                Extra::Network(rules) => network::grant(root, rules, ANSWER_WITHIN),
+                _ => Ok(None),
+            };
+            delete(root.0)?;
+            match granted {
+                Ok(granted) => *place = granted,
+                Err(error) => {
+                    result = Err(error);
                     break;
                 }
-                Err(error) => return Err(error),
+            }
+            match *extra {
+                _ if place.is_some() => {}
+                Extra::Directory(path, _) => {
+                    log!("init: there is no {path} for {}", service.name);
+                }
+                Extra::Network(rules) => {
+                    log!("init: there is no network {rules:?} for {}", service.name);
+                }
+                _ => {}
             }
         }
-        delete(root)?;
-        if !answers {
-            for directory in directories.into_iter().flatten() {
-                delete(directory)?;
+        if result.is_err() {
+            for grant in grants.into_iter().flatten() {
+                delete(grant)?;
             }
         }
-        Ok(answers.then_some(directories))
+        match result {
+            Ok(()) => Ok(Some(grants)),
+            Err(Error::Disconnected | Error::TimedOut) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// Also writes down what the program's new handle is called, where its number
@@ -429,7 +455,7 @@ impl Init {
         &self,
         i: usize,
         child: Child,
-        directory: Option<u64>,
+        granted: Option<u64>,
         extra: Extra,
         page: &mut Builder,
     ) -> Result<Result<(), Full>, Error> {
@@ -455,8 +481,8 @@ impl Init {
                 Some(file) => (copy(file, rights::ALL, 0)?, rights::READ | rights::GRANT),
                 None => (copy(init::LOG, rights::GRANT, 0)?, 0),
             },
-            Extra::Directory(..) => match directory {
-                Some(directory) => (directory, rights::SEND | rights::GRANT),
+            Extra::Directory(..) | Extra::Network(_) => match granted {
+                Some(granted) => (granted, rights::SEND | rights::GRANT),
                 None => (copy(init::LOG, rights::GRANT, 0)?, 0),
             },
             Extra::Virtio(..) => match self.devices[i] {
@@ -465,6 +491,13 @@ impl Init {
                     let last = first + location.pages - 1;
                     (narrow(init::REGISTERS, first, last)?, read_write)
                 }
+                None => (copy(init::LOG, rights::GRANT, 0)?, 0),
+            },
+            Extra::VirtioInterrupt => match self.devices[i].and_then(|device| device.line) {
+                Some(line) => (
+                    narrow(init::INTERRUPTS, line.into(), line.into())?,
+                    rights::WRITE,
+                ),
                 None => (copy(init::LOG, rights::GRANT, 0)?, 0),
             },
             Extra::Dma => (copy(init::DMA, rights::ALL, 0)?, rights::READ),
@@ -482,14 +515,15 @@ impl Init {
                 return Ok(fits);
             }
         };
-        let granted = child.grant(handle, keep, 0)?;
+        let new = child.grant(handle, keep, 0)?;
         delete(handle)?;
         let name = match extra {
             Extra::OwnSpace => shell::SPACE,
             Extra::Memory(_) => shell::MEMORY,
             Extra::ProgramMemory(_) => shell::PROGRAM_MEMORY,
             Extra::Services => shell::SERVICES,
-            Extra::Directory(path, _) if directory.is_some() => path,
+            Extra::Directory(path, _) if granted.is_some() => path,
+            Extra::Network(_) if granted.is_some() => shell::NETWORK,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));
@@ -500,7 +534,7 @@ impl Init {
             }
             _ => return Ok(Ok(())),
         };
-        Ok(page.capability(name, granted))
+        Ok(page.capability(name, new))
     }
 
     /// Restarts one service that stopped answering, if there is any.

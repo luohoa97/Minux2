@@ -14,6 +14,8 @@ pub mod layout;
 pub mod line;
 pub mod loader;
 pub mod names;
+pub mod netcard;
+pub mod network;
 pub mod object;
 pub mod screen;
 pub mod service;

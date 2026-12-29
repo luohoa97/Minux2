@@ -1,0 +1,378 @@
+//! A tiny internet for tests, so that they need no real one and always see the same.
+//! It gives out addresses, knows a few names, answers pings and has a web server at
+//! every address. It can also lose packets and send nonsense.
+
+#![forbid(unsafe_code)]
+
+use smoltcp::{
+    iface::{Config, Interface, SocketHandle, SocketSet},
+    phy::{self, Device, DeviceCapabilities, Medium},
+    socket::{tcp, udp},
+    time::{Duration, Instant},
+    wire::{
+        DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, IpCidr, IpEndpoint, Ipv4Address,
+    },
+};
+use std::collections::VecDeque;
+
+/// The router, which does everything.
+pub const ROUTER: Ipv4Address = Ipv4Address::new(10, 0, 2, 2);
+/// What the only computer in this network gets.
+pub const GUEST: Ipv4Address = Ipv4Address::new(10, 0, 2, 15);
+/// Where `example.com` is.
+pub const EXAMPLE: Ipv4Address = Ipv4Address::new(93, 184, 216, 34);
+/// The second address of `two.example.com`.
+pub const OTHER: Ipv4Address = Ipv4Address::new(93, 184, 216, 35);
+/// Nobody answers there.
+pub const SILENT: Ipv4Address = Ipv4Address::new(93, 184, 216, 99);
+
+/// What the web server sends for `/`.
+pub const HELLO: &str = "Hello from a tiny internet!\n";
+/// How long `/large` is. Byte `i` is `i % 251`.
+pub const LARGE: usize = 300_000;
+
+/// How to make things harder.
+#[derive(Clone, Copy, Default)]
+pub struct Trouble {
+    /// Loses one of so many packets, in both directions together. 0 loses none.
+    pub lose_one_of: usize,
+    /// Sends broken packets in between.
+    pub nonsense: bool,
+}
+
+/// What `name` leads to, or nothing if there is no such name.
+fn addresses(name: &str) -> Option<&'static [Ipv4Address]> {
+    Some(match name {
+        "example.com" => &[EXAMPLE],
+        "two.example.com" => &[EXAMPLE, OTHER],
+        "silent.example.com" => &[SILENT],
+        // Someone points their name into the private network.
+        "private.example.com" => &[ROUTER],
+        _ => return None,
+    })
+}
+
+const ADDRESS: EthernetAddress = EthernetAddress([0x52, 0x55, 10, 0, 2, 2]);
+const VISITORS: usize = 8;
+
+/// The packets on the wire.
+#[derive(Default)]
+struct Wire {
+    to_router: VecDeque<Vec<u8>>,
+    to_guest: VecDeque<Vec<u8>>,
+}
+
+struct Visitor {
+    socket: SocketHandle,
+    request: Vec<u8>,
+    answer: Option<Vec<u8>>,
+    /// Hangs up in the middle.
+    rude: bool,
+}
+
+pub struct Internet {
+    interface: Interface,
+    sockets: SocketSet<'static>,
+    wire: Wire,
+    dhcp: SocketHandle,
+    names: SocketHandle,
+    visitors: Vec<Visitor>,
+    trouble: Trouble,
+    packets: usize,
+    visits: usize,
+    /// How many times a guest asked for the address of anything.
+    pub questions: usize,
+}
+
+impl Internet {
+    pub fn new(trouble: Trouble) -> Self {
+        let mut wire = Wire::default();
+        let mut interface = Interface::new(Config::new(ADDRESS.into()), &mut wire, Instant::ZERO);
+        interface.update_ip_addrs(|all| {
+            all.push(IpCidr::new(ROUTER.into(), 24))
+                .expect("there is room");
+        });
+        interface
+            .routes_mut()
+            .add_default_ipv4_route(ROUTER)
+            .expect("there is room");
+        // Every address in the world.
+        interface.set_any_ip(true);
+        let mut sockets = SocketSet::new(Vec::new());
+        let mut listen = |port| {
+            let buffer =
+                || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 16], vec![0; 16 << 10]);
+            let mut socket = udp::Socket::new(buffer(), buffer());
+            socket.bind(port).expect("it's a new socket");
+            sockets.add(socket)
+        };
+        let (dhcp, names) = (listen(67), listen(53));
+        let visitors = (0..VISITORS).map(|_| {
+            let buffer = || tcp::SocketBuffer::new(vec![0; 64 << 10]);
+            Visitor {
+                socket: sockets.add(tcp::Socket::new(buffer(), buffer())),
+                request: Vec::new(),
+                answer: None,
+                rude: false,
+            }
+        });
+        let visitors = visitors.collect();
+        Self {
+            interface,
+            sockets,
+            wire,
+            dhcp,
+            names,
+            visitors,
+            trouble,
+            packets: 0,
+            visits: 0,
+            questions: 0,
+        }
+    }
+
+    /// Whether this one gets lost.
+    fn loses(&mut self) -> bool {
+        self.packets += 1;
+        let n = self.trouble.lose_one_of;
+        n != 0 && self.packets.is_multiple_of(n)
+    }
+
+    /// Takes a packet from the guest.
+    pub fn send(&mut self, packet: Vec<u8>) {
+        let to_nobody =
+            packet.get(12..14) == Some(&[8, 0]) && packet.get(30..34) == Some(&SILENT.octets()[..]);
+        if !self.loses() && !to_nobody {
+            self.wire.to_router.push_back(packet);
+        }
+    }
+
+    /// Returns a packet for the guest.
+    pub fn receive(&mut self) -> Option<Vec<u8>> {
+        loop {
+            let packet = self.wire.to_guest.pop_front()?;
+            if !self.loses() {
+                return Some(packet);
+            }
+        }
+    }
+
+    /// Answers everything. Call this now and then, with the time in milliseconds.
+    pub fn poll(&mut self, now: u64) {
+        let now = Instant::from_millis(now as i64);
+        self.interface.poll(now, &mut self.wire, &mut self.sockets);
+        self.give_addresses();
+        self.answer_questions();
+        for visitor in &mut self.visitors {
+            visitor.serve(self.sockets.get_mut(visitor.socket), &mut self.visits);
+        }
+        self.interface.poll(now, &mut self.wire, &mut self.sockets);
+        if self.trouble.nonsense && self.packets.is_multiple_of(5) {
+            self.packets += 1;
+            self.send_nonsense();
+        }
+    }
+
+    fn give_addresses(&mut self) {
+        let socket = self.sockets.get_mut::<udp::Socket>(self.dhcp);
+        while let Ok((data, _)) = socket.recv() {
+            let Ok(packet) = DhcpPacket::new_checked(data) else {
+                continue;
+            };
+            let Ok(request) = DhcpRepr::parse(&packet) else {
+                continue;
+            };
+            let message_type = match request.message_type {
+                DhcpMessageType::Discover => DhcpMessageType::Offer,
+                DhcpMessageType::Request => DhcpMessageType::Ack,
+                _ => continue,
+            };
+            let reply = DhcpRepr {
+                message_type,
+                transaction_id: request.transaction_id,
+                secs: 0,
+                client_hardware_address: request.client_hardware_address,
+                client_ip: Ipv4Address::UNSPECIFIED,
+                your_ip: GUEST,
+                server_ip: ROUTER,
+                router: Some(ROUTER),
+                subnet_mask: Some(Ipv4Address::new(255, 255, 255, 0)),
+                relay_agent_ip: Ipv4Address::UNSPECIFIED,
+                broadcast: false,
+                requested_ip: None,
+                client_identifier: None,
+                server_identifier: Some(ROUTER),
+                parameter_request_list: None,
+                dns_servers: Some([ROUTER].into_iter().collect()),
+                max_size: None,
+                lease_duration: Some(3600),
+                renew_duration: None,
+                rebind_duration: None,
+                additional_options: &[],
+            };
+            let mut bytes = vec![0; reply.buffer_len()];
+            reply
+                .emit(&mut DhcpPacket::new_unchecked(&mut bytes))
+                .expect("the reply makes sense");
+            let everyone = IpEndpoint::new(Ipv4Address::BROADCAST.into(), 68);
+            let _ = socket.send_slice(&bytes, everyone);
+        }
+    }
+
+    fn answer_questions(&mut self) {
+        let socket = self.sockets.get_mut::<udp::Socket>(self.names);
+        while let Ok((data, from)) = socket.recv() {
+            let Some((name, end)) = question(data) else {
+                continue;
+            };
+            self.questions += 1;
+            let found = addresses(&name);
+            let all = found.unwrap_or_default();
+            // The same question, as an answer from a server that asks others.
+            let mut reply = data[..2].to_vec();
+            reply.extend([0x81, if found.is_some() { 0x80 } else { 0x83 }]);
+            reply.extend([0, 1, 0, all.len() as u8, 0, 0, 0, 0]);
+            reply.extend(&data[12..end]);
+            for address in all {
+                // The name from byte 12 on, an address, for a minute.
+                reply.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+                reply.extend(address.octets());
+            }
+            let _ = socket.send_slice(&reply, from.endpoint);
+        }
+    }
+
+    /// Packets that are cut off, or lie about how long they are.
+    fn send_nonsense(&mut self) {
+        let mut ip = [0; 34];
+        ip[..6].fill(0xff);
+        ip[6..12].copy_from_slice(&ADDRESS.0);
+        ip[12..14].copy_from_slice(&[8, 0]);
+        ip[14] = 0x4f;
+        ip[16..18].fill(0xff);
+        ip[23] = 6;
+        ip[26..30].copy_from_slice(&EXAMPLE.octets());
+        ip[30..34].copy_from_slice(&GUEST.octets());
+        let mut arp = ip;
+        arp[12..14].copy_from_slice(&[8, 6]);
+        for packet in [&ip[..], &ip[..20], &arp, &[0xff; 60], &[0; 1514]] {
+            self.wire.to_guest.push_back(packet.to_vec());
+        }
+    }
+}
+
+/// The name in a question, and where the question ends.
+fn question(data: &[u8]) -> Option<(String, usize)> {
+    let mut parts = Vec::new();
+    let mut at = 12;
+    loop {
+        let length = usize::from(*data.get(at)?);
+        let part = data.get(at + 1..at + 1 + length)?;
+        at += 1 + length;
+        if length == 0 {
+            break;
+        }
+        parts.push(str::from_utf8(part).ok()?.to_lowercase());
+    }
+    // It must ask for an address.
+    let is_address = data.get(at..at + 4)? == [0, 1, 0, 1];
+    is_address.then(|| (parts.join("."), at + 4))
+}
+
+impl Visitor {
+    fn serve(&mut self, socket: &mut tcp::Socket, visits: &mut usize) {
+        if !socket.is_open() {
+            self.request.clear();
+            self.answer = None;
+            self.rude = false;
+            socket.abort();
+            socket.set_timeout(Some(Duration::from_secs(20)));
+            socket.listen(80).expect("it's closed");
+            return;
+        }
+        if self.answer.is_none() {
+            let _ = socket.recv(|data| {
+                self.request.extend_from_slice(data);
+                (data.len(), ())
+            });
+            if self.request.ends_with(b"\r\n\r\n") {
+                let request = self.request.clone();
+                self.answer(&String::from_utf8_lossy(&request), visits);
+            }
+        }
+        if let Some(answer) = &mut self.answer {
+            if let Ok(sent) = socket.send_slice(answer) {
+                answer.drain(..sent);
+            }
+            if answer.is_empty() {
+                if !self.rude {
+                    socket.close();
+                } else if socket.send_queue() == 0 {
+                    socket.abort();
+                }
+            }
+        }
+    }
+
+    fn answer(&mut self, request: &str, visits: &mut usize) {
+        let path = request.split(' ').nth(1).unwrap_or("");
+        let host = request.lines().find_map(|line| line.strip_prefix("Host: "));
+        let (status, body) = match path {
+            "/" => ("200 OK", HELLO.into()),
+            "/host" => ("200 OK", host.unwrap_or("nobody").into()),
+            "/large" => ("200 OK", (0..LARGE).map(|i| (i % 251) as u8).collect()),
+            "/visits" => {
+                *visits += 1;
+                ("200 OK", visits.to_string().into())
+            }
+            "/rude" => ("200 OK", b"This ends in the mid".to_vec()),
+            _ => ("404 Not Found", b"There is nothing here\n".to_vec()),
+        };
+        self.rude = path == "/rude";
+        let length = body.len() + if self.rude { 100 } else { 0 };
+        let head = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+        );
+        self.answer = Some([head.into_bytes(), body].concat());
+    }
+}
+
+impl Device for Wire {
+    type RxToken<'a> = Incoming;
+    type TxToken<'a> = Outgoing<'a>;
+
+    fn receive(&mut self, _: Instant) -> Option<(Incoming, Outgoing<'_>)> {
+        let packet = self.to_router.pop_front()?;
+        Some((Incoming(packet), Outgoing(&mut self.to_guest)))
+    }
+
+    fn transmit(&mut self, _: Instant) -> Option<Outgoing<'_>> {
+        Some(Outgoing(&mut self.to_guest))
+    }
+
+    fn capabilities(&self) -> DeviceCapabilities {
+        let mut capabilities = DeviceCapabilities::default();
+        capabilities.max_transmission_unit = 1514;
+        capabilities.medium = Medium::Ethernet;
+        capabilities
+    }
+}
+
+pub struct Incoming(Vec<u8>);
+
+impl phy::RxToken for Incoming {
+    fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
+        f(&self.0)
+    }
+}
+
+pub struct Outgoing<'a>(&'a mut VecDeque<Vec<u8>>);
+
+impl phy::TxToken for Outgoing<'_> {
+    fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, length: usize, f: F) -> R {
+        let mut packet = vec![0; length];
+        let result = f(&mut packet);
+        self.0.push_back(packet);
+        result
+    }
+}
