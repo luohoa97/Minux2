@@ -1,5 +1,6 @@
 # Without this line, the shell would explain every mistake again.
 program service
 console
+memory
 services
 restart

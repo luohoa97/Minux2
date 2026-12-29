@@ -12,6 +12,7 @@ bench = false
 
 [dependencies]
 rt = { path = "../rt" }
+minux-libc = { path = "../libc" }
 
 [lints]
 workspace = true

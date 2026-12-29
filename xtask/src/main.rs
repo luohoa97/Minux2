@@ -1401,6 +1401,32 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // Our own programs print where the shell says, and problems go somewhere else.
+    Test {
+        name: "fish-pipes",
+        options: ONE_SERIAL,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("echo start; service | command grep files; echo then; pstree | head -n 1\r"),
+            Serial("start\r\nfiles            running\r\nthen\r\ninit\r\n"),
+            Type("service > list; echo start; command grep -c files list; echo end\r"),
+            Serial("start\r\n1\r\nend\r\n"),
+            Type("echo start; ping 2>/dev/null; ping 2>&1 | tr a-z A-Z\r"),
+            Serial("start\r\nUSAGE: PING [-C COUNT] HOST\r\n"),
+            Type("echo start (HOME=/there printenv HOME) end\r"),
+            Serial("start /there end\r\n"),
+            Type("echo start; service restart nope | cat >/dev/null; sudo ls &| tr w W\r"),
+            Serial("start\r\nservice: there is no such service\r\nWho?\r\n"),
+            Type("complete -C 'service restart f'\r"),
+            Serial("files\trunning\r\n"),
+            Type("exit\r"),
+        ],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
     // Ends programs in the background, but only those that this shell started.
     Test {
         name: "fish-kill",
