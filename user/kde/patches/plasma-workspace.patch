@@ -1057,3 +1057,15 @@ diff --git a/klipper/declarative/qml/ClipboardItemDelegate.qml b/klipper/declara
          anchors {
              left: parent.left
              leftMargin: Math.ceil(Kirigami.Units.gridUnit / 2) - menuItem.listMargins.left
+diff --git a/wallpapers/image/plugin/model/imageproxymodel.cpp b/wallpapers/image/plugin/model/imageproxymodel.cpp
+--- a/wallpapers/image/plugin/model/imageproxymodel.cpp
++++ b/wallpapers/image/plugin/model/imageproxymodel.cpp
+@@ -51,6 +51,8 @@
+         m_imageModel->m_removableWallpapers = m_customPaths;
+         m_packageModel->m_removableWallpapers = m_customPaths;
+ 
++        // The store's window may be the first to put something there, and only what exists gets watched.
++        QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QLatin1String("/wallpapers"));
+         m_customPaths += QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, QStringLiteral("wallpapers/"), QStandardPaths::LocateDirectory);
+     }
+ 

@@ -43,7 +43,14 @@ public:
         forget();
         QString name = d->verificationName();
         if (name.isEmpty())
-            name = d->tlsHostName();
+            name = q->peerName();
+        // Without one, nobody could tell whose certificate it is.
+        if (name.isEmpty()) {
+            setErrorAndEmit(d, QAbstractSocket::SslHandshakeFailedError,
+                            QStringLiteral("The server has no name to check its certificate for"));
+            d->plainTcpSocket()->disconnectFromHost();
+            return;
+        }
         tls = tls_client();
         if (!tls || tls_connect_cbs(tls, receive, send, this, QUrl::toAce(name).constData()) < 0)
             return fail(QAbstractSocket::SslInternalError);
