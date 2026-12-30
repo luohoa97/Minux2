@@ -12,9 +12,23 @@ use core::{
 };
 use sha2::{Digest, Sha256};
 
+#[cfg(not(without_c))]
 unsafe extern "C" {
     safe fn minux_sha256_works() -> c_int;
     fn minux_sha256_add(state: *mut u32, data: *const u8, count: usize);
+}
+
+/// Nothing asks for the other one after this.
+#[cfg(without_c)]
+fn minux_sha256_works() -> c_int {
+    0
+}
+
+/// # Safety
+/// There is none, since this never runs.
+#[cfg(without_c)]
+unsafe fn minux_sha256_add(_: *mut u32, _: *const u8, _: usize) {
+    unreachable!("without the C code, no CPU has the instructions")
 }
 
 const START: [u32; 8] = [
