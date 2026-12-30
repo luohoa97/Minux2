@@ -1,0 +1,16 @@
+--- a/src/krecentfilesaction.cpp
++++ b/src/krecentfilesaction.cpp
+@@ -204,6 +204,13 @@
+         return;
+     }
+ 
++#ifdef Q_OS_MINUX
++    // What the user picked is only there until this program ends, and its path says nothing.
++    if (url.isLocalFile() && url.toLocalFile().startsWith(QLatin1String("/picked/"))) {
++        return;
++    }
++#endif
++
+     // Remove url if it already exists in the list
+     removeUrl(url);
+ 

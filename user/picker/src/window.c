@@ -439,7 +439,7 @@ picker_show(void)
 		return false;
 	screen.window = window_create(screen.display);
 	screen.widget = window_frame_create(screen.window, NULL);
-	window_set_title(screen.window, picker_opens() ? "Open a file" : "Save a file");
+	window_set_title(screen.window, picker_text(PICKER_PROGRAM));
 	window_set_appid(screen.window, "picker");
 	window_set_key_handler(screen.window, key_handler);
 	window_set_close_handler(screen.window, close_handler);
