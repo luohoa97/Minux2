@@ -2,7 +2,9 @@
 
 use crate::{Entry, Result, entries, kde, keys, lxqt, now_number, programs, root};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
-use hatpak_core::{About, BLOCK, CONTENTS, Item, LIST, List, NEEDS, SIGNATURE, Signed, header};
+use hatpak_core::{
+    About, BLOCK, CONTENTS, Item, LIST, List, NEEDS, SIGNATURE, Signed, header, to_hex,
+};
 use sha2::{Digest, Sha256};
 use signed::Statement;
 use start_page::Needs;
@@ -277,6 +279,19 @@ pub fn repository(
 }
 
 const FOR_TESTS: &str = "https://example.com/programs";
+/// The repository that the system of the tests has from the start, and one with a wrong key.
+const START: &str = "https://example.com/start";
+
+/// The file with those.
+pub fn first_remotes_for_tests() -> String {
+    let key = |private| to_hex(&signed::public_key(private));
+    format!(
+        "start {START} {}\nfalse https://example.com/false {}\n",
+        key(&PRIVATE),
+        key(&PRIVATE)
+    )
+}
+
 /// Only for tests, so everyone can know it.
 const PRIVATE: [u8; 32] = [7; 32];
 
@@ -330,6 +345,18 @@ pub fn for_tests(fish: &[u8], snake: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     // Someone else made these, who says that they belong to the good repository.
     let theirs = make(&hop("3"), &OTHER, 3)?;
     let bad = vec![("hop-3.hatpak".to_owned(), theirs)];
+    let skip = make(
+        &[
+            file(
+                "about",
+                format!("name skip\nversion 1\nrepository {START}\nsummary Skips it\n").as_bytes(),
+            ),
+            file("bin/skip", fish),
+        ],
+        &PRIVATE,
+        1,
+    )?;
+    let start = vec![("skip-1.hatpak".to_owned(), skip)];
     let mut damaged = new;
     let middle = damaged.len() / 2;
     damaged[middle] ^= 1;
@@ -341,6 +368,8 @@ pub fn for_tests(fish: &[u8], snake: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     for (place, files, private, title) in [
         ("programs", good, &PRIVATE, "Good programs"),
         ("bad", bad, &OTHER, "Bad programs"),
+        ("start", start, &PRIVATE, "First programs"),
+        ("false", vec![], &OTHER, "Not the first programs"),
     ] {
         let text = list(&files, private, title, 1, &[])?;
         all.push((format!("/{place}/{LIST}"), text.into_bytes()));

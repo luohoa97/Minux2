@@ -50,6 +50,10 @@ static void test_descriptors(void) {
     CHECK(utimes(PLACE "/a", NULL) == 0);
     CHECK(utimes(PLACE "/none", NULL) == -1 && errno == ENOENT);
 
+#ifndef __linux__
+    /* A copy would never see what this writes later. */
+    CHECK(mmap(NULL, 11, PROT_READ, MAP_SHARED, file, 0) == MAP_FAILED && errno == ENODEV);
+#endif
     char *pages = mmap(NULL, 11, PROT_READ, MAP_PRIVATE, file, 0);
     CHECK(pages != MAP_FAILED && memcmp(pages, "hello world", 11) == 0);
     CHECK(munmap(pages, 11) == 0);
@@ -323,6 +327,20 @@ int test_file_service(void) {
     CHECK((same.st_mode & 07777) == 0751 && same.st_mtim.tv_sec == about.st_mtim.tv_sec);
     CHECK(chmod(PLACE "/none", 0755) == -1 && errno == ENOENT);
     CHECK(chmod("/usr/lib/os-release", 0777) == -1 && errno == EACCES);
+
+    /* Locks. Only other processes can be in the way so the unit tests of `files-core` have the rest. */
+    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = 2, .l_len = 3};
+    CHECK(fcntl(file, F_SETLK, &lock) == 0 && fcntl(file, F_SETLKW, &lock) == 0);
+    CHECK(fcntl(file, F_GETLK, &lock) == 0 && lock.l_type == F_UNLCK);
+    lock.l_whence = SEEK_END, lock.l_start = 0, lock.l_len = -8;
+    CHECK(fcntl(file, F_SETLK, &lock) == 0);
+    lock.l_len = -9;
+    CHECK(fcntl(file, F_SETLK, &lock) == -1 && errno == EINVAL);
+    int no_file[2];
+    CHECK(pipe(no_file) == 0);
+    lock.l_whence = SEEK_SET, lock.l_len = 0;
+    CHECK(fcntl(no_file[0], F_SETLK, &lock) == -1 && errno == EINVAL);
+    CHECK(close(no_file[0]) == 0 && close(no_file[1]) == 0);
 
     /* Files can't leave the service by getting another name. */
     CHECK(rename(PLACE "/large", "/elsewhere") == -1 && errno == EXDEV);

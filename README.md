@@ -26,6 +26,7 @@ cargo xtask run qt # with a window from Qt to try, see below
 cargo xtask test   # boot once per test and check the output and exit code (needs Blood too)
 cargo xtask verify # run the Kani proofs (takes several minutes)
 cargo xtask build  # only build target/images/minux.img
+cargo xtask run kde --installed # start what is on the disk, without building anything
 cargo xtask base   # make the container images that distros start from, see below
 cargo xtask sysroot # make what compilers need to build C programs for Minux, see below
 cargo xtask toolchain # the same for programs in Rust
@@ -475,12 +476,12 @@ A default directory can't be renamed or moved, only copied.
 
 | Command | What it does |
 | --- | --- |
-| `system` | Shows the installed versions, which one runs, and which one starts next |
+| `system status` | Shows the installed versions, which one runs, and which one starts next |
 | `system update` | Gets the newest version of the image that starts next |
 | `system switch IMAGE` | Changes to another image, such as `ghcr.io/someone/example:latest`. Updates come from there afterwards |
 | `system rollback` | Goes back to the version from before |
 
-All of them only change what starts next, so type `reboot` when it suits you. The version that runs stays complete, and in the boot menu, until you've had two newer ones.
+The others only change what starts next, so type `reboot` when it suits you. `system` alone lists the commands. The version that runs stays complete, and in the boot menu, until you've had two newer ones.
 
 - Only [signed](#signed-versions) images get in. The first time, `system switch` shows the key and asks whether you trust it. After that, the disk only takes what that key signed, and nothing older than the newest that it ever had. Nothing inside Minux can change to another key, except a version that the old one signed.
 - `system` has no right to change the system. It downloads and unpacks the image, and hands the files to the service `updates`. That one never sees the internet or an archive. It computes all hashes again from what is on the disk, and checks the signature for exactly that. Only then it writes a new boot menu, as the last step, so a download that stops or a power cut at any moment leaves the old one.
@@ -489,7 +490,28 @@ All of them only change what starts next, so type `reboot` when it suits you. Th
 - Everyone who is logged in can update, go back and switch.
 - Nothing notices yet if a new version doesn't start. Pick the old one in the boot menu then, and type `system update` or `system rollback` there.
 - It only knows public images, on servers with HTTPS that aren't in a private network, with layers that are packed with gzip or not at all.
-- `run console` has no internet, so only `system` and `system rollback` work there. With a plain `cargo xtask run`, Minux isn't signed and doesn't know an image. `system switch` works, but from then on `cargo xtask run` can't add its own versions to that disk, and says which file to delete.
+- `run console` has no internet, so only `system status` and `system rollback` work there.
+
+#### The image of KDE
+
+GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. So there are two ways to use Minux, on the same disk and with the same files:
+
+- **For every day:** `system update` in Minux, and `cargo xtask run kde --installed` to start it. That builds nothing, and starts what is on the disk.
+- **To try a change before it's merged:** `cargo xtask run kde`. That adds a version from the sources here, which starts next. `system update` goes back to the newest one from GitHub.
+
+What `cargo xtask run` builds isn't signed. It can add that to a disk that trusts a key, because whoever runs it has the disk as a file anyway. This changes nothing about the key, and images from elsewhere still need its signature.
+
+The first `system update` asks whether to trust the key. Compare what it shows with the start of the `.pub` file.
+
+The private key is the secret `SYSTEM_KEY` of the environment `prebuilt`, which only gives it to `main`, and nothing that was compiled runs where it is. Without it, the workflow publishes nothing. If the key is lost or replaced, disks that trust the old one refuse everything that comes after. The registry keeps the newest 15 versions, and each also has the name of its commit, so `system switch ghcr.io/luohoa97/minux-kde:COMMIT` gets exactly that one. The disk only takes it if it isn't older than what it had.
+
+The same by hand, for any registry:
+
+```sh
+cargo xtask pack kde kde.tar                    # the whole system as a container image
+cargo xtask sign kde.tar ~/system.key --to signed.tar
+skopeo copy --dest-compress-format gzip oci-archive:signed.tar docker://ghcr.io/you/example
+```
 
 ### Going back to an older version
 
@@ -645,7 +667,7 @@ hatpak list
 hatpak show thing.hatpak                        # what is in it, without installing it
 ```
 
-There is no central repository. Each hatpak can name the one that it gets updates from, and you can add any others:
+Everyone has [our own repository](#our-own-hatpaks) from the start, under the name `hatpak`. Each hatpak can name another one that it gets updates from, and you can add any others:
 
 ```sh
 hatpak remote add games https://example.com/programs   # you choose the name
@@ -654,6 +676,10 @@ hatpak find chess                               # which ones have it
 hatpak remote list
 hatpak remote remove games                      # once nothing from there is installed
 ```
+
+Which ones are there from the start is in `/etc/hatpak/remotes`, with their keys, and a distro can have its own file. `hatpak remote remove` works for those too, only for you, and they stay away after an update of the system.
+
+Tab in fish completes the names of programs too. It uses the lists that `find`, `install` and `update` got last, so it doesn't wait for the internet, except for up to three seconds the first time.
 
 One that came with a program is called like the end of its address. `hatpak remote add` with another name renames it.
 
@@ -703,11 +729,7 @@ If you lose the key, nobody who has your programs can get updates for them.
 
 #### Our own hatpaks
 
-The [everyday programs](#everyday-programs) are in a repository of our own, at `https://luohoa97.github.io/hatpaks`. Add it once, and then `hatpak install featherpad` finds it:
-
-```sh
-hatpak remote add hatpak https://luohoa97.github.io/hatpaks
-```
+The [everyday programs](#everyday-programs) are in a repository of our own, at `https://luohoa97.github.io/hatpaks`. Every user has it from the start, so `hatpak install featherpad` finds it.
 
 GitHub fills it. After each merge into `main`, [a workflow](.github/workflows/hatpaks.yml) builds the ones whose version isn't there yet, signs them and the list, and pushes them. The key that signs them is a secret that only `main` gets, in a job where nothing that was compiled runs.
 
@@ -764,12 +786,11 @@ cargo xtask sign example.tar ~/example.key      # makes example.tar.sig
 cargo xtask run example.tar
 ```
 
-To let others install and update it with [`system`](#updating-from-inside), put the signature into the image and push that. The signature doesn't cover itself, so this changes nothing else:
+To let others install and update it with [`system`](#updating-from-inside), push an image with the signature inside. `--to` makes that, and adds the public key too:
 
 ```sh
-printf 'FROM localhost/example\nCOPY example.tar.sig /usr/lib/minux/signature\n' >Containerfile.signed
-podman build -t ghcr.io/you/example -f Containerfile.signed .
-podman push --compression-format gzip ghcr.io/you/example
+cargo xtask sign example.tar ~/example.key --to signed.tar
+skopeo copy --dest-compress-format gzip oci-archive:signed.tar docker://ghcr.io/you/example
 ```
 
 The image has to be public. Sign each new version before you push it.
@@ -779,7 +800,7 @@ The image has to be public. Sign each new version before you push it.
 - To change the key, put the new public one in the image, and sign that version with the old key.
 - A signature covers everything in the version, and its name and date in the boot menu. Each version keeps its own on the boot partition. `sign` and `run` must be from the same version of this repository, or they may not agree on what's in it.
 - This is about updates. Someone who can write to the disk directly can still change everything, the trusted key too, because nothing checks the bootloader.
-- Minux itself, with a plain `cargo xtask run`, isn't signed.
+- Minux itself, with a plain `cargo xtask run`, isn't signed. [The image of KDE](#the-image-of-kde) on GitHub is.
 
 ## Memory
 
@@ -793,6 +814,8 @@ Services have a fixed amount of memory, which the service list says. Everything 
 - `mmap` only reserves addresses, and memory comes page by page when the program first uses it. So a program can reserve many gigabytes, as browsers do. The kernel sends a page fault back to the thread that caused it, and the C library in the same program gets the page (`user/libc/src/lazy.rs`). Files, `malloc`, stacks and a program's own code still take everything right away.
 - If nothing is left when a program first uses a page, the program ends. `mmap` refuses what is larger than all memory that's left, except with `PROT_NONE` or `MAP_NORESERVE`.
 - `mprotect` works for memory from `mmap`, and for the program's own variables if it has `memory`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
+- `mmap` of a file is a copy of it. So `MAP_SHARED` is refused for a file that the program can also write, and databases such as SQLite's then read it the normal way.
+- Locks on parts of files work with `fcntl`, between programs too (`user/files/core/src/locks.rs`). They only stop others that ask for a lock as well, and end when the program closes the file or ends. `flock` always succeeds.
 - If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
 
 ## Users
