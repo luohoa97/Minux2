@@ -356,12 +356,15 @@ index d2eca5f..3becc26 100644
  #include <QIcon>
  #include <QList>
  #include <QLocale>
-@@ -32,6 +33,11 @@
+@@ -32,6 +33,14 @@
  
  int main(int argc, char **argv)
  {
 +    // On Minux, it remembers the last ones in a directory of its own.
 +    const QByteArray own = QFile::encodeName(QDir::homePath() + QLatin1String("/.local/emojier"));
++    // The colors and fonts that the user picked are Plasma's.
++    const QByteArray plasma = QFile::encodeName(QDir::homePath() + QLatin1String("/.config/plasma"));
++    qputenv("XDG_CONFIG_DIRS", plasma + ":" + plasma + "/kdedefaults:/etc/xdg");
 +    qputenv("XDG_CONFIG_HOME", own);
 +    qputenv("XDG_STATE_HOME", own);
 +    qputenv("XDG_CACHE_HOME", own);

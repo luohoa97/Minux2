@@ -16,3 +16,6 @@ directory ~/.local/plasma/share/wallpapers
 # Which ones came from the store.
 directory ~/.local/plasma/share/knewstuff3
 directory ~/.cache/knewstuff
+# The colors and fonts, and when they change.
+directory ~/.config/plasma read
+bus hear org.kde.systemsettings

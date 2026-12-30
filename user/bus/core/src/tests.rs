@@ -200,6 +200,27 @@ fn names_have_a_queue() {
 }
 
 #[test]
+fn hearing_is_not_talking() {
+    let mut bus = Bus::new();
+    let clock = join(&mut bus, "own org.example.Clock");
+    let other = join(&mut bus, "own org.example.Other");
+    let listener = join(&mut bus, "hear org.example.Clock");
+    request(&mut bus, clock, "org.example.Clock", 0);
+    request(&mut bus, other, "org.example.Other", 0);
+    listen(&mut bus, listener, "");
+    send(&mut bus, clock, &changed());
+    assert_eq!(read(&mut bus, listener).len(), 1);
+    send(&mut bus, other, &changed());
+    assert!(!bus.has_news(listener));
+    // It can't even find it.
+    for name in ["org.example.Clock", &unique_of(clock)] {
+        assert_eq!(owner(&mut bus, listener, name), None);
+        assert!(ask(&mut bus, listener, call(name, "Time")).error.is_some());
+    }
+    assert!(!bus.has_news(clock));
+}
+
+#[test]
 fn policies_only_shrink() {
     let policy = |text| Policy::parse(text).unwrap();
     let all = policy("own org.example.*\ntalk org.other.Name");
@@ -208,6 +229,8 @@ fn policies_only_shrink() {
         "own org.example.A",
         "talk org.example.a.*",
         "talk org.other.Name",
+        "hear org.other.Name",
+        "hear org.example.*",
     ] {
         assert!(policy(text).is_within(&all), "{text}");
     }
@@ -215,6 +238,7 @@ fn policies_only_shrink() {
         "own org.other.Name",
         "talk org.other.*",
         "talk org.examples",
+        "hear org.other.*",
         "own org.exam.*",
     ] {
         assert!(!policy(text).is_within(&all), "{text}");

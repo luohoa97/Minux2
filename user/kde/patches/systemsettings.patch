@@ -1,0 +1,29 @@
+diff --git a/app/main.cpp b/app/main.cpp
+index 5b1834d5..85754854 100644
+--- a/app/main.cpp
++++ b/app/main.cpp
+@@ -22,8 +22,24 @@
+ #include "SettingsBase.h"
+ #include "kcmmetadatahelpers.h"
+ 
++#ifdef __minux__
++extern "C" void lxqt_keep_messages(void);
++#endif
++
+ int main(int argc, char *argv[])
+ {
++#ifdef __minux__
++    // KWin and Plasma's shell have the desktop's settings in here, and not beside those of
++    // other programs. This is the one program that may change them.
++    const QByteArray home = qgetenv("HOME");
++    qputenv("XDG_CONFIG_HOME", QByteArray(home + "/.config/plasma"));
++    qputenv("XDG_CONFIG_DIRS", QByteArray(home + "/.config/plasma/kdedefaults:/etc/xdg"));
++    qputenv("XDG_CACHE_HOME", QByteArray(home + "/.cache/plasma"));
++    qputenv("XDG_DATA_HOME", QByteArray(home + "/.local/plasma/share"));
++    // It can only write its messages there, and not to where they go before this.
++    lxqt_keep_messages();
++#endif
++
+     auto format = QSurfaceFormat::defaultFormat();
+     format.setOption(QSurfaceFormat::ResetNotification);
+     QSurfaceFormat::setDefaultFormat(format);

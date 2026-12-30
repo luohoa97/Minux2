@@ -1,0 +1,23 @@
+window
+memory
+picker
+directory /usr/share
+directory /usr/bin
+directory /usr/lib/qml
+directory /etc/xdg
+directory /etc/fonts
+# The desktop's settings, which are what this is for, and what belongs to them, such as the
+# color schemes that you add. Nothing else of yours.
+directory ~/.config/plasma
+directory ~/.cache/plasma
+directory ~/.local/plasma
+bus own org.kde.systemsettings
+# A second window asks the first one to open a page.
+bus talk org.kde.systemsettings
+# For the wallpaper, and which screens and desktops there are.
+bus talk org.kde.plasmashell
+bus talk org.kde.KWin
+bus talk org.kde.KWin.*
+# For the shortcuts.
+bus talk org.kde.kglobalaccel
+bus talk org.freedesktop.Notifications

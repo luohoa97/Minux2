@@ -10,3 +10,6 @@ directory ~/.local/plasma/share/applications
 directory ~/.local/plasma/share/desktop-directories
 directory ~/.local/kmenuedit
 bus own org.kde.kmenuedit
+# The colors and fonts, and when they change.
+directory ~/.config/plasma read
+bus hear org.kde.systemsettings

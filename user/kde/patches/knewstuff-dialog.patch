@@ -109,7 +109,7 @@ diff --git a/src/tools/knewstuff-dialog/main.cpp b/src/tools/knewstuff-dialog/ma
 index b76492c..a615e33 100644
 --- a/src/tools/knewstuff-dialog/main.cpp
 +++ b/src/tools/knewstuff-dialog/main.cpp
-@@ -13,11 +13,29 @@
+@@ -13,11 +13,32 @@
  #include <QApplication>
  #include <QCommandLineOption>
  #include <QCommandLineParser>
@@ -133,6 +133,9 @@ index b76492c..a615e33 100644
 +    }
 +    qputenv("TMPDIR", QFile::encodeName(own + QLatin1String("/tmp")));
 +    qputenv("XDG_CACHE_HOME", QFile::encodeName(own));
++    // The colors and fonts that the user picked are Plasma's.
++    const QByteArray plasma = QFile::encodeName(QDir::homePath() + QLatin1String("/.config/plasma"));
++    qputenv("XDG_CONFIG_DIRS", plasma + ":" + plasma + "/kdedefaults:/etc/xdg");
 +    qputenv("XDG_CONFIG_HOME", QFile::encodeName(own));
 +    qputenv("XDG_DATA_HOME", QFile::encodeName(QDir::homePath() + QLatin1String("/.local/plasma/share")));
 +

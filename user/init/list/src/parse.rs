@@ -338,6 +338,10 @@ fn read_line<'a>(
             none(rest)?;
             return set(&mut draft.when, When::LoggedIn);
         }
+        "with-user" => {
+            none(rest)?;
+            return set(&mut draft.when, When::WithUser);
+        }
         "login-screen" => {
             none(rest)?;
             return set(&mut draft.when, When::LoggedOut);

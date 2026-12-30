@@ -1248,6 +1248,68 @@ index b607ebb..bc65568 100644
      std::unique_ptr<InputEventFilter> m_screenEdgeFilter;
      std::unique_ptr<InputEventFilter> m_tabboxFilter;
      std::unique_ptr<InputEventFilter> m_globalShortcutFilter;
+diff --git a/src/kcms/common/CMakeLists.txt b/src/kcms/common/CMakeLists.txt
+index 1107f8f..bc14d7d 100644
+--- a/src/kcms/common/CMakeLists.txt
++++ b/src/kcms/common/CMakeLists.txt
+@@ -29,14 +29,3 @@ set_target_properties(kcmkwincommon PROPERTIES
+ )
+ 
+ install(TARGETS kcmkwincommon ${KDE_INSTALL_TARGETS_DEFAULT_ARGS} LIBRARY NAMELINK_SKIP)
+-
+-set(kcm_kwin4_genericscripted_SRCS genericscriptedconfig.cpp)
+-qt_add_dbus_interface(kcm_kwin4_genericscripted_SRCS ${kwin_effects_dbus_xml} kwineffects_interface)
+-add_library(kcm_kwin4_genericscripted MODULE ${kcm_kwin4_genericscripted_SRCS})
+-target_link_libraries(kcm_kwin4_genericscripted
+-    KF6::KCMUtils #KCModule
+-    KF6::I18n
+-    Qt::DBus
+-    Qt::UiTools
+-)
+-install(TARGETS kcm_kwin4_genericscripted DESTINATION ${KDE_INSTALL_PLUGINDIR}/kwin/effects/configs)
+diff --git a/src/kcms/decoration/CMakeLists.txt b/src/kcms/decoration/CMakeLists.txt
+index 208d119..f89d2b6 100644
+--- a/src/kcms/decoration/CMakeLists.txt
++++ b/src/kcms/decoration/CMakeLists.txt
+@@ -31,24 +31,7 @@ target_link_libraries(kcm_kwindecoration PRIVATE
+     Qt::DBus
+ )
+ 
+-set(kwin-applywindowdecoration_SRCS
+-    kwin-applywindowdecoration.cpp
+-    decorationmodel.cpp
+-    utils.cpp
+-)
+-
+-kconfig_add_kcfg_files(kwin-applywindowdecoration_SRCS kwindecorationsettings.kcfgc GENERATE_MOC)
+-add_executable(kwin-applywindowdecoration ${kwin-applywindowdecoration_SRCS})
+-
+-target_link_libraries(kwin-applywindowdecoration
+-    KDecoration3::KDecoration
+-    Qt::DBus
+-    KF6::I18n
+-    KF6::KCMUtils
+-)
+-
+ configure_file(window-decorations.knsrc.cmake ${CMAKE_CURRENT_BINARY_DIR}/window-decorations.knsrc)
+ 
+ install(FILES kwindecorationsettings.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})
+ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/window-decorations.knsrc DESTINATION ${KDE_INSTALL_KNSRCDIR})
+-install(TARGETS kwin-applywindowdecoration DESTINATION ${KDE_INSTALL_LIBEXECDIR})
+diff --git a/src/kcms/rules/CMakeLists.txt b/src/kcms/rules/CMakeLists.txt
+index d8ee1e0..552fb86 100644
+--- a/src/kcms/rules/CMakeLists.txt
++++ b/src/kcms/rules/CMakeLists.txt
+@@ -16,7 +16,8 @@ set(kwinrules_SRCS
+ kconfig_add_kcfg_files(kwinrules_SRCS ../../rulesettings.kcfgc)
+ kconfig_add_kcfg_files(kwinrules_SRCS ../../rulebooksettingsbase.kcfgc)
+ 
+-add_library(KWinRulesObjects STATIC ${kwinrules_SRCS})
++# So that they stay in the plugin: KWin itself has the same classes, but others.
++add_library(KWinRulesObjects OBJECT ${kwinrules_SRCS})
+ set_property(TARGET KWinRulesObjects PROPERTY POSITION_INDEPENDENT_CODE ON)
+ 
+ if (KWIN_BUILD_X11)
 diff --git a/src/main_wayland.cpp b/src/main_wayland.cpp
 index 70432da..d45b4e3 100644
 --- a/src/main_wayland.cpp

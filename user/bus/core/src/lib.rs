@@ -2,7 +2,8 @@
 //! this moves the bytes.
 //!
 //! Programs speak normal D-Bus, but there is no bus that everyone is on. Each connection comes
-//! with a list of names, from the program's file of needs. It may own some, and talk to others.
+//! with a list of names, from the program's file of needs. It may own some, talk to others, and
+//! only hear what some announce.
 //! Any other name doesn't exist for it: it can't find, call or hear it. Whoever a program
 //! contacts may also answer and call back, because that is what the program came for.
 //!
@@ -43,13 +44,14 @@ const MOST_NAMES: usize = 64;
 /// How many calls of a program can wait for an answer.
 const MOST_CALLS: usize = 1024;
 
-/// Which names a program may own, and which it may talk to. At the end of one, `.*` stands for
+/// Which names a program may own, which it may talk to, and which it only hears. At the end of one, `.*` stands for
 /// all names that start like this. `*` alone is for tools that show or call anything.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Policy {
     everything: bool,
     own: Vec<String>,
     talk: Vec<String>,
+    hear: Vec<String>,
 }
 
 fn covers(pattern: &str, name: &str) -> bool {
@@ -83,6 +85,7 @@ impl Policy {
             match what {
                 "own" => policy.own.push(name.into()),
                 "talk" => policy.talk.push(name.into()),
+                "hear" => policy.hear.push(name.into()),
                 _ => return None,
             }
         }
@@ -100,6 +103,11 @@ impl Policy {
 
     fn may_talk(&self, name: &str) -> bool {
         self.may_own(name) || self.talk.iter().any(|pattern| covers(pattern, name))
+    }
+
+    /// Whether signals from this name reach it, although it may not call it.
+    fn may_hear(&self, name: &str) -> bool {
+        self.may_talk(name) || self.hear.iter().any(|pattern| covers(pattern, name))
     }
 
     /// Whether this allows nothing that the other one doesn't. So programs can hand on only
@@ -122,6 +130,10 @@ impl Policy {
                 .talk
                 .iter()
                 .all(|name| is_in(&[&other.own, &other.talk], name))
+            && self
+                .hear
+                .iter()
+                .all(|name| is_in(&[&other.own, &other.talk, &other.hear], name))
     }
 }
 
@@ -336,6 +348,15 @@ impl Bus {
             || self.names_of(to).any(|name| program.policy.may_talk(name))
     }
 
+    /// Whether the signals of one reach the other.
+    fn may_hear(&self, to: Number, from: Number) -> bool {
+        self.may_reach(to, from)
+            || self.find(to).is_some_and(|program| {
+                let mut names = self.names_of(from);
+                names.any(|name| program.policy.may_hear(name))
+            })
+    }
+
     /// Whether a name exists for a program.
     fn may_see(&self, number: Number, name: &str) -> bool {
         if name == BUS {
@@ -460,7 +481,7 @@ impl Bus {
                 let is_from = |name: &str| self.owner(name) == Some(from);
                 program.rules.iter().any(|rule| rule.fits(signal, is_from))
             });
-            if wants && self.may_reach(to, from) {
+            if wants && self.may_hear(to, from) {
                 // If there is no room, it misses the signal.
                 self.deliver(to, signal);
             }

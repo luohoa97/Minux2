@@ -31,8 +31,8 @@ use core::{
 use rt::{
     Endpoint, Extra, Message, clock,
     compositor::{
-        CONNECT, FRAME, OK, PICTURE, POOL, RECEIVE, RING_FRAMES, Receiver, STREAM, Sender, WAKE,
-        memories_sent, program_side,
+        CONNECT, FRAME, IN_USE, OK, PICTURE, POOL, RECEIVE, RING_FRAMES, Receiver, STREAM, Sender,
+        WAKE, memories_sent, program_side,
     },
     loader::add_tables,
     object::{copy, delete, map},
@@ -80,6 +80,8 @@ pub struct Pages {
     end: Cell<u64>,
     /// Which of them are free again, as the first and how many.
     free: RefCell<Vec<(u64, u64)>>,
+    /// Those that this program is done with, but maybe not the compositor.
+    left: RefCell<Vec<(u64, u64)>>,
 }
 
 impl Drop for Pages {
@@ -129,20 +131,46 @@ impl Pages {
     /// Returns that many zeroed pages in a row.
     pub fn allocate(&self, length: usize) -> Option<*mut u8> {
         let count = (length as u64).div_ceil(FRAME_SIZE);
-        let found = {
-            let mut free = self.free.borrow_mut();
-            let range = free.iter_mut().find(|(_, length)| *length >= count);
-            range.map(|range| {
-                let first = range.0;
-                *range = (range.0 + count, range.1 - count);
-                first
-            })
-        };
+        let found = self.take(count).or_else(|| {
+            self.collect();
+            self.take(count)
+        });
         let first = match found {
             Some(first) => first,
             None => self.add_frames(count)?,
         };
         Some(self.clear(first, count))
+    }
+
+    /// Finds that many free ones in a row.
+    fn take(&self, count: u64) -> Option<u64> {
+        let mut free = self.free.borrow_mut();
+        let range = free.iter_mut().find(|(_, length)| *length >= count)?;
+        let first = range.0;
+        *range = (range.0 + count, range.1 - count);
+        Some(first)
+    }
+
+    /// Frees what the compositor is done with by now.
+    fn collect(&self) {
+        let left = self.left.take();
+        for (first, count) in left {
+            if self.is_in_use(first, count) {
+                self.left.borrow_mut().push((first, count));
+            } else {
+                self.release(first, count);
+            }
+        }
+    }
+
+    fn is_in_use(&self, first: u64, count: u64) -> bool {
+        let request = Message {
+            label: IN_USE,
+            words: [first, count, 0, 0],
+        };
+        // A compositor that doesn't know this refuses.
+        let answer = self.endpoint.call(request);
+        answer.is_ok_and(|answer| answer.label == OK && answer.words[0] != 0)
     }
 
     /// Makes that many frames in a row, and returns the first.
@@ -168,6 +196,7 @@ impl Pages {
     /// Adds zeroed pages at the end of what [`Self::allocate`] returned, if nothing else
     /// is there.
     pub fn extend(&self, start: *mut u8, old: usize, new: usize) -> bool {
+        self.collect();
         let next = self.page(start) + (old as u64).div_ceil(FRAME_SIZE);
         let count = self.page(start) + (new as u64).div_ceil(FRAME_SIZE) - next;
         let is_free = {
@@ -188,8 +217,7 @@ impl Pages {
         true
     }
 
-    /// The compositor may still show what was there. Then it shows what comes next,
-    /// but nobody else's.
+    /// Nobody uses these any more.
     fn release(&self, mut first: u64, mut count: u64) {
         let mut free = self.free.borrow_mut();
         free.retain(|&(other, length)| {
@@ -204,9 +232,10 @@ impl Pages {
         free.push((first, count));
     }
 
-    /// The opposite of [`Self::allocate`].
+    /// The opposite of [`Self::allocate`]. The compositor may still show what is there.
     pub fn give_back(&self, start: *mut u8, length: usize) {
-        self.release(self.page(start), (length as u64).div_ceil(FRAME_SIZE));
+        let range = (self.page(start), (length as u64).div_ceil(FRAME_SIZE));
+        self.left.borrow_mut().push(range);
     }
 
     pub fn page(&self, start: *mut u8) -> u64 {
@@ -278,6 +307,7 @@ impl Link {
             start: START + number * FRAMES * FRAME_SIZE,
             end: Cell::new(0),
             free: RefCell::default(),
+            left: RefCell::default(),
         };
         for _ in 0..RING_FRAMES {
             pages.add_frame().map_err(|_| Failure::NoMemory)?;
