@@ -30,6 +30,9 @@ pub const PROMPT: u64 = 1 << 62 | 2;
 pub const HOME: u64 = 1 << 62 | 3;
 /// That of a program that may only [`LOG_OUT`], see [`TO_LOG_OUT`].
 pub const LOGS_OUT: u64 = 1 << 62 | 4;
+/// That of the service that desktops ask to log out. It can do that and ask [`HERE`], and
+/// nothing else.
+pub const SESSION: u64 = 1 << 62 | 5;
 
 /// Adds to a password. The words are up to 32 bytes, the label's upper half says how many,
 /// and [`NEW`] may be set too.
@@ -62,11 +65,17 @@ pub const KEY: usize = 64;
 /// has one [`FOR_USER`] can ask for that.
 pub const TO_LOG_OUT: u64 = 8;
 
+/// Only for [`SESSION`]: returns the [`User`] who is logged in, with a number in the last word
+/// that is another one after each login. The answer is [`Answer::Unknown`] if nobody is.
+pub const HERE: u64 = 9;
+
 /// The others are for the user who is logged in. This ends their programs.
 pub const LOG_OUT: u64 = 16;
-/// Changes their own password. An empty one means none.
+/// Changes their own password. An empty one means none. If that made a recovery key for the home,
+/// it's in the words of the answer, see [`Recovery`].
 pub const SET_PASSWORD: u64 = 17;
-/// Makes a user with this name and the new password. The third word is a [`flags`].
+/// Makes a user with this name and the new password. The third word is a [`flags`]. The answer is
+/// like that to [`SET_PASSWORD`].
 pub const ADD: u64 = 18;
 /// Removes the user with this name. The third word is a [`flags`].
 pub const REMOVE: u64 = 19;
@@ -111,10 +120,13 @@ pub enum Answer {
     TooOften,
     /// The home is encrypted, so there must be a password.
     NeedsPassword,
+    /// The home needs a TPM that isn't there, or that doesn't know it. Only the recovery key
+    /// opens it.
+    NeedsRecovery,
 }
 
 impl Answer {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Done,
         Self::WrongPassword,
         Self::NotAllowed,
@@ -130,12 +142,59 @@ impl Answer {
         Self::NotConfirmed,
         Self::TooOften,
         Self::NeedsPassword,
+        Self::NeedsRecovery,
     ];
 
     pub fn new(label: u64) -> Self {
         let mut all = Self::ALL.into_iter();
         all.find(|answer| *answer as u64 == label)
             .unwrap_or(Self::NotAllowed)
+    }
+}
+
+/// Opens an encrypted home without the TPM, and in place of the password wherever that's asked
+/// for. It's random, and someone sees it only once, to write it down.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Recovery(pub [u8; 16]);
+
+impl Recovery {
+    /// How long its text is.
+    pub const LENGTH: usize = 39;
+
+    /// Eight groups of four hexadecimal digits, with a `-` between them.
+    pub fn text(&self) -> [u8; Self::LENGTH] {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let mut text = [b'-'; Self::LENGTH];
+        for (i, byte) in self.0.iter().enumerate() {
+            let at = i * 2 + i / 2;
+            text[at] = DIGITS[usize::from(byte >> 4)];
+            text[at + 1] = DIGITS[usize::from(byte & 15)];
+        }
+        text
+    }
+
+    /// Reads one as people type it: also with capital letters, spaces, or without any `-`.
+    pub fn read(text: &[u8]) -> Option<Self> {
+        let mut key = [0; 16];
+        let mut count = 0;
+        for c in text.iter().filter(|c| !b"- ".contains(c)) {
+            let digit = char::from(*c).to_digit(16)? as u8;
+            let byte = key.get_mut(count / 2)?;
+            *byte = *byte << 4 | digit;
+            count += 1;
+        }
+        (count == 32).then_some(Self(key))
+    }
+
+    pub fn words(&self) -> [u64; 4] {
+        let whole = u128::from_le_bytes(self.0);
+        [whole as u64, (whole >> 64) as u64, 1, 0]
+    }
+
+    /// Nothing if there is none in the words.
+    pub fn from_words([a, b, is_there, _]: [u64; 4]) -> Option<Self> {
+        let whole = u128::from(a) | u128::from(b) << 64;
+        (is_there == 1).then_some(Self(whole.to_le_bytes()))
     }
 }
 
@@ -258,3 +317,6 @@ pub const BEGIN: u64 = 16;
 pub const END: u64 = 17;
 /// Returns the user who is logged in, or no name.
 pub const WHO: u64 = 18;
+
+#[cfg(test)]
+mod tests;

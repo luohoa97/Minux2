@@ -1,13 +1,7 @@
 window
 memory
-directory /usr/share/fonts
-directory /etc/fonts
-# The look from the settings.
-directory /etc/xdg
-directory ~/.config/lxqt read
-directory /usr/share/icons
-# Its settings, and what you calculated.
-directory ~/.config/SpeedCrunch
-directory ~/.local/share/SpeedCrunch
+directory /usr/share/fonts read
+directory /etc/fonts read
+directory /usr/share/icons read
 # To save or load a session.
 picker

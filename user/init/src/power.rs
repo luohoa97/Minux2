@@ -52,6 +52,13 @@ pub fn find() -> Option<Power> {
     Some(power)
 }
 
+/// Which page has the registers of the TPM, if the firmware says that there is one.
+pub fn find_tpm() -> Option<u64> {
+    let start = firmware_tables(init::REGISTERS).ok()?;
+    let address = acpi::find_tpm(start, &mut Firmware)?;
+    Some(address / FRAME_SIZE)
+}
+
 /// Whether someone pressed the button since the last time.
 pub fn was_pressed(power: &Power) -> Result<bool, Error> {
     let Some((happened, _)) = power.button else {
