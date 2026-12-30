@@ -74,6 +74,8 @@ impl<'a> Installed<'a> {
 /// hash of its address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Remote<'a> {
+    /// What the user calls it. Without a name, that's its address.
+    pub name: &'a str,
     pub url: &'a str,
     /// Remembered from the first time.
     pub key: [u8; 32],
@@ -85,11 +87,16 @@ pub struct Remote<'a> {
 impl<'a> Remote<'a> {
     pub fn parse(text: &'a str) -> Option<Self> {
         let mut lines = text.strip_suffix("\nend\n")?.lines();
-        let remote = Self {
+        let mut remote = Self {
+            name: "",
             url: value(&mut lines, "url")?,
             key: from_hex(value(&mut lines, "key")?)?,
             number: value(&mut lines, "number")?.parse().ok()?,
             title: value(&mut lines, "title")?,
+        };
+        remote.name = match lines.next() {
+            None => remote.url,
+            Some(line) => line.strip_prefix("name ").filter(|name| is_name(name))?,
         };
         let fits = repository_url(remote.url) == Some(remote.url)
             && is_text(remote.title)
@@ -99,9 +106,36 @@ impl<'a> Remote<'a> {
 
     pub fn text(&self) -> String {
         let Self {
-            url, number, title, ..
+            name,
+            url,
+            number,
+            title,
+            ..
         } = self;
         let key = to_hex(&self.key);
-        format!("url {url}\nkey {key}\nnumber {number}\ntitle {title}\nend\n")
+        let name = match name == url {
+            true => String::new(),
+            false => format!("name {name}\n"),
+        };
+        format!("url {url}\nkey {key}\nnumber {number}\ntitle {title}\n{name}end\n")
     }
+
+    /// Whether the user means this one, by its name or its address.
+    pub fn is_called(&self, word: &str) -> bool {
+        self.name == word || repository_url(word) == Some(self.url)
+    }
+}
+
+/// A name for a repository that nobody gave one: the end of its address, or else its host.
+pub fn name_for(url: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let rest = url.strip_prefix("https://").unwrap_or(url);
+    let mut parts = [rest.rsplit('/').next(), rest.split('/').next()].into_iter();
+    let name = parts.find_map(|part| part.map(str::to_lowercase).filter(|part| is_name(part)));
+    let Some(name) = name else {
+        return url.into();
+    };
+    let others = (2..100).map(|i| format!("{name}-{i}"));
+    let mut all = core::iter::once(name.clone()).chain(others);
+    let free = all.find(|name| is_name(name) && !is_taken(name));
+    free.unwrap_or_else(|| url.into())
 }

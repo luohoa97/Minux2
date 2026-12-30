@@ -1,0 +1,39 @@
+name: Prebuilt
+
+# Builds KDE, LXQt with its programs, and GTK, so that `cargo xtask` can download them.
+# xtask/src/prebuilt.rs says what is in a build.
+#
+# This never runs for pull requests: whoever can start it can only be someone who can push
+# here. Only runs on `main` get the key that signs builds, because the environment
+# `prebuilt` is only for that branch.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "kernel/**"
+      - "kcore/**"
+      - "image/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  group:
+    # Each is on its own, so that a quick one doesn't wait for KDE.
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [kde, lxqt, gtk]
+    # One at a time, and then only for the newest commit. Nothing stops one that runs, or
+    # none would ever finish on a busy day.
+    concurrency:
+      group: prebuilt-${{ matrix.group }}-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    uses: ./.github/workflows/prebuilt-group.yml
+    with:
+      group: ${{ matrix.group }}
+    secrets: inherit

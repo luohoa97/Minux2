@@ -32,7 +32,8 @@
 //!
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
-//! `ask-for-files`, `ask-for-others`, `bus RULES`, `restart`, `power`, `accounts`, `log-in`, `confirm`,
+//! `ask-for-files`, `ask-for-others`, `bus RULES`, `restart`, `stop`, `power`, `accounts`,
+//! `log-in`, `confirm`,
 //! `sessions`, `home-key`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading; in a service with `user`, a path
 //! can be `~` or start with `~/`, for the user's home), `network RULES`,
@@ -52,11 +53,13 @@
 
 mod check;
 mod parse;
+mod stop;
 #[cfg(test)]
 mod tests;
 
 pub use check::check;
 pub use parse::{MAX_NAME, Problem, Storage, parse};
+pub use stop::{Set, are_partners, can_start_again, needing};
 
 /// The programs that are part of init, so an image always has them.
 pub const INSIDE: [&str; 19] = [
@@ -94,6 +97,11 @@ pub const FILES: &str = "files";
 pub const NETWORK: &str = "network";
 /// The role of the one that shows windows.
 pub const COMPOSITOR: &str = "compositor";
+/// The role of the one that others only wait for, so that their windows open in front of it.
+/// They never call it.
+pub const PANEL: &str = "panel";
+/// Whoever has this drives the keyboard.
+const KEYBOARD_INTERRUPT: Extra = Extra::Interrupt(1);
 /// The role of the one that plays sound.
 pub const SOUND: &str = "sound";
 /// The role of the one that asks people for files.
@@ -175,6 +183,9 @@ pub enum Extra<'a> {
     Services,
     /// Restarting services, but none that keeps files.
     Restart,
+    /// Stopping services until someone starts them again, and that too. None that keeps files,
+    /// and none that every shell needs.
+    Stop,
     /// Turning the computer off, or restarting it.
     Power,
     /// The registers of a virtio device of a `virtio::kind`. The number says how many

@@ -72,6 +72,12 @@ impl List {
         self.0[i].state.store(state as u32, Ordering::Release);
     }
 
+    /// The names of those whose bits are set.
+    pub fn names(&self, set: u64) -> impl Iterator<Item = &str> {
+        let all = self.iter().enumerate();
+        all.filter_map(move |(i, (name, ..))| (set & 1 << i != 0).then_some(name))
+    }
+
     /// The name of every service, its state and how often it was restarted.
     pub fn iter(&self) -> impl Iterator<Item = (&str, State, u32)> {
         self.0.iter().filter_map(|entry| {
@@ -122,6 +128,9 @@ impl Programs {
 pub const RESTART: u64 = 1;
 pub const POWER_OFF: u64 = 2;
 pub const REBOOT: u64 = 3;
+/// These two need the same capability, but not the one for [`RESTART`].
+pub const STOP: u64 = 4;
+pub const START: u64 = 5;
 
 /// What init answers. It does what it was asked for only after that, because the one
 /// who asked could end with it.
@@ -133,7 +142,7 @@ pub enum Answer {
     NotAllowed,
     /// There is no such service.
     Unknown,
-    /// It doesn't run, so it can't restart.
+    /// It doesn't run, so it can't restart or stop.
     NotRunning,
     /// Open files are only safe while it runs.
     Needed,
@@ -141,6 +150,14 @@ pub enum Answer {
     Impossible,
     /// All programs have their memory from it, so all of them would end.
     InUse,
+    /// It already runs, so it can't start.
+    Running,
+    /// It isn't stopped, and starts once it can.
+    Waiting,
+    /// It ended too often, or its device didn't stop. Nothing brings that back.
+    GivenUp,
+    /// Nobody could start it again, because every shell would end with it.
+    LastShell,
 }
 
 /// The name as init compares it.
@@ -152,15 +169,26 @@ pub fn short(name: &str) -> [u8; NAME] {
 }
 
 fn ask(init: Endpoint, message: Message) -> Result<Answer, Error> {
-    Ok(match init.call(message)?.label {
+    ask_more(init, message).map(|(answer, _)| answer)
+}
+
+/// Also returns the services that the answer is about, see [`List::names`].
+fn ask_more(init: Endpoint, message: Message) -> Result<(Answer, u64), Error> {
+    let reply = init.call(message)?;
+    let answer = match reply.label {
         0 => Answer::Done,
         1 => Answer::NotAllowed,
         2 => Answer::Unknown,
         3 => Answer::NotRunning,
         4 => Answer::Needed,
         6 => Answer::InUse,
+        7 => Answer::Running,
+        8 => Answer::Waiting,
+        9 => Answer::GivenUp,
+        10 => Answer::LastShell,
         _ => Answer::Impossible,
-    })
+    };
+    Ok((answer, reply.words[0]))
 }
 
 /// Asks init to restart a service, with the capability called
@@ -176,6 +204,26 @@ pub fn restart(init: Endpoint, name: &str) -> Result<Answer, Error> {
             words: words(&short(name)),
         },
     )
+}
+
+/// Asks init to stop a service until someone starts it, with the capability called
+/// [`STOP`](crate::shell::STOP). Also returns which others end with it.
+pub fn stop(init: Endpoint, name: &str) -> Result<(Answer, u64), Error> {
+    ask_about(init, STOP, name)
+}
+
+/// Asks init to start a service that is stopped, with the same capability. Also returns
+/// which stopped ones it has to wait for.
+pub fn start(init: Endpoint, name: &str) -> Result<(Answer, u64), Error> {
+    ask_about(init, START, name)
+}
+
+fn ask_about(init: Endpoint, label: u64, name: &str) -> Result<(Answer, u64), Error> {
+    if name.len() > NAME {
+        return Ok((Answer::Unknown, 0));
+    }
+    let words = words(&short(name));
+    ask_more(init, Message { label, words })
 }
 
 /// Asks init for [`POWER_OFF`] or [`REBOOT`], with the capability called

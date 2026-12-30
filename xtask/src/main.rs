@@ -14,6 +14,7 @@ mod libraries;
 mod lxqt;
 mod network;
 mod oci;
+mod prebuilt;
 mod programs;
 mod qt;
 mod recipes;
@@ -25,7 +26,7 @@ mod versions;
 mod zone;
 
 use clap::Parser;
-use cli::{Cli, Mode, Task, What};
+use cli::{Cli, Mode, Prebuilt, Task, What};
 use disk::Entry;
 use distro::Distro;
 use network::Wire;
@@ -840,6 +841,50 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // A stopped service only starts when someone says so.
+        name: "fish-service-stop",
+        options: ONE_SERIAL,
+        network: Wire::Fake,
+        system: true,
+        output: &[
+            "init: netcard finished: someone stopped it",
+            "init: started netcard",
+            "net: the card is back",
+            "init: fish finished: ",
+            "init: all done",
+        ],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("set kept still here; service stop files\r"),
+            Serial("service: files could get lost without it"),
+            Type("service stop memory\r"),
+            Serial("all of them would end"),
+            // Fish has something of that one.
+            Type("service stop net\r"),
+            Serial("service: no working shell would be left to start it again\r\n"),
+            Type("service start netcard\r"),
+            Serial("service: it already runs\r\n"),
+            Type("service stop netcard\r"),
+            Serial("stopping netcard\r\n"),
+            Log("init: netcard finished: someone stopped it"),
+            // Long enough for init to look after all of them a few times.
+            Type("sleep 4; service | command grep netcard\r"),
+            Serial("netcard          stopped\r\n"),
+            Type("service stop netcard; service restart netcard\r"),
+            Serial("service: it isn't running\r\n"),
+            Serial("service: it isn't running\r\n"),
+            Type("service start netcard\r"),
+            Serial("starting netcard\r\n"),
+            Log("net: the card is back"),
+            Type("echo $kept; ping -c 1 example.com\r"),
+            Serial("still here\r\n"),
+            Serial("1 sent, 1 answered\r\n"),
+            Type("exit\r"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "c-network",
         options: "exit argument=34",
         network: Wire::Fake,
@@ -1065,6 +1110,47 @@ const TESTS: &[Test] = &[
             // All of them don't fit in the window.
             Keys("s e r v i c e spc shift-backslash spc h e a d ret"),
             Terminal(489, 159, "\ncompositor       running\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // The panel needs the launcher, and the terminal needs neither.
+        name: "service-stop-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &[
+            "init: panel finished: it needs launcher",
+            "init: launcher finished: someone stopped it",
+            "init: launcher is ready",
+            "init: panel is ready",
+        ],
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("s e r v i c e spc s t o p spc l a u n c h e r ret"),
+            Terminal(
+                489,
+                159,
+                "stopping launcher\nthese need it, so they stop too: panel\n",
+            ),
+            Log("init: launcher finished"),
+            Keys("s e r v i c e spc s t o p spc g p u ret"),
+            Terminal(
+                489,
+                159,
+                "service: no working shell would be left to start it again",
+            ),
+            Keys("s e r v i c e spc s t a r t spc l a u n c h e r ret"),
+            Log("init: launcher is ready"),
+            Log("init: panel is ready"),
+            // The pointer is still on the button.
+            Point(600, 750),
+            Pixel(20, 20, 0x55_55_55),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2909,8 +2995,8 @@ const TESTS: &[Test] = &[
             Type("hatpak install hop-1.hatpak\r"),
             Serial("hop 1 is installed already\r\n"),
             // Someone else can't replace it, also if their version is newer.
-            Type("hatpak remote add https://example.com/bad/\r"),
-            Serial("Added Bad programs from https://example.com/bad, with 1 program\r\n"),
+            Type("hatpak remote add bad https://example.com/bad/\r"),
+            Serial("Added bad: Bad programs from https://example.com/bad, with 1 program\r\n"),
             Type("hatpak install -y https://example.com/bad/hop-3.hatpak; echo c $status\r"),
             Serial("another program called hop is installed"),
             Serial("c 1\r\n"),
@@ -2927,15 +3013,34 @@ const TESTS: &[Test] = &[
             Serial("this hop is older than version 2, which is installed\r\n"),
             Type("hatpak list; hatpak find JUMP\r"),
             Serial("hop\t2\thttps://example.com/programs\r\n"),
-            Serial("jump\t1\tJumps\thttps://example.com/programs\r\n"),
+            Serial("jump\t1\tJumps\tprograms\r\n"),
+            // The one that came with a program can get another name.
+            Type(
+                "hatpak remote add bad https://example.com/programs; hatpak remote add good https://example.com/programs; hatpak remote list\r",
+            ),
+            Serial("you call https://example.com/bad bad already\r\n"),
+            Serial(
+                "Added good: Good programs from https://example.com/programs, with 2 programs\r\n",
+            ),
+            Serial("bad\thttps://example.com/bad\tBad programs\t"),
+            Serial("good\thttps://example.com/programs\tGood programs\t"),
+            Type("hatpak install -y good jump; hatpak install bad jump; hatpak install new jump\r"),
+            Serial("Installed jump 1. Type jump to start it\r\n"),
+            Serial("bad has no jump\r\n"),
+            Serial("you have no repository called new."),
+            Type("hatpak remote remove good\r"),
+            Serial("hop gets its updates from there. First: hatpak remove hop\r\n"),
             Type("hatpak install hop; hatpak remove hop; hop; echo d $status\r"),
             Serial("more than one repository has hop. Choose one:\r\n"),
+            Serial("hatpak install bad hop\r\nhatpak install good hop\r\n"),
             Serial("Removed hop."),
             Serial("d 127\r\n"),
             // It says that it belongs to a repository whose key is known.
             Type("hatpak install -y https://example.com/bad/hop-3.hatpak; hatpak list; echo e\r"),
             Serial("https://example.com/programs, but someone else signed it\r\n"),
             Serial("e\r\n"),
+            Type("hatpak remove jump; hatpak remote remove bad; hatpak remote | wc -l\r"),
+            Serial("Removed bad\r\n1\r\n"),
             Type("ls ~/.local/hatpak/{bin,programs,new} | wc -l; exit\r"),
         ],
         network: Wire::Fake,
@@ -5070,6 +5175,7 @@ const TESTS: &[Test] = &[
             Type("service --help\r"),
             Serial("Usage: service [OPTIONS] [COMMAND]\r\n"),
             Serial("  restart  End a service and start it again\r\n"),
+            Serial("  stop     End a service, and all that need it, until you start it again\r\n"),
             Serial("\x1b]133;D;0"),
             Type("poweroff --now\r"),
             Serial("poweroff: unexpected argument '--now' found\r\n"),
@@ -5093,6 +5199,8 @@ const TESTS: &[Test] = &[
             Serial("--manages\tThey may add and remove users, too\r\n"),
             Type("complete -C 'service '; complete -C 'service restart netc'\r"),
             Serial("restart\tEnd a service and start it again\r\n"),
+            Serial("netcard\trunning\r\n"),
+            Type("complete -C 'service stop netc'\r"),
             Serial("netcard\trunning\r\n"),
             Type("complete -C 'ping -'; complete -C 'printenv HOM'; complete -C 'reboot '\r"),
             Serial("-c\tHow often to ask\r\n"),
@@ -5257,7 +5365,12 @@ fn main() -> ExitCode {
         Task::Build => {
             normal_image("minux", WESTON_OPTIONS).map(|(disk, _)| println!("{}", disk.display()))
         }
-        Task::Run { what, gpu } => match what {
+        Task::Run {
+            what,
+            gpu,
+            no_build: true,
+        } => run_last(&what, (cores, gpu)),
+        Task::Run { what, gpu, .. } => match what {
             What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
             What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
             What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
@@ -5306,6 +5419,20 @@ fn main() -> ExitCode {
         } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
             .map(|path| println!("{}", path.display())),
         Task::Gtk => gtk::build(),
+        Task::Prebuilt { what } => match what {
+            Prebuilt::Name { group } => prebuilt::group(&group)
+                .and_then(prebuilt::current_name)
+                .map(|name| println!("{name}")),
+            Prebuilt::Pack { group, directory } => prebuilt::group(&group)
+                .and_then(|group| prebuilt::pack(group, &directory))
+                .map(|path| println!("{}", path.display())),
+            Prebuilt::Describe { group, directory } => prebuilt::group(&group)
+                .and_then(|group| prebuilt::describe(group, &directory))
+                .map(|path| println!("{}", path.display())),
+            Prebuilt::Sign { file, key } => {
+                prebuilt::sign(&file, &key).map(|path| println!("{}", path.display()))
+            }
+        },
         Task::Recipes {
             names,
             list,
@@ -5551,6 +5678,30 @@ fn run_distro(file: &Path, hardware: Hardware) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
     let disk = root().join(format!("disk-{}.img", distro_name(file)?));
     start(&system, versions, options, &disk, hardware)
+}
+
+/// Starts what is there from the last time.
+fn run_last(what: &What, hardware: Hardware) -> Result<()> {
+    let What::Mode(mode) = what else {
+        return Err("--no-build is only for what's built here, not for distros".into());
+    };
+    let (name, options) = match mode {
+        Mode::Weston => ("minux", WESTON_OPTIONS),
+        Mode::Labwc => ("minux-labwc", LABWC_OPTIONS),
+        Mode::Easton => ("minux-easton", EASTON_OPTIONS),
+        Mode::Console => ("minux-console", CONSOLE_OPTIONS),
+        Mode::Headless => ("minux-headless", HEADLESS_OPTIONS),
+        Mode::Blood => ("minux-blood", BLOOD_OPTIONS),
+        Mode::Qt => ("minux-qt", WESTON_OPTIONS),
+        Mode::Lxqt => ("minux-lxqt", WESTON_OPTIONS),
+        Mode::Gtk => ("minux-gtk", WESTON_OPTIONS),
+        Mode::Kde => ("minux-kde", WESTON_OPTIONS),
+    };
+    let system = root().join(format!("target/images/{name}.img"));
+    if !system.exists() {
+        return Err("this wasn't built yet, so run it once without --no-build".into());
+    }
+    start(&system, 1, options, &root().join("disk.img"), hardware)
 }
 
 fn start(
@@ -7552,6 +7703,7 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
                 .arg(dir),
         )?;
     }
+    prebuilt::keep(&archive, url, sha256)?;
     fs::remove_file(archive)?;
     fs::write(done, "")?;
     Ok(dir.into())

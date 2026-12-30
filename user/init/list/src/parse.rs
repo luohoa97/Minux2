@@ -417,6 +417,7 @@ fn read_line<'a>(
                 "ask-for-files" => Extra::AskForFiles,
                 "ask-for-others" => Extra::AskForOthers,
                 "restart" => Extra::Restart,
+                "stop" => Extra::Stop,
                 "power" => Extra::Power,
                 "accounts" => Extra::Accounts,
                 "log-in" => Extra::LogIn,

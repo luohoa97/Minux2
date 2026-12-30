@@ -28,7 +28,9 @@ use alloc::{
 use commands::{Hatpak, HatpakAction, RemoteAction};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use files::{Result, exists};
-use hatpak_core::{About, Installed, Item, Remote, entry, is_name, repository_url, to_hex};
+use hatpak_core::{
+    About, Installed, Item, Remote, entry, is_name, name_for, repository_url, to_hex,
+};
 use minux_libc::{
     internet::use_network,
     text::{self, Text},
@@ -105,6 +107,11 @@ impl Command {
     /// Whether all of it worked.
     fn run(&self, action: &HatpakAction) -> Result<bool> {
         match action {
+            HatpakAction::Install {
+                what,
+                program: Some(program),
+                ..
+            } => self.install_from(what, program),
             HatpakAction::Install { what, .. } => self.install(what),
             HatpakAction::Show { icon: true, file } => self.show_icon(file),
             HatpakAction::Show { icon: false, file } => self.show(file),
@@ -112,13 +119,15 @@ impl Command {
             HatpakAction::Remove { names } => self.remove(names.as_slice()),
             HatpakAction::List => self.list(),
             HatpakAction::Find { word } => self.find(word.unwrap_or_default()),
-            HatpakAction::Remote { action: None } => self.list_remotes(),
             HatpakAction::Remote {
-                action: Some(RemoteAction::Add { address }),
-            } => self.add_remote(address),
+                action: None | Some(RemoteAction::List),
+            } => self.list_remotes(),
             HatpakAction::Remote {
-                action: Some(RemoteAction::Remove { address }),
-            } => self.remove_remote(address),
+                action: Some(RemoteAction::Add { name, address }),
+            } => self.add_remote(name, address),
+            HatpakAction::Remote {
+                action: Some(RemoteAction::Remove { name }),
+            } => self.remove_remote(name),
         }
     }
 
@@ -152,18 +161,44 @@ impl Command {
             .collect();
         match found[..] {
             [] => Err(format!("none of your repositories has {what}")),
-            [(fetched, item)] => {
-                let from = item.url(&fetched.url);
-                self.download_item(fetched, &item, |package| self.install_new(package, &from))
-            }
+            [(fetched, item)] => self.install_item(fetched, &item),
             _ => {
                 self.complain(&format!("more than one repository has {what}. Choose one:"));
                 for (fetched, item) in found {
-                    self.say(&format!("hatpak install {}/{}\n", fetched.url, item.file));
+                    self.say(&format!("hatpak install {} {}\n", fetched.name, item.name));
                 }
                 Ok(false)
             }
         }
+    }
+
+    /// Installs a program from this repository, and doesn't ask the others.
+    fn install_from(&self, repository: &str, program: &str) -> Result<bool> {
+        self.store.clean_up()?;
+        let text = self.find_remote(repository)?.ok_or_else(|| {
+            format!(
+                "you have no repository called {repository}. To add one: \
+                 hatpak remote add {repository} https://..."
+            )
+        })?;
+        let remote = Remote::parse(&text).expect("the store checked it");
+        let fetched = self.fetch(remote.url, Some(&remote))?;
+        let list = fetched.list();
+        let item = list
+            .find(program)
+            .ok_or_else(|| format!("{repository} has no {program}"))?;
+        self.install_item(&fetched, item)
+    }
+
+    fn install_item(&self, fetched: &Fetched, item: &Item) -> Result<bool> {
+        let from = item.url(&fetched.url);
+        self.download_item(fetched, item, |package| self.install_new(package, &from))
+    }
+
+    /// The repository with this name or address.
+    fn find_remote(&self, word: &str) -> Result<Option<String>> {
+        let mut all = self.store.remotes()?.into_iter();
+        Ok(all.find(|text| Remote::parse(text).is_some_and(|remote| remote.is_called(word))))
     }
 
     /// Installs a program that the user named. `from` is a file or an address.
@@ -201,7 +236,13 @@ impl Command {
                 }
             }
             if let (Some(url), false) = (about.repository, is_known) {
+                let all = self.store.remotes()?;
+                let is_taken = |name: &str| {
+                    all.iter()
+                        .any(|text| Remote::parse(text).unwrap().name == name)
+                };
                 self.store.save_remote(&Remote {
+                    name: &name_for(url, is_taken),
                     url,
                     key: package.key,
                     number: 0,
@@ -374,7 +415,7 @@ impl Command {
         if remotes.is_empty() {
             return Err(
                 "you have no repositories yet. A program can bring its own, or add one \
-                        with: hatpak remote add https://..."
+                        with: hatpak remote add NAME https://..."
                     .into(),
             );
         }
@@ -447,6 +488,7 @@ impl Command {
             let remote = remote.as_deref().and_then(Remote::parse);
             // Even without that, only the same people can update their program.
             let known = remote.unwrap_or(Remote {
+                name: url,
                 url,
                 key: old.key,
                 number: 0,
@@ -516,7 +558,7 @@ impl Command {
                         summary,
                         ..
                     } = item;
-                    self.say(&format!("{name}\t{version}\t{summary}\t{}\n", fetched.url));
+                    self.say(&format!("{name}\t{version}\t{summary}\t{}\n", fetched.name));
                 }
             }
         }
@@ -526,24 +568,39 @@ impl Command {
     fn list_remotes(&self) -> Result<bool> {
         for text in self.store.remotes()? {
             if let Some(Remote {
-                url, key, title, ..
+                name,
+                url,
+                key,
+                title,
+                ..
             }) = Remote::parse(&text)
             {
-                self.say(&format!("{url}\t{title}\t{}\n", short(&key)));
+                self.say(&format!("{name}\t{url}\t{title}\t{}\n", short(&key)));
             }
         }
         Ok(true)
     }
 
-    fn add_remote(&self, url: &str) -> Result<bool> {
+    fn add_remote(&self, name: &str, url: &str) -> Result<bool> {
+        if !is_name(name) {
+            return Err(format!(
+                "{name:?} can't be a repository's name. Use small letters, digits, - and ."
+            ));
+        }
         let url = repository_url(url)
             .ok_or_else(|| format!("{url}: a repository's address starts with https://"))?;
+        let other = self.find_remote(name)?;
+        let other = other.as_deref().and_then(Remote::parse);
+        if let Some(other) = other.filter(|other| other.url != url) {
+            return Err(format!("you call {} {name} already", other.url));
+        }
         let known = self.store.read_remote(url)?;
-        let fetched = self.fetch(url, known.as_deref().and_then(Remote::parse).as_ref())?;
+        let mut fetched = self.fetch(url, known.as_deref().and_then(Remote::parse).as_ref())?;
+        fetched.name = name.into();
         self.store.save_remote(&fetched.remote())?;
         let count = fetched.list().items.len();
         self.say(&format!(
-            "Added {} from {url}, with {count} program{}\nSigned with the key {}\n",
+            "Added {name}: {} from {url}, with {count} program{}\nSigned with the key {}\n",
             fetched.title,
             if count == 1 { "" } else { "s" },
             short(&fetched.key)
@@ -551,11 +608,15 @@ impl Command {
         Ok(true)
     }
 
-    fn remove_remote(&self, url: &str) -> Result<bool> {
-        let url = repository_url(url).unwrap_or(url);
-        if self.store.read_remote(url).is_ok_and(|text| text.is_none()) {
-            return Err(format!("{url} isn't one of your repositories"));
-        }
+    fn remove_remote(&self, word: &str) -> Result<bool> {
+        let found = self.find_remote(word)?;
+        // One that is damaged only has its address.
+        let url = match found.as_deref().and_then(Remote::parse) {
+            Some(remote) => remote.url,
+            None => repository_url(word)
+                .filter(|url| self.store.read_remote(url).is_err())
+                .ok_or_else(|| format!("{word} isn't one of your repositories"))?,
+        };
         for name in self.store.names()? {
             let text = self.store.read(&name)?.unwrap_or_default();
             if Installed::parse(&name, &text).is_some_and(|i| i.repository == Some(url)) {
@@ -565,7 +626,7 @@ impl Command {
             }
         }
         self.store.remove_remote(url)?;
-        self.say(&format!("Removed {url}\n"));
+        self.say(&format!("Removed {word}\n"));
         Ok(true)
     }
 }

@@ -352,3 +352,93 @@ fn too_much_is_an_error() {
     assert!(read(&format!("{text}{}", "log\n".repeat(MAX_EXTRAS + 1))).is_err());
     assert!(read(&format!("{text}{}", "log\n".repeat(1000))).is_err());
 }
+
+/// The places of these services, as a set.
+fn set(services: &[Service], names: &[&str]) -> Set {
+    let place = |name: &&str| services.iter().position(|s| s.name == *name).unwrap();
+    names.iter().map(place).fold(0, |set, i| set | 1 << i)
+}
+
+const STOPPING: &str = "\
+service names\nprogram names\nframes 64\nkeep answering
+service ps2\nprogram keyboard\nframes 64\nuse compositor weston\ninterrupt 1\nkeep running
+service weston\nprogram weston\nframes 64\ncalls gpu\nkeep answering
+service gpu\nprogram gpu\nframes 64\nkeep answering
+service net\nprogram net\nframes 64\nkeep answering
+service netcard\nprogram netcard\nframes 64\nuse network net\nkeep answering
+service launcher\nprogram launcher\nframes 64\nuse compositor weston\nkeep running
+service panel\nprogram panel\nframes 64\nuse compositor weston\nuse launcher launcher\nkeep running
+service terminal\nprogram terminal\nframes 64\nuse compositor weston\nuse panel panel\nkeep when-asked
+service fish\nprogram fish\nframes 64\nuse console terminal\nuse network net\nstop\nkeep when-asked
+service terminal-2\nprogram terminal\nframes 64\nuse compositor weston\nuse panel panel\nkeep when-asked
+service fish-2\nprogram fish\nframes 64\nuse console terminal-2\nstop\nkeep when-asked
+";
+
+#[test]
+fn knows_what_stops_together() {
+    let mut storage = Storage::new();
+    let services = parse(STOPPING, &mut storage).unwrap();
+    let place = |name| services.iter().position(|s| s.name == name).unwrap();
+    for (name, expected) in [
+        ("netcard", &["netcard"][..]),
+        // The terminal has no use without its shell, but the other one goes on.
+        ("net", &["net", "netcard", "fish", "terminal"]),
+        // Terminals only wait for the panel.
+        ("launcher", &["launcher", "panel"]),
+        ("fish", &["fish", "terminal"]),
+        ("gpu", &["gpu"]),
+    ] {
+        let found = needing(services, place(name));
+        assert_eq!(found, set(services, expected), "{name}");
+    }
+    assert_eq!(needing(services, 0), (1 << services.len()) - 1);
+}
+
+#[test]
+fn knows_whether_a_shell_is_left() {
+    let mut storage = Storage::new();
+    let services = parse(STOPPING, &mut storage).unwrap();
+    let all = (1 << services.len()) - 1;
+    let without = |running, name| {
+        let i = services.iter().position(|s| s.name == name).unwrap();
+        can_start_again(services, running & !needing(services, i))
+    };
+    for name in ["net", "netcard", "launcher", "fish", "terminal-2"] {
+        assert!(without(all, name), "{name}");
+    }
+    // Without these, nobody sees or reaches any shell.
+    for name in ["names", "weston", "gpu", "ps2"] {
+        assert!(!without(all, name), "{name}");
+    }
+    // The second shell isn't open.
+    let one = all & !set(services, &["terminal-2", "fish-2"]);
+    assert!(without(one, "netcard") && !without(one, "net") && !without(one, "fish"));
+}
+
+#[test]
+fn keeps_a_shell_on_the_desktop() {
+    let mut storage = Storage::new();
+    let services = parse(include_str!("../../weston.services"), &mut storage).unwrap();
+    let closed = [
+        "terminal-2",
+        "fish-2",
+        "terminal-3",
+        "fish-3",
+        "terminal-4",
+        "fish-4",
+        "login",
+        "home",
+    ];
+    let running = (1 << services.len()) - 1 & !set(services, &closed);
+    let can_stop = |name: &&str| {
+        let i = services.iter().position(|s| s.name == *name).unwrap();
+        can_start_again(services, running & !needing(services, i))
+    };
+    assert!(can_start_again(services, running));
+    for name in ["netcard", "soundcard", "panel", "launcher"] {
+        assert!(can_stop(&name), "{name}");
+    }
+    for name in ["net", "sound", "compositor", "gpu", "ps2", "terminal"] {
+        assert!(!can_stop(&name), "{name}");
+    }
+}
