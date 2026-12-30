@@ -145,6 +145,15 @@ impl Command {
     }
 
     fn install(&self, what: &str) -> Result<bool> {
+        let answer = match what {
+            "redox" => "no\n",
+            "systemd" => "we talked about this\n",
+            _ => "",
+        };
+        if !answer.is_empty() {
+            self.say(answer);
+            return Ok(false);
+        }
         self.store.clean_up()?;
         if what.starts_with("https://") {
             return self.download(what, MAX_SIZE, |package| self.install_new(package, what));
