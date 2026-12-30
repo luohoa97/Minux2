@@ -70,7 +70,8 @@ directory /etc/fonts read
 # Nobody's files until someone is logged in.
 with-user
 directory ~/.config/plasma write
-bus own org.kde.KWin, own org.kde.KWin.*, own org.kde.kglobalaccel, talk org.kde.plasmashell, talk org.kde.krunner, hear org.kde.systemsettings
+# KScreen is what System Settings asks to change the screen.
+bus own org.kde.KWin, own org.kde.KWin.*, own org.kde.KScreen, own org.kde.kglobalaccel, talk org.kde.plasmashell, talk org.kde.krunner, hear org.kde.systemsettings
 forgets
 # A busy computer can hold it up, and with a new one all windows are gone.
 keep answering-slowly
@@ -100,6 +101,8 @@ env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX plasma-
+# KWin answers on the bus for the screen, and gives no program the right to change it itself.
+env KSCREEN_BACKEND_INPROCESS 0
 # KDE's programs read the desktop's settings, such as its colors, if their needs files say so.
 env XDG_CONFIG_DIRS ~/.config/plasma:~/.config/plasma/kdedefaults:/etc/xdg
 env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
