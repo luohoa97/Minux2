@@ -315,6 +315,21 @@ index c68cdca..fe54ac5 100644
  
      QObject *destination() const;
      void setDestination(QObject *destination);
+diff --git a/kcms/CMakeLists.txt b/kcms/CMakeLists.txt
+index 43ad7d4..aafb8fb 100644
+--- a/kcms/CMakeLists.txt
++++ b/kcms/CMakeLists.txt
+@@ -2,9 +2,7 @@ remove_definitions(-DQT_NO_CAST_FROM_ASCII -DQT_STRICT_ITERATORS -DQT_NO_CAST_FR
+ 
+ add_subdirectory(libkwindevices)
+ 
+-if(X11_Xkb_FOUND AND XCB_XKB_FOUND)
+-    add_subdirectory( keyboard )
+-endif()
++add_subdirectory( keyboard )
+ 
+ add_subdirectory( access )
+ add_subdirectory( dateandtime )
 diff --git a/kcms/keyboard/CMakeLists.txt b/kcms/keyboard/CMakeLists.txt
 index f5cea7a..bb31ab0 100644
 --- a/kcms/keyboard/CMakeLists.txt

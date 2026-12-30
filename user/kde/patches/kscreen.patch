@@ -1,3 +1,15 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8022606..353636c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -57,6 +57,7 @@ set_package_properties(KF6ImageFormats PROPERTIES
+ )
+ 
+ find_package(KF6Screen ${PROJECT_DEP_VERSION} REQUIRED)
++find_package(PlasmaActivities ${PROJECT_DEP_VERSION} REQUIRED)
+ find_package(Plasma ${PROJECT_DEP_VERSION} REQUIRED)
+ find_package(PlasmaQuick ${PROJECT_DEP_VERSION} REQUIRED)
+ 
 diff --git a/kcm/ui/OutputPanel.qml b/kcm/ui/OutputPanel.qml
 index 6edb235..b441bd8 100644
 --- a/kcm/ui/OutputPanel.qml
