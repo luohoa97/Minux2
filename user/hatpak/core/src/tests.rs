@@ -104,6 +104,25 @@ fn reads_what_it_writes() {
     for bad in ["../cube.hatpak", "a/cube.hatpak", "cube.zip", ".hatpak"] {
         assert!(List::parse(&text.replace("cube.hatpak", bad)).is_none());
     }
+    assert_eq!(item.url(URL), format!("{URL}/cube.hatpak"));
+    let elsewhere = "https://big.example.com/v1.2/a%20b/cube.hatpak";
+    let text = text.replace("cube.hatpak", elsewhere);
+    assert_eq!(List::parse(&text).unwrap().items[0].url(URL), elsewhere);
+    for bad in [
+        "http://example.com/cube.hatpak",
+        "https://cube.hatpak",
+        "https:///cube.hatpak",
+        "https://example.com/../cube.hatpak",
+        "https://example.com//cube.hatpak",
+        "https://me@example.com/cube.hatpak",
+        "https://example.com/cube.hatpak?a",
+        "https://example.com/cube.zip",
+    ] {
+        assert!(
+            List::parse(&text.replace(elsewhere, bad)).is_none(),
+            "{bad}"
+        );
+    }
     assert_eq!(List::parse("").unwrap().items, []);
 }
 

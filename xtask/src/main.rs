@@ -1908,6 +1908,56 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // One of our own programs that isn't in the image, from its file to playing it.
+    Test {
+        name: "lxqt-gottet",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash g o t t e t dot h a t p a k ret",
+            ),
+            Terminal(280, 157, "Installed gottet 1.2.8. Type gottet to start it"),
+            // The panel looks for new programs about once a second.
+            Pause(5000),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(386, 394),
+            Button(true),
+            Button(false),
+            Pixel(470, 394, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Log("launcher: started gottet"),
+            // It asks for nothing. The message is over the empty board until the game starts.
+            Pixel(500, 425, 0xc8_c8_c8),
+            Point(575, 500),
+            Button(true),
+            Button(false),
+            Keys("left left spc right right spc spc"),
+            Pixel(500, 425, 0x00_00_00),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // A program that the user installs is in the menu right away, and an update keeps what the
     // user allowed.
     Test {
@@ -1998,13 +2048,12 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            // Among the games, it's between two that were there before.
+            // Among the games, it's the first.
             Point(386, 394),
             Button(true),
             Button(false),
             Pixel(470, 394, 0x3c_8c_e6),
-            Pixel(55, 349, 0x43_43_43),
-            Point(80, 317),
+            Point(80, 284),
             Button(true),
             Button(false),
             // It asks for the internet only when it uses that.
@@ -4792,55 +4841,67 @@ const TESTS: &[Test] = &[
 
 fn main() -> ExitCode {
     let Cli { task, cores } = Cli::parse();
-    let result =
-        match task {
-            Task::Build => normal_image("minux", WESTON_OPTIONS)
-                .map(|(disk, _)| println!("{}", disk.display())),
-            Task::Run { what, gpu } => match what {
-                What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Qt) => run_qt((cores, gpu)),
-                What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
-                    run_desktop(&mode, (cores, gpu))
-                }
-                What::Image(file) => run_distro(&file, (cores, gpu)),
-            },
-            Task::Base => base(),
-            Task::Image { file } => {
-                distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
+    let result = match task {
+        Task::Build => {
+            normal_image("minux", WESTON_OPTIONS).map(|(disk, _)| println!("{}", disk.display()))
+        }
+        Task::Run { what, gpu } => match what {
+            What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Qt) => run_qt((cores, gpu)),
+            What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
+                run_desktop(&mode, (cores, gpu))
             }
-            Task::Key { file } => keys::create(&file).map(|public| {
-                println!(
-                    "{} is the private key. Keep it safe, and never share it.",
-                    file.display()
-                );
-                println!("{} goes into the image.", public.display());
-            }),
-            Task::Sign { file, key } => {
-                sign_distro(&file, &key).map(|path| println!("{}", path.display()))
-            }
-            Task::Hatpak { directory, key } => {
-                hatpak::pack(&directory, &key).map(|path| println!("{}", path.display()))
-            }
-            Task::Repository {
-                directory,
-                key,
-                title,
-            } => hatpak::repository(&directory, &key, &title)
-                .map(|path| println!("{}", path.display())),
-            Task::Gtk => gtk::build(),
-            Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
-            Task::Toolchain => sysroot::archive()
-                .and_then(|()| toolchain::make())
-                .map(|path| println!("{}", path.display())),
-            Task::Test { name } => test(&name, cores),
-            Task::Verify => verify(),
-            Task::Completions => cli::completions(&mut std::io::stdout()),
-        };
+            What::Image(file) => run_distro(&file, (cores, gpu)),
+        },
+        Task::Base => base(),
+        Task::Image { file } => {
+            distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
+        }
+        Task::Key { file } => keys::create(&file).map(|public| {
+            println!(
+                "{} is the private key. Keep it safe, and never share it.",
+                file.display()
+            );
+            println!("{} goes into the image.", public.display());
+        }),
+        Task::Sign { file, key } => {
+            sign_distro(&file, &key).map(|path| println!("{}", path.display()))
+        }
+        Task::Hatpak { directory, key } => {
+            hatpak::pack(&directory, &key).map(|path| println!("{}", path.display()))
+        }
+        Task::Repository {
+            directory,
+            key,
+            title,
+            elsewhere,
+        } => hatpak::repository(
+            &directory,
+            &key,
+            &title,
+            hatpak::elsewhere(&elsewhere).as_ref(),
+        )
+        .map(|path| println!("{}", path.display())),
+        Task::Publish {
+            directory,
+            key,
+            elsewhere,
+        } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
+            .map(|path| println!("{}", path.display())),
+        Task::Gtk => gtk::build(),
+        Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
+        Task::Toolchain => sysroot::archive()
+            .and_then(|()| toolchain::make())
+            .map(|path| println!("{}", path.display())),
+        Task::Test { name } => test(&name, cores),
+        Task::Verify => verify(),
+        Task::Completions => cli::completions(&mut std::io::stdout()),
+    };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -5359,7 +5420,12 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
     make_system_disk(doom)?;
     if tests.iter().any(|test| test.hatpaks) {
         let (fish, snake) = (fs::read(built("fish"))?, fs::read(built("snake"))?);
-        internet::add_files(hatpak::for_tests(&fish, &snake)?);
+        let mut files = hatpak::for_tests(&fish, &snake)?;
+        // That one needs Qt.
+        if tests.iter().any(|test| test.name == "lxqt-gottet") {
+            files.push(hatpak::own_for_tests("gottet")?);
+        }
+        internet::add_files(files);
     }
     let isos = tests
         .iter()
