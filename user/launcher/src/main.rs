@@ -193,9 +193,14 @@ fn open(asked: &Asked, with: With) -> Answer {
         return Answer::Unknown;
     };
     let browser = defaults::program_for("x-scheme-handler/http");
+    let look = defaults::is_dark().map(|is_dark| match is_dark {
+        true => "COLOR_SCHEME=dark".into(),
+        false => "COLOR_SCHEME=light".into(),
+    });
     let more: Vec<String> = browser
         .map(|name| ["BROWSER=", &name].concat())
         .into_iter()
+        .chain(look)
         .collect();
     match processes::start_program(name, &more, with) {
         Ok(()) => {
