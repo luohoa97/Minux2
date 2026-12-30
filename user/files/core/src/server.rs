@@ -29,7 +29,7 @@ pub struct Grant {
 const RIGHTS: u8 = READ | WRITE;
 /// Everything that can be in the `rights` of a grant or handle.
 const ALL_BITS: u8 = RIGHTS | WITHOUT_PRIVATE;
-const NODE_BITS: u32 = 14;
+const NODE_BITS: u32 = 15;
 const RIGHTS_BITS: u32 = 3;
 const _: () = assert!(crate::tree::MAX_NODES <= 1 << NODE_BITS);
 const _: () = assert!(ALL_BITS < 1 << RIGHTS_BITS);
@@ -175,6 +175,18 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
             Some(disk) if disk.has_changes() => disk.commit().map_err(failure),
             _ => Ok(()),
         }
+    }
+
+    /// How much fits on the disk, and how much is free. See [`files_protocol::ROOM`].
+    pub fn room(&mut self, client: usize, open: u64) -> Result<[u64; 4], Failure> {
+        self.handle(client, open)?;
+        let nodes = self.tree.count_free();
+        let Some(disk) = &mut self.tree.disk else {
+            return Ok([0; 4]);
+        };
+        let (blocks, inodes) = disk.count_free().map_err(failure)?;
+        let all = [disk.blocks(), blocks, disk.inodes(), inodes.min(nodes)];
+        Ok(all.map(u64::from))
     }
 
     /// Finishes everything, and has the disk say that it's in order.

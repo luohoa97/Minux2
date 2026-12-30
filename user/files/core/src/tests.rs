@@ -1943,3 +1943,24 @@ fn locks_take_turns() {
     assert_eq!(last, Some(64));
     assert_eq!(s.lock(0, a, all, NONE), Ok(None));
 }
+
+#[test]
+fn free_room_goes_down_and_comes_back() {
+    let disk = new_disk();
+    let mut s = start(&disk);
+    let [blocks, free, files, free_files] = s.room(0, 0).unwrap();
+    assert_eq!(blocks, u64::from(BLOCKS));
+    assert!(free > 0 && free < blocks && free_files > 0 && free_files < files);
+
+    // It's the same disk for `/etc`.
+    s.make("big", &"x".repeat(3 * BLOCK));
+    let after = s.room(0, 1).unwrap();
+    assert_eq!(after, [blocks, free - 3, files, free_files - 1]);
+    s.rm("big").unwrap();
+    s.save(0, 0).unwrap();
+    assert_eq!(s.room(0, 0).unwrap(), [blocks, free, files, free_files]);
+
+    // Nobody knows without a disk, and only what is open can ask.
+    assert_eq!(server().room(0, 0), Ok([0; 4]));
+    assert_eq!(s.room(0, 99), Err(BadArgument));
+}

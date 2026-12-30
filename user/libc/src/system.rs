@@ -7,11 +7,11 @@ use crate::{
     Local,
     descriptors::{fail, name_at},
     events::select,
-    files::Failure,
+    files::{self, Failure, Kind, Name},
     heap,
     lock::hold,
     posix::{EINVAL, ENOSYS, Time, set_errno, strerror},
-    processes,
+    processes, service,
     status::status_of,
     threads,
 };
@@ -573,24 +573,62 @@ extern "C" fn dladdr(_address: *const c_void, _result: *mut c_void) -> i32 {
     0
 }
 
-/// `struct statfs`. Only says that it's a usual file system.
+/// Writes a `struct statfs` with how much is free on the disk that has a file. Fails if nobody
+/// knows, because programs take a 0 for a full disk and don't even try to write.
+///
+/// # Safety
+/// `result` must be valid for a write.
+unsafe fn write_room(name: &Name, result: *mut [u64; 15]) -> i32 {
+    const EXT: u64 = 0xef53;
+    let room = match files::find(name) {
+        Ok(Some(Kind::Served(at, _))) => service::with(|files| files.room(at)),
+        Ok(Some(_)) => return set_errno(ENOSYS),
+        Ok(None) => Err(Failure::NotFound),
+        Err(why) => Err(why),
+    };
+    let [blocks, free, files, free_files] = match room {
+        Ok([0, ..]) => return set_errno(ENOSYS),
+        Ok(room) => room,
+        Err(why) => return fail(why),
+    };
+    let mut all = [0; 15];
+    all[..7].copy_from_slice(&[EXT, abi::FRAME_SIZE, blocks, free, free, files, free_files]);
+    // The longest name, and the size of a block again.
+    (all[8], all[9]) = (255, abi::FRAME_SIZE);
+    // SAFETY: the caller guarantees it.
+    unsafe { result.write(all) };
+    0
+}
+
+/// # Safety
+/// `result` must be valid for a write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fstatfs(file: i32, result: *mut [u64; 15]) -> i32 {
+    let _lock = hold();
+    let name = match crate::descriptors::get(file) {
+        Ok(open) => open.name,
+        Err(why) => return fail(why),
+    };
+    match name {
+        // SAFETY: the caller guarantees it.
+        Some(name) => unsafe { write_room(&name, result) },
+        None => set_errno(ENOSYS),
+    }
+}
+
 ///
 /// # Safety
 /// `path` must be a C string, and `result` valid for a write.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn statfs(path: *const c_char, result: *mut [u64; 15]) -> i32 {
-    const EXT: u64 = 0xef53;
     let _lock = hold();
     // SAFETY: the caller guarantees it.
     let name = unsafe { name_at(crate::descriptors::AT_FDCWD, path) };
-    if let Err(why) = name.and_then(|name| status_of(&name)) {
-        return fail(why);
+    match name.and_then(|name| status_of(&name).map(|_| name)) {
+        // SAFETY: as above.
+        Ok(name) => unsafe { write_room(&name, result) },
+        Err(why) => fail(why),
     }
-    let mut all = [0; 15];
-    (all[0], all[1]) = (EXT, abi::FRAME_SIZE);
-    // SAFETY: as above.
-    unsafe { result.write(all) };
-    0
 }
 
 /// # Safety
