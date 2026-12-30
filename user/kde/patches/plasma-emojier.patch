@@ -364,7 +364,7 @@ index d2eca5f..3becc26 100644
 +    const QByteArray own = QFile::encodeName(QDir::homePath() + QLatin1String("/.local/emojier"));
 +    // The colors and fonts that the user picked are Plasma's.
 +    const QByteArray plasma = QFile::encodeName(QDir::homePath() + QLatin1String("/.config/plasma"));
-+    qputenv("XDG_CONFIG_DIRS", plasma + ":" + plasma + "/kdedefaults:/etc/xdg");
++    qputenv("XDG_CONFIG_DIRS", QByteArray(plasma + ":" + plasma + "/kdedefaults:/etc/xdg"));
 +    qputenv("XDG_CONFIG_HOME", own);
 +    qputenv("XDG_STATE_HOME", own);
 +    qputenv("XDG_CACHE_HOME", own);

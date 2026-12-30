@@ -40,7 +40,7 @@ index 8c56171..749c2e0 100644
 +    // settings of this window are beside them, because it can't change those of Plasma.
 +    const QByteArray home = QFile::encodeName(QDir::homePath());
 +    qputenv("XDG_DATA_HOME", home + "/.local/plasma/share");
-+    qputenv("XDG_CONFIG_DIRS", home + "/.config/plasma:" + home + "/.config/plasma/kdedefaults:/etc/xdg");
++    qputenv("XDG_CONFIG_DIRS", QByteArray(home + "/.config/plasma:" + home + "/.config/plasma/kdedefaults:/etc/xdg"));
 +    qputenv("XDG_CONFIG_HOME", home + "/.local/kmenuedit");
 +    qputenv("XDG_CACHE_HOME", home + "/.local/kmenuedit");
      KMenuApplication app(argc, argv);
