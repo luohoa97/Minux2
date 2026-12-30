@@ -45,6 +45,8 @@ struct Connection {
     notification: Notification,
     policy: Policy,
     limit: String,
+    /// See [`READY`].
+    picker: Option<u64>,
     /// There is none before it's ready, or after it broke the rules.
     number: Option<Number>,
     is_ready: bool,
@@ -103,7 +105,7 @@ impl Service {
                     delete(handle)?;
                 }
                 let text = text.get(..length);
-                text.and_then(|text| self.answer(request.badge, label, text, sent[0]))
+                text.and_then(|text| self.answer(request.badge, label, text, sent))
             }
         };
         let label = if answer.is_some() { OK } else { REFUSED };
@@ -125,17 +127,19 @@ impl Service {
     fn join(&mut self, endpoint: u64, from: u64, notification: u64) -> Option<Answer> {
         self.drop_dead();
         let policy = match from {
-            ROOT => Some(Policy::everything()),
-            _ => self.find(from).map(|connection| connection.policy.clone()),
+            ROOT => Some((Policy::everything(), None)),
+            _ => self
+                .find(from)
+                .map(|connection| (connection.policy.clone(), connection.picker)),
         };
         let badge = CONNECTION | (self.count + 1);
         let connection = policy
             .filter(|_| self.connections.len() < MAX_CONNECTIONS)
-            .and_then(|policy| {
+            .and_then(|(policy, picker)| {
                 let new = copy(endpoint, rights::SEND | rights::GRANT, badge).ok()?;
-                Some((policy, new))
+                Some((policy, picker, new))
             });
-        let Some((policy, new)) = connection else {
+        let Some((policy, picker, new)) = connection else {
             let _ = delete(notification);
             return None;
         };
@@ -145,6 +149,7 @@ impl Service {
             notification: Notification(notification),
             policy,
             limit: String::new(),
+            picker,
             number: None,
             is_ready: false,
             is_told: false,
@@ -160,7 +165,7 @@ impl Service {
         all.find(|connection| connection.badge == badge)
     }
 
-    fn answer(&mut self, badge: u64, label: u64, text: &[u8], word: u64) -> Option<Answer> {
+    fn answer(&mut self, badge: u64, label: u64, text: &[u8], words: [u64; 4]) -> Option<Answer> {
         let mut all = self.connections.iter_mut();
         let connection = all.find(|connection| connection.badge == badge)?;
         let mut answer = Answer::default();
@@ -169,16 +174,22 @@ impl Service {
                 connection.limit.push_str(str::from_utf8(text).ok()?);
             }
             READY if !connection.is_ready => {
-                if word != 0 {
+                if words[0] != 0 {
                     let policy = Policy::parse(&connection.limit)?;
                     if !policy.is_within(&connection.policy) {
                         return None;
                     }
+                    // Another program could pretend to be one that may ask for files.
+                    let is_known = words[1] != 0 && connection.policy.is_unlimited();
+                    connection.picker = is_known.then_some(words[1]);
                     connection.policy = policy;
                 }
                 connection.limit = String::new();
                 connection.is_ready = true;
-                connection.number = Some(self.bus.connect(connection.policy.clone()));
+                connection.number = Some(
+                    self.bus
+                        .connect(connection.policy.clone(), connection.picker),
+                );
             }
             WRITE => {
                 let number = connection.number?;

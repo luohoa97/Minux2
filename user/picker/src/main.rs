@@ -24,15 +24,16 @@ use libwayland as _;
 use minux_libc::{compositor::use_compositor, files};
 use picker_core::Dialog;
 use pixman as _;
-use programs::{Answer, Programs};
+use programs::{Answer, FOR_PORTAL, Programs};
 use rt::{
     Endpoint, Extra, Log, Message, Notification, Received,
     files::Failure,
     names::look_up,
     object::delete,
     picker::{
-        AND_READ, ANSWER, BUSY, CANCELLED, FORGET, INTRODUCE, MAX_SUGGESTION, MAY_INTRODUCE, NAME,
-        OK, ONLY_READS, OPEN, REFUSED, SAVE, SHORT, SUGGEST, WAITING, bytes,
+        AND_READ, ANSWER, ASK_FOR, BUSY, CANCELLED, FORGET, INTRODUCE, MAX_SUGGESTION, MAY_ASK_FOR,
+        MAY_INTRODUCE, NAME, OK, ONLY_READS, OPEN, REFUSED, SAVE, SHORT, SUGGEST, TAKE, WAITING,
+        bytes,
     },
     reply_with,
     service::{self, CALLS, EXTRAS},
@@ -145,17 +146,24 @@ impl Picker {
                     let name = bytes(words);
                     let name = name.split(|byte| *byte == 0).next().unwrap_or(&[]);
                     let name = String::from_utf8_lossy(name).into_owned();
-                    made = {
-                        let only_reads = length as u64 & ONLY_READS != 0;
-                        self.programs
-                            .add(name, only_reads, Notification(notification))?
-                    };
+                    let only_reads = length as u64 & ONLY_READS != 0;
+                    let notification = Notification(notification);
+                    let added = self.programs.add(name, only_reads, notification)?;
+                    if let Some((connection, number)) = added {
+                        made = Some(connection);
+                        reply[0] = number;
+                    }
                     send = made.map(|connection| (connection, rights::SEND | rights::GRANT));
                     if made.is_some() { OK } else { BUSY }
                 }
                 None => REFUSED,
             },
-            (badge, label) => match self.programs.find(badge) {
+            (MAY_ASK_FOR, ASK_FOR) => {
+                made = self.programs.ask_for(words[0])?;
+                send = made.map(|connection| (connection, rights::SEND));
+                if made.is_some() { OK } else { REFUSED }
+            }
+            (badge, label) => match self.programs.find(badge & !FOR_PORTAL) {
                 None => REFUSED,
                 Some(program) => match label {
                     SUGGEST
@@ -173,7 +181,7 @@ impl Picker {
                         let start = if program.and_read { &self.last } else { START };
                         self.home.prepare(START);
                         let dialog = Dialog::new(name, &program.suggestion, start);
-                        self.dialog = Some((dialog, badge));
+                        self.dialog = Some((dialog, badge & !FOR_PORTAL));
                         self.list();
                         OK
                     }
@@ -181,12 +189,12 @@ impl Picker {
                         program.set_answer(Answer::Waiting);
                         self.home.prepare(START);
                         let dialog = Dialog::to_open(program.name.clone(), &self.last);
-                        self.dialog = Some((dialog, badge));
+                        self.dialog = Some((dialog, badge & !FOR_PORTAL));
                         self.list();
                         OK
                     }
                     NAME => {
-                        let name = program.picked_name().as_bytes();
+                        let name = program.picked_name(words[1]).as_bytes();
                         let start = name.len().min(words[0] as usize);
                         let end = name.len().min(start + SHORT);
                         reply = rt::picker::words(&name[start..end]);
@@ -199,6 +207,11 @@ impl Picker {
                             WAITING
                         }
                         Answer::Cancelled => CANCELLED,
+                        Answer::File(grant) if badge & FOR_PORTAL != 0 => {
+                            program.keep(grant);
+                            reply[0] = program.number();
+                            OK
+                        }
                         Answer::File(grant) => {
                             made = Some(grant.0);
                             send = Some((grant.0, rights::SEND));
@@ -206,9 +219,16 @@ impl Picker {
                             OK
                         }
                     },
+                    // The portal has no files.
+                    TAKE if badge & FOR_PORTAL == 0 => {
+                        made = program.take(words[0]).map(|grant| grant.0);
+                        send = made.map(|grant| (grant, rights::SEND));
+                        if made.is_some() { OK } else { REFUSED }
+                    }
                     FORGET => {
                         program.forget();
-                        self.dialog.take_if(|(_, whose)| *whose == badge);
+                        self.dialog
+                            .take_if(|(_, whose)| *whose == badge & !FOR_PORTAL);
                         OK
                     }
                     _ => REFUSED,

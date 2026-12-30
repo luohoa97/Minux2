@@ -13,7 +13,7 @@ use rt::{
     Endpoint,
     object::delete,
     picker::{self, Picker},
-    shell::PICKER,
+    shell::{BUS, PICKER},
     start,
 };
 
@@ -128,6 +128,31 @@ unsafe fn mount_answer(to: *mut c_char, size: usize) -> Result<(), Failure> {
     });
     let _ = delete(grant.0);
     result
+}
+
+/// Mounts a file that the user picked when the program asked the portal, if this is a path of
+/// one, without `/picked/`. The portal only says that path, and the file waits at the picker.
+/// It can be there again, because the user picked the same one again.
+pub fn take(path: &[u8]) {
+    let number = path.split(|byte| *byte == b'/').next().unwrap_or(path);
+    let number = str::from_utf8(number).ok().and_then(|n| n.parse().ok());
+    // Without the bus, there is no portal.
+    if let Some(number) = number
+        && start::capability(BUS).is_ok()
+        && let Ok(picker) = get()
+        && let Ok(grant) = picker.take(number)
+    {
+        // If that fails, there is no such file.
+        let _ = mount_taken(picker, number, grant);
+        let _ = delete(grant.0);
+    }
+}
+
+fn mount_taken(picker: Picker, number: u64, grant: Endpoint) -> Result<(), Failure> {
+    let mut name = [0; MAX_NAME];
+    let length = picker.name_of(number, &mut name)?;
+    let name = str::from_utf8(&name[..length]).map_err(|_| Failure::Broken)?;
+    files::mount_again(&format!("/picked/{number}/{name}"), grant)
 }
 
 /// See `minux/picker.h`.

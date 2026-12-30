@@ -1048,7 +1048,8 @@ impl Init {
         let name = service.loaded.unwrap_or(service.name);
         let connection = rt::picker::introduce(Endpoint(picker), name, false, region);
         delete(picker)?;
-        Ok(connection.ok())
+        // What init starts asks the picker itself, and not the portal, so nobody needs the number.
+        Ok(connection.ok().map(|(connection, _)| connection))
     }
 
     /// Ends what a service has in the pool, if it has anything, and the programs that it
@@ -1153,9 +1154,10 @@ impl Init {
                 copy(self.calls, rights::ALL, MAY_TURN_OFF)?,
                 rights::SEND | rights::GRANT,
             ),
-            Extra::Sound | Extra::Picker => {
+            Extra::Sound | Extra::Picker | Extra::AskForOthers => {
                 let (role, badge) = match extra {
                     Extra::Sound => (SOUND, rt::sound::MAY_PLAY),
+                    Extra::AskForOthers => (PICKER, rt::picker::MAY_ASK_FOR),
                     _ => (PICKER, rt::picker::MAY_INTRODUCE),
                 };
                 let keep = rights::SEND | rights::GRANT;
@@ -1179,7 +1181,7 @@ impl Init {
             Extra::Bus(rules) => {
                 let keep = rights::SEND | rights::GRANT;
                 let bus = copy(self.provider(i, BUS), keep, rt::bus::ROOT)?;
-                let connection = rt::bus::introduce(Endpoint(bus), Some(rules), region);
+                let connection = rt::bus::introduce(Endpoint(bus), Some(rules), None, region);
                 delete(bus)?;
                 match connection {
                     Ok(connection) => {
@@ -1252,7 +1254,7 @@ impl Init {
             Extra::Sessions => shell::SESSIONS,
             Extra::Sound => shell::SOUND,
             Extra::Gpu(_) => shell::GPU,
-            Extra::Picker => shell::PICKER,
+            Extra::Picker | Extra::AskForOthers => shell::PICKER,
             Extra::AskForFiles if introduced => shell::PICKER,
             Extra::Bus(_) if introduced => shell::BUS,
             Extra::Window => shell::COMPOSITOR,

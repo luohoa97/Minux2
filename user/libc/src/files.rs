@@ -12,7 +12,7 @@
 use crate::{
     Local,
     heap::{free, realloc},
-    service, wants,
+    picker, service, wants,
 };
 use alloc::vec::Vec;
 use core::ptr::{self, null_mut};
@@ -317,6 +317,9 @@ pub(crate) fn mounts_in(directory: &Name) -> Vec<Name> {
 /// does, and waits for the answer. So the caller must not have references to anything that
 /// other threads change.
 pub(crate) fn find(name: &Name) -> Result<Option<Kind>, Failure> {
+    if let Some(rest) = name.get().strip_prefix(b"picked/") {
+        picker::take(rest);
+    }
     match look_up(name)? {
         Some(Kind::Served(open, rest)) => Ok(Some(Kind::Served(open, rest))),
         // What the program has in its own memory must not hide it.
