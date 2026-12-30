@@ -678,6 +678,7 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 - Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home, by removing its user and adding the name again `--with-home`. Only encryption will stop that.
 - Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds.
 - After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`, and it starts over when the computer does.
+- If an encrypted home can't be opened after the login, or its service ends, you're logged out, and the login screen says so. For the next login screen that someone ports: init tells it with the environment variable `LOST_HOME`.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
 - **Homes aren't encrypted yet.** Whoever has `disk.img` can read all of them. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
@@ -701,7 +702,7 @@ Each of our own commands explains itself with `--help`. To add an option to one,
 
 Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
 
-A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
+A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. The `frames` of a service have to be enough for the program and its `memory`. `cargo xtask` checks that for our own programs in the lists of this repository, each time it builds them. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
 
 ## The shell and its limits
 

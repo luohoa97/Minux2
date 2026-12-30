@@ -2530,11 +2530,13 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "abi",
  "blake2 0.10.6",
  "build-c",
  "clap",
  "clap_complete",
  "commands",
+ "elf",
  "ext2",
  "fatfs",
  "flate2",
