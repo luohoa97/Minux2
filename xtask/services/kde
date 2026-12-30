@@ -64,7 +64,7 @@ gpu gpu
 directory /usr/share read
 # KDE looks whether KRunner is there before it calls it. KWin can start nothing.
 directory /usr/bin read
-directory /usr/lib/qml read
+directory /usr/lib read
 directory /etc/xdg read
 directory /etc/fonts read
 # Nobody's files until someone is logged in.
@@ -198,7 +198,7 @@ memory 512
 pool
 directory /usr/share read
 directory /usr/bin read
-directory /usr/lib/qml read
+directory /usr/lib read
 directory /etc/xdg read
 directory /etc/fonts read
 # What `hatpak` installed.
@@ -248,7 +248,7 @@ space
 memory 256
 pool
 directory /usr/share read
-directory /usr/lib/qml read
+directory /usr/lib read
 directory /etc/xdg read
 directory /etc/fonts read
 directory ~/.config/plasma read
@@ -293,7 +293,7 @@ memory 512
 pool
 directory /usr/share read
 directory /usr/bin read
-directory /usr/lib/qml read
+directory /usr/lib read
 directory /etc/xdg read
 directory /etc/fonts read
 # What `hatpak` installed.
@@ -339,7 +339,7 @@ space
 memory 256
 pool
 directory /usr/share read
-directory /usr/lib/qml read
+directory /usr/lib read
 directory /etc/xdg read
 directory /etc/fonts read
 # The user's picture.
@@ -509,7 +509,7 @@ space
 memory 256
 pool
 directory /usr/share read
-directory /usr/lib/qml read
+directory /usr/lib read
 directory /etc/xdg read
 directory /etc/fonts read
 directory ~ read
@@ -589,7 +589,7 @@ space
 memory 256
 pool
 directory /usr/share read
-directory /usr/lib/qml read
+directory /usr/lib read
 directory /etc/xdg read
 directory /etc/fonts read
 directory ~/.config/plasma read

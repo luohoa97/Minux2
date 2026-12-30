@@ -1,5 +1,6 @@
 //! Host-side build, image, run and test commands. See the README.
 
+mod bundle;
 mod clang;
 mod cli;
 mod cxx;
@@ -3525,6 +3526,8 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(600, 606, 0xdf_e6_ed),
+            // It takes keys a bit later than it's there.
+            Pause(6000),
             Keys("k o n s o l e"),
             Pause(6000),
             Keys("ret"),
@@ -7090,6 +7093,7 @@ fn desktop(mode: &Mode, with: &[PathBuf]) -> Result<Distro> {
         _ => ("LXQt", lxqt::SERVICES.to_owned(), lxqt::parts()?),
     };
     desktop.add_to_usr(&mut usr)?;
+    bundle::add_to_usr(&mut usr)?;
     if matches!(mode, Mode::Gtk) {
         gtk::add_to_usr(&mut usr)?;
     }
@@ -7644,6 +7648,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         if let Some(desktop) = &desktop {
             desktop.add_to_usr(&mut usr)?;
+            bundle::add_to_usr(&mut usr)?;
         }
         for entry in &mut usr {
             if entry.path == "lib/os-release"

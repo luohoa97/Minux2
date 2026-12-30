@@ -3,7 +3,7 @@ memory
 picker
 directory /usr/share
 directory /usr/bin
-directory /usr/lib/qml
+directory /usr/lib read
 directory /etc/xdg
 directory /etc/fonts
 # The desktop's settings, which are what this is for, and what belongs to them, such as the
