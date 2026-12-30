@@ -47,7 +47,7 @@ use rt::{
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
         self, ACCOUNTS, BUS, CALLS, COMPOSITOR, CONFIRM, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY,
-        NETWORK, PERMISSIONS, PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
+        NETWORK, PERMISSIONS, PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE, STOP,
     },
     start::{self, Builder, Directory, Full, Mode, Needs, Network, Want},
 };
@@ -899,10 +899,11 @@ type Lists<'a> = (
 
 /// What a shell gets from the one that starts it, besides all directories. It may hand these
 /// on, as its commands need them.
-const FOR_SHELLS: [&str; 9] = [
+const FOR_SHELLS: [&str; 10] = [
     ACCOUNTS,
     SERVICES,
     RESTART,
+    STOP,
     POWER,
     NETWORK,
     SOUND,
@@ -1000,6 +1001,7 @@ fn start_in(
     for (name, needed, rights) in [
         (SERVICES, needs.services, rights::READ),
         (RESTART, needs.restart, rights::SEND),
+        (STOP, needs.stop, rights::SEND),
         (POWER, needs.power, rights::SEND),
         (ACCOUNTS, needs.accounts, rights::SEND),
     ] {

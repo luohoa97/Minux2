@@ -98,6 +98,8 @@ pub struct Needs<'a> {
     pub end: bool,
     /// `restart`: restarting services.
     pub restart: bool,
+    /// `stop`: stopping services, and starting them again.
+    pub stop: bool,
     /// `power`: turning the computer off.
     pub power: bool,
     /// `accounts`: adding users, changing the user's password and logging out. The service for
@@ -167,6 +169,7 @@ impl<'a> Needs<'a> {
             programs: false,
             end: false,
             restart: false,
+            stop: false,
             power: false,
             accounts: false,
             permissions: false,
@@ -214,6 +217,7 @@ impl<'a> Needs<'a> {
             ("programs", "") => self.programs = true,
             ("end", "") => self.end = true,
             ("restart", "") => self.restart = true,
+            ("stop", "") => self.stop = true,
             ("power", "") => self.power = true,
             ("accounts", "") => self.accounts = true,
             ("permissions", "") => self.permissions = true,
@@ -314,6 +318,7 @@ impl<'a> Needs<'a> {
             programs: false,
             end: false,
             restart: false,
+            stop: false,
             power: false,
             accounts: false,
             permissions: false,

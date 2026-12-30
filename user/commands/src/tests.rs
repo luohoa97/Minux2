@@ -15,6 +15,10 @@ fn try_read<'a, A: Arguments<'a>>(line: &'a str) -> Result<A, (u64, String, Stri
 fn understands_what_people_type() {
     let action = Some(ServiceAction::Restart { name: "net" });
     assert_eq!(try_read("restart net"), Ok(Service { action }));
+    let action = Some(ServiceAction::Stop { name: "net" });
+    assert_eq!(try_read("stop net"), Ok(Service { action }));
+    let action = Some(ServiceAction::Start { name: "net" });
+    assert_eq!(try_read("start net"), Ok(Service { action }));
     assert_eq!(try_read(""), Ok(Service { action: None }));
     assert_eq!(try_read(""), Ok(Poweroff {}));
     for (line, count) in [

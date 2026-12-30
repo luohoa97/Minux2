@@ -31,6 +31,8 @@ pub const NEEDS: &str = ".needs";
 
 /// Restarts services. See [`crate::services::restart`].
 pub const RESTART: &str = "restart";
+/// Stops services and starts them. See [`crate::services::stop`].
+pub const STOP: &str = "stop";
 /// Turns the computer off. See [`crate::services::power`].
 pub const POWER: &str = "power";
 

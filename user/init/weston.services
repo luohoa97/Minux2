@@ -102,6 +102,7 @@ memory 64
 pool
 services
 restart
+stop
 power
 directory /usr read
 directory /etc read
@@ -233,6 +234,7 @@ memory 64
 pool
 services
 restart
+stop
 power
 directory /usr read
 directory /etc read
@@ -288,6 +290,7 @@ memory 64
 pool
 services
 restart
+stop
 power
 directory /usr read
 directory /etc read
@@ -343,6 +346,7 @@ memory 64
 pool
 services
 restart
+stop
 power
 directory /usr read
 directory /etc read

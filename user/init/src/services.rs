@@ -792,7 +792,7 @@ const fn with_accounts<const N: usize>(extras: &[Extra<'static>]) -> [Extra<'sta
 /// With accounts, for `user` and `logout`.
 const ACCOUNTS_FISH: Service = Service {
     uses: uses_terminal!("terminal", "network": "net", "sound": "sound", "picker": "picker", "accounts": "accounts"),
-    extras: &with_accounts::<16>(&weston_fish_extras()),
+    extras: &with_accounts::<17>(&weston_fish_extras()),
     ..WESTON_FISH
 };
 
@@ -1245,20 +1245,20 @@ pub const CONSOLE_ONCE: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
-const fn fish_extras() -> [Extra<'static>; 11] {
-    let [a, b, c, d, e, f, g, h, i, j] = fish_extras_offline();
-    [a, b, c, d, e, f, g, h, i, j, Extra::Network("*")]
+const fn fish_extras() -> [Extra<'static>; 12] {
+    let [a, b, c, d, e, f, g, h, i, j, k] = fish_extras_offline();
+    [a, b, c, d, e, f, g, h, i, j, k, Extra::Network("*")]
 }
 
 /// The same with sound, for a desktop.
-const fn desktop_fish_extras() -> [Extra<'static>; 12] {
-    let [a, b, c, d, e, f, g, h, i, j, k] = fish_extras();
-    [a, b, c, d, e, f, g, h, i, j, k, Extra::Sound]
+const fn desktop_fish_extras() -> [Extra<'static>; 13] {
+    let [a, b, c, d, e, f, g, h, i, j, k, l] = fish_extras();
+    [a, b, c, d, e, f, g, h, i, j, k, l, Extra::Sound]
 }
 
 /// The commands of the system, its settings, and a place for files. Everything but `/var`
 /// belongs to the system.
-const fn fish_extras_offline() -> [Extra<'static>; 10] {
+const fn fish_extras_offline() -> [Extra<'static>; 11] {
     [
         Extra::OwnSpace,
         Extra::Memory(64),
@@ -1266,6 +1266,7 @@ const fn fish_extras_offline() -> [Extra<'static>; 10] {
         // For `service`, `pstree`, `poweroff` and `reboot`.
         Extra::Services,
         Extra::Restart,
+        Extra::Stop,
         Extra::Power,
         Extra::Directory("/usr", rights::READ),
         Extra::Directory("/etc", rights::READ),
@@ -1367,8 +1368,8 @@ const OFFLINE_EASTON_FISH: Service = Service {
 
 /// The same with a picker, for a desktop with a browser, with the graphics card, and with a
 /// way to ask what a downloaded program may do.
-const fn weston_fish_extras() -> [Extra<'static>; 15] {
-    let [a, b, c, d, e, f, g, h, i, j, k, l] = desktop_fish_extras();
+const fn weston_fish_extras() -> [Extra<'static>; 16] {
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m] = desktop_fish_extras();
     let asks = Extra::Calls(PERMISSION_SERVICE);
     [
         a,
@@ -1383,6 +1384,7 @@ const fn weston_fish_extras() -> [Extra<'static>; 15] {
         j,
         k,
         l,
+        m,
         Extra::Picker,
         USES_GPU,
         asks,
@@ -1397,9 +1399,9 @@ const WESTON_FISH: Service = Service {
     ..EASTON_FISH
 };
 
-const fn offline_weston_fish_extras() -> [Extra<'static>; 11] {
-    let [a, b, c, d, e, f, g, h, i, j] = fish_extras_offline();
-    [a, b, c, d, e, f, g, h, i, j, USES_GPU]
+const fn offline_weston_fish_extras() -> [Extra<'static>; 12] {
+    let [a, b, c, d, e, f, g, h, i, j, k] = fish_extras_offline();
+    [a, b, c, d, e, f, g, h, i, j, k, USES_GPU]
 }
 
 /// Without internet and sound.
@@ -1443,9 +1445,9 @@ pub const FISH_ONCE: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
-const fn gpu_fish_extras() -> [Extra<'static>; 12] {
-    let [a, b, c, d, e, f, g, h, i, j, k] = fish_extras();
-    [a, b, c, d, e, f, g, h, i, j, k, USES_GPU]
+const fn gpu_fish_extras() -> [Extra<'static>; 13] {
+    let [a, b, c, d, e, f, g, h, i, j, k, l] = fish_extras();
+    [a, b, c, d, e, f, g, h, i, j, k, l, USES_GPU]
 }
 
 /// Fish at the serial port, whose programs can use the graphics card. Nobody uses the
