@@ -123,6 +123,10 @@ impl Entry {
             Self::Mount(name, _) => name,
         }
     }
+
+    fn is_gone(&self) -> bool {
+        matches!(self, Self::File(file) if file.is_gone)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +139,9 @@ struct File {
     room: Option<usize>,
     /// How often it's open.
     users: usize,
+    /// Whether it was removed while it was open. Nobody finds it any more, and it goes when the
+    /// last one closes it.
+    is_gone: bool,
 }
 
 static FILES: Local<[Option<Entry>; MAX_FILES]> = Local::new([None; MAX_FILES]);
@@ -220,6 +227,7 @@ pub fn add(name: &str, data: &'static [u8]) -> Result<(), Failure> {
         length: data.len(),
         room: None,
         users: 0,
+        is_gone: false,
     };
     new(Entry::File(file)).map(|_| ())
 }
@@ -333,6 +341,11 @@ pub(crate) fn find(name: &Name) -> Result<Option<Kind>, Failure> {
     }
 }
 
+/// The same without asking anyone. So it only finds what the program has.
+pub(crate) fn find_own(name: &Name) -> Result<Option<Kind>, Failure> {
+    look_up(name)
+}
+
 fn look_up(name: &Name) -> Result<Option<Kind>, Failure> {
     let found = FILES.with(|files| {
         // The innermost mount.
@@ -348,7 +361,7 @@ fn look_up(name: &Name) -> Result<Option<Kind>, Failure> {
         }
         let mut all = files.iter().enumerate();
         all.find_map(|(i, entry)| {
-            let entry = entry.as_ref()?;
+            let entry = entry.as_ref().filter(|entry| !entry.is_gone())?;
             if entry.name().get() == name.get() {
                 return Some(Ok(Kind::File(i)));
             }
@@ -369,7 +382,7 @@ pub(crate) fn list(directory: &Name, next: &mut usize, f: impl FnOnce(&[u8], boo
     FILES.with(|files| {
         // The first part of a file's path from there.
         let child = |entry: &Option<Entry>| {
-            let entry = entry.as_ref()?;
+            let entry = entry.as_ref().filter(|entry| !entry.is_gone())?;
             let rest = entry.name().inside(directory)?;
             let end = rest.iter().position(|b| *b == b'/');
             let name = Name::from_part(&rest[..end.unwrap_or(rest.len())]).ok()?;
@@ -405,7 +418,7 @@ fn with<R>(i: usize, f: impl FnOnce(&mut File) -> R) -> Result<R, Failure> {
 static KEEPS_NONE: Local<bool> = Local::new(false);
 
 /// From now on, C code can't make files that are only in memory. That's for programs
-/// where people would lose what they wanted to save.
+/// where people would lose what they wanted to save. Their own temporary files are fine.
 pub fn keep_none() {
     KEEPS_NONE.with(|none| *none = true);
 }
@@ -424,10 +437,16 @@ pub(crate) fn is_real(directory: &Name) -> bool {
         && (matches!(first, Some(b"etc" | b"usr")) || !mounts_in(directory).is_empty())
 }
 
-/// Makes an empty file. There must not be one.
-pub(crate) fn create(name: Name) -> Result<usize, Failure> {
-    // Beside a file that the user picked, it would look saved.
-    if !keeps_new(&name.parent()) || name.get().starts_with(b"picked/") {
+/// Makes an empty file. There must not be one. `is_own` says that the program insists on a new
+/// one, so nobody typed the name.
+pub(crate) fn create(name: Name, is_own: bool) -> Result<usize, Failure> {
+    // Nobody looks for what they saved among the temporary files of a program.
+    let is_temporary = is_own && name.get().starts_with(b"tmp/") && !is_real(&name.parent());
+    // Beside something that the user picked, it would look saved.
+    let is_picked = [&b"picked/"[..], b"folders/"]
+        .iter()
+        .any(|place| name.get().starts_with(place));
+    if !is_temporary && (!keeps_new(&name.parent()) || is_picked) {
         return Err(Failure::NotAllowed);
     }
     new(Entry::File(File {
@@ -436,6 +455,7 @@ pub(crate) fn create(name: Name) -> Result<usize, Failure> {
         length: 0,
         room: Some(0),
         users: 0,
+        is_gone: false,
     }))
 }
 
@@ -452,13 +472,13 @@ pub(crate) fn prepare_to_write(i: usize, empty: bool) -> Result<(), Failure> {
 
 /// Keeps track of how often a file is open.
 pub(crate) fn count_open(i: usize, change: isize) {
-    let _ = with(i, |file| {
-        file.users = file.users.saturating_add_signed(change)
+    let is_unused = with(i, |file| {
+        file.users = file.users.saturating_add_signed(change);
+        file.is_gone && file.users == 0
     });
-}
-
-pub(crate) fn is_open(i: usize) -> bool {
-    with(i, |file| file.users > 0).unwrap_or(false)
+    if matches!(is_unused, Ok(true)) {
+        let _ = remove(i);
+    }
 }
 
 pub(crate) fn can_change(i: usize) -> bool {
@@ -530,10 +550,13 @@ pub(crate) fn resize(i: usize, size: usize) -> Result<(), Failure> {
     })?
 }
 
-/// The caller must make sure that the file isn't open.
+/// Whoever still has the file open can go on with it.
 pub(crate) fn remove(i: usize) -> Result<(), Failure> {
-    let (data, room) = with(i, |file| (file.data, file.room))?;
+    let (data, room, users) = with(i, |file| (file.data, file.room, file.users))?;
     room.ok_or(Failure::NotAllowed)?;
+    if users > 0 {
+        return with(i, |file| file.is_gone = true);
+    }
     // SAFETY: it's null or from the heap, and only the file used it.
     unsafe { free(data) };
     FILES.with(|files| files[i] = None);

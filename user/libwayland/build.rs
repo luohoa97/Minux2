@@ -4,7 +4,7 @@ const FILES: &[&str] = &[
     "source/egl/wayland-egl.c",
     "source/src/connection.c",
     "source/src/event-loop.c",
-    "source/src/wayland-client.c",
+    "src/client.c",
     "source/src/wayland-os.c",
     "source/src/wayland-server.c",
     "source/src/wayland-shm.c",

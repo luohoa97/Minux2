@@ -3,8 +3,7 @@ memory
 # KDE's icons and colors, and what it has inside of its own file.
 directory /usr/share read
 directory /etc/fonts read
+# Also asks for the folder to unpack into, and for what goes into an archive.
 picker
 # The archive that you open it with.
 arguments ark: read
-# To unpack something, it has to make files. Minux asks you first.
-directory ~

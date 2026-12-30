@@ -17,6 +17,7 @@ pub mod connections;
 mod descriptors;
 mod directories;
 mod downloads;
+mod drops;
 mod events;
 mod ffi;
 pub mod files;
@@ -25,6 +26,7 @@ mod heap;
 pub mod internet;
 mod jump;
 mod lazy;
+pub mod libraries;
 mod lock;
 mod login;
 pub mod modules;
@@ -55,7 +57,7 @@ pub mod text;
 pub mod threads;
 mod tls;
 pub mod vfork;
-
+mod volume;
 mod wants;
 
 pub use downloads::Identity;
@@ -108,17 +110,24 @@ pub unsafe fn init_without_constructors(
 /// # Safety
 /// Call this once, after [`init_without_constructors`].
 pub unsafe fn run_constructors() {
-    let functions = (&raw const __init_array_start, &raw const __init_array_end);
-    let count = (functions.1 as usize - functions.0 as usize) / size_of::<extern "C" fn()>();
-    // SAFETY: the linker put pointers to functions there. The program is ready for them.
-    for function in unsafe { core::slice::from_raw_parts(functions.0, count) } {
-        function();
-    }
+    let run = |start: *const extern "C" fn(), end: *const extern "C" fn()| {
+        let count = (end as usize - start as usize) / size_of::<extern "C" fn()>();
+        // SAFETY: the linker put pointers to functions there. The program is ready for them.
+        for function in unsafe { core::slice::from_raw_parts(start, count) } {
+            function();
+        }
+    };
+    let middle = &raw const __init_array_libraries;
+    // The program has the C++ library in it, which its shared libraries use already.
+    run(&raw const __init_array_start, middle);
+    libraries::run_constructors();
+    run(middle, &raw const __init_array_end);
 }
 
 unsafe extern "C" {
     // From `user.ld`: the functions that C code marks with `constructor`.
     static __init_array_start: extern "C" fn();
+    static __init_array_libraries: extern "C" fn();
     static __init_array_end: extern "C" fn();
 }
 

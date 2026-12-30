@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/eventfd.h>
+#include <sys/socket.h>
 #include <threads.h>
 #include <unistd.h>
 
@@ -83,6 +84,11 @@ static void *write_shared(void *argument) {
         pthread_rwlock_unlock(&shared);
     }
     return NULL;
+}
+
+static void *read_until_end(void *argument) {
+    char text[4];
+    return (void *)read((int)(long)argument, text, sizeof text);
 }
 
 static void *post_later(void *argument) {
@@ -336,6 +342,18 @@ int test_threads(void) {
     CHECK(sem_wait(&semaphore) == 0);
     pthread_join(threads[0], NULL);
     close(event);
+
+    /* The end of a connection wakes who still reads from it. */
+    int ends[2];
+    void *count = (void *)1;
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, ends) == 0);
+    pthread_create(&threads[0], NULL, read_until_end, (void *)(long)ends[0]);
+    poll(NULL, 0, 20);
+    CHECK(shutdown(ends[0], SHUT_RDWR) == 0);
+    pthread_join(threads[0], &count);
+    CHECK(count == NULL);
+    close(ends[0]);
+    close(ends[1]);
 
     /* Nobody signals, so this ends in time. */
     struct timespec start, end;

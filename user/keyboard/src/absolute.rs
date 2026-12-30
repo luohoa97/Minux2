@@ -2,7 +2,9 @@
 //! pointer is instead of how far it moved. So QEMU doesn't have to hold on to the
 //! real pointer, which it can't do on Wayland desktops.
 //!
-//! It announces news through the PS/2 mouse, with movements that mean nothing.
+//! It announces news through the PS/2 mouse: that one moves by one to the right for each.
+//! Other movements of the PS/2 mouse are real. QEMU sends them there when it has none of
+//! the positions, for example from its monitor, while the buttons still come from here.
 
 use abi::Error;
 use rt::object::port_exchange;
@@ -25,15 +27,27 @@ const VERSION: u32 = 0x3442_554a;
 /// The most words that can wait.
 const QUEUE: u32 = 1024;
 const PACKET: u32 = 4;
+/// As many events as can wait.
+const MOST_NEWS: i32 = (QUEUE / PACKET).cast_signed();
 
 pub struct Mouse {
     ports: u64,
+    /// The last one it told. Its button events repeat that, even if the PS/2 mouse moved the
+    /// pointer since.
     position: (u32, u32),
+    /// How many events the PS/2 mouse hasn't announced yet.
+    news: i32,
+}
+
+pub enum Moved {
+    /// From the left and from the top, from 0 to 0xffff.
+    To(u32, u32),
+    /// To the right and down.
+    By(i32, i32),
 }
 
 pub struct Event {
-    /// From 0 to 0xffff, if it changed.
-    pub position: Option<(u32, u32)>,
+    pub moved: Option<Moved>,
     /// As in [`crate::decode::Movement`].
     pub buttons: u8,
     pub wheel: i32,
@@ -45,6 +59,7 @@ impl Mouse {
         let mouse = Self {
             ports,
             position: (0, 0),
+            news: 0,
         };
         let [_, magic, ..] = mouse.ask(GET_VERSION, 0)?;
         if magic != MAGIC {
@@ -55,8 +70,14 @@ impl Mouse {
             mouse.ask(DATA, 1)?;
         }
         mouse.ask(COMMAND, TURN_ON)?;
-        if mouse.waiting()? != 1 || mouse.ask(DATA, 1)?[0] != VERSION {
-            return Ok(None);
+        // If the mouse moves right now, its events can come before the answer.
+        loop {
+            if mouse.waiting()? == 0 {
+                return Ok(None);
+            }
+            if mouse.ask(DATA, 1)?[0] == VERSION {
+                break;
+            }
         }
         mouse.ask(COMMAND, REQUEST_ABSOLUTE)?;
         Ok(Some(mouse))
@@ -69,15 +90,28 @@ impl Mouse {
         }
         let [flags, x, y, wheel] = self.ask(DATA, PACKET)?;
         let bit = |theirs, ours| if flags & theirs != 0 { ours } else { 0 };
-        let moved = flags & RELATIVE == 0 && (x, y) != self.position;
-        if moved {
+        self.news = (self.news + 1).min(MOST_NEWS);
+        let moved = if flags & RELATIVE != 0 {
+            Some(Moved::By(x.cast_signed(), y.cast_signed()))
+        } else if (x, y) != self.position {
             self.position = (x, y);
-        }
+            Some(Moved::To(x, y))
+        } else {
+            None
+        };
         Ok(Some(Event {
-            position: moved.then_some((x, y)),
+            moved,
             buttons: bit(0x20, 1 << 0) | bit(0x10, 1 << 1) | bit(0x08, 1 << 2),
             wheel: wheel.cast_signed(),
         }))
+    }
+
+    /// Takes how far the PS/2 mouse moved, to the right and down, and returns it without what
+    /// only announced events from here. Those have to be read first.
+    pub fn without_news(&mut self, (right, down): (i32, i32)) -> (i32, i32) {
+        let only_news = right.clamp(0, self.news);
+        self.news -= only_news;
+        (right - only_news, down)
     }
 
     /// How many words it has.

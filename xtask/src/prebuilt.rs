@@ -688,7 +688,7 @@ fn hash_of(group: &Group, sysroot: &Path, without: &BTreeSet<String>) -> Result<
     let mut files = entries(sysroot)?;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     for file in files {
-        if without.contains(&file.path) {
+        if without.contains(&file.path) || is_for_shared(&file.path) {
             continue;
         }
         // Meson's settings have the whole path.
@@ -726,6 +726,16 @@ fn hash_of(group: &Group, sysroot: &Path, without: &BTreeSet<String>) -> Result<
 /// Whether a file of the sysroot only matters for the linker.
 fn is_library(path: &str) -> bool {
     path.ends_with(".a") || path == "lib/minux.ld"
+}
+
+/// Whether this is only for shared libraries, which no group has yet.
+fn is_for_shared(path: &str) -> bool {
+    [
+        "etc/x86_64-unknown-minux-library.cfg",
+        "etc/x86_64-unknown-minux-modules.cfg",
+        "lib/libminux-library.a",
+    ]
+    .contains(&path)
 }
 
 /// Downloads a build into `all`, and checks it before anything else looks at it. Returns

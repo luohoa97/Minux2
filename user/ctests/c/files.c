@@ -152,6 +152,17 @@ static void test_directories(void) {
     CHECK(unlink(PLACE "/a") == 0 && remove(PLACE "/c") == 0);
     CHECK(unlink(PLACE "/d/one") == 0 && unlink(PLACE "/d/two") == 0);
     CHECK(unlink(PLACE "/a") == -1 && errno == ENOENT);
+
+    /* Whoever has a file open keeps it, but its name is free at once. */
+    char name[] = "/tmp/minux-XXXXXX";
+    int file = mkstemp(name);
+    CHECK(file >= 0 && unlink(name) == 0 && access(name, F_OK) == -1 && errno == ENOENT);
+    int other = open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    CHECK(other >= 0 && write(other, "no", 2) == 2);
+    char text[10] = "";
+    CHECK(write(file, "yes", 3) == 3 && lseek(file, 0, SEEK_SET) == 0);
+    CHECK(read(file, text, sizeof text) == 3 && !strcmp(text, "yes") && close(file) == 0);
+    CHECK(access(name, F_OK) == 0 && close(other) == 0 && unlink(name) == 0);
 }
 
 static int by_first(const void *a, const void *b) { return *(const char *)a - *(const char *)b; }

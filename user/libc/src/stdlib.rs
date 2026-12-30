@@ -30,6 +30,11 @@ fn add_at_exit(new: AtExit) -> i32 {
     })
 }
 
+/// Has [`exit`] call a function, before those that were there already.
+pub fn at_exit(function: extern "C" fn(*mut c_void), argument: *mut c_void) {
+    add_at_exit(AtExit::With(function, argument));
+}
+
 /// Only [`exit`] calls these. A program that returns from its `main` in Rust just
 /// ends.
 #[unsafe(no_mangle)]
