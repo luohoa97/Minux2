@@ -184,10 +184,18 @@ fn reads_needs() {
     assert!(!needs.launcher && Needs::parse("launcher").unwrap().launcher);
     assert!(!needs.terminal && Needs::parse("terminal").unwrap().terminal);
     assert!(!needs.shell && Needs::parse("shell").unwrap().shell);
-    let bus = Needs::parse("bus own org.example.A\nbus talk org.example.*\nbus hear org.example.B").unwrap();
+    let bus = Needs::parse("bus own org.example.A\nbus talk org.example.*\nbus hear org.example.B")
+        .unwrap();
     let names: Vec<_> = bus.names_on_bus().collect();
     assert!(!needs.bus && bus.bus);
-    assert_eq!(names, ["own org.example.A", "talk org.example.*", "hear org.example.B"]);
+    assert_eq!(
+        names,
+        [
+            "own org.example.A",
+            "talk org.example.*",
+            "hear org.example.B"
+        ]
+    );
     for wrong in ["bus", "bus own", "bus own name", "bus see org.example.A"] {
         assert_eq!(Needs::parse(wrong), Err(1));
     }
