@@ -1,13 +1,15 @@
 //! The picker. A program that wants to save or open something asks here, and the user picks.
 //! The program gets that one file, and learns nothing about any other. See [`rt::picker`].
 //!
-//! It shows one window at a time. Without one, it only waits for calls.
+//! It shows one window at a time. Without one, it only waits for calls. If the service list
+//! gives it the bus, the desktop draws that window, see [`desktop`]. Otherwise, it draws one.
 
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
+mod desktop;
 mod home;
 mod programs;
 
@@ -19,10 +21,11 @@ use core::{
     ffi::{CStr, c_char, c_int},
     num::NonZeroU32,
 };
+use desktop::Desktop;
 use home::{Home, Old};
 use libwayland as _;
 use minux_libc::{compositor::use_compositor, files};
-use picker_core::{Dialog, directory_of};
+use picker_core::{Dialog, desktop::Outcome, directory_of};
 use pixman as _;
 use programs::{Answer, FOR_PORTAL, Programs};
 use rt::{
@@ -37,6 +40,8 @@ use rt::{
     },
     reply_with,
     service::{self, CALLS, EXTRAS},
+    shell::BUS,
+    start::{capability, variable},
 };
 
 rt::entry!(main);
@@ -55,6 +60,11 @@ const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 6);
 
 /// Where the window starts for what a program only saves, in the user's own directory.
 const START: &str = "Downloads";
+
+/// How often to look whether the user answered in the desktop's window, in milliseconds.
+const LOOK_EVERY: NonZeroU32 = NonZeroU32::new(50).unwrap();
+/// How often to ask for a window while the desktop still starts.
+const MAX_TRIES: usize = 200;
 
 struct Picker {
     programs: Programs,
@@ -106,12 +116,18 @@ fn main(_: usize) -> u64 {
 fn run() -> Result<(), Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
-    use_compositor(look_up("compositor").map_err(|_| Error::BadArgument)?);
-    for (path, contents) in weston_toolkit::FILES {
-        files::add(path, contents).map_err(|_| Error::OutOfMemory)?;
-    }
-    fontconfig::use_fonts(FONTS, FONT_SETTINGS);
-    xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
+    let mut desktop = match capability(BUS) {
+        Ok(bus) => Some(Desktop::connect(Endpoint(bus), MEMORY)?),
+        Err(_) => {
+            use_compositor(look_up("compositor").map_err(|_| Error::BadArgument)?);
+            for (path, contents) in weston_toolkit::FILES {
+                files::add(path, contents).map_err(|_| Error::OutOfMemory)?;
+            }
+            fontconfig::use_fonts(FONTS, FONT_SETTINGS);
+            xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
+            None
+        }
+    };
     let home = Home::new(HOME, SPACE, MEMORY).map_err(|_| Error::Disconnected)?;
     *PICKER.0.borrow_mut() = Some(Picker {
         programs: Programs::default(),
@@ -124,10 +140,67 @@ fn run() -> Result<(), Error> {
     loop {
         let request = CALLS.recv_with(true)?;
         with(|picker| picker.answer(&request))?;
+        if with(|picker| picker.dialog.is_none()) {
+            continue;
+        }
+        if let Some(desktop) = &mut desktop {
+            ask_desktop(desktop)?;
+            continue;
+        }
         // SAFETY: there is a window to show, and one at a time.
-        if with(|picker| picker.dialog.is_some()) && !unsafe { picker_show() } {
+        if !unsafe { picker_show() } {
             let _ = LOG.line(format_args!("picker: can't open a window"));
             with(|picker| picker.close(Answer::Nothing));
+        }
+    }
+}
+
+/// Has the desktop show the window, until the user answers or nobody wants to know any more.
+/// Answers calls meanwhile.
+fn ask_desktop(desktop: &mut Desktop) -> Result<(), Error> {
+    let home = variable("HOME").ok_or(Error::BadArgument)?;
+    let mut tries = 0;
+    with(|picker| picker.show_in(desktop, home))?;
+    loop {
+        match CALLS.recv_for(true, LOOK_EVERY) {
+            Ok(request) => with(|picker| picker.answer(&request))?,
+            Err(Error::TimedOut) => {}
+            Err(error) => return Err(error),
+        }
+        with(Picker::drop_dead);
+        if with(|picker| picker.dialog.is_none()) {
+            return desktop.close();
+        }
+        let answer = match desktop.answer(home)? {
+            None => continue,
+            Some(Outcome::Picked(path)) => match with(|picker| picker.finish(path)) {
+                Ok(()) => return Ok(()),
+                Err(why) => {
+                    with_dialog(|dialog| dialog.say(reason(why)));
+                    None
+                }
+            },
+            Some(Outcome::Elsewhere) => {
+                with_dialog(|dialog| dialog.say("Only files in your own directory work."));
+                None
+            }
+            Some(Outcome::NotThere) if tries < MAX_TRIES => {
+                tries += 1;
+                None
+            }
+            Some(Outcome::Cancelled) => Some(Answer::Cancelled),
+            Some(Outcome::NotThere | Outcome::Failed) => {
+                let _ = LOG.line(format_args!("picker: the desktop shows no window"));
+                Some(Answer::Nothing)
+            }
+        };
+        match answer {
+            Some(answer) => {
+                with(|picker| picker.close(answer));
+                return Ok(());
+            }
+            // Once more, and the title says why.
+            None => with(|picker| picker.show_in(desktop, home))?,
         }
     }
 }
@@ -274,6 +347,11 @@ impl Picker {
                 break;
             }
         }
+        self.drop_dead();
+    }
+
+    /// Forgets the programs that ended, and closes the window if it was for one of them.
+    fn drop_dead(&mut self) {
         self.programs.drop_dead();
         let programs = &mut self.programs;
         self.dialog
@@ -307,38 +385,24 @@ impl Picker {
     }
 
     fn save(&mut self) {
-        let Some((dialog, whose)) = &mut self.dialog else {
+        let Some((dialog, _)) = &mut self.dialog else {
             return;
         };
         let replace = dialog.asks_to_replace();
         let Some(path) = dialog.file() else {
             return;
         };
-        // `close` finds out if it's gone.
-        let program = self.programs.find(*whose);
-        let and_read = program.as_ref().is_some_and(|program| program.and_read);
-        let only_reads = program.as_ref().is_some_and(|program| program.only_reads);
-        let result = match dialog.opens() {
-            true => self.home.open_file(&path, only_reads),
-            false => {
-                let old = match (replace, dialog.keeps()) {
-                    (false, _) => Old::Refuse,
-                    (true, false) => Old::Empty,
-                    (true, true) => Old::Keep,
-                };
-                self.home.make_file(&path, old, and_read)
-            }
+        let old = match (replace, dialog.keeps()) {
+            (false, _) => Old::Refuse,
+            (true, false) => Old::Empty,
+            (true, true) => Old::Keep,
+        };
+        let result = self.grant(path.clone(), old);
+        let Some((dialog, _)) = &mut self.dialog else {
+            return;
         };
         match result {
-            Ok(grant) => {
-                if dialog.opens() || and_read {
-                    self.last = dialog.directory();
-                }
-                if let Some(program) = program {
-                    program.remember(path);
-                }
-                self.close(Answer::File(grant));
-            }
+            Ok(()) => {}
             Err(Failure::NotFound) if dialog.opens() => {
                 dialog.say("There is no file with this name.");
             }
@@ -348,6 +412,44 @@ impl Picker {
             Err(Failure::Exists) => dialog.ask_to_replace(),
             Err(why) => dialog.say(reason(why)),
         }
+    }
+
+    fn show_in(&self, desktop: &mut Desktop, home: &str) -> Result<(), Error> {
+        match &self.dialog {
+            Some((dialog, _)) => desktop.show(dialog, home),
+            None => Ok(()),
+        }
+    }
+
+    /// Takes the path that the user picked in the desktop's window. That asked already whether
+    /// to replace a file.
+    fn finish(&mut self, path: String) -> Result<(), Failure> {
+        let keeps = matches!(&self.dialog, Some((dialog, _)) if dialog.keeps());
+        self.grant(path, if keeps { Old::Keep } else { Old::Empty })
+    }
+
+    /// Closes the window, and gives the program this file.
+    fn grant(&mut self, path: String, old: Old) -> Result<(), Failure> {
+        let Some((dialog, whose)) = &self.dialog else {
+            return Ok(());
+        };
+        let opens = dialog.opens();
+        // `close` finds out if it's gone.
+        let program = self.programs.find(*whose);
+        let and_read = program.as_ref().is_some_and(|program| program.and_read);
+        let only_reads = program.as_ref().is_some_and(|program| program.only_reads);
+        let grant = match opens {
+            true => self.home.open_file(&path, only_reads),
+            false => self.home.make_file(&path, old, and_read),
+        }?;
+        if opens || and_read {
+            self.last = directory_of(path.as_bytes()).into();
+        }
+        if let Some(program) = program {
+            program.remember(path);
+        }
+        self.close(Answer::File(grant));
+        Ok(())
     }
 }
 

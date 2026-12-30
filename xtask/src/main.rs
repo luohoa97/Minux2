@@ -2617,6 +2617,20 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // KDE's own window for files, for a program in the terminal. That only gets what is picked.
+    Test {
+        name: "kde-picker",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(800, 770, 0xcf_dd_ea),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // Asks sessiond as a program would, and then with the button in the panel's menu, which Qt
     // does.
     Test {

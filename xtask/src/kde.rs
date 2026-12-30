@@ -87,6 +87,7 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("ksmserver-logout-greeter", "plasma-workspace"),
     ("dolphin", "dolphin"),
     ("sddm-greeter", "sddm"),
+    ("xdg-desktop-portal-kde", "xdg-desktop-portal-kde"),
     ("kwin_wayland", "kwin"),
 ];
 
@@ -257,6 +258,7 @@ pub fn parts() -> Result<Parts> {
     replace(&mut etc, below("etc/", entries(&ours.join("files/etc"))?));
     // Files that load with the kernel have short names.
     let (_, logout_prompt) = strip("ksmserver-logout-greeter")?;
+    let (_, file_window) = strip("xdg-desktop-portal-kde")?;
     Ok(Parts {
         usr,
         etc,
@@ -265,6 +267,7 @@ pub fn parts() -> Result<Parts> {
             strip("plasmashell")?,
             strip("sddm-greeter")?,
             ("logout-prompt", logout_prompt),
+            ("file-window", file_window),
         ],
         others: vec![strip("dolphin")?, strip(KONSOLE)?],
     })
