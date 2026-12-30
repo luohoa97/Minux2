@@ -824,7 +824,8 @@ pub const PACKAGES: &[Package] = &[
              qml/QtCore/*;\
              qml/org/kde/desktop/*;\
              qml/org/kde/kirigami/*;\
-             qml/org/kde/qqc2desktopstyle/*",
+             qml/org/kde/qqc2desktopstyle/*;\
+             qml/org/kde/sonnet/*",
         ],
     },
     Package {

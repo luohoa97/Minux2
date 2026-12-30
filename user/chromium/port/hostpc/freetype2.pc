@@ -1,0 +1,3 @@
+Name: freetype2
+Description: Nothing, since tools for this computer do not draw
+Version: 26.6.20

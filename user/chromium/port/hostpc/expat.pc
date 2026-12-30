@@ -1,0 +1,4 @@
+Name: expat
+Description: XML
+Version: 2.6.1
+Libs: -lexpat

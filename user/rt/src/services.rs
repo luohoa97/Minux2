@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 pub const ADDRESS: u64 = abi::START_PAGE + abi::FRAME_SIZE;
 
 pub const NAME: usize = 24;
-pub const MAX: usize = 30;
+pub const MAX: usize = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]

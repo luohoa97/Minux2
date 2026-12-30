@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Chromium
+GenericName=Web Browser
+Comment=Look at web sites
+Categories=Network;WebBrowser;
+Keywords=internet;browser;web;chrome;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;

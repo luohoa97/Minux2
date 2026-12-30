@@ -1,0 +1,3 @@
+Name: cairo
+Description: Nothing, since tools for this computer do not draw
+Version: 1.18.4

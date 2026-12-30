@@ -1,0 +1,11 @@
+window
+memory
+# A page can lead to any computer, so it may reach all public ones, but none in the same
+# private network.
+network internet
+# The fonts, and whom to trust with https.
+directory /usr/share/fonts read
+directory /etc/fonts read
+directory /etc/certificates read
+# Asks which file to upload, and where to save a download.
+picker

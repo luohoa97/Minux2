@@ -1,9 +1,8 @@
 //! What the picker says on the bus if the desktop has a window of its own for files, and what
 //! it makes of the answers.
 //!
-//! That is `org.freedesktop.impl.portal.FileChooser` of
-//! [xdg-desktop-portal](https://flatpak.github.io/xdg-desktop-portal/docs/), which KDE, GNOME
-//! and others have. The desktop only shows the window, and says which path the user picked.
+//! That is `org.freedesktop.impl.portal.FileChooser`, see [`bus_core::desktop`]. The desktop
+//! only shows the window, and says which path the user picked.
 
 use crate::{Dialog, check, directory_of};
 use alloc::{
@@ -12,16 +11,14 @@ use alloc::{
     vec::Vec,
 };
 use bus_core::{
-    BUS,
+    desktop::{self, Response},
     value::Value,
-    wire::{Kind, Message},
+    wire::Message,
 };
 
 /// Who shows the window. It's KDE's name, and only its own service may have it.
-const NAME: &str = "org.freedesktop.impl.portal.desktop.kde";
-const PATH: &str = "/org/freedesktop/portal/desktop";
+pub const NAME: &str = "org.freedesktop.impl.portal.desktop.kde";
 const FILE_CHOOSER: &str = "org.freedesktop.impl.portal.FileChooser";
-const REQUEST: &str = "org.freedesktop.impl.portal.Request";
 
 /// How the user answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,21 +31,6 @@ pub enum Outcome {
     /// Nobody shows windows yet.
     NotThere,
     Failed,
-}
-
-fn call(path: &str, interface: &str, member: &str) -> Message {
-    let mut call = Message::new(Kind::Call);
-    call.flags = 0;
-    call.destination = Some(NAME.into());
-    call.path = Some(path.into());
-    call.interface = Some(interface.into());
-    call.member = Some(member.into());
-    call
-}
-
-/// The path of a request, for the window with this number.
-fn handle(number: u64) -> String {
-    format!("{PATH}/request/minux/{number}")
 }
 
 fn title(dialog: &Dialog) -> String {
@@ -79,36 +61,19 @@ pub fn show(dialog: &Dialog, home: &str, number: u64) -> Message {
     let options = options
         .into_iter()
         .map(|(key, value)| Value::entry(Value::text(key), value.variant()));
-    call(PATH, FILE_CHOOSER, member)
-        .with_path(&handle(number))
-        // The program and its window. The title says who asks, as the system calls it.
-        .with_strings(&["", "", &title(dialog)])
+    desktop::open(NAME, FILE_CHOOSER, member, number)
+        .with_strings(&[&title(dialog)])
         .with(&Value::List("{sv}", options.collect()))
-}
-
-/// Returns the call that closes the window.
-pub fn close(number: u64) -> Message {
-    call(&handle(number), REQUEST, "Close")
 }
 
 /// Reads the answer to [`show`].
 pub fn read(answer: &Message, home: &str) -> Outcome {
-    if answer.kind != Kind::Return {
-        let name = answer.error.as_deref().unwrap_or_default();
-        return match name.strip_prefix(BUS) {
-            Some(".Error.ServiceUnknown") => Outcome::NotThere,
-            _ => Outcome::Failed,
-        };
-    }
-    if answer.signature != "ua{sv}" {
-        return Outcome::Failed;
-    }
-    let mut reader = answer.reader();
-    match reader.u32() {
-        Ok(0) => {}
-        Ok(1) => return Outcome::Cancelled,
-        _ => return Outcome::Failed,
-    }
+    let mut reader = match desktop::response(answer) {
+        Response::Done(reader) => reader,
+        Response::Cancelled => return Outcome::Cancelled,
+        Response::NotThere => return Outcome::NotThere,
+        Response::Failed => return Outcome::Failed,
+    };
     let mut picked = None;
     let read = reader.dictionary(|key, kind, mut value| {
         if (key, kind) == ("uris", "as") && value.u32().is_ok_and(|length| length > 0) {

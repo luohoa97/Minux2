@@ -274,7 +274,7 @@ impl Service {
             (FORGET, _) => Ok(()),
             (CHECK, LOGIN_SCREEN) => self.check(name, &password),
             (ENTER, LOGIN_SCREEN) => self.enter(),
-            (CONFIRM, PROMPT) => self.confirm(message.words, &password),
+            (CONFIRM, PROMPT | FOR_USER) => self.confirm(from, message.words, &password),
             (LOG_OUT, FOR_USER) => self.log_out(),
             (REMOVE, FOR_USER) => self.remove(name.as_str(), flags),
             _ => Err(Answer::NotAllowed),
@@ -397,10 +397,18 @@ impl Service {
         }
     }
 
-    fn confirm(&mut self, words: [u64; 4], password: &Password) -> Result<(), Answer> {
+    /// If the user has a password, that is their yes, and any program may have asked for it.
+    /// Otherwise, only the prompt knows whether they said so.
+    fn confirm(&mut self, from: u64, words: [u64; 4], password: &Password) -> Result<(), Answer> {
         self.confirmed = None;
         let action = Action::from_words(words).ok_or(Answer::BadName)?;
-        self.is_user(self.here.ok_or(Answer::NotAllowed)?, password)?;
+        let name = self.here.ok_or(Answer::NotAllowed)?;
+        let accounts = self.accounts.as_ref().ok_or(Answer::Unknown)?;
+        let account = accounts.find(name.as_str()).ok_or(Answer::Unknown)?;
+        if account.has_password() != (from == FOR_USER) {
+            return Err(Answer::NotAllowed);
+        }
+        self.is_user(name, password)?;
         self.confirmed = Some((action, clock() + FRESH));
         Ok(())
     }
