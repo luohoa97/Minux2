@@ -171,6 +171,17 @@ static void test_sockets(void) {
         sent -= count;
     CHECK(sent == 0 && is_ready(ends[0]) == POLLOUT);
 
+    /* Each direction can end by itself, and what was sent before still arrives. */
+    int others[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, others) == 0);
+    CHECK(write(others[0], "end", 3) == 3 && shutdown(others[0], SHUT_WR) == 0);
+    CHECK(transfer(others[0], text, 1, NULL, 1) == -1 && errno == EPIPE);
+    CHECK(read(others[1], text, sizeof text) == 3 && read(others[1], text, sizeof text) == 0);
+    CHECK(write(others[1], "back", 4) == 4 && read(others[0], text, sizeof text) == 4);
+    CHECK(shutdown(others[1], SHUT_WR) == 0 && (is_ready(others[0]) & POLLHUP));
+    close(others[0]);
+    close(others[1]);
+
     /* What was sent is still there when the other end closes. */
     CHECK(write(ends[0], "bye", 3) == 3 && close(ends[0]) == 0);
     CHECK(is_ready(ends[1]) & POLLHUP);
