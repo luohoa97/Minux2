@@ -232,6 +232,8 @@ directory /usr/share read
 directory /usr/lib/qml read
 directory /etc/xdg read
 directory /etc/fonts read
+# The user's picture.
+directory /var/lib/AccountsService/icons read
 directory ~/.config/plasma read
 directory ~/.cache/plasma write
 directory /var/tmp write

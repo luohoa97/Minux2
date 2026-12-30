@@ -12,7 +12,9 @@ directory /etc/fonts
 directory ~
 directory ~/.local/hatpak read
 directory ~/.cache/dolphin
-# The desktop's colors, icons and fonts. `~` leaves out what is hidden.
+# The same trash as Plasma's.
+directory ~/.local/share/Trash
+# The desktop's colors, icons and fonts.
 directory ~/.config/plasma read
 # Each window has a name below this one.
 bus own org.kde.dolphin

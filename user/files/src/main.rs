@@ -291,6 +291,14 @@ impl Service {
         };
         if makes {
             self.server.make_path(path, clock())?;
+            // A login. It has to work on a full disk too.
+            if let Some(rest) = short[..length].strip_prefix(b"~") {
+                let name = rest.iter().position(|byte| *byte == b'/');
+                let name = name.unwrap_or(rest.len());
+                let _ = self
+                    .server
+                    .furnish(&path[..HOMES.len() + 1 + name], clock());
+            }
         }
         send_grant(self.server.grant(path, rights)?)
     }
