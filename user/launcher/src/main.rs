@@ -3,8 +3,8 @@
 //!
 //! Init hands this program what programs may need, as it does for a shell. A program gets the part
 //! that its file of needs in `/usr/share/needs` asks for. Those who ask can only say a
-//! name, and hand over one file of theirs for the program: no other arguments, and no program
-//! without a window. If it's a terminal, the shell comes
+//! name, and hand over one file of theirs for the program or say where it starts: no other
+//! arguments, and no program without a window. If it's a terminal, the shell comes
 //! with it, and that gets the directories, the internet and so on that this program holds.
 //!
 //! All programs end with the launcher, and that ends with the compositor.
@@ -19,9 +19,14 @@ mod defaults;
 use abi::Error;
 use alloc::{string::String, vec::Vec};
 use core::ffi::c_char;
-use minux_libc::{files::keep_none, internet::use_network, processes};
+use minux_libc::{
+    files::keep_none,
+    internet::use_network,
+    processes::{self, With},
+};
 use rt::{
     Endpoint, Event, Log, Message,
+    files::MAX_PATH,
     launcher::{Answer, Asked, MAX_FILE_NAME, Request},
     names::look_up,
     object::delete,
@@ -93,17 +98,20 @@ fn run() -> Result<(), Error> {
     }
 }
 
-/// A file that waits for the rest of its name.
+/// A file that waits for the rest of its name, or a directory for the rest of its path.
 struct Given {
     number: u32,
     program: Asked,
-    grant: u64,
+    /// Only for a file.
+    grant: Option<u64>,
     name: Vec<u8>,
 }
 
 impl Drop for Given {
     fn drop(&mut self) {
-        let _ = delete(self.grant);
+        if let Some(grant) = self.grant {
+            let _ = delete(grant);
+        }
     }
 }
 
@@ -119,29 +127,36 @@ impl Waiting {
 
     /// Returns the answer, and the number of a file whose name comes next.
     fn handle(&mut self, message: Message, came: Option<u64>) -> (Answer, u32) {
-        let request = Request::new(message);
-        if let (Some(Request::OpenFile(program)), Some(grant)) = (request, came) {
-            if self.files.len() == Self::MOST {
-                self.files.remove(0);
-            }
-            self.last = self.last.wrapping_add(1);
-            self.files.push(Given {
-                number: self.last,
-                program,
-                grant,
-                name: Vec::new(),
-            });
-            return (Answer::Started, self.last);
+        if let (Some(Request::OpenFile(program)), Some(grant)) = (Request::new(message), came) {
+            return (Answer::Started, self.wait(program, Some(grant)));
         }
         if let Some(handle) = came {
             let _ = delete(handle);
         }
         let answer = match Request::new(message) {
-            Some(Request::Open(program)) => open(&program, None),
+            Some(Request::Open(program)) => open(&program, With::Nothing),
+            Some(Request::OpenIn(program)) => {
+                return (Answer::Started, self.wait(program, None));
+            }
             Some(Request::Name { number, text }) => self.name(number, &text),
             _ => Answer::Unknown,
         };
         (answer, 0)
+    }
+
+    /// Returns the number to say the name with.
+    fn wait(&mut self, program: Asked, grant: Option<u64>) -> u32 {
+        if self.files.len() == Self::MOST {
+            self.files.remove(0);
+        }
+        self.last = self.last.wrapping_add(1);
+        self.files.push(Given {
+            number: self.last,
+            program,
+            grant,
+            name: Vec::new(),
+        });
+        self.last
     }
 
     fn name(&mut self, number: u32, text: &[u8]) -> Answer {
@@ -151,19 +166,29 @@ impl Waiting {
         let end = text.iter().position(|byte| *byte == 0);
         let file = &mut self.files[place];
         file.name.extend(&text[..end.unwrap_or(text.len())]);
-        if end.is_none() && file.name.len() <= MAX_FILE_NAME {
+        let most = match file.grant {
+            Some(_) => MAX_FILE_NAME,
+            None => MAX_PATH,
+        };
+        if end.is_none() && file.name.len() <= most {
             return Answer::Started;
         }
         let file = self.files.remove(place);
         let name = str::from_utf8(&file.name).unwrap_or("");
+        let Some(grant) = file.grant else {
+            if !name.starts_with('/') || name.len() > MAX_PATH {
+                return Answer::Failed;
+            }
+            return open(&file.program, With::Directory(name));
+        };
         if matches!(name, "" | "." | "..") || name.contains('/') || name.len() > MAX_FILE_NAME {
             return Answer::Failed;
         }
-        open(&file.program, Some((name, Endpoint(file.grant))))
+        open(&file.program, With::File(name, Endpoint(grant)))
     }
 }
 
-fn open(asked: &Asked, file: Option<(&str, Endpoint)>) -> Answer {
+fn open(asked: &Asked, with: With) -> Answer {
     let Some(name) = asked.name() else {
         return Answer::Unknown;
     };
@@ -172,7 +197,7 @@ fn open(asked: &Asked, file: Option<(&str, Endpoint)>) -> Answer {
         .map(|name| ["BROWSER=", &name].concat())
         .into_iter()
         .collect();
-    match processes::start_program(name, &more, file) {
+    match processes::start_program(name, &more, with) {
         Ok(()) => {
             let _ = LOG.line(format_args!("launcher: started {name}"));
             Answer::Started
@@ -182,7 +207,7 @@ fn open(asked: &Asked, file: Option<(&str, Endpoint)>) -> Answer {
             Answer::Unknown
         }
         Err(processes::NotStarted::TakesNoFile) => {
-            let _ = LOG.line(format_args!("launcher: {name} doesn't open files"));
+            let _ = LOG.line(format_args!("launcher: {name} doesn't open that"));
             Answer::TakesNoFile
         }
         Err(processes::NotStarted::Failed(error)) => {
