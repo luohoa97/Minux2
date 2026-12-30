@@ -1,0 +1,16 @@
+window
+memory
+directory /usr/share/fonts
+directory /etc/fonts
+# The look from the settings.
+directory /etc/xdg
+directory ~/.config/lxqt read
+directory /usr/share/icons
+# It starts the command `hatpak`, which does the work, and that needs these.
+directory /usr/bin
+directory /usr/share/needs
+directory ~/.local/hatpak
+# To open what it installed.
+launcher
+# The file that someone opened, and no others.
+arguments install-hatpak: read

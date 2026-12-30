@@ -36,7 +36,9 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 use rt::{
-    Endpoint, Notification, bus,
+    Endpoint, Notification,
+    accounts::Accounts,
+    bus,
     files::{WITHOUT_PRIVATE, flags},
     launcher::{self, Answer},
     loader::{self, LoadError},
@@ -1008,6 +1010,15 @@ fn start_in(
             give(name, handle, rights)?;
         }
     }
+    if needs.log_out
+        && !needs.accounts
+        && let Ok(accounts) = start::capability(ACCOUNTS)
+        && let Ok(only) = Accounts(Endpoint(accounts)).only_to_log_out()
+    {
+        let result = give(ACCOUNTS, only, rights::SEND);
+        let _ = delete(only);
+        result?;
+    }
     if needs.programs {
         let page = names_of_programs(command, supply).map_err(number_of)?;
         let result = give(shell::PROGRAMS, page, rights::READ);
@@ -1144,6 +1155,13 @@ fn start_in(
     for only in needs.only() {
         // Without one, the program can say best what it misses.
         if let Some((path, grant)) = share_only(only) {
+            let result = give(&path, grant.0, rights::SEND);
+            let _ = delete(grant.0);
+            result?;
+        }
+    }
+    for path in needs.files() {
+        if let Some((path, grant)) = share_own_file(path) {
             let result = give(&path, grant.0, rights::SEND);
             let _ = delete(grant.0);
             result?;
@@ -1367,12 +1385,8 @@ fn share_only(only: Directory) -> Option<(String, Endpoint)> {
     let path = match only.path.strip_prefix("~/") {
         Some(rest) => {
             let path = alloc::format!("{}/{rest}", downloads::home()?.to_str().ok()?);
-            // Some of these may be there already.
-            let above = path.len() - rest.len();
-            let ends = rest.match_indices('/').map(|(end, _)| above + end);
-            for end in ends.chain([path.len()]) {
-                let _ = paths::make_directory(&Name::new(&path.as_bytes()[..end]).ok()?);
-            }
+            make_above(&path, rest)?;
+            let _ = paths::make_directory(&Name::new(path.as_bytes()).ok()?);
             path
         }
         None if only.path == "~" => {
@@ -1383,6 +1397,36 @@ fn share_only(only: Directory) -> Option<(String, Endpoint)> {
     let rights = if only.only_read { rights::READ } else { CHANGE };
     let grant = share_file(&Name::new(path.as_bytes()).ok()?, rights)?;
     Some((path, grant))
+}
+
+/// Makes the directories on the way to `rest`, which is the end of the path.
+fn make_above(path: &str, rest: &str) -> Option<()> {
+    let above = path.len() - rest.len();
+    for (end, _) in rest.match_indices('/') {
+        // It may be there already.
+        let _ = paths::make_directory(&Name::new(&path.as_bytes()[..above + end]).ok()?);
+    }
+    Some(())
+}
+
+/// Shares one file of the user's own by its path in there, and makes it if it's missing.
+/// Nothing beside it comes along.
+fn share_own_file(rest: &str) -> Option<(String, Endpoint)> {
+    let path = alloc::format!("{}/{rest}", downloads::home()?.to_str().ok()?);
+    make_above(&path, rest)?;
+    let name = Name::new(path.as_bytes()).ok()?;
+    if let Ok(Some(Kind::Served(at, inside))) = files::find(&name) {
+        let _ = service::with(|files| {
+            let new = flags::WRITE | flags::CREATE | flags::EXCLUSIVE;
+            let open = files.open(at, inside.get(), new)?;
+            files.close(open)
+        });
+    }
+    // A directory in its place isn't what the program asked for.
+    if crate::status::status_of(&name).ok()?.is_directory() {
+        return None;
+    }
+    Some((path, share_file(&name, CHANGE)?))
 }
 
 /// Shares one of the user's own directories by its path in there, if it's there. All of it is

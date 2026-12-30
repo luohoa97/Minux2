@@ -68,6 +68,51 @@ unsafe extern "C" fn next(_: Archive, source: *mut c_void, part: *mut *const c_v
 /// this has to [`sync`](File::sync) a file after it. The disk keeps the order of changes, so
 /// that covers these too.
 pub fn unpack(file: &File, size: u64, directory: &str) -> Result<()> {
+    // SAFETY: the archive is open while this runs.
+    with_archive(file, size, |archive| unsafe {
+        take_all(archive, directory)
+    })
+}
+
+/// Reads some files in it without unpacking anything, each with the most bytes that it can
+/// have. Those that are larger or not there are missing in the result.
+pub fn read_some<const N: usize>(
+    file: &File,
+    size: u64,
+    wanted: [(&str, u64); N],
+) -> Result<[Option<Vec<u8>>; N]> {
+    let mut found = [const { None }; N];
+    with_archive(file, size, |archive| {
+        for _ in 0..MAX_FILES {
+            // SAFETY: the archive is open while this runs.
+            let Some(entry) = (unsafe { next_entry(archive)? }) else {
+                break;
+            };
+            let path = entry.path.to_str().ok().and_then(clean_path);
+            let place = wanted.iter().position(|(name, _)| path == Some(name));
+            let (Some(place), FILE, false) = (place, entry.kind, entry.is_link) else {
+                continue;
+            };
+            let mut bytes = Vec::new();
+            let mut buffer = vec![0; 16 << 10];
+            // SAFETY: as above.
+            while let part @ [_, ..] = unsafe { read_part(archive, &mut buffer)? } {
+                bytes.extend_from_slice(part);
+                if bytes.len() as u64 > wanted[place].1 {
+                    break;
+                }
+            }
+            found[place] = (bytes.len() as u64 <= wanted[place].1).then_some(bytes);
+            if found.iter().all(Option::is_some) {
+                break;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+fn with_archive(file: &File, size: u64, f: impl FnOnce(Archive) -> Result<()>) -> Result<()> {
     let mut source = Source {
         file,
         left: size,
@@ -83,7 +128,7 @@ pub fn unpack(file: &File, size: u64, directory: &str) -> Result<()> {
         archive_read_support_format_tar(archive);
         let opened = archive_read_open(archive, (&raw mut source).cast(), None, next, None);
         let result = match opened {
-            ARCHIVE_OK => take_all(archive, directory),
+            ARCHIVE_OK => f(archive),
             _ => Err(problem(archive)),
         };
         archive_read_free(archive);
@@ -102,29 +147,61 @@ unsafe fn problem(archive: Archive) -> String {
     why.map_or("it's damaged".into(), |why| why.to_string_lossy().into())
 }
 
+struct Next<'a> {
+    /// Good until the next one.
+    path: &'a CStr,
+    is_link: bool,
+    kind: u32,
+}
+
+/// Goes to the next file or directory, unless that was all.
+///
+/// # Safety
+/// As for [`problem`].
+unsafe fn next_entry<'a>(archive: Archive) -> Result<Option<Next<'a>>> {
+    let mut entry = null_mut();
+    // SAFETY: the archive is open. An entry stays until the next one.
+    unsafe {
+        match archive_read_next_header(archive, &mut entry) {
+            ARCHIVE_OK => {}
+            ARCHIVE_EOF => return Ok(None),
+            _ => return Err(problem(archive)),
+        }
+        let path = archive_entry_pathname(entry);
+        if path.is_null() {
+            return Err("a file has no name".into());
+        }
+        Ok(Some(Next {
+            path: CStr::from_ptr(path),
+            is_link: !archive_entry_hardlink(entry).is_null(),
+            kind: archive_entry_filetype(entry),
+        }))
+    }
+}
+
+/// The next part of the file that the archive is at. Nothing at its end.
+///
+/// # Safety
+/// As for [`problem`].
+unsafe fn read_part(archive: Archive, buffer: &mut [u8]) -> Result<&[u8]> {
+    // SAFETY: that's the size of the buffer.
+    let count = unsafe { archive_read_data(archive, buffer.as_mut_ptr().cast(), buffer.len()) };
+    match usize::try_from(count) {
+        Ok(count) => Ok(&buffer[..count]),
+        // SAFETY: passed on to the caller.
+        Err(_) => Err(unsafe { problem(archive) }),
+    }
+}
+
 /// # Safety
 /// As for [`problem`].
 unsafe fn take_all(archive: Archive, directory: &str) -> Result<()> {
     let mut buffer = vec![0; 64 << 10];
     let (mut files, mut bytes) = (0, 0);
-    loop {
-        let mut entry = null_mut();
-        // SAFETY: the archive is open. An entry stays until the next one.
-        let (path, is_link, kind) = unsafe {
-            match archive_read_next_header(archive, &mut entry) {
-                ARCHIVE_OK => {}
-                ARCHIVE_EOF => return Ok(()),
-                _ => return Err(problem(archive)),
-            }
-            let path = archive_entry_pathname(entry);
-            if path.is_null() {
-                return Err("a file has no name".into());
-            }
-            let is_link = !archive_entry_hardlink(entry).is_null();
-            (CStr::from_ptr(path), is_link, archive_entry_filetype(entry))
-        };
-        let shown = path.to_string_lossy();
-        let path = path.to_str().ok().and_then(clean_path);
+    // SAFETY: passed on to the caller.
+    while let Some(entry) = unsafe { next_entry(archive)? } {
+        let shown = entry.path.to_string_lossy();
+        let path = entry.path.to_str().ok().and_then(clean_path);
         let path = path.ok_or_else(|| format!("{shown:?} is no path for a file"))?;
         files += 1;
         if files > MAX_FILES {
@@ -138,30 +215,22 @@ unsafe fn take_all(archive: Archive, directory: &str) -> Result<()> {
             make_directory(&format!("{directory}/{}", &path[..end]))?;
         }
         let path = format!("{directory}/{path}");
-        match kind {
+        match entry.kind {
             DIRECTORY => make_directory(&path)?,
-            FILE if !is_link => {
+            FILE if !entry.is_link => {
                 // Fails if the archive has it twice.
                 let file = File::new(&path)?;
-                loop {
-                    let to = buffer.as_mut_ptr().cast();
-                    // SAFETY: that's the size of the buffer.
-                    let count = unsafe { archive_read_data(archive, to, buffer.len()) };
-                    let Ok(count) = usize::try_from(count) else {
-                        // SAFETY: as above.
-                        return Err(unsafe { problem(archive) });
-                    };
-                    if count == 0 {
-                        break;
-                    }
-                    bytes += count as u64;
+                // SAFETY: as above.
+                while let part @ [_, ..] = unsafe { read_part(archive, &mut buffer)? } {
+                    bytes += part.len() as u64;
                     if bytes > MAX_BYTES {
                         return Err("it's too large".into());
                     }
-                    file.write(&buffer[..count])?;
+                    file.write(part)?;
                 }
             }
             _ => return Err(format!("{shown:?} is neither a file nor a directory")),
         }
     }
+    Ok(())
 }

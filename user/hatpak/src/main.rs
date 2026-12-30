@@ -28,7 +28,7 @@ use alloc::{
 use commands::{Hatpak, HatpakAction, RemoteAction};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use files::{Result, exists};
-use hatpak_core::{Installed, Item, Remote, is_name, repository_url, to_hex};
+use hatpak_core::{About, Installed, Item, Remote, entry, is_name, repository_url, to_hex};
 use minux_libc::{
     internet::use_network,
     text::{self, Text},
@@ -106,6 +106,8 @@ impl Command {
     fn run(&self, action: &HatpakAction) -> Result<bool> {
         match action {
             HatpakAction::Install { what, .. } => self.install(what),
+            HatpakAction::Show { icon: true, file } => self.show_icon(file),
+            HatpakAction::Show { icon: false, file } => self.show(file),
             HatpakAction::Update { names } => self.update(names.as_slice()),
             HatpakAction::Remove { names } => self.remove(names.as_slice()),
             HatpakAction::List => self.list(),
@@ -167,29 +169,16 @@ impl Command {
     /// Installs a program that the user named. `from` is a file or an address.
     fn install_new(&self, package: &Package, from: &str) -> Result<bool> {
         let name = &package.name;
-        let old = self.store.read(name)?;
+        let old = self.replaced_by(package)?;
         let old = old.as_deref().and_then(|text| Installed::parse(name, text));
-        match old {
-            Some(old) if !self.is_newer(&old, package)? => return Ok(true),
-            None if exists(&format!("/usr/bin/{name}")) => {
-                return Err(format!("{name} is a part of the system already"));
-            }
-            _ => {}
+        if let Some(old) = old.filter(|old| old.number == package.number) {
+            self.say(&format!("{name} {} is installed already\n", old.version));
+            return Ok(true);
         }
         let unpacked = self.store.unpack(package)?;
         let result = (|| {
             let about = unpacked.about();
-            let remote = match about.repository {
-                Some(url) => self.store.read_remote(url)?,
-                None => None,
-            };
-            let known = remote.as_deref().and_then(Remote::parse);
-            if known.is_some_and(|known| known.key != package.key) {
-                return Err(format!(
-                    "it says that it's from {}, but someone else signed it",
-                    about.repository.unwrap_or_default()
-                ));
-            }
+            let is_known = self.knows_origin(package, &about)?;
             // Whoever installed it once already said yes to these people.
             if old.is_none() {
                 let summary = match about.summary {
@@ -211,7 +200,7 @@ impl Command {
                     return Ok(false);
                 }
             }
-            if let (Some(url), None) = (about.repository, known) {
+            if let (Some(url), false) = (about.repository, is_known) {
                 self.store.save_remote(&Remote {
                     url,
                     key: package.key,
@@ -235,10 +224,21 @@ impl Command {
         Ok(true)
     }
 
-    /// Whether this can replace what is installed. Nothing goes back to an older version,
-    /// because that could have a hole that everybody knows by now.
-    fn is_newer(&self, old: &Installed, package: &Package) -> Result<bool> {
-        let name = old.name;
+    /// What is known about the installed program that this would replace, if there is one. It can
+    /// be the same version. Nothing goes back to an older version, because that could have a
+    /// hole that everybody knows by now.
+    fn replaced_by(&self, package: &Package) -> Result<Option<String>> {
+        let name = &package.name;
+        let text = self.store.read(name)?;
+        let Some(old) = text
+            .as_deref()
+            .and_then(|text| Installed::parse(name, text))
+        else {
+            return match exists(&format!("/usr/bin/{name}")) {
+                true => Err(format!("{name} is a part of the system already")),
+                false => Ok(None),
+            };
+        };
         if old.key != package.key {
             return Err(format!(
                 "another program called {name} is installed, and someone else signed that one. \
@@ -251,10 +251,77 @@ impl Command {
                 old.version
             ));
         }
-        if package.number == old.number {
-            self.say(&format!("{name} {} is installed already\n", old.version));
+        Ok(text)
+    }
+
+    /// Whether it's from a repository that the user has. If not, it can only say where it's from.
+    /// Fails if it says that about someone else's.
+    fn knows_origin(&self, package: &Package, about: &About) -> Result<bool> {
+        let Some(url) = about.repository else {
+            return Ok(false);
+        };
+        let remote = self.store.read_remote(url)?;
+        let Some(known) = remote.as_deref().and_then(Remote::parse) else {
+            return Ok(false);
+        };
+        if known.key != package.key {
+            return Err(format!(
+                "it says that it's from {url}, but someone else signed it"
+            ));
         }
-        Ok(package.number > old.number)
+        Ok(true)
+    }
+
+    /// Says what someone wants to know before installing it. `install-hatpak` reads this too.
+    /// Fails for the same reasons as installing it would.
+    fn show(&self, path: &str) -> Result<bool> {
+        let package = Package::open(path)?;
+        let shown = package.show()?;
+        let about = shown.about();
+        let old = self.replaced_by(&package)?;
+        let old = old.as_deref();
+        let old = old.and_then(|text| Installed::parse(&package.name, text));
+        let is_known = self.knows_origin(&package, &about)?;
+        let state = match old {
+            None => "new".into(),
+            Some(old) if old.number == package.number => "installed".into(),
+            Some(old) => format!("update from {}", old.version),
+        };
+        let entry = entry(about.name, &shown.entry, None);
+        let title = entry.lines().find_map(|line| line.strip_prefix("Name="));
+        let origin = match is_known {
+            true => "repository",
+            // Nobody checked that.
+            false => "claims",
+        };
+        for (what, value) in [
+            ("name", about.name),
+            ("title", title.unwrap_or(about.name)),
+            ("version", about.version),
+            ("summary", about.summary),
+            ("key", &short(&package.key)),
+            (origin, about.repository.unwrap_or_default()),
+            ("state", &state),
+            (
+                "opens",
+                if shown.has_window {
+                    "windows"
+                } else {
+                    "in a terminal"
+                },
+            ),
+        ] {
+            if !value.is_empty() {
+                self.say(&format!("{what}\t{value}\n"));
+            }
+        }
+        Ok(true)
+    }
+
+    fn show_icon(&self, path: &str) -> Result<bool> {
+        let shown = Package::open(path)?.show()?;
+        let icon = shown.icon.ok_or_else(|| format!("{path} has no icon"))?;
+        Ok(self.results.print(&icon).is_ok())
     }
 
     fn agrees(&self) -> bool {
