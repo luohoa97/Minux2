@@ -29,7 +29,6 @@ use core::{
     cell::RefCell,
     ffi::{c_char, c_int, c_void},
     ptr::{null, null_mut},
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 use easton_core::cursor;
 use libwayland as _;
@@ -37,7 +36,7 @@ use mesa as _;
 use minux_libc::{
     connections, gpu,
     modules::{self, Symbol},
-    stack,
+    rights, stack,
 };
 use pixman as _;
 use rt::{
@@ -111,7 +110,7 @@ fn main(argument: usize) -> u64 {
 
 fn run(argument: u64) -> Result<i32, Error> {
     let driver = argument & 0xffff;
-    PROMPT.store(argument >> 16 & 0xffff, Relaxed);
+    rights::let_ask(argument >> 16 & 0xffff);
     // Never at the same time.
     let desktop = [argument >> 32 & 0xffff, argument >> 48];
     // SAFETY: nothing called a C function yet, and there is one thread.
@@ -306,16 +305,6 @@ extern "C" fn minux_cursor(pixels: &mut [u32; (cursor::WIDTH * cursor::HEIGHT) a
 #[unsafe(no_mangle)]
 extern "C" fn minux_expect_panel() -> c_int {
     connections::expect()
-}
-
-/// The badge of the program that may ask the user, or 0.
-static PROMPT: AtomicU64 = AtomicU64::new(0);
-
-/// See `prompt.c`.
-#[unsafe(no_mangle)]
-extern "C" fn minux_may_prompt(socket: c_int) -> bool {
-    let prompt = PROMPT.load(Relaxed);
-    prompt != 0 && connections::caller(socket) == Some(prompt)
 }
 
 /// Text for the log that isn't a whole line yet.

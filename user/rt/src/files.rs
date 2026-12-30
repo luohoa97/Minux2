@@ -291,6 +291,18 @@ impl Files {
             .map(|_| ())
     }
 
+    /// Locks or unlocks a part of a file, see [`files_protocol::LOCK`]. Returns what is in the
+    /// way, if it didn't work.
+    pub fn lock(
+        &mut self,
+        file: Open,
+        part: (u64, u64),
+        kind: u64,
+    ) -> Result<Option<u64>, Failure> {
+        let [stopped, ..] = self.call(LOCK, [file.0, part.0, part.1, kind])?;
+        Ok((stopped != 0).then_some(stopped))
+    }
+
     /// Waits until everything written so far stays, even without power. Otherwise that
     /// takes up to a second.
     pub fn save(&mut self, open: Open) -> Result<(), Failure> {
@@ -451,6 +463,16 @@ impl Services {
     pub fn resize(&mut self, file: Open, size: u64) -> Result<(), Failure> {
         let (files, file) = self.of(file)?;
         files.resize(file, size)
+    }
+
+    pub fn lock(
+        &mut self,
+        file: Open,
+        part: (u64, u64),
+        kind: u64,
+    ) -> Result<Option<u64>, Failure> {
+        let (files, file) = self.of(file)?;
+        files.lock(file, part, kind)
     }
 
     pub fn set_mode(&mut self, at: Open, path: &[u8], mode: u16) -> Result<(), Failure> {

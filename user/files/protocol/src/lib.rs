@@ -67,6 +67,10 @@ pub const SAVE: u64 = 29;
 /// Words: what is open, the length of the path, and the permission bits. Those are only
 /// kept for programs that expect them. What a program may do never depends on them.
 pub const SET_MODE: u64 = 30;
+/// Words: the open file, the first byte, the one behind the last, and the kind of [`lock`].
+/// Returns 0 if it worked, or the kind that another program has there. Locks end when the
+/// program closes the file, even if it has it open twice.
+pub const LOCK: u64 = 31;
 
 /// The badge of the capability that may use [`GRANT`]. Only init has it.
 pub const ROOT: u64 = u64::MAX;
@@ -113,6 +117,18 @@ pub const WITHOUT_PRIVATE: u8 = 1 << 2;
 /// Whether something right inside a home is private.
 pub fn is_private(name: &[u8]) -> bool {
     name.starts_with(b".") || name == downloads::NAME
+}
+
+/// For [`LOCK`]. Locks only stop other locks, never reading or writing itself.
+pub mod lock {
+    /// Unlocks.
+    pub const NONE: u64 = 0;
+    /// Several programs can have this one. Needs the right to read.
+    pub const READ: u64 = 1;
+    /// Nobody else can have any. Needs the right to write.
+    pub const WRITE: u64 = 2;
+    /// Beside one of the two above: only asks what is in the way.
+    pub const ASK: u64 = 4;
 }
 
 /// What something in a directory can be.

@@ -151,10 +151,15 @@ function(minux_plugins)
     set(qt "${QT6_INSTALL_PREFIX}")
     # Qt also puts itself into this list.
     foreach(prefix ${CMAKE_PREFIX_PATH})
-        if(EXISTS "${prefix}/share/ECM")
+        if(EXISTS "${prefix}/lib/libQt6Quick.a" AND NOT prefix STREQUAL qt)
             set(kde "${prefix}")
         endif()
     endforeach()
+    # A program can also be built without any library of KDE.
+    set(core "")
+    if(TARGET KF6::CoreAddons)
+        set(core KF6::CoreAddons)
+    endif()
     set(code "#include <QtPlugin>\n#include <QPluginLoader>\nvoid kRegisterStaticPluginFunction(const QString &, const QString &, QStaticPlugin);\n")
     set(body "")
     set(archives "")
@@ -182,7 +187,7 @@ function(minux_plugins)
                     string(APPEND code "const QStaticPlugin ${name}();\n")
                     string(APPEND body "    qRegisterStaticPluginFunction(${name}());\n")
                     # KDE also looks for its own by directory and name.
-                    if(archive MATCHES "plugins/(.*)/(lib)?([^/]+)\\.a$" AND prefix STREQUAL kde)
+                    if(archive MATCHES "plugins/(.*)/(lib)?([^/]+)\\.a$" AND prefix STREQUAL kde AND core)
                         string(APPEND body "    kRegisterStaticPluginFunction(QStringLiteral(\"${CMAKE_MATCH_3}\"), QStringLiteral(\"${CMAKE_MATCH_1}\"), ${name}());\n")
                     endif()
                 endforeach()
@@ -227,7 +232,7 @@ function(minux_plugins)
             add_dependencies(${program} minux-pages)
         endif()
         target_sources(${program} PRIVATE "${source}" "${MINUX_GLUE}/bus.cpp" "${MINUX_GLUE}/../../lxqt/glue/messages.c")
-        target_link_libraries(${program} PRIVATE KF6::CoreAddons Qt6::DBus ${objects} ${pages}
+        target_link_libraries(${program} PRIVATE ${core} Qt6::DBus ${objects} ${pages}
             -Wl,--wrap=_ZNK15QDBusConnection9interfaceEv
             # Two libraries of KDE carry their own copy of the same little helper.
             -Wl,-z,muldefs

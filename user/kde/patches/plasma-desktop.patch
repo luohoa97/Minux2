@@ -295,3 +295,76 @@ index 337519f3..8f61c081 100644
                          popupEnabled: false
  
                          group: themeGroup
+diff --git a/sddm-theme/Main.qml b/sddm-theme/Main.qml
+--- a/sddm-theme/Main.qml
++++ b/sddm-theme/Main.qml
+@@ -112,16 +112,19 @@
+             clock: clock
+         }
+ 
+-        DropShadow {
++        // Making the effect needs a graphics card, even if it stays invisible.
++        Loader {
+             id: clockShadow
+             anchors.fill: clock
+-            source: clock
+-            visible: !softwareRendering && config.showClock === "true"
+-            radius: 7
+-            verticalOffset: 0.8
+-            samples: 15
+-            spread: 0.2
+-            color : Qt.rgba(0, 0, 0, 0.7)
++            active: GraphicsInfo.api !== GraphicsInfo.Unknown && GraphicsInfo.api !== GraphicsInfo.Software && config.showClock === "true"
++            sourceComponent: DropShadow {
++                source: clock
++                radius: 7
++                verticalOffset: 0.8
++                samples: 15
++                spread: 0.2
++                color : Qt.rgba(0, 0, 0, 0.7)
++            }
+             opacity: loginScreenRoot.uiVisible ? 0 : 1
+             Behavior on opacity {
+                 OpacityAnimator {
+@@ -379,17 +382,20 @@
+             }
+         }
+ 
+-        DropShadow {
++        // Making the effect needs a graphics card, even if it stays invisible.
++        Loader {
+             id: logoShadow
+             anchors.fill: logo
+-            source: logo
+-            visible: !softwareRendering && config.showlogo === "shown"
+-            horizontalOffset: 1
+-            verticalOffset: 1
+-            radius: 6
+-            samples: 14
+-            spread: 0.3
+-            color : "black" // shadows should always be black
++            active: GraphicsInfo.api !== GraphicsInfo.Unknown && GraphicsInfo.api !== GraphicsInfo.Software && config.showlogo === "shown"
++            sourceComponent: DropShadow {
++                source: logo
++                horizontalOffset: 1
++                verticalOffset: 1
++                radius: 6
++                samples: 14
++                spread: 0.3
++                color : "black" // shadows should always be black
++            }
+             opacity: loginScreenRoot.uiVisible ? 0 : 1
+             Behavior on opacity {
+                 //OpacityAnimator when starting from 0 is buggy (it shows one frame with opacity 1)"
+@@ -519,6 +525,11 @@
+             userListComponent.userList.opacity = 1
+             rejectPasswordAnimation.start()
+         }
++        // Such as too many wrong passwords. It stays until the next try.
++        function onInformationMessage(message) {
++            notificationMessage = message
++            notificationResetTimer.stop()
++        }
+         function onLoginSucceeded() {
+             //note SDDM will kill the greeter at some random point after this
+             //there is no certainty any transition will finish, it depends on the time it
