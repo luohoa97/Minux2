@@ -86,6 +86,14 @@ const MAX_ASKED: usize = 4096;
 const USER_HOME: &str = "USER_HOME";
 /// Where Qt, GTK and others look for icons and such. An installed program has its own.
 const DATA: &str = "XDG_DATA_DIRS";
+/// Where the one who starts a program keeps things, if it isn't at the usual places in `HOME`. A
+/// program with a home of its own has the usual places in there.
+const PLACES: [&str; 4] = [
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+];
 
 /// How many frames such a program can take in all: a quarter of what there is, or half if the
 /// user installed it. A browser needs that.
@@ -941,6 +949,30 @@ pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotS
     result.map(|_| ()).map_err(NotStarted::Failed)
 }
 
+/// Starts a command of the system that works in the background, where nobody reads what it says.
+pub fn start_command(name: &str, arguments: &[&str]) -> Result<(), i32> {
+    let _lock = hold();
+    let path = [b"/", PROGRAMS, name.as_bytes()].concat();
+    let nothing = Rc::new(Open::new(What::Null, true, true));
+    let environment = start::page().environment();
+    let command = Command {
+        name: Name::new(&path).map_err(|why| why as i32)?,
+        arguments: [name]
+            .iter()
+            .chain(arguments)
+            .map(|word| String::from(*word))
+            .collect(),
+        environment: environment.filter_map(|text| text.to_str().ok()).collect(),
+        files: (0..3).map(|number| (number, nothing.clone())).collect(),
+        directory: Name::current(),
+        group: Some(0),
+        unknown: None,
+        terminal: None,
+        opened: None,
+    };
+    spawn(command).map(|_| ())
+}
+
 /// A program that `hatpak` installed, and what it says that it needs.
 fn installed(name: &str) -> Option<(Name, Rc<Vec<u8>>)> {
     Hatpak::paths(name).find_map(|path| {
@@ -1106,7 +1138,7 @@ fn start_in(
     let is_other = |name: &str| {
         name == "PWD"
             || name == USER_HOME
-            || name == "HOME" && home.is_some()
+            || (name == "HOME" || PLACES.contains(&name)) && home.is_some()
             || name == DATA && hatpak.is_some()
     };
     for (name, value) in variables.filter(|(name, _)| !is_other(name)) {

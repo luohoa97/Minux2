@@ -29,16 +29,11 @@ rt::entry!(main);
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 400;
 
-/// More can follow. How much memory Doom manages itself, in megabytes, is one of
-/// them.
-const ARGUMENTS: [&CStr; 6] = [
-    c"doom",
-    c"-iwad",
-    c"/usr/share/doom/freedoom1.wad",
-    c"-mb",
-    c"16",
-    c"-nogui",
-];
+/// How much memory Doom manages itself, in megabytes, is one of them. More can follow.
+const ARGUMENTS: [&CStr; 5] = [c"doom", c"-mb", c"16", c"-nogui", c"-iwad"];
+/// The levels, pictures and sounds, in the `.hatpak` and in the system.
+const OWN_DATA: &CStr = c"/app/share/doom/freedoom1.wad";
+const DATA: &CStr = c"/usr/share/doom/freedoom1.wad";
 
 const MAX_ARGUMENTS: usize = 32;
 
@@ -163,10 +158,15 @@ fn start() -> Result<(), Error> {
     unsafe { *GAME.0.get() = Some(new) };
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(space, memory, print) }?;
-    // Doom keeps saved games and settings where it starts. The other directory that it
-    // has is only to read.
+    // Doom keeps saved games and settings where it starts. A `.hatpak` has a directory for
+    // that as its home.
+    let is_hatpak = capability("/app").is_ok();
     let mut own = start::page().capabilities().map(|(name, _)| name);
-    if let Some(own) = own.find(|name| name.ends_with("/.doom")) {
+    let own = match is_hatpak {
+        true => start::variable("HOME"),
+        false => own.find(|name| name.ends_with("/.doom")),
+    };
+    if let Some(own) = own {
         let mut path = [0; 256];
         let place = path.get_mut(..own.len()).filter(|_| own.len() < 256);
         place.ok_or(Error::TooLong)?.copy_from_slice(own.as_bytes());
@@ -178,7 +178,9 @@ fn start() -> Result<(), Error> {
     let mut arguments = [core::ptr::null(); MAX_ARGUMENTS + 1];
     let mut count = 0;
     let given = start::page().arguments().skip(1);
-    for argument in ARGUMENTS.into_iter().chain(given).take(MAX_ARGUMENTS) {
+    let data = if is_hatpak { OWN_DATA } else { DATA };
+    let first = ARGUMENTS.into_iter().chain([data]);
+    for argument in first.chain(given).take(MAX_ARGUMENTS) {
         arguments[count] = argument.as_ptr();
         count += 1;
     }

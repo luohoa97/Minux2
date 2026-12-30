@@ -59,7 +59,7 @@ fn run() -> core::result::Result<Infallible, Error> {
         use_network(Endpoint(grant));
     }
     let accounts = Accounts(Endpoint(capability(ACCOUNTS)?));
-    let store = Store::for_everyone().and_then(|store| store.tidy().map(|()| store));
+    let store = Store::for_everyone().and_then(|store| store.start().map(|()| store));
     let store = store.map_err(|why| {
         let _ = LOG.line(format_args!("hatpaks: {why}"));
         Error::Disconnected
@@ -167,7 +167,7 @@ impl Service {
                 Ok(installed)
             });
         }
-        self.run_alone(|command| command.update(&[])) && worked
+        self.run_alone(|command| command.update(&[], For::Unsaid)) && worked
     }
 
     fn answer(&mut self, Message { label, words }: Message) -> Message {
@@ -183,7 +183,7 @@ impl Service {
                 });
             }
             TEXT => return self.part(words[0], words[1]),
-            UPDATE => self.run(|command| command.update(&[])),
+            UPDATE => self.run(|command| command.update(&[], For::Unsaid)),
             kind @ (INSTALL | REMOVE) => {
                 let Some(name) = ProgramName::from_words(words) else {
                     return only(UNKNOWN);
@@ -201,7 +201,7 @@ impl Service {
                         let remote = defaults.get(place).ok_or("there is no such repository")?;
                         command.install_from(remote.url, name.as_str(), For::Everyone)
                     }
-                    false => command.remove(&[name.as_str()], For::Me),
+                    false => command.remove(&[name.as_str()], For::Me, Some(false)),
                 })
             }
             _ => return only(UNKNOWN),

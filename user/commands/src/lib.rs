@@ -128,12 +128,25 @@ pub enum HatpakAction<'a> {
     },
     /// Get newer versions of what you installed.
     Update {
+        /// Only your own.
+        #[arg(long)]
+        user: bool,
+        /// Also remove old versions, which running programs may still need. The desktop does
+        /// that right after a login.
+        #[arg(long, requires = "user")]
+        tidy: bool,
         /// Only these.
         #[arg(value_name = "NAME")]
         names: getargs_derive::Values<&'a str, 64>,
     },
-    /// Remove programs. What they saved in ~/Programs stays.
+    /// Remove programs, after a question whether what they saved should go too.
     Remove {
+        /// Also delete what they saved for you, and forget what you allowed them. Don't ask.
+        #[arg(long)]
+        delete_data: bool,
+        /// Keep all that. Don't ask.
+        #[arg(long)]
+        keep_data: bool,
         /// Only your own.
         #[arg(long)]
         user: bool,

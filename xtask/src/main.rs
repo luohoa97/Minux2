@@ -5,6 +5,7 @@ mod cli;
 mod cxx;
 mod disk;
 mod distro;
+mod doom;
 mod fish;
 mod gtk;
 mod hatpak;
@@ -56,9 +57,6 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 
 const LIMINE_VERSION: &str = "12.12.0";
 const LIMINE_SHA256: &str = "c79f417dbda8f431c6907f1306da83205fe4200130d7d5011786d290e860ff40";
-
-const FREEDOOM_VERSION: &str = "0.13.0";
-const FREEDOOM_SHA256: &str = "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59";
 
 const BLOOD_VERSION: &str = "0.0.26";
 const BLOOD_SHA256: &str = "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6";
@@ -1582,6 +1580,10 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(489, 159, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash d o o m dot h a t p a k ret",
+            ),
+            Terminal(489, 159, "Installed doom 1.0. Type doom to start it"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -1598,7 +1600,9 @@ const TESTS: &[Test] = &[
             Quit,
         ],
         sound: Sound::Doom("DSPISTOL"),
-        doom: true,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["doom"],
         ..Test::AS_RUN
     },
     Test {
@@ -2560,6 +2564,11 @@ const TESTS: &[Test] = &[
                 // Konsole draws the two slashes as one.
                 "again yes\nhop     yes     https:",
             ),
+            // Nothing remembers a program whose data the user deleted.
+            Keys(
+                "c l e a r semicolon spc h a t p a k spc r e m o v e spc minus minus d e l e t e minus d a t a spc h o p semicolon spc p e r m i s s i o n s ret",
+            ),
+            Konsole(133, 139, "Deleted what hop saved\nno downloaded program"),
             // The panel looks for new programs about once a second.
             Pause(5000),
             Point(14, 784),
@@ -3621,8 +3630,8 @@ const TESTS: &[Test] = &[
                 "cat /usr/bin/cat > game; cp game env; cp game tee; cp game ls; cp game truncate\r",
             ),
             // What saved nothing leaves nothing.
-            Type("./env | grep HOME; echo left (command ls Programs | wc -l)\r"),
-            Serial("=/var/home/me/Programs/env-"),
+            Type("./env | grep HOME; echo left (command ls .local/programs | wc -l)\r"),
+            Serial("=/var/home/me/.local/programs/env-"),
             Serial("left 0\r\n"),
             Type(
                 "set own (./env | string replace -f HOME= '' | string replace env- tee-); echo level 3 | ./tee $own/save\r",
@@ -3633,7 +3642,7 @@ const TESTS: &[Test] = &[
             Type("mv tee cat; ./cat $own/save; ./ls (pwd)/list\r"),
             Serial("level 3\r\n"),
             Serial("ls: "),
-            Type("echo dirs (command ls Programs | cut -c 1-4)\r"),
+            Type("echo dirs (command ls .local/programs | cut -c 1-4)\r"),
             Serial("dirs tee-\r\n"),
             // Another file with the same name can't see that.
             Type(
@@ -3649,11 +3658,11 @@ const TESTS: &[Test] = &[
             Serial("less 0\r\n"),
             // A script has one, too, and it isn't the one of the program it names.
             Type("printf '#!/usr/bin/printenv HOME\\n' > script; ./script\r"),
-            Serial("/var/home/me/Programs/script-"),
+            Serial("/var/home/me/.local/programs/script-"),
             // Programs of the system have none.
             Type("printenv HOME\r"),
             Serial("/var/home/me\r\n"),
-            Type("rm -r $own; echo gone (command ls Programs | wc -l)\r"),
+            Type("rm -r $own; echo gone (command ls .local/programs | wc -l)\r"),
             Serial("gone 0\r\n"),
             Type("exit\r"),
         ],
@@ -3759,8 +3768,8 @@ const TESTS: &[Test] = &[
             Serial("Which one (0 to abort)? [0-2]: "),
             Type("0\r"),
             Serial("[0-2]: 0\r\nInstalled nothing\r\n"),
-            Type("hatpak remove hop; hop; echo d $status\r"),
-            Serial("Removed hop."),
+            Type("hatpak remove --keep-data hop; hop; echo d $status\r"),
+            Serial("Removed hop\r\n"),
             Serial("d 127\r\n"),
             // It says that it belongs to a repository whose key is known.
             Type("hatpak install -y https://example.com/bad/hop-3.hatpak; hatpak list; echo e\r"),
@@ -3769,6 +3778,54 @@ const TESTS: &[Test] = &[
             Type("hatpak remove jump; hatpak remote remove bad; hatpak remote | wc -l\r"),
             Serial("Removed bad\r\n1\r\n"),
             Type("ls ~/.local/hatpak/{bin,programs,new} | wc -l; exit\r"),
+        ],
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        slow: true,
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
+    // What a removed program saved is up to the user.
+    Test {
+        name: "fish-remove",
+        options: "exit argument=38",
+        output: &["init: fish finished: Exited(0)", "init: all done"],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type(
+                "hatpak install -y https://example.com/hop-1.hatpak; echo 'echo saved this is 1 > ~/note; echo done' | hop\r",
+            ),
+            Serial("Installed hop 1. Type hop to start it\r\n"),
+            Serial("\ndone\r\n"),
+            // Its settings go to its own home, wherever those of the shell are.
+            Type("echo 'echo in $__fish_config_dir' | XDG_CONFIG_HOME=/var/home/me/x hop\r"),
+            Serial("in /var/home/me/.local/programs/hop-"),
+            // What it saved stays, unless the user wants that gone too.
+            Type("hatpak remove hop\r"),
+            Serial("Also delete what hop saved for you? [y/N] "),
+            Type("\r"),
+            Serial("Removed hop\r\nWhat it saved stays in ~/.local/programs/hop-"),
+            Type(
+                "hop; echo d $status; hatpak install -y https://example.com/hop-1.hatpak; echo 'read x < ~/note; echo now $x' | hop\r",
+            ),
+            Serial("d 127\r\n"),
+            Serial("now saved this is 1\r\n"),
+            Type("hatpak remove hop\r"),
+            SerialAfter("now saved this is 1\r\n", "saved for you? [y/N] "),
+            Type("y\r"),
+            Serial("Removed hop\r\nDeleted what hop saved\r\n"),
+            Type(
+                "echo left (command ls .local/programs | wc -l); hatpak install -y https://example.com/hop-1.hatpak; echo 'read x < ~/note; echo now $x' | hop\r",
+            ),
+            Serial("left 0\r\n"),
+            Serial("\nnow\r\n"),
+            Type("hatpak remove --keep-data --delete-data hop; hatpak remove --keep-data hop\r"),
+            Serial("choose one of --delete-data and --keep-data\r\n"),
+            Serial("Removed hop\r\n"),
+            Type("exit\r"),
         ],
         network: Wire::Fake,
         trusts_fake: true,
@@ -7446,7 +7503,7 @@ fn boot_test(
         Sound::None => Ok(()),
         Sound::Tones(tones) => sound::check_tones(&recording, tones),
         Sound::Doom(name) => {
-            let data = fs::read(freedoom(&root().join("target"))?)?;
+            let data = fs::read(doom::data()?)?;
             sound::check_doom(&recording, &data, name)
         }
     }
@@ -7526,13 +7583,16 @@ fn check_image(file: &Path) -> Result<()> {
     }
 }
 
-/// The lines in which init says that a service ended on its own.
+/// The lines in which init says that a service ended on its own. Those that say that all is well,
+/// such as the picture that covers the desktop while it starts, are done.
 fn crashes(log: &str) -> Vec<&str> {
     let is_crash = |line: &&str| {
         line.strip_prefix("init: ").is_some_and(|line| {
             let restarted =
                 line.starts_with("restarting ") && !line.ends_with(": a user logged in");
-            restarted || line.starts_with("giving up on ") || line.contains(" finished: ")
+            restarted
+                || line.starts_with("giving up on ")
+                || (line.contains(" finished: ") && !line.ends_with(": Exited(0)"))
         })
     };
     log.lines().filter(is_crash).collect()
@@ -8753,7 +8813,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
         add(path, Some(text.into()));
     }
     if doom {
-        let data = freedoom(&root().join("target"))?;
+        let data = doom::data()?;
         let license = fs::read(data.with_file_name("COPYING.txt"))?;
         add("share/doom".to_owned(), None);
         add(
@@ -8849,24 +8909,6 @@ fn limine(target: &Path) -> Result<PathBuf> {
     Ok(dir.join("limine-binary"))
 }
 
-/// The free game data for Doom. Its license is beside it.
-fn freedoom(target: &Path) -> Result<PathBuf> {
-    let dir = target.join(format!("freedoom-{FREEDOOM_VERSION}"));
-    if !dir.exists() {
-        println!("Downloading Freedoom {FREEDOOM_VERSION}, about 24 MB");
-    }
-    let dir = download(
-        &dir,
-        &format!(
-            "https://github.com/freedoom/freedoom/releases/download/v{FREEDOOM_VERSION}/freedoom-{FREEDOOM_VERSION}.zip"
-        ),
-        FREEDOOM_SHA256,
-    )?;
-    Ok(dir
-        .join(format!("freedoom-{FREEDOOM_VERSION}"))
-        .join("freedoom1.wad"))
-}
-
 /// Downloads the pinned Blood release once and returns the compiler's path.
 fn blood(target: &Path) -> Result<PathBuf> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
@@ -8945,12 +8987,13 @@ mod tests {
 
     #[test]
     fn finds_crashes() {
-        let fine = "init: restarting compositor: a user logged in\ninit: started plasmashell\n";
+        let fine = "init: restarting compositor: a user logged in\ninit: started plasmashell\n\
+            init: ksplash finished: Exited(0)\n";
         assert!(crashes(fine).is_empty());
         let bad = "init: restarting plasmashell: Crashed\n";
         assert_eq!(crashes(&format!("{fine}{bad}")), [bad.trim()]);
         assert_eq!(crashes("init: giving up on files: Crashed\n").len(), 1);
-        assert_eq!(crashes("init: ps2 finished: Exited(0)\n").len(), 1);
+        assert_eq!(crashes("init: ps2 finished: Exited(1)\n").len(), 1);
     }
 
     /// Minux makes this archive itself for a downloaded system, and a signature is only right
