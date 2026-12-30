@@ -109,8 +109,8 @@ const CORES: usize = 4;
 const MAX_CORES: usize = 16;
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// Doom has a lot to draw for an emulated CPU.
-const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
+/// For tests with a lot to draw for an emulated CPU, or to load.
+const SLOW_TIMEOUT: Duration = Duration::from_secs(90);
 /// The same for programs with Qt. Several desktops at once share this computer.
 const QT_TIMEOUT: Duration = Duration::from_secs(240);
 
@@ -238,9 +238,7 @@ struct Test {
     as_run: bool,
     /// Whether the computer starts again when it's told to. Otherwise QEMU ends.
     reboots: bool,
-    /// Whether the image has Doom.
-    doom: bool,
-    /// Whether it may take as long as Doom. Starting Weston's desktop is slow without KVM.
+    /// Whether it may take longer. Starting Weston's desktop is slow without KVM.
     slow: bool,
     /// Whether there is the disk with `/usr`. Nobody can write to it.
     system: bool,
@@ -316,7 +314,6 @@ impl Test {
         fixed_cores: false,
         fast: false,
         as_run: false,
-        doom: false,
         slow: false,
         system: false,
         damages_system: false,
@@ -375,6 +372,7 @@ impl Test {
             Some("weston") => WESTON,
             Some("lxqt" | "kde") => LXQT,
             Some("home") => HOME_TESTS,
+            _ if self.distro => DISTRO,
             _ if self.services.is_some() => FISH,
             Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
             Some("labwc") => LABWC,
@@ -1075,7 +1073,6 @@ const TESTS: &[Test] = &[
             Pixel(600, 16, 0x20_30_40),
             Quit,
         ],
-        doom: true,
         distro: true,
         ..Test::AS_RUN
     },
@@ -1100,7 +1097,6 @@ const TESTS: &[Test] = &[
             Pixel(600, 700, 0x8a_84_81),
             Quit,
         ],
-        doom: true,
         distro: true,
         ..Test::AS_RUN
     },
@@ -1122,7 +1118,6 @@ const TESTS: &[Test] = &[
             Log("launcher: started netsurf"),
             Quit,
         ],
-        doom: true,
         ..Test::AS_RUN
     },
     Test {
@@ -1538,7 +1533,6 @@ const TESTS: &[Test] = &[
             Terminal(280, 173, "> _"),
             Quit,
         ],
-        doom: true,
         ..Test::AS_RUN
     },
     Test {
@@ -1582,6 +1576,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         name: "doom-sound-run",
+        slow: true,
         options: WESTON_OPTIONS,
         steps: &[
             Log("init: panel is ready"),
@@ -1604,6 +1599,20 @@ const TESTS: &[Test] = &[
             // One shot, so there are 49 bullets left. Then Doom's window closes.
             Keys("ctrl"),
             Pixel(504, 644, 0x30_30_30),
+            // It goes into the first place, under the name a.
+            Keys("f2"),
+            Keys("ret"),
+            Keys("a"),
+            Keys("ret"),
+            Pause(1000),
+            Keys("f10"),
+            Keys("y"),
+            Terminal(489, 159, "minux  > _"),
+            // The saved game goes on with 49.
+            Keys("c l e a r semicolon spc d o o m spc minus l o a d g a m e spc 0 ret"),
+            // Weston puts this window somewhere else.
+            Pixel(862, 575, 0x38_38_38),
+            Pixel(306, 541, 0x30_30_30),
             Keys("f10"),
             Keys("y"),
             Terminal(489, 159, "minux  > _"),
@@ -1624,7 +1633,6 @@ const TESTS: &[Test] = &[
             Window(SHELL.0, SHELL.1, "~> pwd\n/var/home/me\nme@"),
             Quit,
         ],
-        doom: true,
         ..Test::AS_RUN
     },
     Test {
@@ -2726,7 +2734,8 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
-    // Dolphin's "Open Terminal Here", in a directory other than the one where terminals start.
+    // Dolphin's "Open Terminal Here", in a directory other than the one where terminals start, and
+    // folders on the desktop.
     Test {
         name: "kde-terminal",
         options: WESTON_OPTIONS,
@@ -2753,6 +2762,25 @@ const TESTS: &[Test] = &[
             Konsole(133, 133, "> _"),
             Keys("p w d ret"),
             Konsole(133, 133, "\n/var/home/me/Desktop\n"),
+            // A double click on a folder on the desktop shows that one, and not the home.
+            Keys("m k d i r spc a semicolon spc e x i t ret"),
+            Log("launcher: konsole ended"),
+            Keys("ctrl-q"),
+            Log("launcher: dolphin ended"),
+            // Plasma looks for new files about once a second.
+            Pause(4000),
+            Point(57, 40),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Pixel(330, 110, 0xef_f0_f1),
+            Pixel(700, 400, 0xff_ff_ff),
+            Pause(3000),
+            Keys("shift-f4"),
+            Konsole(133, 133, "> _"),
+            Keys("p w d ret"),
+            Konsole(133, 133, "\n/var/home/me/Desktop/a\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -3832,7 +3860,7 @@ const TESTS: &[Test] = &[
             ),
             Serial("left 0\r\n"),
             Serial("\nnow\r\n"),
-            Type("hatpak remove --keep-data --delete-data hop; hatpak remove --keep-data hop\r"),
+            Type("hatpak remove --keep-data --delete-data hop; hatpak uninstall --keep-data hop\r"),
             Serial("choose one of --delete-data and --keep-data\r\n"),
             Serial("Removed hop\r\n"),
             Type("exit\r"),
@@ -3986,57 +4014,6 @@ const TESTS: &[Test] = &[
             Point(640, 700),
             Pixel(640, 700, 0),
             Pixel(639, 700, 0x2b_3a_4a),
-            Keys("e x i t ret"),
-        ],
-        system: true,
-        disk: true,
-        ..Test::DEFAULT
-    },
-    Test {
-        name: "doom",
-        options: ONE_DESKTOP,
-        doom: true,
-        output: &["init: fish finished: ", "init: all done"],
-        steps: &[
-            Log("init: ps2 is ready"),
-            Move(1000, 1000),
-            Window(SHELL.0, SHELL.1, "~> _"),
-            // The title picture.
-            Keys("d o o m ret"),
-            Pixel(418, 300, 0x28_54_1c),
-            // A new game starts with 50 bullets. This is part of the number.
-            Keys("esc ret ret ret"),
-            Pixel(700, 480, 0x38_38_38),
-            Pixel(144, 446, 0x5c_01_01),
-            // The pistol is up. One shot, so 49.
-            Pixel(418, 332, 0x80_01_01),
-            Keys("ctrl"),
-            Pixel(144, 446, 0x30_30_30),
-            // It goes into the first place, under the name a.
-            Keys("f2"),
-            Keys("ret"),
-            Keys("a"),
-            Keys("ret"),
-            // The mouse fires, too, so 48. It may have to wait for the last shot.
-            Move(-579, -400),
-            Button(true),
-            Pixel(180, 461, 0x30_30_30),
-            Button(false),
-            Move(1000, 1000),
-            Keys("f10"),
-            Keys("y"),
-            // The window is gone, and there was no error.
-            Pixel(700, 300, 0x2b_3a_4a),
-            Window(SHELL.0, SHELL.1, "~> doom\nme@minux ~> _"),
-            // The memory is free again, and the saved game goes on with 49. The shell can
-            // end it, too.
-            Keys("d o o m spc minus l o a d g a m e spc 0 ret"),
-            Pixel(700, 480, 0x38_38_38),
-            Pixel(144, 446, 0x30_30_30),
-            Keys("alt-tab"),
-            Keys("ctrl-c"),
-            Window(SHELL.0, SHELL.1, "~ [SIGINT]> _"),
-            Pixel(700, 560, 0x2b_3a_4a),
             Keys("e x i t ret"),
         ],
         system: true,
@@ -4678,6 +4655,23 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // Init gets what the bootloader didn't load from `/usr`, and the others don't wait for what
+    // is missing there.
+    Test {
+        name: "programs-from-usr",
+        exit: 0,
+        services: Some(include_str!("../services/from-usr")),
+        output: &[
+            "init: files is ready",
+            "init: there is no gone in /usr/libexec or /usr/bin",
+            "init: gone can't start: Unreadable",
+            "init: started printenv",
+        ],
+        steps: &[Log("init: printenv finished"), Quit],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
     Test {
         name: "missing-program",
         exit: 0,
@@ -4696,8 +4690,11 @@ const TESTS: &[Test] = &[
     Test {
         name: "weston-doom",
         slow: true,
-        options: "exit argument=18",
-        doom: true,
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["doom"],
         system: true,
         disk: true,
         output: &["init: fish finished: ", "init: all done"],
@@ -4706,6 +4703,10 @@ const TESTS: &[Test] = &[
             // To the corner. Weston starts the pointer near the other one.
             Move(1300, 1000),
             Terminal(489, 159, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash d o o m dot h a t p a k ret",
+            ),
+            Terminal(489, 159, "Installed doom 1.0. Type doom to start it"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -6386,10 +6387,9 @@ fn now_number() -> Result<u64> {
 fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     // The others don't have windows.
     let own = own_programs(options);
-    let doom = [WESTON_OPTIONS, LABWC_OPTIONS, EASTON_OPTIONS].contains(&options);
-    build_guest(options == BLOOD_OPTIONS, doom, own)?;
+    build_guest(options == BLOOD_OPTIONS, own)?;
     let title = format!("Minux from {}", now()?);
-    let system = system(own, usr(doom)?, None)?;
+    let system = system(own, usr()?, None)?;
     install(name, new_version(options, system, &title)?.from_here(), "")
 }
 
@@ -6403,42 +6403,21 @@ fn date(format: &str) -> Result<String> {
     Ok(str::from_utf8(&date.stdout)?.trim().to_owned())
 }
 
-/// The names of the images that distros start from.
+/// The name of the image that distros start from.
 const BASE: &str = "localhost/minux-base:latest";
-const DOOM: &str = "localhost/minux-doom:latest";
 
-/// Makes the images that distros start from.
+/// Makes the image that distros start from.
 fn base() -> Result<()> {
-    build_guest(false, true, DISTRO)?;
-    let (base, doom) = base_trees()?;
-    let target = root().join("target");
-    for (file, name, tree) in [
-        ("minux-base.tar", BASE, base),
-        ("minux-doom.tar", DOOM, doom),
-    ] {
-        let path = target.join(file);
-        oci::write(&path, name, &[oci::layer(&tree)?])?;
-        println!("{}", path.display());
-    }
+    let path = root().join("target/minux-base.tar");
+    build_guest(false, DISTRO)?;
+    oci::write(&path, BASE, &[oci::layer(&base_tree()?)?])?;
+    println!("{}", path.display());
     Ok(())
 }
 
-/// The files of the base image, and what Doom adds to them.
-fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
-    let tree = |doom| -> Result<_> {
-        Ok(system(DISTRO, usr(doom)?, None)?.into_tree(distro::DEFAULT_SERVICES))
-    };
-    let base = tree(false)?;
-    let mut doom = tree(true)?;
-    doom.retain(|path, node| *node == oci::Node::Directory || base.get(path) != Some(node));
-    let files: Vec<_> = doom.keys().cloned().collect();
-    // Only the directories that lead to something new.
-    doom.retain(|path, _| {
-        let start = format!("{path}/");
-        let mut inside = files.iter().filter(|file| file.starts_with(&start));
-        !base.contains_key(path) || inside.any(|file| !base.contains_key(file))
-    });
-    Ok((base, doom))
+/// The files of the base image.
+fn base_tree() -> Result<oci::Tree> {
+    Ok(system(DISTRO, usr()?, None)?.into_tree(distro::DEFAULT_SERVICES))
 }
 
 /// Makes a disk from an image that someone made for a distro. Returns its path, how many
@@ -6572,8 +6551,8 @@ fn run(mode: &Mode, hardware: Hardware) -> Result<()> {
 fn run_qt(hardware: Hardware) -> Result<()> {
     let (name, options) = disk_name(&Mode::Qt);
     let own = own_programs(options);
-    build_guest(false, true, own)?;
-    let mut usr = usr(true)?;
+    build_guest(false, own)?;
+    let mut usr = usr()?;
     let needs = "user/qt/test/qt-test.needs";
     add_program(&mut usr, "qt-test", qt::test_program()?, needs)?;
     let title = format!("Minux with Qt from {}", now()?);
@@ -6650,8 +6629,8 @@ fn pack_desktop(mode: &Mode, file: &Path) -> Result<()> {
 
 /// All of a system with LXQt or KDE. `with` are directories with more programs.
 fn desktop(mode: &Mode, with: &[PathBuf]) -> Result<Distro> {
-    build_guest(false, true, LXQT)?;
-    let mut usr = usr(true)?;
+    build_guest(false, LXQT)?;
+    let mut usr = usr()?;
     let (name, services, desktop) = match mode {
         Mode::Kde => {
             let (parts, services) = kde_parts()?;
@@ -6673,7 +6652,7 @@ fn desktop(mode: &Mode, with: &[PathBuf]) -> Result<Distro> {
         text.extend(format!("PRETTY_NAME=\"Minux with {name}\"\n").as_bytes());
     }
     let mut system = system(LXQT, usr, None)?;
-    desktop.add_to_system(&mut system)?;
+    desktop.add_to_system(&mut system);
     system.boot.push((SERVICES.to_owned(), services.into()));
     if matches!(mode, Mode::Kde) {
         system.image = Some(KDE_IMAGE.to_owned());
@@ -7042,7 +7021,6 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "xtask",
     ]))?;
-    let doom = tests.iter().any(|test| test.doom);
     let mut more: Vec<_> = tests
         .iter()
         .flat_map(|test| test.own_programs())
@@ -7050,8 +7028,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         .collect();
     more.sort_unstable();
     more.dedup();
-    build_guest(true, doom, &more)?;
-    make_system_disk(doom)?;
+    build_guest(true, &more)?;
+    make_system_disk()?;
     if tests.iter().any(|test| test.hatpaks) {
         let (fish, snake) = (fs::read(built("fish"))?, fs::read(built("snake"))?);
         let mut files = hatpak::for_tests(&fish, &snake)?;
@@ -7139,7 +7117,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         return updates::disk_for_test(name);
     }
     let add = |title, change: &str| {
-        let mut usr = usr(test.doom)?;
+        let mut usr = usr()?;
         if test.gtk {
             gtk::add_to_usr(&mut usr)?;
         }
@@ -7209,7 +7187,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         let trusted = test.trusts_fake.then(internet::authority);
         let mut system = system(test.own_programs(), usr, trusted)?;
         if let Some(desktop) = &desktop {
-            desktop.add_to_system(&mut system)?;
+            desktop.add_to_system(&mut system);
         }
         if let Some(services) = test.services {
             system.boot.push((SERVICES.to_owned(), services.into()));
@@ -7231,7 +7209,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
 /// It gets a key that nothing else uses, and comes in a second version, which the disk has
 /// to take because it's signed.
 fn example_distro(name: &str) -> Result<PathBuf> {
-    let (base, doom) = base_trees()?;
+    let base = base_tree()?;
     let private = Sha256::digest(name).into();
     let public = format!("{}\n", signed::to_hex(&signed::public_key(&private)));
     let own = entries(&root().join("examples/distro"))?.into_iter();
@@ -7243,7 +7221,7 @@ fn example_distro(name: &str) -> Result<PathBuf> {
     let mut own: oci::Tree = own.collect();
     let node = |text: &str| oci::Node::File(text.into());
     own.insert("usr/lib/minux/key".to_owned(), node(&public));
-    let mut layers = vec![base, doom, own];
+    let mut layers = vec![base, own];
     let images = root().join("target/images");
     fs::create_dir_all(&images)?;
     let file = images.join(format!("{name}.tar"));
@@ -7458,8 +7436,8 @@ fn boot_test(
     let desktops = [Some(lxqt::SERVICES), Some(kde::SERVICES)];
     let once = if test.qt_test || desktops.contains(&test.services) {
         QT_TIMEOUT
-    } else if test.doom || test.slow {
-        DOOM_TIMEOUT
+    } else if test.slow {
+        SLOW_TIMEOUT
     } else {
         TEST_TIMEOUT
     };
@@ -7564,8 +7542,8 @@ const SPEED: Test = Test {
 
 /// Measures how fast files are, and says so.
 fn speed() -> Result<()> {
-    build_guest(false, true, &[])?;
-    make_system_disk(true)?;
+    build_guest(false, &[])?;
+    make_system_disk()?;
     if !can_use_kvm() {
         println!("This computer's KVM isn't available, so these numbers say little.");
     }
@@ -7965,7 +7943,7 @@ fn own_programs(options: &str) -> &'static [&'static str] {
 }
 
 /// Programs that the shell can start. Beside the source of each is a file that says
-/// what it needs. Doom is another one, but not in every image.
+/// what it needs.
 const PROGRAMS: &[&str] = &[
     "snake",
     "hang",
@@ -8009,14 +7987,11 @@ const TARGET: &str = "x86_64-unknown-none";
 
 /// Builds the kernel, the user programs, and `more` of them. Each call of Cargo takes a
 /// moment, so there are only two.
-fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
+fn build_guest(blood: bool, more: &[&str]) -> Result<()> {
     let mut programs = [PROGRAMS, EMBEDDED, more].concat();
     if blood {
         blood_library()?;
         programs.push("greeter");
-    }
-    if doom {
-        programs.push("doom");
     }
     // Cargo can't build that one with the others.
     let has_fish = programs.contains(&"fish");
@@ -8642,10 +8617,10 @@ use system_core::LIST as USR_LIST;
 /// The image's own service list, under the name that init looks for.
 const SERVICES: &str = "services";
 
-fn make_system_disk(doom: bool) -> Result<()> {
+fn make_system_disk() -> Result<()> {
     let disk = system_disk();
     fs::create_dir_all(disk.parent().expect("it's in a directory"))?;
-    let list = disk::create_system(&disk, &usr(doom)?)?;
+    let list = disk::create_system(&disk, &usr()?)?;
     fs::write(disk.with_file_name(USR_LIST), list)?;
     Ok(())
 }
@@ -8750,12 +8725,24 @@ fn add_missing(all: &mut Vec<Entry>, more: &[Entry]) {
     }
 }
 
-/// Everything that is part of Minux itself.
-fn system(own: &[&str], usr: Vec<Entry>, trusted: Option<&str>) -> Result<Distro> {
+/// Everything that is part of Minux itself. The bootloader is slow, so it only loads what works
+/// without files, and fish for when they don't. Init gets the other programs from `/usr`.
+fn system(own: &[&str], mut usr: Vec<Entry>, trusted: Option<&str>) -> Result<Distro> {
+    let (early, services): (Vec<_>, Vec<_>) = own.iter().partition(|name| **name == "fish");
+    usr.push(Entry {
+        path: "libexec".to_owned(),
+        contents: None,
+    });
+    for (name, path) in loaded(&services) {
+        usr.push(Entry {
+            path: format!("libexec/{name}"),
+            contents: Some(fs::read(path)?),
+        });
+    }
     let mut boot = Vec::new();
     let first = iter::once(&"kernel").chain(FIRST_PROGRAMS);
     let first = first.map(|name| (name.to_string(), built(name)));
-    for (name, path) in first.chain(loaded(own)) {
+    for (name, path) in first.chain(loaded(&early)) {
         boot.push((name, fs::read(path)?));
     }
     Ok(Distro {
@@ -8775,15 +8762,15 @@ fn built(name: &str) -> PathBuf {
     target.join("release").join(name)
 }
 
-/// The names and paths of the large programs that the bootloader loads for init.
+/// The names and paths of the large programs that init starts.
 fn loaded(own: &[&str]) -> Vec<(String, PathBuf)> {
     let all = own.iter();
     all.map(|name| ((*name).to_owned(), built(name))).collect()
 }
 
-/// The files of `/usr`: those of `image/usr`, the programs in `bin`, what each of them
-/// needs in `share/needs`, and the data for Doom.
-fn usr(doom: bool) -> Result<Vec<Entry>> {
+/// The files of `/usr`: those of `image/usr`, the programs in `bin`, and what each of
+/// them needs in `share/needs`.
+fn usr() -> Result<Vec<Entry>> {
     let mut all = entries(&root().join("image/usr"))?;
     let mut add = |path: String, contents: Option<Vec<u8>>| {
         // Something else may have made the directory.
@@ -8795,8 +8782,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
         add(directory.to_owned(), None);
     }
     let user = root().join("user");
-    let doom_program = doom.then_some("doom");
-    for name in PROGRAMS.iter().copied().chain(doom_program) {
+    for name in PROGRAMS.iter().copied() {
         let program = fs::read(built(name))?;
         let needs = fs::read_to_string(user.join(name).join(format!("{name}.needs")))?;
         let parsed = Needs::parse(&needs);
@@ -8821,16 +8807,6 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
     for (name, text) in commands::completions::all() {
         let path = format!("share/fish/vendor_completions.d/{name}.fish");
         add(path, Some(text.into()));
-    }
-    if doom {
-        let data = doom::data()?;
-        let license = fs::read(data.with_file_name("COPYING.txt"))?;
-        add("share/doom".to_owned(), None);
-        add(
-            "share/doom/freedoom1.wad".to_owned(),
-            Some(fs::read(&data)?),
-        );
-        add("share/doom/license.txt".to_owned(), Some(license));
     }
     Ok(all)
 }

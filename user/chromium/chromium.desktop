@@ -5,4 +5,4 @@ GenericName=Web Browser
 Comment=Look at web sites
 Categories=Network;WebBrowser;
 Keywords=internet;browser;web;chrome;
-MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;audio/mpeg;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/flac;audio/x-wav;audio/vnd.wave;audio/webm;video/webm;video/ogg;

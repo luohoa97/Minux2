@@ -124,7 +124,9 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
             Extra::Window if !has(COMPOSITOR) => {
                 return Err("a service has windows, but doesn't use a compositor");
             }
-            Extra::Calls(name) | Extra::Gpu(name) if find(services, name).is_none() => {
+            Extra::Calls(name) | Extra::Gpu(name) | Extra::Volume(name)
+                if find(services, name).is_none() =>
+            {
                 return Err("a service calls one that doesn't exist");
             }
             Extra::Drives(role) if !has(role) => {

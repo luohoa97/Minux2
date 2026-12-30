@@ -22,7 +22,7 @@
 use crate::{
     Endpoint, Extra, Message,
     loader::add_tables,
-    object::{Source, delete, make, map},
+    object::{Source, delete, make, map, unmap_pages},
 };
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use core::{arch::asm, num::NonZeroU32};
@@ -60,6 +60,8 @@ pub struct Files {
     connection: Endpoint,
     number: u64,
     buffer: Buffer,
+    /// How long each call may take.
+    limit: Option<NonZeroU32>,
 }
 
 impl Files {
@@ -75,6 +77,26 @@ impl Files {
         memory: impl Source,
         address: u64,
     ) -> Result<(Self, Open), Failure> {
+        // SAFETY: passed on to the caller.
+        unsafe { Self::connect_within(grant, space, memory, address, None) }
+    }
+
+    /// The same for programs that can't wait forever. After a call that took longer than
+    /// `limit`, the connection is of no use any more.
+    ///
+    /// # Safety
+    /// As for [`Files::connect`], until [`Files::disconnect`].
+    pub unsafe fn connect_within(
+        grant: Endpoint,
+        space: u64,
+        memory: impl Source,
+        address: u64,
+        limit: Option<NonZeroU32>,
+    ) -> Result<(Self, Open), Failure> {
+        let call = |to: Endpoint, request, extra| match limit {
+            Some(limit) => to.call_with_for(request, extra, limit),
+            None => to.call_with(request, extra),
+        };
         // Only the handle to this is deleted below. The object stays until the
         // program's memory is freed, which is what the service looks for.
         let notification = make(memory, kind::NOTIFICATION)?;
@@ -86,8 +108,9 @@ impl Files {
             send: Some((notification, rights::SEND)),
             accept: true,
         };
-        let reply = grant.call_with(request, extra)?;
+        let reply = call(grant, request, extra);
         delete(notification)?;
+        let reply = reply?;
         let [number, open, ..] = check(reply.message)?;
         let connection = Endpoint(reply.capability.ok_or(Failure::Unreachable)?);
         for page in 0..BUFFER_FRAMES {
@@ -99,7 +122,7 @@ impl Files {
                 send: None,
                 accept: true,
             };
-            let reply = connection.call_with(request, extra)?;
+            let reply = call(connection, request, extra)?;
             check(reply.message)?;
             let frame = reply.capability.ok_or(Failure::Unreachable)?;
             let address = address + page * FRAME_SIZE;
@@ -120,12 +143,25 @@ impl Files {
             number,
             // SAFETY: it was just mapped, and stays.
             buffer: unsafe { Buffer::new(address) },
+            limit,
         };
         Ok((files, Open(open)))
     }
 
+    /// Gives the buffer back. The service closes everything once the memory that the
+    /// connection was made with is free.
+    pub fn disconnect(self, space: u64) -> Result<(), Error> {
+        delete(self.connection.0)?;
+        // SAFETY: only `Buffer` uses it, and that ends here.
+        unsafe { unmap_pages(space, self.buffer.0, BUFFER_FRAMES) }
+    }
+
     fn call(&mut self, label: u64, words: [u64; 4]) -> Result<[u64; 4], Failure> {
-        check(self.connection.call(Message { label, words })?)
+        let message = Message { label, words };
+        check(match self.limit {
+            Some(limit) => self.connection.call_for(message, limit)?,
+            None => self.connection.call(message)?,
+        })
     }
 
     fn path(&mut self, path: &[u8]) -> Result<u64, Failure> {
@@ -613,7 +649,8 @@ impl Buffer {
 }
 
 /// Copies memory in a way that the compiler knows nothing about, because another
-/// program may change it meanwhile.
+/// program may change it meanwhile. Eight bytes at once, because an emulated CPU takes as long
+/// for each as for one.
 ///
 /// # Safety
 /// Both must be valid for that many bytes, and not overlap.
@@ -622,8 +659,11 @@ pub unsafe fn copy(from: *const u8, to: *mut u8, length: usize) {
     // clear, as it always is between instructions of Rust code.
     unsafe {
         asm!(
+            "rep movsq",
+            "mov ecx, {rest:e}",
             "rep movsb",
-            inout("rcx") length => _,
+            rest = in(reg) length % 8,
+            inout("rcx") length / 8 => _,
             inout("rsi") from => _,
             inout("rdi") to => _,
             options(nostack, preserves_flags),

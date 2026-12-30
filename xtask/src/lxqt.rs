@@ -184,7 +184,7 @@ impl Parts {
         Ok(())
     }
 
-    pub fn add_to_system(&self, system: &mut Distro) -> Result<()> {
+    pub fn add_to_system(&self, system: &mut Distro) {
         // Labwc's own keys and menu start the terminal of the desktop. Without one, that's
         // Weston's.
         for entry in &mut system.rest {
@@ -196,16 +196,6 @@ impl Parts {
             }
         }
         add_missing(&mut system.rest, &self.etc);
-        // Init only has what the bootloader loaded.
-        for (name, program) in &self.programs {
-            let name = if *name == "lxqt-notificationd" {
-                "notificationd"
-            } else {
-                name
-            };
-            system.boot.push((name.to_owned(), fs::read(program)?));
-        }
-        Ok(())
     }
 }
 

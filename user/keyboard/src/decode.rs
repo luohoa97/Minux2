@@ -25,6 +25,10 @@ impl Decoder {
             match code {
                 0x1c => 96,
                 0x1d => 97,
+                // Mute, quieter and louder.
+                0x20 => 113,
+                0x2e => 114,
+                0x30 => 115,
                 0x35 => 98,
                 0x38 => 100,
                 0x47 => 102,

@@ -7,6 +7,7 @@
 mod pci;
 mod power;
 mod services;
+mod usr;
 mod zone;
 
 use abi::{Error, FRAME_SIZE, access, init, kind, rights};
@@ -38,6 +39,7 @@ use service_list::{
     MEMORY, NETWORK, PERMISSIONS, PICKER, SOUND, Service, Set, Storage, TPM, UPDATES, When,
     are_partners, can_start_again, check, client_badge, in_home, needing,
 };
+use usr::Problem;
 use virtio::LOCATION;
 
 rt::entry!(main);
@@ -136,8 +138,14 @@ struct Running {
 
 struct Init {
     services: &'static [Service<'static>],
-    /// The program file of each.
-    programs: [&'static [u8]; MAX_SERVICES],
+    /// The program file of each. Those without one come from `/usr`.
+    programs: [Option<&'static [u8]>; MAX_SERVICES],
+    /// Gets those.
+    usr: usr::Loader,
+    /// If the file service didn't answer in time, init looks after the others until then.
+    usr_busy_until: u64,
+    /// Whether nobody wanted anything when init last looked.
+    is_idle: bool,
     running: [Option<Running>; MAX_SERVICES],
     events: u64,
     /// Where programs ask for something.
@@ -330,6 +338,13 @@ fn read_list(files: &Files, memory: u64) -> Result<Option<&'static [Service<'sta
     }
 }
 
+/// The service with the files that all others use, if there is one.
+fn files_service(services: &[Service]) -> Option<usize> {
+    let mut uses = services.iter().flat_map(|service| service.uses);
+    let files = uses.find(|used| used.role == FILES)?;
+    services.iter().position(|s| s.name == files.provider)
+}
+
 /// Room for the page tables of all [`Files`] that init reads itself, which are small.
 const FILE_TABLES: u64 = 3 * MAX_FILES as u64;
 
@@ -388,8 +403,11 @@ impl Init {
             return Err(Error::BadArgument);
         }
         // Before anything else, so that another list can still have all the memory.
-        for service in services {
-            if !service.has_program(|name| files.position(name).is_some()) {
+        // Those that come after the files can still be in `/usr`.
+        let file_service = files_service(services);
+        for (i, service) in services.iter().enumerate() {
+            let waits = file_service.is_some_and(|f| needing(services, i) & 1 << f == 0);
+            if !waits && !service.has_program(|name| files.position(name).is_some()) {
                 let name = service.loaded.unwrap_or_default();
                 log!("init: this image was built without {name}");
                 return Err(Error::BadArgument);
@@ -398,7 +416,7 @@ impl Init {
         // Reading a program takes a page table for every 2 MB, each time with a spare one that
         // nothing gets back, and there are some above those. The rest is for init's own objects,
         // of which a long list needs more.
-        let mut total = 96;
+        let mut total = 96 + usr::Loader::FRAMES;
         for (i, service) in services.iter().enumerate() {
             total += service.frames + abi::TABLE_FRAMES + 2;
             let is_new = !services[..i].iter().any(|s| s.loaded == service.loaded);
@@ -463,10 +481,10 @@ impl Init {
             }
             taken[i] = device.line;
         }
-        let mut programs = [&[][..]; MAX_SERVICES];
+        let mut programs = [None; MAX_SERVICES];
         for (i, service) in services.iter().enumerate() {
             programs[i] = match service.loaded {
-                None => service.file,
+                None => Some(service.file),
                 Some(name) => {
                     // Several can run the same one, and it only has to be there once.
                     let mut before = services[..i].iter().zip(programs);
@@ -475,16 +493,16 @@ impl Init {
                         continue;
                     }
                     match services::inside(name) {
-                        Some(file) => file,
+                        Some(file) => Some(file),
                         None => {
                             let Some(file) = files.find(name) else {
-                                log!("init: {name} isn't part of init");
-                                return Err(Error::BadArgument);
+                                continue;
                             };
                             // SAFETY: nothing else is there.
-                            unsafe {
+                            let file = unsafe {
                                 map_whole_file(file, init::SPACE, memory, place(MAX_FILES + i))
-                            }?
+                            };
+                            Some(file?)
                         }
                     }
                 }
@@ -505,6 +523,9 @@ impl Init {
         Ok(Self {
             services,
             programs,
+            usr: usr::Loader::new(memory)?,
+            usr_busy_until: 0,
+            is_idle: false,
             running,
             pool,
             events: make(memory, kind::NOTIFICATION)?,
@@ -540,7 +561,12 @@ impl Init {
     fn run(&mut self, end: bool) -> Result<(), Error> {
         let mut next_check = clock() + u64::from(CHECK_EVERY);
         loop {
-            self.start_what_can()?;
+            let more = self.start_what_can()?;
+            if more {
+                // Reading a program can take a while, and those that are ready meanwhile have only
+                // said so. Nobody hangs just because init was busy.
+                next_check = clock() + u64::from(CHECK_EVERY);
+            }
             for (i, running) in self.running.iter().flatten().enumerate() {
                 let state = match running.state {
                     State::Waiting if !self.may_run(i) => State::Stopped,
@@ -570,9 +596,14 @@ impl Init {
                 next_check = clock() + u64::from(CHECK_EVERY);
                 continue;
             }
-            let left = NonZeroU32::new((next_check - now) as u32).expect("it's later than now");
+            let left = match more {
+                true => NonZeroU32::MIN,
+                false => NonZeroU32::new((next_check - now) as u32).expect("it's later than now"),
+            };
             let events = Notification(self.events);
-            let events = match Endpoint(self.calls).recv_or_wait(false, events, Some(left)) {
+            let next = Endpoint(self.calls).recv_or_wait(false, events, Some(left));
+            self.is_idle = next == Err(Error::TimedOut);
+            let events = match next {
                 Err(Error::TimedOut) => continue,
                 Ok(Event::Bits(events)) => events,
                 Ok(Event::Call(request)) => {
@@ -901,10 +932,7 @@ impl Init {
                 self.end(i, Next::Stop, format_args!("the computer turns off"))?;
             }
         }
-        let mut uses = self.services.iter().flat_map(|service| service.uses);
-        let files = uses.find(|used| used.role == FILES);
-        let files = files.and_then(|f| self.services.iter().position(|s| s.name == f.provider));
-        if let Some(i) = files
+        if let Some(i) = files_service(self.services)
             && self.running(i).state == State::Ready
         {
             self.save_files(i, "all files")?;
@@ -987,8 +1015,10 @@ impl Init {
         (0..services.len()).filter(move |j| are_partners(services, i, *j))
     }
 
-    /// Starts every service that waits for nothing any more.
-    fn start_what_can(&mut self) -> Result<(), Error> {
+    /// Starts every service that waits for nothing any more, but only one with a program from
+    /// `/usr`. Returns whether to come back at once, because there can be more to start.
+    fn start_what_can(&mut self) -> Result<bool, Error> {
+        let mut waits_for_login = false;
         for (i, service) in self.services.iter().enumerate() {
             let names_ready = i == 0 || self.state(self.services[0].name) == State::Ready;
             let mut uses = service.uses.iter();
@@ -1003,7 +1033,19 @@ impl Init {
                 && clock() - running.started < LOGIN_RETRY_AFTER;
             // It says at once who is there, if nobody has to log in.
             let user_known = service.when != When::WithUser || self.knows_user();
-            let ready = waits && user_known && names_ready && uses_ready && home_ready && !paused;
+            let from_usr = self.programs[i].is_none();
+            let ready = waits
+                && user_known
+                && names_ready
+                && uses_ready
+                && home_ready
+                && !paused
+                && (!from_usr || self.can_read_usr());
+            // A login restarts these, and maybe the next call is one. Reading them twice takes long.
+            if ready && from_usr && service.when == When::WithUser && !self.is_idle {
+                waits_for_login = true;
+                continue;
+            }
             if ready && let Err(error) = self.start(i) {
                 // The others may still be of use.
                 log!("init: {} can't start: {error:?}", service.name);
@@ -1012,13 +1054,61 @@ impl Init {
                 if self.home_service() == Some(i) {
                     // Nothing else of the user's could start without it.
                     self.running(i).state = State::Waiting;
-                    return self.log_in_again();
+                    self.log_in_again()?;
+                    return Ok(false);
                 }
                 self.running(i).state = State::Stopped;
                 self.end_partners(i)?;
             }
+            if ready && from_usr && self.running(i).state != State::Waiting {
+                return Ok(true);
+            }
         }
-        Ok(())
+        Ok(waits_for_login)
+    }
+
+    /// Whether the file service and all that it needs are ready.
+    fn can_read_usr(&self) -> bool {
+        let Some(files) = files_service(self.services) else {
+            return false;
+        };
+        if clock() < self.usr_busy_until {
+            return false;
+        }
+        let mut services = self.running.iter().flatten().enumerate();
+        services.all(|(i, running)| {
+            needing(self.services, i) & 1 << files == 0 || running.state == State::Ready
+        })
+    }
+
+    /// Loads the program of service `i`. Returns nothing if that can only work later.
+    fn load(&mut self, i: usize) -> Result<Option<Child>, LoadError> {
+        let region = self.running(i).region;
+        if let Some(program) = self.programs[i] {
+            return Child::load(init::SPACE, region, program).map(Some);
+        }
+        let name = self.services[i].loaded.expect("the others are in memory");
+        let files = files_service(self.services).expect("checked before");
+        let root = copy(self.running(files).endpoint, rights::SEND, files::ROOT)?;
+        let child = self.usr.load(Endpoint(root), region, name);
+        delete(root)?;
+        match child {
+            Ok(child) => Ok(Some(child)),
+            Err(Problem::Later) => {
+                log!("init: the files are too busy for {name}, trying again");
+                self.usr_busy_until = clock() + 3 * u64::from(CHECK_EVERY);
+                Ok(None)
+            }
+            Err(Problem::Missing) => {
+                log!("init: there is no {name} in /usr/libexec or /usr/bin");
+                Err(LoadError::Unreadable)
+            }
+            Err(Problem::Unreadable(why)) => {
+                log!("init: {name} in /usr can't be read: {why:?}");
+                Err(LoadError::Unreadable)
+            }
+            Err(Problem::Load(error)) => Err(error),
+        }
     }
 
     fn start(&mut self, i: usize) -> Result<(), LoadError> {
@@ -1039,7 +1129,14 @@ impl Init {
             }
             device.allow(device.line.is_some())?;
         }
-        let child = Child::load(init::SPACE, region, self.programs[i])?;
+        let Some(child) = self.load(i)? else {
+            for grant in grants.into_iter().flatten() {
+                delete(grant)?;
+            }
+            reset(region)?;
+            self.end_account(i)?;
+            return Ok(());
+        };
         // What `rt::service` expects, in this order.
         let names = self.running(0).endpoint;
         child.grant(names, rights::SEND, client_badge(i))?;
@@ -1402,12 +1499,17 @@ impl Init {
                 };
                 (copy(endpoint, all, badge)?, keep)
             }
-            Extra::Gpu(name) => {
-                let driver = self.services.iter().position(|s| s.name == name);
-                let driver = self.running[driver.expect("checked before")];
-                let endpoint = driver.expect("every service has one").endpoint;
-                let keep = rights::SEND | rights::GRANT;
-                (copy(endpoint, keep, rt::gpu3d::MAY_DRAW)?, keep)
+            Extra::Gpu(name) | Extra::Volume(name) => {
+                let called = self.services.iter().position(|s| s.name == name);
+                let called = self.running[called.expect("checked before")];
+                let endpoint = called.expect("every service has one").endpoint;
+                let both = rights::SEND | rights::GRANT;
+                let (badge, keep) = match extra {
+                    Extra::Gpu(_) => (rt::gpu3d::MAY_DRAW, both),
+                    // Nobody can hand it on.
+                    _ => (rt::sound::MAY_CHANGE, rights::SEND),
+                };
+                (copy(endpoint, both, badge)?, keep)
             }
             Extra::Opener(names) => {
                 // One with the same names does the same, so it doesn't matter which it is.
@@ -1438,6 +1540,7 @@ impl Init {
             Extra::Sessions => shell::SESSIONS,
             Extra::Sound => shell::SOUND,
             Extra::Gpu(_) => shell::GPU,
+            Extra::Volume(_) => shell::VOLUME,
             Extra::Picker | Extra::AskForOthers => shell::PICKER,
             Extra::AskForFiles if introduced => shell::PICKER,
             Extra::Bus(_) if introduced => shell::BUS,

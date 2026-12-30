@@ -8,9 +8,9 @@ use rt::{
     Notification,
     loader::add_tables,
     object::{copy, delete, make, make_region, map, reset, unmap},
-    sound::{AT_ONCE, Sample},
+    sound::{AT_ONCE, EVERYTHING, Sample},
 };
-use sound_core::{Mixer, ROOM};
+use sound_core::{Mixer, ROOM, Volume};
 
 /// Where the buffers are. Nothing else in this program uses addresses from here on.
 const START: u64 = 0x10_0000_0000;
@@ -18,6 +18,12 @@ const START: u64 = 0x10_0000_0000;
 /// Marks the badge of a connection. The lowest byte says which program it is, and
 /// the rest counts connections.
 const CONNECTION: u64 = 1 << 63;
+
+/// How many names it remembers the volume of. After that, it forgets the oldest one.
+const REMEMBERED: usize = 16;
+
+/// What a program calls itself, see `rt::sound::words_of`.
+pub type Name = [u64; 4];
 
 pub fn is_connection(badge: u64) -> bool {
     badge & CONNECTION != 0
@@ -43,11 +49,20 @@ struct Program {
     has_buffer: bool,
     /// Whether it waits until it can play more.
     wants_room: bool,
+    /// For whoever changes the volume. It's another one for each connection.
+    number: u64,
+    name: Name,
+    volume: Volume,
 }
 
 pub struct Programs {
     programs: [Program; MAX_PROGRAMS],
     connections: u64,
+    /// What someone changed, the last one first. Many programs connect for each thing that they
+    /// play, and all of them are as loud as the first.
+    remembered: [(Name, Volume); REMEMBERED],
+    /// How often anything changed that others can see.
+    pub changes: u64,
 }
 
 impl Programs {
@@ -67,8 +82,13 @@ impl Programs {
                 notification: Notification(0),
                 has_buffer: false,
                 wants_room: false,
+                number: 0,
+                name: [0; 4],
+                volume: Volume::DEFAULT,
             }),
             connections: 0,
+            remembered: [([0; 4], Volume::DEFAULT); REMEMBERED],
+            changes: 0,
         })
     }
 
@@ -78,6 +98,7 @@ impl Programs {
         &mut self,
         mixer: &mut Mixer<MAX_PROGRAMS>,
         notification: Notification,
+        name: Name,
     ) -> Result<Option<u64>, Error> {
         let free = |all: &[Program]| all.iter().position(|p| p.state == State::Free);
         let mut place = free(&self.programs);
@@ -93,6 +114,11 @@ impl Programs {
         self.connections += 1;
         let badge = CONNECTION | self.connections << 8 | i as u64;
         let connection = copy(ENDPOINT, rights::SEND | rights::GRANT, badge)?;
+        let mut remembered = self.remembered.iter();
+        let volume = remembered.find(|(other, _)| *other == name);
+        let volume = volume.map_or(Volume::DEFAULT, |(_, volume)| *volume);
+        mixer.set_program_volume(i, volume);
+        self.changes += 1;
         self.programs[i] = Program {
             state: State::Connected,
             region: self.programs[i].region,
@@ -100,8 +126,45 @@ impl Programs {
             notification,
             has_buffer: false,
             wants_room: false,
+            number: EVERYTHING + self.connections,
+            name,
+            volume,
         };
         Ok(Some(connection))
+    }
+
+    /// What is at a place: a number and the volume, or nothing. Fails after the last one.
+    pub fn look(&self, place: usize) -> Option<Option<(u64, Volume)>> {
+        let program = self.programs.get(place)?;
+        let is_here = program.state == State::Connected;
+        Some(is_here.then_some((program.number, program.volume)))
+    }
+
+    fn numbered(&self, number: u64) -> Option<usize> {
+        let is_it = |p: &Program| p.state == State::Connected && p.number == number;
+        self.programs.iter().position(is_it)
+    }
+
+    pub fn name(&self, number: u64) -> Option<Name> {
+        Some(self.programs[self.numbered(number)?].name)
+    }
+
+    /// Changes how loud a program is, and all that it starts to play later.
+    pub fn set_volume(
+        &mut self,
+        mixer: &mut Mixer<MAX_PROGRAMS>,
+        number: u64,
+        volume: Volume,
+    ) -> Option<()> {
+        let i = self.numbered(number)?;
+        self.programs[i].volume = volume;
+        mixer.set_program_volume(i, volume);
+        let name = self.programs[i].name;
+        let old = self.remembered.iter().position(|(other, _)| *other == name);
+        self.remembered[..=old.unwrap_or(REMEMBERED - 1)].rotate_right(1);
+        self.remembered[0] = (name, volume);
+        self.changes += 1;
+        Some(())
     }
 
     /// Whose connection it is.
@@ -159,6 +222,7 @@ impl Programs {
             // Setting no new bits could wake it for nothing, but that's harmless.
             if program.state == State::Connected && program.notification.notify().is_err() {
                 program.state = State::Leaving;
+                self.changes += 1;
             }
             if program.state == State::Leaving && mixer.waiting(i) == 0 {
                 program.leave(i)?;
