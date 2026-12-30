@@ -3137,6 +3137,62 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // A double click on a song plays it, with its tones on the right sides, and without a question
+    // about the Music folder.
+    Test {
+        name: "kde-music",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["elisa"],
+        sound: Sound::Tones([480.0, 960.0]),
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The terminal, in the start menu below "System".
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xae_d5_eb),
+            Button(true),
+            Button(false),
+            Konsole(133, 133, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash e l i s a dot h a t p a k ret",
+            ),
+            Konsole(133, 133, "Type elisa to start it"),
+            Keys(
+                "c l e a r semicolon spc c u r l spc minus s spc minus o spc shift-d e s k t o p slash s o n g dot m p 3 spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash s o n g dot m p 3 ret",
+            ),
+            // Plasma looks for new files about once a second.
+            Pause(4000),
+            Point(57, 40),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started elisa"),
+            // The song's cover, bright because no question is over it.
+            Pixel(340, 100, 0x89_29_e0),
+            // All of the song, and time to start.
+            Pause(20_000),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     Test {
         name: "kde-hatpak",
         options: WESTON_OPTIONS,
@@ -7174,6 +7230,10 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         for name in own.collect::<BTreeSet<_>>() {
             files.push(hatpak::own_for_tests(name)?);
         }
+        files.push((
+            "/song.mp3".to_owned(),
+            include_bytes!("../song.mp3").to_vec(),
+        ));
         internet::add_files(files);
     }
     let isos = tests
