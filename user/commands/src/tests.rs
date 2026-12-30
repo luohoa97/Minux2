@@ -15,6 +15,10 @@ fn try_read<'a, A: Arguments<'a>>(line: &'a str) -> Result<A, (u64, String, Stri
 fn understands_what_people_type() {
     let action = Some(ServiceAction::Restart { name: "net" });
     assert_eq!(try_read("restart net"), Ok(Service { action }));
+    let action = Some(ServiceAction::Stop { name: "net" });
+    assert_eq!(try_read("stop net"), Ok(Service { action }));
+    let action = Some(ServiceAction::Start { name: "net" });
+    assert_eq!(try_read("start net"), Ok(Service { action }));
     assert_eq!(try_read(""), Ok(Service { action: None }));
     assert_eq!(try_read(""), Ok(Poweroff {}));
     for (line, count) in [
@@ -43,14 +47,21 @@ fn understands_what_people_type() {
         _ => panic!("{line}"),
     };
     assert_eq!(remote("remote"), None);
-    let address = "https://a.example";
-    let add = Some(RemoteAction::Add { address });
-    assert_eq!(remote("remote add https://a.example"), add);
+    assert_eq!(remote("remote list"), Some(RemoteAction::List));
+    let (name, address) = ("a", "https://a.example");
+    let add = Some(RemoteAction::Add { name, address });
+    assert_eq!(remote("remote add a https://a.example"), add);
     for line in ["install -y a.hatpak", "install a.hatpak --yes"] {
-        let (yes, what) = (true, "a.hatpak");
-        let action = HatpakAction::Install { yes, what };
+        let (yes, what, program) = (true, "a.hatpak", None);
+        let action = HatpakAction::Install { yes, what, program };
         assert_eq!(try_read(line), Ok(Hatpak { action }), "{line}");
     }
+    let (yes, what, program) = (false, "a", Some("b"));
+    let action = HatpakAction::Install { yes, what, program };
+    assert_eq!(try_read("install a b"), Ok(Hatpak { action }));
+    let (icon, file) = (true, "a.hatpak");
+    let action = HatpakAction::Show { icon, file };
+    assert_eq!(try_read("show --icon a.hatpak"), Ok(Hatpak { action }));
     let names: Printenv = try_read("A B").unwrap();
     assert_eq!(names.names.iter().collect::<Vec<_>>(), [b"A", b"B"]);
 }

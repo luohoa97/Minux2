@@ -33,6 +33,7 @@ mod paths;
 mod picker;
 mod pipes;
 mod posix;
+pub mod proc;
 pub mod processes;
 pub mod pty;
 mod service;
@@ -86,6 +87,7 @@ pub unsafe fn init_without_constructors(
     // SAFETY: passed on to the caller.
     unsafe {
         heap::init(space, memory)?;
+        proc::note_start();
         posix::set_output(output);
         posix::set_environment();
         posix::set_program_name();

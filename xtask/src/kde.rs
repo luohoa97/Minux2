@@ -10,6 +10,7 @@ mod packages;
 use crate::{
     Entry, Result, download, entries,
     lxqt::{Parts, below, replace},
+    prebuilt,
     qt::{self, Tools},
     root,
 };
@@ -104,43 +105,10 @@ const SHARED: &[&str] = &[
     "solid",
 ];
 
-/// What only SDDM needs. Without KDE, its themes have Qt's parts to choose from.
-const FOR_LOGIN: &[&str] = &["qt6-shadertools", "qt6-svg", "qt6-declarative", "sddm"];
-
-/// Builds SDDM's login screen for a desktop that isn't KDE's. Returns the program, and the
-/// files that it reads from `/usr`.
-pub fn login() -> Result<(PathBuf, Vec<Entry>)> {
-    let packages: Vec<_> = PACKAGES
-        .iter()
-        .filter(|package| FOR_LOGIN.contains(&package.name))
-        .collect();
-    let place = build("login", &packages)?;
-    let prefix = place.join("root/usr");
-    let stripped = place.join("sddm-greeter.stripped");
-    qt::strip(&prefix.join("bin/sddm-greeter"), &stripped)?;
-    Ok((stripped, modules(&prefix)?))
-}
-
-/// The modules of QML, without what only the build needs.
-fn modules(prefix: &Path) -> Result<Vec<Entry>> {
-    let mut modules: Vec<_> = ["lib", "lib/qml"]
-        .map(|path| Entry {
-            path: path.to_owned(),
-            contents: None,
-        })
-        .into();
-    let files = below("lib/qml/", entries(&prefix.join("lib/qml"))?);
-    modules.extend(files.into_iter().filter(|entry| {
-        let end = entry.path.rsplit(['.', '/']).next().unwrap_or_default();
-        entry.contents.is_none() || !["a", "o", "qmltypes"].contains(&end)
-    }));
-    Ok(modules)
-}
-
 /// Builds what is missing.
 pub fn parts() -> Result<Parts> {
     let ours = root().join("user/kde");
-    let place = build("kde", &PACKAGES.iter().collect::<Vec<_>>())?;
+    let place = prebuilt::get(&prebuilt::KDE, build)?;
     let tree = place.join("root");
     let prefix = tree.join("usr");
     let strip = |name: &'static str| -> Result<_> {
@@ -166,10 +134,18 @@ pub fn parts() -> Result<Parts> {
         name.is_some_and(|name| paths.contains(&format!("{name}.svg")))
     };
     usr.retain(|entry| !is_spare(&entry.path) && !has_twin(&entry.path));
-    usr.extend(modules(&prefix)?);
+    let modules = entries(&prefix.join("lib/qml"))?;
+    usr.extend(["lib", "lib/qml"].map(|path| Entry {
+        path: path.to_owned(),
+        contents: None,
+    }));
+    usr.extend(below("lib/qml/", modules).into_iter().filter(|entry| {
+        let end = entry.path.rsplit(['.', '/']).next().unwrap_or_default();
+        entry.contents.is_none() || !["a", "o", "qmltypes"].contains(&end)
+    }));
     // For KDE, there is only a type of file if it finds one of these by its name. What it
     // knows about them is in Qt.
-    usr.extend(mime_types()?);
+    usr.extend(mime_types(&place)?);
     let menus = entries(&tree.join("etc/xdg/menus"))?;
     let mut etc = below("etc/xdg/menus/", menus);
     etc.push(Entry {
@@ -190,6 +166,27 @@ pub fn parts() -> Result<Parts> {
     })
 }
 
+/// Qt's list of the types of files.
+const MIME_TYPES: &str = "mime-types.xml";
+
+/// Builds everything here, and says what of it images need.
+pub fn contents() -> Result<prebuilt::Contents> {
+    let place = build()?;
+    let shared = SHARED.iter().map(|name| format!("root/usr/share/{name}"));
+    let mut files: Vec<_> = shared.filter(|path| place.join(path).exists()).collect();
+    files.extend(["root/usr/lib/qml", "root/etc/xdg/menus", MIME_TYPES].map(str::to_owned));
+    let programs = PROGRAMS
+        .iter()
+        .map(|(name, package)| (format!("root/usr/bin/{name}"), place.join(package)))
+        .collect();
+    Ok(prebuilt::Contents {
+        place,
+        files,
+        programs,
+        path: vec![qt::programs()],
+    })
+}
+
 /// Where everything is while it gets built.
 struct Build {
     tools: Tools,
@@ -204,17 +201,16 @@ struct Build {
     keys: BTreeMap<&'static str, String>,
 }
 
-/// Builds and installs packages, and returns the directory with everything. `name` is what
-/// this directory is called.
-fn build(name: &str, packages: &[&Package]) -> Result<PathBuf> {
+/// Builds and installs all packages, and returns the directory with everything.
+fn build() -> Result<PathBuf> {
     let tools = qt::tools()?;
     let sources = root().join("target/kde");
     let glue = root().join("user/kde/glue");
     // Beside the Qt that it was built with.
-    let place = tools.qt.with_file_name(name);
+    let place = tools.qt.with_file_name("kde");
     let tree = place.join("root");
     let mut keys = BTreeMap::new();
-    for package in packages {
+    for package in PACKAGES {
         keys.insert(package.name, source(&sources, package)?);
     }
     let all_keys: String = keys.values().map(String::as_str).collect();
@@ -249,12 +245,15 @@ fn build(name: &str, packages: &[&Package]) -> Result<PathBuf> {
         }
     }
     let state = hash_of(&parts);
+    fs::create_dir_all(&build.place)?;
+    fs::copy(
+        qt::source(&root().join("target"))?
+            .join("src/corelib/mimetypes/3rdparty/tika-mimetypes.xml"),
+        build.place.join(MIME_TYPES),
+    )?;
     let done = build.place.join("done");
     if fs::read_to_string(&done).is_ok_and(|old| old == state) {
         for (name, package) in PROGRAMS {
-            if !build.keys.contains_key(package) {
-                continue;
-            }
             let directory = build.place.join(package);
             build.tools.forget_old(&directory.join("bin").join(name))?;
             build.tools.install(&directory, &build.tree)?;
@@ -264,21 +263,21 @@ fn build(name: &str, packages: &[&Package]) -> Result<PathBuf> {
 
     build.host_tools()?;
     let find = fs::read_to_string(glue.join("find.cmake"))?;
-    for (number, package) in packages.iter().enumerate() {
+    for (number, package) in PACKAGES.iter().enumerate() {
         println!(
             "Building {} ({} of {})",
             package.name,
             number + 1,
-            packages.len()
+            PACKAGES.len()
         );
         build.package(package, &[], &find)?;
     }
     // This one is in the middle, but its program has to have the parts from all of them.
-    let desktop = packages
+    println!("Building Plasma's desktop");
+    for package in PACKAGES
         .iter()
-        .find(|package| package.name == "plasma-workspace");
-    if let Some(package) = desktop {
-        println!("Building Plasma's desktop");
+        .filter(|package| package.name == "plasma-workspace")
+    {
         build.package(package, SHELL, &[find.as_str(), &all_keys].concat())?;
     }
     fs::write(done, state)?;
@@ -382,9 +381,6 @@ impl Build {
             }
             // The prefix is the whole path already.
             self.tools.install(&build, Path::new(""))?;
-        }
-        if !self.keys.contains_key("kf6-kconfig") {
-            return Ok(());
         }
         let build = self.place.join("host-kde");
         self.start(
@@ -490,10 +486,8 @@ fn forget(file: &Path) -> Result<()> {
 }
 
 /// An empty file for each type of file that Qt knows, in a directory for each kind.
-fn mime_types() -> Result<Vec<Entry>> {
-    let list = qt::source(&root().join("target"))?
-        .join("src/corelib/mimetypes/3rdparty/tika-mimetypes.xml");
-    let list = fs::read_to_string(list)?;
+fn mime_types(place: &Path) -> Result<Vec<Entry>> {
+    let list = fs::read_to_string(place.join(MIME_TYPES))?;
     let types = list.split("<mime-type type=\"").skip(1);
     let types: BTreeSet<_> = types
         .filter_map(|rest| rest.split('"').next())

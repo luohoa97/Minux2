@@ -27,13 +27,14 @@ use rt::{
     pool::{self, Account, Opened},
     reply,
     service::{DRIVER, PING},
-    services::{self as list, Answer, List, POWER_OFF, REBOOT, RESTART, State},
+    services::{self as list, Answer, List, POWER_OFF, REBOOT, RESTART, START, STOP, State},
     shell,
     start::{Builder, Full},
 };
 use service_list::{
     ACCOUNTS, BUS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
-    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Storage, When, check, client_badge, in_home,
+    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Set, Storage, UPDATES, When, are_partners,
+    can_start_again, check, client_badge, in_home, needing,
 };
 use virtio::LOCATION;
 
@@ -45,6 +46,9 @@ const _: () = assert!(MAX_SERVICES == list::MAX && service_list::MAX_NAME == lis
 const _: () = assert!(service_list::MAX_USES == rt::names::MAX);
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
+/// How long the login screen waits between two starts after that, in milliseconds. Init never
+/// gives up on it, because without it nobody could use the computer any more.
+const LOGIN_RETRY_AFTER: u64 = 5000;
 
 /// How often init checks that every service still answers, in milliseconds.
 const CHECK_EVERY: u32 = 1000;
@@ -69,6 +73,7 @@ const _: () = assert!(ASKS + MAX_OPENERS <= 64);
 const MAY_RESTART: u64 = 1;
 const MAY_TURN_OFF: u64 = 2;
 const MAY_LOG_IN: u64 = 3;
+const MAY_STOP: u64 = 4;
 
 /// How long the files may take to get to the disk before the computer turns off.
 const SAVED_WITHIN: NonZeroU32 = NonZeroU32::new(30_000).unwrap();
@@ -76,6 +81,9 @@ const SAVED_WITHIN: NonZeroU32 = NonZeroU32::new(30_000).unwrap();
 /// What a program asked init for.
 enum Asked {
     Restart(usize),
+    /// With all that need it.
+    Stop(usize, Set),
+    Start(usize),
     PowerOff,
     Reboot,
     LogIn(User),
@@ -115,6 +123,10 @@ struct Running {
     missed: u32,
     /// The number of its account in the pool.
     account: Option<u64>,
+    /// Someone stopped it, so nothing but them starts it again.
+    held: bool,
+    /// Its endpoint is gone, so it can't start any more.
+    given_up: bool,
 }
 
 struct Init {
@@ -137,6 +149,9 @@ struct Init {
     list_frame: u64,
     /// All memory for the pool. It stays the same when the service for that restarts.
     pool: [Option<u64>; MAX_POOL_REGIONS],
+    /// Whether the last login ended because the user's encrypted home couldn't be used. The
+    /// login screen says so.
+    lost_home: bool,
     /// Who is logged in. Without a service for accounts, that never changes.
     user: Option<User>,
     /// Where [`zone::find`] puts what it finds.
@@ -226,6 +241,7 @@ fn main(argument: usize) -> u64 {
         44 => services::WITH_BUSY_DISK,
         70 => services::WITH_ENCRYPTED_HOME,
         71 => services::WITH_BUSY_HOME,
+        72 => services::WITH_CRAMPED_HOME,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
         60 => services::C_LAZY,
@@ -404,6 +420,8 @@ impl Init {
                 restarts: 0,
                 missed: 0,
                 account: None,
+                held: false,
+                given_up: false,
             });
         }
         let list_frame = make(memory, kind::FRAME)?;
@@ -484,6 +502,7 @@ impl Init {
             devices,
             list,
             list_frame,
+            lost_home: false,
             user: match services.iter().any(|s| s.extras.contains(&Extra::Sessions)) {
                 true => None,
                 false => Some(User::first()),
@@ -551,6 +570,8 @@ impl Init {
                         Some(Asked::Restart(i)) => {
                             self.end(i, Next::Restart, format_args!("someone asked for it"))?;
                         }
+                        Some(Asked::Stop(i, needing)) => self.stop(i, needing)?,
+                        Some(Asked::Start(i)) => self.start_again(i),
                         Some(Asked::PowerOff) => self.turn_off(false)?,
                         Some(Asked::Reboot) => self.turn_off(true)?,
                         Some(Asked::LogIn(user)) => self.log_in(user)?,
@@ -589,6 +610,16 @@ impl Init {
                 (None, _) => (Answer::Unknown, None),
             },
             (MAY_LOG_IN, accounts::END) => (Answer::Done, Some(Asked::LogOut)),
+            (MAY_STOP, STOP | START) => {
+                let (answer, others, asked) = match self.find(message) {
+                    None => (Answer::Unknown, 0, None),
+                    Some(i) if message.label == STOP => self.decide_stop(i),
+                    Some(i) => self.decide_start(i),
+                };
+                let label = answer as u64;
+                let words = [others, 0, 0, 0];
+                return (Message { label, words }, asked);
+            }
             _ => self.decide_more(badge, message),
         };
         let answer = Message {
@@ -602,18 +633,11 @@ impl Init {
     fn decide_more(&mut self, badge: u64, message: Message) -> (Answer, Option<Asked>) {
         match (badge, message.label) {
             (MAY_RESTART, RESTART) => {
-                let words = message.words.map(u64::to_le_bytes);
-                let mut services = self.services.iter();
-                let wanted = services
-                    .position(|s| list::short(s.name)[..] == words.as_flattened()[..list::NAME]);
-                let Some(i) = wanted else {
+                let Some(i) = self.find(message) else {
                     return (Answer::Unknown, None);
                 };
-                if self.keeps_files(i) {
-                    return (Answer::Needed, None);
-                }
-                if self.has_all_memory(i) {
-                    return (Answer::InUse, None);
+                if let Some(refusal) = self.must_run(i) {
+                    return (refusal, None);
                 }
                 match self.running(i).state {
                     State::Starting | State::Ready => (Answer::Done, Some(Asked::Restart(i))),
@@ -626,6 +650,106 @@ impl Init {
             },
             (MAY_TURN_OFF, REBOOT) => (Answer::Done, Some(Asked::Reboot)),
             _ => (Answer::NotAllowed, None),
+        }
+    }
+
+    /// The service whose name is in a call.
+    fn find(&self, message: Message) -> Option<usize> {
+        let words = message.words.map(u64::to_le_bytes);
+        let mut services = self.services.iter();
+        services.position(|s| list::short(s.name)[..] == words.as_flattened()[..list::NAME])
+    }
+
+    /// What to answer if nobody may end this service.
+    fn must_run(&self, i: usize) -> Option<Answer> {
+        if self.keeps_files(i) {
+            Some(Answer::Needed)
+        } else if self.has_all_memory(i) {
+            Some(Answer::InUse)
+        } else {
+            None
+        }
+    }
+
+    /// Those of a set whose state is one of these.
+    fn those_that_are(&self, set: Set, states: &[State]) -> Set {
+        let running = self.running.iter().enumerate();
+        running.fold(0, |found, (i, running)| match running {
+            Some(running) if set & 1 << i != 0 && states.contains(&running.state) => found | 1 << i,
+            _ => found,
+        })
+    }
+
+    /// Also returns which others end with it.
+    fn decide_stop(&mut self, i: usize) -> (Answer, Set, Option<Asked>) {
+        if let Some(refusal) = self.must_run(i) {
+            return (refusal, 0, None);
+        }
+        // One that waits for a user has nothing to stop, and the list says so.
+        if self.running(i).state == State::Stopped || !self.may_run(i) {
+            return (Answer::NotRunning, 0, None);
+        }
+        let needing = needing(self.services, i);
+        let running = self.those_that_are(Set::MAX, &[State::Starting, State::Ready]);
+        if !can_start_again(self.services, running & !needing) {
+            return (Answer::LastShell, 0, None);
+        }
+        let others = running & needing & !(1 << i);
+        (Answer::Done, others, Some(Asked::Stop(i, needing)))
+    }
+
+    /// Also returns which stopped ones it has to wait for.
+    fn decide_start(&mut self, i: usize) -> (Answer, Set, Option<Asked>) {
+        let running = *self.running(i);
+        match running.state {
+            _ if running.given_up => (Answer::GivenUp, 0, None),
+            State::Starting | State::Ready => (Answer::Running, 0, None),
+            State::Waiting => (Answer::Waiting, 0, None),
+            State::Stopped => {
+                let others = (0..self.services.len())
+                    .filter(|j| *j != i && !are_partners(self.services, i, *j))
+                    .filter(|j| needing(self.services, *j) & 1 << i != 0)
+                    .fold(0, |others, j| others | 1 << j);
+                let stopped = self.those_that_are(others, &[State::Stopped]);
+                (Answer::Done, stopped, Some(Asked::Start(i)))
+            }
+        }
+    }
+
+    /// Ends a service until someone starts it. Those that need it end first, and wait for it.
+    fn stop(&mut self, i: usize, needing: Set) -> Result<(), Error> {
+        let name = self.services[i].name;
+        // Those that use others mostly come after them.
+        for j in (0..self.services.len()).rev() {
+            if j == i || needing & 1 << j == 0 {
+                continue;
+            }
+            if matches!(self.running(j).state, State::Starting | State::Ready) {
+                self.end(j, Next::Wait, format_args!("it needs {name}"))?;
+            }
+            // What someone opened doesn't open again by itself.
+            if self.services[j].keep == Keep::WhenAsked {
+                self.running(j).state = State::Stopped;
+            }
+        }
+        if matches!(self.running(i).state, State::Starting | State::Ready) {
+            self.end(i, Next::Stop, format_args!("someone stopped it"))?;
+        }
+        let running = self.running(i);
+        running.state = State::Stopped;
+        running.held = true;
+        Ok(())
+    }
+
+    /// Starts a stopped service once all that it uses are ready.
+    fn start_again(&mut self, i: usize) {
+        for i in self.opened_with(i).chain([i]) {
+            let running = self.running(i);
+            running.held = false;
+            if running.state == State::Stopped && !running.given_up {
+                running.state = State::Waiting;
+                running.restarts = 0;
+            }
         }
     }
 
@@ -660,6 +784,7 @@ impl Init {
     /// Ends the login screen, and lets the user's services start.
     fn log_in(&mut self, user: User) -> Result<(), Error> {
         self.user = Some(user);
+        self.lost_home = false;
         log!("init: {} is logged in", user.name.as_str());
         self.end_those_that_may_not_run()
     }
@@ -803,7 +928,9 @@ impl Init {
         let stopped = names.find_map(|name| {
             let i = services.iter().position(|s| s.name == *name)?;
             let can_open = services[i].keep == Keep::WhenAsked && self.may_run(i);
-            (can_open && self.running(i).state == State::Stopped).then_some(i)
+            let mut both = self.opened_with(i).chain([i]);
+            let is_held = both.any(|i| self.running(i).held);
+            (can_open && !is_held && self.running(i).state == State::Stopped).then_some(i)
         });
         match stopped {
             Some(opened) => {
@@ -823,13 +950,7 @@ impl Init {
     /// way round.
     fn opened_with(&self, i: usize) -> impl Iterator<Item = usize> + use<> {
         let services = self.services;
-        let uses = |a: &Service, b: &Service| a.uses.iter().any(|used| used.provider == b.name);
-        let this = &services[i];
-        (0..services.len()).filter(move |j| {
-            let other = &services[*j];
-            let both = this.keep == Keep::WhenAsked && other.keep == Keep::WhenAsked;
-            both && (uses(this, other) || uses(other, this))
-        })
+        (0..services.len()).filter(move |j| are_partners(services, i, *j))
     }
 
     /// Starts every service that waits for nothing any more.
@@ -842,12 +963,21 @@ impl Init {
                 || (self.home_service())
                     .is_none_or(|home| self.running(home).state == State::Ready);
             let waits = self.running(i).state == State::Waiting && self.may_run(i);
-            let ready = waits && names_ready && uses_ready && home_ready;
+            let running = self.running(i);
+            let paused = service.when == When::LoggedOut
+                && running.restarts > MAX_RESTARTS
+                && clock() - running.started < LOGIN_RETRY_AFTER;
+            let ready = waits && names_ready && uses_ready && home_ready && !paused;
             if ready && let Err(error) = self.start(i) {
                 // The others may still be of use.
                 log!("init: {} can't start: {error:?}", service.name);
                 reset(self.running(i).region)?;
                 self.end_account(i)?;
+                if self.home_service() == Some(i) {
+                    // Nothing else of the user's could start without it.
+                    self.running(i).state = State::Waiting;
+                    return self.log_in_again();
+                }
                 self.running(i).state = State::Stopped;
                 self.end_partners(i)?;
             }
@@ -883,9 +1013,16 @@ impl Init {
         let mut fits = page.argument(service.name);
         fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
-            let full = value.starts_with("~/").then(|| full_path(self.user, value));
-            let value = full.as_ref().map_or(*value, Text::as_str);
-            fits = fits.and(page.variable(name, value));
+            // Only those are short.
+            if value.split(':').any(|part| part.starts_with("~/")) {
+                let value = full_paths(self.user, value).map_err(|_| Full);
+                fits = fits.and(value.and_then(|value| page.variable(name, value.as_str())));
+            } else {
+                fits = fits.and(page.variable(name, value));
+            }
+        }
+        if self.lost_home && service.when == When::LoggedOut {
+            fits = fits.and(page.variable(accounts::LOST_HOME, "1"));
         }
         let user = self.user.filter(|_| service.when == When::LoggedIn);
         if let Some(user) = &user {
@@ -1135,6 +1272,10 @@ impl Init {
                 copy(self.calls, rights::ALL, MAY_RESTART)?,
                 rights::SEND | rights::GRANT,
             ),
+            Extra::Stop => (
+                copy(self.calls, rights::ALL, MAY_STOP)?,
+                rights::SEND | rights::GRANT,
+            ),
             Extra::Power => (
                 copy(self.calls, rights::ALL, MAY_TURN_OFF)?,
                 rights::SEND | rights::GRANT,
@@ -1201,7 +1342,7 @@ impl Init {
                 let all = rights::SEND | rights::GRANT;
                 // A shell hands it to those in the terminals that it opens.
                 let keep = match name {
-                    PERMISSIONS => all,
+                    PERMISSIONS | UPDATES => all,
                     _ => rights::SEND,
                 };
                 (copy(endpoint, all, badge)?, keep)
@@ -1230,6 +1371,7 @@ impl Init {
             Extra::OwnEndpoint => shell::ENDPOINT,
             Extra::Services => shell::SERVICES,
             Extra::Restart => shell::RESTART,
+            Extra::Stop => shell::STOP,
             Extra::Power => shell::POWER,
             Extra::Directory(path, _) if granted.is_some() => {
                 return Ok(page.capability(full_path(self.user, path).as_str(), new));
@@ -1244,6 +1386,7 @@ impl Init {
             Extra::Bus(_) if introduced => shell::BUS,
             Extra::Window => shell::COMPOSITOR,
             Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
+            Extra::Calls(UPDATES) => shell::SYSTEM,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));
@@ -1371,7 +1514,9 @@ impl Init {
             // Someone left the shell or closed the terminal. That's no crash.
             Keep::Running if exited => Next::Restart,
             _ if exited && service.takes_users_along => Next::Restart,
-            _ if running.restarts == MAX_RESTARTS => Next::GiveUp,
+            _ if running.restarts >= MAX_RESTARTS && service.when != When::LoggedOut => {
+                Next::GiveUp
+            }
             _ => {
                 running.restarts += 1;
                 Next::Restart
@@ -1385,7 +1530,13 @@ impl Init {
     /// more, so the user has to log in again.
     fn lose_home(&mut self, i: usize, why: fmt::Arguments) -> Result<(), Error> {
         self.end(i, Next::Wait, why)?;
+        self.log_in_again()
+    }
+
+    /// Goes back to the login screen, which says that the home can't be used.
+    fn log_in_again(&mut self) -> Result<(), Error> {
         self.log_out()?;
+        self.lost_home = true;
         // A new one asks who is there, and hears that it's nobody.
         let mut services = self.services.iter();
         let accounts = services.position(|service| service.extras.contains(&Extra::Sessions));
@@ -1426,6 +1577,7 @@ impl Init {
             // It could still write to the driver's memory, so nobody may get that again.
             reset(running.endpoint_region)?;
             self.running(i).state = State::Stopped;
+            self.running(i).given_up = true;
             log!("init: giving up on {name}: its device doesn't stop");
             return Ok(());
         }
@@ -1451,6 +1603,7 @@ impl Init {
                 // device could write there.
                 Err(Error::InUse) if !is_pool => {
                     reset(running.endpoint_region)?;
+                    self.running(i).given_up = true;
                     log!("init: giving up on {name}: something still uses its memory");
                     return Ok(());
                 }
@@ -1482,6 +1635,7 @@ impl Init {
             Next::GiveUp => {
                 // Nobody will answer any more, so let callers know.
                 reset(running.endpoint_region)?;
+                self.running(i).given_up = true;
                 log!("init: giving up on {name}: {why}");
             }
         }
@@ -1562,6 +1716,18 @@ fn full_path(user: Option<User>, path: &str) -> Text {
         _ => text.write_str(path),
     };
     text
+}
+
+/// The same for several, with a `:` between them.
+fn full_paths(user: Option<User>, paths: &str) -> Result<Text, fmt::Error> {
+    let mut text = Text::EMPTY;
+    for (i, path) in paths.split(':').enumerate() {
+        if i > 0 {
+            text.write_str(":")?;
+        }
+        text.write_str(full_path(user, path).as_str())?;
+    }
+    Ok(text)
 }
 
 /// The files that were loaded with the kernel.

@@ -5,7 +5,6 @@ use crate::{
     gdt,
     kernel::{self, Files, Kernel, Screen},
     memory::Memory,
-    paging::{Access, MapError},
     println, smp,
     thread::{self, Program},
     trap::{self, TrapFrame},
@@ -16,6 +15,8 @@ use kcore::{
     capability::{Capability, Object, Span},
     frame::FRAME_SIZE,
     object::{Kind, ObjectId},
+    paging::{Access, MapError},
+    space::Mappable,
 };
 
 /// The page above the stack stays unmapped, and so does everything between the
@@ -140,10 +141,8 @@ fn map_new(
     access: Access,
 ) -> Result<ObjectId, Error> {
     let frame = kernel.retype(region, Kind::Frame, 0)?;
-    // What starts as read-only stays that way.
-    let may_write = matches!(access, Access::ReadWrite);
     loop {
-        match kernel.map(space, frame, page, access, may_write) {
+        match kernel.map(space, page, Mappable::new(frame, access)) {
             Ok(()) => return Ok(frame),
             Err(MapError::NoTable) => {
                 let table = kernel.retype(region, Kind::PageTable, 0)?;

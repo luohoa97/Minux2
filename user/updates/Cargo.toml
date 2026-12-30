@@ -1,0 +1,21 @@
+[package]
+name = "updates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "updates"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+ext2 = { path = "../ext2" }
+rt = { path = "../rt" }
+store = { path = "../store" }
+system-core = { path = "../system/core" }
+
+[lints]
+workspace = true

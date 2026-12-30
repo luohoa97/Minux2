@@ -55,6 +55,17 @@ pub fn entries(list: &[u8]) -> impl Iterator<Item = Result<Entry<'_>, Damaged>> 
     })
 }
 
+/// The file in a line of a list, without its end, or nothing if it's a directory. For lists
+/// that aren't in memory as a whole. The first line of a list isn't for this.
+pub fn file_in(line: &[u8]) -> Result<Option<File>, Damaged> {
+    match read_line(line, 0).ok_or(Damaged)? {
+        Entry::Directory { .. } => Ok(None),
+        Entry::File { size, hash_at, .. } => {
+            Ok(Some(read_hash(line, hash_at, size).ok_or(Damaged)?))
+        }
+    }
+}
+
 fn read_line(line: &[u8], start: usize) -> Option<Entry<'_>> {
     let mut parts = line.splitn(2, |b| *b == b' ');
     let (kind, rest) = (parts.next()?, parts.next()?);
@@ -74,7 +85,7 @@ fn read_line(line: &[u8], start: usize) -> Option<Entry<'_>> {
     }
 }
 
-fn parse_hash(digits: &[u8]) -> Option<Hash> {
+pub(crate) fn parse_hash(digits: &[u8]) -> Option<Hash> {
     let digits: &[u8; 64] = digits.try_into().ok()?;
     let mut hash = [0; 32];
     for (i, digit) in digits.iter().enumerate() {

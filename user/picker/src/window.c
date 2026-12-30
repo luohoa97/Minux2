@@ -271,10 +271,7 @@ redraw_handler(struct widget *widget, void *data)
 	cairo_set_source_rgb(cairo, 0.75, 0.15, 0.1);
 	write_text(cairo, at.message, 0, picker_text(PICKER_MESSAGE));
 	button(cairo, at.cancel, "Cancel", false);
-	if (picker_opens())
-		button(cairo, at.save, "Open", true);
-	else
-		button(cairo, at.save, picker_asks_to_replace() ? "Replace" : "Save", true);
+	button(cairo, at.save, picker_text(PICKER_BUTTON), true);
 	cairo_destroy(cairo);
 }
 

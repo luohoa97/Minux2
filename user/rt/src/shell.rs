@@ -23,6 +23,9 @@ pub const GPU: &str = "gpu";
 /// Lets the program ask the user for a file. See [`crate::picker`]. Shells get the one
 /// that introduces programs.
 pub const PICKER: &str = "picker";
+/// The same for a program where people type paths, in place of that one. The C library asks
+/// when the program opens a file that it doesn't have.
+pub const PICKER_FOR_PATHS: &str = "picker-for-paths";
 /// Lets a shell ask the user what a downloaded program may do. See [`crate::permissions`].
 /// Programs that show and forget the answers get one that can only do that.
 pub const PERMISSIONS: &str = "permissions";
@@ -33,6 +36,11 @@ pub const NEEDS: &str = ".needs";
 
 /// Restarts services. See [`crate::services::restart`].
 pub const RESTART: &str = "restart";
+/// Stops services and starts them. See [`crate::services::stop`].
+pub const STOP: &str = "stop";
+/// Asks for another version of the system, which the service `updates` checks. How that works
+/// says `system_core::protocol`.
+pub const SYSTEM: &str = "system";
 /// Turns the computer off. See [`crate::services::power`].
 pub const POWER: &str = "power";
 
@@ -58,5 +66,7 @@ pub const CALLS: &str = "calls";
 pub const BUS: &str = "bus";
 /// The list of [`crate::services`]. Programs can get it from a shell, too.
 pub const SERVICES: &str = "services";
+/// Pages with what a shell started, for a private `/proc`. Only the C library uses them.
+pub const PROCESSES: &str = "processes";
 /// The names of the programs that a shell started. See [`crate::services::Programs`].
 pub const PROGRAMS: &str = "programs";

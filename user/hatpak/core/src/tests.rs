@@ -67,6 +67,7 @@ fn reads_what_it_writes() {
     assert_eq!(installed.files(), "cube-5");
 
     let remote = Remote {
+        name: "example",
         url: URL,
         key: KEY,
         number: 9,
@@ -76,6 +77,26 @@ fn reads_what_it_writes() {
     assert_eq!(Remote::parse(&text), Some(remote));
     for i in 0..text.len() {
         assert_eq!(Remote::parse(&text[..i]), None);
+    }
+    assert_eq!(
+        Remote::parse(&text.replace("name example", "name a b")),
+        None
+    );
+    assert!(remote.is_called("example") && remote.is_called(&format!("{URL}/")));
+    assert!(!remote.is_called("other") && !remote.is_called("https://example.com"));
+    // Those from before they had names.
+    let text = text.replace("name example\n", "");
+    let nameless = Remote::parse(&text).unwrap();
+    assert_eq!((nameless.name, &nameless.text()), (URL, &text));
+    for (url, taken, expected) in [
+        (URL, "", "programs"),
+        (URL, "programs", "programs-2"),
+        ("https://a.example", "", "a.example"),
+        ("https://a.example/~me", "", "a.example"),
+        ("https://a.example/Big", "", "big"),
+        ("https://a.example:80", "", "https://a.example:80"),
+    ] {
+        assert_eq!(name_for(url, |name| name == taken), expected);
     }
 
     let item = Item {
@@ -103,6 +124,25 @@ fn reads_what_it_writes() {
     assert!(List::parse(&(text.clone() + &text)).is_none());
     for bad in ["../cube.hatpak", "a/cube.hatpak", "cube.zip", ".hatpak"] {
         assert!(List::parse(&text.replace("cube.hatpak", bad)).is_none());
+    }
+    assert_eq!(item.url(URL), format!("{URL}/cube.hatpak"));
+    let elsewhere = "https://big.example.com/v1.2/a%20b/cube.hatpak";
+    let text = text.replace("cube.hatpak", elsewhere);
+    assert_eq!(List::parse(&text).unwrap().items[0].url(URL), elsewhere);
+    for bad in [
+        "http://example.com/cube.hatpak",
+        "https://cube.hatpak",
+        "https:///cube.hatpak",
+        "https://example.com/../cube.hatpak",
+        "https://example.com//cube.hatpak",
+        "https://me@example.com/cube.hatpak",
+        "https://example.com/cube.hatpak?a",
+        "https://example.com/cube.zip",
+    ] {
+        assert!(
+            List::parse(&text.replace(elsewhere, bad)).is_none(),
+            "{bad}"
+        );
     }
     assert_eq!(List::parse("").unwrap().items, []);
 }
@@ -160,11 +200,13 @@ fn keeps_paths_inside() {
 #[test]
 fn makes_menu_entries() {
     let own = "[Other]\nName=no\n[Desktop Entry]\nName=The Cube\nExec=rm -r /\nIcon=/etc/x\n\
-        Comment=a\u{202e}b\nName=Again\nHidden=true\nCategories=Game;\n[Desktop Action a]\n\
+        Comment=a\u{202e}b\nName=Again\nHidden=true\nCategories=Game;\n\
+        MimeType=text/html;\n[Desktop Action a]\n\
         GenericName=no\n";
     assert_eq!(
         entry("cube", own, Some("/x/cube.png")),
         "[Desktop Entry]\nType=Application\nName=The Cube\nCategories=Game;\n\
+        MimeType=text/html;\n\
         Icon=/x/cube.png\nExec=cube\nTerminal=false\n"
     );
     assert!(entry("cube", "", None).contains("\nName=cube\n"));

@@ -13,6 +13,7 @@ cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
 cargo xtask run --gpu # programs can draw on your GPU, see below
 cargo xtask run lxqt # with LXQt instead of Weston, see below
 cargo xtask run kde # with KDE's Plasma and Dolphin, see below
+cargo xtask run kde --no-build # starts what the last run made, without building anything
 cargo xtask run gtk  # LXQt with programs from GNOME, see below
 cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston
@@ -45,6 +46,15 @@ To add an option to `cargo xtask`, add a field to the types in `xtask/src/cli.rs
 
 The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256. `run`, `build` and `test` do the same with fish 4.10.0, about 3 MB, which takes about a minute to compile the first time, and with [Freedoom](https://freedoom.github.io) 0.13.0, about 24 MB, which has the levels, pictures and sounds for Doom. `run blood` and `test` do so with Blood 0.0.26, a download of about 140 MB. Blood keeps its cache in `~/.cache/blood`.
 
+### Finished builds
+
+KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub does that after each change to `main` that needs it. `cargo xtask` downloads the build that fits your sources exactly, checks its signature with the key in `xtask/prebuilt.pub`, and links the programs with the C library that you have here. That takes a minute or so, and no C++ compiler. A change in the kernel, or in the code of the C library, needs no other build. Neither does something new in the C library's headers, as long as all that was there before stays as it was: then you get the last finished build. If there is none, for example because you changed one of the programs or their headers, or because GitHub is [still working on it](https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml), it says so and compiles here.
+
+- `env MINUX_COMPILE=1 cargo xtask run kde` always compiles here. So does `MINUX_LLVM`, because another compiler makes other programs.
+- The builds are in the release [prebuilt](https://github.com/luohoa97/Minux2/releases/tag/prebuilt), the newest 15 of each. What they were made from is in [prebuilt-sources](https://github.com/luohoa97/Minux2/releases/tag/prebuilt-sources), and each archive names its sources in `SOURCES` and the commit here in `COMMIT`.
+- `xtask/src/prebuilt.rs` says what counts as a source. Whoever makes a build depend on another directory adds it there.
+- Pull requests never make builds. The private key is a secret of the environment `prebuilt`, which only gives it to `main`, and nothing gets compiled where it is.
+
 ## Layout
 
 | Path | Contents |
@@ -65,6 +75,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/homes/`, `user/luks/`, `user/aesni/` | Encrypted homes: an ext2 file system in a container, the container in the format LUKS2, and AES with the CPU's own instructions, which is code from Mbed TLS. With unit tests that run on your computer, some of them against `cryptsetup` and `e2fsck` if it has those |
 | `user/store/` | Keeps the files of `/usr` and checks them against their hashes, with unit tests that run on your computer. The build uses it too |
 | `user/signed/` | Decides which signed versions, programs and repositories a computer takes, with unit tests that run on your computer |
+| `user/system/` | The command [`system`](#updating-from-inside), which gets new versions of the whole system. What is on the disk that Minux starts from is in `core/`, and what is in a container image in `image/`, both with unit tests that run on your computer. The build uses them too |
+| `user/updates/` | The service that checks those versions and puts them on the disk. Nothing else may change the boot menu |
 | `user/hatpak/` | The command [`hatpak`](#hatpaks), which installs programs. What the files and repositories look like is in `core/`, with unit tests that run on your computer |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/netcard/` | The driver for the network card, which only moves packets |
@@ -79,6 +91,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/picker/` | The file picker, which asks the user what to open or where to save, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
+| `recipes/` | How to build more programs, each on its own, for any distro. [Its README](recipes/README.md) says how to add one. `xtask/src/recipes.rs` builds them |
 | `examples/rust/` | A small program in Rust, to start your own from. `xtask/src/toolchain.rs` has the target |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
@@ -107,12 +120,13 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/kde/` | What changes in [KDE](https://kde.org)'s packages, which get downloaded, and what builds them as programs of one file. `patches/` has our changes, `glue/` what stands in for things that Minux doesn't have, `tools/` the programs that run on your computer during the build, and `files/` our settings. The list of packages is `xtask/src/kde/packages.rs` |
 | `user/nogl/` | Stands in for OpenGL in programs with Qt, and says that there is no graphics card. Then they draw on the CPU |
 | `user/gtk/` | What changes in [GTK](https://www.gtk.org) 4.24.1 and the libraries from GNOME around it, in `patches/`, what stands in for programs that a computer may not have, in `host/`, and what each program needs. `xtask/src/gtk.rs` lists all packages |
-| `user/programs/` | The [everyday programs](#everyday-programs) of LXQt's menu. Others wrote them, and `xtask/src/programs.rs` says where the releases are. Here is only what we change in one, in `minux.patch`, and what it may use, in its `.needs` file |
+| `user/programs/` | The [everyday programs](#everyday-programs) of LXQt's menu. Others wrote them, and `xtask/src/programs.rs` says where the releases are. Here is only what we change in one, in `minux.patch`, and what it may use, in its `.needs` file. Only the window that installs [hatpaks](#hatpaks), in `install-hatpak/`, is ours |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/liblzma/` | [liblzma](https://tukaani.org/xz/) 5.8.5 from XZ Utils, for `.xz` files. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/libarchive/` | [libarchive](https://libarchive.org) 3.8.9, which reads and writes archives. `user/bsdtar/` and `user/bsdunzip/` are its commands `tar` and `unzip`. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/nano/`, `user/ncurses/` | [nano](https://www.nano-editor.org) 9.4, the editor, and [ncurses](https://invisible-island.net/ncurses/) 6.6, which it draws with. What is in `source/` is unchanged, `generated/` has what their own scripts find out about Minux, and `import.sh` brings a newer version. The colors for languages are in `image/usr/share/nano/` |
+| `user/procps/` | [procps](https://gitlab.com/procps-ng/procps) 4.0.8: `ps`, `top`, `pgrep`, `pkill`, `free` and `uptime`. What is in `source/` is unchanged, `generated/` has what its own script finds out about Minux, and `import.sh` brings a newer version. The [`/proc`](#the-shell-and-its-limits) that it reads is made in `user/libc/src/proc.rs` |
 | `user/tree/` | [tree](https://github.com/Old-Man-Programmer/tree) 2.3.2, which prints directories as a tree. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/netsurf/` | [NetSurf](https://www.netsurf-browser.org), the browser, with the libraries it comes with. What is in `source/` is unchanged, `generated/` has what their build makes, and `import.sh` brings a newer version. `glue/` gives it a window |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
@@ -163,6 +177,13 @@ Each proof starts from any valid state and shows that one operation is correct a
 | Making an object only takes unused frames from its own region | 8 frames |
 | Resetting a region destroys exactly what is in it, only if nothing outside needs it, and makes every old capability to it useless | 8 frames |
 | Any handle a program passes finds nothing, or a live object of the right kind that its table names, with the rights and badge stored there | 8 frames, 4 handles |
+| Whatever address a program uses, it reaches nothing, or memory made for programs that was mapped there, or a device, the screen or a file that was mapped there. It never reaches a page table, a thread, a table of capabilities, unused memory or the kernel's half, and can't write to what it may execute | 8 frames that objects are made of, tables of real size with any contents, all addresses |
+| Mapping, changing, moving or unmapping a page changes what that program reaches there, and nothing else that any program reaches | The same |
+| A program can only map memory with a capability to it, and only ever write there if that capability allowed it | 8 frames, 4 handles |
+| Every page and page table in an address space counts as one user of its memory, so the memory can't become something else while a page leads to it | 8 frames, tables of real size |
+| The kernel reads a program's memory only where the program could read it itself | The same |
+| What the kernel maps for itself stays out of every program's reach | The same |
+| Emptying an address space removes every page and table in it, and lets go of each exactly once | Tables with 2 entries |
 | A call only reaches a thread receiving on that endpoint, with the badge from the caller's capability | 3 threads |
 | A reply only reaches the thread that called this server, and only once | 3 threads |
 | Notification bits only reach a thread waiting for that notification, and none are lost | 3 threads |
@@ -176,7 +197,9 @@ Each proof starts from any valid state and shows that one operation is correct a
 | Sleeping, waking up and starting threads never gets a thread further ahead than a fixed limit, and a new thread is as urgent as its maker | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
-The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+
+For page tables, that leaves a few things to trust: that the CPU reads them as its manual says, which the proofs spell out in `reach` in `kcore/src/space.rs`, that `kernel` fills new tables with zeros and flushes what CPUs remember of a page before it lets go of the memory, and which addresses it takes for devices, the screen and files. A device with direct memory access can still reach all memory, so whoever drives one is trusted like the kernel.
 
 ## Easton
 
@@ -250,12 +273,12 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## LXQt
 
-`cargo xtask run lxqt` starts LXQt's panel on labwc. The first time, it builds Qt, which takes about 10 minutes, then LXQt, which takes a few more, and then the parts of Qt for the [login screen](#users), which it downloads. What works on labwc works here too, such as Super+Enter for a terminal.
+`cargo xtask run lxqt` starts LXQt's panel on labwc. The first time, it downloads a [finished build](#finished-builds). If there is none, it builds Qt, which takes about 10 minutes, and then LXQt, which takes a few more. What works on labwc works here too, such as Super+Enter for a terminal.
 
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
 - Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The file manager, which draws the desktop, may only do the second.
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
-- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
+- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`. *File Associations* gets that one file of `~/.config`, with a line `file` in its needs, because the others there can say what your shell runs.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
 - The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
@@ -270,7 +293,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## KDE
 
-`cargo xtask run kde` starts Plasma, KDE's desktop, on labwc: the wallpaper, the panel with its start menu, tray and clock, [SDDM's login screen](#users), and [Dolphin](https://apps.kde.org/dolphin/), the file manager. The first time, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
+`cargo xtask run kde` starts Plasma, KDE's desktop, on labwc: the wallpaper, the panel with its start menu, tray and clock, [SDDM's login screen](#users), and [Dolphin](https://apps.kde.org/dolphin/), the file manager. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
 
 - These are KDE's real programs: Plasma 6.7, Dolphin and KDE's libraries, with small patches. All that a program would load while it runs, such as Plasma's widgets, is in its one file, because Minux loads no libraries later. So no other widgets can be added.
 - Plasma's shell draws on the CPU, like everything here without `--gpu`.
@@ -281,7 +304,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## GTK
 
-`cargo xtask run gtk` starts LXQt with three programs that use GTK 4, also in the panel's menu: GNOME's Text Editor (`gnome-text-editor notes.txt`), and `gtk4-widget-factory` and `adwaita-1-demo`, which show what GTK and libadwaita can do. The first time, it downloads about 40 MB of source and builds that, which takes about 10 minutes, after Qt and LXQt.
+`cargo xtask run gtk` starts LXQt with three programs that use GTK 4, also in the panel's menu: GNOME's Text Editor (`gnome-text-editor notes.txt`), and `gtk4-widget-factory` and `adwaita-1-demo`, which show what GTK and libadwaita can do. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads about 40 MB of source and builds that, which takes about 10 minutes, after Qt and LXQt.
 
 - It's the real GTK, with the real GLib, Pango and Cairo under it. It draws with Cairo, on the CPU, and talks to labwc over Wayland. The icons are GNOME's, from Adwaita.
 - The changes are few: no introspection, static libraries instead of shared ones, no list of mounted disks, and pictures in SVG that GTK draws itself instead of loading librsvg.
@@ -301,10 +324,9 @@ They come with LXQt, in its menu, and all of them are Qt programs:
 | [qView](https://interversehq.com/qview/) 7.1 | Pictures: PNG, JPEG, SVG, GIF, BMP | `qview picture.png` |
 | [qpdfview](https://launchpad.net/qpdfview) 0.5.0 | PDFs, with [Poppler](https://poppler.freedesktop.org) 26.11.0 | `qpdfview paper.pdf` |
 | [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `simsu` |
-| [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks | `gottet` |
 
 - None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the file that you name in a shell. Each has a directory for its own settings, and can read those of LXQt, for the style, icons and colors. None has the internet.
-- The first build downloads their sources, about 14 MB, checks them, and compiles them in a few minutes. Each has its own copy of Qt inside, about 25 MB. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`.
+- They are in LXQt's [finished build](#finished-builds). Without one, their sources get downloaded, about 14 MB, checked, and compiled in a few minutes. Each has its own copy of Qt inside, about 25 MB. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`. Those that you would pick yourself don't have to be in the image: [our own hatpaks](#our-own-hatpaks) are built the same way.
 - SpeedCrunch comes without its manual, which would need another part of Qt. FeatherPad can check spelling with [Hunspell](https://hunspell.github.io) 1.7.6, but there are no dictionaries yet. PDFs with pictures in JPEG 2000 show without those.
 - qView shows one picture at a time. It can't go on to the next one in the directory, because it only gets the one that you opened.
 
@@ -345,10 +367,11 @@ The programs of a desktop talk to each other with D-Bus. On other systems, every
 A program that wants to open or save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That shows a window with your files, you pick one, and the program gets a capability for that one file. It learns its name, but not where it is, and it can't see what else is there.
 
 - A program can only ask if its `.needs` file has a line `picker`. With `picker read`, it can't change what it opens.
+- With `picker paths`, a program in the terminal doesn't need any code for it. When it opens a file of yours that it doesn't have, the C library shows the picker, with the path that you typed filled in, and waits. If you pick another name there, the program still calls the file what you typed. Once picked, the file stays there for the program until it ends, so nothing asks twice. Hidden files, and files outside your own directory, just can't be opened. A program that first looks whether a file is there finds nothing, so it has to call `minux_picker_open_path` for files to read.
 - Every program with Qt uses it for its usual dialogs, without a change in the program. The files show up for it in `/picked`, until it ends. Dialogs that ask for a directory are still Qt's own, and show only what the program may see anyway.
 - The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program. Behind the name of a downloaded one it says "(download)".
 - For a new file, the program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
-- It never replaces a file unless you click on "Replace". Then the old one is gone at once, even if the new one never arrives.
+- It never replaces a file unless you click on "Replace". If a program only adds to a file, that button says "Change", and what is in the file stays. After "Replace", the old one is gone at once, even if the new one never arrives.
 - It shows one window at a time, and others wait. When the program ends, its window closes.
 - If the picker itself crashes, it starts again, but so do the shells and the browser, as with the network service.
 - In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages.
@@ -401,9 +424,31 @@ sudo umount /mnt
 
 A default directory can't be renamed or moved, only copied.
 
+### Updating from inside
+
+`system` works like [bootc](https://bootc-dev.github.io/bootc/), but it's our own. A version of the whole system is an ordinary container image, so any registry can have it.
+
+| Command | What it does |
+| --- | --- |
+| `system` | Shows the installed versions, which one runs, and which one starts next |
+| `system update` | Gets the newest version of the image that starts next |
+| `system switch IMAGE` | Changes to another image, such as `ghcr.io/someone/example:latest`. Updates come from there afterwards |
+| `system rollback` | Goes back to the version from before |
+
+All of them only change what starts next, so type `reboot` when it suits you. The version that runs stays complete, and in the boot menu, until you've had two newer ones.
+
+- Only [signed](#signed-versions) images get in. The first time, `system switch` shows the key and asks whether you trust it. After that, the disk only takes what that key signed, and nothing older than the newest that it ever had. Nothing inside Minux can change to another key, except a version that the old one signed.
+- `system` has no right to change the system. It downloads and unpacks the image, and hands the files to the service `updates`. That one never sees the internet or an archive. It computes all hashes again from what is on the disk, and checks the signature for exactly that. Only then it writes a new boot menu, as the last step, so a download that stops or a power cut at any moment leaves the old one.
+- The driver of the disk lets only that service write to the boot partition.
+- Files that the disk has already aren't stored twice, but each layer of the image is downloaded as a whole.
+- Everyone who is logged in can update, go back and switch.
+- Nothing notices yet if a new version doesn't start. Pick the old one in the boot menu then, and type `system update` or `system rollback` there.
+- It only knows public images, on servers with HTTPS that aren't in a private network, with layers that are packed with gzip or not at all.
+- `run console` has no internet, so only `system` and `system rollback` work there. With a plain `cargo xtask run`, Minux isn't signed and doesn't know an image. `system switch` works, but from then on `cargo xtask run` can't add its own versions to that disk, and says which file to delete.
+
 ### Going back to an older version
 
-When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. With more than one version, the menu shows for 3 seconds. Enter starts the newest at once. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var` and the changes to `/etc`.
+When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. With more than one version, the menu shows for 3 seconds. Enter starts the newest at once. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the first one again. `system rollback` is for longer. All versions share `/var` and the changes to `/etc`.
 
 Homes were in `/var/users` in older versions, and the first start of a newer one moves them to `/var/home`. If you then start an old version, it makes a new, empty home. Your files are still on the disk, and are back with the newer version. What you save in that empty home ends up in `~/old-home`.
 
@@ -529,16 +574,22 @@ thing                                           # or from the menu of LXQt
 hatpak update                                   # all, or only the names after it
 hatpak remove thing
 hatpak list
+hatpak show thing.hatpak                        # what is in it, without installing it
 ```
 
 There is no central repository. Each hatpak can name the one that it gets updates from, and you can add any others:
 
 ```sh
-hatpak remote add https://example.com/programs
-hatpak find chess
-hatpak install chess
+hatpak remote add games https://example.com/programs   # you choose the name
+hatpak install games chess                      # or only chess, if no other one has that
+hatpak find chess                               # which ones have it
+hatpak remote list
+hatpak remote remove games                      # once nothing from there is installed
 ```
 
+One that came with a program is called like the end of its address. `hatpak remote add` with another name renames it.
+
+- In LXQt, a double click on a `.hatpak` does the same. A small window shows the program's icon, who signed it and where it says it's from, and installs it after one more click. It only draws: `hatpak show` reads the file and `hatpak install` does the rest, so both ways check the same things. The window can read that one file of yours, and nothing else.
 - `install` shows which program it is and where it and its updates come from, and asks if you want that. It doesn't ask about permissions. The [permission prompt](#permissions) does that when the program first reaches for something, as for any downloaded program.
 - An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, and saves things in its own directory below `~/Programs`, which stays the same after an update. `remove` leaves that directory alone.
 - Every hatpak is signed. The first install remembers the key, and after that only the same key can update the program. An older version than the installed one is refused.
@@ -571,7 +622,38 @@ cargo xtask hatpak thing ~/programs.key         # makes thing-1.2.hatpak
 cargo xtask repository programs ~/programs.key "My programs"
 ```
 
-The last one writes the signed list `programs/programs` for all hatpaks in that directory. Upload the whole directory to any web server with HTTPS, with nothing to run there. [`hatpak-core`](user/hatpak/core/src/lib.rs) describes both formats. If you lose the key, nobody who has your programs can get updates for them.
+The last one writes the signed list `programs/programs` for all hatpaks in that directory. Upload the whole directory to any web server with HTTPS, with nothing to run there. [`hatpak-core`](user/hatpak/core/src/lib.rs) describes both formats. A `.hatpak` can also be on another server, for example when it's too large for the first one:
+
+```sh
+cargo xtask repository programs ~/programs.key "My programs" --elsewhere large https://github.com/me/programs/releases/download/large
+```
+
+That adds the hatpaks in the directory `large`, which you upload to that address. They stay in the list the next time, also without the option. `hatpak` follows redirects, but only to HTTPS, and checks the signature wherever a file comes from.
+
+If you lose the key, nobody who has your programs can get updates for them.
+
+#### Our own hatpaks
+
+These aren't in any image. They are for a repository of our own, which will be at `https://luohoa97.github.io/hatpaks`:
+
+| Program | For |
+| --- | --- |
+| [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks |
+
+```sh
+cargo xtask publish ~/Projects/hatpaks ~/programs.key
+```
+
+To get them in Minux:
+
+```sh
+hatpak remote add hatpak https://luohoa97.github.io/hatpaks
+hatpak install hatpak gottet
+```
+
+`publish` builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
+
+Beside each `.hatpak` is a small text file, such as `gottet-1.2.8-source.txt`, with the address of the commit that it was built from. The GPL wants that whoever gets a program can get the source of exactly that build. So `publish` wants a commit that's on `main` on GitHub, and this repository has to be public before the first hatpak is.
 
 ## Making a distro
 
@@ -593,13 +675,15 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
 - `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. With `weston`, a distro can also bring its own list of services as `/usr/lib/minux/services`, to start more, fewer or others, and to decide what each may use. It replaces the whole list, so start from a copy of `/usr/lib/minux/services.default` in the base image. [Services](#services) has the rest. `image` and `run` refuse a list with a mistake, and say in which line it is. The list only knows programs that are part of init or in `/usr/lib/minux/boot/`.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
-- The picture behind the windows is `/usr/share/backgrounds/default.png`, on every desktop. A distro copies its own picture over it, and doesn't need to change anything else. Weston's settings, `WALLPAPER` in LXQt's service list, `/etc/xdg/pcmanfm-qt/lxqt/settings.conf` and a script of Plasma's name that file. The last two are for desktop programs that don't run yet, so they are untested.
+- Each desktop shows its own default picture behind the windows. To replace it, a distro sets `background-image` in `/etc/xdg/weston/weston.ini` for Weston, or `Wallpaper` in `/etc/xdg/pcmanfm-qt/lxqt/settings.conf` for LXQt.
 - Wallpapers are PNG files in `/usr/share/backgrounds/`, with up to about 2560x1440 pixels. One that is broken or too large leaves a plain color. Weston, its panel and its terminal can read the settings, and only the panel the wallpapers, but nothing else in `/etc` or `/usr`.
 - Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
 - `/usr/lib/minux/boot/` has the kernel and what the bootloader loads with it. The running system doesn't see `/usr/lib/minux/`.
 - Only `FROM` and `COPY` work in the `Containerfile`. `RUN` can't, because the programs in the image are for Minux and not for Linux. The image says that it's for Linux anyway, or the tools would refuse to build on it.
 - Minux has no links. A link to a file becomes a copy, which takes no more space, and a link to a directory is an error. Permissions and owners in the image are ignored.
 - Layers can be compressed with gzip, but not with zstd.
+- `/usr/lib/minux/image` can say where newer versions are, such as `ghcr.io/someone/example:latest`, for [`system update`](#updating-from-inside).
+- More programs come from [recipes](recipes/README.md), such as ripgrep. A distro lists the ones that it wants, and `cargo xtask recipes` builds them for its image.
 
 A newer image in a file with the same name becomes a new version on the same disk, `target/images/distro-example.img`, with the older ones still in the boot menu. Each distro also has its own `/var` and changes to `/etc`, on `disk-example.img` in this directory.
 
@@ -614,8 +698,18 @@ cargo xtask sign example.tar ~/example.key      # makes example.tar.sig
 cargo xtask run example.tar
 ```
 
+To let others install and update it with [`system`](#updating-from-inside), put the signature into the image and push that. The signature doesn't cover itself, so this changes nothing else:
+
+```sh
+printf 'FROM localhost/example\nCOPY example.tar.sig /usr/lib/minux/signature\n' >Containerfile.signed
+podman build -t ghcr.io/you/example -f Containerfile.signed .
+podman push --compression-format gzip ghcr.io/you/example
+```
+
+The image has to be public. Sign each new version before you push it.
+
 - The private key never goes into an image or a repository. `key` refuses to make one inside a Git repository, and an image with a private key in place of the public one is an error. If you lose it, nobody who has your distro can get updates for it.
-- A disk trusts the key of the first image that it gets. After that it refuses versions that aren't signed with it, and those that are older than the newest it ever had. An older version in the boot menu still starts, because picking that is your choice.
+- A disk trusts the key of the first image that it gets. After that it refuses versions that aren't signed with it, and those that are older than the newest it ever had. An older version in the boot menu still starts, because picking that is your choice. If the system updated itself from inside, `cargo xtask run` with an older image starts what the disk has.
 - To change the key, put the new public one in the image, and sign that version with the old key.
 - A signature covers everything in the version, and its name and date in the boot menu. Each version keeps its own on the boot partition. `sign` and `run` must be from the same version of this repository, or they may not agree on what's in it.
 - This is about updates. Someone who can write to the disk directly can still change everything, the trusted key too, because nothing checks the bootloader.
@@ -639,7 +733,7 @@ Services have a fixed amount of memory, which the service list says. Everything 
 
 A new disk has one user, `me`, without a password. As long as that's the only one, Minux starts straight into the desktop. With a password, or a second user, it shows a login screen first. Pick a user with the mouse or the arrow keys, type the password and press Enter.
 
-In KDE and LXQt, that screen is the one of [SDDM](https://github.com/sddm/sddm), with the theme that `/etc/sddm.conf` names: KDE's Breeze, or Lubuntu's for LXQt. Of SDDM, Minux has only the program that draws it. Its themes work unchanged, but instead of PAM, it asks the accounts service. Weston has a small one of our own, because SDDM needs Qt, which takes long to build.
+In KDE, that screen is the one of [SDDM](https://github.com/sddm/sddm), with the theme that `/etc/sddm.conf` names, which is KDE's Breeze. Of SDDM, Minux has only the program that draws it. Its themes work, but instead of PAM, it asks the accounts service. LXQt and Weston have a small one of our own, because SDDM needs parts of Qt that take long to build.
 
 | Command | What it does |
 | --- | --- |
@@ -652,13 +746,14 @@ In KDE and LXQt, that screen is the one of [SDDM](https://github.com/sddm/sddm),
 - There is no root and no administrator. A user is a name, a home, and what init hands to their programs when they log in. That's one home and nobody else's, and a program can't even see that there are others.
 - Only one user is logged in at a time. To switch, log out first.
 - The accounts service, `user/accounts/`, has the list of users, in `/var/lib/accounts`, where no program of a user can reach it. Of a password, it only keeps an Argon2id hash. It decides who may do what, and init only starts the desktop when it says so.
-- Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home, by removing its user and adding the name again `--with-home`. Only encryption will stop that.
-- Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds.
+- Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home that isn't [encrypted](#encrypted-homes), by removing its user and adding the name again `--with-home`.
+- Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds. `logout` and the button in the panel can only log out: their capability is good for nothing else.
 - After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`, and it starts over when the computer does.
-- Each user gets one of KDE's pictures for users, as `/var/lib/AccountsService/icons/NAME`. The login screen and Plasma's start menu show it from there, as they do on Linux. There's nothing yet to choose another one with.
+- If an encrypted home can't be opened after the login, or its service ends, you're logged out, and the login screen says so. Init tells it with the environment variable `LOST_HOME`.
+- Each user gets one of KDE's pictures for users, as `/var/lib/AccountsService/icons/NAME`. SDDM's login screen and Plasma's start menu show it from there, as they do on Linux. There's nothing yet to choose another one with.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
-- Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
+- **A user without a password has a home that isn't encrypted**, and so has the first user, `me`. Whoever has `disk.img` can read those. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
 
 ## Services
 
@@ -669,6 +764,8 @@ Init starts every service, gives each only what its list says, and starts it aga
 | `service` | Shows all services and how they are |
 | `pstree` | The services that run, and the programs that you started from this shell |
 | `service restart NAME` | Ends one and starts it again. After `service restart compositor`, the panel and the terminals come back, but all open windows are gone. Init refuses for the file service and the disk drivers, because files could get lost, and for the memory service, because every program would end with it |
+| `service stop NAME` | Ends one until you start it again or the computer reboots, and says what else stops because it needs that one. `service stop netcard` cuts the internet, for example. Init refuses for the same services as with `restart`, and if no working shell would be left to start it again. On a desktop, that's so for `net`, `sound`, `compositor`, `gpu` and the keyboard |
+| `service start NAME` | Starts one that is stopped, and then all that waited for it. Terminals that ended with it stay closed |
 | `poweroff`, `reboot` | End all programs, write everything to the disk, and only then turn the computer off or restart it |
 
 The computer's power button, or `system_powerdown` in QEMU's monitor, does the same as `poweroff`. Programs get no warning, so save first.
@@ -677,9 +774,9 @@ The drivers of the network card and the sound card can crash or restart alone. T
 
 Each of our own commands explains itself with `--help`. To add an option to one, add a field to its struct in `user/commands/src/lib.rs`. They use [getargs-derive](https://crates.io/crates/getargs-derive), which looks like clap. Clap itself needs Rust's standard library, and would make each of these programs five times as large.
 
-Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
+Restarting services, stopping and starting them, and turning the computer off are three capabilities, and only the user's shells and the launcher that starts them have those. Fish passes one on only to a program whose needs file asks for it with a line `restart`, `stop` or `power`.
 
-A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
+A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. The `frames` of a service have to be enough for the program and its `memory`. `cargo xtask` checks that for our own programs in the lists of this repository, each time it builds them. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
 
 ## The shell and its limits
 
@@ -696,6 +793,8 @@ Commands such as `cat` get only the files in their arguments, so `cat file.txt` 
 
 To end programs that run in the background, use `kill %1` with the number that `jobs` shows, `kill` with a process number, or `kill (jobs -p)` for all of them. `kill` can end only the programs in its arguments, and only if the same shell started them. Fish hands it a capability for each of those, and each can do nothing but end that one. So a program in another terminal, or a service, is out of its reach. That's what the line `end` in `kill.needs` asks for.
 
+`ps`, `top`, `pgrep` and `pkill` are the real ones, and they read `/proc`. There is no such list in Minux, so each of them has a `/proc` of its own, with only the shell that started it, the programs that this shell started, and itself. The shell is number 1. The line `processes` in a needs file asks for that. To see a program doesn't allow to end it: only `pkill` can, because of its line `processes end`, and even that can't end the shell. So `pkill netsurf` ends yours, and never somebody else's.
+
 Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal, at most a quarter of the memory, and a [directory of its own](#downloaded-programs): no other files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. With a `.needs` file beside it, it can [ask for more](#permissions), and you decide. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
 
 What you type goes only to the shell, or to the program that the shell put in front. A program that you started with `&` can write in the terminal, but if it reads, it waits until `fg` gives it its turn. No program can type for you: there is no request for that, and terminals don't repeat what a program told them, such as the title of their window.
@@ -707,10 +806,13 @@ The limits of all that:
 - `tar` and `unzip` know gzip, xz and what most zip files use, but not bzip2 or zstd. Links in archives can't be unpacked, and files get the present as their date. If the directory after `-d` isn't there yet, `unzip` can change the one that it will be in. `tar` needs its action as a letter: `x`, not `--extract`.
 - `tree` needs a value right after its letter or as the next argument, so `tree -aL 2` works and `tree -La 2` doesn't. `--gitignore` only sees the `.gitignore` files in the directories that `tree` shows, not those above.
 - `wget` and `curl` get the whole current directory, to save files there.
-- `nano` can only save to the files that you started it with. Another name, inserting another file and browsing for one don't work, and neither does running commands from it. Your own settings go to `~/.config/nano/nanorc`.
+- `nano` has the files that you started it with. When you save under another name, or insert another file with Ctrl-R, the [file picker](#the-file-picker) opens, and nano gets only the file you pick there. Ctrl-T in those questions opens it without a name. Without a desktop there is no picker, so there nano can only use the files that you started it with, and says so. Running commands from it doesn't work. Your own settings go to `~/.config/nano/nanorc`.
 - Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.
-- `kill` always ends a program at once, whichever signal you name, so that program can't save anything first or refuse. Those that would stop a program or wake it up don't work. There is no `killall`, because no program can see all others.
-- Its manuals and translations aren't built in. In Weston, `help` opens the manual on the web.
+- `kill` always ends a program at once, whichever signal you name, so that program can't save anything first or refuse. Those that would stop a program or wake it up don't work. So does `pkill`. There is no `killall`, but `pkill -x NAME` does the same for what this shell started.
+- `ps` and `top` show the programs that were there when they started: later ones don't appear, and ended ones go away. `top` can't end a program or change how urgent it is. A program counts as running (`R`) if a CPU worked for it since the last look, and as asleep (`S`) otherwise.
+- `uptime` and `top` say `nan` for the load average, because nobody counts how many programs wait for a CPU. In `top`, the load of the CPUs is only that of the programs it shows. `free` and `top` count the memory for programs, without the kernel's and the services' own.
+- From procps, `vmstat`, `slabtop`, `pmap`, `pwdx`, `sysctl`, `tload`, `hugetop`, `w` and `pidwait` are left out, because Minux has no answers for them, and `watch`, because it needs `fork` and `sh`. `kill` is still the one from toybox.
+- Fish's manuals and translations aren't built in. In Weston, `help` opens the manual on the web.
 - `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it. For the same reason, it waits until the server hangs up, which can take seconds after the last byte. `curl` does neither.
 - Our own terminal, in Easton and without windows, shows only ASCII and can't scroll back. Weston's can, with the wheel.
 - At the serial port, Minux can't know the terminal's size and assumes 80 by 24 characters. If nothing reads the port's output, its driver stops, and init restarts it with the shell.
@@ -743,13 +845,14 @@ Minux has two licenses:
 
 Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 
+- A patch in `recipes/` is under the license of the program that it changes. The programs themselves aren't in this repository, and each brings its license to `/usr/share/licenses`.
 - [Fish](https://github.com/fish-shell/fish-shell/blob/4.10.0/COPYING) is under the GPL 2 only, and so is our change to it in `user/fish/minux.patch`. It's a program of its own, and only the parts of Minux with the MIT license are built into it.
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
 - LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). The [file manager](user/lxqt/source/pcmanfm-qt/LICENSE) is under the GPL, version 2 or later, and so is the list of file types in `user/lxqt/files/usr/share/mime/`, from shared-mime-info. It's a program of its own. [libexif](user/lxqt/source/libexif/COPYING) has the LGPL 2.1 or later, and [muParser](user/lxqt/source/muparser/LICENSE), which calculates for the runner, the BSD 2-Clause License.
-- [SDDM](https://github.com/sddm/sddm), which gets downloaded too, is under the GPL, version 2 or later, and so is our change to it. Its parts for themes and [Lubuntu's theme](user/lxqt/files/usr/share/sddm/themes/lubuntu/Main.qml) have the MIT license, and that theme's pictures the GPL, version 2 or later.
+- [SDDM](https://github.com/sddm/sddm), which gets downloaded too, is under the GPL, version 2 or later, and so is our change to it. Its parts for themes have the MIT license.
 - KDE's packages aren't in this repository. Dolphin and Plasma are under the GPL, mostly version 2 or later, and KDE's libraries mostly under the LGPL 2.1 or later. Each file names its license, and the texts are in the `LICENSES` directory of each package. Our changes in `user/kde/patches/` have the license of the files that they change. The files in `user/kde/glue/interfaces/` and `user/kde/glue/generated/` are from KDE's packages too.
-- Of the [everyday programs](#everyday-programs), FeatherPad, Simsu and Gottet have the GPL 3 or later, qView the GPL 3, SpeedCrunch and qpdfview the GPL, version 2 or later. Poppler, in qpdfview, has the GPL, version 2 or 3, and Hunspell, in FeatherPad, the MPL 1.1, the GPL 2 or the LGPL 2.1, whichever you choose. What we change in them has the same licenses.
+- Of the [everyday programs](#everyday-programs), FeatherPad and Simsu have the GPL 3 or later, qView the GPL 3, SpeedCrunch and qpdfview the GPL, version 2 or later. Poppler, in qpdfview, has the GPL, version 2 or 3, and Hunspell, in FeatherPad, the MPL 1.1, the GPL 2 or the LGPL 2.1, whichever you choose. What we change in them has the same licenses. Gottet, one of [our own hatpaks](#our-own-hatpaks), has the GPL 3 or later.
 - [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
 - GTK, GLib, Pango, GdkPixbuf, FriBidi, libadwaita, GtkSourceView and libspelling, which `cargo xtask run gtk` downloads, are under the LGPL, version 2.1 or later, or some of them version 2 or later, and so are our changes in `user/gtk/patches/`. Cairo has the LGPL 2.1 or the MPL 1.1, Graphene, libepoxy, HarfBuzz, libxml2, LibSass and wayland-protocols have MIT licenses or much like them, PCRE2 the 3-clause BSD license, and libtiff its own. GNOME's Text Editor is under the GPL, version 3 or later. The Adwaita icons are by the GNOME Project, under the LGPL 3 or CC BY-SA 3.0, whichever you choose, and come with both texts in `/usr/share/licenses`. The headers in `user/gtk/headers/` from Khronos have the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) and the MIT license.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
@@ -766,11 +869,13 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [nano](user/nano/source/COPYING) is under the GPL 3 or later, and the part of [Gnulib](https://www.gnu.org/software/gnulib/) that comes with it under the LGPL or the GPL. Its settings and colors in `image/` belong to it.
 - [ncurses](user/ncurses/source/COPYING) has a license like the MIT one, which also asks not to use the authors' names in advertising.
 - [libarchive](user/libarchive/source/COPYING) has the BSD 2-Clause license, and a few of its files have similar ones or are in the public domain.
+- [procps](user/procps/source/COPYING) has the GPL, version 2 or later, and its library in `user/procps/source/library/` the [LGPL](user/procps/source/COPYING.LIB), version 2.1 or later.
 - [tree](user/tree/source/LICENSE) has the GPL, version 2 or later.
 - [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.
 - [NetSurf](user/netsurf/source/netsurf/COPYING) has the GPL, version 2 only. The libraries it comes with, beside it in `user/netsurf/source/`, are under the MIT license, and so is what we added. Its picture in the panel is cut out of `netsurf.png` and has the MIT license too, like all of NetSurf's artwork.
 - [libjpeg-turbo](user/libjpeg/source/LICENSE.md) has the license of the Independent JPEG Group and the 3-clause BSD license. This software is based in part on the work of the Independent JPEG Group.
 - [curl](user/curl/source/COPYING) has its own license, much like the MIT one.
 - [libdbus](user/dbus/LICENSE) has the Academic Free License 2.1 or the GPL, version 2 or later, whichever you choose. What we added to it is under the same.
+- Plasma's wallpaper, [Waterfall](user/kde/files/usr/share/wallpapers/Next/metadata.json) by Krystian Zajdel, scaled down here to 1920x1080, is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 - The [list of trusted certificates](image/usr/share/certificates/README) is Mozilla's, under the Mozilla Public License 2.0.
 - For Doom and its data, see [Doom](#doom).

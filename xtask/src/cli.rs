@@ -36,6 +36,9 @@ pub enum Task {
         /// Let programs draw on this computer's GPU, for Weston's and labwc's desktops
         #[arg(long)]
         gpu: bool,
+        /// Start what the last `run` made, without looking for changes
+        #[arg(long)]
+        no_build: bool,
     },
     /// Make the container images that distros start from
     Base,
@@ -81,6 +84,43 @@ pub enum Task {
         key: PathBuf,
         /// What people see as its name
         title: String,
+        /// More hatpaks that don't fit there, and the address where you upload them, such as a
+        /// release on GitHub
+        #[arg(long, num_args = 2, value_names = ["DIRECTORY", "URL"])]
+        elsewhere: Vec<String>,
+    },
+    /// Build our own programs that aren't in the image as .hatpak files, and sign a list of them
+    Publish {
+        /// Where to put them. Any web server can have that directory
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+        /// The private key
+        #[arg(value_hint = ValueHint::FilePath)]
+        key: PathBuf,
+        /// More hatpaks that don't fit there, and the address where you upload them, such as a
+        /// release on GitHub
+        #[arg(long, num_args = 2, value_names = ["DIRECTORY", "URL"])]
+        elsewhere: Vec<String>,
+    },
+    /// Make the finished builds of KDE, LXQt and GTK that others download. GitHub does this
+    Prebuilt {
+        #[command(subcommand)]
+        what: Prebuilt,
+    },
+    /// Build programs from their recipes, and only what changed
+    Recipes {
+        /// The directories in recipes/ to build
+        #[arg(required_unless_present = "list")]
+        names: Vec<String>,
+        /// A file with more names, one in each line
+        #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
+        list: Option<PathBuf>,
+        /// More recipes. They replace those here with the same name
+        #[arg(long, value_name = "DIRECTORY", value_hint = ValueHint::DirPath)]
+        recipes: Option<PathBuf>,
+        /// Put what they install into this new directory, for the /usr of an image
+        #[arg(long, value_name = "DIRECTORY", value_hint = ValueHint::DirPath)]
+        to: Option<PathBuf>,
     },
     /// Make what compilers need to build C programs for Minux
     Sysroot,
@@ -101,6 +141,40 @@ pub enum Task {
     Verify,
     /// Print completions for fish
     Completions,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum Prebuilt {
+    /// Print the name of the build that fits the sources here
+    Name {
+        /// `kde`, `lxqt` or `gtk`
+        group: String,
+    },
+    /// Build all programs of a group, and pack them for others
+    Pack {
+        /// `kde`, `lxqt` or `gtk`
+        group: String,
+        /// Where the archive goes
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+    },
+    /// Write down which headers a group is built with. With that, a build can be used for
+    /// newer ones too
+    Describe {
+        /// `kde`, `lxqt` or `gtk`
+        group: String,
+        /// Where the file goes
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+    },
+    /// Sign a file from `pack` or `describe`
+    Sign {
+        #[arg(value_name = "FILE", value_hint = ValueHint::FilePath)]
+        file: PathBuf,
+        /// The private key
+        #[arg(value_hint = ValueHint::FilePath)]
+        key: PathBuf,
+    },
 }
 
 /// What `cargo xtask run` can start.
@@ -257,6 +331,7 @@ mod tests {
         let run = |mode| Task::Run {
             what: What::Mode(mode),
             gpu: false,
+            no_build: false,
         };
         let test = |name: &str| Task::Test { name: name.into() };
         for (line, task, cores) in [
@@ -275,9 +350,18 @@ mod tests {
             assert_eq!((read.task, read.cores), (task, cores), "{line}");
         }
         let image = What::Image("a/b.tar".into());
-        let gpu = true;
-        let task = Task::Run { what: image, gpu };
+        let task = Task::Run {
+            what: image,
+            gpu: true,
+            no_build: false,
+        };
         assert_eq!(read("run a/b.tar --gpu").unwrap().task, task);
+        let task = Task::Run {
+            what: What::Mode(Mode::Kde),
+            gpu: false,
+            no_build: true,
+        };
+        assert_eq!(read("run kde --no-build").unwrap().task, task);
     }
 
     #[test]
@@ -287,6 +371,7 @@ mod tests {
             ("run --core 2", ErrorKind::UnknownArgument),
             ("run --cores 0", ErrorKind::ValueValidation),
             ("test --cores 17", ErrorKind::ValueValidation),
+            ("recipes", ErrorKind::MissingRequiredArgument),
             ("image", ErrorKind::MissingRequiredArgument),
             ("sign a.tar", ErrorKind::MissingRequiredArgument),
             ("repository a b", ErrorKind::MissingRequiredArgument),

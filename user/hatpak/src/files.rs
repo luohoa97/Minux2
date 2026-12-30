@@ -35,6 +35,7 @@ unsafe extern "C" {
     fn opendir(path: *const c_char) -> *mut c_void;
     fn closedir(directory: *mut c_void) -> c_int;
     fn hatpak_next(directory: *mut c_void, is_directory: *mut c_int) -> *const c_char;
+    fn hatpak_is_recent(path: *const c_char) -> c_int;
     fn getentropy(to: *mut c_void, size: usize) -> c_int;
     fn strerror(number: c_int) -> *const c_char;
     fn __errno_location() -> *mut c_int;
@@ -223,6 +224,12 @@ pub fn remove(path: &str) -> Result<()> {
         _ if errno() == ENOENT => Ok(()),
         _ => Err(problem(path)),
     }
+}
+
+/// Whether it changed in the last hour.
+pub fn is_recent(path: &str) -> bool {
+    // SAFETY: it's a C string.
+    unsafe { hatpak_is_recent(c(path).as_ptr().cast()) != 0 }
 }
 
 /// Removes a directory with everything in it.

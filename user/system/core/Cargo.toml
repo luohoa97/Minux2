@@ -1,0 +1,23 @@
+[package]
+name = "system-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+blake2 = { version = "0.10", default-features = false }
+ext2 = { path = "../../ext2" }
+sha2 = { version = "0.10", default-features = false }
+signed = { path = "../../signed" }
+store = { path = "../../store" }
+
+# As in the store: programs don't use the CPU's own instructions for this.
+[target.'cfg(target_os = "none")'.dependencies]
+sha2 = { version = "0.10", default-features = false, features = ["force-soft"] }
+
+[dev-dependencies]
+fatfs = { version = "0.3", default-features = false, features = ["alloc", "std"] }
+
+[lints]
+workspace = true

@@ -1,37 +1,22 @@
 //! Container images, in the files that Podman and Docker load and save.
 //!
-//! An image is a stack of layers. Each is a tar archive with the files that it adds, and
-//! empty files with special names for those that it removes. See the
-//! [specification](https://github.com/opencontainers/image-spec/blob/main/layer.md).
+//! What layers are says `user/system/core/src/layers.rs`.
 
 use crate::Result;
 use flate2::read::GzDecoder;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     fs,
     io::{Cursor, Read},
     path::Path,
 };
+use system_image::layers::{self, Stack, clean};
 use tar::EntryType;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Node {
-    Directory,
-    File(Vec<u8>),
-    /// Where a symbolic link leads.
-    Link(String),
-}
-
-/// All files of an image, by their paths without a slash at the start. A directory always
-/// comes before what is in it.
-pub type Tree = BTreeMap<String, Node>;
-
-/// In front of the name of a file that a layer removes.
-const REMOVED: &str = ".wh.";
-/// A layer with this in a directory removes everything that was in there.
-const ALL_REMOVED: &str = ".wh..wh..opq";
+pub type Node = layers::Node<Vec<u8>>;
+pub type Tree = layers::Tree<Vec<u8>>;
 
 const TOO_LARGE: u64 = 1 << 32;
 
@@ -115,6 +100,8 @@ fn append<W: std::io::Write>(
 /// Packs files into a layer. Nothing about this computer gets in, such as who built it.
 pub fn layer(tree: &Tree) -> Result<Vec<u8>> {
     let mut archive = tar::Builder::new(Vec::new());
+    // Toybox alone has more than a hundred names.
+    let mut names = HashMap::new();
     for (path, node) in tree {
         let mut header = tar::Header::new_gnu();
         header.set_mode(0o755);
@@ -124,7 +111,16 @@ pub fn layer(tree: &Tree) -> Result<Vec<u8>> {
                 header.set_entry_type(EntryType::Directory);
                 archive.append_data(&mut header, format!("{path}/"), &[][..])?;
             }
+            Node::File(contents) if names.contains_key(contents) => {
+                header.set_entry_type(EntryType::Link);
+                header.set_mode(0o644);
+                archive.append_link(&mut header, path, names[contents])?;
+            }
             Node::File(contents) => {
+                // Small ones take less space than a name that others have to look up.
+                if contents.len() > 4096 {
+                    names.insert(contents, path);
+                }
                 header.set_mode(0o644);
                 header.set_size(contents.len() as u64);
                 archive.append_data(&mut header, path, &contents[..])?;
@@ -150,7 +146,7 @@ pub fn read(path: &Path) -> Result<Tree> {
         }
     }
     let file = |name: &str| files.get(name).ok_or(format!("the image has no {name}"));
-    let mut tree = Tree::new();
+    let mut tree = Stack::default();
     if files.contains_key("index.json") {
         let blob = |part: &Value| {
             let digest = part["digest"].as_str().unwrap_or_default();
@@ -189,11 +185,11 @@ pub fn read(path: &Path) -> Result<Tree> {
             apply(&mut tree, file(layer.as_str().unwrap_or_default())?)?;
         }
     }
-    Ok(tree)
+    Ok(tree.finish())
 }
 
 /// Puts a layer on top of others.
-fn apply(tree: &mut Tree, layer: &[u8]) -> Result<()> {
+fn apply(tree: &mut Stack<Vec<u8>>, layer: &[u8]) -> Result<()> {
     let unpacked;
     let layer = match layer {
         [0x1f, 0x8b, ..] => {
@@ -212,27 +208,11 @@ fn apply(tree: &mut Tree, layer: &[u8]) -> Result<()> {
         }
         layer => layer,
     };
-    // What a layer removes was always in one before, never in itself, also if it comes
-    // after files with the same names.
-    for file in tar::Archive::new(Cursor::new(layer)).entries()? {
-        let path = clean(&file?.path_bytes())?;
-        let (directory, name) = path.rsplit_once('/').unwrap_or(("", &path));
-        if name == ALL_REMOVED {
-            remove_inside(tree, directory);
-        } else if let Some(name) = name.strip_prefix(REMOVED) {
-            let path = match directory {
-                "" => name.to_owned(),
-                _ => format!("{directory}/{name}"),
-            };
-            remove_inside(tree, &path);
-            tree.remove(&path);
-        }
-    }
+    tree.next_layer();
     for file in tar::Archive::new(Cursor::new(layer)).entries()? {
         let mut file = file?;
         let path = clean(&file.path_bytes())?;
-        let name = path.rsplit('/').next().unwrap_or_default();
-        if path.is_empty() || name.starts_with(REMOVED) {
+        if tree.remove(&path) {
             continue;
         }
         let kind = file.header().entry_type();
@@ -246,8 +226,8 @@ fn apply(tree: &mut Tree, layer: &[u8]) -> Result<()> {
             // Another name for a file that was there before.
             EntryType::Link => {
                 let other = clean(link()?.as_bytes())?;
-                let other = tree.get(&other);
-                other.ok_or(format!("{path} is a link to nothing"))?.clone()
+                tree.add_name(&path, &other)?;
+                continue;
             }
             EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => {
                 Node::File(contents(&mut file)?)
@@ -255,46 +235,15 @@ fn apply(tree: &mut Tree, layer: &[u8]) -> Result<()> {
             // Nothing in Minux could use devices or pipes.
             _ => continue,
         };
-        // Some tools leave them out.
-        for (i, _) in path.match_indices('/') {
-            let parent = tree.entry(path[..i].to_owned()).or_insert(Node::Directory);
-            if *parent != Node::Directory {
-                return Err(format!("{path} is in something that isn't a directory").into());
-            }
-        }
-        if node != Node::Directory {
-            remove_inside(tree, &path);
-        }
-        tree.insert(path, node);
+        tree.add(&path, node)?;
     }
     Ok(())
-}
-
-fn remove_inside(tree: &mut Tree, directory: &str) {
-    match directory {
-        "" => tree.clear(),
-        _ => {
-            let start = format!("{directory}/");
-            tree.retain(|path, _| !path.starts_with(&start));
-        }
-    }
 }
 
 fn contents(file: &mut tar::Entry<impl Read>) -> Result<Vec<u8>> {
     let mut contents = Vec::new();
     file.take(TOO_LARGE).read_to_end(&mut contents)?;
     Ok(contents)
-}
-
-/// A path without what makes no difference.
-fn clean(path: &[u8]) -> Result<String> {
-    let path = str::from_utf8(path).map_err(|_| "a file's name isn't UTF-8")?;
-    let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
-    let parts: Vec<_> = parts.collect();
-    if parts.contains(&"..") {
-        return Err(format!("{path:?} leads out of the image").into());
-    }
-    Ok(parts.join("/"))
 }
 
 fn hash(contents: &[u8]) -> String {
@@ -316,11 +265,11 @@ mod tests {
     }
 
     fn stack(layers: &[&[(&str, Node)]]) -> Result<Tree> {
-        let mut all = Tree::new();
+        let mut all = Stack::default();
         for files in layers {
             apply(&mut all, &layer(&tree(files))?)?;
         }
-        Ok(all)
+        Ok(all.finish())
     }
 
     #[test]
@@ -365,9 +314,9 @@ mod tests {
         header.set_entry_type(EntryType::Link);
         header.set_size(0);
         archive.append_link(&mut header, "usr/b", "usr/a").unwrap();
-        let mut all = Tree::new();
+        let mut all = Stack::default();
         apply(&mut all, &archive.into_inner().unwrap()).unwrap();
-        assert_eq!(all["usr/b"], file("text"));
+        assert_eq!(all.finish()["usr/b"], file("text"));
     }
 
     #[test]
@@ -375,7 +324,7 @@ mod tests {
         assert!(clean(b"usr/../../etc").is_err());
         assert_eq!(clean(b"./usr//bin/").unwrap(), "usr/bin");
         assert!(stack(&[&[("a", file(""))], &[("a/b", file(""))]]).is_err());
-        assert!(apply(&mut Tree::new(), &[0x28, 0xb5, 0x2f, 0xfd]).is_err());
+        assert!(apply(&mut Stack::default(), &[0x28, 0xb5, 0x2f, 0xfd]).is_err());
     }
 
     #[test]

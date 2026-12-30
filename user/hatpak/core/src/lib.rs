@@ -34,7 +34,7 @@ mod tests;
 pub use about::{About, MAX_NAME, is_name, is_text, repository_url};
 pub use archive::{BLOCK, CONTENTS, SIGNATURE, clean_path, header};
 pub use desktop::entry;
-pub use installed::{Installed, NEEDS, Remote};
+pub use installed::{Installed, NEEDS, Remote, name_for};
 pub use list::{Item, List};
 
 /// Where all of this is in the user's own directory. Init can hand that over to a menu, and

@@ -1,0 +1,26 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 4ab5ca0..12b2115 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -165,7 +165,7 @@ version = "1.0.77"
+ [dev-dependencies.walkdir]
+ version = "2"
+ 
+-[target.'cfg(all(target_env = "musl", target_pointer_width = "64"))'.dependencies.tikv-jemallocator]
++[target.'cfg(all(target_env = "musl", target_pointer_width = "64", not(target_vendor = "minux")))'.dependencies.tikv-jemallocator]
+ version = "0.7.0"
+ 
+ [profile.deb]
+diff --git a/crates/core/main.rs b/crates/core/main.rs
+index 5313227..d7cd3e7 100644
+--- a/crates/core/main.rs
++++ b/crates/core/main.rs
+@@ -35,7 +35,7 @@ mod search;
+ //
+ // Moreover, we only do this on 64-bit systems since jemalloc doesn't support
+ // i686.
+-#[cfg(all(target_env = "musl", target_pointer_width = "64"))]
++#[cfg(all(target_env = "musl", target_pointer_width = "64", not(target_vendor = "minux")))]
+ #[global_allocator]
+ static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+ 

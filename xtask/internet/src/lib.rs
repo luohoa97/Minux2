@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod registry;
 mod secure;
 
 use secure::Secure;
@@ -196,6 +197,8 @@ pub struct Internet {
     now: u64,
     packets: usize,
     visits: usize,
+    /// See [`registry::answer`].
+    updates: usize,
     /// How many times a guest asked for the address of anything.
     pub questions: usize,
 }
@@ -257,6 +260,7 @@ impl Internet {
             now: 0,
             packets: 0,
             visits: 0,
+            updates: 0,
             questions: 0,
         }
     }
@@ -299,7 +303,11 @@ impl Internet {
         self.give_addresses();
         self.answer_questions();
         for visitor in &mut self.visitors {
-            visitor.serve(self.sockets.get_mut(visitor.socket), &mut self.visits);
+            visitor.serve(
+                self.sockets.get_mut(visitor.socket),
+                &mut self.visits,
+                &mut self.updates,
+            );
         }
         self.interface.poll(now, &mut self.wire, &mut self.sockets);
         if self.trouble.delay > 0 {
@@ -425,7 +433,7 @@ fn question(data: &[u8]) -> Option<(String, usize)> {
 }
 
 impl Visitor {
-    fn serve(&mut self, socket: &mut tcp::Socket, visits: &mut usize) {
+    fn serve(&mut self, socket: &mut tcp::Socket, visits: &mut usize, updates: &mut usize) {
         if !socket.is_open() {
             self.secure = (self.port == 443).then(Secure::new);
             self.request.clear();
@@ -456,7 +464,7 @@ impl Visitor {
             });
             if self.request.ends_with(b"\r\n\r\n") {
                 let request = core::mem::take(&mut self.request);
-                let answer = self.answer(&String::from_utf8_lossy(&request), visits);
+                let answer = self.answer(&String::from_utf8_lossy(&request), visits, updates);
                 match &mut self.secure {
                     None => self.out.extend(answer),
                     Some(secure) => {
@@ -479,11 +487,24 @@ impl Visitor {
         }
     }
 
-    fn answer(&mut self, request: &str, visits: &mut usize) -> Vec<u8> {
+    fn answer(&mut self, request: &str, visits: &mut usize, updates: &mut usize) -> Vec<u8> {
         let path = request.split(' ').nth(1).unwrap_or("");
         let host = request.lines().find_map(|line| line.strip_prefix("Host: "));
         // Fish's version is part of the path.
         let is_help = host == Some("fishshell.com") && path.starts_with("/docs/");
+        if let Some(answer) = registry::answer(path, request, updates) {
+            let registry::Answer {
+                status,
+                body,
+                is_cut,
+            } = answer;
+            self.rude = is_cut;
+            let length = body.len() + if is_cut { 100 } else { 0 };
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+            );
+            return [head.into_bytes(), body].concat();
+        }
         // Some have another header after the status.
         let (status, body) = match path {
             "/" => ("200 OK", HELLO.into()),
@@ -517,6 +538,11 @@ impl Visitor {
             "/style.css" => ("200 OK", STYLE.into()),
             "/picture.gif" => ("200 OK", PICTURE.into()),
             "/picture.jpg" => ("200 OK", include_bytes!("picture.jpg").into()),
+            // Like a web host that keeps large files on another server.
+            "/releases/hop-2.hatpak" => (
+                "302 Found\r\nLocation: https://www.example.com/storage/hop-2.hatpak",
+                Vec::new(),
+            ),
             "/away" => ("302 Found\r\nLocation: http://two.example.com/", Vec::new()),
             "/files" => ("200 OK", FILES.into()),
             "/hello%20you.zip" => ("200 OK", b"This is a file\n".to_vec()),

@@ -1,5 +1,7 @@
 use crate::{
-    File, LABEL, PARTITION_KIND, Slot, Store, digits, find_partition,
+    File, LABEL, PARTITION_KIND, Slot, Store, digits,
+    fill::{Filling, find, sweep},
+    find_partition,
     list::{self, Damaged, Entry, START},
     make::{add, measure},
 };
@@ -243,4 +245,51 @@ fn partitions() {
     // Not at the start of a block.
     first[470] = 1;
     assert_eq!(find_partition(&first), None);
+}
+
+#[test]
+fn takes_parts_and_removes_files() {
+    let (disk, _) = disk_with(&[]);
+    let mut fs = open(&disk);
+    let all: Vec<_> = [0, 1, 5000, 70_000, 600_000].map(contents).into();
+    let free = |fs: &Ext2<Fake>| {
+        let _ = fs;
+        let sb = &disk.0.borrow()[1024..];
+        u32::from_le_bytes(sb[12..16].try_into().unwrap())
+    };
+    fs.create(ext2::ROOT, b"files", true, 0).unwrap();
+    let files: Vec<_> = all.iter().map(|c| add(&mut fs, c).unwrap()).collect();
+    for (file, contents) in files.iter().zip(&all) {
+        assert!(find(&mut fs, &file.hash).unwrap().is_some());
+        let (file, contents) = (*file, contents.clone());
+        assert!(read(&mut store(&disk, 8), &file, 0, contents.len()).unwrap() == contents);
+    }
+    // One that is there already doesn't take more room.
+    let mut again = Filling::new(&mut fs, files[3].size).unwrap();
+    for part in all[3].chunks(65536) {
+        again.write(&mut fs, part).unwrap();
+    }
+    assert_eq!(again.finish(&mut fs), Ok(files[3]));
+    // One that stops early, or is too long, never gets in.
+    let size = files[3].size;
+    let mut short = Filling::new(&mut fs, size).unwrap();
+    short.write(&mut fs, &all[3][..65536]).unwrap();
+    assert_eq!(short.write(&mut fs, &all[3]), Err(Problem::Damaged));
+    assert_eq!(short.finish(&mut fs), Err(Problem::Damaged));
+
+    fs.settle(0).unwrap();
+    let before = free(&fs);
+    let kept = files[1].hash;
+    sweep(&mut fs, |hash| *hash == kept).unwrap();
+    fs.settle(0).unwrap();
+    for (i, file) in files.iter().enumerate() {
+        assert_eq!(find(&mut fs, &file.hash).unwrap().is_some(), i == 1);
+    }
+    // All of the larger ones, their hashes, and what wasn't finished.
+    assert!(free(&fs) > before + (5000 + 70_000 + 600_000 + 65536) / 4096);
+    // They can come back.
+    for contents in &all {
+        add(&mut fs, contents).unwrap();
+    }
+    assert!(find(&mut fs, &files[4].hash).unwrap().is_some());
 }
