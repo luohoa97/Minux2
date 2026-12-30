@@ -197,15 +197,11 @@ pub fn prepare() -> Result<Tools> {
     let pkg_config = pkg_config.ok_or("this needs pkgconf or pkg-config on this computer")?;
     let target = root().join("target");
     let cmake = download(&target.join("cmake-4.5.2"), CMAKE, CMAKE_SHA256)?;
-    let ninja = download(&target.join("ninja-1.13.2"), NINJA, NINJA_SHA256)?;
-
-    let sysroot = directory().join("sysroot");
-    let new = sysroot::make()?;
-    libraries::add(&new)?;
-    update(&new, &sysroot)?;
+    let ninja = ninja()?;
+    let sysroot = sysroot()?;
     let tools = Tools {
         cmake: cmake.join("cmake/data/bin/cmake"),
-        ninja: ninja.join("ninja-1.13.2.data/scripts/ninja"),
+        ninja,
         pkg_config,
         programs: directory().join("programs"),
         sysroot,
@@ -215,6 +211,23 @@ pub fn prepare() -> Result<Tools> {
     };
     build_scanner(&tools.programs)?;
     Ok(tools)
+}
+
+/// Where Ninja is, which gets downloaded once.
+pub fn ninja() -> Result<PathBuf> {
+    let place = root().join("target/ninja-1.13.2");
+    let ninja = download(&place, NINJA, NINJA_SHA256)?;
+    Ok(ninja.join("ninja-1.13.2.data/scripts/ninja"))
+}
+
+/// Everything of Minux that programs with Qt or GTK are built with. Only what changed gets
+/// a new time.
+pub fn sysroot() -> Result<PathBuf> {
+    let sysroot = directory().join("sysroot");
+    let new = sysroot::make()?;
+    libraries::add(&new)?;
+    update(&new, &sysroot)?;
+    Ok(sysroot)
 }
 
 /// Gets or builds what is missing.

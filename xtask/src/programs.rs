@@ -114,7 +114,11 @@ const PROGRAMS: &[Package] = &[
 
 /// Builds what is missing. `system` is where the libraries of the desktop are installed,
 /// and `glue` has what CMake needs to know about Minux. Returns the files for `/usr`.
-pub fn parts(tools: &qt::Tools, system: &Path, glue: &Path) -> Result<Vec<Entry>> {
+pub fn build(
+    tools: &qt::Tools,
+    system: &Path,
+    glue: &Path,
+) -> Result<Vec<(&'static str, PathBuf)>> {
     // Beside the Qt that they're built with.
     let place = tools.qt.with_file_name("programs");
     let mut found = vec![system.join("usr"), glue.to_owned()];
@@ -126,10 +130,22 @@ pub fn parts(tools: &qt::Tools, system: &Path, glue: &Path) -> Result<Vec<Entry>
     let theme = ["libqtlxqt.a", "libQt6XdgIconLoader.a", "libQt6Svg.a"]
         .map(|name| system.join("usr/lib").join(name).display().to_string())
         .join(" ");
+    PROGRAMS
+        .iter()
+        .map(|program| {
+            let tree = install(tools, program, &place, &found, glue, Some(&theme))?;
+            Ok((program.name, tree.join("usr")))
+        })
+        .collect()
+}
+
+/// The files for `/usr` of everything that [`build`] made. In `place`, each program has a
+/// directory with its name.
+pub fn parts(place: &Path) -> Result<Vec<Entry>> {
     let mut usr = Vec::new();
     for program in PROGRAMS {
         let name = program.name;
-        let installed = install(tools, program, &place, &found, glue, Some(&theme))?.join("usr");
+        let installed = place.join(name);
 
         // The rest of `share` is for other systems.
         let mut shared = entries(&installed.join("share"))?;

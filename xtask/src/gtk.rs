@@ -5,7 +5,7 @@
 //! finds it. GLib's own programs for that are built for this computer first.
 
 use crate::{
-    Entry, Result, add_missing, check, download, entries,
+    Entry, Result, add_missing, check, download, entries, prebuilt,
     qt::{self, Tools},
     root,
 };
@@ -645,10 +645,56 @@ const PROGRAMS: &[&str] = &["adwaita-1-demo", "gnome-text-editor", "gtk4-widget-
 /// What programs with GTK read from `/usr/share`. The rest is for building other programs.
 const SHARED: &[&str] = &["applications", "gtksourceview-5", "icons", "licenses"];
 
+/// All settings that programs have, in `/usr/share`.
+const SCHEMAS: &str = "glib-2.0/schemas/gschemas.compiled";
+/// GTK's list of directories for icons.
+const ICON_THEME: &str = "hicolor.index.theme";
+
+/// Builds everything that images need, and returns the directory with it.
+fn finish() -> Result<PathBuf> {
+    let gtk = gtk(PACKAGES)?;
+    let schemas = gtk.tree().join("usr/share/glib-2.0/schemas");
+    let mut command = Command::new(gtk.host().join("usr/bin/glib-compile-schemas"));
+    check(command.arg("--strict").arg(&schemas))?;
+    fs::copy(
+        source(&GTK)?.join("gtk/icons/hicolor.index.theme"),
+        gtk.place.join(ICON_THEME),
+    )?;
+    Ok(gtk.place)
+}
+
+/// Builds everything here, and says what of it images need.
+pub fn contents() -> Result<prebuilt::Contents> {
+    let place = finish()?;
+    let shared = SHARED.iter().chain([&SCHEMAS]);
+    let mut files: Vec<_> = shared
+        .map(|name| format!("root/usr/share/{name}"))
+        .filter(|path| place.join(path).exists())
+        .collect();
+    files.push(ICON_THEME.to_owned());
+    // A program has the name of its package, or comes with a library.
+    let package = |name| match name {
+        "adwaita-1-demo" => "libadwaita",
+        "gtk4-widget-factory" => "gtk",
+        other => other,
+    };
+    let programs = PROGRAMS.iter().map(|&name| {
+        let build = place.join("build").join(package(name));
+        (format!("root/usr/bin/{name}"), build)
+    });
+    let programs = programs.collect();
+    Ok(prebuilt::Contents {
+        place,
+        files,
+        programs,
+    })
+}
+
 /// Adds programs with GTK, and what they need, to what is in `/usr`.
 pub fn add_to_usr(usr: &mut Vec<Entry>) -> Result<()> {
-    let gtk = gtk(PACKAGES)?;
-    let share = gtk.tree().join("usr/share");
+    let place = prebuilt::get(&prebuilt::GTK, finish)?;
+    let tree = place.join("root");
+    let share = tree.join("usr/share");
     let mut all = Vec::new();
     for name in SHARED {
         let from = share.join(name);
@@ -669,27 +715,23 @@ pub fn add_to_usr(usr: &mut Vec<Entry>) -> Result<()> {
         ..entry
     }));
     // Programs read the settings that they have, and what those start out as, from one file.
-    let schemas = share.join("glib-2.0/schemas");
-    let mut command = Command::new(gtk.host().join("usr/bin/glib-compile-schemas"));
-    check(command.arg("--strict").arg(&schemas))?;
     all.push(directory("glib-2.0"));
     all.push(directory("glib-2.0/schemas"));
     all.push(Entry {
         path: "share/glib-2.0/schemas/gschemas.compiled".to_owned(),
-        contents: Some(fs::read(schemas.join("gschemas.compiled"))?),
+        contents: Some(fs::read(share.join(SCHEMAS))?),
     });
     // LXQt's own list of directories for icons is short, and hides what these programs bring.
     let path = "share/icons/hicolor/index.theme";
     usr.retain(|entry| entry.path != path);
-    let gtk_source = source(&GTK)?;
     all.push(Entry {
         path: path.to_owned(),
-        contents: Some(fs::read(gtk_source.join("gtk/icons/hicolor.index.theme"))?),
+        contents: Some(fs::read(place.join(ICON_THEME))?),
     });
     add_missing(usr, &all);
     for name in PROGRAMS {
-        let stripped = gtk.place.join(name).with_extension("stripped");
-        qt::strip(&gtk.tree().join("usr/bin").join(name), &stripped)?;
+        let stripped = place.join(name).with_extension("stripped");
+        qt::strip(&tree.join("usr/bin").join(name), &stripped)?;
         crate::add_program(usr, name, stripped, &format!("user/gtk/{name}.needs"))?;
     }
     Ok(())

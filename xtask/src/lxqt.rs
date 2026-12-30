@@ -3,7 +3,9 @@
 //! Each package gets installed into a directory that looks like the root of a system, where
 //! the next one finds it. An image gets what its programs read from there.
 
-use crate::{Distro, Entry, Result, add_missing, built, entries, gtk, programs, qt, root};
+use crate::{
+    Distro, Entry, Result, add_missing, built, entries, gtk, prebuilt, programs, qt, root, sysroot,
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -194,8 +196,11 @@ impl Parts {
     }
 }
 
-/// Builds what is missing.
-pub fn parts() -> Result<Parts> {
+/// Where the everyday programs are, each in a directory of its own.
+const EVERYDAY: &str = "everyday";
+
+/// Builds what is missing, and returns the directory with everything.
+fn build() -> Result<PathBuf> {
     let tools = qt::tools()?;
     let ours = root().join("user/lxqt");
     let source = source(&ours)?;
@@ -255,6 +260,49 @@ pub fn parts() -> Result<Parts> {
             )?;
         }
     }
+    // Something to do on it.
+    let everyday = programs::build(&tools, &tree, &ours.join("glue"))?;
+    for (name, installed) in everyday {
+        let to = place.join(EVERYDAY).join(name);
+        if to.exists() {
+            fs::remove_dir_all(&to)?;
+        }
+        sysroot::copy(&installed.join("share"), &to.join("share"))?;
+        fs::create_dir_all(to.join("bin"))?;
+        fs::copy(installed.join("bin").join(name), to.join("bin").join(name))?;
+    }
+    Ok(place)
+}
+
+/// Builds everything here, and says what of it images need.
+pub fn contents() -> Result<prebuilt::Contents> {
+    let place = build()?;
+    let mut files: Vec<_> = ["root/etc", EVERYDAY].map(str::to_owned).into();
+    files.extend(SHARED.iter().map(|name| format!("root/usr/share/{name}")));
+    let mut programs: Vec<_> = PROGRAMS
+        .iter()
+        .map(|(name, package, _)| (format!("root/usr/bin/{name}"), place.join(package)))
+        .collect();
+    let tools = qt::tools()?;
+    let glue = root().join("user/lxqt/glue");
+    for (name, installed) in programs::build(&tools, &place.join("root"), &glue)? {
+        // It's in `root/usr` of the directory that it was built in.
+        let build = installed.ancestors().nth(2).ok_or("a strange path")?;
+        programs.push((format!("{EVERYDAY}/{name}/bin/{name}"), build.to_owned()));
+    }
+    Ok(prebuilt::Contents {
+        place,
+        files,
+        programs,
+    })
+}
+
+/// Everything that LXQt adds to an image.
+pub fn parts() -> Result<Parts> {
+    let ours = root().join("user/lxqt");
+    let place = prebuilt::get(&prebuilt::LXQT, build)?;
+    let tree = place.join("root");
+    let prefix = tree.join("usr");
 
     let mut programs = Vec::new();
     let mut others = Vec::new();
@@ -281,7 +329,7 @@ pub fn parts() -> Result<Parts> {
     replace(&mut usr, entries(&ours.join("files/usr"))?);
     replace(&mut etc, below("etc/", entries(&ours.join("files/etc"))?));
     // Something to do on it.
-    let everyday = programs::parts(&tools, &tree, &ours.join("glue"))?;
+    let everyday = programs::parts(&place.join(EVERYDAY))?;
     add_missing(&mut usr, &everyday);
     let list = opened_by(&usr);
     replace(&mut usr, vec![list]);

@@ -14,6 +14,7 @@ mod libraries;
 mod lxqt;
 mod network;
 mod oci;
+mod prebuilt;
 mod programs;
 mod qt;
 mod sound;
@@ -23,7 +24,7 @@ mod versions;
 mod zone;
 
 use clap::Parser;
-use cli::{Cli, Mode, Task, What};
+use cli::{Cli, Mode, Prebuilt, Task, What};
 use disk::Entry;
 use distro::Distro;
 use network::Wire;
@@ -4764,6 +4765,17 @@ fn main() -> ExitCode {
             } => hatpak::repository(&directory, &key, &title)
                 .map(|path| println!("{}", path.display())),
             Task::Gtk => gtk::build(),
+            Task::Prebuilt { what } => match what {
+                Prebuilt::Name { group } => prebuilt::group(&group)
+                    .and_then(prebuilt::current_name)
+                    .map(|name| println!("{name}")),
+                Prebuilt::Pack { group, directory } => prebuilt::group(&group)
+                    .and_then(|group| prebuilt::pack(group, &directory))
+                    .map(|path| println!("{}", path.display())),
+                Prebuilt::Sign { file, key } => {
+                    prebuilt::sign(&file, &key).map(|path| println!("{}", path.display()))
+                }
+            },
             Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
             Task::Toolchain => sysroot::archive()
                 .and_then(|()| toolchain::make())
@@ -6941,6 +6953,7 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
                 .arg(dir),
         )?;
     }
+    prebuilt::keep(&archive, url, sha256)?;
     fs::remove_file(archive)?;
     fs::write(done, "")?;
     Ok(dir.into())

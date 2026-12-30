@@ -82,6 +82,11 @@ pub enum Task {
         /// What people see as its name
         title: String,
     },
+    /// Make the finished builds of KDE, LXQt and GTK that others download. GitHub does this
+    Prebuilt {
+        #[command(subcommand)]
+        what: Prebuilt,
+    },
     /// Make what compilers need to build C programs for Minux
     Sysroot,
     /// Make what Rust needs to build programs for Minux
@@ -101,6 +106,31 @@ pub enum Task {
     Verify,
     /// Print completions for fish
     Completions,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum Prebuilt {
+    /// Print the name of the build that fits the sources here
+    Name {
+        /// `kde`, `lxqt` or `gtk`
+        group: String,
+    },
+    /// Build all programs of a group, and pack them for others
+    Pack {
+        /// `kde`, `lxqt` or `gtk`
+        group: String,
+        /// Where the archive goes
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+    },
+    /// Sign an archive from `pack`
+    Sign {
+        #[arg(value_name = "NAME.tar.xz", value_hint = ValueHint::FilePath)]
+        file: PathBuf,
+        /// The private key
+        #[arg(value_hint = ValueHint::FilePath)]
+        key: PathBuf,
+    },
 }
 
 /// What `cargo xtask run` can start.
