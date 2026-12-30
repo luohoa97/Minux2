@@ -19,6 +19,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 
 /// Where the paths of the packages start.
@@ -292,14 +293,23 @@ fn build(last: Option<&str>) -> Result<PathBuf> {
     ]
     .concat()
     .into_bytes();
-    for directory in [&glue, &root().join("user/kde/tools"), &build.tools.sysroot] {
-        for entry in entries(directory)? {
-            // The programs get linked again below if only this one changed.
-            if entry.path != "lib/libc.a" {
-                parts.extend(entry.path.into_bytes());
-                parts.extend(entry.contents.unwrap_or_default());
-            }
+    for directory in ["glue", "patches", "tools"] {
+        for entry in entries(&root().join("user/kde").join(directory))? {
+            parts.extend(entry.path.into_bytes());
+            parts.extend(entry.contents.unwrap_or_default());
         }
+    }
+    for entry in entries(&build.tools.sysroot)? {
+        // The programs get linked again below if only a library changed.
+        if entry.path.ends_with(".a") || entry.path == "lib/minux.ld" {
+            continue;
+        }
+        // Ninja goes by these times too. A header can change without a new one.
+        if entry.contents.is_some() {
+            let changed = fs::metadata(build.tools.sysroot.join(&entry.path))?.modified()?;
+            parts.extend(changed.duration_since(UNIX_EPOCH)?.as_nanos().to_le_bytes());
+        }
+        parts.extend(entry.path.into_bytes());
     }
     let state = hash_of(&parts);
     fs::create_dir_all(&build.place)?;
@@ -312,12 +322,17 @@ fn build(last: Option<&str>) -> Result<PathBuf> {
         None => "done".to_owned(),
         Some(last) => format!("done-{last}"),
     });
+    let is_there = |name: &str| packages.iter().any(|package| package.name == name);
+    let programs = || PROGRAMS.iter().filter(|(_, package)| is_there(package));
+    for (name, package) in programs() {
+        let program = build.place.join(package).join("bin").join(name);
+        build.tools.forget_old(&program)?;
+    }
     if fs::read_to_string(&done).is_ok_and(|old| old == state) {
-        let is_there = |name: &str| packages.iter().any(|package| package.name == name);
-        for (name, package) in PROGRAMS.iter().filter(|(_, package)| is_there(package)) {
-            let directory = build.place.join(package);
-            build.tools.forget_old(&directory.join("bin").join(name))?;
-            build.tools.install(&directory, &build.tree)?;
+        for (_, package) in programs() {
+            build
+                .tools
+                .install(&build.place.join(package), &build.tree)?;
         }
         return Ok(build.place);
     }
@@ -493,24 +508,24 @@ fn describe_wayland(tools: &Tools, directory: &Path) -> Result<()> {
 }
 
 /// Downloads a package and changes what its patch says, unless that's done. Returns what
-/// tells this version of it from others.
+/// tells this version of it from others. Another patch only gives the files that it
+/// changes a new time.
 fn source(sources: &Path, package: &Package) -> Result<String> {
     let name = package.name;
     let patch = root()
         .join("user/kde/patches")
         .join(name)
         .with_extension("patch");
-    let change = if patch.exists() {
-        fs::read(&patch)?
-    } else {
-        Vec::new()
-    };
-    let key = hash_of(&[package.sha256.as_bytes(), &change].concat());
+    let key = package.sha256.to_owned();
     let directory = sources.join(name);
     let done = sources.join(format!("{name}.done"));
-    if fs::read_to_string(&done).is_ok_and(|old| old == key) {
+    let applied = sources.join(format!("{name}.applied"));
+    if fs::read_to_string(&done).is_ok_and(|old| old == key)
+        && qt::update_patch(&applied, &patch, &directory)?
+    {
         return Ok(key);
     }
+    forget(&applied)?;
     println!("Downloading {name}");
     let new = sources.join("new");
     for old in [&directory, &new] {
@@ -532,6 +547,9 @@ fn source(sources: &Path, package: &Package) -> Result<String> {
     }
     if patch.exists() {
         qt::apply(&patch, &directory)?;
+        fs::copy(&patch, &applied)?;
+    } else {
+        fs::write(&applied, "")?;
     }
     fs::write(done, &key)?;
     Ok(key)

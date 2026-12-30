@@ -14,10 +14,11 @@
 //!
 //! Tools for this computer aren't in there: only building needs them.
 
-mod headers;
-
 use crate::{Result, check, clang, entries, fish::output, gtk, kde, keys, lxqt, qt, root};
-use build_c::clang::{LLVM_VERSION, RELEASE, VARIABLE, tool};
+use build_c::{
+    clang::{LLVM_VERSION, RELEASE, VARIABLE, tool},
+    headers,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use signed::{About, Statement};
