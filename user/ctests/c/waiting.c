@@ -129,6 +129,10 @@ static void test_sockets(void) {
     CHECK(transfer(ends[0], text, 10, NULL, 0) == -1 && errno == EAGAIN);
     CHECK(write(ends[0], "hello", 5) == 5 && write(ends[0], " you", 4) == 4);
     CHECK(is_ready(ends[1]) == (POLLIN | POLLOUT) && is_ready(ends[0]) == POLLOUT);
+    /* Looking takes nothing away. */
+    CHECK(recv(ends[0], text, 1, MSG_PEEK | MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    CHECK(recv(ends[1], text, 1, MSG_PEEK) == 1 && text[0] == 'h');
+    CHECK(recv(ends[1], text, sizeof text, MSG_PEEK) == 9 && memcmp(text, "hello you", 9) == 0);
     CHECK(transfer(ends[1], text, 7, NULL, 0) == 7 && memcmp(text, "hello y", 7) == 0);
     CHECK(read(ends[1], text, sizeof text) == 2 && memcmp(text, "ou", 2) == 0);
 
@@ -167,6 +171,7 @@ static void test_sockets(void) {
     CHECK(write(ends[0], "bye", 3) == 3 && close(ends[0]) == 0);
     CHECK(is_ready(ends[1]) & POLLHUP);
     CHECK(read(ends[1], text, sizeof text) == 3 && read(ends[1], text, sizeof text) == 0);
+    CHECK(recv(ends[1], text, 1, MSG_PEEK) == 0);
     CHECK(transfer(ends[1], text, 4, NULL, 1) == -1 && errno == EPIPE);
     close(ends[1]);
 }

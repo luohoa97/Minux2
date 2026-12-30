@@ -92,6 +92,7 @@ static void places(void) {
     CHECK(is_all(start, 16 * PAGE, 0));
     fill(start, 16 * PAGE, 2);
     CHECK(madvise(start + PAGE, 2 * PAGE, MADV_DONTNEED) == 0);
+    CHECK(fails(madvise(start, PAGE, -1), EINVAL));
     CHECK(start[0] == 2 && is_all(start + PAGE, 2 * PAGE, 0) && start[3 * PAGE] == 2);
     CHECK(munmap(start, 16 * PAGE) == 0);
 }

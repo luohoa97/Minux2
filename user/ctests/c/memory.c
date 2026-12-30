@@ -1,4 +1,5 @@
 /* Memory from the pool that all programs share. */
+#include <malloc.h>
 #include "tests.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -39,6 +40,14 @@ int test_memory(void) {
         memset(block, 0xaa, 40 * MB);
         free(block);
     }
+
+    for (size_t size = 1; size < 10000; size *= 3) {
+        unsigned char *block = malloc(size);
+        CHECK(malloc_usable_size(block) >= size);
+        memset(block, 1, malloc_usable_size(block));
+        free(block);
+    }
+    CHECK(malloc_usable_size(NULL) == 0);
 
     static void *blocks[64];
     int first = use_up(blocks, 64, 4 * MB);

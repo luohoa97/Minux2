@@ -104,6 +104,9 @@ static void test_impatient(void) {
     CHECK(poll(&polled, 1, 30) == 0);
     CHECK(ask(file, "/"));
     size_t count = 0;
+    /* What was only looked at is still there, and `poll` knows it. */
+    CHECK(poll(&polled, 1, 5000) == 1 && recv(file, text, 1, MSG_PEEK) == 1 && text[0] == 'H');
+    CHECK(poll(&polled, 1, 0) == 1 && recv(file, text, 4, MSG_PEEK) == 1);
     while (poll(&polled, 1, 5000) == 1) {
         ssize_t more = recv(file, text + count, sizeof text - 1 - count, 0);
         if (more <= 0) {
@@ -112,6 +115,7 @@ static void test_impatient(void) {
         }
         count += more;
     }
+    CHECK(strncmp(text, "HTTP/", 5) == 0);
     CHECK(strstr(text, "\r\n\r\nHello from a tiny internet!\n") != NULL);
     close(file);
 }

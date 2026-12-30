@@ -25,6 +25,7 @@ extern "C" {
 #define SOCK_DGRAM 2
 /* Sockets for this fail. */
 #define SOCK_SEQPACKET 5
+#define SOMAXCONN 4096
 #define SOCK_NONBLOCK O_NONBLOCK
 #define SOCK_CLOEXEC O_CLOEXEC
 
@@ -38,13 +39,15 @@ extern "C" {
 #define SO_KEEPALIVE 9
 #define SO_OOBINLINE 10
 #define SO_PEERCRED 17
+#define SO_RCVTIMEO 20
+#define SO_SNDTIMEO 21
 #define SO_ACCEPTCONN 30
 #define SCM_RIGHTS 1
 
-/* Receiving with this fails. */
 #define MSG_PEEK 2
 #define MSG_TRUNC 0x20
 #define MSG_CTRUNC 8
+#define MSG_TRUNC 0x20
 #define MSG_DONTWAIT 0x40
 #define MSG_EOR 0x80
 #define MSG_NOSIGNAL 0x4000

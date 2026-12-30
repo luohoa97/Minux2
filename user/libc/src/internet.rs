@@ -15,9 +15,9 @@ use crate::{
     posix::{EINVAL, set_errno},
     service, wants,
 };
-use alloc::boxed::Box;
+use alloc::{boxed::Box, vec::Vec};
 use core::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{CStr, c_char},
     net::Ipv4Addr,
     ptr::{self, null_mut},
@@ -101,11 +101,15 @@ pub fn is_used() -> bool {
 
 /// What `socket` returns. It leads nowhere before `connect`.
 #[derive(Default)]
-pub struct Stream(Cell<Option<(network::Stream, Address)>>);
+pub struct Stream {
+    to: Cell<Option<(network::Stream, Address)>>,
+    /// What was only looked at so far, with `MSG_PEEK`.
+    ahead: RefCell<Vec<u8>>,
+}
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if let Some((stream, _)) = self.0.get() {
+        if let Some((stream, _)) = self.to.get() {
             let _ = with(|internet| internet.network.close(stream));
         }
     }
@@ -113,7 +117,7 @@ impl Drop for Stream {
 
 impl Stream {
     fn stream(&self) -> Result<network::Stream, Failure> {
-        let (stream, _) = self.0.get().ok_or(Failure::NotConnected)?;
+        let (stream, _) = self.to.get().ok_or(Failure::NotConnected)?;
         Ok(stream)
     }
 
@@ -124,6 +128,15 @@ impl Stream {
     }
 
     pub fn ready(&self) -> u32 {
+        let ahead = if self.ahead.borrow().is_empty() {
+            0
+        } else {
+            IN
+        };
+        ahead | self.ready_there()
+    }
+
+    fn ready_there(&self) -> u32 {
         match self.state() {
             Ok(state) => {
                 let bit = |flag, bit| if state & flag != 0 { bit } else { 0 };
@@ -143,7 +156,7 @@ impl Stream {
     }
 
     fn connect(&self, open: &Open, to: Address) -> Result<(), Failure> {
-        if self.0.get().is_some() {
+        if self.to.get().is_some() {
             return match self.state()? & flags::OPEN {
                 0 => Err(Failure::Already),
                 _ => Err(Failure::Connected),
@@ -151,7 +164,7 @@ impl Stream {
         }
         let (address, port) = to.read()?;
         let stream = with(|internet| internet.network.open(address, port)).map_err(reason)?;
-        self.0.set(Some((stream, to)));
+        self.to.set(Some((stream, to)));
         if open.is_impatient.get() {
             return Err(Failure::InProgress);
         }
@@ -160,7 +173,10 @@ impl Stream {
             Ok(_) => Ok(()),
             Err(why) => {
                 // Another try is fine.
-                drop(Self(Cell::new(self.0.take())));
+                drop(Self {
+                    to: Cell::new(self.to.take()),
+                    ahead: RefCell::default(),
+                });
                 Err(why)
             }
         }
@@ -168,9 +184,31 @@ impl Stream {
 
     pub fn read(&self, open: &Open, to: &mut [u8], waits: bool) -> Result<usize, Failure> {
         let stream = self.stream()?;
+        {
+            let mut ahead = self.ahead.borrow_mut();
+            if !ahead.is_empty() {
+                let count = to.len().min(ahead.len());
+                to[..count].copy_from_slice(&ahead[..count]);
+                ahead.drain(..count);
+                return Ok(count);
+            }
+        }
         repeat(open, IN, waits, || {
             with(|internet| internet.network.receive(stream, to))
         })
+    }
+
+    /// Like [`Self::read`], but the next one gets the same bytes again.
+    pub fn peek(&self, open: &Open, to: &mut [u8], waits: bool) -> Result<usize, Failure> {
+        if self.ahead.borrow().is_empty() {
+            let count = self.read(open, to, waits)?;
+            self.ahead.borrow_mut().extend_from_slice(&to[..count]);
+            return Ok(count);
+        }
+        let ahead = self.ahead.borrow();
+        let count = to.len().min(ahead.len());
+        to[..count].copy_from_slice(&ahead[..count]);
+        Ok(count)
     }
 
     pub fn write(&self, open: &Open, from: &[u8], waits: bool) -> Result<usize, Failure> {
@@ -310,7 +348,7 @@ unsafe fn give_address(from: Address, address: *mut u8, length: *mut u32) {
 unsafe extern "C" fn getpeername(number: i32, address: *mut u8, length: *mut u32) -> i32 {
     let _lock = hold();
     with_stream(number, |_, stream| {
-        let (_, peer) = stream.0.get().ok_or(Failure::NotConnected)?;
+        let (_, peer) = stream.to.get().ok_or(Failure::NotConnected)?;
         // SAFETY: the caller guarantees it.
         unsafe { give_address(peer, address, length) };
         Ok(())

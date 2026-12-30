@@ -549,6 +549,8 @@ unsafe extern "C" fn syscall(
 ) -> i64 {
     const FUTEX: i64 = 202;
     const GETTID: i64 = 186;
+    const GETRANDOM: i64 = 318;
+    const EXIT_GROUP: i64 = 231;
     const COMPARE: i64 = 312;
     const WAIT: i32 = 0;
     const WAKE: i32 = 1;
@@ -557,6 +559,12 @@ unsafe extern "C" fn syscall(
     /// The private and clock flags make no difference here.
     const OPERATION: i32 = 0x7f;
 
+    if number == GETRANDOM {
+        // SAFETY: the caller guarantees it.
+        return unsafe {
+            crate::system::getrandom(address.cast_mut().cast(), operation as usize, value)
+        } as i64;
+    }
     if number == COMPARE && value == 0 {
         // Whether two numbers stand for the same open file. Both are in this program.
         return match (get(limit as usize as i32), get(last as i32)) {
@@ -566,6 +574,9 @@ unsafe extern "C" fn syscall(
     }
     if number == GETTID {
         return gettid().into();
+    }
+    if number == EXIT_GROUP {
+        _exit(address.addr() as i32);
     }
     if number != FUTEX {
         return set_errno(ENOSYS).into();

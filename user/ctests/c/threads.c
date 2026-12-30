@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sched.h>
 #include <semaphore.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -16,6 +17,9 @@
 
 #define THREADS 8
 #define ROUNDS 2000
+/* Code for Linux makes this call by its number. */
+#define LINUX_GETRANDOM 318
+long syscall(long number, ...);
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t condition = PTHREAD_COND_INITIALIZER;
@@ -269,6 +273,23 @@ static void have_many(void) {
     pthread_barrier_destroy(&barrier);
 }
 
+/* Threads are all of one kind, and the calls that ask for another say no. */
+static void test_kinds(void) {
+    struct sched_param priority = {5};
+    int kind = -1;
+    CHECK(pthread_getschedparam(pthread_self(), &kind, &priority) == 0);
+    CHECK(kind == SCHED_OTHER && priority.sched_priority == 0);
+    CHECK(pthread_setschedparam(pthread_self(), kind, &priority) == 0);
+    priority.sched_priority = 1;
+    CHECK(pthread_setschedparam(pthread_self(), SCHED_RR, &priority) == EPERM);
+
+    unsigned char random[1000] = {0};
+    int filled = 0;
+    CHECK(syscall(LINUX_GETRANDOM, random, sizeof random, 0) == sizeof random);
+    for (size_t i = 0; i < sizeof random; i++) filled += random[i] != 0;
+    CHECK(filled > 900);
+}
+
 int test_threads(void) {
     have_many();
     pthread_t threads[THREADS];
@@ -348,5 +369,6 @@ int test_threads(void) {
     }
     test_rare_parts();
     test_c11();
+    test_kinds();
     return failures;
 }
