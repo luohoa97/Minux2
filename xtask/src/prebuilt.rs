@@ -302,6 +302,12 @@ fn stand_in(place: &Path) -> Result<()> {
         }
         left_out.push(name.to_owned());
     }
+    // A service, and not from the launcher: until GitHub has built it, one that finds nothing to
+    // do takes its place, and nothing opens windows for files.
+    let window = place.join("root/usr/bin/xdg-desktop-portal-kde");
+    if !window.exists() {
+        fs::copy(window.with_file_name("ksmserver-logout-greeter"), window)?;
+    }
     *LEFT_OUT.lock().unwrap() = left_out;
     Ok(())
 }

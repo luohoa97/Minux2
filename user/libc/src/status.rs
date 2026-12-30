@@ -87,7 +87,7 @@ fn stat_of_directory(name: &Name) -> Stat {
     let hash = name.get().iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
     });
-    let writable = if files::keeps_new() { 0o200 } else { 0 };
+    let writable = if files::keeps_new(name) { 0o200 } else { 0 };
     new_stat(DIRECTORY | 0o555 | writable, (2 * OWN) | hash, 0, 0)
 }
 
@@ -218,7 +218,7 @@ fn allowed(name: &Name) -> Result<i32, Failure> {
     match files::find(name)? {
         // Only the file service has files that can be started.
         Some(Kind::File(file)) => Ok(R_OK | write(files::can_change(file))),
-        Some(Kind::Directory) => Ok(R_OK | X_OK | write(files::keeps_new())),
+        Some(Kind::Directory) => Ok(R_OK | X_OK | write(files::keeps_new(name))),
         Some(Kind::Served(at, rest)) => {
             let status = service::with(|files| files.status(at, rest.get()))?;
             let read = match status.rights & rights::READ {

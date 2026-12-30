@@ -160,6 +160,7 @@ unsafe extern "C" fn mkdirat(directory: i32, name: *const c_char, _mode: u32) ->
 
 pub fn make_directory(name: &Name) -> Result<(), Failure> {
     match files::find(name)? {
+        None if files::is_real(&name.parent()) => Err(Failure::NotAllowed),
         None => Ok(()),
         Some(Kind::File(_) | Kind::Directory) => Err(Failure::Exists),
         // A connection starts there, so it exists.

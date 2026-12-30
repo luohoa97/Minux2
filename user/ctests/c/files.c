@@ -353,7 +353,9 @@ int test_file_service(void) {
         file = open(PLACE, O_RDONLY | O_DIRECTORY);
         CHECK(file == 3 && close(file) == 0);
         directory = opendir(PLACE);
-        CHECK(directory && readdir(directory) == NULL && closedir(directory) == 0);
+        CHECK(directory && !strcmp(readdir(directory)->d_name, "."));
+        CHECK(!strcmp(readdir(directory)->d_name, "..") && readdir(directory) == NULL);
+        CHECK(closedir(directory) == 0);
     }
 
     /* The current directory, and paths from an open one. */
@@ -374,7 +376,7 @@ int test_file_service(void) {
     while ((entry = readdir(directory)))
         numbers++;
     rewinddir(directory);
-    CHECK(numbers == 2 && readdir(directory) != NULL && closedir(directory) == 0);
+    CHECK(numbers == 4 && readdir(directory) != NULL && closedir(directory) == 0);
     CHECK(renameat(sub, "file", AT_FDCWD, "moved") == 0 && unlink("moved") == 0);
     CHECK(unlinkat(sub, "deep", 0) == -1 && errno == EISDIR);
     CHECK(unlinkat(sub, "deep", AT_REMOVEDIR) == 0);
