@@ -64,11 +64,11 @@ const EMPTY: Service = Service {
 pub struct Storage<'a> {
     services: [Service<'a>; MAX_SERVICES],
     uses: Pool<Use<'a>, MAX_USES>,
-    environment: Pool<(&'a str, &'a str), 90>,
-    extras: Pool<Extra<'a>, 300>,
+    environment: Pool<(&'a str, &'a str), 160>,
+    extras: Pool<Extra<'a>, 400>,
     /// The place of each opener among the extras, and which of the names are for that.
     openers: Pool<(usize, usize, usize), MAX_OPENERS>,
-    names: Pool<&'a str, 60>,
+    names: Pool<&'a str, 90>,
 }
 
 impl Storage<'_> {

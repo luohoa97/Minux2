@@ -53,6 +53,8 @@ log
 pool
 calls gpu
 directory /usr/share read
+# KDE looks whether KRunner is there before it calls it. KWin can start nothing.
+directory /usr/bin read
 directory /usr/lib/qml read
 directory /etc/xdg read
 directory /etc/fonts read

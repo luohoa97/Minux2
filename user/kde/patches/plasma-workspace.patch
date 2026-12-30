@@ -746,3 +746,15 @@ index 3dd73d7..9c37d35 100644
  Uncompress=subdir-archive
  
 -AdoptionCommand=plasma-apply-wallpaperimage %f
+diff --git a/klipper/historymodel.cpp b/klipper/historymodel.cpp
+--- a/klipper/historymodel.cpp
++++ b/klipper/historymodel.cpp
+@@ -699,6 +699,8 @@
+     }
+ 
+     QSqlQuery query(m_db);
++    // Nobody else opens it. Otherwise, WAL needs a file as shared memory, which Minux doesn't have.
++    query.exec(u"PRAGMA locking_mode=EXCLUSIVE"_s);
+     query.exec(u"PRAGMA journal_mode=WAL"_s);
+     // The main table only stores text data
+     query.exec(

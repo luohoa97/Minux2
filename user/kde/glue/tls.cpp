@@ -3,13 +3,18 @@
 //
 // Certificates that something looks at come from Qt's own reader for them. Whether to trust a
 // server is up to Mbed TLS alone, and no program can turn that off.
+// Qt's own headers need its keywords, which KDE's settings turn off.
+#undef QT_NO_KEYWORDS
+
 #include <QtCore/QCoreApplication>
 #include <QtCore/QUrl>
 #include <QtCore/QVarLengthArray>
 #include <QtNetwork/QSslSocket>
 #include <QtNetwork/private/qsslsocket_p.h>
 #include <QtNetwork/private/qtlsbackend_p.h>
+extern "C" {
 #include <tls.h>
+}
 
 using namespace Qt::StringLiterals;
 

@@ -753,6 +753,9 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
     const F_GETFL: i32 = 3;
     const F_SETFL: i32 = 4;
     const F_DUPFD_CLOEXEC: i32 = 1030;
+    const F_GETLK: i32 = 5;
+    const F_SETLK: i32 = 6;
+    const F_SETLKW: i32 = 7;
     const F_ADD_SEALS: i32 = 1033;
     const F_GET_SEALS: i32 = 1034;
     const FD_CLOEXEC: i32 = 1;
@@ -779,6 +782,14 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
         F_SETFL => {
             open.appends.set(argument as i32 & O_APPEND != 0);
             open.is_impatient.set(argument as i32 & O_NONBLOCK != 0);
+            0
+        }
+        // Like `flock`. SQLite writes nothing without these.
+        F_SETLK | F_SETLKW => 0,
+        F_GETLK if argument != 0 => {
+            const F_UNLCK: i16 = 2;
+            // SAFETY: it's a `struct flock` with this command, and that starts with its kind.
+            unsafe { (argument as *mut i16).write(F_UNLCK) };
             0
         }
         F_ADD_SEALS | F_GET_SEALS if let What::Memory(memory) = &open.what => {

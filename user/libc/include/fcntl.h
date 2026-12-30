@@ -38,7 +38,7 @@ extern "C" {
 #define F_DUPFD_CLOEXEC 1030
 #define FD_CLOEXEC 1
 
-/* Locks on parts of files. There are none, so asking for one fails. */
+/* Locks on parts of files. As with `flock`, whoever asks for one gets it, and it keeps nobody out. */
 #define F_GETLK 5
 #define F_SETLK 6
 #define F_SETLKW 7
