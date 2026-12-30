@@ -74,7 +74,7 @@ fn do_it(user: User, results: Text, problems: Text) -> Outcome {
 }
 
 fn show(accounts: Accounts, results: Text) -> Outcome {
-    let (mut any, mut has_tpm) = (false, false);
+    let (mut any, mut has_tpm, mut any_is_old) = (false, false, false);
     for listed in accounts.list() {
         any = true;
         has_tpm |= listed.flags & flags::HAS_TPM != 0;
@@ -93,11 +93,12 @@ fn show(accounts: Accounts, results: Text) -> Outcome {
         let encrypted = match (has(flags::ENCRYPTED), has(flags::HAS_TPM)) {
             (true, true) => ", encrypted home with the TPM",
             (true, false) => ", encrypted home",
-            _ if has(flags::WILL_ENCRYPT) => ", home gets encrypted at the next login",
+            _ if has(flags::WILL_ENCRYPT) => ", encrypted at the next login",
             // From an older version of Minux.
-            _ if has(flags::HAS_PASSWORD) => ", home NOT encrypted: a new password changes that",
+            _ if has(flags::HAS_PASSWORD) => ", home NOT encrypted",
             _ => ", so anyone can read the home",
         };
+        any_is_old |= has(flags::HAS_PASSWORD) && !has(flags::ENCRYPTED | flags::WILL_ENCRYPT);
         let line = line!(
             "{here} {:MAX_NAME$} {password}{encrypted}{manages}\n",
             name.as_str()
@@ -112,6 +113,10 @@ fn show(accounts: Accounts, results: Text) -> Outcome {
             ),
         };
         let _ = results.print(line.as_str().as_bytes());
+    }
+    if any_is_old {
+        let hint = b"A new password encrypts a home. Its user has to run: user password\n";
+        let _ = results.print(hint);
     }
     if any {
         Ok(())
