@@ -531,7 +531,11 @@ impl Gtk {
             root().join("user/gtk/headers").display(),
             self.messages().display(),
         );
-        fs::write(self.place.join("cross.ini"), text)?;
+        let file = self.place.join("cross.ini");
+        // Meson would look at everything again.
+        if !fs::read_to_string(&file).is_ok_and(|old| old == text) {
+            fs::write(file, text)?;
+        }
         Ok(())
     }
 }
@@ -573,8 +577,9 @@ fn gtk(packages: &[&Package]) -> Result<Gtk> {
     let mut ours = entries(&root().join("user/gtk"))?;
     ours.sort_by(|one, other| one.path.cmp(&other.path));
     for Entry { path, contents } in ours {
-        // These only say what a program gets when it runs, and nothing here uses the test.
-        if !path.ends_with(".needs") && !path.starts_with("test") {
+        // These only say what a program gets when it runs, nothing here uses the test, and
+        // another patch only means that Ninja has something to do.
+        if !path.ends_with(".needs") && !path.starts_with("test") && !path.starts_with("patches") {
             hash.update(path);
             hash.update(contents.unwrap_or_default());
         }
@@ -588,7 +593,14 @@ fn gtk(packages: &[&Package]) -> Result<Gtk> {
     let place = target.join("gtk").join(&hash[..8]);
     fs::create_dir_all(&place)?;
     let gtk = Gtk { tools, place };
-    if !gtk.host().join("built").exists() {
+    let built = gtk.host().join("built");
+    let patches = [&PCRE2, &GLIB, &LIBSASS, &SASSC].map(patch);
+    let patches: Vec<u8> = patches
+        .into_iter()
+        .flatten()
+        .flat_map(|patch| patch.1)
+        .collect();
+    if !fs::read(&built).is_ok_and(|old| old == patches) {
         println!("Building GLib's own tools");
         let ours = root().join("user/gtk/host");
         gtk.build_host("ours", &ours, &With::Meson, &[])?;
@@ -603,16 +615,18 @@ fn gtk(packages: &[&Package]) -> Result<Gtk> {
         let sources = sources.each_ref().map(String::as_str);
         let ours = root().join("user/gtk/sass");
         gtk.build_host("sassc", &ours, &With::Meson, &sources)?;
-        fs::write(gtk.host().join("built"), "")?;
+        fs::write(built, patches)?;
     }
     gtk.build_messages()?;
     gtk.write_cross_file()?;
     for package in packages {
         let build = gtk.place.join("build").join(package.name);
         let configured = build.join("configured");
+        // This also brings our changes up to date.
+        let source = source(package)?;
         if !configured.exists() {
             println!("Building {} for Minux", package.name);
-            gtk.configure(package, &source(package)?, &build)?;
+            gtk.configure(package, &source, &build)?;
             fs::write(configured, "")?;
         }
         gtk.install(&build, &gtk.tree(), &gtk.tree())?;
@@ -629,20 +643,18 @@ fn patch(package: &Package) -> Option<(PathBuf, Vec<u8>)> {
 
 /// Downloads a release once, and changes what our patch says.
 fn source(package: &Package) -> Result<PathBuf> {
-    let patch = patch(package);
-    let hash = match &patch {
-        Some((_, contents)) => format!("-{:x}", Sha256::digest(contents))[..9].to_owned(),
-        None => String::new(),
-    };
-    let dir = root().join(format!("target/gtk/{}{hash}", package.directory));
+    let patch = root().join(format!("user/gtk/patches/{}.patch", package.name));
+    let dir = root().join("target/gtk/sources").join(package.directory);
     let source = dir.join(package.directory);
-    let done = dir.join("patched");
-    if !done.exists() {
+    let applied = dir.join("applied.patch");
+    if !qt::update_patch(&applied, &patch, &source)? {
         download(&dir, &format!("{ARCHIVE}/{}", package.path), package.sha256)?;
-        if let Some((path, _)) = patch {
-            qt::apply(&path, &source)?;
+        if patch.exists() {
+            qt::apply(&patch, &source)?;
+            fs::copy(patch, applied)?;
+        } else {
+            fs::write(applied, "")?;
         }
-        fs::write(done, "")?;
     }
     Ok(source)
 }

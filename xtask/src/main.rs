@@ -2147,11 +2147,11 @@ const TESTS: &[Test] = &[
             Point(612, 390),
             Button(true),
             Button(false),
-            Log("launcher: started weston-terminal"),
+            Log("launcher: started konsole"),
             // The prompt says it too, but in green, which this can't read.
-            Terminal(357, 194, "> _"),
+            Konsole(133, 139, "> _"),
             Keys("p w d ret"),
-            Terminal(357, 194, "\n/var/home/me/Desktop\n"),
+            Konsole(133, 139, "\n/var/home/me/Desktop\n"),
             Quit,
         ],
         ..Test::AS_RUN

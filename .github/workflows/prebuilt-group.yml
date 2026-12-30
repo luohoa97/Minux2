@@ -11,6 +11,18 @@ on:
 permissions:
   contents: read
 
+env:
+  # Everything except for what Cargo compiles, which is quick, and what isn't needed here.
+  COMPILED: |
+    target/*
+    !target/debug
+    !target/release
+    !target/x86_64-unknown-none
+    !target/images
+    !target/prebuilt*
+    !target/blood-*
+    !target/freedoom-*
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -23,6 +35,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # What was compiled last time, so that Ninja only compiles what changed. Only runs on
+      # `main` can write what runs on `main` read. GTK is quick without it.
+      - name: Get what the last build compiled
+        id: last
+        if: inputs.group != 'gtk'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.COMPILED }}
+          key: compiled-${{ inputs.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: compiled-${{ inputs.group }}-
       - name: Find out whether there is a build already
         id: name
         run: |
@@ -42,13 +64,16 @@ jobs:
       - name: Build
         if: steps.name.outputs.missing
         env:
-          MINUX_KEEP_DOWNLOADS: ${{ runner.temp }}/out/sources
+          MINUX_KEEP_DOWNLOADS: ${{ github.workspace }}/target/sources
         run: |
-          rm -rf target/ninja-* target/cmake-*
+          # A build that starts from nothing has to download everything, so that it has all
+          # sources. Later ones have those from the cache.
+          [ -e target/sources/list ] || rm -rf target/ninja-* target/cmake-*
           time cargo xtask prebuilt pack ${{ inputs.group }} "$RUNNER_TEMP/out/build"
           cargo xtask prebuilt describe ${{ inputs.group }} "$RUNNER_TEMP/out/build"
           ls -l "$RUNNER_TEMP/out/build"
-          du -sh target "$RUNNER_TEMP/out/sources"
+          cp -r target/sources "$RUNNER_TEMP/out/sources"
+          du -sh target target/sources
           df -h /
       - name: Show what went wrong
         if: failure()
@@ -60,6 +85,13 @@ jobs:
           path: ${{ runner.temp }}/out
           compression-level: 0
           retention-days: 2
+      # Also after a failure, so that the next one doesn't start from nothing.
+      - name: Keep what this compiled
+        if: always() && steps.name.outputs.missing && steps.last.outcome == 'success'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.COMPILED }}
+          key: ${{ steps.last.outputs.cache-primary-key }}
 
   # Apart from the build, so that nothing that gets compiled ever runs beside the key.
   publish:
