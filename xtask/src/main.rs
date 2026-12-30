@@ -372,6 +372,7 @@ impl Test {
             Some("weston") => WESTON,
             Some("lxqt" | "kde") => LXQT,
             Some("home") => HOME_TESTS,
+            _ if self.distro => DISTRO,
             _ if self.services.is_some() => FISH,
             Some("labwc") if self.name == "labwc-rights" => LABWC_AND_C_TESTS,
             Some("labwc") => LABWC,

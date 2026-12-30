@@ -443,8 +443,8 @@ hatpak install doom
 
 The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7 change the weapon, Escape opens the menu and F10 quits. The mouse turns, and its left button shoots. The pointer has a position and no more, so at the left and right side of the window Doom keeps turning. In a larger window, the picture grows with it.
 
-- Saved games and settings are in its own directory, `~/Programs/doom-…`, and stay there when it gets a new version. `doom -loadgame 0` starts with the first one.
-- Before, Doom was in the system and kept them in `~/.doom`. They are still there, but a hatpak can't see that. To take them along, start the new Doom and quit it once, and then type `cp -r ~/.doom/.savegame ~/Programs/doom-*/`.
+- Saved games and settings are in its own directory, `~/.local/programs/doom-…`, and stay there when it gets a new version. `doom -loadgame 0` starts with the first one.
+- Before, Doom was in the system and kept them in `~/.doom`. They are still there, but a hatpak can't see that. To take them along, start the new Doom and quit it once, and then type `cp -r ~/.doom/.savegame ~/.local/programs/doom-*/`.
 - The levels, pictures and sounds are from [Freedoom](https://freedoom.github.io) 0.13.0, inside the hatpak. It reaches nothing else, and never asks you for anything.
 - `xtask/src/doom.rs` packs it. A changed Doom needs a new version in `user/doom/about`, and then GitHub publishes it.
 - Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is beside it in the hatpak.
