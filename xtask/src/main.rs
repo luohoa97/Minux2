@@ -6476,9 +6476,12 @@ fn desktop(mode: &Mode, with: &[PathBuf]) -> Result<Distro> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
     let (name, services, desktop) = match mode {
-        Mode::Kde => ("KDE", kde::SERVICES, kde_parts()?),
-        Mode::Gtk => ("LXQt and GTK", lxqt::SERVICES, lxqt::parts()?),
-        _ => ("LXQt", lxqt::SERVICES, lxqt::parts()?),
+        Mode::Kde => {
+            let (parts, services) = kde_parts()?;
+            ("KDE", services, parts)
+        }
+        Mode::Gtk => ("LXQt and GTK", lxqt::SERVICES.to_owned(), lxqt::parts()?),
+        _ => ("LXQt", lxqt::SERVICES.to_owned(), lxqt::parts()?),
     };
     desktop.add_to_usr(&mut usr)?;
     if matches!(mode, Mode::Gtk) {
@@ -6966,7 +6969,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         let desktop = match test.name.split('-').next() {
             Some("lxqt") => Some(lxqt::parts()?),
-            Some("kde") => Some(kde_parts()?),
+            Some("kde") => Some(kde_parts()?.0),
             _ => None,
         };
         if test.qt_test {
@@ -8450,25 +8453,45 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
     Ok(all)
 }
 
-/// KDE's desktop, without the programs that a finished build from before them doesn't have.
-fn kde_parts() -> Result<lxqt::Parts> {
-    let mut parts = kde::parts()?;
-    let left_out = prebuilt::left_out();
-    if !left_out.is_empty() {
-        println!(
-            "Without {}, which that build doesn't have yet.",
-            left_out.join(", ")
-        );
-        parts
-            .others
-            .retain(|(name, _)| !left_out.iter().any(|left_out| left_out == name));
-        parts.usr.retain(|entry| {
-            let name = entry.path.strip_prefix("share/needs/");
-            let name = name.and_then(|name| name.strip_suffix(".needs"));
-            name.is_none_or(|name| !left_out.iter().any(|left_out| left_out == name))
+/// KDE's desktop and its list of services, without what an older finished build doesn't have.
+fn kde_parts() -> Result<(lxqt::Parts, String)> {
+    let mut parts = kde::parts().map_err(|why| format!("KDE's files can't be packed: {why}"))?;
+    let Some(mut missing) = prebuilt::missing() else {
+        return Ok((parts, kde::SERVICES.to_owned()));
+    };
+    // Not Minux's own services.
+    let all: Vec<_> = parts.programs.iter().chain(&parts.others).collect();
+    missing.keep_only(&all.iter().map(|(name, _)| *name).collect::<Vec<_>>());
+    let mut names = Vec::new();
+    for programs in [&mut parts.programs, &mut parts.others] {
+        programs.retain(|(name, _)| {
+            let is_there = !missing.has(name);
+            if !is_there {
+                names.push(*name);
+            }
+            is_there
         });
     }
-    Ok(parts)
+    if !names.is_empty() {
+        println!(
+            "Without {}, which that build doesn't have yet.",
+            names.join(", ")
+        );
+    }
+    parts.usr.retain(|entry| {
+        let name = entry.path.strip_prefix("share/needs/");
+        let name = name.and_then(|name| name.strip_suffix(".needs"));
+        let needs = entry
+            .contents
+            .as_deref()
+            .and_then(|text| str::from_utf8(text).ok());
+        let is_gone = name
+            .zip(needs)
+            .is_some_and(|(name, needs)| missing.has(prebuilt::program_of(name, needs)));
+        !is_gone && !missing.files.contains(&entry.path.as_str())
+    });
+    let services = missing.leave_out(kde::SERVICES)?;
+    Ok((parts, services))
 }
 
 /// Adds a version to the disk of this name, or makes the disk. Returns its path and how
