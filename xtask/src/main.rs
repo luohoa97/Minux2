@@ -8035,9 +8035,11 @@ fn check_image(file: &Path) -> Result<()> {
     let (disk, ..) = install_distro(file, name, "")?;
     run_test(&IMAGE, &disk, IMAGE.cores, None)?;
     let log = fs::read(disk.with_extension("log"))?;
-    match crashes(&String::from_utf8_lossy(&log)) {
+    let log = String::from_utf8_lossy(&log);
+    match crashes(&log) {
         crashed if crashed.is_empty() => Ok(()),
-        crashed => Err(format!("something crashed:\n{}", crashed.join("\n")).into()),
+        // All of the log, because it says where a program died, and what was going on then.
+        crashed => Err(format!("something crashed:\n{}\n\n{log}", crashed.join("\n")).into()),
     }
 }
 
