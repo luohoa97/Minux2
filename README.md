@@ -89,6 +89,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/give-permission/` | The service `permissions`, which decides what to ask, keeps the answers and hands over what you allowed. What the question says and how answers are kept is in `core/`, with unit tests that run on your computer |
 | `user/permissions/` | The command `permissions`, which shows the answers and forgets them |
 | `user/picker/` | The file picker, which asks the user what to open or where to save, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
+| `user/portal/` | Answers programs that ask for files over D-Bus, as they do on Linux, with the file picker |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
 | `recipes/` | How to build more programs, each on its own, for any distro. [Its README](recipes/README.md) says how to add one. `xtask/src/recipes.rs` builds them |
@@ -310,10 +311,10 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 `cargo xtask run gtk` starts LXQt with three programs that use GTK 4, also in the panel's menu: GNOME's Text Editor (`gnome-text-editor notes.txt`), and `gtk4-widget-factory` and `adwaita-1-demo`, which show what GTK and libadwaita can do. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads about 40 MB of source and builds that, which takes about 10 minutes, after Qt and LXQt.
 
 - It's the real GTK, with the real GLib, Pango and Cairo under it. It draws with Cairo, on the CPU, and talks to labwc over Wayland. The icons are GNOME's, from Adwaita.
-- The changes are few: no introspection, static libraries instead of shared ones, no list of mounted disks, and pictures in SVG that GTK draws itself instead of loading librsvg.
-- A program gets the files in its arguments, as always. So the Text Editor can change `notes.txt`, but its windows for opening and saving other files find nothing, because they don't ask the [file picker](#the-file-picker) yet. What you write without a file is kept as a draft.
+- The changes are few: no introspection, static libraries instead of shared ones, no list of mounted disks, and pictures in SVG that GTK draws itself instead of loading librsvg. A program that runs twice stays two, because the first one couldn't open the files of the second.
+- A program gets the files in its arguments, as always. For others, Open and Save show the [file picker](#the-file-picker), in LXQt and KDE. On Weston and labwc alone there is no bus to ask over, so there those windows find nothing. What you write without a file is kept as a draft.
 - Settings are in `~/.config/glib-2.0/settings/keyfile`, one file for all of these programs. What a program had to say is in `~/.cache/`, in a file with its name.
-- There is no D-Bus, no printing, no video, no spell checking and no language but English.
+- There is no printing, no video, no spell checking and no language but English.
 - Each program has all of GTK in it, because Minux has no shared libraries. That's about 25 MB for each.
 
 ### Everyday programs
@@ -363,6 +364,7 @@ The programs of a desktop talk to each other with D-Bus. On other systems, every
 - A program can only hand on what it may do itself. Init gives the first ones their names, from the lines `bus` in the [service list](#services), and the launcher and the shells pass on what the needs of a program say.
 - Downloaded programs never get on it.
 - Programs speak the normal protocol, through libdbus in `user/dbus/`, whose source is unchanged. Underneath are calls between processes, and the socket `/var/run/bus` is only what the C library shows them.
+- `GetConnectionCredentials` says by which number the [file picker](#the-file-picker) knows a program, as `org.minux.Picker`. That comes from whoever started the program. Users and process numbers aren't in there, because nothing here depends on them.
 - Passing file descriptors, starting a program because someone calls it, and a bus for the whole system are missing.
 
 ## The file picker
@@ -378,6 +380,17 @@ A program that wants to open or save something doesn't get your directories. It 
 - It shows one window at a time, and others wait. When the program ends, its window closes.
 - If the picker itself crashes, it starts again, but so do the shells and the browser, as with the network service.
 - In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages.
+
+### The portal
+
+Programs for Linux often ask for files over D-Bus, from `org.freedesktop.portal.FileChooser` of [xdg-desktop-portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html). GTK 4 does that by itself. Here, `user/portal/` answers, a small program of ours, and what the user sees is the file picker.
+
+- A program needs the lines `picker` and `bus talk org.freedesktop.portal.Desktop`. Without the first one, the portal says no.
+- The answer is an address like `file:///picked/3/notes.txt`. That path only exists in the program that asked: when it opens that, its C library gets the file from the picker. For any other program, there is nothing.
+- The portal has no files, and never gets the ones that you pick. It can only tell the picker which program asks, and it has that from the bus, not from the program.
+- `OpenFile` always gives one file, also to a program that would take several. The picker doesn't know about filters by type. Directories and `SaveFiles` fail.
+- An address is good until the program ends. If it remembers one, it finds nothing there the next time.
+- `user/portal/core` has what goes over the bus, with unit tests that run on your computer.
 
 ## Doom
 

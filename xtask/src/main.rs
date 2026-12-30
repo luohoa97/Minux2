@@ -1785,6 +1785,52 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // GNOME Text Editor asks for files over D-Bus, and the portal has the picker ask.
+        name: "lxqt-portal",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        gtk: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            // The terminal's button in the panel.
+            Point(50, 784),
+            Button(true),
+            Button(false),
+            Konsole(133, 139, "> _"),
+            Keys("e c h o spc d i s k shift-dot a dot t x t ret"),
+            Keys("g n o m e minus t e x t minus e d i t o r ret"),
+            Pixel(800, 400, 0xff_ff_ff),
+            Keys("ctrl-o"),
+            Pixel(825, 575, 0x30_61_bf),
+            Keys("a dot t x t ret"),
+            Pixel(825, 575, 0xff_ff_ff),
+            // It has a place already, so nobody is asked.
+            Pause(2000),
+            Keys("o l d spc ctrl-s"),
+            Pause(2000),
+            Keys("n e w spc ctrl-shift-s"),
+            Pixel(825, 575, 0x30_61_bf),
+            // Only the part before the dot is selected.
+            Keys("b ret"),
+            Pixel(825, 575, 0xff_ff_ff),
+            Pause(2000),
+            Keys("ctrl-o"),
+            Pixel(825, 575, 0x30_61_bf),
+            Keys("esc"),
+            Pixel(825, 575, 0xff_ff_ff),
+            Keys("ctrl-q"),
+            // The shell asks again once it ended.
+            Konsole(133, 139, "> _"),
+            Keys("c a t spc a dot t x t spc b dot t x t ret"),
+            Konsole(133, 139, "\nold disk\nold new disk\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         // Its page of default programs has only that list, and not the directory around it.
         name: "lxqt-associations",
         options: WESTON_OPTIONS,
@@ -5977,6 +6023,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "picker-core",
         "--package",
+        "portal-core",
+        "--package",
         "accounts-core",
         "--package",
         "permissions-core",
@@ -6759,6 +6807,7 @@ const LXQT: &[&str] = &[
     "launcher",
     "bus",
     "picker",
+    "portal",
     "ask-permission",
     "give-permission",
     "weston-terminal",

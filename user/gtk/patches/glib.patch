@@ -1,3 +1,22 @@
+diff --git a/gio/gapplicationimpl-dbus.c b/gio/gapplicationimpl-dbus.c
+index 90959ec..620ab5e 100644
+--- a/gio/gapplicationimpl-dbus.c
++++ b/gio/gapplicationimpl-dbus.c
+@@ -645,8 +645,14 @@ g_application_impl_register (GApplication        *application,
+   impl->exported_actions = exported_actions;
+ 
+   /* non-unique applications do not attempt to acquire a bus name */
++#ifdef __minux__
++  /* A program can only open the files that it was started with or that the user picked for
++   * it. So another one can't open files for it, and nobody hands over to the one that runs.
++   */
++#else
+   if (~flags & G_APPLICATION_NON_UNIQUE)
+     impl->bus_name = appid;
++#endif
+ 
+   impl->session_bus = g_bus_get_sync (G_BUS_TYPE_SESSION, cancellable, NULL);
+ 
 diff --git a/gio/gdesktopappinfo.c b/gio/gdesktopappinfo.c
 index 608de9c..2a663ed 100644
 --- a/gio/gdesktopappinfo.c
