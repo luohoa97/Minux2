@@ -570,10 +570,14 @@ hatpak show thing.hatpak                        # what is in it, without install
 There is no central repository. Each hatpak can name the one that it gets updates from, and you can add any others:
 
 ```sh
-hatpak remote add https://example.com/programs
-hatpak find chess
-hatpak install chess
+hatpak remote add games https://example.com/programs   # you choose the name
+hatpak install games chess                      # or only chess, if no other one has that
+hatpak find chess                               # which ones have it
+hatpak remote list
+hatpak remote remove games                      # once nothing from there is installed
 ```
+
+One that came with a program is called like the end of its address. `hatpak remote add` with another name renames it.
 
 - In LXQt, a double click on a `.hatpak` does the same. A small window shows the program's icon, who signed it and where it says it's from, and installs it after one more click. It only draws: `hatpak show` reads the file and `hatpak install` does the rest, so both ways check the same things. The window can read that one file of yours, and nothing else.
 - `install` shows which program it is and where it and its updates come from, and asks if you want that. It doesn't ask about permissions. The [permission prompt](#permissions) does that when the program first reaches for something, as for any downloaded program.
@@ -630,7 +634,14 @@ These aren't in any image. They are for a repository of our own, which will be a
 cargo xtask publish ~/Projects/hatpaks ~/programs.key
 ```
 
-That builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
+To get them in Minux:
+
+```sh
+hatpak remote add hatpak https://luohoa97.github.io/hatpaks
+hatpak install hatpak gottet
+```
+
+`publish` builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
 
 Beside each `.hatpak` is a small text file, such as `gottet-1.2.8-source.txt`, with the address of the commit that it was built from. The GPL wants that whoever gets a program can get the source of exactly that build. So `publish` wants a commit that's on `main` on GitHub, and this repository has to be public before the first hatpak is.
 
