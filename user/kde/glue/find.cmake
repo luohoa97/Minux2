@@ -136,7 +136,7 @@ function(minux_plugins)
             set(kde "${prefix}")
         endif()
     endforeach()
-    # LXQt's login screen is built without any library of KDE.
+    # A program can also be built without any library of KDE.
     set(core "")
     if(TARGET KF6::CoreAddons)
         set(core KF6::CoreAddons)
