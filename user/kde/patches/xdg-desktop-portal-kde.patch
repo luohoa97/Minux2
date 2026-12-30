@@ -623,7 +623,7 @@ index 08989eb..b698a37 100644
  
  #endif // XDG_DESKTOP_PORTAL_KDE_DESKTOP_PORTAL_H
 diff --git a/src/filechooser.cpp b/src/filechooser.cpp
-index 25d00aa..5064568 100644
+index 25d00aa..c521675 100644
 --- a/src/filechooser.cpp
 +++ b/src/filechooser.cpp
 @@ -35,7 +35,6 @@
@@ -634,7 +634,18 @@ index 25d00aa..5064568 100644
  
  // Keep in sync with qflatpakfiledialog from flatpak-platform-plugin
  Q_DECLARE_METATYPE(FileChooserPortal::Filter)
-@@ -371,48 +370,6 @@ void FileChooserPortal::OpenFile(const QDBusObjectPath &handle,
+@@ -280,7 +279,9 @@ static QUrl kioUrlFromSandboxPath(const QString &path, Entity entity)
+         auto reply = documents_iface.GetMountPoint();
+         reply.waitForFinished();
+         if (reply.isError()) {
+-            qCWarning(XdgDesktopPortalKdeFileChooser) << "Failed to get documents mount point:" << reply.error();
++            // Nobody shares documents that way here, and `Info` below would take the text of
++            // its own error for a path.
++            return QUrl::fromLocalFile(path);
+         } else {
+             mountPoint = QString::fromUtf8(reply);
+             if (!path.startsWith(mountPoint)) {
+@@ -371,48 +372,6 @@ void FileChooserPortal::OpenFile(const QDBusObjectPath &handle,
  
      const auto [filters, currentFilter] = ExtractFilters(options);
  
@@ -683,7 +694,7 @@ index 25d00aa..5064568 100644
      const QUrl translatedCurrentFolderUrl = kioUrlFromSandboxPath(currentFolder, Entity::Folder);
  
      // Use QFileDialog for most directory requests to utilize
-@@ -554,49 +511,6 @@ void FileChooserPortal::SaveFile(const QDBusObjectPath &handle,
+@@ -554,49 +513,6 @@ void FileChooserPortal::SaveFile(const QDBusObjectPath &handle,
  
      const auto [filters, currentFilter] = ExtractFilters(options);
  
@@ -733,7 +744,17 @@ index 25d00aa..5064568 100644
      // for handling of options - choices
      QWidget *optionsWidget = nullptr;
      // to store IDs for choices along with corresponding comboboxes/checkboxes
-@@ -779,10 +693,4 @@ FileChooserPortal::FilterExtract FileChooserPortal::ExtractFilters(const QVarian
+@@ -616,6 +532,9 @@ void FileChooserPortal::SaveFile(const QDBusObjectPath &handle,
+     fileDialog->setWindowTitle(title);
+     fileDialog->m_fileWidget->setOperationMode(KFileWidget::Saving);
+     fileDialog->m_fileWidget->setConfirmOverwrite(true);
++    if (!isKIOFuseAvailable()) {
++        fileDialog->m_fileWidget->setSupportedSchemes(QStringList{QStringLiteral("file")});
++    }
+ 
+     const QUrl translatedCurrentFolderUrl = kioUrlFromSandboxPath(currentFolder, Entity::Folder);
+     if (!translatedCurrentFolderUrl.isEmpty()) {
+@@ -779,10 +698,4 @@ FileChooserPortal::FilterExtract FileChooserPortal::ExtractFilters(const QVarian
      return result;
  }
  
