@@ -619,8 +619,10 @@ pub fn fill_view(fault: Fault) -> bool {
     let Some(address) = fault.address.filter(|_| has_view) else {
         return false;
     };
+    // Bit 0 says that there was a page, but not for this.
+    let was_missing = fault.error & 1 == 0;
     let space = program().space;
-    kernel::with(|kernel| kernel.fill_view(space, address))
+    kernel::with(|kernel| kernel.fill_view(space, address, was_missing))
 }
 
 /// Sends the current thread to where it handles page faults, if it does that for this one.
