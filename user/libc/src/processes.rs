@@ -1097,28 +1097,12 @@ fn start_in(
     {
         give(GPU, gpu, rights::SEND)?;
     }
-    let on_bus: Vec<_> = needs.names_on_bus().collect();
-    let on_bus = on_bus.join("\n");
-    // A shell gets what this one may do there, to hand on.
-    if (needs.bus || needs.shell)
-        && let Ok(own) = start::capability(BUS)
-        // It can say best itself that it has none.
-        && let Ok(connection) =
-            bus::introduce(Endpoint(own), (!needs.shell).then_some(&*on_bus), supply)
-    {
-        let result = give(BUS, connection, rights::SEND | rights::GRANT);
-        let _ = delete(connection);
-        result?;
-    }
-    if needs.launcher
-        && let Some(Endpoint(launcher)) = LAUNCHER_TO_SHARE.with(|shared| *shared)
-    {
-        give(LAUNCHER, launcher, rights::SEND)?;
-    }
+    // The portal on the bus asks the picker by this number.
+    let mut number = None;
     if needs.picker
         && let Ok(picker) = start::capability(PICKER)
         // Without one, the program can say best what it misses.
-        && let Ok(connection) = picker::introduce(
+        && let Ok((connection, its)) = picker::introduce(
             Endpoint(picker),
             &program_in(command),
             needs.picker_only_reads,
@@ -1132,6 +1116,25 @@ fn start_in(
         let result = give(name, connection, rights::SEND);
         let _ = delete(connection);
         result?;
+        number = Some(its);
+    }
+    let on_bus: Vec<_> = needs.names_on_bus().collect();
+    let on_bus = on_bus.join("\n");
+    // A shell gets what this one may do there, to hand on.
+    if (needs.bus || needs.shell)
+        && let Ok(own) = start::capability(BUS)
+        // It can say best itself that it has none.
+        && let Ok(connection) =
+            bus::introduce(Endpoint(own), (!needs.shell).then_some(&*on_bus), number, supply)
+    {
+        let result = give(BUS, connection, rights::SEND | rights::GRANT);
+        let _ = delete(connection);
+        result?;
+    }
+    if needs.launcher
+        && let Some(Endpoint(launcher)) = LAUNCHER_TO_SHARE.with(|shared| *shared)
+    {
+        give(LAUNCHER, launcher, rights::SEND)?;
     }
     for (name, needed, purpose) in [
         (PERMISSIONS, needs.permissions, permissions::TO_MANAGE),

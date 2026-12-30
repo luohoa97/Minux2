@@ -32,7 +32,8 @@
 //!
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
-//! `ask-for-files`, `bus RULES`, `restart`, `stop`, `power`, `accounts`, `log-in`, `confirm`,
+//! `ask-for-files`, `ask-for-others`, `bus RULES`, `restart`, `stop`, `power`, `accounts`,
+//! `log-in`, `confirm`,
 //! `sessions`, `home-key`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading; in a service with `user`, a path
 //! can be `~` or start with `~/`, for the user's home), `network RULES`,
@@ -208,6 +209,9 @@ pub enum Extra<'a> {
     /// Lets the program itself ask the user for a file, like a line `picker` in a file of
     /// needs. It must use the role "picker".
     AskForFiles,
+    /// Lets the program ask the user for files that other programs get. That's for the portal,
+    /// see `rt::picker::ASK_FOR`. It must use the role "picker".
+    AskForOthers,
     /// Lets the program open windows, as if a shell had started it: it finds the compositor
     /// on its start page, and never says that it's ready. It must use the role
     /// "compositor".

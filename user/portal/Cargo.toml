@@ -1,0 +1,21 @@
+[package]
+name = "portal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "portal"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+minux-libc = { path = "../libc" }
+bus-core = { path = "../bus/core" }
+portal-core = { path = "core" }
+rt = { path = "../rt" }
+
+[lints]
+workspace = true
