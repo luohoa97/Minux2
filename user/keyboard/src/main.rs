@@ -11,7 +11,7 @@ mod decode;
 
 use abi::{Error, kind, rights};
 use core::num::NonZeroU32;
-use decode::{Decoder, Packets};
+use decode::{Decoder, Held, Packets};
 use rt::{
     Endpoint, Event, Message, Notification, clock,
     compositor::{BUTTON, INPUT, KEY, MOTION, POSITION, WHEEL},
@@ -176,10 +176,13 @@ fn tell_compositor() -> Result<(), Error> {
     service::ready()?;
     let (mut decoder, mut packets) = (Decoder::default(), Packets::new(wheel));
     let mut buttons = 0;
+    let mut held = Held::default();
     loop {
         while let Some((from, byte)) = take_byte()? {
             if from == Source::Keyboard {
-                if let Some((number, down)) = decoder.decode(byte) {
+                if let Some((number, down)) = decoder.decode(byte)
+                    && held.change(number, down)
+                {
                     tell(compositor, KEY, [number.into(), down.into()]);
                 }
             } else if let Some(movement) = packets.decode(byte)

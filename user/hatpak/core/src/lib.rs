@@ -34,7 +34,7 @@ mod tests;
 pub use about::{About, MAX_NAME, is_name, is_text, repository_url};
 pub use archive::{BLOCK, CONTENTS, SIGNATURE, clean_path, header};
 pub use desktop::{entry, types};
-pub use installed::{Installed, NEEDS, Remote, name_for};
+pub use installed::{Installed, NEEDS, Remote, defaults, name_for};
 pub use list::{Item, List};
 
 /// Where all of this is in the user's own directory. Init can hand that over to a menu, and
@@ -46,10 +46,18 @@ pub const PROGRAMS: &str = "bin";
 pub const VERSIONS: &str = "programs";
 /// In there, with a [`Remote`] for each repository.
 pub const REMOTES: &str = "remotes";
+/// In there, with an empty file for each repository that came with the system and that the user
+/// removed.
+pub const REMOVED: &str = "removed";
+/// In there, with the last [`List`] of each repository, without its signature.
+pub const LISTS: &str = "lists";
 /// In there, with `applications` and `icons` for menus, like `/usr/share`.
 pub const SHARE: &str = "share";
 /// In there, for what isn't complete yet.
 pub const UNFINISHED: &str = "new";
+
+/// The repositories that everyone has from the start, for [`defaults`].
+pub const DEFAULTS: &str = "/etc/hatpak/remotes";
 
 /// Where a program finds what was in its file.
 pub const APP: &str = "/app";
