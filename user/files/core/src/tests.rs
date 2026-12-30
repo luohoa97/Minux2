@@ -1879,3 +1879,56 @@ fn a_home_of_its_own() {
     assert_eq!(s.status(0, home, b".etc").unwrap().size, 0);
     assert!(s.status(0, home, b"a/b").is_ok());
 }
+
+#[test]
+fn locks_take_turns() {
+    use files_protocol::lock::{ASK, NONE, READ as SHARED, WRITE as ALONE};
+    let (mut s, _) = server_with(Vec::new(), 64, 64);
+    let var = s.grant(b"/var", BOTH).unwrap();
+    let to_read = s.grant(b"/var", READ).unwrap();
+    let a = s.open(0, 0, b"a", NEW, 0).unwrap();
+    let other = s.adopt(1, var).unwrap();
+    let b = s.open(1, other, b"a", (READ | WRITE).into(), 0).unwrap();
+    let third = s.adopt(2, to_read).unwrap();
+    let c = s.open(2, third, b"a", READ.into(), 0).unwrap();
+    let all = (0, u64::MAX);
+
+    assert_eq!(s.lock(0, a, (10, 20), ALONE), Ok(None));
+    // A program never stops itself.
+    assert_eq!(s.lock(0, a, (15, 30), SHARED), Ok(None));
+    assert_eq!(s.lock(1, b, (0, 10), ALONE), Ok(None));
+    assert_eq!(s.lock(1, b, (14, 16), SHARED), Ok(Some(ALONE)));
+    assert_eq!(s.lock(1, b, (15, 16), SHARED), Ok(None));
+    assert_eq!(s.lock(1, b, (15, 16), ALONE), Ok(Some(SHARED)));
+    assert_eq!(s.lock(2, c, all, SHARED | ASK), Ok(Some(ALONE)));
+    assert_eq!(s.lock(2, c, all, ALONE), Err(NotAllowed));
+    assert_eq!(s.lock(2, c, (5, 5), SHARED), Err(Failure::BadArgument));
+
+    // Out of the middle, which leaves two.
+    assert_eq!(s.lock(0, a, (12, 13), NONE), Ok(None));
+    assert_eq!(s.lock(1, b, (12, 13), ALONE), Ok(None));
+    assert_eq!(s.lock(1, b, (11, 12), ALONE), Ok(Some(ALONE)));
+    assert_eq!(s.lock(1, b, (13, 14), ALONE), Ok(Some(ALONE)));
+
+    // Asking changes nothing.
+    assert_eq!(s.lock(2, c, (100, 200), SHARED | ASK), Ok(None));
+    assert_eq!(s.lock(0, a, (100, 200), ALONE), Ok(None));
+
+    // Closing it drops all, even if it's open twice.
+    let again = s.open(0, 0, b"a", READ.into(), 0).unwrap();
+    s.close(0, again).unwrap();
+    s.disconnect(1);
+    assert_eq!(s.lock(2, c, all, SHARED), Ok(None));
+
+    // Parts that touch become one, so this never runs out of room.
+    for i in 0..1000 {
+        assert_eq!(s.lock(2, c, (i, i + 1), NONE), Ok(None));
+    }
+    for i in 0..1000 {
+        assert_eq!(s.lock(2, c, (i, i + 1), SHARED), Ok(None));
+    }
+    // Those that don't touch do, and then nothing changes.
+    let last = (0..1000).find(|i| s.lock(0, a, (2 * i, 2 * i + 1), SHARED).is_err());
+    assert_eq!(last, Some(64));
+    assert_eq!(s.lock(0, a, all, NONE), Ok(None));
+}

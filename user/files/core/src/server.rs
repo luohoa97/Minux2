@@ -3,13 +3,14 @@
 use crate::{
     archive::{self, Problem},
     content::Memory,
+    locks::Locks,
     mount::{self, LeftOut},
     settings,
     tree::{NUMBER_BITS, Node, TOP, Tree, failure, seconds},
 };
 use abi::rights::{READ, WRITE};
 use ext2::{Disk, Ext2};
-use files_protocol::{Failure, WITHOUT_PRIVATE, flags, is_private, node};
+use files_protocol::{Failure, WITHOUT_PRIVATE, flags, is_private, lock, node};
 use store::Store;
 
 /// How much one program can have open.
@@ -61,12 +62,12 @@ struct Handle {
 
 const CLOSED: Handle = Handle { node: 0, rights: 0 };
 
-/// What one program has open. All zeros at first, like [`Node::FREE`].
+/// What one program has open and locked. All zeros at first, like [`Node::FREE`].
 #[derive(Clone, Copy)]
-pub struct Client([Handle; MAX_OPEN]);
+pub struct Client([Handle; MAX_OPEN], Locks);
 
 impl Client {
-    pub const NEW: Self = Self([CLOSED; MAX_OPEN]);
+    pub const NEW: Self = Self([CLOSED; MAX_OPEN], Locks::NEW);
 }
 
 /// What is at a path.
@@ -358,6 +359,8 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     pub fn close(&mut self, client: usize, open: u64) -> Result<(), Failure> {
         let handle = self.handle(client, open)?;
         self.clients[client].0[open as usize] = CLOSED;
+        // As POSIX has it, also if the program has the same file open again.
+        self.clients[client].1.drop_all(handle.node);
         self.tree.close(handle.node);
         Ok(())
     }
@@ -421,6 +424,38 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     pub fn resize(&mut self, client: usize, open: u64, size: u64, now: u64) -> Result<(), Failure> {
         let file = self.file(client, open, WRITE)?;
         self.tree.resize(file, size, now)
+    }
+
+    /// Locks or unlocks a part of a file. Returns the kind of another program's lock if that
+    /// is in the way.
+    pub fn lock(
+        &mut self,
+        client: usize,
+        open: u64,
+        part: (u64, u64),
+        kind: u64,
+    ) -> Result<Option<u64>, Failure> {
+        let (needed, is_write) = match kind & !lock::ASK {
+            lock::READ => (READ, false),
+            lock::WRITE => (WRITE, true),
+            lock::NONE if kind == lock::NONE => (RIGHTS, false),
+            _ => return Err(Failure::BadArgument),
+        };
+        if part.0 >= part.1 {
+            return Err(Failure::BadArgument);
+        }
+        let file = self.file(client, open, needed)?;
+        if kind == lock::NONE {
+            self.clients[client].1.set(file, part, None)?;
+            return Ok(None);
+        }
+        let others = (0..).zip(&*self.clients).filter(|(i, _)| *i != client);
+        let mut others = others.map(|(_, other)| other);
+        let stopped = others.find_map(|other| other.1.stops(file, part, is_write));
+        if stopped.is_none() && kind & lock::ASK == 0 {
+            self.clients[client].1.set(file, part, Some(is_write))?;
+        }
+        Ok(stopped)
     }
 
     /// Keeps permission bits for something, which is a change to it like any other. They
