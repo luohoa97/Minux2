@@ -1,10 +1,5 @@
 window
 memory
-directory /usr/share/fonts
-directory /etc/fonts
-# The look from the settings.
-directory /etc/xdg
-directory ~/.config/lxqt read
-directory /usr/share/icons
-# Its settings and the game that you are in.
-directory ~/.config/GottCode
+directory /usr/share/fonts read
+directory /etc/fonts read
+directory /usr/share/icons read

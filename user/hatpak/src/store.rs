@@ -8,7 +8,7 @@ use crate::files::{
 use alloc::{format, string::String, vec::Vec};
 use hatpak_core::{
     About, BLOCK, CONTENTS, DIRECTORY, Installed, NEEDS, PROGRAMS, REMOTES, Remote, SHARE,
-    SIGNATURE, Signed, UNFINISHED, VERSIONS, entry, header, is_name, to_hex,
+    SIGNATURE, Signed, UNFINISHED, VERSIONS, entry, header, is_name, to_hex, types,
 };
 use rt::start::Needs;
 use signed::Statement;
@@ -277,6 +277,7 @@ impl Store {
         remove(&self.program(name))?;
         remove(&self.menu_entry(name))?;
         remove(&self.icon(name))?;
+        self.list_types()?;
         self.remove_versions(name, None)
     }
 
@@ -306,7 +307,8 @@ impl Store {
     fn show_in_menu(&self, name: &str, files: &str, needs: &str) -> Result<()> {
         if !Needs::parse(needs).is_ok_and(|needs| needs.window) {
             remove(&self.icon(name))?;
-            return remove(&self.menu_entry(name));
+            remove(&self.menu_entry(name))?;
+            return self.list_types();
         }
         let own = format!("{files}/share/applications/{name}.desktop");
         let own = read_text(&own, MAX_ENTRY)?.unwrap_or_default();
@@ -316,7 +318,23 @@ impl Store {
             remove(&icon)?;
         }
         let text = entry(name, &own, has_icon.then_some(&icon));
-        replace(&self.menu_entry(name), text.as_bytes(), &self.unfinished()?)
+        replace(&self.menu_entry(name), text.as_bytes(), &self.unfinished()?)?;
+        self.list_types()
+    }
+
+    /// Says which of the programs in the menu open which files.
+    fn list_types(&self) -> Result<()> {
+        let place = format!("{}/{SHARE}/applications", self.root);
+        let mut entries = Vec::new();
+        for (name, _) in list(&place)? {
+            if name.ends_with(".desktop") {
+                let text = read_text(&format!("{place}/{name}"), MAX_ENTRY)?;
+                entries.extend(text.map(|text| (name, text)));
+            }
+        }
+        let text = types(entries.iter().map(|(name, text)| (&**name, &**text)));
+        let path = format!("{place}/mimeinfo.cache");
+        replace(&path, text.as_bytes(), &self.unfinished()?)
     }
 
     /// Whether there is one that can be used.
