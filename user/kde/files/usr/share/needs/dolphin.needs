@@ -7,8 +7,11 @@ directory /usr/share
 directory /usr/bin
 directory /etc/xdg
 directory /etc/fonts
-# It's the file manager.
+# It's the file manager. That doesn't cover hidden files, so there are lines for what it needs
+# of those: the programs that `hatpak` installed, and a cache.
 directory ~
+directory ~/.local/hatpak read
+directory ~/.cache/dolphin
 # Each window has a name below this one.
 bus own org.kde.dolphin
 bus own org.kde.dolphin.*

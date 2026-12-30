@@ -9,6 +9,17 @@
  else()
      set(HAVE_X11 FALSE)
  endif()
+--- a/shell/CMakeLists.txt
++++ b/shell/CMakeLists.txt
+@@ -26,6 +26,8 @@
+ 
+ add_executable(okular ${okular_SRCS})
+ 
++# The part, which is in the same program here, has a class of the same name.
++target_compile_definitions(okular PRIVATE Sidebar=ShellSidebar)
+ target_link_libraries(okular KF6::I18n KF6::Parts KF6::WindowSystem KF6::Crash KF6::IconThemes KF6::KIOGui)
+ if (TARGET Qt6::DBus)
+     target_link_libraries(okular Qt6::DBus)
 --- a/shell/shell.cpp
 +++ b/shell/shell.cpp
 @@ -445,7 +445,7 @@

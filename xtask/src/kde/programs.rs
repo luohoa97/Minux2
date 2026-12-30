@@ -224,7 +224,7 @@ const PROGRAMS: &[Program] = &[
         },
         target: "ark",
         icon: "app/icons/128-apps-ark.png",
-        plugins: "plugins/kerfuffle/*;plugins/kf6/parts/arkpart",
+        plugins: "plugins/kerfuffle/*;plugins/kf6/parts/libarkpart",
         has_own_plugins: true,
     },
     Program {
