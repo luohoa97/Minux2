@@ -108,7 +108,7 @@ pub const LXQT: Group = Group {
         "user/gtk",
         "user/zlib/source",
     ],
-    left_out: &["user/lxqt/files", ".needs"],
+    left_out: &["user/lxqt/files", ".needs", "/about"],
     code: &[
         include_str!("qt.rs"),
         include_str!("lxqt.rs"),

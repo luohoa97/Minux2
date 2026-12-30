@@ -81,6 +81,23 @@ pub enum Task {
         key: PathBuf,
         /// What people see as its name
         title: String,
+        /// More hatpaks that don't fit there, and the address where you upload them, such as a
+        /// release on GitHub
+        #[arg(long, num_args = 2, value_names = ["DIRECTORY", "URL"])]
+        elsewhere: Vec<String>,
+    },
+    /// Build our own programs that aren't in the image as .hatpak files, and sign a list of them
+    Publish {
+        /// Where to put them. Any web server can have that directory
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+        /// The private key
+        #[arg(value_hint = ValueHint::FilePath)]
+        key: PathBuf,
+        /// More hatpaks that don't fit there, and the address where you upload them, such as a
+        /// release on GitHub
+        #[arg(long, num_args = 2, value_names = ["DIRECTORY", "URL"])]
+        elsewhere: Vec<String>,
     },
     /// Make the finished builds of KDE, LXQt and GTK that others download. GitHub does this
     Prebuilt {

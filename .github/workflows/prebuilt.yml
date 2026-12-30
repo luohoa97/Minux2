@@ -8,7 +8,7 @@ name: Prebuilt
 # `prebuilt` is only for that branch.
 on:
   push:
-    branches: [main, claude/project-thread-u9xxf8]
+    branches: [main]
     paths-ignore:
       - "**.md"
       - "kernel/**"

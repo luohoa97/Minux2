@@ -196,11 +196,27 @@ impl Parts {
     }
 }
 
-/// Where the everyday programs are, each in a directory of its own.
+/// Where the everyday programs are, each in a directory of its own. Those of
+/// [`programs::hatpak`] are there too.
 const EVERYDAY: &str = "everyday";
 
-/// Builds what is missing, and returns the directory with everything.
-fn build() -> Result<PathBuf> {
+/// The packages, built.
+struct Built {
+    tools: qt::Tools,
+    /// Where they were built.
+    place: PathBuf,
+    /// Where they are installed, which looks like the root of a system.
+    tree: PathBuf,
+}
+
+/// What goes into the `.hatpak` of one of [`programs::HATPAKS`].
+pub fn hatpak(name: &str) -> Result<Vec<Entry>> {
+    let place = prebuilt::get(&prebuilt::LXQT, finish)?;
+    programs::hatpak(&place.join(EVERYDAY), name)
+}
+
+/// Builds what is missing of the desktop itself.
+fn build() -> Result<Built> {
     let tools = qt::tools()?;
     let ours = root().join("user/lxqt");
     let source = source(&ours)?;
@@ -260,8 +276,14 @@ fn build() -> Result<PathBuf> {
             )?;
         }
     }
+    Ok(Built { tools, place, tree })
+}
+
+/// Builds everything that is missing, and returns the directory with what images need.
+fn finish() -> Result<PathBuf> {
+    let Built { tools, place, tree } = build()?;
     // Something to do on it.
-    let everyday = programs::build(&tools, &tree, &ours.join("glue"))?;
+    let everyday = programs::build(&tools, &tree, &root().join("user/lxqt/glue"))?;
     for (name, installed) in everyday {
         let to = place.join(EVERYDAY).join(name);
         if to.exists() {
@@ -276,7 +298,7 @@ fn build() -> Result<PathBuf> {
 
 /// Builds everything here, and says what of it images need.
 pub fn contents() -> Result<prebuilt::Contents> {
-    let place = build()?;
+    let place = finish()?;
     let mut files: Vec<_> = ["root/etc", EVERYDAY].map(str::to_owned).into();
     files.extend(SHARED.iter().map(|name| format!("root/usr/share/{name}")));
     let mut programs: Vec<_> = PROGRAMS
@@ -301,10 +323,9 @@ pub fn contents() -> Result<prebuilt::Contents> {
 /// Everything that LXQt adds to an image.
 pub fn parts() -> Result<Parts> {
     let ours = root().join("user/lxqt");
-    let place = prebuilt::get(&prebuilt::LXQT, build)?;
+    let place = prebuilt::get(&prebuilt::LXQT, finish)?;
     let tree = place.join("root");
     let prefix = tree.join("usr");
-
     let mut programs = Vec::new();
     let mut others = Vec::new();
     for &(name, _, _) in PROGRAMS {
