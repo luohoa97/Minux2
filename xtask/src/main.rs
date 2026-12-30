@@ -92,8 +92,11 @@ const TWO_FISHES: &str = "exit argument=14";
 /// At the serial port, with internet.
 const ONE_SERIAL: &str = "exit argument=38";
 
-/// How much memory people get.
-const MEMORY: &str = "2G";
+/// How much memory people get. KDE's programs share no libraries yet, so a few of them don't fit
+/// into 2 GB. QEMU only takes what Minux uses of it.
+const MEMORY: &str = "4G";
+/// The same for tests of smaller systems.
+const SMALLER_MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "136M";
 /// The time zone in tests, whatever this computer has. It's Sydney's.
@@ -7110,7 +7113,8 @@ fn boot_test(
     }
     let socket = control_socket(iso);
     let memory = match test.own_programs() {
-        _ if test.as_run => MEMORY,
+        _ if test.services == Some(kde::SERVICES) => MEMORY,
+        _ if test.as_run => SMALLER_MEMORY,
         // A program outside `/usr/bin` gets only a quarter of it.
         _ if test.hatpaks => WESTON_MEMORY,
         _ if [ONE_DESKTOP, FRAGILE_DESKTOP, TWO_FISHES].contains(&test.options) => WESTON_MEMORY,
