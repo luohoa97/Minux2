@@ -65,6 +65,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/homes/`, `user/luks/`, `user/aesni/` | Encrypted homes: an ext2 file system in a container, the container in the format LUKS2, and AES with the CPU's own instructions, which is code from Mbed TLS. With unit tests that run on your computer, some of them against `cryptsetup` and `e2fsck` if it has those |
 | `user/store/` | Keeps the files of `/usr` and checks them against their hashes, with unit tests that run on your computer. The build uses it too |
 | `user/signed/` | Decides which signed versions, programs and repositories a computer takes, with unit tests that run on your computer |
+| `user/system/` | The command [`system`](#updating-from-inside), which gets new versions of the whole system. What is on the disk that Minux starts from is in `core/`, and what is in a container image in `image/`, both with unit tests that run on your computer. The build uses them too |
+| `user/updates/` | The service that checks those versions and puts them on the disk. Nothing else may change the boot menu |
 | `user/hatpak/` | The command [`hatpak`](#hatpaks), which installs programs. What the files and repositories look like is in `core/`, with unit tests that run on your computer |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/netcard/` | The driver for the network card, which only moves packets |
@@ -412,9 +414,31 @@ sudo umount /mnt
 
 A default directory can't be renamed or moved, only copied.
 
+### Updating from inside
+
+`system` works like [bootc](https://bootc-dev.github.io/bootc/), but it's our own. A version of the whole system is an ordinary container image, so any registry can have it.
+
+| Command | What it does |
+| --- | --- |
+| `system` | Shows the installed versions, which one runs, and which one starts next |
+| `system update` | Gets the newest version of the image that starts next |
+| `system switch IMAGE` | Changes to another image, such as `ghcr.io/someone/example:latest`. Updates come from there afterwards |
+| `system rollback` | Goes back to the version from before |
+
+All of them only change what starts next, so type `reboot` when it suits you. The version that runs stays complete, and in the boot menu, until you've had two newer ones.
+
+- Only [signed](#signed-versions) images get in. The first time, `system switch` shows the key and asks whether you trust it. After that, the disk only takes what that key signed, and nothing older than the newest that it ever had. Nothing inside Minux can change to another key, except a version that the old one signed.
+- `system` has no right to change the system. It downloads and unpacks the image, and hands the files to the service `updates`. That one never sees the internet or an archive. It computes all hashes again from what is on the disk, and checks the signature for exactly that. Only then it writes a new boot menu, as the last step, so a download that stops or a power cut at any moment leaves the old one.
+- The driver of the disk lets only that service write to the boot partition.
+- Files that the disk has already aren't stored twice, but each layer of the image is downloaded as a whole.
+- Everyone who is logged in can update, go back and switch.
+- Nothing notices yet if a new version doesn't start. Pick the old one in the boot menu then, and type `system update` or `system rollback` there.
+- It only knows public images, on servers with HTTPS that aren't in a private network, with layers that are packed with gzip or not at all.
+- `run console` has no internet, so only `system` and `system rollback` work there. With a plain `cargo xtask run`, Minux isn't signed and doesn't know an image. `system switch` works, but from then on `cargo xtask run` can't add its own versions to that disk, and says which file to delete.
+
 ### Going back to an older version
 
-When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. With more than one version, the menu shows for 3 seconds. Enter starts the newest at once. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the newest again. All versions share `/var` and the changes to `/etc`.
+When something changed since the last `cargo xtask run`, the new version goes first in the boot menu, and the two before it stay. With more than one version, the menu shows for 3 seconds. Enter starts the newest at once. To start an older version, pick it with the arrow keys and press Enter. That only counts for this once: the next start takes the first one again. `system rollback` is for longer. All versions share `/var` and the changes to `/etc`.
 
 Homes were in `/var/users` in older versions, and the first start of a newer one moves them to `/var/home`. If you then start an old version, it makes a new, empty home. Your files are still on the disk, and are back with the newer version. What you save in that empty home ends up in `~/old-home`.
 
@@ -637,6 +661,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - Only `FROM` and `COPY` work in the `Containerfile`. `RUN` can't, because the programs in the image are for Minux and not for Linux. The image says that it's for Linux anyway, or the tools would refuse to build on it.
 - Minux has no links. A link to a file becomes a copy, which takes no more space, and a link to a directory is an error. Permissions and owners in the image are ignored.
 - Layers can be compressed with gzip, but not with zstd.
+- `/usr/lib/minux/image` can say where newer versions are, such as `ghcr.io/someone/example:latest`, for [`system update`](#updating-from-inside).
 - More programs come from [recipes](recipes/README.md), such as ripgrep. A distro lists the ones that it wants, and `cargo xtask recipes` builds them for its image.
 
 A newer image in a file with the same name becomes a new version on the same disk, `target/images/distro-example.img`, with the older ones still in the boot menu. Each distro also has its own `/var` and changes to `/etc`, on `disk-example.img` in this directory.
@@ -652,8 +677,18 @@ cargo xtask sign example.tar ~/example.key      # makes example.tar.sig
 cargo xtask run example.tar
 ```
 
+To let others install and update it with [`system`](#updating-from-inside), put the signature into the image and push that. The signature doesn't cover itself, so this changes nothing else:
+
+```sh
+printf 'FROM localhost/example\nCOPY example.tar.sig /usr/lib/minux/signature\n' >Containerfile.signed
+podman build -t ghcr.io/you/example -f Containerfile.signed .
+podman push --compression-format gzip ghcr.io/you/example
+```
+
+The image has to be public. Sign each new version before you push it.
+
 - The private key never goes into an image or a repository. `key` refuses to make one inside a Git repository, and an image with a private key in place of the public one is an error. If you lose it, nobody who has your distro can get updates for it.
-- A disk trusts the key of the first image that it gets. After that it refuses versions that aren't signed with it, and those that are older than the newest it ever had. An older version in the boot menu still starts, because picking that is your choice.
+- A disk trusts the key of the first image that it gets. After that it refuses versions that aren't signed with it, and those that are older than the newest it ever had. An older version in the boot menu still starts, because picking that is your choice. If the system updated itself from inside, `cargo xtask run` with an older image starts what the disk has.
 - To change the key, put the new public one in the image, and sign that version with the old key.
 - A signature covers everything in the version, and its name and date in the boot menu. Each version keeps its own on the boot partition. `sign` and `run` must be from the same version of this repository, or they may not agree on what's in it.
 - This is about updates. Someone who can write to the disk directly can still change everything, the trusted key too, because nothing checks the bootloader.

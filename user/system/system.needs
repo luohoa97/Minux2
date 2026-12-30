@@ -1,0 +1,8 @@
+console
+memory
+# Registries can be anywhere, but not in a private network.
+network internet
+directory /usr/share/certificates
+directory /etc/certificates
+# It can't change the system. It asks a service, which checks the signature.
+system

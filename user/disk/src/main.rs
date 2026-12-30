@@ -3,14 +3,19 @@
 //!
 //! Since the disk writes to memory by itself, this driver could make it write
 //! anywhere. It's as trusted as the kernel.
+//!
+//! The disk that Minux started from has a partition with the kernels and the boot menu. Only
+//! the service that updates the system may change that one. The file service may change the
+//! rest, where it checks everything that it reads.
 
 #![no_std]
 #![no_main]
 
 use abi::{Error, rights};
+use core::ops::Range;
 use rt::{
     Extra, Message, clock,
-    disk::{BLOCK, BROKEN, BUFFER, CRASH, FLUSH, INFO, OK, PAGES, READ, REFUSED, WRITE},
+    disk::{self, BLOCK, BROKEN, BUFFER, CRASH, FLUSH, INFO, OK, READ, REFUSED, WRITE},
     reply_with,
     service::{self, CALLS, EXTRAS},
     sleep, start, yield_now,
@@ -30,6 +35,11 @@ const REGISTERS_START: u64 = 0x10_0000_0000;
 const QUEUE_PAGE: u64 = 0x10_0010_0000;
 /// The first of the shared pages.
 const DATA_PAGE: u64 = 0x10_0010_1000;
+
+/// How many pages there are to move blocks. The last one is only for the service that updates
+/// the system.
+const PAGES: usize = disk::PAGES + 1;
+const LAST: usize = PAGES - 1;
 
 /// The disk can only be read.
 const READ_ONLY: u64 = 1 << 5;
@@ -67,20 +77,24 @@ struct Disk {
     data: u64,
     frames: [u64; PAGES],
     pages: usize,
+    /// If Minux started from this disk, the blocks of the boot partition and of the store.
+    system: Option<[Range<u64>; 2]>,
     crashes: bool,
 }
 
+/// The argument is the badge of the service that updates the system, or 0 if there is none.
+/// With 1, which is never such a badge, it's for a test.
 fn main(argument: usize) -> u64 {
-    let Err(error) = run(argument == 1);
+    let Err(error) = run(argument as u64);
     match error {
         Problem::Unsupported => 1,
         Problem::Kernel(error) => 2 + error as u64,
     }
 }
 
-fn run(crashes: bool) -> Result<core::convert::Infallible, Problem> {
+fn run(argument: u64) -> Result<core::convert::Infallible, Problem> {
     let mut disk = match start::variable(LOCATION).and_then(Location::parse) {
-        Some(location) => Some(Disk::set_up(location, crashes)?),
+        Some(location) => Some(Disk::set_up(location, argument == 1)?),
         None => None,
     };
     service::ready()?;
@@ -91,17 +105,27 @@ fn run(crashes: bool) -> Result<core::convert::Infallible, Problem> {
             ..Message::default()
         };
         let mut extra = Extra::default();
-        match (request.message.label, &mut disk) {
+        // It has nothing to do with other disks, and has a page for itself.
+        let updates = argument > 1 && request.badge == argument;
+        let mut allowed = disk.as_mut();
+        if updates {
+            allowed = allowed.filter(|disk| disk.system.is_some() && disk.pages == PAGES);
+        }
+        match (request.message.label, allowed) {
             (INFO, disk) => {
                 answer.label = OK;
                 if let Some(disk) = disk {
-                    let pages = disk.pages as u64;
+                    let pages = if updates { 1 } else { disk.room() as u64 };
                     answer.words = [disk.blocks, disk.read_only.into(), pages, 0];
                 }
             }
             (BUFFER, Some(disk)) => {
                 let page = usize::try_from(request.message.words[0]).unwrap_or(PAGES);
-                if let Some(frame) = disk.frames[..disk.pages].get(page) {
+                let frames = match updates {
+                    true => &disk.frames[LAST..],
+                    false => &disk.frames[..disk.room()],
+                };
+                if let Some(frame) = frames.get(page) {
                     answer.label = OK;
                     extra.send = Some((*frame, rights::READ | rights::WRITE));
                 }
@@ -109,14 +133,19 @@ fn run(crashes: bool) -> Result<core::convert::Infallible, Problem> {
             (READ, Some(disk)) => {
                 let [block, count, page, _] = request.message.words;
                 let fits = |from: u64, room: u64| from < room && count <= room - from;
-                if count > 0 && fits(block, disk.blocks) && fits(page, disk.pages as u64) {
+                let (page, fits_there) = match updates {
+                    true => (LAST as u64, page == 0 && count == 1),
+                    false => (page, fits(page, disk.room() as u64)),
+                };
+                if count > 0 && fits(block, disk.blocks) && fits_there {
                     answer.label = disk.transfer(block, count, page, false)?;
                 }
             }
             (WRITE, Some(disk)) => {
                 let block = request.message.words[0];
-                if block < disk.blocks && !disk.read_only {
-                    answer.label = disk.transfer(block, 1, 0, true)?;
+                if block < disk.blocks && !disk.read_only && disk.may_write(block, updates) {
+                    let page = if updates { LAST as u64 } else { 0 };
+                    answer.label = disk.transfer(block, 1, page, true)?;
                 }
             }
             (FLUSH, Some(disk)) => answer.label = disk.flush()?,
@@ -155,7 +184,7 @@ impl Disk {
         }
         device.start();
         let sectors = u64::from(device.read_own(0)) | u64::from(device.read_own(4)) << 32;
-        Ok(Self {
+        let mut disk = Self {
             queue,
             blocks: sectors / SECTORS,
             read_only: features & READ_ONLY != 0,
@@ -163,8 +192,35 @@ impl Disk {
             data,
             frames,
             pages,
+            system: None,
             crashes,
-        })
+        };
+        if disk.blocks > 0 && disk.transfer(0, 1, 0, false)? == OK {
+            // SAFETY: the page is mapped, and the disk is done with it.
+            let first = unsafe { (DATA_PAGE as *const [u8; BLOCK]).read_volatile() };
+            let parts = [
+                store::find_boot_partition(&first),
+                store::find_partition(&first),
+            ];
+            let range = |(start, count)| u64::from(start)..u64::from(start) + u64::from(count);
+            if let [Some(boot), Some(files)] = parts {
+                disk.system = Some([range(boot), range(files)]);
+            }
+        }
+        Ok(disk)
+    }
+
+    /// How many pages there are for everyone but the service that updates the system.
+    fn room(&self) -> usize {
+        self.pages.min(LAST)
+    }
+
+    /// Anyone who may use a normal disk may write to all of it.
+    fn may_write(&self, block: u64, updates: bool) -> bool {
+        match &self.system {
+            None => !updates,
+            Some([boot, files]) => files.contains(&block) || updates && boot.contains(&block),
+        }
     }
 
     /// Moves `count` blocks from or to the shared pages from `page` on. All must exist.

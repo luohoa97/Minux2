@@ -1,5 +1,5 @@
 //! How to talk to the driver of a disk. It only moves blocks. What they mean is up
-//! to the file service, which is the only one that gets to use it.
+//! to the file service, and to the one that updates the system.
 
 use crate::{
     Endpoint, Extra, Message,
