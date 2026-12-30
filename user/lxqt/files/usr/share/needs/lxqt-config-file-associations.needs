@@ -4,8 +4,9 @@ directory /usr/share
 directory /usr/bin
 directory /etc/xdg
 directory /etc/fonts
-# The list of default programs is right in there. And its messages.
-directory ~/.config
+# The list of default programs, and nothing else in that directory.
+file ~/.config/mimeapps.list
+directory ~/.config/lxqt
 directory ~/.cache
 # So that it only opens once.
 bus own org.lxqt.lxqt-config-file-associations

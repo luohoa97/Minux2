@@ -13,7 +13,7 @@ use crate::{
     descriptors::{What, add_new},
     lock::{hold, pause},
     posix::{EINVAL, set_errno},
-    processes, threads,
+    proc, processes, threads,
 };
 use core::{ffi::c_void, mem::transmute, ptr::null};
 
@@ -319,18 +319,20 @@ extern "C" fn kill(process: i32, signal: i32) -> i32 {
         return set_errno(EINVAL);
     }
     let _lock = hold();
+    let own = proc::own_numbers().map_or(1, |(process, _)| process);
     match (process, signal) {
-        (0 | 1, 0) => 0,
-        (0 | 1, signal) => raise(signal),
-        (2.., _) => processes::signal(process, signal).map_or_else(set_errno, |()| 0),
+        (_, 0) if process == 0 || process == own => 0,
+        (_, signal) if process == 0 || process == own => raise(signal),
+        (1.., _) => processes::signal(process, signal).map_or_else(set_errno, |()| 0),
         (_, _) => killpg(process.wrapping_neg(), signal),
     }
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn killpg(group: i32, signal: i32) -> i32 {
+    let own = proc::own_numbers().map_or(processes::OWN_GROUP, |(_, group)| group);
     match group {
-        0 | processes::OWN_GROUP => kill(0, signal),
+        _ if group == 0 || group == own => kill(0, signal),
         _ => processes::signal_group(group, signal).map_or_else(set_errno, |()| 0),
     }
 }

@@ -38,7 +38,7 @@ struct Lines {
     /// The size that the program knows about.
     size: Option<(usize, usize)>,
     /// Whether control and C is a signal, and not input.
-    interrupts: bool,
+    interrupts: Option<bool>,
     /// The group of programs that has the terminal now.
     foreground: i32,
     /// The terminal is gone.
@@ -128,7 +128,7 @@ pub fn use_terminal(console: Endpoint) -> Result<(), Error> {
         listens: false,
         watches_size: false,
         size: None,
-        interrupts: false,
+        interrupts: None,
         foreground: processes::OWN_GROUP,
         is_broken: false,
     };
@@ -328,9 +328,10 @@ impl Lines {
         }
         self.modes = modes;
         let interrupts = modes.local & ISIG != 0 && modes.keys[VINTR] == 3;
-        // Whoever started this program may have kept that for itself.
-        if interrupts != self.interrupts && self.terminal.catch_interrupts(interrupts).is_ok() {
-            self.interrupts = interrupts;
+        // If another program has the terminal, that one gets told, and ends this one.
+        if Some(interrupts) != self.interrupts && self.terminal.catch_interrupts(interrupts).is_ok()
+        {
+            self.interrupts = Some(interrupts);
         }
     }
 }

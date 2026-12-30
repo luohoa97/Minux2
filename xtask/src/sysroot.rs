@@ -22,8 +22,9 @@ const LIBRARY: &str = "libminux_c.a";
 const FOR_COMPILERS: [&str; 6] = ["bcmp", "memcmp", "memcpy", "memmove", "memset", "strlen"];
 
 /// Libraries that programs ask for because they are separate on other systems. Here, all
-/// of it is in `libc.a`.
-const PARTS: &[&str] = &["m", "pthread", "rt", "dl", "util"];
+/// of it is in `libc.a`, or in the compiler itself. Without the last one, Clang takes that of
+/// this computer's GCC, if there is one.
+const PARTS: &[&str] = &["m", "pthread", "rt", "dl", "util", "atomic"];
 
 /// Builds the archive that [`library`] starts from.
 pub fn archive() -> Result<()> {

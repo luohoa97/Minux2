@@ -25,12 +25,34 @@ pub struct Dialog {
     message: String,
     /// The message asks whether to replace the file with this name.
     asks_to_replace: bool,
+    /// What is in that file stays, and the program only changes it.
+    keeps: bool,
 }
 
 impl Dialog {
     /// Asks where to save something. Starts in this directory of the user's own one.
     pub fn new(program: String, suggestion: &[u8], place: &str) -> Self {
         Self::with_name(program, clean(suggestion), place)
+    }
+
+    /// The same, but if there is such a file already, what is in it stays.
+    pub fn keeping(self) -> Self {
+        Self {
+            keeps: true,
+            ..self
+        }
+    }
+
+    /// Asks what to open, starting with the file of this name, if it has one.
+    pub fn to_open_named(program: String, suggestion: &[u8], place: &str) -> Self {
+        let name = match suggestion {
+            [] | [.., b'/'] => String::new(),
+            _ => clean(suggestion),
+        };
+        Self {
+            opens: true,
+            ..Self::with_name(program, name, place)
+        }
     }
 
     /// Asks what to open.
@@ -51,6 +73,7 @@ impl Dialog {
             items: Vec::new(),
             message: String::new(),
             asks_to_replace: false,
+            keeps: false,
         }
     }
 
@@ -72,6 +95,10 @@ impl Dialog {
 
     pub fn asks_to_replace(&self) -> bool {
         self.asks_to_replace
+    }
+
+    pub fn keeps(&self) -> bool {
+        self.keeps
     }
 
     pub fn is_at_top(&self) -> bool {
@@ -132,7 +159,8 @@ impl Dialog {
 
     /// There is a file with this name.
     pub fn ask_to_replace(&mut self) {
-        self.message = ["Replace the ", self.name.text(), " that is there?"].concat();
+        let what = if self.keeps { "Change" } else { "Replace" };
+        self.message = [what, " the ", self.name.text(), " that is there?"].concat();
         self.asks_to_replace = true;
     }
 

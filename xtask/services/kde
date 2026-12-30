@@ -97,6 +97,7 @@ endpoint
 # For the shells in terminals.
 services
 restart
+stop
 power
 directory /usr read
 directory /etc read
@@ -108,6 +109,7 @@ picker
 gpu gpu
 calls permissions
 accounts
+calls updates
 # The programs that it starts get what their needs files say.
 bus own *, talk *
 keep running
@@ -130,7 +132,8 @@ env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS ~/.local/hatpak/share:/usr/share
+# The system's programs come first, so that an installed one only opens what they don't.
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 # Its settings are its own, and not beside those of other programs: what fish's say, a shell
 # runs.
 env XDG_CONFIG_HOME ~/.config/plasma
@@ -182,7 +185,7 @@ env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS ~/.local/hatpak/share:/usr/share
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 # With Plasma's settings, such as the colors.
 env XDG_CONFIG_HOME ~/.config/plasma
 env XDG_CACHE_HOME ~/.cache/plasma
@@ -214,6 +217,7 @@ keep running
 
 service disk
 program disk
+argument caller updates
 frames 128
 virtio 2 0
 dma
@@ -223,6 +227,7 @@ keep answering-slowly
 
 service disk-2
 program disk
+argument caller updates
 frames 128
 virtio 2 1
 dma
@@ -424,3 +429,17 @@ endpoint
 directory /var/lib/homes write
 home-key
 keep answering-slowly
+
+# Changes which versions of the system there are, if they're signed. Only it may write to the
+# boot partition, because the drivers of the disks know it as their caller.
+service updates
+program updates
+frames 600
+urgency background
+use disk disk
+use disk-2 disk-2
+log
+space
+memory 64
+file version
+keep running

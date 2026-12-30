@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What shared-mime-info doesn't know. `mime.sh` adds it. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-hatpak">
+    <comment>Program to install</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.hatpak"/>
+  </mime-type>
+  <mime-type type="text/plain">
+    <glob pattern="*.inf"/>
+    <glob pattern="*.ini"/>
+  </mime-type>
+  <mime-type type="application/x-desktop">
+    <glob pattern="*.directory"/>
+  </mime-type>
+</mime-info>
