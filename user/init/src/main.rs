@@ -250,6 +250,7 @@ fn main(argument: usize) -> u64 {
         42 => services::C_MEMORY,
         60 => services::C_LAZY,
         61 => services::C_GUARD,
+        62 => services::C_OWN_GUARD,
         _ => services::CIRCLE,
     };
     if list == 45 {

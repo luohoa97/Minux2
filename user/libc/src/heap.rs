@@ -455,13 +455,17 @@ extern "C" fn munlock(_start: *const u8, _length: usize) -> i32 {
     0
 }
 
-/// This only changes something for memory in [`lazy`]. All other memory stays readable
-/// and writable, so guard pages don't work there.
+/// This changes something for memory in [`lazy`], and for the program's own code and data.
+/// All other memory stays readable and writable, so guard pages don't work there.
 #[unsafe(no_mangle)]
 extern "C" fn mprotect(start: *mut u8, length: usize, protection: i32) -> i32 {
     let result = access_for(protection).and_then(|access| {
         if lazy::is_here(start as usize) {
             return lazy::change(start as usize, length, access);
+        }
+        // The linker puts programs below everything else.
+        if (start as u64).saturating_add(length as u64) <= START {
+            return lazy::change_own(start as usize, length, access);
         }
         match access {
             access::EXECUTE => Err(EACCES),
