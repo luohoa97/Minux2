@@ -419,6 +419,11 @@ extern "C" fn sysconf(name: i32) -> i64 {
         83 | 84 => 1,
         // _SC_PHYS_PAGES: what this program could have at most.
         85 => heap::most_pages() as i64,
+        // _SC_AVPHYS_PAGES
+        86 => match heap::pool().map(|pool| pool.usage()) {
+            Some(Ok(usage)) => usage.available as i64,
+            _ => set_errno(EINVAL).into(),
+        },
         _ => set_errno(EINVAL).into(),
     }
 }
@@ -508,15 +513,23 @@ unsafe extern "C" fn times(result: *mut [i64; 4]) -> i64 {
 /// # Safety
 /// `to` must have room for `size` bytes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn getrandom(to: *mut u8, size: usize, _flags: u32) -> isize {
+pub unsafe extern "C" fn getrandom(to: *mut u8, size: usize, _flags: u32) -> isize {
+    // As on Linux, programs can count on getting all of it.
     let mut bytes = [0; 256];
-    let bytes = &mut bytes[..size.min(256)];
-    if random::fill(bytes).is_err() {
-        return set_errno(ENOSYS) as isize;
+    let mut done = 0;
+    while done < size {
+        let part = &mut bytes[..(size - done).min(256)];
+        if random::fill(part).is_err() {
+            return set_errno(ENOSYS) as isize;
+        }
+        // SAFETY: the caller guarantees it.
+        unsafe {
+            to.add(done)
+                .copy_from_nonoverlapping(part.as_ptr(), part.len())
+        };
+        done += part.len();
     }
-    // SAFETY: the caller guarantees it.
-    unsafe { to.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
-    bytes.len() as isize
+    size as isize
 }
 
 /// Nobody can watch files yet.

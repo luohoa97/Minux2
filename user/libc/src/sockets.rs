@@ -56,6 +56,12 @@ impl Queue {
         });
     }
 
+    /// Copies what there is room for, and keeps it.
+    fn peek(&self, to: &mut [u8]) -> usize {
+        let waiting = self.parts.iter().flat_map(|part| &part.bytes[part.start..]);
+        waiting.zip(to).map(|(from, to)| *to = *from).count()
+    }
+
     /// Returns how many bytes there were room for, and what came with them.
     pub fn take(&mut self, to: &mut [&mut [u8]]) -> (usize, Vec<Rc<Open>>) {
         let mut came = Vec::new();
@@ -129,16 +135,25 @@ impl Socket {
         to: &mut [&mut [u8]],
         is_impatient: bool,
     ) -> Result<(usize, Vec<Rc<Open>>), Failure> {
-        if self.incoming.borrow().length == 0 {
-            if self.is_alone() {
-                return Ok((0, Vec::new()));
-            }
-            if is_impatient {
-                return Err(Failure::TryAgain);
-            }
-            wait_until_ready(open, IN)?;
-        }
+        self.wait_for_bytes(open, is_impatient)?;
         Ok(self.incoming.borrow_mut().take(to))
+    }
+
+    /// Like [`Self::read`], but the next one gets the same bytes again.
+    fn peek(&self, open: &Open, to: &mut [u8], waits: bool) -> Result<usize, Failure> {
+        self.wait_for_bytes(open, !waits)?;
+        Ok(self.incoming.borrow().peek(to))
+    }
+
+    /// There are none if the other end is gone.
+    fn wait_for_bytes(&self, open: &Open, is_impatient: bool) -> Result<(), Failure> {
+        if self.incoming.borrow().length > 0 || self.is_alone() {
+            return Ok(());
+        }
+        if is_impatient {
+            return Err(Failure::TryAgain);
+        }
+        wait_until_ready(open, IN)
     }
 
     fn send(
@@ -449,8 +464,20 @@ unsafe extern "C" fn send(number: i32, from: *mut u8, length: usize, flags: i32)
 #[unsafe(no_mangle)]
 unsafe extern "C" fn recv(number: i32, to: *mut u8, length: usize, flags: i32) -> isize {
     let _lock = hold();
-    if flags & !MSG_DONTWAIT != 0 {
+    if flags & !(MSG_DONTWAIT | MSG_PEEK) != 0 {
         return set_errno(EINVAL) as isize;
+    }
+    if flags & MSG_PEEK != 0 && length > 0 {
+        // SAFETY: the caller guarantees it.
+        let to = unsafe { slice::from_raw_parts_mut(to, length) };
+        let waits = flags & MSG_DONTWAIT == 0;
+        let result = get(number).and_then(|open| match &open.what {
+            What::Socket(socket) => socket.peek(&open, to, waits),
+            What::Stream(stream) => stream.peek(&open, to, waits),
+            What::Program(_) | What::Client(_) => Err(Failure::BadArgument),
+            _ => Err(Failure::NotSocket),
+        });
+        return result.map_or_else(|why| fail(why) as isize, |count| count as isize);
     }
     let piece = Piece { start: to, length };
     // SAFETY: the caller guarantees it.

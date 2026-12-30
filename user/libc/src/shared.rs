@@ -249,11 +249,18 @@ pub fn unmap(start: usize) -> bool {
     old.is_some()
 }
 
+/// Memory that never goes to the compositor. Programs with a lot of shared memory of
+/// their own would fill what there is room for, and the compositor could see it.
+const MFD_MINUX_OWN: u32 = 1 << 30;
+
 /// The name is only for people who debug.
 #[unsafe(no_mangle)]
-extern "C" fn memfd_create(_name: *const c_char, _flags: u32) -> i32 {
+extern "C" fn memfd_create(_name: *const c_char, flags: u32) -> i32 {
     let _lock = hold();
-    let source = compositor::pages().map_or(Source::Heap, Source::Compositor);
+    let source = match compositor::pages() {
+        Some(pages) if flags & MFD_MINUX_OWN == 0 => Source::Compositor(pages),
+        _ => Source::Heap,
+    };
     add_new(What::Memory(Rc::new(Memory::new(source))), 0)
 }
 
