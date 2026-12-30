@@ -24,6 +24,7 @@ use crate::{
     shared::Memory,
     sockets::{Queue, Socket},
     streams::{Moved, PART, Served},
+    threads,
 };
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use alloc::{
@@ -35,7 +36,7 @@ use core::{
     cell::{Cell, OnceCell, RefCell},
     ffi::c_void,
     num::NonZeroU32,
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicBool, Ordering},
 };
 use rt::{
     Extra, Message, Notification, Received, clock,
@@ -773,6 +774,55 @@ pub fn wait_for_others(limit: Option<u64>) {
     }
 }
 
+/// Whether [`listen_alone`] runs.
+static IS_ALONE: AtomicBool = AtomicBool::new(false);
+
+/// What the thread runs that answers calls in a program with more than one. The others wait for
+/// changes in this program, and can't wait for calls at the same time.
+pub extern "C" fn listen_alone(_: *mut c_void) -> *mut c_void {
+    loop {
+        let limit = LISTENING.with(|this| match this {
+            Some(this) if this.is_sending() => RETRY_AFTER,
+            _ => CHECK_EVERY,
+        });
+        let limit = NonZeroU32::new(limit as u32).expect("it's not zero");
+        let result = CALLS.recv_for(true, limit);
+        let _lock = hold();
+        let has_news = LISTENING.with(|this| {
+            let Some(this) = this else { return false };
+            let has_news = match result {
+                Ok(request) => {
+                    let _ = this.answer(&request);
+                    // A program asks for its memory page by page.
+                    request.message.label != FRAME || !this.new.is_empty()
+                }
+                Err(Error::TimedOut) => true,
+                Err(_) => {
+                    sleep(1);
+                    false
+                }
+            };
+            if has_news {
+                this.tidy(clock());
+            }
+            has_news
+        });
+        if has_news {
+            threads::changed();
+        }
+    }
+}
+
+/// Whether [`listen_alone`] has to start now, because there will be more threads.
+pub fn needs_thread() -> bool {
+    LISTENING.with(|this| this.is_some()) && !IS_ALONE.load(Ordering::Relaxed)
+}
+
+/// Says that [`listen_alone`] has its thread.
+pub fn has_thread() {
+    IS_ALONE.store(true, Ordering::Relaxed);
+}
+
 /// Takes notice of what other programs did, without waiting much.
 pub fn look_at_others() {
     pty::look();
@@ -780,7 +830,7 @@ pub fn look_at_others() {
         if let Some(this) = listening {
             let now = clock();
             this.tidy(now);
-            if now >= this.last_call + LISTEN_EVERY {
+            if !IS_ALONE.load(Ordering::Relaxed) && now >= this.last_call + LISTEN_EVERY {
                 this.listen(1);
             }
         }

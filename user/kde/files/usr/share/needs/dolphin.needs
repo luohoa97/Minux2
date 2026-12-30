@@ -13,5 +13,8 @@ directory ~
 bus own org.kde.dolphin
 bus own org.kde.dolphin.*
 bus own org.freedesktop.FileManager1
-bus talk org.kde.*
+# The other windows. Not more, because whoever may talk to a program for one of its names may
+# also ask it for everything else that it does on the bus.
+bus talk org.kde.dolphin
+bus talk org.kde.dolphin.*
 bus talk org.freedesktop.Notifications
