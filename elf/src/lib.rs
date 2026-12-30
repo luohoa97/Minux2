@@ -1,13 +1,21 @@
-//! Reads statically linked x86-64 ELF programs.
+//! Reads x86-64 ELF programs with a fixed address, and the shared libraries that a program
+//! loads by itself.
 //!
 //! A program file is untrusted input. [`Elf::parse`] checks everything the
-//! loader relies on, so a loader can use the result without more checks.
+//! loader relies on, so a loader can use the result without more checks. The same goes for
+//! [`Library::parse_start`], but only for where its segments are, not for what is in them.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate std;
+
+mod library;
+
 use abi::FRAME_SIZE;
 use core::ops::Range;
+pub use library::{Library, Part};
 
 /// Where a program may be loaded. The first pages stay unmapped to catch null
 /// pointers, and everything above is left for the stack.
@@ -20,6 +28,9 @@ const MAX_PROGRAM_HEADERS: usize = 16;
 
 const SEGMENT_LOAD: u32 = 1;
 const SEGMENT_INTERPRETER: u32 = 3;
+/// What kind of file it is.
+const FIXED: u16 = 2;
+const MOVABLE: u16 = 3;
 const EXECUTE: u32 = 1;
 const WRITE: u32 = 2;
 
@@ -94,25 +105,11 @@ impl<'a> Elf<'a> {
 
     /// The same with only the start of a file of that size. All headers must be in there.
     pub fn parse_start(file: &'a [u8], file_size: u64) -> Result<Self, ElfError> {
-        let header = file.get(..FILE_HEADER_SIZE).ok_or(ElfError::Truncated)?;
-        // Magic number, 64-bit, little-endian, version 1.
-        let supported = header[..7] == *b"\x7fELF\x02\x01\x01"
-            && u16_at(header, 16) == 2 // fixed load address
-            && u16_at(header, 18) == 0x3e // x86-64
-            && u16_at(header, 54) as usize == PROGRAM_HEADER_SIZE;
-        let count = u16_at(header, 56) as usize;
-        if !supported || count > MAX_PROGRAM_HEADERS {
-            return Err(ElfError::Unsupported);
-        }
-        let headers = bytes(
-            file,
-            u64_at(header, 32),
-            (count * PROGRAM_HEADER_SIZE) as u64,
-        )?;
+        let headers = program_headers(file, FIXED)?;
         let elf = Self {
             file_size,
             headers,
-            entry: u64_at(header, 24),
+            entry: u64_at(file, 24),
         };
 
         let mut previous_end = 0;
@@ -121,7 +118,7 @@ impl<'a> Elf<'a> {
             if u32_at(header, 0) == SEGMENT_INTERPRETER {
                 return Err(ElfError::NotStatic);
             }
-            let Some(segment) = segment(file_size, header)? else {
+            let Some(segment) = segment(file_size, header, LOAD_RANGE)? else {
                 continue;
             };
             let pages = segment.pages();
@@ -151,14 +148,31 @@ impl<'a> Elf<'a> {
             .0
             .iter()
             // `parse` already rejected files where this fails.
-            .filter_map(move |header| segment(file_size, header).ok().flatten())
+            .filter_map(move |header| segment(file_size, header, LOAD_RANGE).ok().flatten())
     }
+}
+
+/// Checks the header of a file, and returns those of its segments.
+fn program_headers(file: &[u8], file_kind: u16) -> Result<&[u8], ElfError> {
+    let header = file.get(..FILE_HEADER_SIZE).ok_or(ElfError::Truncated)?;
+    // Magic number, 64-bit, little-endian, version 1.
+    let supported = header[..7] == *b"\x7fELF\x02\x01\x01"
+        && u16_at(header, 16) == file_kind
+        && u16_at(header, 18) == 0x3e // x86-64
+        && u16_at(header, 54) as usize == PROGRAM_HEADER_SIZE;
+    let count = u16_at(header, 56) as usize;
+    if !supported || count > MAX_PROGRAM_HEADERS {
+        return Err(ElfError::Unsupported);
+    }
+    let length = (count * PROGRAM_HEADER_SIZE) as u64;
+    bytes(file, u64_at(header, 32), length)
 }
 
 /// Reads one program header. Returns nothing if it isn't loaded into memory.
 fn segment(
     file_size: u64,
     header: &[u8; PROGRAM_HEADER_SIZE],
+    range: Range<u64>,
 ) -> Result<Option<Segment>, ElfError> {
     let size = u64_at(header, 40);
     if u32_at(header, 0) != SEGMENT_LOAD || size == 0 {
@@ -167,7 +181,7 @@ fn segment(
     let address = u64_at(header, 16);
     let (offset, length) = (u64_at(header, 8), u64_at(header, 32));
     let end = address.checked_add(size).ok_or(ElfError::BadSegment)?;
-    if length > size || address < LOAD_RANGE.start || end > LOAD_RANGE.end {
+    if length > size || address < range.start || end > range.end {
         return Err(ElfError::BadSegment);
     }
     let flags = u32_at(header, 4);
@@ -347,7 +361,7 @@ mod proofs {
     fn accepted_segments_are_safe_to_load() {
         let file_size: u64 = kani::any();
         let header: [u8; PROGRAM_HEADER_SIZE] = kani::any();
-        if let Ok(Some(segment)) = segment(file_size, &header) {
+        if let Ok(Some(segment)) = segment(file_size, &header, LOAD_RANGE) {
             kani::cover!(segment.length == 8);
             assert!(segment.address >= LOAD_RANGE.start);
             assert!(segment.address + segment.size <= LOAD_RANGE.end);

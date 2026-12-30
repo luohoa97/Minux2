@@ -333,7 +333,7 @@ pub(crate) fn find(name: &Name) -> Result<Option<Kind>, Failure> {
     }
 }
 
-fn look_up(name: &Name) -> Result<Option<Kind>, Failure> {
+pub(crate) fn look_up(name: &Name) -> Result<Option<Kind>, Failure> {
     let found = FILES.with(|files| {
         // The innermost mount.
         let mounts = files.iter().flatten().filter_map(|entry| match entry {

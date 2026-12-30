@@ -9,7 +9,7 @@
 use abi::Error;
 use core::ffi::{c_char, c_int, c_void};
 use minux_libc::{
-    compositor::use_compositor, files::keep_none, internet::use_network,
+    compositor::use_compositor, files::keep_none, internet::use_network, libraries,
     processes::share_compositor, rights, screen, terminal::use_terminal, threads,
 };
 use rt::{
@@ -70,6 +70,11 @@ fn start(argument: u64) -> Result<Error, Error> {
     keep_none();
     if let Ok(grant) = capability(NETWORK) {
         use_network(Endpoint(grant));
+    }
+    // SAFETY: there is still only one thread.
+    if unsafe { libraries::load() }.is_err() {
+        // What a shell says about a program that can't start.
+        rt::exit(127);
     }
     if is_service {
         go_home();
