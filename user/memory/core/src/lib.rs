@@ -307,6 +307,15 @@ impl<const PIECES: usize> Pool<PIECES> {
         }
     }
 
+    /// How many pieces an account has itself, without those opened with it. None if there is
+    /// no such account.
+    pub fn held(&self, name: Name) -> Option<u32> {
+        self.account(name)?;
+        let place = name.place();
+        let is_its = |piece: &&Piece| matches!(piece, Piece::Used { account, .. } if usize::from(*account) == place);
+        Some(self.pieces[..self.count].iter().filter(is_its).count() as u32)
+    }
+
     pub fn usage(
         &mut self,
         name: Name,

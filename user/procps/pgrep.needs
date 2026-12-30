@@ -1,0 +1,7 @@
+# Only what the same shell started. It can't do anything to that.
+program procps
+console
+memory
+processes
+# Only a file with a number in it.
+arguments pgrep: -gGOpPstuUqrd -F=read --pidfile=read text

@@ -200,11 +200,13 @@ fn keeps_paths_inside() {
 #[test]
 fn makes_menu_entries() {
     let own = "[Other]\nName=no\n[Desktop Entry]\nName=The Cube\nExec=rm -r /\nIcon=/etc/x\n\
-        Comment=a\u{202e}b\nName=Again\nHidden=true\nCategories=Game;\n[Desktop Action a]\n\
+        Comment=a\u{202e}b\nName=Again\nHidden=true\nCategories=Game;\n\
+        MimeType=text/html;\n[Desktop Action a]\n\
         GenericName=no\n";
     assert_eq!(
         entry("cube", own, Some("/x/cube.png")),
         "[Desktop Entry]\nType=Application\nName=The Cube\nCategories=Game;\n\
+        MimeType=text/html;\n\
         Icon=/x/cube.png\nExec=cube\nTerminal=false\n"
     );
     assert!(entry("cube", "", None).contains("\nName=cube\n"));

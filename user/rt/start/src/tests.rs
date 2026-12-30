@@ -178,6 +178,10 @@ fn reads_needs() {
     assert!(!Needs::parse("picker").unwrap().picker_only_reads);
     let reads = Needs::parse("picker read").unwrap();
     assert!(reads.picker && reads.picker_only_reads);
+    assert!(!reads.picker_for_paths);
+    let paths = Needs::parse("picker paths").unwrap();
+    assert!(paths.picker && paths.picker_for_paths && !paths.picker_only_reads);
+    assert!(paths.for_download().picker_for_paths);
     assert_eq!(Needs::parse("picker all"), Err(1));
     assert!(!needs.gpu && Needs::parse("gpu").unwrap().gpu);
     assert_eq!(Needs::parse("gpu all"), Err(1));
@@ -359,13 +363,14 @@ fn finds_directories_for_tree() {
 
 #[test]
 fn limits_downloads() {
-    let all = "window\nservices\nprograms\nend\nrestart\npower\naccounts\nlog-out\npermissions\nlauncher\ngpu\nsound\n\
+    let all = "window\nservices\nprograms\nprocesses end\nend\nrestart\npower\naccounts\nlog-out\npermissions\nlauncher\ngpu\nsound\n\
         terminal\nshell\nbus own org.minux.A\npicker\nnetwork internet\ndirectory\narguments cat: read\ndirectory ~/Documents\n\
         file ~/.config/list\ndirectory /etc\ndirectory ~/Pictures/Two words\ndirectory /usr/share/fonts\n\
         directory /usr/share/../../var\ndirectory /usr/shared";
     let needs = Needs::parse(all).unwrap().for_download();
     assert!(needs.window && needs.console && needs.sound && needs.picker);
     assert!(!needs.services && !needs.programs && !needs.end && !needs.restart);
+    assert!(!needs.processes && !needs.ends_processes);
     assert!(
         !needs.power
             && !needs.accounts
@@ -452,4 +457,26 @@ fn hides_no_directory() {
     assert_eq!(home.wants().next().unwrap().to_string(), "directory ~");
     let needs = Needs::parse("network all").unwrap().for_download();
     assert_eq!(needs.wants().count(), 0);
+}
+
+/// Their arguments are patterns, even if there's a file with that name.
+#[test]
+fn finds_no_files_in_patterns() {
+    let pgrep = include_str!("../../../procps/pgrep.needs");
+    let pkill = include_str!("../../../procps/pkill.needs");
+    for (line, expected) in [
+        ("pkill yes", ""),
+        ("pkill -9 -f sleep", ""),
+        ("pkill -u me -x yes", ""),
+        ("pkill -F a", "a Read"),
+        ("pkill --pidfile=a yes", "a Read"),
+        ("pgrep -a yes", ""),
+        ("pgrep -d , -F a", "a Read"),
+    ] {
+        let needs = if line.contains("pkill") { pkill } else { pgrep };
+        assert_eq!(files_of(needs, line), expected, "{line}");
+    }
+    let (pgrep, pkill) = (Needs::parse(pgrep).unwrap(), Needs::parse(pkill).unwrap());
+    assert!(pgrep.processes && !pgrep.ends_processes && !pgrep.end);
+    assert!(pkill.processes && pkill.ends_processes);
 }

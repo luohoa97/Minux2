@@ -148,3 +148,18 @@ fn what_others_use_comes_back_later() {
     assert_eq!(pool.take(b, 0, clear), Err(Refusal::NothingLeft));
     assert_eq!(pool.take(b, 0, always), Ok(shared));
 }
+
+/// Whoever looks at an account sees what it has itself, and nothing once it's gone.
+#[test]
+fn says_what_an_account_holds() {
+    let mut pool = pool(4);
+    let a = pool.open(Opener::Root, NO_LIMIT).unwrap();
+    let b = pool.open(Opener::Account(a), NO_LIMIT).unwrap();
+    assert_eq!(pool.held(a), Some(0));
+    pool.take(a, 0, always).unwrap();
+    pool.take(b, 0, always).unwrap();
+    pool.take(b, 0, always).unwrap();
+    assert_eq!((pool.held(a), pool.held(b)), (Some(1), Some(2)));
+    pool.end(Opener::Account(a), b, always).unwrap();
+    assert_eq!((pool.held(a), pool.held(b)), (Some(1), None));
+}
