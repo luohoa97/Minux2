@@ -164,6 +164,13 @@ Each proof starts from any valid state and shows that one operation is correct a
 | Making an object only takes unused frames from its own region | 8 frames |
 | Resetting a region destroys exactly what is in it, only if nothing outside needs it, and makes every old capability to it useless | 8 frames |
 | Any handle a program passes finds nothing, or a live object of the right kind that its table names, with the rights and badge stored there | 8 frames, 4 handles |
+| Whatever address a program uses, it reaches nothing, or memory made for programs that was mapped there, or a device, the screen or a file that was mapped there. It never reaches a page table, a thread, a table of capabilities, unused memory or the kernel's half, and can't write to what it may execute | 8 frames that objects are made of, tables of real size with any contents, all addresses |
+| Mapping, changing, moving or unmapping a page changes what that program reaches there, and nothing else that any program reaches | The same |
+| A program can only map memory with a capability to it, and only ever write there if that capability allowed it | 8 frames, 4 handles |
+| Every page and page table in an address space counts as one user of its memory, so the memory can't become something else while a page leads to it | 8 frames, tables of real size |
+| The kernel reads a program's memory only where the program could read it itself | The same |
+| What the kernel maps for itself stays out of every program's reach | The same |
+| Emptying an address space removes every page and table in it, and lets go of each exactly once | Tables with 2 entries |
 | A call only reaches a thread receiving on that endpoint, with the badge from the caller's capability | 3 threads |
 | A reply only reaches the thread that called this server, and only once | 3 threads |
 | Notification bits only reach a thread waiting for that notification, and none are lost | 3 threads |
@@ -177,7 +184,9 @@ Each proof starts from any valid state and shows that one operation is correct a
 | Sleeping, waking up and starting threads never gets a thread further ahead than a fixed limit, and a new thread is as urgent as its maker | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
-The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+
+For page tables, that leaves a few things to trust: that the CPU reads them as its manual says, which the proofs spell out in `reach` in `kcore/src/space.rs`, that `kernel` fills new tables with zeros and flushes what CPUs remember of a page before it lets go of the memory, and which addresses it takes for devices, the screen and files. A device with direct memory access can still reach all memory, so whoever drives one is trusted like the kernel.
 
 ## Easton
 
