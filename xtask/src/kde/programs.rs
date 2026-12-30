@@ -23,6 +23,8 @@ const LIBRARIES: &[Package] = &[
         path: "pool/main/libz/libzstd/libzstd_1.6.0+dfsg.orig.tar.xz",
         sha256: "48a893bf7b1a2e216a1d6710604ffd447d1d5b7b857da50fd347f70f5d6cd204",
         settings: &[
+            // Its own settings for the linker break the test for this.
+            "CMAKE_HAVE_LIBC_PTHREAD=ON",
             "ZSTD_BUILD_PROGRAMS=OFF",
             "ZSTD_BUILD_SHARED=OFF",
             "ZSTD_BUILD_TESTS=OFF",
@@ -80,6 +82,9 @@ const LIBRARIES: &[Package] = &[
         path: "pool/main/t/tiff/tiff_4.7.2.orig.tar.bz2",
         sha256: "c5086d8f7c5ba51ca98241f24a8bd1cb66218c399077aeccbf6a236cf3152acc",
         settings: &[
+            // Rare inside pictures, and every program would have to find them too.
+            "lzma=OFF",
+            "zstd=OFF",
             "tiff-contrib=OFF",
             "tiff-docs=OFF",
             "tiff-tests=OFF",
@@ -248,6 +253,7 @@ const PROGRAMS: &[Program] = &[
             sha256: "e929ad9dd8aeebb9c6269dbde523b80a7aeedb853855eb326e28fc3f9e6d71c2",
             settings: &[
                 "ENABLE_PCH=OFF",
+                "MINUX_FIND=QuickWidgets",
                 "MINUX_SKIP=apps/kwrite;addons/backtracebrowser;addons/cmake-tools;addons/compiler-explorer;addons/eslint;addons/externaltools;addons/filebrowser;addons/format;addons/gdbplugin;addons/git-blame;addons/kate-ctags;addons/katebuild-plugin;addons/kategpgplugin;addons/katesql;addons/konsole;addons/lspclient;addons/preview;addons/project;addons/rbql;addons/replicode;addons/template;addons/textfilter",
             ],
         },

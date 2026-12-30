@@ -188,7 +188,9 @@ function(minux_plugins)
     file(CONFIGURE OUTPUT "${source}" CONTENT "${code}static bool registered = [] {\n${body}    return true;\n}();\n" @ONLY)
     foreach(program ${MINUX_PROGRAMS})
         target_sources(${program} PRIVATE "${source}" "${MINUX_GLUE}/bus.cpp" "${MINUX_GLUE}/../../lxqt/glue/messages.c")
-        target_link_libraries(${program} PRIVATE KF6::CoreAddons Qt6::DBus ${objects}
+        # `target_link_libraries` would have to be written the way each program writes it.
+        set_property(TARGET ${program} APPEND PROPERTY LINK_LIBRARIES
+            KF6::CoreAddons Qt6::DBus ${objects}
             -Wl,--wrap=_ZNK15QDBusConnection9interfaceEv
             # Two libraries of KDE carry their own copy of the same little helper.
             -Wl,-z,muldefs
