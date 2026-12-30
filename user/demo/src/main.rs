@@ -7,6 +7,7 @@ mod files;
 mod memory;
 mod network;
 mod sound;
+mod speed;
 
 use abi::{Error, kind};
 use core::num::NonZeroU32;
@@ -54,6 +55,7 @@ fn main(what: usize) -> u64 {
         21 => files::write_until_the_end(),
         22 => memory::use_everything(),
         23 => stay_busy(),
+        24 => speed::measure(),
         _ => None,
     };
     result.is_none().into()

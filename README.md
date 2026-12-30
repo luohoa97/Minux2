@@ -83,6 +83,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/system/` | The command [`system`](#updating-from-inside), which gets new versions of the whole system. What is on the disk that Minux starts from is in `core/`, and what is in a container image in `image/`, both with unit tests that run on your computer. The build uses them too |
 | `user/updates/` | The service that checks those versions and puts them on the disk. Nothing else may change the boot menu |
 | `user/hatpak/` | The command [`hatpak`](#hatpaks), which installs programs. What the files and repositories look like is in `core/`, with unit tests that run on your computer |
+| `user/shani/` | SHA-256 with the CPU's own instructions, for the checks of `/usr` |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/tpm/` | The driver for the TPM, which keeps secrets for encrypted homes. What it says to the chip is in `core/`, with unit tests that run on your computer against `swtpm` |
 | `user/netcard/` | The driver for the network card, which only moves packets |
@@ -606,7 +607,7 @@ sudo mount /dev/mapper/home /media
 
 It takes more work than a plain home. On an emulated CPU, which has to do the encryption step by step, writing and saving 4 MB takes about four times as long, and 50 small files about three times. A real CPU has instructions for it: there, the encryption alone does about 350 MB in a second. `cargo xtask test home-encrypted` measures it, in its log in `target/images/`.
 
-The driver in `user/disk/` only moves blocks, and runs once per disk. A disk reads and writes memory by itself, and there is no IOMMU to limit it, so that driver is as trusted as the kernel. Init resets the disk before it frees the memory of a driver that crashed.
+The driver in `user/disk/` only moves blocks, and runs once per disk. The disk can have up to 21 requests at the same time, in any order, but never two about the same blocks if one of them writes. A flush first waits for all of them. The file service uses that through `user/rt/src/disk.rs`: it reads 128 KB around each block that it wants, further ahead when someone reads on, and writes up to 128 KB with one request. Nothing in there is about virtio, so a driver for another kind of disk can answer the same calls. `cargo xtask speed` measures how fast files are. A disk reads and writes memory by itself, and there is no IOMMU to limit it, so that driver is as trusted as the kernel. Init resets the disk before it frees the memory of a driver that crashed.
 
 
 - About 16 MB for changes in memory, 4096 files and directories, and 32 programs at a time. One program can use all of that up.

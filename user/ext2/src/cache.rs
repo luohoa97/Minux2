@@ -43,6 +43,8 @@ pub struct Slot {
     /// Whether the disk doesn't have this yet, and why.
     changed: Option<Kind>,
     before: Before,
+    /// Whether it still has to go from the journal to its place.
+    waits: bool,
     pub(crate) data: Block,
 }
 
@@ -66,8 +68,13 @@ impl Slot {
         used: 0,
         changed: None,
         before: Before::Same,
+        waits: false,
         data: [0; BLOCK],
     };
+
+    fn is_for_journal(&self) -> bool {
+        self.changed.is_some_and(|kind| kind != Kind::Data)
+    }
 
     /// Whether another block can have the room.
     fn is_free(&self) -> bool {
@@ -154,6 +161,7 @@ impl<'a, D: Disk> Cache<'a, D> {
                         used: 0,
                         changed,
                         before: Before::IsCopy,
+                        waits: false,
                         data,
                     };
                     Before::Copied(copy as u16)
@@ -216,7 +224,7 @@ impl<'a, D: Disk> Cache<'a, D> {
     /// Everything that changed and isn't data, with the number of the block.
     pub fn for_journal(&mut self) -> (&mut D, impl Iterator<Item = (u32, &mut Block)>) {
         let slots = self.slots.iter_mut();
-        let changed = slots.filter(|slot| slot.changed.is_some_and(|kind| kind != Kind::Data));
+        let changed = slots.filter(|slot| slot.is_for_journal());
         let blocks = changed.map(|slot| (slot.block - 1, &mut slot.data));
         (&mut self.disk, blocks)
     }
@@ -257,13 +265,46 @@ impl<'a, D: Disk> Cache<'a, D> {
     }
 
     pub fn write_kind(&mut self, kind: Kind) -> Result<(), Broken> {
+        self.write_some(
+            |slot| slot.changed == Some(kind),
+            |slot| slot.changed = None,
+        )
+    }
+
+    /// Writes what the journal has to its places. It all stays marked as changed.
+    pub fn write_back(&mut self) -> Result<(), Broken> {
         for slot in self.slots.iter_mut() {
-            if slot.changed == Some(kind) {
-                self.disk.write(slot.block - 1, &slot.data)?;
-                slot.changed = None;
+            slot.waits = slot.is_for_journal();
+        }
+        self.write_some(|slot| slot.waits, |slot| slot.waits = false)
+    }
+
+    /// Writes all slots that are `wanted`, which they mustn't be any more after `finish`.
+    fn write_some(
+        &mut self,
+        wanted: impl Fn(&Slot) -> bool,
+        finish: impl Fn(&mut Slot),
+    ) -> Result<(), Broken> {
+        loop {
+            let mut some = [0u16; 256];
+            let mut count = 0;
+            let slots = self.slots.iter().enumerate();
+            for (i, _) in slots.filter(|(_, slot)| wanted(slot)).take(some.len()) {
+                some[count] = i as u16;
+                count += 1;
+            }
+            if count == 0 {
+                return Ok(());
+            }
+            let some = &mut some[..count];
+            some.sort_unstable_by_key(|i| self.slots[usize::from(*i)].block);
+            let blocks = some.iter().map(|i| &self.slots[usize::from(*i)]);
+            let mut blocks = blocks.map(|slot| (slot.block - 1, &slot.data));
+            self.disk.write_many(&mut blocks)?;
+            for i in some {
+                finish(&mut self.slots[usize::from(*i)]);
             }
         }
-        Ok(())
     }
 
     /// Ends an operation that worked.

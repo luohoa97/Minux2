@@ -57,6 +57,9 @@ const INODES: u32 = 1024;
 /// How many blocks get their room at once.
 const PART: u32 = 16;
 
+/// How many blocks to read or write at once. The file service takes no more than that.
+const AT_ONCE: u32 = 16;
+
 /// The disk in a container.
 pub struct Container<S> {
     storage: S,
@@ -64,6 +67,11 @@ pub struct Container<S> {
     blocks: u32,
     /// Which parts surely have room, one bit for each.
     ready: Vec<u8>,
+    /// What it read ahead, already decrypted, and which blocks that are.
+    ahead: Vec<u8>,
+    ahead_of: Range<u32>,
+    /// The last block that someone read.
+    last: Option<u32>,
 }
 
 impl<S: Storage> Container<S> {
@@ -77,6 +85,9 @@ impl<S: Storage> Container<S> {
             contents,
             blocks,
             ready: vec![0; blocks.div_ceil(PART).div_ceil(8) as usize],
+            ahead: Vec::new(),
+            ahead_of: 0..0,
+            last: None,
         })
     }
 
@@ -95,6 +106,8 @@ impl<S: Storage> Container<S> {
     /// aren't zeros any more, so those that were can be told apart.
     fn fill(&mut self, part: u32) -> Result<(), Failure> {
         let blocks = part * PART..((part + 1) * PART).min(self.blocks);
+        // Those zeros don't mean the same any more.
+        self.ahead_of = 0..0;
         let place = self.contents.place(blocks.start);
         let mut data = vec![0; blocks.len() * BLOCK];
         self.storage.read(place, &mut data)?;
@@ -126,11 +139,44 @@ impl<S: Storage> Container<S> {
         }
         Ok(())
     }
+
+    /// Reads this block and those after it at once.
+    fn read_ahead(&mut self, block: u32) -> Result<(), Failure> {
+        self.ahead_of = 0..0;
+        let blocks = block..self.blocks.min(block + AT_ONCE);
+        self.ahead.resize(blocks.len() * BLOCK, 0);
+        self.storage
+            .read(self.contents.place(block), &mut self.ahead)?;
+        let (all, _) = self.ahead.as_chunks_mut::<BLOCK>();
+        for (block, data) in blocks.clone().zip(all) {
+            self.contents.decrypt(block, data);
+        }
+        self.ahead_of = blocks;
+        Ok(())
+    }
+
+    /// Writes blocks in a row that are encrypted already.
+    fn write_run(&mut self, first: u32, data: &mut Vec<u8>) -> Result<(), Broken> {
+        if !data.is_empty() {
+            let place = self.contents.place(first);
+            self.storage.write(place, data).map_err(|_| Broken)?;
+            data.clear();
+        }
+        Ok(())
+    }
 }
 
 impl<S: Storage> Disk for Container<S> {
     fn read(&mut self, block: u32, data: &mut Block) -> Result<(), Broken> {
         let place = self.check(block)?;
+        let reads_on = self.last.is_some_and(|last| block == last + 1);
+        self.last = Some(block);
+        // If it can't read them all, it may still work for this one.
+        if self.ahead_of.contains(&block) || reads_on && self.read_ahead(block).is_ok() {
+            let at = (block - self.ahead_of.start) as usize * BLOCK;
+            data.copy_from_slice(&self.ahead[at..][..BLOCK]);
+            return Ok(());
+        }
         self.storage.read(place, data).map_err(|_| Broken)?;
         self.contents.decrypt(block, data);
         Ok(())
@@ -138,9 +184,33 @@ impl<S: Storage> Disk for Container<S> {
 
     fn write(&mut self, block: u32, data: &Block) -> Result<(), Broken> {
         let place = self.check(block)?;
+        self.ahead_of = 0..0;
         let mut data = *data;
         self.contents.encrypt(block, &mut data);
         self.storage.write(place, &data).map_err(|_| Broken)
+    }
+
+    fn write_many(
+        &mut self,
+        blocks: &mut dyn Iterator<Item = (u32, &Block)>,
+    ) -> Result<(), Broken> {
+        self.ahead_of = 0..0;
+        let mut run = Vec::with_capacity(AT_ONCE as usize * BLOCK);
+        let mut first = 0;
+        for (block, data) in blocks {
+            self.check(block)?;
+            let count = (run.len() / BLOCK) as u32;
+            if block != first + count || count == AT_ONCE {
+                self.write_run(first, &mut run)?;
+            }
+            if run.is_empty() {
+                first = block;
+            }
+            let mut data = *data;
+            self.contents.encrypt(block, &mut data);
+            run.extend_from_slice(&data);
+        }
+        self.write_run(first, &mut run)
     }
 
     fn flush(&mut self) -> Result<(), Broken> {
