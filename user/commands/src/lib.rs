@@ -105,9 +105,12 @@ pub enum HatpakAction<'a> {
         /// Don't ask.
         #[arg(short, long)]
         yes: bool,
-        /// A .hatpak file, its https:// address, or a name from your repositories.
-        #[arg(value_name = "FILE|ADDRESS|NAME")]
+        /// A .hatpak file, its https:// address, a program from your repositories, or one of
+        /// those repositories.
+        #[arg(value_name = "FILE|ADDRESS|PROGRAM|REPOSITORY")]
         what: &'a str,
+        /// Which program, after a repository.
+        program: Option<&'a str>,
     },
     /// Show what is in a .hatpak file, without installing it.
     Show {
@@ -145,16 +148,20 @@ pub enum HatpakAction<'a> {
 
 #[derive(Debug, PartialEq, Subcommand)]
 pub enum RemoteAction<'a> {
-    /// Add a repository.
+    /// Add a repository, or give one that you have another name.
     Add {
+        /// What you want to call it.
+        name: &'a str,
         /// Its https:// address.
         address: &'a str,
     },
-    /// Forget a repository. Programs from it stay, and get no more updates.
+    /// Forget a repository, once nothing from it is installed.
     Remove {
-        /// Its https:// address.
-        address: &'a str,
+        /// Its name, or its https:// address.
+        name: &'a str,
     },
+    /// Show your repositories.
+    List,
 }
 
 /// Shows what downloaded programs may do, or forgets that.
@@ -283,6 +290,14 @@ commands! {
         (
             "__fish_seen_subcommand_from update remove; and not __fish_seen_subcommand_from remote",
             r"(command hatpak list | string split -m 1 -f 1 \t)",
+        ),
+        (
+            "__fish_seen_subcommand_from install; and __fish_is_nth_token 2",
+            r"(command hatpak remote | string replace -r '\t.*?\t' \t)",
+        ),
+        (
+            "__fish_seen_subcommand_from remote; and __fish_seen_subcommand_from remove",
+            r"(command hatpak remote | string replace -r '\t.*?\t' \t)",
         ),
     ];
     User<'a>, &[(
