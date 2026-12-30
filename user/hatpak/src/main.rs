@@ -1029,7 +1029,10 @@ fn wants(needs: &str) -> String {
     let words = needs.wants().map(|want| match want {
         Want::Network(Network::Internet) => "the internet".into(),
         Want::Network(_) => "the hosts in its arguments".into(),
-        Want::Directory(path) => format!("~/{path}"),
+        Want::Directory { path, only_read } => {
+            let read = if only_read { " (only to read)" } else { "" };
+            format!("~/{path}{read}")
+        }
         Want::Gpu => "the graphics card".into(),
     });
     words.collect::<Vec<_>>().join(", ")

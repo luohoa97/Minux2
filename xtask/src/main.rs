@@ -5459,6 +5459,47 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // Who only asked to read a directory can't change it after a yes.
+        name: "weston-permission-read",
+        slow: true,
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Keys(
+                "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc c a t spc slash u s r slash b i n slash t e e spc shift-dot spc t e e ret",
+            ),
+            Keys(
+                "e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d spc r e a d apostrophe spc shift-backslash spc t e e spc c a t dot n e e d s spc shift-dot spc t e e dot n e e d s ret",
+            ),
+            Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l ret"),
+            Pixel(678, 458, 0x1a_1a_1a),
+            Keys("tab ret"),
+            Terminal(489, 159, "yes\n"),
+            Keys(
+                "c l e a r semicolon spc e c h o spc n o spc shift-backslash spc dot slash t e e spc shift-d slash l ret",
+            ),
+            // The same file as `cat`, which is Toybox, so the yes counts for it too.
+            Terminal(489, 159, "tee: D/l: Permission denied\nno\n"),
+            Keys(
+                "c l e a r semicolon spc c a t spc shift-d slash l semicolon spc p e r m i s s i o n s ret",
+            ),
+            Terminal(
+                489,
+                159,
+                "yes\ncat     yes     ~/cat   ~/D (only to read)\n",
+            ),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         // One yes to the home is one to all directories in there, but not to hidden ones.
         name: "weston-permission-home",
         slow: true,
