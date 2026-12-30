@@ -136,7 +136,7 @@ env XDG_CACHE_HOME ~/.cache/plasma
 env XDG_DATA_HOME ~/.local/plasma/share
 env XDG_STATE_HOME ~/.local/plasma/state
 env LOG_NAME plasmashell
-log
+env QT_LOGGING_RULES kf.svg*.warning=false
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME kde
 env QT_QUICK_BACKEND software

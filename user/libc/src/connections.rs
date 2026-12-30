@@ -815,7 +815,12 @@ pub extern "C" fn listen_alone(_: *mut c_void) -> *mut c_void {
 
 /// Whether [`listen_alone`] has to start now, because there will be more threads.
 pub fn needs_thread() -> bool {
-    LISTENING.with(|this| this.is_some()) && !IS_ALONE.swap(true, Ordering::Relaxed)
+    LISTENING.with(|this| this.is_some()) && !IS_ALONE.load(Ordering::Relaxed)
+}
+
+/// Says that [`listen_alone`] has its thread.
+pub fn has_thread() {
+    IS_ALONE.store(true, Ordering::Relaxed);
 }
 
 /// Takes notice of what other programs did, without waiting much.

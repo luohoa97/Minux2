@@ -161,7 +161,11 @@ pub fn parts() -> Result<Parts> {
     ] {
         let mut files = below(&format!("{to}/"), entries(&from)?);
         // The same as pictures for each size, 15 MB.
-        files.retain(|entry| !entry.path.starts_with("share/icons/breeze_cursors/cursors/"));
+        files.retain(|entry| {
+            !entry
+                .path
+                .starts_with("share/icons/breeze_cursors/cursors/")
+        });
         usr.push(Entry {
             path: to.to_owned(),
             contents: None,

@@ -558,10 +558,11 @@ unsafe extern "C" fn pthread_create(
         None => (DEFAULT_STACK, false),
     };
     let _lock = hold();
-    if connections::needs_thread()
-        && start(connections::listen_alone, null_mut(), DEFAULT_STACK, true).is_err()
-    {
-        return EAGAIN;
+    if connections::needs_thread() {
+        match start(connections::listen_alone, null_mut(), DEFAULT_STACK, true) {
+            Ok(_) => connections::has_thread(),
+            Err(_) => return EAGAIN,
+        }
     }
     match start(function, argument, stack, is_detached) {
         Ok(thread) => {
