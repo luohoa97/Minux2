@@ -1066,7 +1066,15 @@ mod tests {
             };
             let kept = missing.leave_out(kde::SERVICES).unwrap();
             let count = |text: &str| text.lines().filter(|l| l.starts_with("service ")).count();
-            assert_eq!(count(&kept) + 1, count(kde::SERVICES), "{name}");
+            // One program can be several services.
+            let programs = kde::SERVICES
+                .lines()
+                .filter_map(|l| l.strip_prefix("program "));
+            let gone = programs
+                .filter(|program| long_name(program) == name)
+                .count();
+            assert_ne!(gone, 0, "{name}");
+            assert_eq!(count(&kept) + gone, count(kde::SERVICES), "{name}");
         }
         // An older KWin crashes with these.
         let settings = NEED_LIBRARY.iter().map(|&(of, _, setting)| (of, setting));
