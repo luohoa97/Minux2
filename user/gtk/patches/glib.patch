@@ -1,3 +1,67 @@
+diff --git a/gio/gdesktopappinfo.c b/gio/gdesktopappinfo.c
+index 608de9c..ce29993 100644
+--- a/gio/gdesktopappinfo.c
++++ b/gio/gdesktopappinfo.c
+@@ -152,6 +152,9 @@ typedef struct
+   GHashTable                 *mime_tweaks;
+   GHashTable                 *memory_index;
+   GHashTable                 *memory_implementations;
++#ifdef __minux__
++  guint64                     seen;
++#endif
+ } DesktopFileDir;
+ 
+ static GPtrArray      *desktop_file_dirs = NULL;
+@@ -1620,6 +1623,30 @@ desktop_file_dir_get_implementations (DesktopFileDir  *dir,
+ 
+ /* Lock/unlock and global setup API {{{2 */
+ 
++#ifdef __minux__
++/* Nothing says when a file changes, so this stands for the state of what was read. The
++ * directory's time isn't enough: it's in whole seconds, and stays when a file in it changes. */
++static guint64
++desktop_file_dir_state (DesktopFileDir *dir)
++{
++  static const gchar * const names[] = { "", "mimeapps.list", "mimeinfo.cache" };
++  guint64 state = 0;
++  gsize i;
++
++  for (i = 0; i < G_N_ELEMENTS (names); i++)
++    {
++      gchar *path = g_build_filename (dir->path, names[i], NULL);
++      GStatBuf info;
++
++      if (g_stat (path, &info) == 0)
++        state = state * 31 + (guint64) info.st_mtime * 1000003 + (guint64) info.st_size + 1;
++      state *= 31;
++      g_free (path);
++    }
++  return state;
++}
++#endif
++
+ static void
+ desktop_file_dirs_lock (void)
+ {
+@@ -1672,6 +1699,18 @@ desktop_file_dirs_lock (void)
+       desktop_file_dirs_config_dir = user_config_dir;
+     }
+ 
++#ifdef __minux__
++  for (i = 0; i < desktop_file_dirs->len; i++)
++    {
++      DesktopFileDir *dir = g_ptr_array_index (desktop_file_dirs, i);
++      guint64 state = desktop_file_dir_state (dir);
++
++      if (dir->is_setup && dir->seen != state)
++        desktop_file_dir_reset (dir);
++      dir->seen = state;
++    }
++#endif
++
+   for (i = 0; i < desktop_file_dirs->len; i++)
+     if (!((DesktopFileDir *) g_ptr_array_index (desktop_file_dirs, i))->is_setup)
+       desktop_file_dir_init (g_ptr_array_index (desktop_file_dirs, i));
 diff --git a/gio/gunixmounts.c b/gio/gunixmounts.c
 index 014c4ef..01f4b5c 100644
 --- a/gio/gunixmounts.c

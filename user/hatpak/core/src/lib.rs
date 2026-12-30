@@ -33,7 +33,7 @@ mod tests;
 
 pub use about::{About, MAX_NAME, is_name, is_text, repository_url};
 pub use archive::{BLOCK, CONTENTS, SIGNATURE, clean_path, header};
-pub use desktop::entry;
+pub use desktop::{entry, types};
 pub use installed::{Installed, NEEDS, Remote};
 pub use list::{Item, List};
 

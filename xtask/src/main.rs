@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 use signed::Statement;
 use start_page::Needs;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     env, fs,
     io::{BufRead, BufReader, Read, Write},
     iter,
@@ -262,6 +262,9 @@ struct Test {
     rust_example: bool,
     /// Whether the fake internet has the programs from [`hatpak::for_tests`].
     hatpaks: bool,
+    /// Which of [our own](hatpak::own_for_tests) are there too, as `https://example.com/NAME.hatpak`.
+    /// They need Qt.
+    own_hatpaks: &'static [&'static str],
     /// The image's own service list. Only for a CD.
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
@@ -314,6 +317,7 @@ impl Test {
         c_example: false,
         rust_example: false,
         hatpaks: false,
+        own_hatpaks: &[],
         services: None,
         cxx_test: false,
         bus_test: false,
@@ -1670,13 +1674,39 @@ const TESTS: &[Test] = &[
     Test {
         name: "lxqt-files",
         options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["featherpad"],
         absolute_mouse: true,
         slow: true,
         services: Some(lxqt::SERVICES),
         steps: &[
             Log("init: launcher is ready"),
-            // The text editor, from the list of all programs.
             Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            // The first favorite is chosen once they're there.
+            Pixel(250, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            // The text editor, which isn't in the image.
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash f e a t h e r p a d dot h a t p a k ret",
+            ),
+            Terminal(
+                280,
+                157,
+                "Installed featherpad 1.6.4. Type featherpad to start it",
+            ),
+            Keys("e x i t ret"),
+            Log("launcher: weston-terminal ended"),
+            // The panel looks for new programs about once a second.
+            Pause(5000),
             Point(14, 784),
             Button(true),
             Button(false),
@@ -1685,7 +1715,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 320, 0x3c_8c_e6),
-            Pixel(52, 321, 0x49_76_a8),
+            Pause(1000),
             Point(108, 321),
             Button(true),
             Button(false),
@@ -1936,6 +1966,10 @@ const TESTS: &[Test] = &[
     Test {
         name: "lxqt-open",
         options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["featherpad"],
         absolute_mouse: true,
         slow: true,
         services: Some(lxqt::SERVICES),
@@ -1951,8 +1985,17 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(280, 157, "> _"),
+            // It isn't in the image. Nothing else opens text, so nobody has to choose it.
             Keys(
-                "e c h o spc o l d spc shift-dot spc shift-d e s k t o p slash n o t e s dot t x t ret",
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash f e a t h e r p a d dot h a t p a k ret",
+            ),
+            Terminal(
+                280,
+                157,
+                "Installed featherpad 1.6.4. Type featherpad to start it",
+            ),
+            Keys(
+                "c l e a r semicolon spc e c h o spc o l d spc shift-dot spc shift-d e s k t o p slash n o t e s dot t x t ret",
             ),
             Pixel(62, 160, 0xef_ef_ef),
             Point(69, 150),
@@ -1981,6 +2024,7 @@ const TESTS: &[Test] = &[
         network: Wire::Fake,
         trusts_fake: true,
         hatpaks: true,
+        own_hatpaks: &["gottet"],
         absolute_mouse: true,
         slow: true,
         services: Some(lxqt::SERVICES),
@@ -2046,16 +2090,15 @@ const TESTS: &[Test] = &[
             Pause(1500),
             Keys("alt-f2"),
             Pixel(640, 384, 0xff_ff_ff),
-            Keys("f e a t h e r"),
+            Keys("a p p e a r"),
             Pause(1500),
             Keys("ret"),
-            Log("launcher: started featherpad"),
+            Log("launcher: started lxqt-config-appearance"),
             Log("launcher: lxqt-runner ended"),
-            Pixel(800, 400, 0xff_ff_ff),
             // It takes no keys right away.
             Pause(2000),
-            Keys("ctrl-q"),
-            Log("launcher: featherpad ended"),
+            Keys("esc"),
+            Log("launcher: lxqt-config-appearance ended"),
             Keys("meta_l-ret"),
             Terminal(280, 157, "> _"),
             // What fish colors can't be read here.
@@ -5613,9 +5656,9 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
     if tests.iter().any(|test| test.hatpaks) {
         let (fish, snake) = (fs::read(built("fish"))?, fs::read(built("snake"))?);
         let mut files = hatpak::for_tests(&fish, &snake)?;
-        // That one needs Qt.
-        if tests.iter().any(|test| test.name == "lxqt-gottet") {
-            files.push(hatpak::own_for_tests("gottet")?);
+        let own = tests.iter().flat_map(|test| test.own_hatpaks);
+        for name in own.collect::<BTreeSet<_>>() {
+            files.push(hatpak::own_for_tests(name)?);
         }
         internet::add_files(files);
     }

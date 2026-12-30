@@ -72,7 +72,8 @@ env XDG_CURRENT_DESKTOP LXQt:labwc
 env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX lxqt-
 env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS /usr/share
+# The page for default programs shows installed ones too.
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME lxqt
 log

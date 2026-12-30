@@ -1,5 +1,5 @@
-//! Builds the everyday programs of the desktop: real ones that others wrote, with the Qt
-//! from [`qt`], and our window that installs more of them.
+//! Builds everyday programs with the Qt from [`qt`]: real ones that others wrote, as `.hatpak`
+//! files, and for the image of LXQt our window that installs them.
 //!
 //! All of them take the same steps. Whatever is different about one is in its line of the
 //! tables here, and in `user/programs/NAME`: what we change in `minux.patch`, and what it
@@ -25,7 +25,17 @@ struct Package {
     settings: &'static [&'static str],
 }
 
-/// What the programs use and nobody else does, in this order.
+impl Package {
+    /// Where the program will find its own files. That's another place for a `.hatpak`.
+    fn prefix(&self) -> &'static str {
+        match HATPAKS.iter().any(|package| package.name == self.name) {
+            true => hatpak_core::APP,
+            false => "/usr",
+        }
+    }
+}
+
+/// What those in [`HATPAKS`] use and nobody else does, in this order.
 const LIBRARIES: &[Package] = &[
     // Finds words that aren't spelled right, for FeatherPad.
     Package {
@@ -65,21 +75,32 @@ const LIBRARIES: &[Package] = &[
     },
 ];
 
-/// Each has the name of its command.
-const PROGRAMS: &[Package] = &[
-    Package {
-        name: "install-hatpak",
-        sources: &[],
-        sha256: "",
-        directory: "",
-        settings: &["-DMINUX_FIND=GuiPrivate;Svg"],
-    },
+/// What comes with the desktop. Each has the name of its command.
+const PROGRAMS: &[Package] = &[Package {
+    name: "install-hatpak",
+    sources: &[],
+    sha256: "",
+    directory: "",
+    settings: &["-DMINUX_FIND=GuiPrivate;Svg"],
+}];
+
+/// The everyday programs. They aren't in any image, so that people have them on every desktop
+/// and keep them when they go to another one. Whoever wants one installs its `.hatpak`, and
+/// `user/programs/NAME/about` is what that says about itself.
+const HATPAKS: &[Package] = &[
     Package {
         name: "featherpad",
         sources: &["https://github.com/tsujan/FeatherPad/archive/refs/tags/V1.6.4.tar.gz"],
         sha256: "1442f14aefdb0de26822562d69c446b0e2b4e607597925a2e0c2c7b063e1654e",
         directory: "FeatherPad-1.6.4",
         settings: &["-DMINUX_FIND=GuiPrivate;Svg", "-DWITHOUT_X11=ON"],
+    },
+    Package {
+        name: "gottet",
+        sources: &["https://github.com/gottcode/gottet/archive/refs/tags/v1.2.8.tar.gz"],
+        sha256: "8ecdb6d960fcad07d336178bcc493df0028bf94e0258860dc9709eecf243d085",
+        directory: "gottet-1.2.8",
+        settings: &["-DMINUX_FIND=GuiPrivate;Svg"],
     },
     Package {
         name: "qpdfview",
@@ -114,16 +135,6 @@ const PROGRAMS: &[Package] = &[
     },
 ];
 
-/// Those that aren't in any image. Whoever wants one installs its `.hatpak`, and
-/// `user/programs/NAME/about` is what that says about itself.
-const HATPAKS: &[Package] = &[Package {
-    name: "gottet",
-    sources: &["https://github.com/gottcode/gottet/archive/refs/tags/v1.2.8.tar.gz"],
-    sha256: "8ecdb6d960fcad07d336178bcc493df0028bf94e0258860dc9709eecf243d085",
-    directory: "gottet-1.2.8",
-    settings: &["-DMINUX_FIND=GuiPrivate;Svg"],
-}];
-
 /// The name and the version of each program in [`HATPAKS`].
 pub fn hatpaks() -> impl Iterator<Item = Result<(&'static str, String)>> {
     HATPAKS.iter().map(|package| {
@@ -142,7 +153,10 @@ pub fn hatpak(place: &Path, name: &str) -> Result<Vec<Entry>> {
     let installed = place.join(name);
     let stripped = place.join(name).with_extension("stripped");
     qt::strip(&installed.join("bin").join(name), &stripped)?;
-    let icons = installed.join("share/icons/hicolor/128x128/apps");
+    // What it's called there differs, but there is only one.
+    let menu = entries(&installed.join("share/applications"))?;
+    let menu = menu.iter().find(|entry| entry.path.ends_with(".desktop"));
+    let menu = &menu.ok_or("it has no entry for the menu")?.path;
     let files = [
         ("about".to_owned(), ours(name).join("about")),
         (format!("bin/{name}"), stripped),
@@ -152,19 +166,37 @@ pub fn hatpak(place: &Path, name: &str) -> Result<Vec<Entry>> {
         ),
         (
             format!("share/applications/{name}.desktop"),
-            installed.join(format!("share/applications/{name}.desktop")),
+            installed.join("share/applications").join(menu),
         ),
-        (
-            format!("share/icons/{name}.png"),
-            icons.join(format!("{name}.png")),
-        ),
+        (format!("share/icons/{name}.png"), icon(&installed, name)?),
     ];
-    let files = files.into_iter().map(|(path, file)| {
+    let mut all = Vec::new();
+    for (path, file) in files {
         let contents = fs::read(&file).map_err(|why| format!("{}: {why}", file.display()))?;
         let contents = Some(contents);
-        Ok(Entry { path, contents })
-    });
-    files.collect()
+        all.push(Entry { path, contents });
+    }
+    // Its help, for example. It finds that in `/app`, see [`Package::prefix`].
+    let own = installed.join("share").join(name);
+    if own.exists() {
+        for mut entry in entries(&own)? {
+            entry.path.insert_str(0, &format!("share/{name}/"));
+            all.push(entry);
+        }
+    }
+    Ok(all)
+}
+
+/// The program's icon as a PNG picture. Some only have it as SVG, and then we have one.
+fn icon(installed: &Path, name: &str) -> Result<PathBuf> {
+    let own = ours(name).join("icon.png");
+    if own.exists() {
+        return Ok(own);
+    }
+    let icons = installed.join("share/icons/hicolor/128x128/apps");
+    let all = entries(&icons).map_err(|why| format!("{}: {why}", icons.display()))?;
+    let icon = all.iter().find(|entry| entry.path.ends_with(".png"));
+    Ok(icons.join(&icon.ok_or("it has no icon")?.path))
 }
 
 /// The look from LXQt's settings, and what that uses.
@@ -195,7 +227,10 @@ pub fn build(
         .chain(HATPAKS)
         .map(|program| {
             let tree = install(tools, program, &place, &found, glue, Some(&theme))?;
-            Ok((program.name, tree.join("usr")))
+            Ok((
+                program.name,
+                tree.join(program.prefix().trim_start_matches('/')),
+            ))
         })
         .collect()
 }
@@ -259,7 +294,7 @@ fn install(
     let mut settings = vec![
         "-DBUILD_SHARED_LIBS=OFF".to_owned(),
         "-DBUILD_TESTING=OFF".to_owned(),
-        "-DCMAKE_INSTALL_PREFIX=/usr".to_owned(),
+        format!("-DCMAKE_INSTALL_PREFIX={}", package.prefix()),
         format!("-DCMAKE_PREFIX_PATH={found}"),
         format!("-DCMAKE_FIND_ROOT_PATH={found}"),
         format!("-DQT_ADDITIONAL_PACKAGES_PREFIX_PATH={found}"),
@@ -284,7 +319,8 @@ fn install(
         fs::write(build.join("configured"), "")?;
     }
     let tree = build.join("root");
-    tools.forget_old(&tree.join("usr/bin").join(package.name))?;
+    let installed = tree.join(package.prefix().trim_start_matches('/'));
+    tools.forget_old(&installed.join("bin").join(package.name))?;
     tools.install(&build, &tree)?;
     Ok(tree)
 }
@@ -343,7 +379,8 @@ mod tests {
             let (name, version) = about.unwrap();
             assert_eq!(name, package.name);
             // Ours can have another number behind that of its makers.
-            let theirs = package.directory.rsplit_once('-').unwrap().1;
+            let theirs = package.directory.split('/').next().unwrap();
+            let theirs = theirs.rsplit_once('-').unwrap().1;
             assert!(version.starts_with(theirs), "{name}");
             let needs = fs::read_to_string(ours(name).join(format!("{name}.needs"))).unwrap();
             let needs = Needs::parse(&needs).unwrap();
