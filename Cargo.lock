@@ -134,9 +134,11 @@ dependencies = [
  "abi",
  "build-c",
  "cairo",
+ "desktop-window",
  "fontconfig",
  "libwayland",
  "minux-libc",
+ "permissions-core",
  "pixman",
  "rt",
  "weston-toolkit",
@@ -600,6 +602,15 @@ name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+
+[[package]]
+name = "desktop-window"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "bus-core",
+ "rt",
+]
 
 [[package]]
 name = "digest"
@@ -1612,6 +1623,7 @@ name = "permissions-core"
 version = "0.1.0"
 dependencies = [
  "accounts-protocol",
+ "bus-core",
  "start-page",
 ]
 
@@ -1631,8 +1643,8 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "build-c",
- "bus-core",
  "cairo",
+ "desktop-window",
  "fontconfig",
  "libwayland",
  "minux-libc",

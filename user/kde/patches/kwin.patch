@@ -1317,10 +1317,10 @@ index 0000000..49da02f
 +} // namespace KWin
 diff --git a/src/backends/minux/minux_prompt.cpp b/src/backends/minux/minux_prompt.cpp
 new file mode 100644
-index 0000000..abc8912
+index 0000000..08fb818
 --- /dev/null
 +++ b/src/backends/minux/minux_prompt.cpp
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,340 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -1335,14 +1335,19 @@ index 0000000..abc8912
 +#include "core/graphicsbufferview.h"
 +#include "core/output.h"
 +#include "effect/effecthandler.h"
++#include "main.h"
 +#include "input.h"
 +#include "keyboard_input.h"
 +#include "pointer_input.h"
++#include "scene/imageitem.h"
 +#include "scene/windowitem.h"
++#include "scene/workspacescene.h"
 +#include "wayland/display.h"
++#include "wayland/seat.h"
 +#include "wayland/surface.h"
 +#include "wayland_server.h"
 +#include "workspace.h"
++#include "xdgshellwindow.h"
 +
 +// In user/ask-permission/shared/blur.c.
 +extern "C" bool minux_blur(const uint32_t *from, int from_row, uint32_t *to, int to_row, int width, int height);
@@ -1353,6 +1358,23 @@ index 0000000..abc8912
 +static QImage s_lastFrame;
 +static std::function<QImage()> s_readFrame;
 +
++// As dark and as gray as KWin's effect "Dim Screen for Administrator Mode" makes it.
++static QImage dimmed(const QImage &frame)
++{
++    QImage result = frame.convertToFormat(QImage::Format_RGB32);
++    for (int y = 0; y < result.height(); ++y) {
++        QRgb *line = reinterpret_cast<QRgb *>(result.scanLine(y));
++        for (int x = 0; x < result.width(); ++x) {
++            const int gray = qGray(line[x]) * 33;
++            const auto channel = [gray](int value) {
++                return (value * 67 + gray) * 67 / 10000;
++            };
++            line[x] = qRgb(channel(qRed(line[x])), channel(qGreen(line[x])), channel(qBlue(line[x])));
++        }
++    }
++    return result;
++}
++
 +MinuxPrompt::MinuxPrompt(Display *display, QObject *parent)
 +    : QObject(parent)
 +    , QtWaylandServer::minux_prompt_v1(*display, 1)
@@ -1360,6 +1382,7 @@ index 0000000..abc8912
 +    const auto init = [this] {
 +        connect(workspace(), &Workspace::outputsChanged, this, &MinuxPrompt::sendSize);
 +        connect(workspace(), &Workspace::geometryChanged, this, &MinuxPrompt::sendSize);
++        connect(workspace(), &Workspace::windowAdded, this, &MinuxPrompt::adopt);
 +    };
 +    if (Workspace::self()) {
 +        init();
@@ -1439,7 +1462,7 @@ index 0000000..abc8912
 +{
 +    static SurfaceRole role(QByteArrayLiteral("minux_prompt_v1"));
 +    SurfaceInterface *surface = SurfaceInterface::get(surface_resource);
-+    if (m_window) {
++    if (m_window || m_dialog) {
 +        wl_resource_post_error(resource->handle, error_busy, "there is a question already");
 +        return;
 +    }
@@ -1469,9 +1492,53 @@ index 0000000..abc8912
 +    input()->pointer()->update();
 +}
 +
-+void MinuxPrompt::closed(PromptWindow *window)
++void MinuxPrompt::adopt(Window *window)
++{
++    // Its other windows, such as menus, belong to the first.
++    if (!window->isLockScreen() || !qobject_cast<XdgToplevelWindow *>(window) || m_dialog || m_window) {
++        return;
++    }
++    m_dialog = window;
++    connect(window, &Window::closed, this, &MinuxPrompt::closed);
++
++    const RectF screen = workspace()->activeOutput()->geometryF();
++    const QImage frame = s_readFrame ? s_readFrame() : s_lastFrame;
++    if (!frame.isNull() && window->windowItem()) {
++        // KWin expects only windows beside windows, so this goes behind it as a part of it.
++        m_desktop = std::make_unique<ImageItem>(window->windowItem());
++        m_desktop->setImage(dimmed(frame));
++        m_desktop->setSize(screen.size());
++        m_desktop->setZ(-1);
++    }
++    const auto center = [this, window, screen]() {
++        const QSizeF size = window->frameGeometry().size();
++        window->move(QPointF(std::round(screen.x() + (screen.width() - size.width()) / 2),
++                             std::round(screen.y() + (screen.height() - size.height()) / 2)));
++        if (m_desktop) {
++            m_desktop->setPosition(screen.topLeft() - window->pos());
++        }
++        // If it opened under the mouse, it only knows where that was before this.
++        SeatInterface *seat = waylandServer()->seat();
++        if (window->surface() && seat->focusedPointerSurface() == window->surface()) {
++            seat->notifyPointerLeave();
++            seat->notifyPointerEnter(window->surface(), input()->pointer()->pos(), window->inputTransformation());
++        }
++    };
++    center();
++    connect(window, &Window::frameGeometryChanged, this, [center](const RectF &old) {
++        if (old.size() != QSizeF()) {
++            center();
++        }
++    });
++    shown();
++    workspace()->activateWindow(window, true);
++}
++
++void MinuxPrompt::closed()
 +{
 +    m_window = nullptr;
++    m_dialog = nullptr;
++    m_desktop.reset();
 +    if (!m_isShown) {
 +        return;
 +    }
@@ -1519,7 +1586,7 @@ index 0000000..abc8912
 +    surface()->disconnect(this);
 +    markAsDeleted();
 +    Q_EMIT closed();
-+    m_prompt->closed(this);
++    m_prompt->closed();
 +
 +    StackingUpdatesBlocker blocker(workspace());
 +    waylandServer()->removeWindow(this);
@@ -1596,10 +1663,10 @@ index 0000000..abc8912
 +#include "moc_minux_prompt.cpp"
 diff --git a/src/backends/minux/minux_prompt.h b/src/backends/minux/minux_prompt.h
 new file mode 100644
-index 0000000..b91d019
+index 0000000..6a829ea
 --- /dev/null
 +++ b/src/backends/minux/minux_prompt.h
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,111 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -1622,14 +1689,19 @@ index 0000000..b91d019
 +{
 +
 +class Display;
++class ImageItem;
 +class PromptWindow;
 +
 +/**
 + * The question whether a downloaded program may do something, in front of everything else.
 + *
-+ * Only one program can show such a thing, user/ask-permission, and the others don't even see that
-+ * there is a way. While it's there, KWin treats the screen as locked: other windows are hidden and
-+ * can't get keys or clicks, and no shortcut or effect does anything.
++ * Only the program that init names can show such a thing, and the others don't even see that there
++ * is a way. While it's there, KWin treats the screen as locked: other windows are hidden and can't
++ * get keys or clicks, and no shortcut or effect does anything.
++ *
++ * That program either draws the whole screen itself, with the protocol, or it's KDE's own, which
++ * just opens a dialog. Then a dimmed picture of the desktop is behind that. KWin's effect for this
++ * needs a graphics card, and goes by names that any program can give its windows.
 + */
 +class MinuxPrompt : public QObject, public QtWaylandServer::minux_prompt_v1
 +{
@@ -1643,7 +1715,7 @@ index 0000000..b91d019
 +     * The window calls these.
 +     */
 +    void shown();
-+    void closed(PromptWindow *window);
++    void closed();
 +
 +    /**
 +     * What the screen shows, which stays valid until the next frame.
@@ -1666,8 +1738,11 @@ index 0000000..b91d019
 +
 +private:
 +    void sendSize();
++    void adopt(Window *window);
 +
 +    QPointer<PromptWindow> m_window;
++    QPointer<Window> m_dialog;
++    std::unique_ptr<ImageItem> m_desktop;
 +    bool m_isShown = false;
 +};
 +
@@ -2150,7 +2225,7 @@ index 1699e10..ee813ea 100644
          qCWarning(KWIN_CORE) << "Failed to accept client from security listen FD:" << strerror(errno);
          return;
 diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
-index 031182e..73cdaf6 100644
+index 031182e..4343664 100644
 --- a/src/wayland_server.cpp
 +++ b/src/wayland_server.cpp
 @@ -7,10 +7,10 @@
@@ -2394,3 +2469,85 @@ index f0fa218..7afa5e0 100644
      QPointer<ClientConnection> m_screenLockerClientConnection;
      XdgForeignV2Interface *m_XdgForeign = nullptr;
      XdgActivationV1Integration *m_xdgActivationIntegration = nullptr;
+diff --git a/src/waylandwindow.cpp b/src/waylandwindow.cpp
+index 559a334..ec4eea5 100644
+--- a/src/waylandwindow.cpp
++++ b/src/waylandwindow.cpp
+@@ -21,6 +21,10 @@
+ 
+ #include <sys/types.h>
+ #include <unistd.h>
++#include <wayland-server-core.h>
++
++// In Minux's C library.
++extern "C" bool minux_may_prompt(int socket);
+ 
+ namespace KWin
+ {
+@@ -33,7 +37,8 @@ enum WaylandGeometryType {
+ Q_DECLARE_FLAGS(WaylandGeometryTypes, WaylandGeometryType)
+ 
+ WaylandWindow::WaylandWindow(SurfaceInterface *surface)
+-    : m_isScreenLocker(surface->client() == waylandServer()->screenLockerClientConnection())
++    // The one that asks the user something gets what a lock screen gets, see MinuxPrompt.
++    : m_isScreenLocker(minux_may_prompt(wl_client_get_fd(surface->client()->client())))
+     , m_pid(surface->client()->processId())
+ {
+     setSurface(surface);
+diff --git a/src/window.cpp b/src/window.cpp
+index e620a02..d5af4e8 100644
+--- a/src/window.cpp
++++ b/src/window.cpp
+@@ -541,6 +541,9 @@ Layer Window::belongsToLayer() const
+     if (isOutline()) {
+         return NormalLayer;
+     }
++    if (isLockScreen()) {
++        return OverlayLayer;
++    }
+     if (isUnmanaged() || isInternal()) {
+         return OverlayLayer;
+     }
+diff --git a/src/xdgshellwindow.cpp b/src/xdgshellwindow.cpp
+index e5a2fc0..53b4eb7 100644
+--- a/src/xdgshellwindow.cpp
++++ b/src/xdgshellwindow.cpp
+@@ -650,6 +650,9 @@ bool XdgToplevelWindow::isRequestedFullScreen() const
+ 
+ bool XdgToplevelWindow::isMovable() const
+ {
++    if (isLockScreen()) {
++        return false;
++    }
+     if (isRequestedFullScreen()) {
+         return false;
+     }
+@@ -681,6 +684,9 @@ bool XdgToplevelWindow::isMovableAcrossScreens() const
+ 
+ bool XdgToplevelWindow::isResizable() const
+ {
++    if (isLockScreen()) {
++        return false;
++    }
+     if (isRequestedFullScreen()) {
+         return false;
+     }
+@@ -697,7 +703,7 @@ bool XdgToplevelWindow::isResizable() const
+ 
+ bool XdgToplevelWindow::isCloseable() const
+ {
+-    return rules()->checkCloseable(!isDesktop() && !isDock());
++    return rules()->checkCloseable(!isDesktop() && !isDock() && !isLockScreen());
+ }
+ 
+ bool XdgToplevelWindow::isFullScreenable() const
+@@ -721,6 +727,9 @@ bool XdgToplevelWindow::isMaximizable() const
+ 
+ bool XdgToplevelWindow::isMinimizable() const
+ {
++    if (isLockScreen()) {
++        return false;
++    }
+     if ((isSpecialWindow() && !isTransient()) || isAppletPopup()) {
+         return false;
+     }
