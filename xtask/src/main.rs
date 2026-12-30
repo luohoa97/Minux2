@@ -2835,7 +2835,7 @@ const TESTS: &[Test] = &[
             Keys("esc"),
             Pixel(640, 400, 0x23_26_27),
             // Dolphin, and in there the desktop with the picture, which comes second.
-            Point(85, 769),
+            Point(139, 769),
             Button(true),
             Button(false),
             Log("launcher: started dolphin"),
