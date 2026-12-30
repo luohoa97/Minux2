@@ -164,7 +164,11 @@ pub enum Task {
         to: Option<PathBuf>,
     },
     /// Make what compilers need to build C programs for Minux
-    Sysroot,
+    Sysroot {
+        /// Also our libraries, such as Wayland's, and OpenGL for programs that have their own
+        #[arg(long)]
+        libraries: bool,
+    },
     /// Make what Rust needs to build programs for Minux
     Toolchain,
     /// Boot Minux once per test, and check what it does

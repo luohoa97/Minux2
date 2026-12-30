@@ -6,19 +6,23 @@
 //! in them while the card could still use them. When a program ends, this lets the card
 //! forget its resources, and then lets go of them.
 //!
+//! Downloaded programs get clean resources, and only some of the connections and of the card's
+//! memory, see [`gpu_core`].
+//!
 //! A program can hand over a resource. For everyone who took it, there is a [`Loan`], and the
 //! card keeps the resource as long as there is one. If a program names a resource that is
 //! gone, the card ignores that program from then on, so an owner must not be able to take it
 //! away from the compositor.
 
 use abi::{Error, FRAME_SIZE, access, rights};
+use gpu_core::{Cleaning, MOST_BYTES};
 use rt::{
     Message, Notification, clock,
     gpu::Area,
     gpu3d::{
-        BUSY, CONNECT, DESCRIBE, EXPECT, FORGET, FROM_CARD, GIVE, HAND_OVER, HANDED_OVER, IS_DONE,
-        LEAVE, MAKE, MAY_DRAW, MOST_AT_ONCE, MOST_PAGES, MOST_RESOURCES, NO_CARD, OK, Part,
-        REFUSED, RUN, SHARE, Shape, TAKE_BACK, TO_CARD,
+        BUSY, CONNECT, DESCRIBE, DOWNLOAD, EXPECT, FOR_DOWNLOAD, FORGET, FROM_CARD, GIVE,
+        HAND_OVER, HANDED_OVER, IS_DONE, LEAVE, MAKE, MAY_DRAW, MOST_AT_ONCE, MOST_PAGES,
+        MOST_RESOURCES, NO_CARD, OK, Part, REFUSED, RUN, SHARE, Shape, TAKE_BACK, TO_CARD,
     },
     loader::add_tables,
     object::{copy, delete, frame_address, make, map, unmap},
@@ -33,6 +37,11 @@ use crate::{
 
 /// How many programs can be connected at once.
 const MAX_PROGRAMS: usize = 16;
+
+/// How many of them one downloaded program can have, and all of them together. The rest is for
+/// the desktop and the system's own.
+const MOST_EACH: usize = 4;
+const MOST_FOR_DOWNLOADS: usize = 10;
 
 /// How many slots one of them can have at a time, so that the others get some too.
 const MOST_SLOTS: usize = SHARED_SLOTS / 2;
@@ -63,7 +72,11 @@ const NUMBER_BITS: u32 = 17;
 const _: () = assert!((MAX_PROGRAMS + 1) * MOST_RESOURCES <= 1 << NUMBER_BITS);
 
 pub fn is_for_programs(badge: u64) -> bool {
-    badge == MAY_DRAW || badge & (CONNECTION | HANDED_OVER) != 0
+    badge == MAY_DRAW || badge & (CONNECTION | HANDED_OVER) != 0 || is_download(badge)
+}
+
+fn is_download(badge: u64) -> bool {
+    badge & (CONNECTION | HANDED_OVER | MAY_DRAW) == 0 && badge & DOWNLOAD != 0
 }
 
 /// The answer to a program: the label, the words, and maybe a new capability to hand over,
@@ -169,6 +182,8 @@ impl Range {
 #[derive(Clone, Copy, Default)]
 struct Resource {
     state: Stage,
+    /// How many pages of the card's own memory it takes. Only known for downloaded programs.
+    on_card: u32,
     range: Range,
     /// The number in the badge for whoever gets it, or 0 if it wasn't handed over.
     handed_over: u64,
@@ -249,6 +264,10 @@ struct Program {
     lent: usize,
     /// What [`EXPECT`] returned, until someone uses it.
     ticket: Option<u64>,
+    /// The badge that it connected with, if it's a downloaded program.
+    download: Option<u64>,
+    /// The sum of [`Resource::on_card`].
+    on_card: u64,
 }
 
 pub struct Programs {
@@ -288,6 +307,8 @@ impl Programs {
                     places: 0,
                     lent: 0,
                     ticket: None,
+                    download: None,
+                    on_card: 0,
                 }
             }; MAX_PROGRAMS];
             let mut i = 0;
@@ -350,6 +371,7 @@ impl Programs {
             program.refused += u64::from(!good);
             if let Some(i) = work.forgets {
                 let supply = self.supply.as_ref().expect("set up before");
+                program.on_card -= u64::from(program.resources.get(i).on_card);
                 program.resources.set(i, Resource::default(), supply)?;
             }
             if program.wants_news && program.state == State::Connected {
@@ -454,6 +476,7 @@ impl Programs {
                 _ => old.range,
             },
             handed_over: if is_lent { old.handed_over } else { 0 },
+            on_card: old.on_card,
         };
         let supply = self.supply.as_ref().expect("set up before");
         program.resources.set(place, resource, supply)?;
@@ -664,9 +687,20 @@ impl Programs {
         let Some(card) = card.filter(|card| card.kind().is_some()) else {
             return (answer(NO_CARD, [0; 4]), None);
         };
-        let result = if badge == MAY_DRAW {
+        let download = is_download(badge).then_some(badge);
+        let result = if badge == MAY_DRAW && label == FOR_DOWNLOAD {
+            if !card.is_for_downloads() {
+                return (answer(NO_CARD, [0; 4]), None);
+            }
+            self.connections += 1;
+            // Whoever starts the program may have to pass it on.
+            let send = rights::SEND | rights::GRANT;
+            copy(ENDPOINT, send, DOWNLOAD | self.connections)
+                .map(|only| ([0; 4], Some((only, send))))
+                .map_err(Failure::from)
+        } else if badge == MAY_DRAW || download.is_some() {
             match (label, capability.take()) {
-                (CONNECT, Some(news)) => self.connect(Notification(news), card),
+                (CONNECT, Some(news)) => self.connect(Notification(news), download, card),
                 (_, other) => {
                     *capability = other;
                     Err(Failure::Refused)
@@ -700,8 +734,18 @@ impl Programs {
     fn connect(
         &mut self,
         notification: Notification,
+        download: Option<u64>,
         card: &mut Card,
     ) -> Result<([u64; 4], Option<Sent>), Failure> {
+        if let Some(badge) = download {
+            let there = self.programs.iter().filter(|p| p.state != State::Free);
+            let all = there.clone().filter(|p| p.download.is_some()).count();
+            let same = there.filter(|p| p.download == Some(badge)).count();
+            if same >= MOST_EACH || all >= MOST_FOR_DOWNLOADS {
+                delete(notification.0)?;
+                return Err(Failure::Refused);
+            }
+        }
         let kind = card.kind().ok_or(Failure::Refused)?;
         let free = self.programs.iter().position(|p| p.state == State::Free);
         let Some(i) = free.filter(|_| card.free_slots() > 0) else {
@@ -726,6 +770,8 @@ impl Programs {
         program.wants_news = false;
         program.refused = 0;
         program.ticket = None;
+        program.download = download;
+        program.on_card = 0;
         let slot = card.start_context(context(i));
         card.notify();
         self.add_work(slot, i, Range::default(), None);
@@ -743,7 +789,7 @@ impl Programs {
     ) -> Result<[u64; 4], Failure> {
         let slots = match label {
             SHARE | TAKE_BACK | IS_DONE | LEAVE | EXPECT => 0,
-            MAKE => Card::RESOURCE_SLOTS,
+            MAKE => Card::RESOURCE_SLOTS + 1,
             _ => 1,
         };
         if card.free_slots() < slots || self.programs[i].busy + slots > MOST_SLOTS {
@@ -883,22 +929,43 @@ impl Programs {
         card: &mut Card,
     ) -> Result<u32, Failure> {
         self.find_pieces(i, Some(range))?;
+        let download = self.programs[i].download;
+        // A program can have more connections, but not more memory.
+        let same = self.programs.iter().filter(|p| p.download == download);
+        let used: u64 = same.map(|p| p.on_card).sum();
         let program = &mut self.programs[i];
         let mut places = 0..MOST_RESOURCES;
         let place = places.find(|i| program.resources.get(*i).state == Stage::Free);
         let place = place.ok_or(Failure::Refused)?;
+        let number = number_of(i, place);
+        let mut cleaning = None;
+        let mut on_card = 0;
+        if download.is_some() {
+            let memory = u64::from(range.count) * FRAME_SIZE;
+            let new = Cleaning::new(of_core(shape), number, memory).ok_or(Failure::Refused)?;
+            on_card = new.bytes.div_ceil(FRAME_SIZE);
+            if (used + on_card) * FRAME_SIZE > MOST_BYTES {
+                return Err(Failure::Refused);
+            }
+            cleaning = Some(new);
+        }
         let resource = Resource {
             state: Stage::Used,
+            on_card: on_card as u32,
             range,
             handed_over: 0,
         };
         let supply = self.supply.as_ref().expect("set up before");
         program.resources.set(place, resource, supply)?;
+        program.on_card += on_card;
         program.places = program.places.max(place + 1);
-        let number = number_of(i, place);
         let slots = card.start_resource(context(i), number, shape, &self.pieces);
+        // Before the program knows the number, so none of its commands can come first.
+        let commands = cleaning.as_ref().map(Cleaning::words);
+        let commands = commands.filter(|commands| !commands.is_empty());
+        let cleaned = commands.map(|commands| card.start_cleaning(context(i), commands));
         card.notify();
-        for slot in slots.into_iter().flatten() {
+        for slot in slots.into_iter().flatten().chain(cleaned) {
             // The resource itself keeps its memory.
             self.add_work(slot, i, Range::default(), None);
         }
@@ -926,6 +993,20 @@ impl Program {
             self.addresses.set(page as usize, 0, supply)?;
         }
         Ok(())
+    }
+}
+
+fn of_core(shape: Shape) -> gpu_core::Shape {
+    gpu_core::Shape {
+        target: shape.target,
+        format: shape.format,
+        bind: shape.bind,
+        width: shape.width,
+        height: shape.height.into(),
+        depth: shape.depth.into(),
+        layers: shape.layers.into(),
+        last_level: shape.last_level.into(),
+        samples: shape.samples.into(),
     }
 }
 

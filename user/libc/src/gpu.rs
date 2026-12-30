@@ -2,7 +2,8 @@
 //! libdrm ask that for everything with `ioctl`, and here [`rt::gpu3d`] does it. What the
 //! structures and numbers mean is in Linux's `virtgpu_drm.h`.
 //!
-//! The file is only there for programs that were handed the card. Each time that one opens
+//! The file is only there for programs that were handed the card, or that can ask the user for
+//! it. Those ask when they open it, see [`wants`]. Each time that one opens
 //! it, that's a connection of its own to the driver.
 //!
 //! A buffer can become a file of its own, as with Linux's dma-buf: a [`Picture`]. A program
@@ -15,7 +16,7 @@ use crate::{
     Local,
     descriptors::{self, Open, What},
     files::{Failure, Name},
-    heap, lock,
+    heap, lock, wants,
 };
 use abi::{Error, FRAME_SIZE, kind};
 use alloc::{
@@ -54,7 +55,26 @@ const FIRST_OFFSET: u64 = 1 << 32;
 const CHECK_EVERY: NonZeroU32 = NonZeroU32::new(10).unwrap();
 
 pub(crate) fn is_card(name: &Name) -> bool {
-    name.get() == NAME && start::capability(GPU).is_ok()
+    name.get() == NAME && (start::capability(GPU).is_ok() || wants::has_gpu())
+}
+
+/// What the user said yes to.
+static GRANT: Local<Option<Endpoint>> = Local::new(None);
+
+/// The way to connect. If the program has none, this asks the user first.
+fn may_draw() -> Result<Endpoint, Failure> {
+    if let Ok(own) = start::capability(GPU) {
+        return Ok(Endpoint(own));
+    }
+    if let Some(grant) = GRANT.with(|grant| *grant) {
+        return Ok(grant);
+    }
+    // Another thread can have got it in the meantime.
+    let new = wants::gpu()?;
+    GRANT.with(|grant| {
+        *grant = grant.or(new);
+        grant.ok_or(Failure::NotAllowed)
+    })
 }
 
 /// Pages one after another, by their number.
@@ -249,7 +269,7 @@ impl State {
 
 impl Card {
     pub fn open() -> Result<Rc<Self>, Failure> {
-        let may_draw = Endpoint(start::capability(GPU).map_err(|_| Failure::NotFound)?);
+        let may_draw = may_draw()?;
         let pool = heap::pool().ok_or(Failure::NoMemory)?;
         let (space, memory) = heap::source();
         let place = PLACES.with(|places| {

@@ -43,6 +43,11 @@ fn sentence(want: Want) -> String {
                 .into()
         }
         Want::Directory(path) => format!("See, change and delete everything in ~/{path}"),
+        // It can't see what others draw, but there is one card for all.
+        Want::Gpu => {
+            "Use the graphics card, which is faster. A broken program could freeze the screen"
+                .into()
+        }
     }
 }
 
@@ -53,5 +58,6 @@ pub(crate) fn summary(want: Want) -> String {
         Want::Network(_) => "hosts in its arguments".into(),
         Want::Directory("") => "~".into(),
         Want::Directory(path) => format!("~/{path}"),
+        Want::Gpu => "the graphics card".into(),
     }
 }

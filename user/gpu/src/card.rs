@@ -48,6 +48,7 @@ const ATTACH: u32 = 0x106;
 const DETACH: u32 = 0x107;
 const SET_INFO: u32 = 0x108;
 const GET_SET: u32 = 0x109;
+const DONE_WITH_SET: u32 = 0x1103;
 const CONTEXT_CREATE: u32 = 0x200;
 const CONTEXT_DESTROY: u32 = 0x201;
 const CONTEXT_ATTACH: u32 = 0x202;
@@ -208,6 +209,8 @@ struct Shared {
     /// refused.
     done: u32,
     refused: u32,
+    /// Whether it can fill textures with zeros.
+    can_clear: bool,
     /// The last number of a fence. The card compares them, and they never get to 0 again.
     fence: u32,
 }
@@ -251,8 +254,10 @@ impl Card {
             for (i, table) in tables.iter_mut().enumerate() {
                 *table = Some(Page::new(TABLE_PAGES + i as u64 * FRAME_SIZE)?);
             }
+            let can_clear = card.can_clear(kind).map_err(|Late| Problem::Unsupported)?;
             card.shared = Some(Shared {
                 kind,
+                can_clear,
                 tables: tables.map(|table| table.expect("made above")),
                 done: 0,
                 refused: 0,
@@ -279,6 +284,25 @@ impl Card {
             }
         }
         Ok(best)
+    }
+
+    /// Whether virgl has the command to clear a texture. The host needs a new enough OpenGL.
+    fn can_clear(&mut self, kind: Kind) -> Result<bool, Late> {
+        /// Where the second set has its bits, and the one for this.
+        const BITS: usize = 392;
+        const CLEAR_TEXTURE: u32 = 1 << 30;
+        let length = (HEADER + kind.size as usize).min(FRAME_SIZE as usize);
+        if kind.set != 2 || length < HEADER + BITS + 4 {
+            return Ok(false);
+        }
+        self.ask(Command::new(GET_SET, &[kind.set, kind.version]), length)?;
+        let is_there = self.info.get(0) == DONE_WITH_SET;
+        Ok(is_there && self.info.get(HEADER + BITS) & CLEAR_TEXTURE != 0)
+    }
+
+    /// Whether it can keep a downloaded program from seeing what is left of others.
+    pub fn is_for_downloads(&self) -> bool {
+        self.shared.as_ref().is_some_and(|shared| shared.can_clear)
     }
 
     /// Which 3D commands it takes, if any.
@@ -678,6 +702,28 @@ impl Card {
     }
 
     pub const RESOURCE_SLOTS: usize = 3;
+
+    /// Starts commands of the driver in a program's context.
+    pub fn start_cleaning(&mut self, context: u32, commands: &[u32]) -> Slot {
+        let slot = self.slot();
+        let table = self.table(slot);
+        let head = Command::new(SUBMIT, &[4 * commands.len() as u32, 0]).in_context(context);
+        let words = head.words[..head.length].iter().chain(commands);
+        let mut length = 0;
+        for word in words {
+            table.put(length, *word);
+            length += 4;
+        }
+        let command = Part {
+            address: table.physical,
+            length: length as u32,
+            device_writes: false,
+        };
+        let [_, answer] = self.put(slot, Command::new(SUBMIT, &[]));
+        // SAFETY: both are in the driver's pages.
+        unsafe { self.ring.send(slot, [command, answer]) };
+        Slot(slot - OWN_SLOTS)
+    }
 
     /// Lets another context use a resource as well, or not any more.
     pub fn start_lending(&mut self, context: u32, number: u32, starts: bool) -> Slot {
