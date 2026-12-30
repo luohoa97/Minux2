@@ -4,7 +4,8 @@
 //! the next one finds it. An image gets what its programs read from there.
 
 use crate::{
-    Distro, Entry, Result, add_missing, built, entries, gtk, prebuilt, programs, qt, root, sysroot,
+    Distro, Entry, Result, add_missing, built, entries, gtk, kde, prebuilt, programs, qt, root,
+    sysroot,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -167,21 +168,33 @@ impl Parts {
                 contents: Some(fs::read(program)?),
             });
         }
-        // The launcher starts a terminal like any other program, and a shell in it.
-        for name in ["weston-terminal", "fish"] {
-            let needs = root().join(format!("user/{name}/{name}.needs"));
-            for (path, file) in [
-                (format!("bin/{name}"), built(name)),
-                (format!("share/needs/{name}.needs"), needs),
-            ] {
-                let contents = Some(fs::read(file)?);
-                usr.push(Entry { path, contents });
-            }
+        // For the terminal.
+        for (path, file) in [
+            ("bin/fish", built("fish")),
+            (
+                "share/needs/fish.needs",
+                root().join("user/fish/fish.needs"),
+            ),
+        ] {
+            usr.push(Entry {
+                path: path.to_owned(),
+                contents: Some(fs::read(file)?),
+            });
         }
         Ok(())
     }
 
     pub fn add_to_system(&self, system: &mut Distro) -> Result<()> {
+        // Labwc's own keys and menu start the terminal of the desktop. Without one, that's
+        // Weston's.
+        for entry in &mut system.rest {
+            if entry.path.starts_with("etc/xdg/labwc/")
+                && let Some(Ok(text)) = entry.contents.as_deref().map(str::from_utf8)
+            {
+                let text = text.replace("/usr/bin/weston-terminal", "/usr/bin/konsole");
+                entry.contents = Some(text.into());
+            }
+        }
         add_missing(&mut system.rest, &self.etc);
         // Init only has what the bootloader loaded.
         for (name, program) in &self.programs {
@@ -359,6 +372,10 @@ pub fn parts() -> Result<Parts> {
     // Something to do on it.
     let everyday = programs::parts(&place.join(EVERYDAY))?;
     add_missing(&mut usr, &everyday);
+    let (konsole, files, settings) = kde::konsole()?;
+    others.push(("konsole", konsole));
+    add_missing(&mut usr, &files);
+    add_missing(&mut etc, &settings);
     let list = opened_by(&usr);
     replace(&mut usr, vec![list]);
     Ok(Parts {

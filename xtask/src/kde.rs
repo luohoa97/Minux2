@@ -80,7 +80,14 @@ const HOST_SETTINGS: &[&str] = &[
 ];
 
 /// The programs, with the package that each comes from.
-const PROGRAMS: &[(&str, &str)] = &[("plasmashell", "plasma-workspace"), ("dolphin", "dolphin")];
+const PROGRAMS: &[(&str, &str)] = &[
+    ("plasmashell", "plasma-workspace"),
+    ("konsole", KONSOLE),
+    ("dolphin", "dolphin"),
+];
+
+/// The terminal, which LXQt has too. That only needs the packages up to this one.
+const KONSOLE: &str = "konsole";
 
 /// What init starts, in place of its own list.
 pub const SERVICES: &str = include_str!("../services/kde");
@@ -96,14 +103,65 @@ const SHARED: &[&str] = &[
     "kf6",
     "kio",
     "knotifications6",
+    "konsole",
     "plasma",
     "solid",
 ];
 
+/// Builds the terminal for another desktop. Returns the program, what goes to `/usr`, and what
+/// goes to `/etc`.
+pub fn konsole() -> Result<(PathBuf, Vec<Entry>, Vec<Entry>)> {
+    let place = prebuilt::get(&prebuilt::KDE, || build(Some(KONSOLE)))?;
+    let prefix = place.join("root/usr");
+    let program = place.join(KONSOLE).with_extension("stripped");
+    qt::strip(&prefix.join("bin").join(KONSOLE), &program)?;
+    let mut usr = Vec::new();
+    for path in [
+        "share/applications/org.kde.konsole.desktop",
+        "share/knotifications6/konsole.notifyrc",
+    ] {
+        usr.push(Entry {
+            path: path.to_owned(),
+            contents: Some(fs::read(prefix.join(path))?),
+        });
+    }
+    for directory in ["share/color-schemes", "share/konsole"] {
+        let from = prefix.join(directory);
+        if from.exists() {
+            usr.push(Entry {
+                path: directory.to_owned(),
+                contents: None,
+            });
+            usr.extend(below(&format!("{directory}/"), entries(&from)?));
+        }
+    }
+    usr.push(Entry {
+        path: "share/knotifications6".to_owned(),
+        contents: None,
+    });
+    usr.extend(icons_in(&fs::read(&program)?, &prefix)?);
+    let ours = root().join("user/kde/files");
+    let settings = |place: &str, path: &str| -> Result<Entry> {
+        Ok(Entry {
+            path: path.to_owned(),
+            contents: Some(fs::read(ours.join(place).join(path))?),
+        })
+    };
+    replace(
+        &mut usr,
+        vec![
+            settings("usr", "share/needs/konsole.needs")?,
+            settings("usr", "share/konsole/Minux.profile")?,
+        ],
+    );
+    let etc = vec![settings("", "etc/xdg/konsolerc")?];
+    Ok((program, usr, etc))
+}
+
 /// Builds what is missing.
 pub fn parts() -> Result<Parts> {
     let ours = root().join("user/kde");
-    let place = prebuilt::get(&prebuilt::KDE, build)?;
+    let place = prebuilt::get(&prebuilt::KDE, || build(None))?;
     let tree = place.join("root");
     let prefix = tree.join("usr");
     let strip = |name: &'static str| -> Result<_> {
@@ -157,7 +215,7 @@ pub fn parts() -> Result<Parts> {
         usr,
         etc,
         programs: vec![strip("plasmashell")?],
-        others: vec![strip("dolphin")?],
+        others: vec![strip("dolphin")?, strip(KONSOLE)?],
     })
 }
 
@@ -166,7 +224,7 @@ const MIME_TYPES: &str = "mime-types.xml";
 
 /// Builds everything here, and says what of it images need.
 pub fn contents() -> Result<prebuilt::Contents> {
-    let place = build()?;
+    let place = build(None)?;
     let shared = SHARED.iter().map(|name| format!("root/usr/share/{name}"));
     let mut files: Vec<_> = shared.filter(|path| place.join(path).exists()).collect();
     files.extend(["root/usr/lib/qml", "root/etc/xdg/menus", MIME_TYPES].map(str::to_owned));
@@ -196,8 +254,13 @@ struct Build {
     keys: BTreeMap<&'static str, String>,
 }
 
-/// Builds and installs all packages, and returns the directory with everything.
-fn build() -> Result<PathBuf> {
+/// Builds and installs all packages, or those up to `last`. Returns the directory with
+/// everything.
+fn build(last: Option<&str>) -> Result<PathBuf> {
+    let end = PACKAGES
+        .iter()
+        .position(|package| Some(package.name) == last);
+    let packages = &PACKAGES[..end.map_or(PACKAGES.len(), |end| end + 1)];
     let tools = qt::tools()?;
     let sources = root().join("target/kde");
     let glue = root().join("user/kde/glue");
@@ -205,7 +268,7 @@ fn build() -> Result<PathBuf> {
     let place = tools.qt.with_file_name("kde");
     let tree = place.join("root");
     let mut keys = BTreeMap::new();
-    for package in PACKAGES {
+    for package in packages {
         keys.insert(package.name, source(&sources, package)?);
     }
     let all_keys: String = keys.values().map(String::as_str).collect();
@@ -255,9 +318,13 @@ fn build() -> Result<PathBuf> {
             .join("src/corelib/mimetypes/3rdparty/tika-mimetypes.xml"),
         build.place.join(MIME_TYPES),
     )?;
-    let done = build.place.join("done");
+    let done = build.place.join(match last {
+        None => "done".to_owned(),
+        Some(last) => format!("done-{last}"),
+    });
     if fs::read_to_string(&done).is_ok_and(|old| old == state) {
-        for (name, package) in PROGRAMS {
+        let is_there = |name: &str| packages.iter().any(|package| package.name == name);
+        for (name, package) in PROGRAMS.iter().filter(|(_, package)| is_there(package)) {
             let directory = build.place.join(package);
             build.tools.forget_old(&directory.join("bin").join(name))?;
             build.tools.install(&directory, &build.tree)?;
@@ -267,18 +334,20 @@ fn build() -> Result<PathBuf> {
 
     build.host_tools()?;
     let find = fs::read_to_string(glue.join("find.cmake"))?;
-    for (number, package) in PACKAGES.iter().enumerate() {
+    for (number, package) in packages.iter().enumerate() {
         println!(
             "Building {} ({} of {})",
             package.name,
             number + 1,
-            PACKAGES.len()
+            packages.len()
         );
         build.package(package, &[], &find)?;
     }
+    if last.is_none() {
+        println!("Building Plasma's desktop");
+    }
     // This one is in the middle, but its program has to have the parts from all of them.
-    println!("Building Plasma's desktop");
-    for package in PACKAGES
+    for package in packages
         .iter()
         .filter(|package| package.name == "plasma-workspace")
     {
@@ -517,6 +586,41 @@ fn mime_types(place: &Path) -> Result<Vec<Entry>> {
         })
         .chain(files)
         .collect())
+}
+
+/// The icons that a program has the names of. Another desktop has a few of the same set, and
+/// lists the sizes that it has.
+fn icons_in(program: &[u8], prefix: &Path) -> Result<Vec<Entry>> {
+    let is_part = |byte: &u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-');
+    let mut names: BTreeSet<Vec<u8>> = program
+        .split(|byte| !is_part(byte))
+        .map(<[u8]>::to_vec)
+        .collect();
+    // Qt's own strings have two bytes for each letter.
+    for start in 0..2 {
+        let mut name = Vec::new();
+        for pair in program[start..].as_chunks::<2>().0 {
+            if pair[1] == 0 && is_part(&pair[0]) {
+                name.push(pair[0]);
+            } else {
+                names.insert(std::mem::take(&mut name));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for directory in ["actions/16", "actions/22", "preferences/22", "status/22"] {
+        let place = format!("share/icons/breeze/{directory}");
+        for entry in entries(&prefix.join(&place))? {
+            let name = entry.path.strip_suffix(".svg").unwrap_or_default();
+            if entry.contents.is_some() && names.contains(name.as_bytes()) {
+                found.push(Entry {
+                    path: format!("{place}/{}", entry.path),
+                    contents: entry.contents,
+                });
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Whether this is an icon that nothing here needs. The file service has a limit, and
