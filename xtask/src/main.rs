@@ -7530,13 +7530,16 @@ fn check_image(file: &Path) -> Result<()> {
     }
 }
 
-/// The lines in which init says that a service ended on its own.
+/// The lines in which init says that a service ended on its own. Those that say that all is well,
+/// such as the picture that covers the desktop while it starts, are done.
 fn crashes(log: &str) -> Vec<&str> {
     let is_crash = |line: &&str| {
         line.strip_prefix("init: ").is_some_and(|line| {
             let restarted =
                 line.starts_with("restarting ") && !line.ends_with(": a user logged in");
-            restarted || line.starts_with("giving up on ") || line.contains(" finished: ")
+            restarted
+                || line.starts_with("giving up on ")
+                || (line.contains(" finished: ") && !line.ends_with(": Exited(0)"))
         })
     };
     log.lines().filter(is_crash).collect()
@@ -8931,12 +8934,13 @@ mod tests {
 
     #[test]
     fn finds_crashes() {
-        let fine = "init: restarting compositor: a user logged in\ninit: started plasmashell\n";
+        let fine = "init: restarting compositor: a user logged in\ninit: started plasmashell\n\
+            init: ksplash finished: Exited(0)\n";
         assert!(crashes(fine).is_empty());
         let bad = "init: restarting plasmashell: Crashed\n";
         assert_eq!(crashes(&format!("{fine}{bad}")), [bad.trim()]);
         assert_eq!(crashes("init: giving up on files: Crashed\n").len(), 1);
-        assert_eq!(crashes("init: ps2 finished: Exited(0)\n").len(), 1);
+        assert_eq!(crashes("init: ps2 finished: Exited(1)\n").len(), 1);
     }
 
     /// Minux makes this archive itself for a downloaded system, and a signature is only right
