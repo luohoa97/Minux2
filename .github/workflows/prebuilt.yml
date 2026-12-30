@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [kde, lxqt, gtk]
+        group: [kde, hatpaks, lxqt, gtk]
     # One at a time, and then only for the newest commit. Nothing stops one that runs, or
     # none would ever finish on a busy day.
     concurrency:

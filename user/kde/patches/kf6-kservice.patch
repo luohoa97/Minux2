@@ -1,3 +1,16 @@
+--- a/src/sycoca/kmimeassociations.cpp
++++ b/src/sycoca/kmimeassociations.cpp
+@@ -57,7 +57,9 @@
+         for (const QString &file : std::as_const(mimeappsFileNames)) {
+             const QFileInfo fileInfo(dir + QLatin1Char('/') + file);
+             const QString filePath = fileInfo.canonicalFilePath();
+-            if (!filePath.isEmpty() && !mimeappsFiles.contains(filePath)) {
++            // A file in a directory that this program may not see has a path, but it isn't there.
++            // With one in the list, the database never looks up to date.
++            if (fileInfo.exists() && !filePath.isEmpty() && !mimeappsFiles.contains(filePath)) {
+                 mimeappsFiles.append(filePath);
+             }
+         }
 diff --git a/src/sycoca/ksycoca.cpp b/src/sycoca/ksycoca.cpp
 index 4499036..f428106 100644
 --- a/src/sycoca/ksycoca.cpp

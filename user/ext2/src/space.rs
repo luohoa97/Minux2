@@ -13,7 +13,7 @@ pub struct Group {
 }
 
 /// The block after the superblock has 32 bytes about each group.
-const GROUPS: u32 = 1;
+pub(crate) const GROUPS: u32 = 1;
 const FREE_BLOCKS: usize = 12;
 const FREE_INODES: usize = 14;
 const DIRECTORIES: usize = 16;

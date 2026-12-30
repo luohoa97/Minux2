@@ -129,10 +129,10 @@ index 0000000..95fd42a
 +)
 diff --git a/src/backends/minux/minux_backend.cpp b/src/backends/minux/minux_backend.cpp
 new file mode 100644
-index 0000000..9cf234d
+index 0000000..21e808e
 --- /dev/null
 +++ b/src/backends/minux/minux_backend.cpp
-@@ -0,0 +1,482 @@
+@@ -0,0 +1,618 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -151,15 +151,20 @@ index 0000000..9cf234d
 +#include "core/renderdevice.h"
 +#include "core/renderloop.h"
 +#include "core/shmgraphicsbufferallocator.h"
++#include "main.h"
 +#include "qpainter/qpainterswapchain.h"
 +#include "utils/common.h"
 +#include "utils/filedescriptor.h"
 +#include "utils/softwarevsyncmonitor.h"
 +
++#include <KConfigGroup>
++
++#include <QDBusConnection>
 +#include <QSocketNotifier>
 +
 +#include <drm_fourcc.h>
 +#include <fcntl.h>
++#include <linux/input-event-codes.h>
 +#include <unistd.h>
 +
 +// These are in user/libc/src/screen.rs and connections.rs, and other compositors on Minux use them too.
@@ -418,6 +423,136 @@ index 0000000..9cf234d
 +    return {m_output->outputLayer()};
 +}
 +
++static const QString s_devicePath = QStringLiteral("/org/kde/KWin/InputDevice");
++static const QString s_leftHanded = QStringLiteral("LeftHanded");
++static const QString s_naturalScroll = QStringLiteral("NaturalScroll");
++static const QString s_scrollFactor = QStringLiteral("ScrollFactor");
++
++// The same place as for libinput's devices, which have two numbers and a name.
++static KConfigGroup deviceSettings(const MinuxInputDevice *device)
++{
++    const QString number = QStringLiteral("0");
++    return kwinApp()->inputConfig()->group(QStringLiteral("Libinput")).group(number).group(number).group(device->name());
++}
++
++template<typename T>
++static void keep(const MinuxInputDevice *device, const QString &name, T value)
++{
++    KConfigGroup settings = deviceSettings(device);
++    settings.writeEntry(name, value);
++    settings.sync();
++}
++
++void MinuxInputDevice::start()
++{
++    const KConfigGroup settings = deviceSettings(this);
++    m_leftHanded = settings.readEntry(s_leftHanded, false);
++    m_naturalScroll = settings.readEntry(s_naturalScroll, false);
++    m_scrollFactor = settings.readEntry(s_scrollFactor, 1.0);
++    QDBusConnection::sessionBus().registerObject(s_devicePath + QLatin1Char('/') + sysName(), this,
++                                                 QDBusConnection::ExportAllProperties);
++}
++
++quint32 MinuxInputDevice::button(quint32 button) const
++{
++    if (m_leftHanded && button == BTN_LEFT) {
++        return BTN_RIGHT;
++    }
++    if (m_leftHanded && button == BTN_RIGHT) {
++        return BTN_LEFT;
++    }
++    return button;
++}
++
++qreal MinuxInputDevice::scroll() const
++{
++    return m_naturalScroll ? -m_scrollFactor : m_scrollFactor;
++}
++
++QString MinuxInputDevice::sysName() const
++{
++    return QStringLiteral("event0");
++}
++
++int MinuxInputDevice::supportedButtons() const
++{
++    return Qt::LeftButton | Qt::MiddleButton | Qt::RightButton;
++}
++
++bool MinuxInputDevice::isLeftHanded() const
++{
++    return m_leftHanded;
++}
++
++void MinuxInputDevice::setLeftHanded(bool set)
++{
++    if (m_leftHanded != set) {
++        m_leftHanded = set;
++        keep(this, s_leftHanded, set);
++        Q_EMIT leftHandedChanged();
++    }
++}
++
++bool MinuxInputDevice::isNaturalScroll() const
++{
++    return m_naturalScroll;
++}
++
++void MinuxInputDevice::setNaturalScroll(bool set)
++{
++    if (m_naturalScroll != set) {
++        m_naturalScroll = set;
++        keep(this, s_naturalScroll, set);
++        Q_EMIT naturalScrollChanged();
++    }
++}
++
++qreal MinuxInputDevice::scrollFactor() const
++{
++    return m_scrollFactor;
++}
++
++void MinuxInputDevice::setScrollFactor(qreal factor)
++{
++    if (m_scrollFactor != factor) {
++        m_scrollFactor = factor;
++        keep(this, s_scrollFactor, factor);
++        Q_EMIT scrollFactorChanged();
++    }
++}
++
++MinuxInputDevices::MinuxInputDevices(const MinuxInputDevice *device)
++    : m_device(device)
++{
++    QDBusConnection::sessionBus().registerObject(s_devicePath, this,
++                                                 QDBusConnection::ExportAllProperties | QDBusConnection::ExportScriptableContents);
++}
++
++MinuxInputDevices::~MinuxInputDevices()
++{
++    QDBusConnection::sessionBus().unregisterObject(s_devicePath, QDBusConnection::UnregisterTree);
++}
++
++QStringList MinuxInputDevices::all() const
++{
++    return {m_device->sysName()};
++}
++
++QStringList MinuxInputDevices::ListPointers() const
++{
++    return all();
++}
++
++QStringList MinuxInputDevices::ListKeyboards() const
++{
++    return all();
++}
++
++QStringList MinuxInputDevices::ListTouch() const
++{
++    return {};
++}
++
 +QString MinuxInputDevice::name() const
 +{
 +    return QStringLiteral("Keyboard and mouse");
@@ -493,6 +628,7 @@ index 0000000..9cf234d
 +    }
 +    m_notifier = std::make_unique<QSocketNotifier>(m_file, QSocketNotifier::Read);
 +    connect(m_notifier.get(), &QSocketNotifier::activated, this, &MinuxInputBackend::read);
++    m_device.start();
 +    Q_EMIT deviceAdded(&m_device);
 +}
 +
@@ -510,11 +646,11 @@ index 0000000..9cf234d
 +            Q_EMIT m_device.keyChanged(event[1], isDown ? KeyboardKeyState::Pressed : KeyboardKeyState::Released, time, &m_device);
 +            continue;
 +        case Button:
-+            Q_EMIT m_device.pointerButtonChanged(event[1], isDown ? PointerButtonState::Pressed : PointerButtonState::Released, time, &m_device);
++            Q_EMIT m_device.pointerButtonChanged(m_device.button(event[1]), isDown ? PointerButtonState::Pressed : PointerButtonState::Released, time, &m_device);
 +            break;
 +        case Wheel: {
-+            const int clicks = int32_t(event[1]);
-+            Q_EMIT m_device.pointerAxisChanged(PointerAxis::Vertical, clicks * s_wheelStep, clicks * 120, PointerAxisSource::Wheel, false, time, &m_device);
++            const qreal clicks = int32_t(event[1]) * m_device.scroll();
++            Q_EMIT m_device.pointerAxisChanged(PointerAxis::Vertical, clicks * s_wheelStep, qRound(clicks * 120), PointerAxisSource::Wheel, false, time, &m_device);
 +            break;
 +        }
 +        case Motion: {
@@ -617,10 +753,10 @@ index 0000000..9cf234d
 +#include "moc_minux_backend.cpp"
 diff --git a/src/backends/minux/minux_backend.h b/src/backends/minux/minux_backend.h
 new file mode 100644
-index 0000000..796eb93
+index 0000000..61f2a66
 --- /dev/null
 +++ b/src/backends/minux/minux_backend.h
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,279 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -742,9 +878,59 @@ index 0000000..796eb93
 +class MinuxInputDevice : public InputDevice
 +{
 +    Q_OBJECT
++    // What the page for the mouse in System Settings asks for, as with libinput's devices.
++    Q_CLASSINFO("D-Bus Interface", "org.kde.KWin.InputDevice")
++    Q_PROPERTY(bool keyboard READ isKeyboard CONSTANT)
++    Q_PROPERTY(bool pointer READ isPointer CONSTANT)
++    Q_PROPERTY(bool touchpad READ isTouchpad CONSTANT)
++    Q_PROPERTY(bool touch READ isTouch CONSTANT)
++    Q_PROPERTY(QString name READ name CONSTANT)
++    Q_PROPERTY(QString sysName READ sysName CONSTANT)
++    Q_PROPERTY(bool supportsDisableEvents READ no CONSTANT)
++    Q_PROPERTY(bool enabled READ isEnabled WRITE setEnabled)
++    Q_PROPERTY(int supportedButtons READ supportedButtons CONSTANT)
++    Q_PROPERTY(bool supportsLeftHanded READ yes CONSTANT)
++    Q_PROPERTY(bool leftHandedEnabledByDefault READ no CONSTANT)
++    Q_PROPERTY(bool leftHanded READ isLeftHanded WRITE setLeftHanded NOTIFY leftHandedChanged)
++    Q_PROPERTY(bool supportsNaturalScroll READ yes CONSTANT)
++    Q_PROPERTY(bool naturalScrollEnabledByDefault READ no CONSTANT)
++    Q_PROPERTY(bool naturalScroll READ isNaturalScroll WRITE setNaturalScroll NOTIFY naturalScrollChanged)
++    Q_PROPERTY(qreal scrollFactor READ scrollFactor WRITE setScrollFactor NOTIFY scrollFactorChanged)
++    // The computer that shows the window decides how fast the pointer is.
++    Q_PROPERTY(bool supportsPointerAcceleration READ no CONSTANT)
++    Q_PROPERTY(qreal defaultPointerAcceleration READ zero CONSTANT)
++    Q_PROPERTY(qreal pointerAcceleration READ zero CONSTANT)
++    Q_PROPERTY(bool supportsPointerAccelerationProfileFlat READ no CONSTANT)
++    Q_PROPERTY(bool defaultPointerAccelerationProfileFlat READ no CONSTANT)
++    Q_PROPERTY(bool pointerAccelerationProfileFlat READ no CONSTANT)
++    Q_PROPERTY(bool supportsPointerAccelerationProfileAdaptive READ no CONSTANT)
++    Q_PROPERTY(bool defaultPointerAccelerationProfileAdaptive READ no CONSTANT)
++    Q_PROPERTY(bool pointerAccelerationProfileAdaptive READ no CONSTANT)
++    Q_PROPERTY(bool supportsMiddleEmulation READ no CONSTANT)
++    Q_PROPERTY(bool middleEmulationEnabledByDefault READ no CONSTANT)
++    Q_PROPERTY(bool middleEmulation READ no CONSTANT)
++    Q_PROPERTY(bool supportsScrollOnButtonDown READ no CONSTANT)
++    Q_PROPERTY(bool scrollOnButtonDownEnabledByDefault READ no CONSTANT)
++    Q_PROPERTY(bool scrollOnButtonDown READ no CONSTANT)
 +
 +public:
 +    using InputDevice::InputDevice;
++
++    // Reads the settings and shows the device on the bus.
++    void start();
++    // Which button this one is for whoever uses the mouse.
++    quint32 button(quint32 button) const;
++    // How far the wheel scrolls for each click, and in which direction.
++    qreal scroll() const;
++
++    QString sysName() const;
++    int supportedButtons() const;
++    bool isLeftHanded() const;
++    void setLeftHanded(bool set);
++    bool isNaturalScroll() const;
++    void setNaturalScroll(bool set);
++    qreal scrollFactor() const;
++    void setScrollFactor(qreal factor);
 +
 +    QString name() const override;
 +    bool isEnabled() const override;
@@ -757,6 +943,49 @@ index 0000000..796eb93
 +    bool isTabletPad() const override;
 +    bool isTabletModeSwitch() const override;
 +    bool isLidSwitch() const override;
++
++Q_SIGNALS:
++    void leftHandedChanged();
++    void naturalScrollChanged();
++    void scrollFactorChanged();
++
++private:
++    bool yes() const
++    {
++        return true;
++    }
++    bool no() const
++    {
++        return false;
++    }
++    qreal zero() const
++    {
++        return 0;
++    }
++
++    bool m_leftHanded = false;
++    bool m_naturalScroll = false;
++    qreal m_scrollFactor = 1;
++};
++
++// Lists the devices on the bus. There is only one.
++class MinuxInputDevices : public QObject
++{
++    Q_OBJECT
++    Q_CLASSINFO("D-Bus Interface", "org.kde.KWin.InputDeviceManager")
++    Q_PROPERTY(QStringList devicesSysNames READ all CONSTANT)
++
++public:
++    explicit MinuxInputDevices(const MinuxInputDevice *device);
++    ~MinuxInputDevices() override;
++
++    QStringList all() const;
++    Q_SCRIPTABLE QStringList ListPointers() const;
++    Q_SCRIPTABLE QStringList ListKeyboards() const;
++    Q_SCRIPTABLE QStringList ListTouch() const;
++
++private:
++    const MinuxInputDevice *const m_device;
 +};
 +
 +class MinuxInputBackend : public InputBackend
@@ -774,6 +1003,7 @@ index 0000000..796eb93
 +
 +    MinuxOutput *const m_output;
 +    MinuxInputDevice m_device;
++    MinuxInputDevices m_devices{&m_device};
 +    int m_file = -1;
 +    std::unique_ptr<QSocketNotifier> m_notifier;
 +};
@@ -2028,7 +2258,7 @@ index 031182e..73cdaf6 100644
  namespace KWin
  {
  
-@@ -127,76 +132,91 @@ public:
+@@ -127,76 +132,94 @@ public:
      {
      }
  
@@ -2053,6 +2283,8 @@ index 031182e..73cdaf6 100644
 +        PlaceLayers = 1,
 +        // See the names of all windows and desktops, and control them.
 +        ControlWindows = 2,
++        // Read what others copied, also without a window in front, to keep a history of it.
++        ReadClipboard = 4,
 +        // Whether the user may do something. Only one program asks that.
 +        AskUser,
      };
@@ -2062,7 +2294,7 @@ index 031182e..73cdaf6 100644
 -        QByteArrayLiteral("zwp_xwayland_keyboard_grab_manager_v1"),
 -        QByteArrayLiteral("xwayland_shell_v1"),
 +    // What programs see at all, and the right that each takes. Whatever isn't here, such as pressing
-+    // keys and reading what others copied, stays hidden from everyone. So does something new in KWin,
++    // keys and seeing the screen, stays hidden from everyone. So does something new in KWin,
 +    // until someone thought about it.
 +    const QHash<QByteArray, Right> known = {
 +        {"ext_background_effect_manager_v1", ForEveryone},
@@ -2118,6 +2350,7 @@ index 031182e..73cdaf6 100644
 +        {"org_kde_plasma_activation_feedback", ControlWindows},
 +        {"org_kde_plasma_virtual_desktop_management", ControlWindows},
 +        {"org_kde_plasma_window_management", ControlWindows},
++        {"ext_data_control_manager_v1", ReadClipboard},
 +        {"minux_prompt_v1", AskUser},
      };
  
@@ -2181,7 +2414,7 @@ index 031182e..73cdaf6 100644
      }
  };
  
-@@ -516,6 +536,10 @@ bool WaylandServer::init()
+@@ -516,6 +539,10 @@ bool WaylandServer::init()
          }
      });
  
@@ -2192,7 +2425,7 @@ index 031182e..73cdaf6 100644
      new FrogColorManagementV1(m_display, m_display);
      new PresentationTime(m_display, m_display);
      m_colorManager = new ColorManagerV1(m_display, m_display);
-@@ -627,10 +651,6 @@ void WaylandServer::initWorkspace()
+@@ -627,10 +654,6 @@ void WaylandServer::initWorkspace()
          initScreenLocker();
      }
  
@@ -2203,7 +2436,7 @@ index 031182e..73cdaf6 100644
      m_outputOrder = new OutputOrderV1Interface(m_display, m_display);
      m_outputOrder->setOutputOrder(workspace()->outputOrder());
      connect(workspace(), &Workspace::outputOrderChanged, m_outputOrder, [this]() {
-@@ -811,7 +831,8 @@ bool WaylandServer::isScreenLocked() const
+@@ -811,7 +834,8 @@ bool WaylandServer::isScreenLocked() const
      }
      return ScreenLocker::KSldApp::self()->lockState() == ScreenLocker::KSldApp::Locked || ScreenLocker::KSldApp::self()->lockState() == ScreenLocker::KSldApp::AcquiringLock;
  #else

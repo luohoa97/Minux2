@@ -35,6 +35,7 @@ const LABEL: Label = Label {
     name: "test",
     id: *b"0123456789abcdef",
     time: 1_700_000_000,
+    inodes: INODES,
 };
 
 pub(crate) fn new(blocks: u32) -> Fake {

@@ -7,9 +7,12 @@ directory /usr/share
 directory /usr/bin
 directory /etc/xdg
 directory /etc/fonts
-# It's the file manager.
+# It's the file manager. That doesn't cover hidden files, so there are lines for what it needs
+# of those: the programs that `hatpak` installed, and a cache.
 directory ~
-# `~` leaves out what is hidden. The same trash as Plasma's.
+directory ~/.local/hatpak read
+directory ~/.cache/dolphin
+# The same trash as Plasma's.
 directory ~/.local/share/Trash
 # The desktop's colors, icons and fonts.
 directory ~/.config/plasma read

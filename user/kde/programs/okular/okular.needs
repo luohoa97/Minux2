@@ -1,0 +1,9 @@
+window
+memory
+# KDE's icons and colors, and what it has inside of its own file.
+directory /usr/share read
+directory /etc/fonts read
+# Shows what you pick, without changing it. Notes in a document go into a new file.
+picker read
+# Or the file that you open it with.
+arguments okular: -p --page --find --editor-cmd read

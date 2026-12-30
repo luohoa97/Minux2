@@ -31,6 +31,11 @@ struct tls {
     int socket;
     int owns_socket;
     int is_connected;
+    /* These move the bytes, if it isn't the socket. */
+    tls_read_cb read;
+    tls_write_cb write;
+    void *argument;
+    char *name;
     /* Nothing else comes. */
     int has_ended;
     /* The server didn't say so, it only closed the connection. */
@@ -141,6 +146,31 @@ static int receive_some(void *context, unsigned char *to, size_t size) {
     return errno == EAGAIN ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
 }
 
+static int send_with(void *context, const unsigned char *from, size_t size) {
+    struct tls *tls = context;
+    ssize_t sent = tls->write(tls, from, size, tls->argument);
+    if (sent >= 0)
+        return sent;
+    return sent == -1 ? MBEDTLS_ERR_NET_SEND_FAILED : MBEDTLS_ERR_SSL_WANT_WRITE;
+}
+
+static int receive_with(void *context, unsigned char *to, size_t size) {
+    struct tls *tls = context;
+    ssize_t got = tls->read(tls, to, size, tls->argument);
+    if (got >= 0)
+        return got;
+    return got == -1 ? MBEDTLS_ERR_NET_RECV_FAILED : MBEDTLS_ERR_SSL_WANT_READ;
+}
+
+/* What to say if it has to wait, or 0 if it can just try again. */
+static int must_wait(struct tls *tls, int result) {
+    if (!tls->read)
+        return 0;
+    if (result == MBEDTLS_ERR_SSL_WANT_READ)
+        return TLS_WANT_POLLIN;
+    return result == MBEDTLS_ERR_SSL_WANT_WRITE ? TLS_WANT_POLLOUT : 0;
+}
+
 static int load_trusted(struct tls *tls) {
     /* A positive number is how many it left out. */
     int mozilla = mbedtls_x509_crt_parse_file(&tls->trusted, MOZILLA);
@@ -166,13 +196,17 @@ static int fail_certificate(struct tls *tls, const char *name, uint32_t flags) {
     return -1;
 }
 
-int tls_connect_socket(struct tls *tls, int socket, const char *name) {
+/* Everything before the first byte. */
+static int prepare(struct tls *tls, const char *name) {
     int result;
-    tls->socket = socket;
     if (psa_crypto_init() != PSA_SUCCESS)
         return fail(tls, "this computer can't make random numbers");
     if (load_trusted(tls) < 0)
         return -1;
+    free(tls->name);
+    tls->name = strdup(name);
+    if (!tls->name)
+        return fail(tls, "out of memory");
     result = mbedtls_ssl_config_defaults(&tls->config, MBEDTLS_SSL_IS_CLIENT,
                                          MBEDTLS_SSL_TRANSPORT_STREAM,
                                          MBEDTLS_SSL_PRESET_DEFAULT);
@@ -190,20 +224,48 @@ int tls_connect_socket(struct tls *tls, int socket, const char *name) {
     result = mbedtls_ssl_setup(&tls->ssl, &tls->config);
     if (!result)
         result = mbedtls_ssl_set_hostname(&tls->ssl, name);
-    if (result)
-        return fail_with(tls, "can't start", result);
-    mbedtls_ssl_set_bio(&tls->ssl, tls, send_some, receive_some, NULL);
+    return result ? fail_with(tls, "can't start", result) : 0;
+}
 
-    do
+int tls_handshake(struct tls *tls) {
+    int result;
+    if (tls->is_connected)
+        return 0;
+    if (!tls->name)
+        return fail(tls, "not connected");
+    do {
         result = mbedtls_ssl_handshake(&tls->ssl);
-    while (result == MBEDTLS_ERR_SSL_WANT_READ || result == MBEDTLS_ERR_SSL_WANT_WRITE);
+        if (must_wait(tls, result))
+            return must_wait(tls, result);
+    } while (result == MBEDTLS_ERR_SSL_WANT_READ || result == MBEDTLS_ERR_SSL_WANT_WRITE);
     if (result) {
         uint32_t flags = mbedtls_ssl_get_verify_result(&tls->ssl);
         if (flags && flags != UINT32_MAX)
-            return fail_certificate(tls, name, flags);
+            return fail_certificate(tls, tls->name, flags);
         return fail_with(tls, "can't agree with the server", result);
     }
     tls->is_connected = 1;
+    return 0;
+}
+
+int tls_connect_socket(struct tls *tls, int socket, const char *name) {
+    tls->socket = socket;
+    if (prepare(tls, name) < 0)
+        return -1;
+    mbedtls_ssl_set_bio(&tls->ssl, tls, send_some, receive_some, NULL);
+    return tls_handshake(tls);
+}
+
+int tls_connect_cbs(struct tls *tls, tls_read_cb read, tls_write_cb write, void *argument,
+                    const char *name) {
+    if (!read || !write || !name)
+        return fail(tls, "a server's name and two functions are needed");
+    if (prepare(tls, name) < 0)
+        return -1;
+    tls->read = read;
+    tls->write = write;
+    tls->argument = argument;
+    mbedtls_ssl_set_bio(&tls->ssl, tls, send_with, receive_with, NULL);
     return 0;
 }
 
@@ -252,6 +314,8 @@ ssize_t tls_read(struct tls *tls, void *to, size_t size) {
         }
         if (got == MBEDTLS_ERR_NET_RECV_FAILED)
             return fail(tls, "the connection broke");
+        if (must_wait(tls, got))
+            return must_wait(tls, got);
         if (got != MBEDTLS_ERR_SSL_WANT_READ && got != MBEDTLS_ERR_SSL_WANT_WRITE &&
             got != MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
             return fail_with(tls, "can't receive", got);
@@ -267,6 +331,8 @@ ssize_t tls_write(struct tls *tls, const void *from, size_t size) {
                                      size - sent);
         if (more >= 0)
             sent += more;
+        else if (must_wait(tls, more))
+            return sent ? (ssize_t)sent : must_wait(tls, more);
         else if (more != MBEDTLS_ERR_SSL_WANT_READ && more != MBEDTLS_ERR_SSL_WANT_WRITE)
             return fail_with(tls, "can't send", more);
     }
@@ -291,5 +357,6 @@ void tls_free(struct tls *tls) {
     mbedtls_ssl_free(&tls->ssl);
     mbedtls_ssl_config_free(&tls->config);
     mbedtls_x509_crt_free(&tls->trusted);
+    free(tls->name);
     free(tls);
 }

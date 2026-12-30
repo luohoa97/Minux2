@@ -82,6 +82,8 @@ const MAX_ASKED: usize = 4096;
 /// Tells such a program where the directories of the user's are that it got. Its own is
 /// `HOME`.
 const USER_HOME: &str = "USER_HOME";
+/// Where Qt, GTK and others look for icons and such. An installed program has its own.
+const DATA: &str = "XDG_DATA_DIRS";
 
 /// How many frames such a program can take in all: a quarter of what there is.
 fn limit_of_unknown() -> Result<u64, i32> {
@@ -454,6 +456,21 @@ impl Command<'_> {
 
 /// Follows `#!` to the program that a script is for. A script can choose any program and
 /// an argument for it, so it must not get more this way than it has itself.
+/// The program of another name that these needs are for, if they say one. Each name has only its
+/// own needs then.
+fn shared_program(name: &Name) -> Option<Rc<Vec<u8>>> {
+    let text = needs_of(name).ok()?;
+    let program = Needs::parse(str::from_utf8(&text).ok()?).ok()?.program?;
+    let path = Name::TOP
+        .join(PROGRAMS)
+        .ok()?
+        .join(program.as_bytes())
+        .ok()?;
+    is_installed(&path)
+        .then(|| read_all(&path).ok())?
+        .map(|(_, file)| file)
+}
+
 fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
     const MARK: &[u8] = b"#!";
     let first = command.name;
@@ -472,7 +489,9 @@ fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
     let mut scripts = Vec::new();
     let mut is_known = is_installed(&command.name);
     let mut identity = Identity::default();
-    let mut file = read_all(&command.name)?.1;
+    let mut file = read_all(&command.name)
+        .map(|(_, file)| file)
+        .or_else(|error| shared_program(&first).ok_or(error))?;
     // An update of the system can change the others, and nobody else can.
     if !is_known {
         identity.add(&file);
@@ -987,13 +1006,25 @@ fn start_in(
         }
         None => None,
     };
-    let is_other =
-        |name: &str| name == "PWD" || name == USER_HOME || name == "HOME" && home.is_some();
+    let hatpak = command
+        .unknown
+        .as_ref()
+        .and_then(|unknown| unknown.hatpak.as_ref());
+    let is_other = |name: &str| {
+        name == "PWD"
+            || name == USER_HOME
+            || name == "HOME" && home.is_some()
+            || name == DATA && hatpak.is_some()
+    };
     for (name, value) in variables.filter(|(name, _)| !is_other(name)) {
         fits = fits.and(page.variable(name, value));
     }
     if let Some(home) = &home {
         fits = fits.and(page.variable("HOME", home));
+    }
+    if hatpak.is_some() {
+        let own = [Hatpak::APP, "/share:/usr/share"].concat();
+        fits = fits.and(page.variable(DATA, &own));
     }
     fits = fits.and(page.variable("PWD", current));
     if command.unknown.is_some()

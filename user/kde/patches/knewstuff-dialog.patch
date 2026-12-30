@@ -1,0 +1,167 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index aa0adc1..b698e23 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -82,50 +82,12 @@ ecm_set_disabled_deprecation_versions(
+     KF 6.27.0
+ )
+ 
+-ki18n_install(po)
+-add_subdirectory(src)
+-if (BUILD_TESTING)
+-    add_subdirectory(autotests)
+-endif()
+-
+-set(CMAKECONFIG_INSTALL_DIR "${KDE_INSTALL_CMAKEPACKAGEDIR}/KF6NewStuff")
+-set(CMAKECONFIG_CORE_INSTALL_DIR "${KDE_INSTALL_CMAKEPACKAGEDIR}/KF6NewStuffCore")
+-
+-include(CMakePackageConfigHelpers)
+-
+-configure_package_config_file(
+-  "${CMAKE_CURRENT_SOURCE_DIR}/KF6NewStuffConfig.cmake.in"
+-  "${CMAKE_CURRENT_BINARY_DIR}/KF6NewStuffConfig.cmake"
+-  INSTALL_DESTINATION ${CMAKECONFIG_INSTALL_DIR}
+-)
+-
+-configure_package_config_file(
+-  "${CMAKE_CURRENT_SOURCE_DIR}/KF6NewStuffCoreConfig.cmake.in"
+-  "${CMAKE_CURRENT_BINARY_DIR}/KF6NewStuffCoreConfig.cmake"
+-  INSTALL_DESTINATION ${CMAKECONFIG_CORE_INSTALL_DIR}
+-)
+-
+-install(FILES
+-  "${CMAKE_CURRENT_BINARY_DIR}/KF6NewStuffConfig.cmake"
+-  "${CMAKE_CURRENT_BINARY_DIR}/KF6NewStuffConfigVersion.cmake"
+-  DESTINATION "${CMAKECONFIG_INSTALL_DIR}"
+-  COMPONENT Devel
+-)
+-install(FILES
+-  "${CMAKE_CURRENT_BINARY_DIR}/KF6NewStuffCoreConfig.cmake"
+-  "${CMAKE_CURRENT_BINARY_DIR}/KF6NewStuffCoreConfigVersion.cmake"
+-  DESTINATION "${CMAKECONFIG_CORE_INSTALL_DIR}"
+-  COMPONENT Devel
+-)
+-
+-install(EXPORT KF6NewStuffTargets DESTINATION "${CMAKECONFIG_INSTALL_DIR}" FILE KF6NewStuffTargets.cmake NAMESPACE KF6::)
+-install(EXPORT KF6NewStuffCoreTargets DESTINATION "${CMAKECONFIG_CORE_INSTALL_DIR}" FILE KF6NewStuffCoreTargets.cmake NAMESPACE KF6::)
+-
+-install(
+-  FILES ${CMAKE_CURRENT_BINARY_DIR}/knewstuff_version.h
+-  DESTINATION ${KDE_INSTALL_INCLUDEDIR_KF}/KNewStuff
+-  COMPONENT Devel
+-)
++# The library is a package of its own, and this is only the window of the store.
++find_package(KF6NewStuffCore ${KF_DEP_VERSION} CONFIG REQUIRED)
++find_package(PkgConfig REQUIRED)
++pkg_check_modules(TLS libtls REQUIRED IMPORTED_TARGET)
++find_package(Qt6 REQUIRED COMPONENTS NetworkPrivate)
++add_subdirectory(src/tools/knewstuff-dialog)
+ 
+ include(ECMFeatureSummary)
+ ecm_feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
+diff --git a/src/tools/knewstuff-dialog/CMakeLists.txt b/src/tools/knewstuff-dialog/CMakeLists.txt
+index 5813e4d..9bbfcd5 100644
+--- a/src/tools/knewstuff-dialog/CMakeLists.txt
++++ b/src/tools/knewstuff-dialog/CMakeLists.txt
+@@ -4,13 +4,14 @@
+ set(knewstuff-dialog_SRCS
+     main.cpp
+     knsrcmodel.cpp
++    ${MINUX_GLUE}/tls.cpp
+ )
+ 
+ qt_add_resources(RESOURCES resources.qrc)
+ 
+ add_executable(knewstuff-dialog6 ${knewstuff-dialog_SRCS} ${RESOURCES})
+ 
+-target_link_libraries(knewstuff-dialog6
++target_link_libraries(knewstuff-dialog6 PRIVATE
+     Qt6::Core
+     Qt6::Gui
+     Qt6::Widgets
+@@ -21,9 +22,10 @@ target_link_libraries(knewstuff-dialog6
+     KF6::NewStuffCore
+ )
+ 
+-target_link_libraries(knewstuff-dialog6
++target_link_libraries(knewstuff-dialog6 PRIVATE
+         KF6::I18nQml
++        Qt6::NetworkPrivate
++        PkgConfig::TLS
+ )
+ 
+ install(TARGETS knewstuff-dialog6 ${KF_INSTALL_TARGETS_DEFAULT_ARGS})
+-install(FILES org.kde.knewstuff-dialog6.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+diff --git a/src/tools/knewstuff-dialog/knsrcmodel.cpp b/src/tools/knewstuff-dialog/knsrcmodel.cpp
+index 52d1c52..299ebc8 100644
+--- a/src/tools/knewstuff-dialog/knsrcmodel.cpp
++++ b/src/tools/knewstuff-dialog/knsrcmodel.cpp
+@@ -6,7 +6,7 @@
+ 
+ #include "knsrcmodel.h"
+ 
+-#include "enginebase.h"
++#include <KNSCore/EngineBase>
+ 
+ #include <KConfig>
+ #include <KConfigGroup>
+diff --git a/src/tools/knewstuff-dialog/main.cpp b/src/tools/knewstuff-dialog/main.cpp
+index b76492c..a615e33 100644
+--- a/src/tools/knewstuff-dialog/main.cpp
++++ b/src/tools/knewstuff-dialog/main.cpp
+@@ -13,11 +13,32 @@
+ #include <QApplication>
+ #include <QCommandLineOption>
+ #include <QCommandLineParser>
++#include <QDir>
++#include <QFileInfo>
+ #include <QQmlApplicationEngine>
+ #include <QQmlContext>
+ 
++#include <cstdio>
++
+ int main(int argc, char **argv)
+ {
++    // Each kind of thing has its own name for this program, such as `knewstuff-wallpaper`, and
++    // with that name it may only write to where those things go. That's also where Plasma looks.
++    const QString store = QFileInfo(QString::fromLocal8Bit(argv[0])).fileName().section(QLatin1Char('-'), 1);
++    const QString own = QDir::homePath() + QLatin1String("/.cache/knewstuff");
++    QDir().mkpath(own + QLatin1String("/tmp"));
++    // There is no terminal, and the usual place for this isn't for this program.
++    if (!freopen(QFile::encodeName(own + QLatin1String("/messages.log")).constData(), "w", stderr)) {
++        qWarning("There is no place for messages");
++    }
++    qputenv("TMPDIR", QFile::encodeName(own + QLatin1String("/tmp")));
++    qputenv("XDG_CACHE_HOME", QFile::encodeName(own));
++    // The colors and fonts that the user picked are Plasma's.
++    const QByteArray plasma = QFile::encodeName(QDir::homePath() + QLatin1String("/.config/plasma"));
++    qputenv("XDG_CONFIG_DIRS", QByteArray(plasma + ":" + plasma + "/kdedefaults:/etc/xdg"));
++    qputenv("XDG_CONFIG_HOME", QFile::encodeName(own));
++    qputenv("XDG_DATA_HOME", QFile::encodeName(QDir::homePath() + QLatin1String("/.local/plasma/share")));
++
+     QApplication app(argc, argv);
+     QCoreApplication::setApplicationName(QStringLiteral("knewstuff-dialog"));
+     QCoreApplication::setApplicationVersion(QStringLiteral("1.0"));
+@@ -67,7 +85,8 @@ int main(int argc, char **argv)
+         appengine->rootContext()->setContextProperty(QStringLiteral("knsrcfile"), parser->positionalArguments().first());
+         appengine->load(QStringLiteral("qrc:/qml/dialog.qml"));
+     } else {
+-        appengine->load(QStringLiteral("qrc:/qml/main.qml"));
++        appengine->rootContext()->setContextProperty(QStringLiteral("knsrcfile"), QString(store + QLatin1String(".knsrc")));
++        appengine->load(QStringLiteral("qrc:/qml/dialog.qml"));
+     }
+ 
+     return app.exec();
+diff --git a/src/tools/knewstuff-dialog/qml/dialog.qml b/src/tools/knewstuff-dialog/qml/dialog.qml
+index e464ab8..57eeb54 100644
+--- a/src/tools/knewstuff-dialog/qml/dialog.qml
++++ b/src/tools/knewstuff-dialog/qml/dialog.qml
+@@ -10,6 +10,8 @@ import org.kde.newstuff as NewStuff
+ NewStuff.Dialog {
+     id: component
+     configFile: knsrcfile
++    // As Plasma's own button asks for it.
++    viewMode: knsrcfile === "wallpaper.knsrc" ? NewStuff.Page.ViewMode.Preview : NewStuff.Page.ViewMode.Tiles
+     Component.onCompleted: {
+         open();
+         if (typeof(knsProviderId) !== "undefined" && typeof(knsEntryId) !== "undefined") {

@@ -7,3 +7,9 @@ struct KStartupInfoId {
     void initId() {}
     QByteArray id() const { return {}; }
 };
+
+struct KStartupInfo {
+    static void appStarted() {}
+    template<typename Window>
+    static void setNewStartupId(Window *, const QByteArray &) {}
+};

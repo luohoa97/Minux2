@@ -1,6 +1,7 @@
 //! Encryption for the web server, with TLS from another library than on Minux. Each name
 //! has its own certificate, and most of them are bad.
 
+use crate::store;
 use rcgen::{
     BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair, KeyUsagePurpose,
     date_time_ymd,
@@ -48,6 +49,16 @@ const HOSTS: &[Host] = &[
     Host {
         name: "fishshell.com",
         certificate_for: "fishshell.com",
+        ..GOOD
+    },
+    Host {
+        name: store::START,
+        certificate_for: store::START,
+        ..GOOD
+    },
+    Host {
+        name: store::STORE,
+        certificate_for: store::STORE,
         ..GOOD
     },
     Host {

@@ -68,7 +68,7 @@ pub struct Storage<'a> {
     extras: Pool<Extra<'a>, 400>,
     /// The place of each opener among the extras, and which of the names are for that.
     openers: Pool<(usize, usize, usize), MAX_OPENERS>,
-    names: Pool<&'a str, 60>,
+    names: Pool<&'a str, 90>,
 }
 
 impl Storage<'_> {
