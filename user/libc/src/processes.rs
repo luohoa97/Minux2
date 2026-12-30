@@ -1681,8 +1681,16 @@ fn share_directory(name: &Name) -> Option<Endpoint> {
 }
 
 fn share_file(name: &Name, rights: u8) -> Option<Endpoint> {
-    let Ok(Some(Kind::Served(at, rest))) = files::find(name) else {
-        // It's only on the way to others.
+    // Otherwise it's only on the way to others.
+    share_found(files::find(name), rights)
+}
+
+/// Makes a grant of what [`files::find`] or [`files::find_own`] found.
+pub(crate) fn share_found(
+    found: Result<Option<Kind>, files::Failure>,
+    rights: u8,
+) -> Option<Endpoint> {
+    let Ok(Some(Kind::Served(at, rest))) = found else {
         return None;
     };
     let share = |files: &mut rt::files::Services| {

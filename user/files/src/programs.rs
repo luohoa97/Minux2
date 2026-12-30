@@ -48,6 +48,8 @@ struct Program {
     frames: u64,
     /// Whether it expects a grant.
     invites: bool,
+    /// What the last grant opened that joined since the program expected one.
+    adopted: Option<u64>,
 }
 
 pub struct Programs {
@@ -86,6 +88,7 @@ impl Programs {
                 notification: Notification(0),
                 frames: 0,
                 invites: false,
+                adopted: None,
             }),
             connections: 0,
             service,
@@ -126,6 +129,7 @@ impl Programs {
             notification: Notification(notification),
             frames: 0,
             invites: false,
+            adopted: None,
         };
         Ok(New {
             client,
@@ -169,7 +173,18 @@ impl Programs {
     }
 
     pub fn invite(&mut self, client: usize) {
-        self.programs[client].invites = true;
+        let program = &mut self.programs[client];
+        program.invites = true;
+        program.adopted = None;
+    }
+
+    /// Keeps what a grant opened, for a program that doesn't trust whoever it's from.
+    pub fn set_adopted(&mut self, client: usize, open: u64) {
+        self.programs[client].adopted = Some(open);
+    }
+
+    pub fn adopted(&self, client: usize) -> Option<u64> {
+        self.programs[client].adopted
     }
 
     /// Whether a connection with this number would be from this file service.

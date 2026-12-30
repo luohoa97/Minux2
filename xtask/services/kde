@@ -163,6 +163,7 @@ use bus bus
 use files files
 use memory memory
 use launcher launcher
+use picker picker
 user
 # Its volume control is the only program that may change how loud others are.
 volume sound
@@ -211,6 +212,8 @@ directory ~/.config/plasma write
 directory ~/.cache/plasma write
 directory ~/.local/plasma write
 directory /var/tmp write
+# Hands over what you drag from the desktop to a window, and gets what you drag to it.
+ask-for-files
 bus own org.kde.plasmashell, talk org.kde.KSplash, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel, own org.kde.Shutdown, talk org.kde.LogoutPrompt, talk org.freedesktop.login1, hear org.kde.systemsettings
 keep running
 

@@ -1,8 +1,9 @@
 //! The programs that may ask, and what they asked.
 
-use crate::ENDPOINT;
+use crate::{ENDPOINT, drops::Hands};
 use abi::{Error, rights};
 use alloc::{string::String, vec::Vec};
+use core::sync::atomic::{AtomicU64, Ordering};
 use rt::{
     Endpoint, Notification,
     object::{copy, delete},
@@ -15,6 +16,10 @@ const MAX_PROGRAMS: usize = 32;
 const CONNECTION: u64 = 1 << 63;
 /// Added to it if the portal asks for that program.
 pub const FOR_PORTAL: u64 = 1 << 60;
+
+/// How many files were picked so far, for all programs together. So a path with such a number
+/// means the same everywhere, also after someone dragged the file to another program.
+static NUMBERS: AtomicU64 = AtomicU64::new(0);
 
 pub enum Answer {
     Nothing,
@@ -36,13 +41,15 @@ pub struct Program {
     pub only_reads: bool,
     /// Whether it can read what it saves now.
     pub and_read: bool,
-    /// The paths of the files that the user picked for it. Their places are their numbers.
-    picked: Vec<String>,
+    /// The numbers and paths of the files that the user picked for it, or that it got from other
+    /// programs which had them that way.
+    picked: Vec<(u64, String)>,
     /// Which of them was the last one.
     last: usize,
     /// Grants of files that the portal asked for, by their numbers, until the program takes
     /// them.
     kept: Vec<(u64, Endpoint)>,
+    pub hands: Hands,
 }
 
 impl Program {
@@ -54,11 +61,25 @@ impl Program {
 
     /// Keeps the path of a file that the user picked.
     pub fn remember(&mut self, path: String) {
-        let old = self.picked.iter().position(|old| *old == path);
+        let old = self.picked.iter().position(|(_, old)| *old == path);
         self.last = old.unwrap_or_else(|| {
-            self.picked.push(path);
+            let number = NUMBERS.fetch_add(1, Ordering::Relaxed) + 1;
+            self.picked.push((number, path));
             self.picked.len() - 1
         });
+    }
+
+    /// Keeps the path of a file that was picked for another program, under the same number.
+    pub fn also_remember(&mut self, number: u64, path: String) {
+        if self.picked.iter().all(|(old, _)| *old != number) {
+            self.picked.push((number, path));
+        }
+    }
+
+    /// The path of a picked file from the user's own directory.
+    pub fn picked_path(&self, number: u64) -> Option<&str> {
+        let found = self.picked.iter().find(|(this, _)| *this == number);
+        found.map(|(_, path)| path.as_str())
     }
 
     /// Keeps the grant of the last picked file for the program.
@@ -83,13 +104,13 @@ impl Program {
 
     /// The number of the last picked file.
     pub fn number(&self) -> u64 {
-        self.last as u64 + 1
+        self.picked.get(self.last).map_or(0, |(number, _)| *number)
     }
 
     /// The name of a picked file, without its directory. 0 stands for the last one.
     pub fn picked_name(&self, number: u64) -> &str {
-        let place = (number as usize).checked_sub(1).unwrap_or(self.last);
-        let path = self.picked.get(place).map_or("", |path| path);
+        let number = if number == 0 { self.number() } else { number };
+        let path = self.picked_path(number).unwrap_or("");
         path.rsplit('/').next().unwrap_or("")
     }
 
@@ -134,6 +155,7 @@ impl Programs {
             picked: Vec::new(),
             last: 0,
             kept: Vec::new(),
+            hands: Hands::default(),
         });
         Ok(Some((connection, self.connections)))
     }

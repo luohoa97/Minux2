@@ -2907,6 +2907,76 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // Dragging a file to a window gives that program this one file, and only once people let go
+    // there. Kate has no files of the user otherwise.
+    Test {
+        name: "kde-drop",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["kate"],
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The terminal, in the start menu below "System".
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xae_d5_eb),
+            Button(true),
+            Button(false),
+            Konsole(133, 133, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash k a t e dot h a t p a k ret",
+            ),
+            Konsole(133, 133, "Type kate to start it"),
+            Keys(
+                "e c h o spc t w o spc shift-dot spc shift-d e s k t o p slash 2 dot t x t semicolon spc c l e a r semicolon spc k a t e semicolon spc c a t spc shift-d e s k t o p slash 2 dot t x t ret",
+            ),
+            // The file on the desktop, and Kate's window in front of the terminal.
+            Pixel(57, 20, 0xf1_f1_f1),
+            Pixel(700, 137, 0xef_f0_f1),
+            Pause(3000),
+            // Straight to Kate: a window that the mouse rests on during a drag comes to the front.
+            Point(53, 40),
+            Pause(300),
+            Point(57, 40),
+            Pause(500),
+            Button(true),
+            Pause(400),
+            Point(65, 60),
+            Pause(200),
+            Point(80, 90),
+            Pause(200),
+            Point(590, 440),
+            Pause(500),
+            Point(600, 450),
+            Pause(1500),
+            Button(false),
+            // Its tab. Kate can change the file as well.
+            Pixel(450, 228, 0x3d_ae_e9),
+            Pause(1000),
+            Keys("o h spc ctrl-s"),
+            Pause(2000),
+            Keys("ctrl-q"),
+            Konsole(133, 133, "oh two"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // KDE's own programs from their hatpaks. A double click hands them that one file, and for one
     // that nothing opens, KDE asks.
     Test {
