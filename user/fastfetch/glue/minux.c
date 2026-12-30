@@ -78,7 +78,9 @@ const char* ffDetectDisksImpl(FFDiskOptions* options, FFlist* disks) {
     *disk = (FFDisk) {
         .mountFrom = ffStrbufCreate(),
         .mountpoint = ffStrbufCreateS(home),
-        .filesystem = ffStrbufCreateStatic("ext2"),
+        // The file service adds ext3's journal to every disk. Only one that was too full for it
+        // is still ext2, and nobody tells programs that.
+        .filesystem = ffStrbufCreateStatic("ext3"),
         .name = ffStrbufCreate(),
         .type = FF_DISK_VOLUME_TYPE_REGULAR_BIT,
         .bytesTotal = room.f_blocks * room.f_frsize,

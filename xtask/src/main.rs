@@ -2617,7 +2617,9 @@ const TESTS: &[Test] = &[
             Log("init: launcher is ready"),
             // The panel, and the start menu, which KWin puts above its button.
             Pixel(800, 770, 0xcf_dd_ea),
-            Point(31, 772),
+            // QEMU can also say how far the mouse moved, while it still has the absolute one.
+            Point(31, 700),
+            Move(0, 72),
             Button(true),
             Button(false),
             Pixel(600, 606, 0xdf_e6_ed),
@@ -6063,6 +6065,7 @@ const TESTS: &[Test] = &[
             Serial("CPU\x1b[m: "),
             Serial("Memory\x1b[m: "),
             Serial("Disk (/var/home/me)\x1b[m: "),
+            Serial(" - ext3"),
             Serial("\x1b]133;D;0"),
             // Without a terminal, it's plain text, and what it can't know isn't there.
             Type(
