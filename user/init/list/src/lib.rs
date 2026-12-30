@@ -84,7 +84,7 @@ pub const INSIDE: [&str; 20] = [
     "tpm",
 ];
 
-pub const MAX_SERVICES: usize = 30;
+pub const MAX_SERVICES: usize = 40;
 /// How many [`Use`]s all of them can have together. The name server has room for that.
 pub const MAX_USES: usize = 192;
 /// How many openers a whole list can have.

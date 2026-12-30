@@ -219,7 +219,7 @@ fn asks_again_for_another_file() {
 
 mod desktop {
     use super::*;
-    use crate::desktop::{Outcome, close, read, show};
+    use crate::desktop::{NAME, Outcome, read, show};
     use bus_core::{
         value::Value,
         wire::{Kind, Message},
@@ -263,7 +263,8 @@ mod desktop {
         assert_eq!(call.text(3), Some(("nano wants to open a file", false)));
         let folder = option("current_folder", "/var/home/me/Documents/old\0");
         assert_eq!(options(&call), [folder]);
-        assert_eq!(close(3).path.as_deref(), Some(handle));
+        let close = bus_core::desktop::close(NAME, 3);
+        assert_eq!(close.path.as_deref(), Some(handle));
 
         let mut dialog = Dialog::new("netsurf".into(), b"a b.zip", "");
         dialog.say("The disk is full.");

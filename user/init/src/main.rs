@@ -65,11 +65,12 @@ const MAX_MISSED: u32 = 20;
 /// How long a service may take from its start until it's ready.
 const READY_WITHIN: u64 = 10_000;
 
-/// Bits of init's notification. Service `i` ended if bit `i` is set, and is
-/// ready if bit `READY + i` is. Someone wants a program from opener `i` started if bit
-/// `ASKS + i` is, see [`Init::openers`].
-const READY: usize = MAX_SERVICES;
-const ASKS: usize = 2 * MAX_SERVICES;
+/// Bits of init's notification. Service `i` may have ended if bit `i % ENDED` is set, which
+/// it shares with others, and is ready if bit `READY + i` is. Someone wants a program from
+/// opener `i` started if bit `ASKS + i` is, see [`Init::openers`].
+const ENDED: usize = 20;
+const READY: usize = ENDED;
+const ASKS: usize = READY + MAX_SERVICES;
 const _: () = assert!(ASKS + MAX_OPENERS <= 64);
 
 /// Badges of the capabilities that let a program ask init for something. Each allows one
@@ -597,7 +598,7 @@ impl Init {
                 if events & 1 << (READY + i) != 0 {
                     self.is_ready(i)?;
                 }
-                if events & 1 << i != 0 {
+                if events & 1 << (i % ENDED) != 0 {
                     self.has_ended(i)?;
                 }
             }
@@ -1087,7 +1088,7 @@ impl Init {
         }
         fits.map_err(|Full| Error::TooLong)?;
         child.describe(init::SPACE, &page)?;
-        let ended = copy(self.events, rights::SEND, 1 << i)?;
+        let ended = copy(self.events, rights::SEND, 1 << (i % ENDED))?;
         watch(child.thread, ended)?;
         delete(ended)?;
         set_urgency(child.thread, service.urgency, init::URGENCY)?;
@@ -1560,7 +1561,7 @@ impl Init {
             return Ok(());
         }
         match status(running.thread)? {
-            // Another copy ended, and init has already replaced that.
+            // Another service ended, or another copy that init has already replaced.
             Status::Running => Ok(()),
             how => self.clean_up(i, format_args!("{how:?}")),
         }

@@ -52,8 +52,8 @@ pub const LIST: u64 = 3;
 pub const CHECK: u64 = 4;
 /// Only for the login screen: the user whose password was right last is logged in now.
 pub const ENTER: u64 = 5;
-/// Only for the prompt: whether the one who answers is the user who is logged in, and wants
-/// this [`Action`]. Today that means their password, or nothing if they have none.
+/// The user who is logged in wants this [`Action`]. If they have a password, that says so, and
+/// it can come from any program of theirs. Otherwise, only the prompt can say it.
 pub const CONFIRM: u64 = 6;
 
 /// Only for the service with the encrypted home: returns one [`PART`] of the user's name and

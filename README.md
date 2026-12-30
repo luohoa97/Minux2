@@ -503,7 +503,7 @@ The others only change what starts next, so type `reboot` when it suits you. `sy
 
 #### The image of KDE
 
-GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. It takes the newest commit that has a finished build of KDE, so after a change to KDE itself, the image is a few merges behind until GitHub has compiled that. So there are two ways to use Minux, on the same disk and with the same files:
+GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. To pass, it has to draw the desktop, and nothing may crash (`cargo xtask check FILE.tar`). It takes the newest commit that has a finished build of KDE, so after a change to KDE itself, the image is a few merges behind until GitHub has compiled that. So there are two ways to use Minux, on the same disk and with the same files:
 
 - **For every day:** `system update` in Minux, and `cargo xtask run kde --installed` to start it. That builds nothing, and starts what is on the disk.
 - **To try a change before it's merged:** `cargo xtask run kde`. That adds a version from the sources here, which starts next. `system update` goes back to the newest one from GitHub.
@@ -652,7 +652,7 @@ A downloaded program starts with next to nothing, and Minux asks you when it fir
 | `network internet`, `network`, `directory ~/Documents`, `directory ~` | Minux asks you when the program first uses that |
 | Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, `~/Programs`, and anything that isn't yours |
 
-Nothing asks when it starts. Once it opens a file in such a directory or connects to something, the question covers the whole screen, with your blurred desktop behind it, and the program waits. "Allow" gives it that one thing, and "Don't Allow" is an ordinary error for it, like a file that it may not open. Minux remembers both. Escape is "not now": it gets the error too, but asks again after the next start.
+Nothing asks when it starts. Once it opens a file in such a directory or connects to something, the question covers the whole screen, with your blurred or dimmed desktop behind it, and the program waits. "Allow" gives it that one thing, and "Don't Allow" is an ordinary error for it, like a file that it may not open. Minux remembers both. Escape is "not now": it gets the error too, but asks again after the next start.
 
 - A yes to a directory is one to everything in it. `directory ~` is all of your home, except hidden files and directories and `~/Programs`, which have other programs' private data.
 - An answer is for that exact file, so a new version asks again. For a [hatpak](#hatpaks), it's for all versions with the same signature, and an update that wants something new makes Minux ask about that.
@@ -662,10 +662,11 @@ Nothing asks when it starts. Once it opens a file in such a directory or connect
 - Programs in `/usr/bin` never ask. What they get is up to whoever made the system.
 - Only one program can show the question. The compositor knows which one from init's list, hides from all others that this is possible, and gives that one all keys and clicks until you answer. So a program can't cover the question or answer it. It could draw a window that looks similar, but your answer there would give it nothing, and it can't see your desktop to blur it. It gets only the blurred picture too.
 - The buttons don't work for the first 0.7 seconds, so what you were typing isn't an answer.
-- Three parts work together, and none has more than it needs. The [C library](user/libc/src/processes.rs) in your shell starts the program and leaves exactly what is on its list with the service `permissions`. That one keeps your answers, and after a yes hands over that one thing. It has nothing else to give, and only until the program ends. `ask-permission` draws the question and says what you chose. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
+- Three parts work together, and none has more than it needs. The [C library](user/libc/src/processes.rs) in your shell starts the program and leaves exactly what is on its list with the service `permissions`. That one keeps your answers, and after a yes hands over that one thing. It has nothing else to give, and only until the program ends. `ask-permission` has the question drawn and says what you chose. [`rt::permissions`](user/rt/src/permissions.rs) explains the messages.
+- In KDE, the window is KDE's own, over your dimmed desktop. `ask-permission` asks for it over D-Bus, through `org.freedesktop.impl.portal.Access`, which GNOME and others have too. KDE's side is the service `ask-window`, the same part of xdg-desktop-portal-kde as for [files](#the-file-picker). It sees none of your files, only `ask-permission` can call it, and its answer only counts for the question that it shows. LXQt, Weston and labwc have a window of ours.
 - A program finds your directories through `USER_HOME`, because `HOME` is its own.
 - Without a desktop, in Easton and at the serial port, nothing can ask, so what is on the list fails too.
-- A list of services needs the services `permissions` and `ask-permission`, a line `prompts ask-permission` for the compositor and `calls permissions` for each shell. With accounts, `ask-permission` also needs `use accounts accounts` and `confirm`, or nobody can remove a user. A distro with a list of its own has to add them.
+- A list of services needs the services `permissions` and `ask-permission`, a line `prompts ask-permission` for the compositor (the service whose window it is, so `prompts ask-window` in KDE) and `calls permissions` for each shell. With accounts, `ask-permission` also needs `use accounts accounts` and `confirm`, or nobody can remove a user. A distro with a list of its own has to add them.
 
 ### Hatpaks
 
@@ -762,6 +763,8 @@ The [everyday programs](#everyday-programs) are in a repository of our own, at `
 
 GitHub fills it. After each merge into `main`, [a workflow](.github/workflows/hatpaks.yml) builds the ones whose version isn't there yet, signs them and the list, and pushes them. The key that signs them is a secret that only `main` gets, in a job where nothing that was compiled runs.
 
+Chromium (`hatpak install chromium`) takes 11 hours to compile, so that's done by hand, and [another workflow](.github/workflows/chromium.yml) only signs it. [`user/chromium`](user/chromium/README.md) says how, and what it can't do yet.
+
 Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`, and an `icon.png` if it only brings its icon as SVG. After a change to one, give it a new version in `about`, such as `1.2.8-2`, or nobody gets it.
 
 The same by hand, for a repository of your own or if GitHub can't. Nothing gets uploaded, so commit and push the directory afterwards:
@@ -857,7 +860,7 @@ In KDE, that screen is the one of [SDDM](https://github.com/sddm/sddm), with the
 | --- | --- |
 | `user` | Shows all users |
 | `user add NAME` | Asks for a password and adds a user with an empty home, which is [encrypted](#encrypted-homes) if there is one. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
-| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too. Minux asks you first |
+| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too. That takes your password, or a yes in [the question](#permissions) if you have none |
 | `user password` | Changes your own password. An empty one means none |
 | `logout` | Ends all your programs and shows the login screen. So does the last button in the panel, which asks first |
 
@@ -990,6 +993,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [procps](user/procps/source/COPYING) has the GPL, version 2 or later, and its library in `user/procps/source/library/` the [LGPL](user/procps/source/COPYING.LIB), version 2.1 or later.
 - [tree](user/tree/source/LICENSE) has the GPL, version 2 or later.
 - [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.
+- [Chromium](https://source.chromium.org/chromium/chromium/src/+/main:LICENSE) has the 3-clause BSD license, and so do our changes in `user/chromium/`. The page `chrome://credits` in it has the licenses of the many projects inside.
 - [NetSurf](user/netsurf/source/netsurf/COPYING) has the GPL, version 2 only. The libraries it comes with, beside it in `user/netsurf/source/`, are under the MIT license, and so is what we added. Its picture in the panel is cut out of `netsurf.png` and has the MIT license too, like all of NetSurf's artwork.
 - [libjpeg-turbo](user/libjpeg/source/LICENSE.md) has the license of the Independent JPEG Group and the 3-clause BSD license. This software is based in part on the work of the Independent JPEG Group.
 - [curl](user/curl/source/COPYING) has its own license, much like the MIT one.

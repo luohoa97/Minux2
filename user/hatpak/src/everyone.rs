@@ -8,17 +8,18 @@ use crate::{
 };
 use abi::Error;
 use alloc::{format, string::String, vec::Vec};
+use confirm::confirm;
 use hatpak_core::{
     FOR_EVERYONE, PROGRAMS,
     everyone::{
         DONE, FAILED, INSTALL, MAY, NOT_ALLOWED, NOT_CONFIRMED, PART, REMOVE, TEXT, UPDATE,
     },
 };
+use minux_libc::text::Text;
 use rt::{
     Endpoint, Message,
-    accounts::{Action, ProgramName},
-    permissions::{Answer, Confirmer},
-    shell::{CONFIRM, HATPAKS},
+    accounts::{Accounts, Action, ProgramName},
+    shell::{ACCOUNTS, HATPAKS},
     start::capability,
 };
 
@@ -72,12 +73,18 @@ impl Everyone {
 
     /// Returns whether it worked, and what the user should read about that. Calls `starts` once
     /// the user said yes.
-    pub fn install(&self, place: usize, name: &str, starts: impl Fn()) -> Result<(bool, String)> {
-        self.change(INSTALL | (place as u64) << 32, name, true, starts)
+    pub fn install(
+        &self,
+        place: usize,
+        name: &str,
+        problems: Text,
+        starts: impl Fn(),
+    ) -> Result<(bool, String)> {
+        self.change(INSTALL | (place as u64) << 32, name, true, problems, starts)
     }
 
-    pub fn remove(&self, name: &str) -> Result<(bool, String)> {
-        self.change(REMOVE, name, false, || {})
+    pub fn remove(&self, name: &str, problems: Text) -> Result<(bool, String)> {
+        self.change(REMOVE, name, false, problems, || {})
     }
 
     pub fn update(&self) -> Result<(bool, String)> {
@@ -90,6 +97,7 @@ impl Everyone {
         label: u64,
         name: &str,
         installs: bool,
+        problems: Text,
         starts: impl Fn(),
     ) -> Result<(bool, String)> {
         let program = ProgramName::new(name).ok_or("no program can be called that")?;
@@ -97,22 +105,16 @@ impl Everyone {
             self.service()?;
             return Err(NOT_YOU.into());
         }
-        let refused = "you didn't allow that, so nothing changed";
-        let nobody = "nothing here can ask you whether you want that";
         let action = Action::Program {
             name: program,
             installs,
         };
-        let prompt = Confirmer(Endpoint(capability(CONFIRM).map_err(|_| nobody)?));
-        match prompt.ask(action) {
-            Ok(Answer::Allowed) => {}
-            Ok(Answer::Denied { .. }) => return Err(refused.into()),
-            _ => return Err(nobody.into()),
-        }
+        let accounts = capability(ACCOUNTS).map_err(|_| "this system has no accounts")?;
+        confirm(Accounts(Endpoint(accounts)), action, problems)?;
         starts();
         // The service is busy until it's done, and only then answers.
         self.ask(label, program.words())?
-            .ok_or_else(|| refused.into())
+            .ok_or_else(|| "you didn't allow that, so nothing changed".into())
     }
 
     /// Nothing if the user has to say yes first.

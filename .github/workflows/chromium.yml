@@ -1,0 +1,46 @@
+name: Chromium
+
+# Puts our Chromium online. It takes about 11 hours to compile, too long for GitHub, so someone
+# builds it (user/chromium/README.md) and uploads the result to the release `chromium`. This
+# signs exactly the file that user/chromium/package.sha256 names.
+on:
+  push:
+    branches: [main]
+    paths:
+      - user/chromium/package.sha256
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Only `main` gets the keys. HATPAK_KEY signs, and HATPAK_DEPLOY_KEY can only push to
+    # luohoa97/hatpaks.
+    environment: prebuilt
+    concurrency:
+      group: publish-hatpaks
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get and check the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/new" "$RUNNER_TEMP/new/chromium"
+          package=$(awk '{print $2}' user/chromium/package.sha256)
+          gh release download chromium --pattern "$package" --dir "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP" && sha256sum --check --strict "$GITHUB_WORKSPACE/user/chromium/package.sha256")
+          tar -xJf "$RUNNER_TEMP/$package" -C "$RUNNER_TEMP/new/chromium" --no-same-owner
+          cmp user/chromium/about "$RUNNER_TEMP/new/chromium/about"
+      - name: Sign and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ secrets.HATPAK_KEY }}
+          DEPLOY_KEY: ${{ secrets.HATPAK_DEPLOY_KEY }}
+        run: .github/publish-hatpaks.sh "$RUNNER_TEMP/new" chromium

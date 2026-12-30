@@ -1,0 +1,5 @@
+#!/bin/sh
+# Without the directory that the compiler looks into anyway, or that comes before our own headers.
+export PKG_CONFIG_LIBDIR=/home/user/port/sysroot/lib/pkgconfig
+out=$(pkg-config "$@") || exit
+printf '%s\n' "$out" | sed -E 's#-I[^ ]*/pkgconfig/\.\./\.\./include/?( |$)##g'

@@ -13,9 +13,11 @@ bench = false
 [dependencies]
 abi = { path = "../../abi" }
 cairo = { path = "../cairo" }
+desktop-window = { path = "../desktop-window" }
 fontconfig = { path = "../fontconfig" }
 minux-libc = { path = "../libc" }
 libwayland = { path = "../libwayland" }
+permissions-core = { path = "../give-permission/core" }
 pixman = { path = "../pixman" }
 rt = { path = "../rt" }
 weston-toolkit = { path = "../weston-toolkit" }

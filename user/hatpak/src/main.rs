@@ -203,6 +203,14 @@ impl Command {
         }
     }
 
+    /// Where questions go. The service has nobody to ask.
+    fn problems(&self) -> Result<Text> {
+        match self.output {
+            Output::Terminal { problems, .. } => Ok(problems),
+            Output::Kept(_) => Err("there is no terminal".into()),
+        }
+    }
+
     fn install(&self, what: &str, whom: For) -> Result<bool> {
         let answer = match what {
             "redox" => "no\n",
@@ -337,7 +345,7 @@ impl Command {
         item: &Item,
     ) -> Result<bool> {
         let place = everyone.place(fetched).ok_or(NOT_FOR_EVERYONE)?;
-        let (worked, text) = everyone.install(place, item.name, || {
+        let (worked, text) = everyone.install(place, item.name, self.problems()?, || {
             self.say(&format!("Downloading {} for everyone\n", item.name));
         })?;
         self.pass_on(worked, &text);
@@ -740,7 +748,10 @@ impl Command {
                 && let Some(everyone) = theirs
                 && everyones.iter().any(|other| other == name)
             {
-                match everyone.remove(name) {
+                match self
+                    .problems()
+                    .and_then(|problems| everyone.remove(name, problems))
+                {
                     Ok((removed, text)) => {
                         self.pass_on(removed, &text);
                         worked &= removed;

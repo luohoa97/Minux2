@@ -166,3 +166,65 @@ fn asks_about_actions() {
     let text = question_about(action(ADD, flags::MANAGES | flags::WITH_HOME));
     assert_eq!(text.lines().count(), 6);
 }
+
+mod window {
+    use crate::window::{Outcome, read, show};
+    use alloc::vec::Vec;
+    use bus_core::{
+        value::Value,
+        wire::{Kind, Message},
+    };
+
+    #[test]
+    fn asks_the_desktop() {
+        let text =
+            "Allow <b>x</b> & y to do this?\nA downloaded program: ~/x\nCareful.\nOne\nTwo <3";
+        let call = Message::read(&show(text, 7).write()).unwrap();
+        assert_eq!(call.member.as_deref(), Some("AccessDialog"));
+        assert_eq!(call.signature, "osssssa{sv}");
+        let handle = "/org/freedesktop/portal/desktop/request/minux/7";
+        assert_eq!(call.text(0), Some((handle, true)));
+        let mut reader = call.reader();
+        let strings: Vec<_> = (0..6).map(|_| reader.string().unwrap()).collect();
+        // The desktop shows the last one as it is.
+        let title = "Allow &lt;b&gt;x&lt;/b&gt; &amp; y to do this?";
+        let body = "One\nTwo <3\n\nCareful.";
+        assert_eq!(
+            strings[1..],
+            ["", "", title, "A downloaded program: ~/x", body]
+        );
+        let mut labels = Vec::new();
+        let read = reader.dictionary(|key, _, mut value| labels.push((key, value.string())));
+        assert!(read.is_ok());
+        assert_eq!(
+            labels,
+            [
+                ("grant_label", Ok("Allow")),
+                ("deny_label", Ok("Don't Allow"))
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_clear_yes_counts() {
+        let answer = |code| {
+            let answer = Message::new(Kind::Return).with_number(code);
+            read(&answer.with(&Value::List("{sv}", Vec::new())))
+        };
+        assert_eq!(answer(0), Outcome::Allowed);
+        assert_eq!(answer(1), Outcome::Denied);
+        assert_eq!(answer(2), Outcome::Nothing);
+        assert_eq!(answer(3), Outcome::Nothing);
+        // Something that isn't the answer to such a question.
+        let strange = Message::new(Kind::Return).with_number(0);
+        assert_eq!(read(&strange), Outcome::Nothing);
+        let mut error = Message::new(Kind::Error);
+        for (name, outcome) in [
+            ("ServiceUnknown", Outcome::NotThere),
+            ("NoReply", Outcome::Nothing),
+        ] {
+            error.error = Some(["org.freedesktop.DBus.Error.", name].concat());
+            assert_eq!(read(&error), outcome);
+        }
+    }
+}

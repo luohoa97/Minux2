@@ -2,12 +2,15 @@
 //! else, and says what the user chose. The service `give-permission` tells it what to draw,
 //! see [`rt::permissions::Screen`], and decides what that means.
 //!
+//! If the service list gives it the bus, the desktop draws the question, see
+//! [`desktop_window`]. Otherwise, it does that itself.
+//!
 //! It shows one question at a time. Without one, it only waits for calls. It has nothing
 //! that it could give anyone, and doesn't know who asks.
 //!
-//! Before a dangerous [`Action`], it also asks the service for accounts whether it's the user
-//! who answers. That one decides, and doesn't say how it knows. Without its yes, the action
-//! can't happen, whatever this program says.
+//! After a yes to a dangerous [`Action`], it tells the service for accounts. That one still says
+//! no if the user has a password, because then only that counts, and the command `user` asks for
+//! it.
 
 #![no_std]
 #![no_main]
@@ -19,16 +22,18 @@ use alloc::{ffi::CString, string::String, vec::Vec};
 use cairo as _;
 use core::{
     cell::RefCell,
-    ffi::{CStr, c_char, c_int},
+    ffi::{c_char, c_int},
     num::NonZeroU32,
     ptr::null,
 };
+use desktop_window::Desktop;
 use libwayland as _;
 use minux_libc::{compositor::use_compositor, files};
+use permissions_core::window::{self, Outcome};
 use pixman as _;
 use rt::{
     Endpoint, Log, Message, Received,
-    accounts::{Accounts, Action, Answer, flags},
+    accounts::{Accounts, Action, Answer},
     names::look_up,
     object::delete,
     permissions::{
@@ -38,7 +43,7 @@ use rt::{
     picker::{SHORT, bytes},
     reply,
     service::{self, CALLS, EXTRAS},
-    shell::ACCOUNTS,
+    shell::{ACCOUNTS, BUS},
     start::capability,
 };
 
@@ -52,11 +57,18 @@ const LOG: Log = Log(EXTRAS + 2);
 const FONTS: Endpoint = Endpoint(EXTRAS + 3);
 const FONT_SETTINGS: Endpoint = Endpoint(EXTRAS + 4);
 
+/// How often to look whether the user answered in the desktop's window, in milliseconds.
+const LOOK_EVERY: NonZeroU32 = NonZeroU32::new(50).unwrap();
+/// How often to ask for a window while the desktop still starts.
+const MAX_TRIES: usize = 200;
+
 struct Prompt {
     /// What the service sent so far.
     text: Vec<u8>,
-    /// What the question is about, if the user has to prove that it's them.
+    /// What the question is about, if it's not about a program.
     action: Option<Action>,
+    /// Counts the questions.
+    asked: u64,
     /// The label that says how the question went.
     state: u64,
     /// A line of the text for C code.
@@ -72,6 +84,7 @@ unsafe impl Sync for Shared {}
 static PROMPT: Shared = Shared(RefCell::new(Prompt {
     text: Vec::new(),
     action: None,
+    asked: 0,
     state: NO_ANSWER,
     line: None,
 }));
@@ -98,17 +111,28 @@ fn main(_: usize) -> u64 {
 fn run() -> Result<(), Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
-    use_compositor(look_up("compositor").map_err(|_| Error::BadArgument)?);
-    for (path, contents) in weston_toolkit::FILES {
-        files::add(path, contents).map_err(|_| Error::OutOfMemory)?;
-    }
-    fontconfig::use_fonts(FONTS, FONT_SETTINGS);
-    xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
+    let mut desktop = match capability(BUS) {
+        Ok(bus) => Some(Desktop::connect(window::NAME, Endpoint(bus), MEMORY)?),
+        Err(_) => {
+            use_compositor(look_up("compositor").map_err(|_| Error::BadArgument)?);
+            for (path, contents) in weston_toolkit::FILES {
+                files::add(path, contents).map_err(|_| Error::OutOfMemory)?;
+            }
+            fontconfig::use_fonts(FONTS, FONT_SETTINGS);
+            xkbcommon::add_layouts().map_err(|_| Error::OutOfMemory)?;
+            None
+        }
+    };
     service::ready()?;
     loop {
         let request = CALLS.recv_with(true)?;
         with(|prompt| prompt.answer(&request))?;
-        if !prompt_is_over() {
+        if prompt_is_over() {
+            continue;
+        }
+        if let Some(desktop) = &mut desktop {
+            ask_desktop(desktop)?;
+        } else {
             // SAFETY: there is a question to show, and one at a time.
             if !unsafe { prompt_show() } {
                 let _ = LOG.line(format_args!("ask-permission: can't show a question"));
@@ -117,6 +141,57 @@ fn run() -> Result<(), Error> {
             with(|prompt| prompt.finish(NO_ANSWER));
         }
     }
+}
+
+/// Has the desktop show the question, until the user answers or nobody wants to know any more.
+/// Answers calls meanwhile.
+fn ask_desktop(desktop: &mut Desktop) -> Result<(), Error> {
+    let (text, asked) = with(|prompt| (prompt.text.clone(), prompt.asked));
+    let shown = String::from_utf8_lossy(&text);
+    let mut tries = 0;
+    desktop.show(|number| window::show(&shown, number))?;
+    loop {
+        match CALLS.recv_for(true, LOOK_EVERY) {
+            Ok(request) => with(|prompt| prompt.answer(&request))?,
+            Err(Error::TimedOut) => {}
+            Err(error) => return Err(error),
+        }
+        // A new question can be there already, and an answer to the old one is none to that.
+        if prompt_is_over() || with(|prompt| prompt.asked != asked) {
+            return desktop.close();
+        }
+        let Some(answer) = desktop.answer()? else {
+            continue;
+        };
+        let answer = match window::read(&answer) {
+            Outcome::Allowed if confirm() => ALLOWED,
+            Outcome::Denied => DENIED,
+            Outcome::NotThere if tries < MAX_TRIES => {
+                tries += 1;
+                desktop.show(|number| window::show(&shown, number))?;
+                continue;
+            }
+            Outcome::NotThere => {
+                let _ = LOG.line(format_args!(
+                    "ask-permission: the desktop shows no question"
+                ));
+                NO_ANSWER
+            }
+            Outcome::Allowed | Outcome::Nothing => NO_ANSWER,
+        };
+        with(|prompt| prompt.finish(answer));
+        return Ok(());
+    }
+}
+
+/// Tells the service for accounts that the user wants the action, if it's about one. Returns
+/// whether that's enough.
+fn confirm() -> bool {
+    let Some(action) = with(|prompt| prompt.action) else {
+        return true;
+    };
+    let accounts = capability(ACCOUNTS).map(Endpoint).map(Accounts);
+    accounts.is_ok_and(|accounts| accounts.confirm(action, &[]) == Ok(Answer::Done))
 }
 
 impl Prompt {
@@ -137,6 +212,7 @@ impl Prompt {
             }
             // The same again while it's there only means that the reply was late.
             ASK => {
+                self.asked += u64::from(is_over);
                 self.action = Action::from_words(words);
                 self.state = WAITING;
                 OK
@@ -188,42 +264,10 @@ extern "C" fn prompt_text(which: c_int) -> *const c_char {
 extern "C" fn prompt_answer(answer: c_int) {
     let answer = match answer {
         0 => DENIED,
-        1 => ALLOWED,
+        1 if confirm() => ALLOWED,
         _ => NO_ANSWER,
     };
     with(|prompt| prompt.finish(answer));
-}
-
-fn accounts() -> Option<Accounts> {
-    capability(ACCOUNTS).ok().map(Endpoint).map(Accounts)
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn prompt_needs_password() -> bool {
-    let is_dangerous = with(|prompt| prompt.action.is_some());
-    let has_password = |accounts: Accounts| {
-        let mut all = accounts.list();
-        let here = all.find(|listed| listed.flags & flags::IS_HERE != 0);
-        here.is_some_and(|listed| listed.flags & flags::HAS_PASSWORD != 0)
-    };
-    is_dangerous && accounts().is_some_and(has_password)
-}
-
-/// # Safety
-/// `password` must be a C string.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn prompt_check(password: *const c_char) -> c_int {
-    let Some(action) = with(|prompt| prompt.action) else {
-        return 0;
-    };
-    // SAFETY: the caller guarantees it.
-    let password = unsafe { CStr::from_ptr(password) }.to_bytes();
-    match accounts().map(|accounts| accounts.confirm(action, password)) {
-        Some(Ok(Answer::Done)) => 0,
-        Some(Ok(Answer::WrongPassword)) => 1,
-        Some(Ok(Answer::TooOften)) => 2,
-        _ => 3,
-    }
 }
 
 /// Answers calls as long as they come one right after the other.

@@ -63,6 +63,11 @@ pub enum Task {
         #[arg(value_name = "FILE.tar", value_hint = ValueHint::FilePath)]
         file: PathBuf,
     },
+    /// Boot an image from `pack` once: it has to draw its desktop, and nothing may crash
+    Check {
+        #[arg(value_name = "FILE.tar", value_hint = ValueHint::FilePath)]
+        file: PathBuf,
+    },
     /// Make the disk of a distro, and print where it is
     Image {
         /// The file that `podman save` wrote

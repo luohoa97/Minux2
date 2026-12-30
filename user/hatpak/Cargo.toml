@@ -13,6 +13,7 @@ bench = false
 [dependencies]
 abi = { path = "../../abi" }
 commands = { path = "../commands" }
+confirm = { path = "../confirm" }
 curl = { path = "../curl" }
 hatpak-core = { path = "core" }
 libarchive = { path = "../libarchive" }

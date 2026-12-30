@@ -166,6 +166,8 @@ enum Step {
     Follow(u128),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
+    /// Waits until the screen has at least this many colors.
+    Colors(usize),
     /// Waits for some milliseconds, for what can't be seen.
     Pause(u64),
     /// Changes the size of the window that shows the screen. [`Point`] goes on
@@ -182,9 +184,9 @@ enum Step {
     Quit,
 }
 use Step::{
-    Attach, Button, Follow, Keys, Konsole, Log, Move, Pause, Pixel, Point, PowerButton, Quit,
-    Resize, RightButton, Screen, Secrets, Serial, SerialAfter, Shake, Size, Terminal, Type, Wheel,
-    Wiggle, Window,
+    Attach, Button, Colors, Follow, Keys, Konsole, Log, Move, Pause, Pixel, Point, PowerButton,
+    Quit, Resize, RightButton, Screen, Secrets, Serial, SerialAfter, Shake, Size, Terminal, Type,
+    Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -1444,7 +1446,7 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
-        // Removing someone takes the user's password, typed into the prompt.
+        // Removing someone takes a yes in the prompt, or the user's password if there is one.
         name: "accounts-confirm-run",
         slow: true,
         options: WESTON_OPTIONS,
@@ -1462,6 +1464,15 @@ const TESTS: &[Test] = &[
             Terminal(489, 159, "The same again: _"),
             Keys("ret"),
             Terminal(489, 159, "The same again:\n  @minux  > _"),
+            Keys("c l e a r semicolon spc u s e r spc r e m o v e spc b o b ret"),
+            // The buttons work after a moment.
+            Pause(4000),
+            Keys("esc"),
+            Terminal(
+                489,
+                159,
+                "user: you didn't allow that, so nothing changed\n",
+            ),
             Keys("c l e a r semicolon spc u s e r spc p a s s w o r d ret"),
             Terminal(489, 159, "New password (empty for none): _"),
             Keys("h i 1 ret"),
@@ -1469,21 +1480,13 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Terminal(489, 159, "The same again:\n  @minux  > _"),
             Keys("c l e a r semicolon spc u s e r spc r e m o v e spc b o b ret"),
-            Pixel(678, 493, 0x1a_1a_1a),
-            Keys("esc"),
-            Terminal(
-                489,
-                159,
-                "user: you didn't allow that, so nothing changed\n",
-            ),
+            Terminal(489, 159, "Your password: _"),
+            Keys("n o ret"),
+            Log("accounts: wrong password for me"),
             Keys(
                 "c l e a r semicolon spc u s e r spc r e m o v e spc b o b semicolon spc u s e r ret",
             ),
-            Pixel(678, 493, 0x1a_1a_1a),
-            Keys("n o ret"),
-            Log("accounts: wrong password for me"),
-            // It starts over with an empty field.
-            Pause(1000),
+            Terminal(489, 159, "Your password: _"),
             Keys("h i 1 ret"),
             Terminal(
                 489,
@@ -2609,16 +2612,18 @@ const TESTS: &[Test] = &[
                 137,
                 "nobody types for you\nrunCommand: ServiceUnknown\nsendText: ServiceUnknown\nconnectToEIS: UnknownObject\nWatchKeyboard: AccessDenied\nnobody types for you\n",
             ),
-            // A question covers everything, and takes the keys. Escape is no answer.
+            // KDE asks, over everything, and takes the keys once it is ready. Escape is no answer.
             Keys(
                 "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s ret",
             ),
             Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l ret"),
-            Pixel(678, 458, 0x1a_1a_1a),
+            Pixel(520, 440, 0xff_ff_ff),
+            Pause(2000),
             Keys("esc"),
             Konsole(133, 137, "cat: D/l: Permission denied\n"),
             Keys("up ret"),
-            Pixel(678, 458, 0x1a_1a_1a),
+            Pixel(520, 440, 0xff_ff_ff),
+            Pause(2000),
             Keys("tab ret"),
             Konsole(133, 137, "yes\n"),
             // System Settings, which opens with its first page.
@@ -6124,6 +6129,7 @@ fn main() -> ExitCode {
             desktop: Desktop::Kde,
             file,
         } => pack_desktop(&Mode::Kde, &file).map(|()| println!("{}", file.display())),
+        Task::Check { file } => check_image(&file).map(|()| println!("It boots.")),
         Task::Image { file } => {
             distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
         }
@@ -6284,6 +6290,19 @@ fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
 /// Makes a disk from an image that someone made for a distro. Returns its path, how many
 /// versions are on it, and the options for the kernel.
 fn distro_image(file: &Path, more_settings: &str) -> Result<(PathBuf, usize, &'static str)> {
+    install_distro(
+        file,
+        &format!("distro-{}", distro_name(file)?),
+        more_settings,
+    )
+}
+
+/// The same for a disk with another name.
+fn install_distro(
+    file: &Path,
+    name: &str,
+    more_settings: &str,
+) -> Result<(PathBuf, usize, &'static str)> {
     let distro = read_distro(file)?;
     let options = system_image::distro::mode_options(&distro.mode)?;
     let signature = signature_path(file);
@@ -6304,8 +6323,7 @@ fn distro_image(file: &Path, more_settings: &str) -> Result<(PathBuf, usize, &'s
     if let Some(signature) = signature {
         new = new.with_signature(signature);
     }
-    let name = format!("distro-{}", distro_name(file)?);
-    let (disk, versions) = install(&name, new, more_settings)?;
+    let (disk, versions) = install(name, new, more_settings)?;
     Ok((disk, versions, options))
 }
 
@@ -6481,9 +6499,12 @@ fn desktop(mode: &Mode, with: &[PathBuf]) -> Result<Distro> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
     let (name, services, desktop) = match mode {
-        Mode::Kde => ("KDE", kde::SERVICES, kde_parts()?),
-        Mode::Gtk => ("LXQt and GTK", lxqt::SERVICES, lxqt::parts()?),
-        _ => ("LXQt", lxqt::SERVICES, lxqt::parts()?),
+        Mode::Kde => {
+            let (parts, services) = kde_parts()?;
+            ("KDE", services, parts)
+        }
+        Mode::Gtk => ("LXQt and GTK", lxqt::SERVICES.to_owned(), lxqt::parts()?),
+        _ => ("LXQt", lxqt::SERVICES.to_owned(), lxqt::parts()?),
     };
     desktop.add_to_usr(&mut usr)?;
     if matches!(mode, Mode::Gtk) {
@@ -6971,7 +6992,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         let desktop = match test.name.split('-').next() {
             Some("lxqt") => Some(lxqt::parts()?),
-            Some("kde") => Some(kde_parts()?),
+            Some("kde") => Some(kde_parts()?.0),
             _ => None,
         };
         if test.qt_test {
@@ -7346,6 +7367,51 @@ fn contains_in_order(output: &str, expected: &[&str]) -> Result<()> {
         rest = &rest[at + expected.len()..];
     }
     Ok(())
+}
+
+/// What [`check_image`] looks at. It knows no places or exact colors, so that a new look
+/// doesn't stop an image. The test `kde` is for those.
+const IMAGE: Test = Test {
+    name: "image",
+    options: WESTON_OPTIONS,
+    gpu: Gpu::Flat,
+    services: Some(kde::SERVICES),
+    steps: &[
+        Log("init: launcher is ready"),
+        Log("init: started plasmashell"),
+        // Only Plasma's wallpaper has that many. Without it, KWin shows black.
+        Colors(1000),
+        // For what crashes a little later.
+        Pause(15_000),
+        Colors(1000),
+        Quit,
+    ],
+    ..Test::AS_RUN
+};
+
+/// Boots the image of a whole desktop once. It has to draw its desktop, and nothing may crash.
+fn check_image(file: &Path) -> Result<()> {
+    let name = "check-image";
+    let _ = fs::remove_file(root().join(format!("target/images/{name}.img")));
+    let (disk, ..) = install_distro(file, name, "")?;
+    run_test(&IMAGE, &disk, IMAGE.cores, None)?;
+    let log = fs::read(disk.with_extension("log"))?;
+    match crashes(&String::from_utf8_lossy(&log)) {
+        crashed if crashed.is_empty() => Ok(()),
+        crashed => Err(format!("something crashed:\n{}", crashed.join("\n")).into()),
+    }
+}
+
+/// The lines in which init says that a service ended on its own.
+fn crashes(log: &str) -> Vec<&str> {
+    let is_crash = |line: &&str| {
+        line.strip_prefix("init: ").is_some_and(|line| {
+            let restarted =
+                line.starts_with("restarting ") && !line.ends_with(": a user logged in");
+            restarted || line.starts_with("giving up on ") || line.contains(" finished: ")
+        })
+    };
+    log.lines().filter(is_crash).collect()
 }
 
 /// Checks that an IPC test gave the same results with and without the fast path,
@@ -8095,6 +8161,12 @@ impl Step {
                     last = format!("{got:#08x}");
                     got == color
                 }
+                Colors(count) => {
+                    let picture = Picture::take(monitor, iso)?;
+                    let got = picture.pixels.chunks(3).collect::<BTreeSet<_>>().len();
+                    last = got.to_string();
+                    got >= count
+                }
             };
             if done {
                 return Ok(());
@@ -8124,6 +8196,7 @@ impl Step {
             Pixel(x, y, color) => {
                 format!("pixel {x}, {y} was never {color:#08x}, but {last}")
             }
+            Colors(count) => format!("the screen never had {count} colors, but {last}"),
         }
         .into())
     }
@@ -8409,25 +8482,45 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
     Ok(all)
 }
 
-/// KDE's desktop, without the programs that a finished build from before them doesn't have.
-fn kde_parts() -> Result<lxqt::Parts> {
-    let mut parts = kde::parts()?;
-    let left_out = prebuilt::left_out();
-    if !left_out.is_empty() {
-        println!(
-            "Without {}, which that build doesn't have yet.",
-            left_out.join(", ")
-        );
-        parts
-            .others
-            .retain(|(name, _)| !left_out.iter().any(|left_out| left_out == name));
-        parts.usr.retain(|entry| {
-            let name = entry.path.strip_prefix("share/needs/");
-            let name = name.and_then(|name| name.strip_suffix(".needs"));
-            name.is_none_or(|name| !left_out.iter().any(|left_out| left_out == name))
+/// KDE's desktop and its list of services, without what an older finished build doesn't have.
+fn kde_parts() -> Result<(lxqt::Parts, String)> {
+    let mut parts = kde::parts().map_err(|why| format!("KDE's files can't be packed: {why}"))?;
+    let Some(mut missing) = prebuilt::missing() else {
+        return Ok((parts, kde::SERVICES.to_owned()));
+    };
+    // Not Minux's own services.
+    let all: Vec<_> = parts.programs.iter().chain(&parts.others).collect();
+    missing.keep_only(&all.iter().map(|(name, _)| *name).collect::<Vec<_>>());
+    let mut names = Vec::new();
+    for programs in [&mut parts.programs, &mut parts.others] {
+        programs.retain(|(name, _)| {
+            let is_there = !missing.has(name);
+            if !is_there {
+                names.push(*name);
+            }
+            is_there
         });
     }
-    Ok(parts)
+    if !names.is_empty() {
+        println!(
+            "Without {}, which that build doesn't have yet.",
+            names.join(", ")
+        );
+    }
+    parts.usr.retain(|entry| {
+        let name = entry.path.strip_prefix("share/needs/");
+        let name = name.and_then(|name| name.strip_suffix(".needs"));
+        let needs = entry
+            .contents
+            .as_deref()
+            .and_then(|text| str::from_utf8(text).ok());
+        let is_gone = name
+            .zip(needs)
+            .is_some_and(|(name, needs)| missing.has(prebuilt::program_of(name, needs)));
+        !is_gone && !missing.files.contains(&entry.path.as_str())
+    });
+    let services = missing.leave_out(kde::SERVICES)?;
+    Ok((parts, services))
 }
 
 /// Adds a version to the disk of this name, or makes the disk. Returns its path and how
@@ -8724,6 +8817,16 @@ fn check(command: &mut Command) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_crashes() {
+        let fine = "init: restarting compositor: a user logged in\ninit: started plasmashell\n";
+        assert!(crashes(fine).is_empty());
+        let bad = "init: restarting plasmashell: Crashed\n";
+        assert_eq!(crashes(&format!("{fine}{bad}")), [bad.trim()]);
+        assert_eq!(crashes("init: giving up on files: Crashed\n").len(), 1);
+        assert_eq!(crashes("init: ps2 finished: Exited(0)\n").len(), 1);
+    }
 
     /// Minux makes this archive itself for a downloaded system, and a signature is only right
     /// for exactly the same bytes.
