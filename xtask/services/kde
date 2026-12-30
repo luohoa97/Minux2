@@ -162,6 +162,8 @@ use files files
 use memory memory
 use launcher launcher
 user
+# Its volume control is the only program that may change how loud others are.
+volume sound
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
 # Plasma only starts what it finds here, and `hatpak` puts its programs there.

@@ -1394,12 +1394,17 @@ impl Init {
                 };
                 (copy(endpoint, all, badge)?, keep)
             }
-            Extra::Gpu(name) => {
-                let driver = self.services.iter().position(|s| s.name == name);
-                let driver = self.running[driver.expect("checked before")];
-                let endpoint = driver.expect("every service has one").endpoint;
-                let keep = rights::SEND | rights::GRANT;
-                (copy(endpoint, keep, rt::gpu3d::MAY_DRAW)?, keep)
+            Extra::Gpu(name) | Extra::Volume(name) => {
+                let called = self.services.iter().position(|s| s.name == name);
+                let called = self.running[called.expect("checked before")];
+                let endpoint = called.expect("every service has one").endpoint;
+                let both = rights::SEND | rights::GRANT;
+                let (badge, keep) = match extra {
+                    Extra::Gpu(_) => (rt::gpu3d::MAY_DRAW, both),
+                    // Nobody can hand it on.
+                    _ => (rt::sound::MAY_CHANGE, rights::SEND),
+                };
+                (copy(endpoint, both, badge)?, keep)
             }
             Extra::Opener(names) => {
                 // One with the same names does the same, so it doesn't matter which it is.
@@ -1428,6 +1433,7 @@ impl Init {
             Extra::Sessions => shell::SESSIONS,
             Extra::Sound => shell::SOUND,
             Extra::Gpu(_) => shell::GPU,
+            Extra::Volume(_) => shell::VOLUME,
             Extra::Picker | Extra::AskForOthers => shell::PICKER,
             Extra::AskForFiles if introduced => shell::PICKER,
             Extra::Bus(_) if introduced => shell::BUS,
