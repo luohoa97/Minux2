@@ -132,8 +132,14 @@ pub enum HatpakAction<'a> {
         #[arg(value_name = "NAME")]
         names: getargs_derive::Values<&'a str, 64>,
     },
-    /// Remove programs. What they saved in ~/Programs stays.
+    /// Remove programs, after a question whether what they saved should go too.
     Remove {
+        /// Also delete what they saved for you, and forget what you allowed them. Don't ask.
+        #[arg(long)]
+        delete_data: bool,
+        /// Keep all that. Don't ask.
+        #[arg(long)]
+        keep_data: bool,
         /// Only your own.
         #[arg(long)]
         user: bool,

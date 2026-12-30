@@ -2,7 +2,7 @@
 //! each user has one, by their number, which nobody gets again after them.
 
 use alloc::{string::String, vec, vec::Vec};
-use permissions_core::Record;
+use permissions_core::{Program, Record};
 use rt::{
     Endpoint,
     files::{BUFFER_SIZE, Failure, Files, MAX_NAME, Open, entry, flags},
@@ -84,9 +84,9 @@ impl Answers {
         Ok(names.iter().filter_map(|name| self.find(name)).collect())
     }
 
-    /// Returns how many programs with this name there were.
-    pub fn forget(&mut self, name: &str) -> Result<u64, Failure> {
-        let count = self.remove(|record| record.program.name == name)?;
+    /// Returns how many such programs there were.
+    pub fn forget(&mut self, is_meant: impl Fn(&Program) -> bool) -> Result<u64, Failure> {
+        let count = self.remove(|record| is_meant(&record.program))?;
         self.files.save(self.top)?;
         Ok(count)
     }

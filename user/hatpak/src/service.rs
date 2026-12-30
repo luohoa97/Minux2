@@ -181,7 +181,7 @@ impl Service {
                         let remote = defaults.get(place).ok_or("there is no such repository")?;
                         command.install_from(remote.url, name.as_str(), For::Everyone)
                     }
-                    false => command.remove(&[name.as_str()], For::Me),
+                    false => command.remove(&[name.as_str()], For::Me, Some(false)),
                 })
             }
             _ => return only(UNKNOWN),

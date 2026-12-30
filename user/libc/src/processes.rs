@@ -85,6 +85,14 @@ const MAX_ASKED: usize = 4096;
 const USER_HOME: &str = "USER_HOME";
 /// Where Qt, GTK and others look for icons and such. An installed program has its own.
 const DATA: &str = "XDG_DATA_DIRS";
+/// Where the one who starts a program keeps things, if it isn't at the usual places in `HOME`. A
+/// program with a home of its own has the usual places in there.
+const PLACES: [&str; 4] = [
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+];
 
 /// How many frames such a program can take in all: a quarter of what there is, or half if the
 /// user installed it. A browser needs that.
@@ -1023,7 +1031,7 @@ fn start_in(
     let is_other = |name: &str| {
         name == "PWD"
             || name == USER_HOME
-            || name == "HOME" && home.is_some()
+            || (name == "HOME" || PLACES.contains(&name)) && home.is_some()
             || name == DATA && hatpak.is_some()
     };
     for (name, value) in variables.filter(|(name, _)| !is_other(name)) {

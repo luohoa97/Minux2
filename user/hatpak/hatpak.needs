@@ -8,6 +8,9 @@ directory /etc/certificates
 directory /etc/hatpak
 # Installed programs, and what menus show of them.
 directory ~/.local/hatpak
+# What programs saved, and what the user let them do. Only for `remove`, to delete it.
+directory ~/.local/programs
+permissions
 # Those for everyone. It can only see them, and asks a service to change them, which insists on a
 # yes from the user.
 directory /var/lib/hatpak read

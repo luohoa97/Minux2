@@ -18,6 +18,7 @@
 
 extern crate alloc;
 
+mod data;
 mod everyone;
 mod files;
 mod service;
@@ -33,6 +34,7 @@ use alloc::{
 use commands::{Hatpak, HatpakAction, RemoteAction};
 use core::cell::RefCell;
 use core::ffi::{CStr, c_char, c_int, c_void};
+use data::Data;
 use everyone::Everyone;
 use files::{Result, exists};
 use hatpak_core::{
@@ -170,7 +172,20 @@ impl Command {
                 names,
                 user,
                 system,
-            } => self.remove(names.as_slice(), For::new(*user, *system)?),
+                delete_data,
+                keep_data,
+            } => {
+                let whom = For::new(*user, *system)?;
+                let data = match (delete_data, keep_data) {
+                    (true, true) => {
+                        return Err("choose one of --delete-data and --keep-data".into());
+                    }
+                    (true, false) => Some(true),
+                    (false, true) => Some(false),
+                    (false, false) => None,
+                };
+                self.remove(names.as_slice(), whom, data)
+            }
             HatpakAction::List => self.list(),
             HatpakAction::Find { word, from, saved } => {
                 self.find(word.unwrap_or_default(), *from, *saved)
@@ -418,7 +433,7 @@ impl Command {
                 if !later.is_empty() {
                     self.say(&format!("It may ask you for {later}\n"));
                 }
-                if self.asks && !self.agrees() {
+                if self.asks && !self.agrees("Install it?") {
                     self.say("Installed nothing\n");
                     return Ok(false);
                 }
@@ -572,8 +587,9 @@ impl Command {
         }
     }
 
-    fn agrees(&self) -> bool {
-        self.say("Install it? [y/N] ");
+    /// Anything but a clear yes is a no.
+    fn agrees(&self, question: &str) -> bool {
+        self.say(&format!("{question} [y/N] "));
         let mut line = [0; 64];
         matches!(read_line(&mut line), Some(b"y" | b"Y" | b"yes"))
     }
@@ -734,7 +750,8 @@ impl Command {
         })
     }
 
-    fn remove(&self, names: &[&str], whom: For) -> Result<bool> {
+    /// `deletes_data` is what the user said about that, if they did.
+    fn remove(&self, names: &[&str], whom: For, deletes_data: Option<bool>) -> Result<bool> {
         let mut installed = self.store.names()?;
         if whom == For::Everyone {
             installed.clear();
@@ -744,9 +761,18 @@ impl Command {
         let mut worked = true;
         for name in names {
             let is_own = installed.iter().any(|other| other == name);
+            let is_theirs = everyones.iter().any(|other| other == name);
+            let data = match (is_own, is_theirs) {
+                (false, false) => None,
+                _ => self.data_of(name, is_own),
+            };
+            let deletes = data.is_some()
+                && deletes_data.unwrap_or_else(|| {
+                    self.agrees(&format!("Also delete what {name} saved for you?"))
+                });
             if !is_own
                 && let Some(everyone) = theirs
-                && everyones.iter().any(|other| other == name)
+                && is_theirs
             {
                 match self
                     .problems()
@@ -754,7 +780,7 @@ impl Command {
                 {
                     Ok((removed, text)) => {
                         self.pass_on(removed, &text);
-                        worked &= removed;
+                        worked &= removed && self.finish(name, data, deletes);
                     }
                     Err(why) => {
                         self.complain(&why);
@@ -769,11 +795,50 @@ impl Command {
                 continue;
             }
             self.store.remove(name)?;
-            self.say(&format!(
-                "Removed {name}. What it saved stays in ~/Programs\n"
-            ));
+            self.say(&format!("Removed {name}\n"));
+            worked &= self.finish(name, data, deletes);
         }
         Ok(worked)
+    }
+
+    /// What a program saved for this user, if that's something and no other copy of the program
+    /// needs it. The user's own copy and the one for everyone share it if the same people signed
+    /// both. The service has no user, so there it's always nothing.
+    fn data_of(&self, name: &str, is_own: bool) -> Option<Data> {
+        let everyone = self.everyone.as_ref()?;
+        let key = |store: &Store| {
+            let text = store.read(name).ok()??;
+            Some(Installed::parse(name, &text)?.key)
+        };
+        let (own, theirs) = (key(&self.store), key(&everyone.store));
+        let (removed, other) = if is_own { (own, theirs) } else { (theirs, own) };
+        if removed == other {
+            return None;
+        }
+        Data::find(&home(), &removed?, name)
+    }
+
+    /// Deletes what a program saved, or says where it is. Returns whether that worked.
+    fn finish(&self, name: &str, data: Option<Data>, deletes: bool) -> bool {
+        let Some(data) = data else {
+            return true;
+        };
+        if !deletes {
+            self.say(&format!("What it saved stays in {}\n", data.for_people()));
+            return true;
+        }
+        match data.delete() {
+            Ok(()) => {
+                self.say(&format!("Deleted what {name} saved\n"));
+                true
+            }
+            Err(why) => {
+                self.complain(&format!(
+                    "some of what {name} saved is still there. Is it still running? {why}"
+                ));
+                false
+            }
+        }
     }
 
     fn list(&self) -> Result<bool> {
