@@ -1,0 +1,1814 @@
+--- a/base/base_paths_posix.cc
++++ b/base/base_paths_posix.cc
+@@ -40,12 +40,22 @@
+     case FILE_EXE:
+     case FILE_MODULE: {  // TODO(evanm): is this correct?
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if defined(__minux__)
++      // A program can't ask where it is, and all that it brings is in one of these: the
++      // first is for programs from a hatpak.
++      FilePath in_hatpak("/app/share/chromium");
++      *result = (PathExists(in_hatpak) ? in_hatpak
++                                       : FilePath("/usr/share/chromium"))
++                    .Append("chromium");
++      return true;
++#else
+       FilePath bin_dir;
+       if (!ReadSymbolicLink(FilePath(kProcSelfExe), &bin_dir)) {
+         NOTREACHED() << "Unable to resolve " << kProcSelfExe << ".";
+       }
+       *result = bin_dir;
+       return true;
++#endif  // defined(__minux__)
+ #elif BUILDFLAG(IS_FREEBSD)
+       int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+       std::optional<std::string> bin_dir = StringSysctl(name, std::size(name));
+--- a/base/debug/stack_trace_posix.cc
++++ b/base/debug/stack_trace_posix.cc
+@@ -1082,6 +1082,14 @@
+   StreamBacktraceOutputHandler handler(os);
+   ProcessBacktrace(addresses(), prefix_string, &handler);
+ }
++#else
++void StackTrace::OutputToStreamWithPrefixImpl(
++    std::ostream* os,
++    cstring_view prefix_string) const {
++  for (const void* address : addresses()) {
++    (*os) << prefix_string << address << "\n";
++  }
++}
+ #endif
+ 
+ namespace internal {
+--- a/base/files/scoped_file_linux.cc
++++ b/base/files/scoped_file_linux.cc
+@@ -82,7 +82,8 @@
+ 
+ }  // namespace base
+ 
+-#if !defined(COMPONENT_BUILD)
++// Minux links statically, so there is only one `close`.
++#if !defined(COMPONENT_BUILD) && !defined(__minux__)
+ using LibcCloseFuncPtr = int (*)(int);
+ 
+ // Load the libc close symbol to forward to from the close wrapper.
+--- a/base/memory/platform_shared_memory_region_posix.cc
++++ b/base/memory/platform_shared_memory_region_posix.cc
+@@ -27,6 +27,12 @@
+ 
+ namespace base::subtle {
+ 
++#if defined(__minux__)
++// Whether the regions that this thread creates now are for the compositor.
++// There is little room for those, and the compositor can see them.
++thread_local bool minux_for_compositor = false;
++#endif
++
+ namespace {
+ 
+ struct ScopedPathUnlinkerTraits {
+@@ -49,6 +55,11 @@
+ };
+ 
+ std::optional<FDAccessModeError> CheckFDAccessMode(int fd, int expected_mode) {
++#if defined(__minux__)
++  // Memory has no name to open it by again, so there are no numbers that can
++  // only read. Nothing shares memory with another process yet.
++  return std::nullopt;
++#endif
+   int fd_status = fcntl(fd, F_GETFL);
+   if (fd_status == -1) {
+     // TODO(crbug.com/40574272): convert to DLOG when bug fixed.
+@@ -92,8 +103,12 @@
+   // The raw system call is used (as in mojo/core/channel_linux.cc) so that
+   // this does not add a glibc 2.27 requirement.
+   static constexpr char kName[] = "shared-memory-region";
+-  static std::atomic<bool> try_noexec_seal{true};
+   ScopedFD fd;
++#if defined(__minux__)
++  fd.reset(memfd_create(kName, MFD_CLOEXEC | MFD_ALLOW_SEALING |
++                                   (minux_for_compositor ? 0 : MFD_MINUX_OWN)));
++#else
++  static std::atomic<bool> try_noexec_seal{true};
+   if (try_noexec_seal.load(std::memory_order_relaxed)) {
+     fd.reset(static_cast<int>(
+         syscall(__NR_memfd_create, kName,
+@@ -106,6 +121,7 @@
+     fd.reset(static_cast<int>(
+         syscall(__NR_memfd_create, kName, MFD_CLOEXEC | MFD_ALLOW_SEALING)));
+   }
++#endif  // defined(__minux__)
+   if (!fd.is_valid()) {
+     DPLOG_IF(ERROR, errno != ENOSYS) << "memfd_create";
+     return {};
+@@ -135,6 +151,12 @@
+     // CheckPlatformHandlePermissionsCorrespondToMode()). A memfd has no name,
+     // but procfs can reopen it. This is the only step that needs filesystem
+     // access; processes without it get their writable regions from a broker.
++#if defined(__minux__)
++    readonly_fd.reset(dup(fd.get()));
++    if (!readonly_fd.is_valid()) {
++      return {};
++    }
++#else
+     const std::string path =
+         StrCat({"/proc/self/fd/", NumberToString(fd.get())});
+     readonly_fd.reset(HANDLE_EINTR(open(path.c_str(), O_RDONLY | O_CLOEXEC)));
+@@ -142,6 +164,7 @@
+       DPLOG(ERROR) << "open(" << path << ", O_RDONLY)";
+       return {};
+     }
++#endif  // defined(__minux__)
+   }
+ 
+   return ScopedFDPair(std::move(fd), std::move(readonly_fd));
+--- a/base/memory/protected_memory_posix.cc
++++ b/base/memory/protected_memory_posix.cc
+@@ -34,7 +34,11 @@
+ }  // namespace
+ 
+ namespace internal {
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_ANDROID)
++#if defined(__minux__)
++// No system call writes to memory here, so none can say whether that would work. The
++// callers check that mprotect() worked, and with memory from the pool it tells the truth.
++void CheckMemoryReadOnly(const void* ptr) {}
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_ANDROID)
+ void CheckMemoryReadOnly(const void* ptr) {
+   const uintptr_t page_start =
+       bits::AlignDown(reinterpret_cast<uintptr_t>(ptr), GetPageSize());
+--- a/base/memory/shared_memory_tracker.cc
++++ b/base/memory/shared_memory_tracker.cc
+@@ -59,6 +59,12 @@
+     const SharedMemoryMapping& mapping) {
+   AutoLock hold(usages_lock_);
+   const auto it = usages_.find(mapping.mapped_memory().data());
++#if defined(__minux__)
++  // Memory that is mapped twice is at the same place both times.
++  if (it == usages_.end()) {
++    return;
++  }
++#endif
+   CHECK(it != usages_.end());
+   usages_.erase(it);
+ }
+--- a/base/rand_util_posix.cc
++++ b/base/rand_util_posix.cc
+@@ -54,7 +54,9 @@
+ class URandomFd {
+  public:
+   URandomFd() : fd_(HANDLE_EINTR(open("/dev/urandom", kOpenFlags))) {
++#if !defined(__minux__)  // It has getrandom, which never fails, and no /dev.
+     CHECK(fd_ >= 0) << "Cannot open /dev/urandom";
++#endif
+   }
+ 
+   ~URandomFd() { close(fd_); }
+@@ -70,6 +72,9 @@
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
+ 
+ bool KernelSupportsGetRandom() {
++#if defined(__minux__)
++  return true;
++#endif
+   return base::SysInfo::KernelVersionNumber::Current() >=
+          base::SysInfo::KernelVersionNumber(3, 17);
+ }
+--- a/build/toolchain/gcc_solink_wrapper.py
++++ b/build/toolchain/gcc_solink_wrapper.py
+@@ -135,6 +135,12 @@
+     parser.add_argument('command', nargs='+', help='Linking command')
+     args = parser.parse_args()
+ 
++    # Minux has no shared libraries. Nothing loads these, but others wait for them.
++    if '-static' in args.command:
++        for path in filter(None, [args.output, args.tocfile, args.symbols_file]):
++            open(path, 'w').close()
++        return 0
++
+     # Work-around for gold being slow-by-default. http://crbug.com/632230
+     fast_env = dict(os.environ)
+     fast_env['LC_ALL'] = 'C'
+--- a/build_overrides/pdfium.gni
++++ b/build_overrides/pdfium.gni
+@@ -11,7 +11,7 @@
+ pdf_enable_v8_override = true
+ 
+ # Enable XFA forms in Chromium builds on a per-platform basis
+-pdf_enable_xfa_override = is_chromeos || is_linux || is_mac || is_win
++pdf_enable_xfa_override = false
+ 
+ # Build PDFium either using the bundled FreeType, or using a third-party
+ # FreeType, configured by the embedder in //build/config/freetype.
+--- a/buildtools/third_party/libc++/__config_site
++++ b/buildtools/third_party/libc++/__config_site
+@@ -26,7 +26,7 @@
+ #define _LIBCPP_HAS_MONOTONIC_CLOCK 1
+ #define _LIBCPP_HAS_TERMINAL 1
+ 
+-#ifdef ANDROID_HOST_MUSL
++#if defined(ANDROID_HOST_MUSL) || defined(__minux__)
+ #define _LIBCPP_HAS_MUSL_LIBC 1
+ #else
+ #define _LIBCPP_HAS_MUSL_LIBC 0
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -697,7 +697,7 @@
+   }
+ 
+   source_set("process_singleton_posix") {
+-    sources = [ "process_singleton_posix.cc" ]
++    sources = [ "process_singleton_minux.cc" ]
+     deps = [
+       ":process_singleton",
+       ":process_singleton_internal",
+@@ -1647,7 +1647,10 @@
+   }
+ 
+   if (is_win || is_mac || is_linux) {
+-    sources += [ "platform_util.cc" ]
++    sources += [
++      "platform_util.cc",
++      "platform_util_minux.cc",
++    ]
+     deps += [
+       "//chrome/browser/browser_switcher",
+       "//chrome/browser/default_browser",
+--- a/chrome/browser/chrome_browser_main_linux.cc
++++ b/chrome/browser/chrome_browser_main_linux.cc
+@@ -21,7 +21,9 @@
+ #include "chrome/common/chrome_features.h"
+ #include "components/password_manager/core/browser/password_manager_switches.h"
+ #include "content/public/browser/browser_thread.h"
++#if !defined(__minux__)
+ #include "device/bluetooth/dbus/bluez_dbus_manager.h"
++#endif
+ #include "ui/base/l10n/l10n_util.h"
+ 
+ #if BUILDFLAG(IS_LINUX)
+@@ -151,7 +153,9 @@
+ #if BUILDFLAG(USE_DBUS)
+   session_end_listener_.reset();
+ #endif
++#if !defined(__minux__)
+   bluez::BluezDBusManager::Shutdown();
++#endif
+   // TODO(shelley.vohr): Call dbus_thread_linux::Shutdown() here. It cannot run
+   // yet because the in-process device service (battery, wifi, wake lock) is
+   // destroyed after this last BrowserMainParts hook and still dereferences
+--- a/chrome/browser/download/download_prefs.cc
++++ b/chrome/browser/download/download_prefs.cc
+@@ -484,6 +484,9 @@
+   // the dialog shown, show the dialog.
+   return *prompt_for_download_android_ !=
+          static_cast<int>(DownloadPromptStatus::DONT_SHOW);
++#elif defined(__minux__)
++  // There is no directory where it may put files.
++  return true;
+ #else
+   return *prompt_for_download_;
+ #endif
+--- a/chrome/browser/download/download_target_determiner.cc
++++ b/chrome/browser/download/download_target_determiner.cc
+@@ -1153,6 +1153,11 @@
+   // Other safe downloads get a .crdownload suffix for their intermediate name.
+   if (danger_type_ == download::DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS) {
+     intermediate_path_ = GetCrDownloadPath(local_path_);
++#if defined(__minux__)
++    // There is only the file that the user picked, and nothing may be next to it.
++    intermediate_path_ = DownloadPrefs::GetDefaultDownloadDirectory().Append(
++        intermediate_path_.BaseName());
++#endif
+     return COMPLETE;
+   }
+ 
+@@ -1184,6 +1189,10 @@
+           base::RandIntInclusive(0, kUnconfirmedUniquifierRange));
+   intermediate_path_ =
+       local_path_.DirName().Append(base::FilePath::FromUTF8Unsafe(file_name));
++#if defined(__minux__)
++  intermediate_path_ = DownloadPrefs::GetDefaultDownloadDirectory().Append(
++      intermediate_path_.BaseName());
++#endif
+   return COMPLETE;
+ }
+ 
+--- a/chrome/browser/media/router/discovery/discovery_network_list_posix.cc
++++ b/chrome/browser/media/router/discovery/discovery_network_list_posix.cc
+@@ -6,7 +6,9 @@
+ 
+ #include <ifaddrs.h>
+ #include <net/if.h>
++#if !defined(__minux__)
+ #include <net/if_arp.h>
++#endif
+ #include <netinet/in.h>
+ #include <sys/socket.h>
+ #include <sys/types.h>
+@@ -24,13 +26,16 @@
+ #include "chrome/browser/media/router/discovery/discovery_network_list_wifi.h"
+ #endif
+ 
+-#if !BUILDFLAG(IS_MAC)
++#if defined(__minux__)
++// Programs can't see the network cards.
++#elif !BUILDFLAG(IS_MAC)
+ #include <netpacket/packet.h>
+ #else
+ #include <net/if_dl.h>
+ #endif
+ 
+ namespace media_router {
++#if !defined(__minux__)
+ namespace {
+ 
+ #if !BUILDFLAG(IS_MAC)
+@@ -103,8 +108,12 @@
+ }
+ 
+ }  // namespace
++#endif
+ 
+ std::vector<DiscoveryNetworkInfo> GetDiscoveryNetworkInfoList() {
++#if defined(__minux__)
++  return {};
++#else
+   std::vector<DiscoveryNetworkInfo> network_ids;
+ 
+   struct ifaddrs* if_list;
+@@ -116,6 +125,7 @@
+   StableSortDiscoveryNetworkInfo(network_ids.begin(), network_ids.end());
+   freeifaddrs(if_list);
+   return network_ids;
++#endif
+ }
+ 
+ }  // namespace media_router
+--- a/chrome/browser/net/profile_network_context_service.cc
++++ b/chrome/browser/net/profile_network_context_service.cc
+@@ -133,7 +133,7 @@
+ #include "net/ssl/client_cert_store_mac.h"
+ #endif  // BUILDFLAG(IS_MAC)
+ 
+-#if BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_ANDROID) || defined(__minux__)
+ #include "net/ssl/client_cert_store_empty.h"
+ #endif  // BUILDFLAG(IS_ANDROID)
+ 
+@@ -1299,7 +1299,7 @@
+ #elif BUILDFLAG(IS_MAC)
+   return GetWrappedCertStore(profile_,
+                              std::make_unique<net::ClientCertStoreMac>());
+-#elif BUILDFLAG(IS_ANDROID)
++#elif BUILDFLAG(IS_ANDROID) || defined(__minux__)
+   // On Android client we don't use a platform client cert store, but we still
+   // need to use Chrome profile and browser level stores, so we wrap the empty
+   // store to use it as a platform cert store.
+--- a/chrome/browser/new_tab_page/chrome_colors/BUILD.gn
++++ b/chrome/browser/new_tab_page/chrome_colors/BUILD.gn
+@@ -7,10 +7,14 @@
+ # Split into a separate target for build graph optimization.
+ source_set("selected_colors_info") {
+   sources = [ "selected_colors_info.h" ]
+-  public_deps = [
+-    "//chrome/app:generated_resources",
+-    "//skia",
+-  ]
++  public_deps = [ "//chrome/app:generated_resources" ]
++
++  # The tool that is built for the host only needs the macros for colors.
++  if (current_toolchain == default_toolchain) {
++    public_deps += [ "//skia" ]
++  } else {
++    public_deps += [ "//skia:skia_core_public_headers" ]
++  }
+ }
+ 
+ source_set("chrome_colors") {
+@@ -41,6 +45,7 @@
+ 
+ executable("generate_colors_info") {
+   sources = [ "generate_colors_info.cc" ]
++  include_dirs = [ "//third_party/skia" ]
+   deps = [
+     ":selected_colors_info",
+ 
+@@ -48,8 +53,7 @@
+     # toolchain. For example, see the problem with adding //chrome in
+     # crbug.com/40097467.
+     "//base",
+-    "//chrome/common/themes:autogenerated_theme_util",
+-    "//skia",
++    "//skia:skia_core_public_headers",
+   ]
+ }
+ 
+--- a/chrome/browser/new_tab_page/chrome_colors/generate_colors_info.cc
++++ b/chrome/browser/new_tab_page/chrome_colors/generate_colors_info.cc
+@@ -10,8 +10,6 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
+ #include "chrome/browser/new_tab_page/chrome_colors/selected_colors_info.h"
+-#include "chrome/common/themes/autogenerated_theme_util.h"
+-#include "skia/ext/skia_utils_base.h"
+ 
+ // Template for color info line.
+ // $1 - color id
+--- a/chrome/browser/shell_integration.cc
++++ b/chrome/browser/shell_integration.cc
+@@ -97,8 +97,13 @@
+ }  // namespace
+ 
+ DefaultWebClientSetPermission GetDefaultBrowserSetPermission() {
++#if defined(__minux__)
++  // The user picks it in the desktop's settings. No program can make itself the default.
++  return SET_DEFAULT_NOT_ALLOWED;
++#else
+   return GetDefaultWebClientSetPermission(
+       internal::WebClientSetMethod::kDefaultBrowser);
++#endif  // defined(__minux__)
+ }
+ 
+ DefaultWebClientSetPermission GetDefaultSchemeClientSetPermission() {
+--- a/chrome/browser/ui/startup/bad_flags_prompt.cc
++++ b/chrome/browser/ui/startup/bad_flags_prompt.cc
+@@ -99,12 +99,16 @@
+     sandbox::policy::switches::kDisableSeccompFilterSandbox,
+     sandbox::policy::switches::kDisableSetuidSandbox,
+     sandbox::policy::switches::kDisableWebNNCompilerSandbox,
++#if !defined(__minux__)  // Always set there, so nobody chose it.
+     sandbox::policy::switches::kNoSandbox,
++#endif
+ #if BUILDFLAG(IS_WIN)
+     sandbox::policy::switches::kAllowThirdPartyModules,
+ #endif
+     switches::kDisableWebSecurity,
++#if !defined(__minux__)
+     switches::kSingleProcess,
++#endif
+ 
+     // These flags disable or undermine the Same Origin Policy.
+     translate::switches::kTranslateSecurityOrigin,
+--- a/chrome/browser/ui/startup/infobar_utils.cc
++++ b/chrome/browser/ui/startup/infobar_utils.cc
+@@ -253,7 +253,13 @@
+   infobars::ContentInfoBarManager* infobar_manager =
+       infobars::ContentInfoBarManager::FromWebContents(web_contents);
+ 
+-  if (!google_apis::HasAPIKeyConfigured()) {
++#if defined(__minux__)
++  // Nobody who uses Minux can change that, so there's no need to say it each time.
++  constexpr bool kAboutApiKeys = false;
++#else
++  constexpr bool kAboutApiKeys = true;
++#endif
++  if (kAboutApiKeys && !google_apis::HasAPIKeyConfigured()) {
+     if (infobars::IsInfoBarMigrated(
+             infobars::InfoBarDelegate::GOOGLE_API_KEYS_INFOBAR_DELEGATE)) {
+       if (auto* manager =
+--- a/chrome/browser/ui/webui/certificate_manager/client_cert_sources.cc
++++ b/chrome/browser/ui/webui/certificate_manager/client_cert_sources.cc
+@@ -130,7 +130,7 @@
+       active_requests_;
+ };
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_NSS_CLIENT_CERTS))
+ class ClientCertStoreFactoryNSS : public ClientCertStoreFactory {
+  public:
+   std::unique_ptr<net::ClientCertStore> CreateClientCertStore() override {
+@@ -155,7 +155,7 @@
+ };
+ #endif
+ 
+-#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_LINUX)
++#if !BUILDFLAG(IS_CHROMEOS) && !(BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_NSS_CLIENT_CERTS))
+ std::unique_ptr<ClientCertStoreLoader> CreatePlatformClientCertLoader(
+     Profile* profile) {
+ #if BUILDFLAG(IS_WIN)
+@@ -326,7 +326,7 @@
+   std::optional<net::CertificateList> certs_;
+ };
+ 
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_CHROMEOS) || (BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_NSS_CLIENT_CERTS))
+ // ChromeOS currently can use either Kcer or NSS for listing client certs, and
+ // Linux uses NSS only. This interface provides an abstraction to hide that
+ // from WritableClientCertSource. Currently this class only handles reading
+@@ -1037,7 +1037,7 @@
+     mojo::Remote<certificate_manager::mojom::CertificateManagerPage>*
+         remote_client,
+     Profile* profile) {
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_CHROMEOS) || (BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_NSS_CLIENT_CERTS))
+   return std::make_unique<WritableClientCertSource>(remote_client, profile);
+ #else
+   return std::make_unique<ClientCertSource>(
+--- a/chrome/browser/web_applications/os_integration/dynamic_launcher_portal.cc
++++ b/chrome/browser/web_applications/os_integration/dynamic_launcher_portal.cc
+@@ -4,6 +4,51 @@
+ 
+ #include "chrome/browser/web_applications/os_integration/dynamic_launcher_portal.h"
+ 
++#if defined(__minux__)
++
++// This browser is built without D-Bus, so there is never a portal.
++
++#include <utility>
++
++#include "base/functional/callback.h"
++
++namespace web_app {
++
++DynamicLauncherPortal::DynamicLauncherPortal() = default;
++DynamicLauncherPortal::~DynamicLauncherPortal() = default;
++
++void DynamicLauncherPortal::IsAvailable(
++    base::OnceCallback<void(bool)> callback) {
++  std::move(callback).Run(false);
++}
++
++void DynamicLauncherPortal::PrepareInstall(
++    const std::string& name,
++    const std::vector<uint8_t>& icon_bytes,
++    const GURL& target_url,
++    PrepareInstallCallback callback) {
++  std::move(callback).Run(std::nullopt);
++}
++
++void DynamicLauncherPortal::Install(const std::string& token,
++                                    const std::string& desktop_file_id,
++                                    const std::string& desktop_entry,
++                                    InstallCallback callback) {
++  std::move(callback).Run(false);
++}
++
++void DynamicLauncherPortal::Uninstall(const std::string& desktop_file_id,
++                                      UninstallCallback callback) {
++  std::move(callback).Run(false);
++}
++
++// static
++void DynamicLauncherPortal::ResetAvailabilityCacheForTesting() {}
++
++}  // namespace web_app
++
++#else
++
+ #include <cstdint>
+ #include <map>
+ #include <optional>
+@@ -290,3 +335,5 @@
+ }
+ 
+ }  // namespace web_app
++
++#endif  // defined(__minux__)
+--- a/chrome/browser/web_applications/os_integration/dynamic_launcher_portal.h
++++ b/chrome/browser/web_applications/os_integration/dynamic_launcher_portal.h
+@@ -12,7 +12,9 @@
+ 
+ #include "base/functional/callback_forward.h"
+ #include "base/memory/scoped_refptr.h"
++#if !defined(__minux__)
+ #include "dbus/bus.h"
++#endif
+ #include "url/gurl.h"
+ 
+ namespace web_app {
+@@ -30,7 +32,11 @@
+       base::OnceCallback<void(std::optional<std::string> token)>;
+   using UninstallCallback = base::OnceCallback<void(bool success)>;
+ 
++#if defined(__minux__)
++  DynamicLauncherPortal();
++#else
+   explicit DynamicLauncherPortal(scoped_refptr<dbus::Bus> bus = nullptr);
++#endif
+   ~DynamicLauncherPortal();
+ 
+   DynamicLauncherPortal(const DynamicLauncherPortal&) = delete;
+@@ -63,12 +69,14 @@
+   static void ResetAvailabilityCacheForTesting();
+ 
+  private:
++#if !defined(__minux__)
+   // Whether `bus_` is the shared session bus. This is determined at
+   // construction rather than by comparing with GetSharedSessionBus(), which
+   // would create the shared bus as a side effect when a custom bus is used.
+   // Must be declared before `bus_`.
+   const bool is_shared_bus_;
+   scoped_refptr<dbus::Bus> bus_;
++#endif
+ };
+ 
+ }  // namespace web_app
+--- a/chrome/common/chrome_paths_linux.cc
++++ b/chrome/common/chrome_paths_linux.cc
+@@ -144,6 +144,15 @@
+ }
+ 
+ bool GetUserDownloadsDirectory(base::FilePath* result) {
++#if defined(__minux__)
++  // Only until they are done. The user picks where they go, and only that file is there for
++  // this program.
++  std::unique_ptr<base::Environment> env(base::Environment::Create());
++  *result = base::nix::GetXDGDirectory(env.get(), "XDG_CACHE_HOME",
++                                       ".cache")
++                .Append("chromium/downloads");
++  return true;
++#endif
+   *result = GetXDGUserDirectory("DOWNLOAD", kDownloadsDir);
+   return true;
+ }
+--- a/chrome/utility/importer/firefox_importer.cc
++++ b/chrome/utility/importer/firefox_importer.cc
+@@ -33,7 +33,9 @@
+ #include "url/gurl.h"
+ 
+ #if !BUILDFLAG(IS_MAC)
++#if !defined(__minux__)
+ #include "chrome/utility/importer/nss_decryptor.h"
++#endif
+ #endif  // !BUILDFLAG(IS_MAC)
+ 
+ namespace {
+@@ -454,7 +456,10 @@
+   ImportRemainingItems();
+ }
+ 
+-#if !BUILDFLAG(IS_MAC)
++#if defined(__minux__)
++// Without NSS, nothing can decrypt them.
++void FirefoxImporter::ImportPasswords() {}
++#elif !BUILDFLAG(IS_MAC)
+ void FirefoxImporter::ImportPasswords() {
+   // Initializes NSS3.
+   NSSDecryptor decryptor;
+--- a/chrome/utility/importer/nss_decryptor.cc
++++ b/chrome/utility/importer/nss_decryptor.cc
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++// Minux has no NSS, so passwords from Firefox stay encrypted.
++#if !defined(__minux__)
+ #include "chrome/utility/importer/nss_decryptor.h"
+ 
+ #include <stddef.h>
+@@ -257,3 +259,5 @@
+ 
+   return true;
+ }
++
++#endif  // !defined(__minux__)
+--- a/components/crash/core/app/crashpad.cc
++++ b/components/crash/core/app/crashpad.cc
+@@ -79,6 +79,15 @@
+   DCHECK(!initialized);
+   initialized = true;
+ 
++#if defined(__minux__)
++  // Its handler is another process that looks into this one, which Minux doesn't allow. So no
++  // reports are made or sent.
++  InitializeCrashKeys();
++  if (initialized) {
++    return false;
++  }
++#endif
++
+   const bool browser_process = process_type.empty();
+ 
+   if (initial_client) {
+--- a/components/crash/core/app/crashpad_linux.cc
++++ b/components/crash/core/app/crashpad_linux.cc
+@@ -111,10 +111,12 @@
+ }  // namespace
+ 
+ void SetFirstChanceExceptionHandler(bool (*handler)(int, siginfo_t*, void*)) {
++#if !defined(__minux__)
+   DCHECK(!g_first_chance_handler);
+   g_first_chance_handler = handler;
+   crashpad::CrashpadClient::SetFirstChanceExceptionHandler(
+       FirstChanceHandlerHelper);
++#endif
+ }
+ 
+ bool GetHandlerSocket(int* fd, pid_t* pid) {
+--- a/components/download/internal/common/base_file.cc
++++ b/components/download/internal/common/base_file.cc
+@@ -142,6 +142,11 @@
+     base::FilePath temp_file;
+     base::File temp_base_file;
+     if (!default_directory.empty()) {
++#if defined(__minux__)
++      // It isn't there before the first download. The temporary directory can't replace it:
++      // that's only in memory.
++      base::CreateDirectory(default_directory);
++#endif
+ #if BUILDFLAG(IS_WIN)
+       temp_base_file = base::CreateAndOpenTemporaryFileInDirWithFlags(
+           default_directory, &temp_file, kTempFileFlags);
+--- a/components/url_formatter/spoof_checks/common_words/BUILD.gn
++++ b/components/url_formatter/spoof_checks/common_words/BUILD.gn
+@@ -60,7 +60,7 @@
+   public_deps = [ "//base" ]
+   deps = [
+     ":common_words_dafsa",
+-    "//net",
++    "//net/base:registry_controlled_domains",
+   ]
+ }
+ 
+--- a/components/url_formatter/spoof_checks/top_domains/BUILD.gn
++++ b/components/url_formatter/spoof_checks/top_domains/BUILD.gn
+@@ -110,7 +110,9 @@
+ 
+   deps = [
+     "//base",
+-    "//net",
++
++    # All of //net would be built for the host too.
++    "//net/base:registry_controlled_domains",
+   ]
+ }
+ 
+--- a/content/app/content_main.cc
++++ b/content/app/content_main.cc
+@@ -45,6 +45,7 @@
+ #include "mojo/public/cpp/platform/platform_channel.h"
+ #include "partition_alloc/buildflags.h"
+ #include "sandbox/policy/sandbox_type.h"
++#include "sandbox/policy/switches.h"
+ #include "ui/base/ui_base_paths.h"
+ #include "ui/base/ui_base_switches.h"
+ 
+@@ -291,7 +292,18 @@
+ #endif
+ #endif
+ 
+-#if (BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)) && !defined(COMPONENT_BUILD)
++#if defined(__minux__)
++    // For now, everything is one process, and Minux itself decides what that may reach.
++    base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
++    command_line->AppendSwitch(switches::kSingleProcess);
++    command_line->AppendSwitch(switches::kNoZygote);
++    command_line->AppendSwitch(sandbox::policy::switches::kNoSandbox);
++    // The CPU draws.
++    command_line->AppendSwitch(switches::kDisableGpu);
++#endif
++
++#if (BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)) && !defined(COMPONENT_BUILD) && \
++    !defined(__minux__)
+     base::subtle::EnableFDOwnershipEnforcement(true);
+ #endif
+ 
+--- a/content/browser/browser_main_loop.cc
++++ b/content/browser/browser_main_loop.cc
+@@ -770,7 +770,15 @@
+   // TODO(boliu): kSingleProcess check is a temporary workaround for
+   // in-process Android WebView. crbug.com/503724 tracks proper fix.
+   // Also check to see if a discardable memory manager was set (e.g. unit tests)
+-  if (!parsed_command_line_->HasSwitch(switches::kSingleProcess) &&
++  // On Minux the browser's own windows may draw before the renderer has started, in the same
++  // process, so they can't wait for the one that the renderer would make.
++#if defined(__minux__)
++  const bool renderer_sets_it = false;
++#else
++  const bool renderer_sets_it =
++      parsed_command_line_->HasSwitch(switches::kSingleProcess);
++#endif
++  if (!renderer_sets_it &&
+       !base::DiscardableMemoryAllocator::HasInstance()) {
+     base::DiscardableMemoryAllocator::SetInstance(
+         discardable_memory::DiscardableSharedMemoryManager::Get());
+--- a/content/browser/sandbox_host_linux.cc
++++ b/content/browser/sandbox_host_linux.cc
+@@ -26,6 +26,11 @@
+   CHECK(!initialized_, base::NotFatalUntil::M158);
+   initialized_ = true;
+ 
++#if defined(__minux__)
++  // Everything runs in one process, so nobody would ask.
++  return;
++#else
++
+   int fds[2];
+   // We use SOCK_SEQPACKET rather than SOCK_DGRAM to prevent the sandboxed
+   // processes from sending datagrams to other sockets on the system. The
+@@ -55,6 +60,7 @@
+   ipc_thread_ = std::make_unique<base::DelegateSimpleThread>(
+       ipc_handler_.get(), "sandbox_ipc_thread");
+   ipc_thread_->Start();
++#endif
+ }
+ 
+ }  // namespace content
+--- a/content/renderer/render_thread_impl.cc
++++ b/content/renderer/render_thread_impl.cc
+@@ -629,8 +629,10 @@
+   // TODO(boliu): In single process, browser main loop should set up the
+   // discardable memory manager, and should skip this if kSingleProcess.
+   // See crbug.com/503724.
+-  base::DiscardableMemoryAllocator::SetInstance(
+-      discardable_memory_allocator_.get());
++  if (!base::DiscardableMemoryAllocator::HasInstance()) {
++    base::DiscardableMemoryAllocator::SetInstance(
++        discardable_memory_allocator_.get());
++  }
+ 
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   ChildProcess::current()->SetIOThreadType(base::ThreadType::kPresentation);
+--- a/content/shell/app/shell_main_delegate.cc
++++ b/content/shell/app/shell_main_delegate.cc
+@@ -130,7 +130,12 @@
+ #endif
+ 
+ void InitLogging(const base::CommandLine& command_line) {
++#if defined(__minux__)
++  // The file would be beside the program, where nothing can be written.
++  LoggingDest dest = LoggingDest::kStderr;
++#else
+   LoggingDest dest = LoggingDest::kFile;
++#endif
+ 
+   const std::string logging_dest =
+       command_line.GetSwitchValueASCII(switches::kEnableLogging);
+--- a/content/shell/common/shell_paths.cc
++++ b/content/shell/common/shell_paths.cc
+@@ -33,7 +33,11 @@
+   std::unique_ptr<base::Environment> env(base::Environment::Create());
+   base::FilePath config_dir(base::nix::GetXDGDirectory(
+       env.get(), base::nix::kXdgConfigHomeEnvVar, base::nix::kDotConfigDir));
++#if defined(__minux__)
++  *result = config_dir.Append("chromium");  // As in chromium.needs.
++#else
+   *result = config_dir.Append("content_shell");
++#endif
+ #elif BUILDFLAG(IS_APPLE)
+   CHECK(base::PathService::Get(base::DIR_APP_DATA, result));
+   *result = result->Append("Chromium Content Shell");
+--- a/net/cert/crl_set.cc
++++ b/net/cert/crl_set.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "net/cert/crl_set.h"
+ 
++#include <endian.h>
++
+ #include <algorithm>
+ #include <string_view>
+ 
+--- a/net/cert/internal/system_trust_store.cc
++++ b/net/cert/internal/system_trust_store.cc
+@@ -33,6 +33,9 @@
+ #include "net/base/features.h"
+ #include "net/cert/internal/trust_store_mac.h"
+ #include "net/cert/x509_util_apple.h"
++#elif defined(__minux__)
++#include "base/files/file_enumerator.h"
++#include "net/cert/internal/platform_trust_store.h"
+ #elif BUILDFLAG(IS_FUCHSIA)
+ #include "third_party/boringssl/src/include/openssl/pool.h"
+ #elif BUILDFLAG(IS_WIN)
+@@ -286,6 +289,68 @@
+       base::BindOnce(&InitializeTrustCacheForCRSOnWorkerThread));
+ }
+ 
++#elif defined(__minux__)
++
++namespace internal {
++
++// What this computer trusts besides Chromium's own list: the PEM files in
++// /etc/certificates. ChromeOS has a class with this name too, which may read files here.
++class PemFileCertStore : public PlatformTrustStore {
++ public:
++  PemFileCertStore() {
++    // Only at the start, on the thread that checks certificates.
++    base::ScopedAllowBlocking allow_blocking;
++    base::FileEnumerator files(base::FilePath("/etc/certificates"),
++                               /*recursive=*/false,
++                               base::FileEnumerator::FILES);
++    for (base::FilePath file = files.Next(); !file.empty();
++         file = files.Next()) {
++      std::optional<std::vector<uint8_t>> bytes = base::ReadFileToBytes(file);
++      if (!bytes) {
++        continue;
++      }
++      for (const auto& certificate :
++           X509Certificate::CreateCertificateListFromBytes(
++               *bytes, X509Certificate::FORMAT_AUTO)) {
++        bssl::CertErrors errors;
++        auto parsed = x509_util::CreateParsedCertificate(
++            bssl::UpRef(certificate->cert_buffer()), &errors);
++        if (!parsed) {
++          LOG(ERROR) << file << ": " << errors.ToDebugString();
++          continue;
++        }
++        store_.AddTrustAnchor(std::move(parsed));
++      }
++    }
++  }
++
++  void SyncGetIssuersOf(const bssl::ParsedCertificate* certificate,
++                        bssl::ParsedCertificateList* issuers) override {
++    store_.SyncGetIssuersOf(certificate, issuers);
++  }
++
++  bssl::CertificateTrust GetTrust(
++      const bssl::ParsedCertificate* certificate) override {
++    return store_.GetTrust(certificate);
++  }
++
++  std::vector<PlatformTrustStore::CertWithTrust> GetAllUserAddedCerts()
++      override {
++    return {};
++  }
++
++ private:
++  bssl::TrustStoreInMemory store_;
++};
++
++}  // namespace internal
++
++std::unique_ptr<SystemTrustStore> CreateSslSystemTrustStoreChromeRoot(
++    std::unique_ptr<TrustStoreChrome> chrome_root) {
++  return std::make_unique<SystemTrustStoreChrome>(
++      std::move(chrome_root), std::make_unique<internal::PemFileCertStore>());
++}
++
+ #elif BUILDFLAG(IS_FUCHSIA)
+ 
+ namespace {
+--- a/net/cert/internal/system_trust_store.h
++++ b/net/cert/internal/system_trust_store.h
+@@ -115,7 +115,7 @@
+ 
+ #if BUILDFLAG(CHROME_ROOT_STORE_SUPPORTED)
+ #if BUILDFLAG(USE_NSS_SERVER_CERTS) || BUILDFLAG(IS_MAC) || \
+-    BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID)
++    BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID) || defined(__minux__)
+ // Creates an instance of SystemTrustStore that wraps the current platform's SSL
+ // trust store for user added roots, but uses the Chrome Root Store trust
+ // anchors. This cannot return nullptr.
+--- a/net/disk_cache/cache_util.cc
++++ b/net/disk_cache/cache_util.cc
+@@ -202,6 +202,10 @@
+     percent_relative_size = 400;
+   }
+ #endif
++#if defined(__minux__)
++  // These are at most 1024 files, or 256. See `EntryMetadata::SetEntrySize`.
++  return type == net::DISK_CACHE ? base::MiB(32) : base::MiB(8);
++#endif
+ 
+   if (base::FeatureList::IsEnabled(
+           disk_cache::kChangeGeneratedCodeCacheSizeExperiment) &&
+--- a/net/disk_cache/simple/simple_index.cc
++++ b/net/disk_cache/simple/simple_index.cc
+@@ -165,6 +165,11 @@
+ bool EntryMetadata::SetEntrySize(base::StrictNumeric<uint64_t> entry_size) {
+   // This should not overflow since we limit entries to 1/8th of the cache.
+   uint64_t rounded_chunk = (static_cast<uint64_t>(entry_size) + 255) >> 8;
++#if defined(__minux__)
++  // Each entry is a file, and a program can only have so many of those. If small ones count
++  // as 32 KiB, the size of the cache also limits how many there are.
++  rounded_chunk = std::max<uint64_t>(rounded_chunk, 128);
++#endif
+ 
+   // `entry_size_256b_chunks_` is a 30 bits field. Cannot be over the max.
+   if (rounded_chunk >> 30) {
+--- a/sandbox/linux/services/libc_interceptor.cc
++++ b/sandbox/linux/services/libc_interceptor.cc
+@@ -287,6 +287,9 @@
+     g_libc_localtime64_r = g_libc_localtime_r;
+ }
+ 
++// Minux links statically, so there is only one of each, and it has no sandbox of this
++// kind.
++#if !defined(__minux__)
+ // Define localtime_override() function with asm name "localtime", so that all
+ // references to localtime() will resolve to this function. Notice that we need
+ // to set visibility attribute to "default" to export the symbol, as it is set
+@@ -390,6 +393,8 @@
+   return res;
+ }
+ 
++#endif  // !defined(__minux__)
++
+ void SetAmZygoteOrRenderer(bool enable, int backchannel_fd) {
+   g_am_zygote_or_renderer = enable;
+   g_backchannel_fd = backchannel_fd;
+@@ -406,14 +411,17 @@
+ }
+ 
+ void InitLibcLocaltimeFunctions() {
++#if !defined(__minux__)
+   CHECK_EQ(0, pthread_once(&g_libc_localtime_funcs_guard,
+                            InitLibcLocaltimeFunctionsImpl));
++#endif
+ }
+ 
+ namespace {
+ std::atomic<bool> g_getaddrinfo_discouraged{false};
+ }  // namespace
+ 
++#if !defined(__minux__)
+ extern "C" {
+ __attribute__((visibility("default"), noinline)) int getaddrinfo(
+     const char* node,
+@@ -429,6 +437,7 @@
+   return CALL_FUNC(getaddrinfo, node, service, hints, res);
+ }
+ }
++#endif  // !defined(__minux__)
+ 
+ void DiscourageGetaddrinfo() {
+   g_getaddrinfo_discouraged = true;
+--- a/third_party/abseil-cpp/absl/base/internal/direct_mmap.h
++++ b/third_party/abseil-cpp/absl/base/internal/direct_mmap.h
+@@ -24,7 +24,7 @@
+ 
+ #include <sys/mman.h>
+ 
+-#ifdef __linux__
++#if defined(__linux__) && !defined(__minux__)
+ 
+ #include <sys/types.h>
+ #ifdef __BIONIC__
+--- a/third_party/blink/renderer/platform/network/mime/mime_type_registry.cc
++++ b/third_party/blink/renderer/platform/network/mime/mime_type_registry.cc
+@@ -121,7 +121,12 @@
+ }
+ 
+ bool MIMETypeRegistry::IsWasmMIMEType(const String& mime_type) {
++#if defined(__minux__)
++  // V8 is built without WebAssembly, and ends the program if it's asked to compile some.
++  return false;
++#else
+   return blink::IsWasmMIMEType(ToLowerASCIIOrEmpty(mime_type));
++#endif
+ }
+ 
+ bool MIMETypeRegistry::IsJSONMimeType(const String& mime_type) {
+--- a/third_party/federated_compute/src/fcp/client/opstats/pds_backed_opstats_db.cc
++++ b/third_party/federated_compute/src/fcp/client/opstats/pds_backed_opstats_db.cc
+@@ -17,6 +17,7 @@
+ 
+ #include <fcntl.h>
+ #include <sys/file.h>
++#include <sys/stat.h>
+ 
+ #include <algorithm>
+ #include <cstdint>
+--- a/third_party/fontconfig/include/config.h
++++ b/third_party/fontconfig/include/config.h
+@@ -3,3 +3,10 @@
+ #include "meson-config.h"
+ #include "config-fixups.h"
+ #define ENABLE_LIBXML2 1
++
++#if defined(__minux__)
++/* These only exist in glibc or on Linux. */
++#undef HAVE_GNU_STRERROR_R
++#undef HAVE_RANDOM_R
++#undef HAVE_SYS_MOUNT_H
++#endif
+--- a/third_party/unrar/src/ulinks.cpp
++++ b/third_party/unrar/src/ulinks.cpp
+@@ -36,9 +36,11 @@
+   tv[0].tv_usec=long(fta->GetUnixNS()%1000000000/1000);
+   tv[1].tv_sec=ftm->GetUnix();
+   tv[1].tv_usec=long(ftm->GetUnixNS()%1000000000/1000);
++#ifndef __minux__  // It has no symbolic links.
+   lutimes(LinkNameA.c_str(),tv);
+ #endif
+ #endif
++#endif
+ 
+   return true;
+ }
+--- a/third_party/wayland/BUILD.gn
++++ b/third_party/wayland/BUILD.gn
+@@ -356,6 +356,9 @@
+ 
+ executable("wayland_scanner") {
+   sources = [ "src/src/scanner.c" ]
++  if (use_system_libwayland) {
++    sources += [ "src/src/wayland-util.c" ]
++  }
+ 
+   deps = [
+     ":wayland_util",
+--- a/ui/base/accelerators/global_accelerator_listener/global_accelerator_listener_ozone.cc
++++ b/ui/base/accelerators/global_accelerator_listener/global_accelerator_listener_ozone.cc
+@@ -56,6 +56,8 @@
+     return linux_instance;
+   }
+   return nullptr;
++#else
++  return nullptr;
+ #endif
+ }
+ 
+--- a/ui/base/clipboard/BUILD.gn
++++ b/ui/base/clipboard/BUILD.gn
+@@ -65,20 +65,21 @@
+   }
+ }
+ 
+-if (is_linux && use_dbus) {
++if (is_linux) {
+   source_set("clipboard_util_linux") {
+-    sources = [
+-      "clipboard_util_linux.cc",
+-      "clipboard_util_linux.h",
+-    ]
+-
++    sources = [ "clipboard_util_linux.h" ]
+     deps = [
+       ":file_info",
+       "//base",
+-      "//components/dbus",
+       "//net",
+       "//url",
+     ]
++    if (use_dbus) {
++      sources += [ "clipboard_util_linux.cc" ]
++      deps += [ "//components/dbus" ]
++    } else {
++      sources += [ "clipboard_util_no_portal.cc" ]
++    }
+   }
+ }
+ 
+--- a/ui/ozone/platform/wayland/gpu/gl_surface_egl_readback_wayland.cc
++++ b/ui/ozone/platform/wayland/gpu/gl_surface_egl_readback_wayland.cc
+@@ -11,6 +11,12 @@
+ #include "base/numerics/checked_math.h"
+ #include "ui/ozone/platform/wayland/gpu/wayland_buffer_manager_gpu.h"
+ 
++#if defined(__minux__)
++namespace base::subtle {
++extern thread_local bool minux_for_compositor;
++}
++#endif
++
+ namespace ui {
+ 
+ namespace {
+@@ -63,8 +69,14 @@
+     if (!checked_length.IsValid())
+       return false;
+ 
++#if defined(__minux__)
++    base::subtle::minux_for_compositor = true;
++#endif
+     base::UnsafeSharedMemoryRegion shm_region =
+         base::UnsafeSharedMemoryRegion::Create(checked_length.ValueOrDie());
++#if defined(__minux__)
++    base::subtle::minux_for_compositor = false;
++#endif
+     if (!shm_region.IsValid())
+       return false;
+ 
+--- a/ui/ozone/platform/wayland/gpu/wayland_canvas_surface.cc
++++ b/ui/ozone/platform/wayland/gpu/wayland_canvas_surface.cc
+@@ -21,6 +21,12 @@
+ #include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/ozone/platform/wayland/gpu/wayland_buffer_manager_gpu.h"
+ 
++#if defined(__minux__)
++namespace base::subtle {
++extern thread_local bool minux_for_compositor;
++}
++#endif
++
+ namespace ui {
+ 
+ namespace {
+@@ -70,8 +76,14 @@
+                                viz::SinglePlaneFormat::kRGBA_8888, size)
+                                .value();
+ 
++#if defined(__minux__)
++    base::subtle::minux_for_compositor = true;
++#endif
+     base::UnsafeSharedMemoryRegion shm_region =
+         base::UnsafeSharedMemoryRegion::Create(size_in_bytes);
++#if defined(__minux__)
++    base::subtle::minux_for_compositor = false;
++#endif
+     if (!shm_region.IsValid()) {
+       base::TerminateBecauseOutOfMemory(size_in_bytes);
+     }
+--- a/ui/ozone/platform/wayland/host/wayland_shm_buffer.cc
++++ b/ui/ozone/platform/wayland/host/wayland_shm_buffer.cc
+@@ -11,6 +11,12 @@
+ #include "ui/ozone/platform/wayland/host/wayland_buffer_factory.h"
+ #include "ui/ozone/platform/wayland/host/wayland_connection.h"
+ 
++#if defined(__minux__)
++namespace base::subtle {
++extern thread_local bool minux_for_compositor;
++}
++#endif
++
+ namespace ui {
+ 
+ WaylandShmBuffer::WaylandShmBuffer(WaylandBufferFactory* buffer_factory,
+@@ -34,8 +40,14 @@
+   if (buffer_size == SIZE_MAX)
+     return;
+ 
++#if defined(__minux__)
++  base::subtle::minux_for_compositor = true;
++#endif
+   base::UnsafeSharedMemoryRegion shared_memory_region =
+       base::UnsafeSharedMemoryRegion::Create(buffer_size);
++#if defined(__minux__)
++  base::subtle::minux_for_compositor = false;
++#endif
+   shared_memory_mapping_ = shared_memory_region.Map();
+   if (!shared_memory_mapping_.IsValid()) {
+     PLOG(ERROR) << "Create and mmap failed.";
+--- a/ui/shell_dialogs/shell_dialog_linux.cc
++++ b/ui/shell_dialogs/shell_dialog_linux.cc
+@@ -2,6 +2,20 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#if defined(__minux__)
++#include <errno.h>
++#include <limits.h>
++#include <minux/picker.h>
++
++#include <array>
++
++#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "ui/shell_dialogs/selected_file_info.h"
++#endif
++
+ #include "base/notreached.h"
+ #include "build/config/linux/dbus/buildflags.h"
+ #include "ui/linux/linux_ui.h"
+@@ -14,10 +28,94 @@
+ 
+ namespace ui {
+ 
++#if defined(__minux__)
++namespace {
++
++// Minux's own window for that. It belongs to another program, and this one only gets the
++// file that the user picks there.
++class SelectFileDialogMinux : public SelectFileDialog {
++ public:
++  SelectFileDialogMinux(Listener* listener,
++                        std::unique_ptr<SelectFilePolicy> policy)
++      : SelectFileDialog(listener, std::move(policy)) {}
++
++  bool IsRunning(gfx::NativeWindow owning_window) const override {
++    return timer_.IsRunning();
++  }
++
++  void ListenerDestroyed() override { listener_ = nullptr; }
++
++ private:
++  ~SelectFileDialogMinux() override {
++    if (open_) {
++      minux_picker_forget();
++    }
++  }
++
++  void SelectFileImpl(Type type,
++                      const std::u16string& title,
++                      const base::FilePath& default_path,
++                      const FileTypeInfo* file_types,
++                      int file_type_index,
++                      const base::FilePath::StringType& default_extension,
++                      gfx::NativeWindow owning_window,
++                      const GURL* caller) override {
++    type_ = type;
++    if (type == SELECT_SAVEAS_FILE) {
++      open_ = minux_picker_save_document(
++                  default_path.BaseName().value().c_str()) == 0;
++    } else if (type == SELECT_OPEN_FILE || type == SELECT_OPEN_MULTI_FILE) {
++      open_ = minux_picker_open() == 0;
++    }
++    // Nobody can pick a directory there. The answer to that also comes later, because the
++    // caller isn't ready for it yet.
++    timer_.Start(FROM_HERE, base::Milliseconds(100),
++                 base::BindRepeating(&SelectFileDialogMinux::Look,
++                                     base::Unretained(this)));
++  }
++
++  void Look() {
++    std::array<char, PATH_MAX> path = {};
++    const bool picked =
++        open_ && minux_picker_path(path.data(), path.size()) == 0;
++    if (open_ && !picked && errno == EAGAIN) {
++      return;
++    }
++    // The listener may let go of this.
++    scoped_refptr<SelectFileDialog> keep(this);
++    timer_.Stop();
++    open_ = false;
++    if (!listener_) {
++      return;
++    }
++    if (!picked) {
++      listener_->FileSelectionCanceled();
++      return;
++    }
++    const SelectedFileInfo file{base::FilePath(path.data())};
++    if (type_ == SELECT_OPEN_MULTI_FILE) {
++      listener_->MultiFilesSelected({file});
++    } else {
++      listener_->FileSelected(file, 0);
++    }
++  }
++
++  bool HasMultipleFileTypeChoicesImpl() override { return false; }
++
++  Type type_ = SELECT_NONE;
++  bool open_ = false;
++  base::RepeatingTimer timer_;
++};
++
++}  // namespace
++#endif  // defined(__minux__)
++
+ SelectFileDialog* CreateSelectFileDialog(
+     SelectFileDialog::Listener* listener,
+     std::unique_ptr<SelectFilePolicy> policy) {
+-#if BUILDFLAG(USE_DBUS)
++#if defined(__minux__)
++  return new SelectFileDialogMinux(listener, std::move(policy));
++#elif BUILDFLAG(USE_DBUS)
+   return new SelectFileDialogLinuxPortal(listener, std::move(policy));
+ #else
+   const LinuxUi* linux_ui = LinuxUi::instance();
+--- a/v8/src/api/api.cc
++++ b/v8/src/api/api.cc
+@@ -12382,6 +12382,39 @@
+                                                      Local<Data> data) {
+   FATAL("WebAssembly is disabled");
+ }
++
++// The same goes for {WasmModuleCompilation}: embedders must not start one.
++class WasmModuleCompilation::Impl {};
++
++WasmModuleCompilation::WasmModuleCompilation(const CompileOptions&) {
++  FATAL("WebAssembly is disabled");
++}
++
++WasmModuleCompilation::~WasmModuleCompilation() = default;
++
++void WasmModuleCompilation::OnBytesReceived(const uint8_t* bytes, size_t size) {
++  UNREACHABLE();
++}
++
++void WasmModuleCompilation::Finish(
++    Isolate*, const ModuleCachingCallback&,
++    const std::function<void(std::variant<Local<WasmModuleObject>, Local<Value>>
++                                 module_or_error)>&) {
++  UNREACHABLE();
++}
++
++void WasmModuleCompilation::Abort() { UNREACHABLE(); }
++
++void WasmModuleCompilation::SetHasCompiledModuleBytes() { UNREACHABLE(); }
++
++void WasmModuleCompilation::SetMoreFunctionsCanBeSerializedCallback(
++    std::function<void(CompiledWasmModule)>) {
++  UNREACHABLE();
++}
++
++void WasmModuleCompilation::SetUrl(const char* url, size_t length) {
++  UNREACHABLE();
++}
+ #endif  // !V8_ENABLE_WEBASSEMBLY
+ 
+ namespace internal {
+--- a/v8/src/base/build_config.h
++++ b/v8/src/base/build_config.h
+@@ -29,7 +29,7 @@
+ 
+ // PKU support (and by extension support for JIT code protections based on PKU)
+ // is currently only available on x64 Linux.
+-#if defined(V8_OS_LINUX) && defined(V8_HOST_ARCH_X64)
++#if defined(V8_OS_LINUX) && defined(V8_HOST_ARCH_X64) && !defined(__minux__)
+ #define V8_HAS_PKU_SUPPORT 1
+ #else
+ #define V8_HAS_PKU_SUPPORT 0
+--- /dev/null
++++ b/build/toolchain/minux/BUILD.gn
+@@ -0,0 +1,22 @@
++# Minux: Linux's settings, with the headers and the C library of Minux.
++import("//build/toolchain/gcc_toolchain.gni")
++
++declare_args() {
++  # Where `cargo xtask sysroot` put it.
++  minux_sysroot = ""
++
++  # Our own additions to the headers.
++  minux_port = ""
++}
++
++clang_toolchain("x64") {
++  _flags = "--target=x86_64-unknown-linux-musl -nostdlibinc -D__minux__ -D_POSIX_TIMERS=200809L -D_POSIX_MONOTONIC_CLOCK=200809L -mlong-double-64 -isystem $minux_port/include -idirafter $minux_sysroot/include"
++  extra_cflags = _flags
++  extra_cxxflags = "$_flags -fnew-alignment=16"
++  extra_asmflags = _flags
++  extra_ldflags = "-static -nostdlib -no-pie -L$minux_sysroot/lib -Wl,-T,$minux_sysroot/lib/minux.ld -Wl,--eh-frame-hdr $minux_port/lib/libglibc-names.a -lc $minux_port/lib/libunwind-alone.a -lclang_rt.builtins"
++  toolchain_args = {
++    current_cpu = "x64"
++    current_os = "linux"
++  }
++}
+--- /dev/null
++++ b/chrome/browser/process_singleton_minux.cc
+@@ -0,0 +1,223 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Minux has neither symbolic links nor sockets between any two programs, which the version
++// for other systems needs. But all copies of the browser can use the same directory for its
++// data. So the first one locks a file there, and the others put what they were started with
++// in a directory beside it, where the first one looks twice a second.
++//
++// The lock ends with the process, so nothing stays behind after a crash.
++
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/base_paths.h"
++#include "base/command_line.h"
++#include "base/files/file.h"
++#include "base/files/file_enumerator.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/no_destructor.h"
++#include "base/path_service.h"
++#include "base/process/process_handle.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
++#include "base/rand_util.h"
++#include "base/threading/platform_thread.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/process_singleton.h"
++#include "chrome/common/chrome_constants.h"
++
++namespace {
++
++constexpr base::TimeDelta kLookInterval = base::Milliseconds(500);
++constexpr base::TimeDelta kAskInterval = base::Milliseconds(50);
++constexpr base::TimeDelta kTimeout = base::Seconds(20);
++constexpr int kAttempts = 20;
++constexpr char kNewSuffix[] = ".new";
++
++// There is one browser per process, and the header has no place for these.
++base::File& LockFile() {
++  static base::NoDestructor<base::File> file;
++  return *file;
++}
++
++std::unique_ptr<base::RepeatingTimer>& Timer() {
++  static base::NoDestructor<std::unique_ptr<base::RepeatingTimer>> timer;
++  return *timer;
++}
++
++}  // namespace
++
++// The header declares this class, and nothing here needs one.
++class ProcessSingleton::LinuxWatcher
++    : public base::RefCountedThreadSafe<ProcessSingleton::LinuxWatcher> {
++ private:
++  friend class base::RefCountedThreadSafe<ProcessSingleton::LinuxWatcher>;
++  ~LinuxWatcher() = default;
++};
++
++ProcessSingleton::ProcessSingleton(
++    const base::FilePath& user_data_dir,
++    const NotificationCallback& notification_callback)
++    : notification_callback_(notification_callback),
++      current_pid_(base::GetCurrentProcId()) {
++  // Where the others put what they want.
++  socket_path_ = user_data_dir.AppendASCII("SingletonRequests");
++  lock_path_ = user_data_dir.Append(chrome::kSingletonLockFilename);
++}
++
++ProcessSingleton::~ProcessSingleton() {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  Timer().reset();
++}
++
++bool ProcessSingleton::Create() {
++  if (LockFile().IsValid()) {
++    return true;
++  }
++  base::CreateDirectory(lock_path_.DirName());
++  base::File file(lock_path_, base::File::FLAG_OPEN_ALWAYS |
++                                  base::File::FLAG_READ |
++                                  base::File::FLAG_WRITE);
++  if (!file.IsValid() ||
++      file.Lock(base::File::LockMode::kExclusive) != base::File::FILE_OK) {
++    return false;
++  }
++  LockFile() = std::move(file);
++  return true;
++}
++
++ProcessSingleton::NotifyResult ProcessSingleton::NotifyOtherProcess() {
++  return NotifyOtherProcessWithTimeout(*base::CommandLine::ForCurrentProcess(),
++                                       kAttempts, kTimeout, true);
++}
++
++ProcessSingleton::NotifyResult ProcessSingleton::NotifyOtherProcessOrCreate() {
++  return NotifyOtherProcessWithTimeoutOrCreate(
++      *base::CommandLine::ForCurrentProcess(), kAttempts, kTimeout);
++}
++
++ProcessSingleton::NotifyResult
++ProcessSingleton::NotifyOtherProcessWithTimeoutOrCreate(
++    const base::CommandLine& command_line,
++    int retry_attempts,
++    const base::TimeDelta& timeout) {
++  if (Create()) {
++    return PROCESS_NONE;
++  }
++  return NotifyOtherProcessWithTimeout(command_line, retry_attempts, timeout,
++                                       false);
++}
++
++// Also becomes the first one if that ends before it has seen the request.
++ProcessSingleton::NotifyResult ProcessSingleton::NotifyOtherProcessWithTimeout(
++    const base::CommandLine& command_line,
++    int retry_attempts,
++    const base::TimeDelta& timeout,
++    bool kill_unresponsive) {
++  base::FilePath directory;
++  base::PathService::Get(base::DIR_CURRENT, &directory);
++  std::string text = directory.value();
++  for (const std::string& argument : command_line.argv()) {
++    text.push_back('\0');
++    text.append(argument);
++  }
++
++  // Under another name first, so that nobody sees half of it.
++  const base::FilePath request =
++      socket_path_.AppendASCII(base::NumberToString(base::RandUint64()));
++  const base::FilePath unfinished = request.AddExtensionASCII(kNewSuffix);
++  if (!base::CreateDirectory(socket_path_) ||
++      !base::WriteFile(unfinished, text) ||
++      !base::Move(unfinished, request)) {
++    PLOG(ERROR) << "Can't ask the browser that has this profile";
++    return LOCK_ERROR;
++  }
++  const base::TimeTicks end = base::TimeTicks::Now() + timeout;
++  while (base::TimeTicks::Now() < end) {
++    if (!base::PathExists(request)) {
++      return PROCESS_NOTIFIED;
++    }
++    if (Create()) {
++      base::DeleteFile(request);
++      return PROCESS_NONE;
++    }
++    base::PlatformThread::Sleep(kAskInterval);
++  }
++  base::DeleteFile(request);
++  LOG(ERROR) << "The browser that has this profile doesn't answer";
++  return PROFILE_IN_USE;
++}
++
++void ProcessSingleton::StartWatching() {
++  Timer() = std::make_unique<base::RepeatingTimer>();
++  Timer()->Start(
++      FROM_HERE, kLookInterval,
++      base::BindRepeating(
++          [](const base::FilePath& requests,
++             const NotificationCallback& callback) {
++            // Tiny files, and almost always none.
++            base::FileEnumerator files(requests, /*recursive=*/false,
++                                       base::FileEnumerator::FILES);
++            for (base::FilePath path = files.Next(); !path.empty();
++                 path = files.Next()) {
++              // Whoever wrote an older one has given up.
++              const bool is_old =
++                  base::Time::Now() - files.GetInfo().GetLastModifiedTime() >
++                  kTimeout + base::Seconds(10);
++              if (is_old) {
++                base::DeleteFile(path);
++                continue;
++              }
++              std::string text;
++              if (path.MatchesExtension(kNewSuffix) ||
++                  !base::ReadFileToString(path, &text)) {
++                continue;
++              }
++              std::vector<std::string> parts = base::SplitString(
++                  text, std::string(1, '\0'), base::KEEP_WHITESPACE,
++                  base::SPLIT_WANT_ALL);
++              const base::FilePath directory(parts.front());
++              parts.erase(parts.begin());
++              if (parts.empty()) {
++                base::DeleteFile(path);
++              } else if (callback.Run(base::CommandLine(parts), directory)) {
++                // Tells the other one that it worked. If this one is about to end, the
++                // other one waits for that and goes on by itself.
++                base::DeleteFile(path);
++              }
++            }
++          },
++          socket_path_, notification_callback_));
++}
++
++void ProcessSingleton::Cleanup() {
++  Timer().reset();
++  LockFile().Close();
++}
++
++void ProcessSingleton::OverrideCurrentPidForTesting(base::ProcessId pid) {
++  current_pid_ = pid;
++}
++
++void ProcessSingleton::OverrideKillCallbackForTesting(
++    const base::RepeatingCallback<void(int)>& callback) {
++  kill_callback_ = callback;
++}
++
++// static
++void ProcessSingleton::DisablePromptForTesting() {}
++
++// static
++void ProcessSingleton::SkipIsChromeProcessCheckForTesting(bool skip) {}
++
++// static
++void ProcessSingleton::SetUserOptedUnlockInUseProfileForTesting(
++    bool set_unlock) {}
+--- /dev/null
++++ b/chrome/browser/platform_util_minux.cc
+@@ -0,0 +1,51 @@
++// What Linux does over D-Bus and with other programs, for Minux.
++
++#include <memory>
++
++#include "base/files/file_path.h"
++#include "base/logging.h"
++#include "chrome/browser/notifications/notification_platform_bridge.h"
++#include "chrome/browser/platform_util.h"
++#include "chrome/browser/platform_util_internal.h"
++#include "url/gurl.h"
++
++namespace platform_util {
++
++namespace internal {
++
++void PlatformOpenVerifiedItem(const base::FilePath& path, OpenItemType type) {
++  LOG(WARNING) << "Can't open files with other programs yet";
++}
++
++}  // namespace internal
++
++void ShowItemInFolder(Profile* profile, const base::FilePath& full_path) {
++  LOG(WARNING) << "Can't open the file manager yet";
++}
++
++void OpenExternal(const GURL& url) {
++  LOG(WARNING) << "Can't open other programs yet";
++}
++
++}  // namespace platform_util
++
++// Chromium shows notifications itself.
++std::unique_ptr<NotificationPlatformBridge>
++NotificationPlatformBridge::Create() {
++  return nullptr;
++}
++
++bool NotificationPlatformBridge::CanHandleType(
++    NotificationHandler::Type notification_type) {
++  return false;
++}
++
++namespace floss::features {
++
++bool IsFlossEnabled();
++
++bool IsFlossEnabled() {
++  return false;
++}
++
++}  // namespace floss::features
+--- /dev/null
++++ b/ui/base/clipboard/clipboard_util_no_portal.cc
+@@ -0,0 +1,63 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "ui/base/clipboard/clipboard_util_linux.h"
++
++#include <utility>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
++#include "net/base/filename_util.h"
++#include "url/gurl.h"
++
++namespace ui::clipboard_util {
++
++std::string GetUriListFromPaths(const std::vector<std::string>& paths) {
++  std::vector<std::string> uris;
++  uris.reserve(paths.size());
++  for (const auto& path : paths) {
++    uris.push_back(net::FilePathToFileURL(base::FilePath(path)).spec());
++  }
++  return base::JoinString(uris, "\r\n");
++}
++
++std::vector<std::string> GetPathsFromUriList(std::string_view uri_list) {
++  std::vector<std::string_view> uris = base::SplitStringPiece(
++      uri_list, "\r\n", base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
++  std::vector<std::string> paths;
++  paths.reserve(uris.size());
++
++  for (std::string_view uri : uris) {
++    if (uri.empty() || uri[0] == '#') {
++      continue;
++    }
++    base::FilePath file_path;
++    if (net::FileURLToFilePath(GURL(uri), &file_path)) {
++      paths.push_back(file_path.value());
++    }
++  }
++
++  return paths;
++}
++
++// Without D-Bus there is no portal, which looks like one that isn't available.
++void RegisterFilesWithPortal(const std::vector<FileInfo>& filenames,
++                             base::OnceCallback<void(std::string)> callback) {
++  std::move(callback).Run("");
++}
++
++void RegisterPathsWithPortal(const std::vector<std::string>& paths,
++                             base::OnceCallback<void(std::string)> callback) {
++  std::move(callback).Run("");
++}
++
++void ExtractPathsFromPortalKey(
++    base::span<const uint8_t> key_data,
++    base::OnceCallback<void(std::vector<std::string>)> callback) {
++  std::move(callback).Run({});
++}
++
++}  // namespace ui::clipboard_util
+--- /dev/null
++++ b/third_party/wayland/include/wayland-version.h
+@@ -0,0 +1,34 @@
++/*
++ * Copyright © 2012 Intel Corporation
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining
++ * a copy of this software and associated documentation files (the
++ * "Software"), to deal in the Software without restriction, including
++ * without limitation the rights to use, copy, modify, merge, publish,
++ * distribute, sublicense, and/or sell copies of the Software, and to
++ * permit persons to whom the Software is furnished to do so, subject to
++ * the following conditions:
++ *
++ * The above copyright notice and this permission notice (including the
++ * next paragraph) shall be included in all copies or substantial
++ * portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
++ * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
++ * NONINFRINGEMENT.  IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
++ * BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
++ * ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
++ * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++ * SOFTWARE.
++ */
++
++#ifndef WAYLAND_VERSION_H
++#define WAYLAND_VERSION_H
++
++#define WAYLAND_VERSION_MAJOR 1
++#define WAYLAND_VERSION_MINOR 26
++#define WAYLAND_VERSION_MICRO 0
++#define WAYLAND_VERSION "1.26.0"
++
++#endif

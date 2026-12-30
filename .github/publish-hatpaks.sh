@@ -1,11 +1,14 @@
 #!/bin/bash
 # Signs the programs in a directory that `cargo xtask prepare` filled, and pushes them to our
-# repository of hatpaks. Only .github/workflows/hatpaks.yml runs this.
+# repository of hatpaks. Only .github/workflows/hatpaks.yml and chromium.yml run this.
 #
-# Usage: publish-hatpaks.sh DIRECTORY
+# Usage: publish-hatpaks.sh DIRECTORY [PROGRAM]
+# With a program, that one is unpacked in DIRECTORY/PROGRAM. It's too large for Git, so it goes
+# into the release PROGRAM of this repository, and only its line in the list to the others.
 set -euo pipefail
 
 prepared=$1
+program=${2:-}
 repository=luohoa97/hatpaks
 
 missing=()
@@ -26,15 +29,33 @@ unset KEY DEPLOY_KEY
 echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$work/hosts"
 export GIT_SSH_COMMAND="ssh -F none -i $work/deploy -o IdentitiesOnly=yes -o UserKnownHostsFile=$work/hosts -o StrictHostKeyChecking=yes"
 
+elsewhere=()
+if [ -n "$program" ]; then
+    version=$(sed -n 's/^version //p' "$prepared/$program/about")
+    source=$program-$version-source.txt
+    git clone --quiet --depth 1 "https://github.com/$repository" "$work/before"
+    # Signing it again would make another file than the one in the list.
+    if [ -e "$work/before/$source" ]; then
+        echo "$program $version is online already."
+        exit
+    fi
+    cargo xtask hatpak "$prepared/$program" "$work/key"
+    gh release upload "$program" "$prepared/$program-$version.hatpak" --clobber
+    elsewhere=(--elsewhere "$prepared" "https://github.com/$GITHUB_REPOSITORY/releases/download/$program")
+fi
+
 # Someone may push there at the same time, and then this starts again from what they have.
 for _ in 1 2 3; do
     rm -rf "$work/hatpaks"
     git clone --quiet --depth 1 "https://github.com/$repository" "$work/hatpaks"
     # Stops if another key signed the list that is there.
-    cargo xtask publish "$work/hatpaks" "$work/key" --prepared "$prepared"
+    cargo xtask publish "$work/hatpaks" "$work/key" --prepared "$prepared" "${elsewhere[@]}"
+    if [ -n "$program" ]; then
+        echo "$program $version is built from https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA/user/$program" >"$work/hatpaks/$source"
+    fi
     cd "$work/hatpaks"
     git add --all
-    new=$(git diff --cached --name-only --diff-filter=A -- '*.hatpak' | sed 's/\.hatpak$//' | paste -sd ' ')
+    new=$(git diff --cached --name-only --diff-filter=A -- '*-source.txt' | sed 's/-source\.txt$//' | paste -sd ' ')
     if [ -z "$new" ]; then
         echo "Nothing is new."
         exit

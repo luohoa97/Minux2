@@ -1,0 +1,2 @@
+#!/bin/sh
+PKG_CONFIG_LIBDIR=/home/user/port/hostpc exec /usr/bin/pkg-config "$@"

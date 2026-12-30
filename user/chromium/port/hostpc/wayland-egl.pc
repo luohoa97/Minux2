@@ -1,0 +1,3 @@
+Name: wayland-egl
+Description: Nothing, since tools for this computer do not draw
+Version: 18.1.0

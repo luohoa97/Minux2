@@ -1,0 +1,7 @@
+#pragma once
+#define NS_DEFAULTPORT 53
+#define NAMESERVER_PORT NS_DEFAULTPORT
+#define NS_PACKETSZ 512
+#define NS_MAXDNAME 1025
+#define NS_HFIXEDSZ 12
+#define NS_QFIXEDSZ 4
