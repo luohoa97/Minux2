@@ -207,6 +207,10 @@ pub const MOVE: u64 = 44;
 /// error code, `rdx` where the thread was, and `r10` its stack pointer then. All other
 /// registers are as they were, also those for floating point. Another fault before
 /// [`FAULT_DONE`] ends the thread. With 0 in `rdi`, every page fault does that again.
+///
+/// The same goes for all other exceptions, such as the instructions that programs stop
+/// themselves with. There is no address for those, so `rdi` is 0. The exception's number is in
+/// `rsi` from bit 32 on, which has nothing there for page faults.
 pub const ON_FAULT: u64 = 45;
 /// Ends the handling of a page fault. With 0 in `rdi`, the thread goes on where it was, with
 /// all registers from then, except for those for floating point. With 1, the fault ends it, as

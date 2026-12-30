@@ -338,6 +338,13 @@ int test_guard(void) {
     return 1;
 }
 
+/* Programs stop themselves like this when something is wrong. */
+int test_trap(void) {
+    printf("the trap is next\n");
+    fflush(stdout);
+    __builtin_trap();
+}
+
 /* The same with a variable, which a program may protect once it is set. */
 int test_own_guard(void) {
     CHECK(mprotect(own_data + PAGE, PAGE, PROT_READ) == 0);

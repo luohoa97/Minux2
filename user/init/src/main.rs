@@ -267,6 +267,7 @@ fn main(argument: usize) -> u64 {
         61 => services::C_GUARD,
         62 => services::C_OWN_GUARD,
         63 => services::C_CODE_GUARD,
+        65 => services::C_TRAP,
         _ => services::CIRCLE,
     };
     if list == 45 {

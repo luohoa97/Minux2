@@ -373,7 +373,7 @@ fn finds_directories_for_tree() {
 fn limits_downloads() {
     let all = "window\nservices\nprograms\nprocesses end\nend\nrestart\nstop\npower\naccounts\nlog-out\nsystem\nhatpaks\npermissions\nlauncher\ngpu\nsound\n\
         terminal\nshell\nbus own org.minux.A\npicker\nnetwork internet\ndirectory\narguments cat: read\ndirectory ~/Documents\n\
-        file ~/.config/list\ndirectory /etc\ndirectory ~/Pictures/Two words\ndirectory /usr/share/fonts\n\
+        file ~/.config/list\ndirectory /etc\ndirectory ~/Pictures/Two words\ndirectory ~/Music  read\ndirectory /usr/share/fonts\n\
         directory /usr/share/../../var\ndirectory /usr/shared";
     let needs = Needs::parse(all).unwrap().for_download();
     assert!(needs.window && needs.console && needs.sound && needs.picker);
@@ -400,6 +400,7 @@ fn limits_downloads() {
         "gpu",
         "directory ~/Documents",
         "directory ~/Pictures/Two words",
+        "directory ~/Music read",
     ];
     assert_eq!(wants, expected);
     needs.files_in(&["cat", "file"], |name, _| panic!("got {name}"));
@@ -466,7 +467,10 @@ fn hides_no_directory() {
         }
     }
     let home = Needs::parse("directory ~").unwrap().for_download();
-    assert!(home.wants().eq([Want::Directory("")]));
+    assert!(home.wants().eq([Want::Directory {
+        path: "",
+        only_read: false
+    }]));
     assert_eq!(home.wants().next().unwrap().to_string(), "directory ~");
     let needs = Needs::parse("network all").unwrap().for_download();
     assert_eq!(needs.wants().count(), 0);

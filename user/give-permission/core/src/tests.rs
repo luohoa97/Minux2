@@ -26,6 +26,17 @@ fn says_what_a_program_wants() {
         format!("{start}\nSee, change and delete everything in ~/Documents")
     );
     assert!(ask("directory ~", None).contains("all your files"));
+    for (want, all) in [
+        ("directory ~ read", "all your files"),
+        ("directory ~/A read", "~/A"),
+    ] {
+        let text = ask(want, None);
+        assert!(
+            text.contains(all) && text.contains("can't change"),
+            "{text}"
+        );
+        assert!(!text.contains("delete"), "{text}");
+    }
 
     // It warns when the program gets both.
     let mut record = Record::new(game.clone());
@@ -114,6 +125,27 @@ fn a_yes_covers_what_is_inside() {
     assert_eq!(record.answer("network internet"), None);
     record.set("directory ~", false);
     assert_eq!(record.answer("directory ~/A"), None);
+}
+
+#[test]
+fn a_yes_to_reading_is_none_to_writing() {
+    let mut record = Record::new(program("game", "/x").unwrap());
+    record.set("directory ~/A/B", false);
+    record.set("directory ~/A/B read", false);
+    record.set("directory ~/A read", true);
+    assert_eq!(record.answer("directory ~/A read"), Some(true));
+    assert_eq!(record.answer("directory ~/A/B read"), Some(true));
+    assert_eq!(record.answer("directory ~/A/B"), Some(false));
+    assert_eq!(record.answer("directory ~/A"), None);
+    assert_eq!(record.answer("directory ~ read"), None);
+    assert_eq!(Record::parse(ID, &record.text()), Some(record.clone()));
+    record.set("directory ~ read", true);
+    assert_eq!(record.answer("directory ~/C read"), Some(true));
+    assert_eq!(record.answer("directory ~/C"), None);
+    // The other way around, there is nothing left to ask.
+    record.set("directory ~/A", true);
+    assert_eq!(record.answer("directory ~/A read"), Some(true));
+    assert_eq!(record.answer("directory ~/A/B"), Some(true));
 }
 
 #[test]

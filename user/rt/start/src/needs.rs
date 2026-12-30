@@ -14,8 +14,8 @@ pub enum Want<'a> {
     Network(Network),
     /// One of the user's own directories, by its path in there. An empty one is all of the
     /// user's files, but nothing private, like settings and what programs keep for
-    /// themselves.
-    Directory(&'a str),
+    /// themselves. If it only wants to read, a yes gives it no more than that.
+    Directory { path: &'a str, only_read: bool },
     /// The 3D commands of the graphics card.
     Gpu,
 }
@@ -26,8 +26,11 @@ impl fmt::Display for Want<'_> {
             Self::Network(Network::Internet) => f.write_str("network internet"),
             Self::Network(Network::NamedWithWww) => f.write_str("network www"),
             Self::Network(_) => f.write_str("network"),
-            Self::Directory("") => f.write_str("directory ~"),
-            Self::Directory(path) => write!(f, "directory ~/{path}"),
+            Self::Directory { path, only_read } => {
+                let slash = if path.is_empty() { "" } else { "/" };
+                let read = if *only_read { " read" } else { "" };
+                write!(f, "directory ~{slash}{path}{read}")
+            }
             Self::Gpu => f.write_str("gpu"),
         }
     }
@@ -398,14 +401,16 @@ impl<'a> Needs<'a> {
     /// What the user has to agree to, after [`Self::for_download`].
     pub fn wants(&self) -> impl Iterator<Item = Want<'a>> {
         let network = (self.network != Network::Nothing).then_some(Want::Network(self.network));
-        // The question is the same if it only wants to read.
-        let paths = self.only().filter_map(|only| match only.path {
-            "~" => Some(""),
-            path => path.strip_prefix("~/"),
+        let directories = self.only().filter_map(|Directory { path, only_read }| {
+            let path = match path {
+                "~" => "",
+                path => path.strip_prefix("~/")?,
+            };
+            Some(Want::Directory { path, only_read })
         });
         let gpu = self.gpu.then_some(Want::Gpu);
         let first = network.into_iter().chain(gpu);
-        first.chain(paths.map(Want::Directory))
+        first.chain(directories)
     }
 
     /// The same without [`Self::wants`], for when the user doesn't agree.
