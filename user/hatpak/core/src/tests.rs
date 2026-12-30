@@ -67,6 +67,7 @@ fn reads_what_it_writes() {
     assert_eq!(installed.files(), "cube-5");
 
     let remote = Remote {
+        name: "example",
         url: URL,
         key: KEY,
         number: 9,
@@ -76,6 +77,26 @@ fn reads_what_it_writes() {
     assert_eq!(Remote::parse(&text), Some(remote));
     for i in 0..text.len() {
         assert_eq!(Remote::parse(&text[..i]), None);
+    }
+    assert_eq!(
+        Remote::parse(&text.replace("name example", "name a b")),
+        None
+    );
+    assert!(remote.is_called("example") && remote.is_called(&format!("{URL}/")));
+    assert!(!remote.is_called("other") && !remote.is_called("https://example.com"));
+    // Those from before they had names.
+    let text = text.replace("name example\n", "");
+    let nameless = Remote::parse(&text).unwrap();
+    assert_eq!((nameless.name, &nameless.text()), (URL, &text));
+    for (url, taken, expected) in [
+        (URL, "", "programs"),
+        (URL, "programs", "programs-2"),
+        ("https://a.example", "", "a.example"),
+        ("https://a.example/~me", "", "a.example"),
+        ("https://a.example/Big", "", "big"),
+        ("https://a.example:80", "", "https://a.example:80"),
+    ] {
+        assert_eq!(name_for(url, |name| name == taken), expected);
     }
 
     let item = Item {
