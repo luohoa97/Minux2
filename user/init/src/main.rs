@@ -45,6 +45,9 @@ const _: () = assert!(MAX_SERVICES == list::MAX && service_list::MAX_NAME == lis
 const _: () = assert!(service_list::MAX_USES == rt::names::MAX);
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
+/// How long the login screen waits between two starts after that, in milliseconds. Init never
+/// gives up on it, because without it nobody could use the computer any more.
+const LOGIN_RETRY_AFTER: u64 = 5000;
 
 /// How often init checks that every service still answers, in milliseconds.
 const CHECK_EVERY: u32 = 1000;
@@ -848,7 +851,11 @@ impl Init {
                 || (self.home_service())
                     .is_none_or(|home| self.running(home).state == State::Ready);
             let waits = self.running(i).state == State::Waiting && self.may_run(i);
-            let ready = waits && names_ready && uses_ready && home_ready;
+            let running = self.running(i);
+            let paused = service.when == When::LoggedOut
+                && running.restarts > MAX_RESTARTS
+                && clock() - running.started < LOGIN_RETRY_AFTER;
+            let ready = waits && names_ready && uses_ready && home_ready && !paused;
             if ready && let Err(error) = self.start(i) {
                 // The others may still be of use.
                 log!("init: {} can't start: {error:?}", service.name);
@@ -1384,7 +1391,9 @@ impl Init {
             // Someone left the shell or closed the terminal. That's no crash.
             Keep::Running if exited => Next::Restart,
             _ if exited && service.takes_users_along => Next::Restart,
-            _ if running.restarts == MAX_RESTARTS => Next::GiveUp,
+            _ if running.restarts >= MAX_RESTARTS && service.when != When::LoggedOut => {
+                Next::GiveUp
+            }
             _ => {
                 running.restarts += 1;
                 Next::Restart
