@@ -16,6 +16,7 @@ mod network;
 mod oci;
 mod programs;
 mod qt;
+mod recipes;
 mod sound;
 mod sysroot;
 mod toolchain;
@@ -1762,6 +1763,59 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started netsurf"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // A new user with an encrypted home gets the whole desktop, and so does the first one again.
+    Test {
+        name: "lxqt-login",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        output: &[
+            "init: me logs out",
+            "init: bob is logged in",
+            "home: opened the one of bob",
+            "init: bob logs out",
+            "init: home finished: nobody is logged in",
+            "init: me is logged in",
+        ],
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(50, 784),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys("u s e r spc a d d spc b o b ret"),
+            Terminal(280, 157, "New password (empty for none): _"),
+            Keys("h i 1 ret"),
+            Terminal(280, 157, "The same again: _"),
+            Keys("h i 1 ret"),
+            Terminal(280, 157, "The same again:\n  @minux  > _"),
+            Keys("l o g o u t ret"),
+            // The blue button, once it stopped moving. The other user is the second one.
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("right"),
+            Pixel(655, 303, 0xcc_6b_3d),
+            Keys("h i 1 ret"),
+            // The panel, and the home folder on the desktop.
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(50, 784),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys("p w d ret"),
+            Terminal(280, 157, "\n/var/home/bob\n"),
+            Keys("l o g o u t ret"),
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("ret"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
             Quit,
         ],
         ..Test::AS_RUN
@@ -4173,6 +4227,22 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // The user hears about it at the login screen, and isn't stuck without a desktop.
+        name: "home-cannot-start",
+        options: "exit argument=72",
+        exit: 0,
+        output: &[
+            "init: eve is logged in",
+            "init: home can't start: Kernel(OutOfMemory)",
+            "init: eve logs out",
+            "init: restarting accounts: the user has to log in again",
+            "home-demo: the home can't open",
+        ],
+        steps: &[Log("home-demo: the home can't open"), Quit],
+        disk: true,
+        ..Test::DEFAULT
+    },
+    Test {
         // Nothing of it can be read on the disk, and no key stays after logging out.
         name: "home-encrypted",
         options: "exit argument=70",
@@ -4840,6 +4910,12 @@ fn main() -> ExitCode {
         } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
             .map(|path| println!("{}", path.display())),
         Task::Gtk => gtk::build(),
+        Task::Recipes {
+            names,
+            list,
+            recipes,
+            to,
+        } => recipes::run(&names, list.as_deref(), recipes.as_deref(), to.as_deref()),
         Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
         Task::Toolchain => sysroot::archive()
             .and_then(|()| toolchain::make())
@@ -6199,8 +6275,61 @@ fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
     if has_fish {
         fish::build()?;
     }
+    let mut new = [EMBEDDED, more].concat();
+    // Those that Cargo just built with the others, so they are there and not from before.
+    new.retain(|name| *name != "fish");
+    for (list, text) in [
+        (
+            "user/init/weston.services",
+            include_str!("../../user/init/weston.services"),
+        ),
+        ("xtask/services/lxqt", lxqt::SERVICES),
+        ("xtask/services/kde", kde::SERVICES),
+    ] {
+        check_memory(list, text, &new)?;
+    }
     // These have some of the others inside.
     build(&[&["kernel"], FIRST_PROGRAMS].concat())
+}
+
+/// Whether each service with one of these programs has the memory to start. Otherwise, a program
+/// that grew only shows at boot, and only with that list.
+fn check_memory(list: &str, text: &str, programs: &[&str]) -> Result<()> {
+    let mut storage = service_list::Storage::new();
+    let services = service_list::parse(text, &mut storage)
+        .map_err(|problem| format!("{list} has a mistake in {problem}"))?;
+    for service in services {
+        let Some(program) = service.loaded.filter(|name| programs.contains(name)) else {
+            continue;
+        };
+        let file = fs::read(built(program))?;
+        let needed = frames_needed(&file, service).ok_or(format!("{program} isn't a program"))?;
+        if service.frames < needed {
+            let (name, frames) = (service.name, service.frames);
+            return Err(format!(
+                "{list}: {name} has {frames} frames, and needs at least {needed} to start"
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// What init takes from a service's memory to start it, at least. Nothing if this is no program.
+fn frames_needed(file: &[u8], service: &service_list::Service) -> Option<u64> {
+    /// The stack, and what `Child::load` in `user/rt` makes for each program.
+    const FOR_EACH: u64 = 16 + 23;
+    let elf = elf::Elf::parse(file).ok()?;
+    let sizes = elf.segments().map(|segment| {
+        let pages = segment.pages();
+        (pages.end - pages.start).div_ceil(abi::FRAME_SIZE)
+    });
+    let pages: u64 = sizes.sum();
+    let regions = service.extras.iter().map(|extra| match extra {
+        service_list::Extra::Memory(frames) => *frames,
+        _ => 0,
+    });
+    Some(pages + pages / 512 + FOR_EACH + regions.sum::<u64>())
 }
 
 fn build(packages: &[&str]) -> Result<()> {

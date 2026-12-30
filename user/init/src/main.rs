@@ -137,6 +137,9 @@ struct Init {
     list_frame: u64,
     /// All memory for the pool. It stays the same when the service for that restarts.
     pool: [Option<u64>; MAX_POOL_REGIONS],
+    /// Whether the last login ended because the user's encrypted home couldn't be used. The
+    /// login screen says so.
+    lost_home: bool,
     /// Who is logged in. Without a service for accounts, that never changes.
     user: Option<User>,
     /// Where [`zone::find`] puts what it finds.
@@ -226,6 +229,7 @@ fn main(argument: usize) -> u64 {
         44 => services::WITH_BUSY_DISK,
         70 => services::WITH_ENCRYPTED_HOME,
         71 => services::WITH_BUSY_HOME,
+        72 => services::WITH_CRAMPED_HOME,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
         60 => services::C_LAZY,
@@ -484,6 +488,7 @@ impl Init {
             devices,
             list,
             list_frame,
+            lost_home: false,
             user: match services.iter().any(|s| s.extras.contains(&Extra::Sessions)) {
                 true => None,
                 false => Some(User::first()),
@@ -660,6 +665,7 @@ impl Init {
     /// Ends the login screen, and lets the user's services start.
     fn log_in(&mut self, user: User) -> Result<(), Error> {
         self.user = Some(user);
+        self.lost_home = false;
         log!("init: {} is logged in", user.name.as_str());
         self.end_those_that_may_not_run()
     }
@@ -848,6 +854,11 @@ impl Init {
                 log!("init: {} can't start: {error:?}", service.name);
                 reset(self.running(i).region)?;
                 self.end_account(i)?;
+                if self.home_service() == Some(i) {
+                    // Nothing else of the user's could start without it.
+                    self.running(i).state = State::Waiting;
+                    return self.log_in_again();
+                }
                 self.running(i).state = State::Stopped;
                 self.end_partners(i)?;
             }
@@ -890,6 +901,9 @@ impl Init {
             } else {
                 fits = fits.and(page.variable(name, value));
             }
+        }
+        if self.lost_home && service.when == When::LoggedOut {
+            fits = fits.and(page.variable(accounts::LOST_HOME, "1"));
         }
         let user = self.user.filter(|_| service.when == When::LoggedIn);
         if let Some(user) = &user {
@@ -1388,7 +1402,13 @@ impl Init {
     /// more, so the user has to log in again.
     fn lose_home(&mut self, i: usize, why: fmt::Arguments) -> Result<(), Error> {
         self.end(i, Next::Wait, why)?;
+        self.log_in_again()
+    }
+
+    /// Goes back to the login screen, which says that the home can't be used.
+    fn log_in_again(&mut self) -> Result<(), Error> {
         self.log_out()?;
+        self.lost_home = true;
         // A new one asks who is there, and hears that it's nobody.
         let mut services = self.services.iter();
         let accounts = services.position(|service| service.extras.contains(&Extra::Sessions));
