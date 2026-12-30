@@ -9,9 +9,6 @@ fn main() {
     Library::new()
         .flag("-Wall")
         .flag("-Werror")
-        // Clang builds for Linux's ABI, but what the tests leave out on Linux
-        // has to run here.
-        .flag("-U__linux__")
         // Otherwise the compiler works out the results itself.
         .flag("-fno-builtin")
         // Some tests change how it rounds.

@@ -2344,20 +2344,6 @@ pub const C_OWN_GUARD: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
-pub const C_CODE_GUARD: &[Service] = &[
-    NAME_SERVER,
-    Service {
-        name: "ctests",
-        loaded: Some("ctests"),
-        argument: 33,
-        frames: 2800,
-        uses: &[FROM_POOL],
-        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],
-        ..DEMO_CLIENT
-    },
-    MEMORY_SERVICE,
-];
-
 /// The C library's tests, with the internet.
 pub const C_NETWORK: &[Service] = &[
     NAME_SERVER,

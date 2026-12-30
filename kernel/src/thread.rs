@@ -9,7 +9,7 @@
 
 use crate::{
     cpu::{self, FpuState},
-    ipc, kernel,
+    ipc,
     memory::Memory,
     paging::{self, KernelSpace},
     process,
@@ -102,8 +102,6 @@ struct Thread {
     cycles: u64,
     /// The highest answer of [`cpu_time`] so far.
     cpu_time: u64,
-    /// The top-level page table of the second view of its memory, while it has that one.
-    view: Option<u64>,
     /// Where it goes on after a page fault, and with which stack pointer.
     on_fault: Option<(u64, u64)>,
     /// The fault that it handles now, and its registers from before.
@@ -128,7 +126,6 @@ impl Thread {
         deadline: NEVER,
         cycles: 0,
         cpu_time: 0,
-        view: None,
         on_fault: None,
         fault: None,
     };
@@ -593,36 +590,6 @@ pub fn on_fault(entry: u64, stack: u64) -> Result<(), Error> {
     Ok(())
 }
 
-/// Gives the current thread the second view of its memory, or the normal one. See
-/// [`abi::SET_VIEW`].
-pub fn set_view(number: u64) -> Result<(), Error> {
-    let space = program().space;
-    let view = match number {
-        0 => None,
-        1 => Some(kernel::with(|kernel| {
-            kernel.view_of(space).ok_or(Error::BadArgument)
-        })?),
-        _ => return Err(Error::BadArgument),
-    };
-    let view = view.map(|view| view.frame().address());
-    threads()[current()].view = view;
-    // SAFETY: both have the same kernel half as every address space, and live as long as the
-    // program has threads.
-    unsafe { paging::activate(view.unwrap_or(space.frame().address())) };
-    Ok(())
-}
-
-/// Handles a page fault that only comes from a page that the current thread's second view of
-/// its memory doesn't have yet.
-pub fn fill_view(fault: Fault) -> bool {
-    let has_view = threads()[current()].view.is_some();
-    let Some(address) = fault.address.filter(|_| has_view) else {
-        return false;
-    };
-    let space = program().space;
-    kernel::with(|kernel| kernel.fill_view(space, address))
-}
-
 /// Sends the current thread to where it handles page faults, if it does that for this one.
 pub fn handle_fault(frame: &mut TrapFrame, fault: Fault) -> bool {
     let thread = &mut threads()[current()];
@@ -822,15 +789,9 @@ fn switch_to(next: usize) {
         let threads = &(*scheduler).threads;
         assert!(next != old);
         let new_stack_pointer = threads[next].stack_pointer;
-        let root = |slot: usize| match &threads[slot] {
-            Thread {
-                view: Some(view), ..
-            } => *view,
-            Thread {
-                program: Some(program),
-                ..
-            } => program.space.frame().address(),
-            _ => smp::kernel_root(),
+        let root = |slot: usize| match &threads[slot].program {
+            Some(program) => program.space.frame().address(),
+            None => smp::kernel_root(),
         };
         // Every address space has the same kernel half, so this code and both
         // kernel stacks stay mapped.
