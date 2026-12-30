@@ -314,8 +314,9 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - When the mouse is on a window's button in the panel, the picture of that window stays empty: KDE sends it through PipeWire, which isn't here.
 - KDE has its own look here: Breeze, and its fonts, Noto Sans and Hack. The menu is see-through without the blur that belongs behind it, because KWin needs a graphics card for that. We only change what doesn't work on Minux.
 - Plasma's scripting console is locked, because scripts in there could change what Plasma runs.
+- System Settings is KDE's, with the pages that have something behind them here: quick settings, global theme, colors, application and Plasma style, icons, fonts, wallpaper, window decorations and behavior, screen edges, virtual desktops, animations, window rules, general behavior, notifications and default programs. Not there yet: shortcuts, screen, keyboard, mouse, pointer, users, and date and time. It changes the desktop's settings in `~/.config/plasma`, which KWin and Plasma's shell have too, and KDE's other programs with a line `directory` for them in their needs file only read them. "Get New" and the switch to a dark theme at night are hidden, because nothing here does what they need.
 - Shut down, restart and log out in the start menu show KDE's own question, which is the service `logout-prompt`. After a yes, KWin closes the windows, and Plasma asks [sessiond](#power-buttons-of-desktops) for the rest. If a program doesn't close its window, for example because it asks about a file that isn't saved, nothing happens to the computer.
-- Not there yet: the settings, search, notifications, the lock screen, and KDE's other programs.
+- Not there yet: search, the lock screen, and KDE's other programs.
 
 ## GTK
 
@@ -369,6 +370,7 @@ The programs of a desktop talk to each other with D-Bus. On other systems, every
 | --- | --- |
 | `bus own NAME` | The program can have this name, so that others find it |
 | `bus talk NAME` | It can call the program with this name, and hear what that one announces |
+| `bus hear NAME` | It only hears what that one announces, and can't call it |
 
 - `.*` at the end of a name stands for all that start like that, and `*` alone for every name.
 - For a program, a name that isn't in its file doesn't exist. It can't find, call or hear it, and a program without such a line has no bus at all.
@@ -865,7 +867,7 @@ Each of our own commands explains itself with `--help`. To add an option to one,
 
 Restarting services, stopping and starting them, and turning the computer off are three capabilities, and only the user's shells and the launcher that starts them have those. Fish passes one on only to a program whose needs file asks for it with a line `restart`, `stop` or `power`.
 
-A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. The `frames` of a service have to be enough for the program and its `memory`. `cargo xtask` checks that for our own programs in the lists of this repository, each time it builds them. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
+A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. One with `with-user` always runs, and starts again when someone logs in, because it has something of theirs, such as KWin with its settings. The `frames` of a service have to be enough for the program and its `memory`. `cargo xtask` checks that for our own programs in the lists of this repository, each time it builds them. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
 
 ## The shell and its limits
 
