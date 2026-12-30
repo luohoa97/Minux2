@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 73f0fea..2d5f623 100644
+index 73f0feaf5..2d5f62340 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -331,9 +331,6 @@ else()
@@ -31,7 +31,7 @@ index 73f0fea..2d5f623 100644
  ecm_install_configured_files(INPUT plasma-kwin_wayland.service.in @ONLY
              DESTINATION ${KDE_INSTALL_SYSTEMDUSERUNITDIR})
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index ac1a3a5..5d4a4a2 100644
+index ac1a3a566..5d4a4a26f 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -17,7 +17,7 @@ if (KWIN_BUILD_KCMS)
@@ -95,7 +95,7 @@ index ac1a3a5..5d4a4a2 100644
  if (KWIN_BUILD_X11)
      install(FILES atoms.h DESTINATION ${KDE_INSTALL_INCLUDEDIR}/kwin COMPONENT Devel)
 diff --git a/src/backends/CMakeLists.txt b/src/backends/CMakeLists.txt
-index e94a1c6..08b7573 100644
+index e94a1c61f..08b75737b 100644
 --- a/src/backends/CMakeLists.txt
 +++ b/src/backends/CMakeLists.txt
 @@ -1,5 +1,6 @@
@@ -107,7 +107,7 @@ index e94a1c6..08b7573 100644
  add_subdirectory(wayland)
 diff --git a/src/backends/minux/CMakeLists.txt b/src/backends/minux/CMakeLists.txt
 new file mode 100644
-index 0000000..7dc5a6c
+index 000000000..7dc5a6cee
 --- /dev/null
 +++ b/src/backends/minux/CMakeLists.txt
 @@ -0,0 +1,6 @@
@@ -119,10 +119,10 @@ index 0000000..7dc5a6c
 +)
 diff --git a/src/backends/minux/minux_backend.cpp b/src/backends/minux/minux_backend.cpp
 new file mode 100644
-index 0000000..1471a3c
+index 000000000..1f3e62ca0
 --- /dev/null
 +++ b/src/backends/minux/minux_backend.cpp
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,574 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -139,12 +139,17 @@ index 0000000..1471a3c
 +#include "core/renderbackend.h"
 +#include "core/renderloop.h"
 +#include "core/shmgraphicsbufferallocator.h"
++#include "main.h"
 +#include "qpainter/qpainterswapchain.h"
 +#include "utils/softwarevsyncmonitor.h"
 +
++#include <KConfigGroup>
++
++#include <QDBusConnection>
 +#include <QSocketNotifier>
 +
 +#include <drm_fourcc.h>
++#include <linux/input-event-codes.h>
 +#include <unistd.h>
 +
 +// These are in user/libc/src/screen.rs and connections.rs, and other compositors on Minux use them too.
@@ -388,6 +393,136 @@ index 0000000..1471a3c
 +    return {m_output->outputLayer()};
 +}
 +
++static const QString s_devicePath = QStringLiteral("/org/kde/KWin/InputDevice");
++static const QString s_leftHanded = QStringLiteral("LeftHanded");
++static const QString s_naturalScroll = QStringLiteral("NaturalScroll");
++static const QString s_scrollFactor = QStringLiteral("ScrollFactor");
++
++// The same place as for libinput's devices, which have two numbers and a name.
++static KConfigGroup deviceSettings(const MinuxInputDevice *device)
++{
++    const QString number = QStringLiteral("0");
++    return kwinApp()->inputConfig()->group(QStringLiteral("Libinput")).group(number).group(number).group(device->name());
++}
++
++template<typename T>
++static void keep(const MinuxInputDevice *device, const QString &name, T value)
++{
++    KConfigGroup settings = deviceSettings(device);
++    settings.writeEntry(name, value);
++    settings.sync();
++}
++
++void MinuxInputDevice::start()
++{
++    const KConfigGroup settings = deviceSettings(this);
++    m_leftHanded = settings.readEntry(s_leftHanded, false);
++    m_naturalScroll = settings.readEntry(s_naturalScroll, false);
++    m_scrollFactor = settings.readEntry(s_scrollFactor, 1.0);
++    QDBusConnection::sessionBus().registerObject(s_devicePath + QLatin1Char('/') + sysName(), this,
++                                                 QDBusConnection::ExportAllProperties);
++}
++
++quint32 MinuxInputDevice::button(quint32 button) const
++{
++    if (m_leftHanded && button == BTN_LEFT) {
++        return BTN_RIGHT;
++    }
++    if (m_leftHanded && button == BTN_RIGHT) {
++        return BTN_LEFT;
++    }
++    return button;
++}
++
++qreal MinuxInputDevice::scroll() const
++{
++    return m_naturalScroll ? -m_scrollFactor : m_scrollFactor;
++}
++
++QString MinuxInputDevice::sysName() const
++{
++    return QStringLiteral("event0");
++}
++
++int MinuxInputDevice::supportedButtons() const
++{
++    return Qt::LeftButton | Qt::MiddleButton | Qt::RightButton;
++}
++
++bool MinuxInputDevice::isLeftHanded() const
++{
++    return m_leftHanded;
++}
++
++void MinuxInputDevice::setLeftHanded(bool set)
++{
++    if (m_leftHanded != set) {
++        m_leftHanded = set;
++        keep(this, s_leftHanded, set);
++        Q_EMIT leftHandedChanged();
++    }
++}
++
++bool MinuxInputDevice::isNaturalScroll() const
++{
++    return m_naturalScroll;
++}
++
++void MinuxInputDevice::setNaturalScroll(bool set)
++{
++    if (m_naturalScroll != set) {
++        m_naturalScroll = set;
++        keep(this, s_naturalScroll, set);
++        Q_EMIT naturalScrollChanged();
++    }
++}
++
++qreal MinuxInputDevice::scrollFactor() const
++{
++    return m_scrollFactor;
++}
++
++void MinuxInputDevice::setScrollFactor(qreal factor)
++{
++    if (m_scrollFactor != factor) {
++        m_scrollFactor = factor;
++        keep(this, s_scrollFactor, factor);
++        Q_EMIT scrollFactorChanged();
++    }
++}
++
++MinuxInputDevices::MinuxInputDevices(const MinuxInputDevice *device)
++    : m_device(device)
++{
++    QDBusConnection::sessionBus().registerObject(s_devicePath, this,
++                                                 QDBusConnection::ExportAllProperties | QDBusConnection::ExportScriptableContents);
++}
++
++MinuxInputDevices::~MinuxInputDevices()
++{
++    QDBusConnection::sessionBus().unregisterObject(s_devicePath, QDBusConnection::UnregisterTree);
++}
++
++QStringList MinuxInputDevices::all() const
++{
++    return {m_device->sysName()};
++}
++
++QStringList MinuxInputDevices::ListPointers() const
++{
++    return all();
++}
++
++QStringList MinuxInputDevices::ListKeyboards() const
++{
++    return all();
++}
++
++QStringList MinuxInputDevices::ListTouch() const
++{
++    return {};
++}
++
 +QString MinuxInputDevice::name() const
 +{
 +    return QStringLiteral("Keyboard and mouse");
@@ -463,6 +598,7 @@ index 0000000..1471a3c
 +    }
 +    m_notifier = std::make_unique<QSocketNotifier>(m_file, QSocketNotifier::Read);
 +    connect(m_notifier.get(), &QSocketNotifier::activated, this, &MinuxInputBackend::read);
++    m_device.start();
 +    Q_EMIT deviceAdded(&m_device);
 +}
 +
@@ -480,11 +616,11 @@ index 0000000..1471a3c
 +            Q_EMIT m_device.keyChanged(event[1], isDown ? KeyboardKeyState::Pressed : KeyboardKeyState::Released, time, &m_device);
 +            continue;
 +        case Button:
-+            Q_EMIT m_device.pointerButtonChanged(event[1], isDown ? PointerButtonState::Pressed : PointerButtonState::Released, time, &m_device);
++            Q_EMIT m_device.pointerButtonChanged(m_device.button(event[1]), isDown ? PointerButtonState::Pressed : PointerButtonState::Released, time, &m_device);
 +            break;
 +        case Wheel: {
-+            const int clicks = int32_t(event[1]);
-+            Q_EMIT m_device.pointerAxisChanged(PointerAxis::Vertical, clicks * s_wheelStep, clicks * 120, PointerAxisSource::Wheel, false, time, &m_device);
++            const qreal clicks = int32_t(event[1]) * m_device.scroll();
++            Q_EMIT m_device.pointerAxisChanged(PointerAxis::Vertical, clicks * s_wheelStep, qRound(clicks * 120), PointerAxisSource::Wheel, false, time, &m_device);
 +            break;
 +        }
 +        case Motion: {
@@ -563,10 +699,10 @@ index 0000000..1471a3c
 +#include "moc_minux_backend.cpp"
 diff --git a/src/backends/minux/minux_backend.h b/src/backends/minux/minux_backend.h
 new file mode 100644
-index 0000000..d55411f
+index 000000000..db271fefb
 --- /dev/null
 +++ b/src/backends/minux/minux_backend.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,266 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -682,9 +818,59 @@ index 0000000..d55411f
 +class MinuxInputDevice : public InputDevice
 +{
 +    Q_OBJECT
++    // What the page for the mouse in System Settings asks for, as with libinput's devices.
++    Q_CLASSINFO("D-Bus Interface", "org.kde.KWin.InputDevice")
++    Q_PROPERTY(bool keyboard READ isKeyboard CONSTANT)
++    Q_PROPERTY(bool pointer READ isPointer CONSTANT)
++    Q_PROPERTY(bool touchpad READ isTouchpad CONSTANT)
++    Q_PROPERTY(bool touch READ isTouch CONSTANT)
++    Q_PROPERTY(QString name READ name CONSTANT)
++    Q_PROPERTY(QString sysName READ sysName CONSTANT)
++    Q_PROPERTY(bool supportsDisableEvents READ no CONSTANT)
++    Q_PROPERTY(bool enabled READ isEnabled WRITE setEnabled)
++    Q_PROPERTY(int supportedButtons READ supportedButtons CONSTANT)
++    Q_PROPERTY(bool supportsLeftHanded READ yes CONSTANT)
++    Q_PROPERTY(bool leftHandedEnabledByDefault READ no CONSTANT)
++    Q_PROPERTY(bool leftHanded READ isLeftHanded WRITE setLeftHanded NOTIFY leftHandedChanged)
++    Q_PROPERTY(bool supportsNaturalScroll READ yes CONSTANT)
++    Q_PROPERTY(bool naturalScrollEnabledByDefault READ no CONSTANT)
++    Q_PROPERTY(bool naturalScroll READ isNaturalScroll WRITE setNaturalScroll NOTIFY naturalScrollChanged)
++    Q_PROPERTY(qreal scrollFactor READ scrollFactor WRITE setScrollFactor NOTIFY scrollFactorChanged)
++    // The computer that shows the window decides how fast the pointer is.
++    Q_PROPERTY(bool supportsPointerAcceleration READ no CONSTANT)
++    Q_PROPERTY(qreal defaultPointerAcceleration READ zero CONSTANT)
++    Q_PROPERTY(qreal pointerAcceleration READ zero CONSTANT)
++    Q_PROPERTY(bool supportsPointerAccelerationProfileFlat READ no CONSTANT)
++    Q_PROPERTY(bool defaultPointerAccelerationProfileFlat READ no CONSTANT)
++    Q_PROPERTY(bool pointerAccelerationProfileFlat READ no CONSTANT)
++    Q_PROPERTY(bool supportsPointerAccelerationProfileAdaptive READ no CONSTANT)
++    Q_PROPERTY(bool defaultPointerAccelerationProfileAdaptive READ no CONSTANT)
++    Q_PROPERTY(bool pointerAccelerationProfileAdaptive READ no CONSTANT)
++    Q_PROPERTY(bool supportsMiddleEmulation READ no CONSTANT)
++    Q_PROPERTY(bool middleEmulationEnabledByDefault READ no CONSTANT)
++    Q_PROPERTY(bool middleEmulation READ no CONSTANT)
++    Q_PROPERTY(bool supportsScrollOnButtonDown READ no CONSTANT)
++    Q_PROPERTY(bool scrollOnButtonDownEnabledByDefault READ no CONSTANT)
++    Q_PROPERTY(bool scrollOnButtonDown READ no CONSTANT)
 +
 +public:
 +    using InputDevice::InputDevice;
++
++    // Reads the settings and shows the device on the bus.
++    void start();
++    // Which button this one is for whoever uses the mouse.
++    quint32 button(quint32 button) const;
++    // How far the wheel scrolls for each click, and in which direction.
++    qreal scroll() const;
++
++    QString sysName() const;
++    int supportedButtons() const;
++    bool isLeftHanded() const;
++    void setLeftHanded(bool set);
++    bool isNaturalScroll() const;
++    void setNaturalScroll(bool set);
++    qreal scrollFactor() const;
++    void setScrollFactor(qreal factor);
 +
 +    QString name() const override;
 +    bool isEnabled() const override;
@@ -697,6 +883,49 @@ index 0000000..d55411f
 +    bool isTabletPad() const override;
 +    bool isTabletModeSwitch() const override;
 +    bool isLidSwitch() const override;
++
++Q_SIGNALS:
++    void leftHandedChanged();
++    void naturalScrollChanged();
++    void scrollFactorChanged();
++
++private:
++    bool yes() const
++    {
++        return true;
++    }
++    bool no() const
++    {
++        return false;
++    }
++    qreal zero() const
++    {
++        return 0;
++    }
++
++    bool m_leftHanded = false;
++    bool m_naturalScroll = false;
++    qreal m_scrollFactor = 1;
++};
++
++// Lists the devices on the bus. There is only one.
++class MinuxInputDevices : public QObject
++{
++    Q_OBJECT
++    Q_CLASSINFO("D-Bus Interface", "org.kde.KWin.InputDeviceManager")
++    Q_PROPERTY(QStringList devicesSysNames READ all CONSTANT)
++
++public:
++    explicit MinuxInputDevices(const MinuxInputDevice *device);
++    ~MinuxInputDevices() override;
++
++    QStringList all() const;
++    Q_SCRIPTABLE QStringList ListPointers() const;
++    Q_SCRIPTABLE QStringList ListKeyboards() const;
++    Q_SCRIPTABLE QStringList ListTouch() const;
++
++private:
++    const MinuxInputDevice *const m_device;
 +};
 +
 +class MinuxInputBackend : public InputBackend
@@ -714,6 +943,7 @@ index 0000000..d55411f
 +
 +    MinuxOutput *const m_output;
 +    MinuxInputDevice m_device;
++    MinuxInputDevices m_devices{&m_device};
 +    int m_file = -1;
 +    std::unique_ptr<QSocketNotifier> m_notifier;
 +};
@@ -741,7 +971,7 @@ index 0000000..d55411f
 +} // namespace KWin
 diff --git a/src/backends/minux/minux_prompt.cpp b/src/backends/minux/minux_prompt.cpp
 new file mode 100644
-index 0000000..ea11dfb
+index 000000000..ea11dfb17
 --- /dev/null
 +++ b/src/backends/minux/minux_prompt.cpp
 @@ -0,0 +1,266 @@
@@ -1013,7 +1243,7 @@ index 0000000..ea11dfb
 +#include "moc_minux_prompt.cpp"
 diff --git a/src/backends/minux/minux_prompt.h b/src/backends/minux/minux_prompt.h
 new file mode 100644
-index 0000000..69d9d97
+index 000000000..69d9d9706
 --- /dev/null
 +++ b/src/backends/minux/minux_prompt.h
 @@ -0,0 +1,97 @@
@@ -1115,7 +1345,7 @@ index 0000000..69d9d97
 +
 +} // namespace KWin
 diff --git a/src/input.cpp b/src/input.cpp
-index fc75e54..532cb1f 100644
+index fc75e54e8..532cb1f4e 100644
 --- a/src/input.cpp
 +++ b/src/input.cpp
 @@ -289,7 +289,6 @@ public:
@@ -1235,7 +1465,7 @@ index fc75e54..532cb1f 100644
      if (kwinApp()->supportsGlobalShortcuts()) {
          m_screenEdgeFilter = std::make_unique<ScreenEdgeInputFilter>();
 diff --git a/src/input.h b/src/input.h
-index b607ebb..bc65568 100644
+index b607ebbca..bc65568fc 100644
 --- a/src/input.h
 +++ b/src/input.h
 @@ -317,9 +317,7 @@ private:
@@ -1249,7 +1479,7 @@ index b607ebb..bc65568 100644
      std::unique_ptr<InputEventFilter> m_tabboxFilter;
      std::unique_ptr<InputEventFilter> m_globalShortcutFilter;
 diff --git a/src/kcms/common/CMakeLists.txt b/src/kcms/common/CMakeLists.txt
-index 1107f8f..bc14d7d 100644
+index 1107f8f1a..bc14d7d39 100644
 --- a/src/kcms/common/CMakeLists.txt
 +++ b/src/kcms/common/CMakeLists.txt
 @@ -29,14 +29,3 @@ set_target_properties(kcmkwincommon PROPERTIES
@@ -1268,7 +1498,7 @@ index 1107f8f..bc14d7d 100644
 -)
 -install(TARGETS kcm_kwin4_genericscripted DESTINATION ${KDE_INSTALL_PLUGINDIR}/kwin/effects/configs)
 diff --git a/src/kcms/decoration/CMakeLists.txt b/src/kcms/decoration/CMakeLists.txt
-index 208d119..f89d2b6 100644
+index 208d119b7..f89d2b60b 100644
 --- a/src/kcms/decoration/CMakeLists.txt
 +++ b/src/kcms/decoration/CMakeLists.txt
 @@ -31,24 +31,7 @@ target_link_libraries(kcm_kwindecoration PRIVATE
@@ -1297,7 +1527,7 @@ index 208d119..f89d2b6 100644
  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/window-decorations.knsrc DESTINATION ${KDE_INSTALL_KNSRCDIR})
 -install(TARGETS kwin-applywindowdecoration DESTINATION ${KDE_INSTALL_LIBEXECDIR})
 diff --git a/src/kcms/rules/CMakeLists.txt b/src/kcms/rules/CMakeLists.txt
-index d8ee1e0..552fb86 100644
+index d8ee1e0ec..552fb866a 100644
 --- a/src/kcms/rules/CMakeLists.txt
 +++ b/src/kcms/rules/CMakeLists.txt
 @@ -16,7 +16,8 @@ set(kwinrules_SRCS
@@ -1311,7 +1541,7 @@ index d8ee1e0..552fb86 100644
  
  if (KWIN_BUILD_X11)
 diff --git a/src/main_wayland.cpp b/src/main_wayland.cpp
-index 70432da..d45b4e3 100644
+index 70432da7c..d45b4e365 100644
 --- a/src/main_wayland.cpp
 +++ b/src/main_wayland.cpp
 @@ -10,9 +10,7 @@
@@ -1461,7 +1691,7 @@ index 70432da..d45b4e3 100644
      KWin::WaylandServer *server = KWin::WaylandServer::create();
  #if KWIN_BUILD_SCREENLOCKER
 diff --git a/src/tabletmodemanager.cpp b/src/tabletmodemanager.cpp
-index 5e49092..d569d96 100644
+index 5e49092e8..d569d96ef 100644
 --- a/src/tabletmodemanager.cpp
 +++ b/src/tabletmodemanager.cpp
 @@ -8,7 +8,6 @@
@@ -1489,7 +1719,7 @@ index 5e49092..d569d96 100644
  }
  
 diff --git a/src/utils/CMakeLists.txt b/src/utils/CMakeLists.txt
-index ddbd4c1..f966ef6 100644
+index ddbd4c1ca..f966ef64d 100644
 --- a/src/utils/CMakeLists.txt
 +++ b/src/utils/CMakeLists.txt
 @@ -18,7 +18,7 @@ if (KWIN_BUILD_X11)
@@ -1502,7 +1732,7 @@ index ddbd4c1..f966ef6 100644
  elseif(CMAKE_SYSTEM_NAME MATCHES "FreeBSD")
      target_sources(kwin PRIVATE executable_path_sysctl.cpp)
 diff --git a/src/wayland/CMakeLists.txt b/src/wayland/CMakeLists.txt
-index 423ee5b..e06de7b 100644
+index 423ee5b07..e06de7bc8 100644
 --- a/src/wayland/CMakeLists.txt
 +++ b/src/wayland/CMakeLists.txt
 @@ -11,6 +11,7 @@ ecm_add_qtwayland_server_protocol_kde(WaylandProtocols_xml
@@ -1530,7 +1760,7 @@ index 423ee5b..e06de7b 100644
      fifo_v1.h
      fractionalscale_v1.h
 diff --git a/src/wayland/display.cpp b/src/wayland/display.cpp
-index 1699e10..ee813ea 100644
+index 1699e1068..ee813ea89 100644
 --- a/src/wayland/display.cpp
 +++ b/src/wayland/display.cpp
 @@ -88,12 +88,13 @@ bool Display::addSocketFileDescriptor(int fileDescriptor, const QString &name)
@@ -1561,7 +1791,7 @@ index 1699e10..ee813ea 100644
          qCWarning(KWIN_CORE) << "Failed to accept client from security listen FD:" << strerror(errno);
          return;
 diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
-index 031182e..73cdaf6 100644
+index 031182e72..73cdaf6a0 100644
 --- a/src/wayland_server.cpp
 +++ b/src/wayland_server.cpp
 @@ -7,10 +7,10 @@
@@ -1783,7 +2013,7 @@ index 031182e..73cdaf6 100644
  }
  
 diff --git a/src/wayland_server.h b/src/wayland_server.h
-index f0fa218..7afa5e0 100644
+index f0fa21802..7afa5e0ea 100644
 --- a/src/wayland_server.h
 +++ b/src/wayland_server.h
 @@ -17,6 +17,7 @@
