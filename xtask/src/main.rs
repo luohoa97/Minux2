@@ -166,6 +166,8 @@ enum Step {
     Follow(u128),
     /// Waits until a pixel has this color.
     Pixel(usize, usize, u32),
+    /// Waits until the screen has at least this many colors.
+    Colors(usize),
     /// Waits for some milliseconds, for what can't be seen.
     Pause(u64),
     /// Changes the size of the window that shows the screen. [`Point`] goes on
@@ -182,9 +184,9 @@ enum Step {
     Quit,
 }
 use Step::{
-    Attach, Button, Follow, Keys, Konsole, Log, Move, Pause, Pixel, Point, PowerButton, Quit,
-    Resize, RightButton, Screen, Secrets, Serial, SerialAfter, Shake, Size, Terminal, Type, Wheel,
-    Wiggle, Window,
+    Attach, Button, Colors, Follow, Keys, Konsole, Log, Move, Pause, Pixel, Point, PowerButton,
+    Quit, Resize, RightButton, Screen, Secrets, Serial, SerialAfter, Shake, Size, Terminal, Type,
+    Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -6104,6 +6106,7 @@ fn main() -> ExitCode {
             desktop: Desktop::Kde,
             file,
         } => pack_desktop(&Mode::Kde, &file).map(|()| println!("{}", file.display())),
+        Task::Check { file } => check_image(&file).map(|()| println!("It boots.")),
         Task::Image { file } => {
             distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
         }
@@ -6264,6 +6267,19 @@ fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
 /// Makes a disk from an image that someone made for a distro. Returns its path, how many
 /// versions are on it, and the options for the kernel.
 fn distro_image(file: &Path, more_settings: &str) -> Result<(PathBuf, usize, &'static str)> {
+    install_distro(
+        file,
+        &format!("distro-{}", distro_name(file)?),
+        more_settings,
+    )
+}
+
+/// The same for a disk with another name.
+fn install_distro(
+    file: &Path,
+    name: &str,
+    more_settings: &str,
+) -> Result<(PathBuf, usize, &'static str)> {
     let distro = read_distro(file)?;
     let options = system_image::distro::mode_options(&distro.mode)?;
     let signature = signature_path(file);
@@ -6284,8 +6300,7 @@ fn distro_image(file: &Path, more_settings: &str) -> Result<(PathBuf, usize, &'s
     if let Some(signature) = signature {
         new = new.with_signature(signature);
     }
-    let name = format!("distro-{}", distro_name(file)?);
-    let (disk, versions) = install(&name, new, more_settings)?;
+    let (disk, versions) = install(name, new, more_settings)?;
     Ok((disk, versions, options))
 }
 
@@ -7331,6 +7346,51 @@ fn contains_in_order(output: &str, expected: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// What [`check_image`] looks at. It knows no places or exact colors, so that a new look
+/// doesn't stop an image. The test `kde` is for those.
+const IMAGE: Test = Test {
+    name: "image",
+    options: WESTON_OPTIONS,
+    gpu: Gpu::Flat,
+    services: Some(kde::SERVICES),
+    steps: &[
+        Log("init: launcher is ready"),
+        Log("init: started plasmashell"),
+        // Only Plasma's wallpaper has that many. Without it, KWin shows black.
+        Colors(1000),
+        // For what crashes a little later.
+        Pause(15_000),
+        Colors(1000),
+        Quit,
+    ],
+    ..Test::AS_RUN
+};
+
+/// Boots the image of a whole desktop once. It has to draw its desktop, and nothing may crash.
+fn check_image(file: &Path) -> Result<()> {
+    let name = "check-image";
+    let _ = fs::remove_file(root().join(format!("target/images/{name}.img")));
+    let (disk, ..) = install_distro(file, name, "")?;
+    run_test(&IMAGE, &disk, IMAGE.cores, None)?;
+    let log = fs::read(disk.with_extension("log"))?;
+    match crashes(&String::from_utf8_lossy(&log)) {
+        crashed if crashed.is_empty() => Ok(()),
+        crashed => Err(format!("something crashed:\n{}", crashed.join("\n")).into()),
+    }
+}
+
+/// The lines in which init says that a service ended on its own.
+fn crashes(log: &str) -> Vec<&str> {
+    let is_crash = |line: &&str| {
+        line.strip_prefix("init: ").is_some_and(|line| {
+            let restarted =
+                line.starts_with("restarting ") && !line.ends_with(": a user logged in");
+            restarted || line.starts_with("giving up on ") || line.contains(" finished: ")
+        })
+    };
+    log.lines().filter(is_crash).collect()
+}
+
 /// Checks that an IPC test gave the same results with and without the fast path,
 /// and that it did take the fast path.
 fn compare_paths(slow: &str) -> Result<()> {
@@ -8077,6 +8137,12 @@ impl Step {
                     last = format!("{got:#08x}");
                     got == color
                 }
+                Colors(count) => {
+                    let picture = Picture::take(monitor, iso)?;
+                    let got = picture.pixels.chunks(3).collect::<BTreeSet<_>>().len();
+                    last = got.to_string();
+                    got >= count
+                }
             };
             if done {
                 return Ok(());
@@ -8106,6 +8172,7 @@ impl Step {
             Pixel(x, y, color) => {
                 format!("pixel {x}, {y} was never {color:#08x}, but {last}")
             }
+            Colors(count) => format!("the screen never had {count} colors, but {last}"),
         }
         .into())
     }
@@ -8721,6 +8788,16 @@ fn check(command: &mut Command) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_crashes() {
+        let fine = "init: restarting compositor: a user logged in\ninit: started plasmashell\n";
+        assert!(crashes(fine).is_empty());
+        let bad = "init: restarting plasmashell: Crashed\n";
+        assert_eq!(crashes(&format!("{fine}{bad}")), [bad.trim()]);
+        assert_eq!(crashes("init: giving up on files: Crashed\n").len(), 1);
+        assert_eq!(crashes("init: ps2 finished: Exited(0)\n").len(), 1);
+    }
 
     /// Minux makes this archive itself for a downloaded system, and a signature is only right
     /// for exactly the same bytes.
