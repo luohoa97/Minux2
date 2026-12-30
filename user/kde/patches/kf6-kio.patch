@@ -47,7 +47,7 @@ index 6b6bf9c..2b14984 100644
  #else
  #define WITH_SHM 0
 diff --git a/src/gui/kprocessrunner.cpp b/src/gui/kprocessrunner.cpp
-index 97b6f0d..449c77e 100644
+index 97b6f0d..62e399f 100644
 --- a/src/gui/kprocessrunner.cpp
 +++ b/src/gui/kprocessrunner.cpp
 @@ -30,6 +30,9 @@
@@ -60,7 +60,7 @@ index 97b6f0d..449c77e 100644
  #include <QDBusConnection>
  #include <QDBusInterface>
  #include <QDBusReply>
-@@ -342,6 +345,29 @@ void KProcessRunner::init(const KService::Ptr &service, const QString &serviceEn
+@@ -342,6 +345,33 @@ void KProcessRunner::init(const KService::Ptr &service, const QString &serviceEn
  
  void ForkingProcessRunner::startProcess()
  {
@@ -72,6 +72,10 @@ index 97b6f0d..449c77e 100644
 +    bool hasFile = false;
 +    bool started = true;
 +    for (const QString &word : words.mid(1)) {
++        // Plasma can't open the home, so it can't hand it over. File managers start there anyway.
++        if (QDir::cleanPath(word) == QDir::homePath()) {
++            continue;
++        }
 +        if (started && word.startsWith(QLatin1Char('/'))) {
 +            hasFile = true;
 +            started = launch_with_file(program.constData(), QFile::encodeName(word).constData()) == 0;
@@ -90,7 +94,7 @@ index 97b6f0d..449c77e 100644
      connect(m_process.get(), &QProcess::finished, this, &ForkingProcessRunner::slotProcessExited);
      connect(m_process.get(), &QProcess::started, this, &ForkingProcessRunner::slotProcessStarted, Qt::QueuedConnection);
      connect(m_process.get(), &QProcess::errorOccurred, this, &ForkingProcessRunner::slotProcessError);
-@@ -350,6 +376,9 @@ void ForkingProcessRunner::startProcess()
+@@ -350,6 +380,9 @@ void ForkingProcessRunner::startProcess()
  
  bool ForkingProcessRunner::waitForStarted(int timeout)
  {
@@ -100,8 +104,40 @@ index 97b6f0d..449c77e 100644
      if (m_process->state() == QProcess::NotRunning && m_waitingForXdgToken) {
          QEventLoop loop;
          QObject::connect(m_process.get(), &QProcess::stateChanged, &loop, &QEventLoop::quit);
+diff --git a/src/kioworkers/trash/kio_trash.cpp b/src/kioworkers/trash/kio_trash.cpp
+index 8565992..203b922 100644
+--- a/src/kioworkers/trash/kio_trash.cpp
++++ b/src/kioworkers/trash/kio_trash.cpp
+@@ -16,6 +16,7 @@
+ #endif
+ 
+ #include <kio/jobuidelegateextension.h>
++#include <workerfactory.h>
+ 
+ #include <KLocalizedString>
+ 
+@@ -33,11 +34,17 @@
+ #include <sys/stat.h>
+ #include <sys/types.h>
+ 
+-// Pseudo plugin class to embed meta data
+-class KIOPluginForMetaData : public QObject
++// On Minux, workers are threads, and this starts them, as the one for files does.
++class KIOTrashPluginFactory : public KIO::WorkerFactory
+ {
+     Q_OBJECT
+     Q_PLUGIN_METADATA(IID "org.kde.kio.worker.trash" FILE "trash.json")
++
++public:
++    std::unique_ptr<KIO::WorkerBase> createWorker(const QByteArray &pool, const QByteArray &app) override
++    {
++        return std::make_unique<TrashProtocol>(QByteArrayLiteral("trash"), pool, app);
++    }
+ };
+ 
+ extern "C" {
 diff --git a/src/kioworkers/trash/trashimpl.cpp b/src/kioworkers/trash/trashimpl.cpp
-index 36f91d4e..2b9f5031 100644
+index 36f91d4..c086161 100644
 --- a/src/kioworkers/trash/trashimpl.cpp
 +++ b/src/kioworkers/trash/trashimpl.cpp
 @@ -158,8 +158,15 @@ bool TrashImpl::init()
@@ -120,3 +156,16 @@ index 36f91d4e..2b9f5031 100644
          qCWarning(KIO_TRASH) << "failed to create" << xdgDataDir;
          return false;
      }
+@@ -931,6 +938,12 @@ void TrashImpl::insertTrashDir(quint64 id, const QString &trashDir, const QStrin
+ 
+ std::optional<quint64> TrashImpl::findTrashDirectory(const QString &origPath)
+ {
++#ifdef __minux__
++    // There is no list of mounted disks. The home and its trash are always on the same one.
++    if (origPath.startsWith(QDir::homePath() + QLatin1Char('/'))) {
++        return {0};
++    }
++#endif
+     const KMountPoint::Ptr mp = KMountPoint::currentMountPointForPath(origPath);
+     if (!mp) {
+         qCWarning(KIO_TRASH) << "KMountPoint found no mountpoint for" << origPath;
