@@ -14,6 +14,7 @@
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/timerfd.h>
@@ -191,6 +192,26 @@ static void test_sockets(void) {
     close(ends[1]);
 }
 
+/* A program can have many things open, and more if it asks for that. */
+static void test_many(void) {
+    struct rlimit limit;
+    CHECK(getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_max >= 4096);
+    limit.rlim_cur = 600;
+    CHECK(setrlimit(RLIMIT_NOFILE, &limit) == 0 && sysconf(_SC_OPEN_MAX) == 600);
+    int first = eventfd(1, 0), last = first;
+    for (int next; (next = dup(first)) >= 0;)
+        last = next;
+    CHECK(errno == EMFILE && last == 599 && dup2(first, 600) == -1 && errno == EBADF);
+    limit.rlim_cur = 4096;
+    CHECK(setrlimit(RLIMIT_NOFILE, &limit) == 0);
+    CHECK(dup(first) == 600 && dup2(first, 4095) == 4095 && is_ready(4095) == (POLLIN | POLLOUT));
+    CHECK(dup2(first, 4096) == -1 && errno == EBADF);
+    close(4095);
+    for (int file = 600; file >= first; file--)
+        CHECK(close(file) == 0);
+    CHECK(dup(0) == first && close(first) == 0);
+}
+
 /* Text in memory, and changing the environment. */
 static void test_text(void) {
     char *text = NULL;
@@ -216,5 +237,6 @@ int test_waiting(void) {
     test_counter();
     test_timers();
     test_sockets();
+    test_many();
     return failures;
 }

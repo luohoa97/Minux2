@@ -16,7 +16,7 @@
 
 use crate::{
     Local,
-    descriptors::{self, MAX_DESCRIPTORS, Open, ServedFile, What},
+    descriptors::{self, Open, ServedFile, What},
     downloads::{self, Hatpak, Identity},
     events::wait,
     files::{self, Failure, Kind, Name},
@@ -2525,7 +2525,7 @@ unsafe extern "C" fn posix_spawn_file_actions_destroy(actions: *mut Actions) -> 
 unsafe fn add_action(actions: *mut Actions, numbers: &[i32], action: Action) -> i32 {
     if numbers
         .iter()
-        .any(|n| !(0..MAX_DESCRIPTORS as i32).contains(n))
+        .any(|n| !(0..descriptors::limit() as i32).contains(n))
     {
         return EBADF;
     }

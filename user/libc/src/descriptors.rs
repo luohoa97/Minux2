@@ -23,18 +23,37 @@ use crate::{
     terminal, threads,
 };
 use abi::Error;
-use alloc::rc::Rc;
+use alloc::{rc::Rc, vec::Vec};
 use core::{
     cell::Cell,
     ffi::{CStr, c_char, c_void},
     slice,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 use rt::{
     files::{END, flags, lock},
     random, sleep,
 };
 
-pub const MAX_DESCRIPTORS: usize = 256;
+/// How many numbers a program can have at once, if it asks for that with `setrlimit`.
+pub const MOST_DESCRIPTORS: usize = 8192;
+
+/// How many it can have now. Most programs never need more, and the sets of `select` have
+/// no room for more.
+static LIMIT: AtomicUsize = AtomicUsize::new(1024);
+
+pub fn limit() -> usize {
+    LIMIT.load(Relaxed)
+}
+
+/// Whether that many are fine.
+pub fn set_limit(limit: u64) -> bool {
+    let fits = limit <= MOST_DESCRIPTORS as u64;
+    if fits {
+        LIMIT.store(limit as usize, Relaxed);
+    }
+    fits
+}
 
 /// What a number stands for. Copies made with `dup` share this. It closes when
 /// nothing has it any more.
@@ -143,9 +162,17 @@ impl Drop for Changed {
     }
 }
 
-type Table = [Option<Rc<Open>>; MAX_DESCRIPTORS];
+/// What the numbers stand for. It grows with the highest one.
+static TABLE: Local<Vec<Option<Rc<Open>>>> = Local::new(Vec::new());
 
-static TABLE: Local<Table> = Local::new([const { None }; MAX_DESCRIPTORS]);
+/// The place of a number, which the table grows for. `None` if there is no memory for that.
+fn place(table: &mut Vec<Option<Rc<Open>>>, number: usize) -> Option<&mut Option<Rc<Open>>> {
+    if number >= table.len() {
+        table.try_reserve(number + 1 - table.len()).ok()?;
+        table.resize(number + 1, None);
+    }
+    table.get_mut(number)
+}
 
 /// Opens the files that this program was started with. Without any, those are the three
 /// that every program has. Needs the heap.
@@ -160,7 +187,7 @@ pub fn init() -> Result<(), Error> {
 /// Gives something a number, which is only for the start.
 pub fn put(number: usize, open: Rc<Open>) {
     TABLE.with(|table| {
-        if let Some(place) = table.get_mut(number) {
+        if let Some(place) = place(table, number) {
             *place = Some(open);
         }
     });
@@ -198,8 +225,11 @@ pub fn fail(why: Failure) -> i32 {
 fn add_from(open: Rc<Open>, from: usize) -> Result<i32, Failure> {
     TABLE.with(|table| {
         let free = table.iter().skip(from).position(Option::is_none);
-        let number = from + free.ok_or(Failure::TooManyOpen)?;
-        table[number] = Some(open);
+        let number = free.map_or(table.len().max(from), |free| from + free);
+        if number >= limit() {
+            return Err(Failure::TooManyOpen);
+        }
+        *place(table, number).ok_or(Failure::NoMemory)? = Some(open);
         Ok(number as i32)
     })
 }
@@ -737,13 +767,16 @@ pub extern "C" fn dup2(number: i32, new: i32) -> i32 {
     let _lock = hold();
     let _changed = Changed;
     let open = match get(number) {
-        Ok(_) if !(0..MAX_DESCRIPTORS as i32).contains(&new) => return fail(Failure::NotOpen),
+        Ok(_) if !(0..limit() as i32).contains(&new) => return fail(Failure::NotOpen),
         Ok(open) => open,
         Err(why) => return fail(why),
     };
     // The old one may close here, outside of the table.
-    let _old = TABLE.with(|table| table[new as usize].replace(open));
-    new
+    let old = TABLE.with(|table| Some(place(table, new as usize)?.replace(open)));
+    match old {
+        Some(_) => new,
+        None => fail(Failure::NoMemory),
+    }
 }
 
 fn copy_number(number: i32, from: usize) -> i32 {
@@ -776,7 +809,7 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
         Err(why) => return fail(why),
     };
     match command {
-        F_DUPFD | F_DUPFD_CLOEXEC if argument < MAX_DESCRIPTORS as u64 => {
+        F_DUPFD | F_DUPFD_CLOEXEC if argument < limit() as u64 => {
             copy_number(number, argument as usize)
         }
         F_GETFD => FD_CLOEXEC,

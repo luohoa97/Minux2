@@ -50,6 +50,7 @@ unsafe extern "C" {
     safe fn test_lazy() -> i32;
     safe fn test_guard() -> i32;
     safe fn test_own_guard() -> i32;
+    safe fn test_trap() -> i32;
     safe fn test_code_guard() -> i32;
     safe fn test_file_service() -> i32;
     safe fn test_waiting() -> i32;
@@ -109,13 +110,14 @@ fn main(argument: usize) -> u64 {
             }
         }
         // The same with threads.
-        11 | 13 | 30..=33 => {
+        11 | 13 | 30..=34 => {
             let test: extern "C" fn(_) -> _ = match argument as u32 {
                 11 => run_threads,
                 30 => run_lazy,
                 31 => run_guard,
                 32 => run_own_guard,
                 33 => run_code_guard,
+                34 => run_trap,
                 _ => run_programs,
             };
             let why = threads::run(test, null_mut(), 64 << 10);
@@ -159,6 +161,10 @@ extern "C" fn run_guard(_: *mut c_void) -> *mut c_void {
 
 extern "C" fn run_own_guard(_: *mut c_void) -> *mut c_void {
     end_with(test_own_guard())
+}
+
+extern "C" fn run_trap(_: *mut c_void) -> *mut c_void {
+    end_with(test_trap())
 }
 
 extern "C" fn run_code_guard(_: *mut c_void) -> *mut c_void {

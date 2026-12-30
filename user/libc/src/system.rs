@@ -5,7 +5,7 @@
 
 use crate::{
     Local,
-    descriptors::{fail, name_at},
+    descriptors::{self, fail, name_at},
     events::select,
     files::{self, Failure, Kind, Name},
     heap,
@@ -418,7 +418,7 @@ extern "C" fn sysconf(name: i32) -> i64 {
         // _SC_CLK_TCK
         2 => 100,
         // _SC_OPEN_MAX
-        4 => crate::descriptors::MAX_DESCRIPTORS as i64,
+        4 => descriptors::limit() as i64,
         // _SC_PAGESIZE
         30 => abi::FRAME_SIZE as i64,
         // _SC_GETPW_R_SIZE_MAX
@@ -448,7 +448,12 @@ unsafe extern "C" fn getrlimit(what: i32, result: *mut [u64; 2]) -> i32 {
         // RLIMIT_CORE
         4 => 0,
         // RLIMIT_NOFILE
-        7 => crate::descriptors::MAX_DESCRIPTORS as u64,
+        7 => {
+            let limits = [descriptors::limit(), descriptors::MOST_DESCRIPTORS];
+            // SAFETY: the caller guarantees it.
+            unsafe { result.write(limits.map(|limit| limit as u64)) };
+            return 0;
+        }
         0..16 => UNLIMITED,
         _ => return set_errno(EINVAL),
     };
@@ -457,10 +462,21 @@ unsafe extern "C" fn getrlimit(what: i32, result: *mut [u64; 2]) -> i32 {
     0
 }
 
-/// Memory is what limits a program, and that is up to whoever starts it.
+/// Only how many files can be open is up to the program. Memory is what else limits it, and
+/// that is up to whoever starts it.
+///
+/// # Safety
+/// `limits` must be valid for a read.
 #[unsafe(no_mangle)]
-extern "C" fn setrlimit(_what: i32, _limits: *const [u64; 2]) -> i32 {
-    set_errno(EPERM)
+unsafe extern "C" fn setrlimit(what: i32, limits: *const [u64; 2]) -> i32 {
+    // SAFETY: the caller guarantees it.
+    let [now, most] = unsafe { limits.read() };
+    match what {
+        // RLIMIT_NOFILE
+        7 if now > most => set_errno(EINVAL),
+        7 if descriptors::set_limit(now) => 0,
+        _ => set_errno(EPERM),
+    }
 }
 
 /// `struct rusage`, which starts with two times in seconds and microseconds.
