@@ -102,7 +102,7 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
             Extra::Sound if !has(SOUND) => {
                 return Err("a service may play sound, but doesn't use the sound service");
             }
-            Extra::Picker | Extra::AskForFiles if !has(PICKER) => {
+            Extra::Picker | Extra::AskForFiles | Extra::AskForOthers if !has(PICKER) => {
                 return Err("a service has to do with the picker, but doesn't use it");
             }
             Extra::Bus(_) if !has(BUS) => {

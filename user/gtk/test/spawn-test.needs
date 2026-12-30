@@ -1,0 +1,5 @@
+console
+memory
+directory /usr/bin
+directory /usr/share/needs
+directory ~
