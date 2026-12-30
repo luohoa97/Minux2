@@ -2617,7 +2617,9 @@ const TESTS: &[Test] = &[
             Log("init: launcher is ready"),
             // The panel, and the start menu, which KWin puts above its button.
             Pixel(800, 770, 0xcf_dd_ea),
-            Point(31, 772),
+            // QEMU can also say how far the mouse moved, while it still has the absolute one.
+            Point(31, 700),
+            Move(0, 72),
             Button(true),
             Button(false),
             Pixel(600, 606, 0xdf_e6_ed),
