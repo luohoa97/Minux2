@@ -55,21 +55,8 @@ pub fn make(files: &[Entry], private: &[u8; 32], number: u64) -> Result<Vec<u8>>
             }
         }
     }
-    let mut inner = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::best()));
-    for Entry { path, contents } in files {
-        let mut header = tar::Header::new_gnu();
-        header.set_mode(if contents.is_some() { 0o644 } else { 0o755 });
-        let contents = match contents {
-            Some(contents) => &contents[..],
-            None => {
-                header.set_entry_type(tar::EntryType::Directory);
-                &[]
-            }
-        };
-        header.set_size(contents.len() as u64);
-        inner.append_data(&mut header, path, contents)?;
-    }
-    let contents = inner.into_inner()?.finish()?;
+    let contents = GzEncoder::new(Vec::new(), Compression::best());
+    let contents = archive(files, contents)?.finish()?;
     let statement = Statement {
         title: &about.title(),
         number,
@@ -92,6 +79,25 @@ pub fn make(files: &[Entry], private: &[u8; 32], number: u64) -> Result<Vec<u8>>
         outer.append_data(&mut header, name, contents)?;
     }
     Ok(outer.into_inner()?)
+}
+
+/// Writes a tar archive with these files.
+fn archive<W: Write>(files: &[Entry], to: W) -> Result<W> {
+    let mut archive = tar::Builder::new(to);
+    for Entry { path, contents } in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(if contents.is_some() { 0o644 } else { 0o755 });
+        let contents = match contents {
+            Some(contents) => &contents[..],
+            None => {
+                header.set_entry_type(tar::EntryType::Directory);
+                &[]
+            }
+        };
+        header.set_size(contents.len() as u64);
+        archive.append_data(&mut header, path, contents)?;
+    }
+    Ok(archive.into_inner()?)
 }
 
 /// What someone has to know about a `.hatpak` for the list.
@@ -355,14 +361,75 @@ const SOURCE: &str = "https://github.com/luohoa97/Minux2";
 /// What people see as the name of our own repository.
 const TITLE: &str = "Programs for Minux";
 
+/// Those of our own programs that a directory doesn't have yet, with their versions. A new
+/// one needs a new version.
+fn missing(directory: &Path) -> Result<Vec<(&'static str, String)>> {
+    let mut all = programs::hatpaks().collect::<Result<Vec<_>>>()?;
+    all.retain(|(name, version)| !directory.join(format!("{name}-{version}.hatpak")).exists());
+    Ok(all)
+}
+
+/// Builds what [`publish`] would add to a directory, but only puts it into `prepared`. That
+/// needs no key. If one can't be built, the others are still there after the error.
+pub fn prepare(directory: &Path, prepared: &Path) -> Result<()> {
+    fs::create_dir_all(prepared)?;
+    let mut result = Ok(());
+    for (name, version) in missing(directory)? {
+        let files = match lxqt::hatpak(name) {
+            Ok(files) => files,
+            Err(why) => {
+                result = Err(format!("{name} {version}: {why}").into());
+                continue;
+            }
+        };
+        let path = prepared.join(format!("{name}.tar"));
+        fs::write(&path, archive(&files, Vec::new())?)?;
+        println!("{}", path.display());
+    }
+    result
+}
+
+/// Reads what [`prepare`] wrote for a program. Nobody vouches for that file, and this may run
+/// where the key is, so it takes nothing from outside of the file.
+fn read_prepared(file: &[u8], name: &str, version: &str) -> Result<Vec<Entry>> {
+    let mut files = Vec::new();
+    for entry in tar::Archive::new(file).entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?;
+        let path = path.to_str().ok_or("a file's name isn't UTF-8")?;
+        let path = path.trim_end_matches('/').to_owned();
+        let contents = match entry.header().entry_type() {
+            tar::EntryType::Directory => None,
+            tar::EntryType::Regular => {
+                let mut contents = Vec::new();
+                entry.read_to_end(&mut contents)?;
+                Some(contents)
+            }
+            _ => return Err(format!("{name}: {path} is neither a file nor a directory").into()),
+        };
+        files.push(Entry { path, contents });
+    }
+    let about = about_in(&files)?;
+    let about = About::parse(&about)?;
+    if (about.name, about.version) != (name, version) {
+        return Err(format!("{name} {version}: this is {}", about.title()).into());
+    }
+    Ok(files)
+}
+
 /// Fills a directory with our own programs, and signs the list. Those that are there already
-/// stay as they are, so a new one needs a new version.
-pub fn publish(directory: &Path, key: &Path, elsewhere: Option<&Elsewhere>) -> Result<PathBuf> {
+/// stay as they are. With `prepared`, it builds nothing, and only adds what [`prepare`] put
+/// there.
+pub fn publish(
+    directory: &Path,
+    key: &Path,
+    elsewhere: Option<&Elsewhere>,
+    prepared: Option<&Path>,
+) -> Result<PathBuf> {
     let private = keys::read_private(key)?;
-    for program in programs::hatpaks() {
-        let (name, version) = program?;
-        let path = directory.join(format!("{name}-{version}.hatpak"));
-        if path.exists() {
+    for (name, version) in missing(directory)? {
+        let prepared = prepared.map(|prepared| prepared.join(format!("{name}.tar")));
+        if prepared.as_ref().is_some_and(|file| !file.exists()) {
             continue;
         }
         // Their licenses want that whoever gets a program can get its source too: that of
@@ -371,12 +438,16 @@ pub fn publish(directory: &Path, key: &Path, elsewhere: Option<&Elsewhere>) -> R
             "{name} {version} is built from {SOURCE}/tree/{}\n",
             commit()?
         );
+        let files = match prepared {
+            Some(file) => read_prepared(&fs::read(file)?, name, &version)?,
+            None => lxqt::hatpak(name)?,
+        };
         fs::write(
             directory.join(format!("{name}-{version}-source.txt")),
             source,
         )?;
-        let file = make(&lxqt::hatpak(name)?, &private, now_number()?)?;
-        fs::write(&path, file)?;
+        let path = directory.join(format!("{name}-{version}.hatpak"));
+        fs::write(&path, make(&files, &private, now_number()?)?)?;
         println!("{}", path.display());
     }
     repository(directory, key, TITLE, elsewhere)
@@ -422,6 +493,42 @@ pub fn own_for_tests(name: &str) -> Result<(String, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_what_was_prepared() {
+        let file = |path: &str, contents: &str| Entry {
+            path: path.to_owned(),
+            contents: Some(contents.into()),
+        };
+        let about = "name hop\nversion 2\nrepository https://example.com\nsummary Hops\n";
+        let long = format!("share/hop/{}", "long/".repeat(30));
+        let files = [
+            file("about", about),
+            file("bin/hop", "program"),
+            file(&format!("{long}name"), ""),
+            Entry {
+                path: "share/hop/empty".to_owned(),
+                contents: None,
+            },
+        ];
+        let packed = archive(&files, Vec::new()).unwrap();
+        let read = read_prepared(&packed, "hop", "2").unwrap();
+        assert_eq!(read.len(), files.len());
+        for (read, file) in read.iter().zip(&files) {
+            assert_eq!((&read.path, &read.contents), (&file.path, &file.contents));
+        }
+        assert!(read_prepared(&packed, "hop", "3").is_err());
+        assert!(read_prepared(&packed, "jump", "2").is_err());
+
+        // A link could lead to the key.
+        let mut links = tar::Builder::new(packed[..packed.len() - 1024].to_vec());
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        let link = links.append_link(&mut header, "share/hop/key", "/tmp/key");
+        link.unwrap();
+        assert!(read_prepared(&links.into_inner().unwrap(), "hop", "2").is_err());
+    }
 
     #[test]
     fn makes_a_repository() {

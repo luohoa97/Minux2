@@ -2096,10 +2096,10 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            Point(380, 466),
+            Point(380, 394),
             Button(true),
             Button(false),
-            Pixel(470, 466, 0x3c_8c_e6),
+            Pixel(470, 394, 0x3c_8c_e6),
             // Only the favorites have a second line.
             Pixel(55, 320, 0xef_ef_ef),
             Point(80, 284),
@@ -2553,15 +2553,15 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: launcher is ready"),
             // The panel, and the line above the tab in the start menu.
-            Pixel(800, 770, 0xe0_df_e0),
+            Pixel(800, 770, 0xcf_dd_ea),
             Point(31, 772),
             Button(true),
             Button(false),
-            Pixel(700, 606, 0xeb_ec_ec),
+            Pixel(700, 606, 0xec_ee_f1),
             Button(true),
             Button(false),
             // The wallpaper again.
-            Pixel(700, 606, 0x7c_75_72),
+            Pixel(700, 606, 0x96_bc_df),
             // Dolphin's title bar and its list of files.
             Point(76, 772),
             Button(true),
@@ -2572,9 +2572,9 @@ const TESTS: &[Test] = &[
             Point(172, 772),
             Button(true),
             Button(false),
-            Konsole(133, 139, "> _"),
+            Konsole(133, 135, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
-            Konsole(133, 139, "\nhi"),
+            Konsole(133, 135, "\nhi"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -5680,8 +5680,18 @@ fn main() -> ExitCode {
             directory,
             key,
             elsewhere,
-        } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
-            .map(|path| println!("{}", path.display())),
+            prepared,
+        } => hatpak::publish(
+            &directory,
+            &key,
+            hatpak::elsewhere(&elsewhere).as_ref(),
+            prepared.as_deref(),
+        )
+        .map(|path| println!("{}", path.display())),
+        Task::Prepare {
+            directory,
+            prepared,
+        } => hatpak::prepare(&directory, &prepared),
         Task::Gtk => gtk::build(),
         Task::Prebuilt { what } => match what {
             Prebuilt::Name { group } => prebuilt::group(&group)
