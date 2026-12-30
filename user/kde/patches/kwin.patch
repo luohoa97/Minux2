@@ -116,23 +116,24 @@ index e94a1c6..08b7573 100644
  add_subdirectory(wayland)
 diff --git a/src/backends/minux/CMakeLists.txt b/src/backends/minux/CMakeLists.txt
 new file mode 100644
-index 0000000..95fd42a
+index 0000000..bed1b07
 --- /dev/null
 +++ b/src/backends/minux/CMakeLists.txt
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,8 @@
 +set(minux_shared "${MINUX_GLUE}/../../ask-permission")
 +target_sources(kwin PRIVATE
 +    "${minux_shared}/shared/blur.c"
 +    minux_backend.cpp
 +    minux_egl_backend.cpp
 +    minux_prompt.cpp
++    minux_screens.cpp
 +)
 diff --git a/src/backends/minux/minux_backend.cpp b/src/backends/minux/minux_backend.cpp
 new file mode 100644
-index 0000000..21e808e
+index 0000000..67b71e3
 --- /dev/null
 +++ b/src/backends/minux/minux_backend.cpp
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,654 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -144,6 +145,7 @@ index 0000000..21e808e
 +#include "minux_backend.h"
 +#include "minux_egl_backend.h"
 +#include "minux_prompt.h"
++#include "minux_screens.h"
 +
 +#include "core/graphicsbufferview.h"
 +#include "core/outputconfiguration.h"
@@ -202,6 +204,24 @@ index 0000000..21e808e
 +// In mHz.
 +static const int s_refreshRate = 60000;
 +static const std::chrono::milliseconds s_lookEvery(100);
++// The modes that people pick themselves have another one, which looks the same. KWin remembers modes
++// by their size and this, and otherwise it would take the window's last size for such a choice.
++static const int s_pickedRefreshRate = s_refreshRate - 1;
++// As in DrmConnector.
++static const QSize s_commonSizes[] = {
++    {1024, 768},
++    {1280, 720},
++    {1280, 800},
++    {1280, 1024},
++    {1368, 768},
++    {1600, 900},
++    {1600, 1200},
++    {1920, 1080},
++    {1920, 1200},
++    {2560, 1440},
++    {2560, 1600},
++    {3840, 2160},
++};
 +
 +MinuxOutput::MinuxOutput()
 +    : m_renderLoop(std::make_unique<RenderLoop>(this))
@@ -220,17 +240,24 @@ index 0000000..21e808e
 +        .name = QStringLiteral("screen"),
 +        .model = QStringLiteral("Screen"),
 +    });
-+    setSize(m_pictureSize);
++    setWindowSize(m_pictureSize);
 +}
 +
 +MinuxOutput::~MinuxOutput() = default;
 +
-+void MinuxOutput::setSize(const QSize &size)
++void MinuxOutput::setWindowSize(const QSize &size)
 +{
++    m_windowSize = size;
 +    const auto mode = std::make_shared<OutputMode>(OutputModeline(size, s_refreshRate, OutputModeline::Flag::Preferred));
 +    State next = m_state;
 +    next.modes = {mode};
++    for (const QSize &common : s_commonSizes) {
++        if (common != size) {
++            next.modes << std::make_shared<OutputMode>(OutputModeline(common, s_pickedRefreshRate, OutputModeline::Flag::Generated));
++        }
++    }
 +    next.currentMode = mode;
++    next.desiredMode = mode->modeline();
 +    setState(next);
 +}
 +
@@ -260,8 +287,13 @@ index 0000000..21e808e
 +    }
 +    Q_EMIT aboutToChange(props.get());
 +
-+    // The window that shows the screen decides about the mode.
 +    State next = m_state;
++    if (props->currentMode) {
++        if (const auto mode = props->currentMode->match(m_state.modes)) {
++            next.currentMode = mode;
++        }
++    }
++    next.desiredMode = props->desiredMode.value_or(m_state.desiredMode);
 +    next.enabled = props->enabled.value_or(m_state.enabled);
 +    next.transform = props->transform.value_or(m_state.transform);
 +    next.position = props->pos.value_or(m_state.position);
@@ -302,8 +334,12 @@ index 0000000..21e808e
 +        }
 +        break;
 +    case Resized:
-+        setSize(QSize(size[0], size[1]));
-+        return true;
++        // It says so for as long as the picture has another size.
++        if (const QSize window(size[0], size[1]); window != m_windowSize) {
++            setWindowSize(window);
++            return true;
++        }
++        break;
 +    }
 +    if (m_layer && (m_isNew || !m_changed.isEmpty())) {
 +        m_layer->addDeviceRepaint(Region::infinite());
@@ -704,6 +740,7 @@ index 0000000..21e808e
 +    m_output = new MinuxOutput();
 +    Q_EMIT outputAdded(m_output);
 +    Q_EMIT outputsQueried();
++    m_screens = std::make_unique<MinuxScreens>(m_output);
 +    // Always, because the driver can restart and the screen can change while nothing else
 +    // happens.
 +    m_lookTimer.start(s_lookEvery);
@@ -753,10 +790,10 @@ index 0000000..21e808e
 +#include "moc_minux_backend.cpp"
 diff --git a/src/backends/minux/minux_backend.h b/src/backends/minux/minux_backend.h
 new file mode 100644
-index 0000000..61f2a66
+index 0000000..4a1bdcc
 --- /dev/null
 +++ b/src/backends/minux/minux_backend.h
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,286 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -786,6 +823,7 @@ index 0000000..61f2a66
 +class CpuRenderTimeQuery;
 +class GraphicsBufferAllocator;
 +class MinuxBackend;
++class MinuxScreens;
 +class QPainterSwapchain;
 +class QPainterSwapchainSlot;
 +class RenderDevice;
@@ -822,12 +860,17 @@ index 0000000..61f2a66
 +    bool showOnCard(uint32_t number, const QSize &size);
 +
 +private:
-+    void setSize(const QSize &size);
++    /**
++     * Takes the size of the window that shows the screen, and offers the usual others.
++     */
++    void setWindowSize(const QSize &size);
 +
 +    std::unique_ptr<OutputLayer> m_layer;
 +    std::unique_ptr<RenderLoop> m_renderLoop;
 +    std::unique_ptr<SoftwareVsyncMonitor> m_vsyncMonitor;
 +    std::shared_ptr<OutputFrame> m_frame;
++    // The window can have another size than the picture, if someone picked a resolution.
++    QSize m_windowSize;
 +    // What the driver's picture has, which only changes with a frame of the new size.
 +    QSize m_pictureSize;
 +    bool m_isNew = true;
@@ -1032,6 +1075,7 @@ index 0000000..61f2a66
 +private:
 +    std::unique_ptr<RenderDevice> m_renderDevice;
 +    MinuxOutput *m_output = nullptr;
++    std::unique_ptr<MinuxScreens> m_screens;
 +    QTimer m_lookTimer;
 +};
 +
@@ -1775,6 +1819,245 @@ index 0000000..6a829ea
 +    void reposition();
 +
 +    MinuxPrompt *const m_prompt;
++};
++
++} // namespace KWin
+diff --git a/src/backends/minux/minux_screens.cpp b/src/backends/minux/minux_screens.cpp
+new file mode 100644
+index 0000000..8fe916d
+--- /dev/null
++++ b/src/backends/minux/minux_screens.cpp
+@@ -0,0 +1,168 @@
++/*
++    KWin - the KDE window manager
++    This file is part of the KDE project.
++
++    SPDX-FileCopyrightText: 2026 The Minux authors
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++#include "minux_screens.h"
++#include "minux_backend.h"
++
++#include "core/outputconfiguration.h"
++#include "workspace.h"
++
++#include <QDBusArgument>
++#include <QDBusConnection>
++
++#include <cmath>
++
++namespace KWin
++{
++
++// The names and numbers are those of KScreen's ConfigSerializer.
++static const int s_id = 1;
++// KScreen::Config::Feature: Writable, PerOutputScaling and SynchronousOutputChanges.
++static const int s_features = 1 << 1 | 1 << 2 | 1 << 6;
++// KScreen::Output::Rotation::None.
++static const int s_notRotated = 1;
++static const double s_leastScale = 0.5;
++static const double s_mostScale = 3;
++
++static QVariantMap sizeMap(const QSize &size)
++{
++    return {
++        {QStringLiteral("width"), size.width()},
++        {QStringLiteral("height"), size.height()},
++    };
++}
++
++static QString modeName(const OutputMode &mode)
++{
++    return QStringLiteral("%1x%2@%3").arg(mode.size().width()).arg(mode.size().height()).arg(mode.refreshRate());
++}
++
++MinuxScreens::MinuxScreens(MinuxOutput *output)
++    : m_output(output)
++{
++    QDBusConnection bus = QDBusConnection::sessionBus();
++    bus.registerObject(QStringLiteral("/"), new MinuxScreensStarter(this), QDBusConnection::ExportScriptableContents);
++    bus.registerObject(QStringLiteral("/backend"), this, QDBusConnection::ExportScriptableContents);
++    bus.registerService(QStringLiteral("org.kde.KScreen"));
++
++    const auto tell = [this]() {
++        Q_EMIT configChanged(getConfig());
++    };
++    connect(output, &BackendOutput::modesChanged, this, tell);
++    connect(output, &BackendOutput::currentModeChanged, this, tell);
++    connect(output, &BackendOutput::scaleSettingChanged, this, tell);
++}
++
++QVariantMap MinuxScreens::getConfig() const
++{
++    QVariantList modes;
++    QVariantList preferred;
++    QSize largest;
++    const auto all = m_output->modes();
++    for (const auto &mode : all) {
++        const QString name = modeName(*mode);
++        modes << QVariantMap{
++            {QStringLiteral("id"), name},
++            {QStringLiteral("name"), name},
++            {QStringLiteral("size"), sizeMap(mode->size())},
++            {QStringLiteral("refreshRate"), mode->refreshRate() / 1000.0},
++        };
++        if (mode->flags() & OutputModeline::Flag::Preferred) {
++            preferred << name;
++        }
++        largest = largest.expandedTo(mode->size());
++    }
++    const QVariantMap output{
++        {QStringLiteral("id"), s_id},
++        {QStringLiteral("name"), m_output->name()},
++        {QStringLiteral("type"), 0},
++        {QStringLiteral("icon"), QString()},
++        {QStringLiteral("pos"), QVariantMap{{QStringLiteral("x"), 0}, {QStringLiteral("y"), 0}}},
++        {QStringLiteral("scale"), m_output->scaleSetting()},
++        {QStringLiteral("size"), sizeMap(m_output->modeSize())},
++        {QStringLiteral("rotation"), s_notRotated},
++        {QStringLiteral("currentModeId"), modeName(*m_output->currentMode())},
++        {QStringLiteral("preferredModes"), preferred},
++        {QStringLiteral("connected"), true},
++        {QStringLiteral("enabled"), true},
++        {QStringLiteral("priority"), 1},
++        {QStringLiteral("modes"), modes},
++    };
++    return {
++        {QStringLiteral("features"), s_features},
++        {QStringLiteral("outputs"), QVariantList{output}},
++        {QStringLiteral("screen"), QVariantMap{
++                                       {QStringLiteral("id"), 0},
++                                       {QStringLiteral("currentSize"), sizeMap(m_output->modeSize())},
++                                       {QStringLiteral("minSize"), sizeMap(QSize(1, 1))},
++                                       {QStringLiteral("maxSize"), sizeMap(largest)},
++                                       {QStringLiteral("maxActiveOutputsCount"), 1},
++                                   }},
++    };
++}
++
++QVariantMap MinuxScreens::setConfig(const QVariantMap &config)
++{
++    const auto fail = [this](const QString &why) {
++        sendErrorReply(QDBusError::InvalidArgs, why);
++        return QVariantMap();
++    };
++    const auto outputs = qdbus_cast<QVariantList>(config.value(QStringLiteral("outputs")));
++    if (outputs.size() != 1) {
++        return fail(QStringLiteral("There is only one screen"));
++    }
++    const auto wanted = qdbus_cast<QVariantMap>(outputs.first());
++    if (wanted.value(QStringLiteral("id")).toInt() != s_id || !wanted.value(QStringLiteral("enabled")).toBool()) {
++        return fail(QStringLiteral("The only screen can't be off"));
++    }
++    if (wanted.value(QStringLiteral("rotation"), s_notRotated).toInt() != s_notRotated) {
++        return fail(QStringLiteral("The screen can't be turned"));
++    }
++    // As for the protocol for this, in steps of 120ths.
++    const double scale = std::round(wanted.value(QStringLiteral("scale")).toDouble() * 120) / 120;
++    if (!(scale >= s_leastScale && scale <= s_mostScale)) {
++        return fail(QStringLiteral("The scale must be from 50 % to 300 %"));
++    }
++    const QString name = wanted.value(QStringLiteral("currentModeId")).toString();
++    const auto modes = m_output->modes();
++    const auto mode = std::ranges::find_if(modes, [&name](const auto &mode) {
++        return modeName(*mode) == name;
++    });
++    if (mode == modes.end()) {
++        return fail(QStringLiteral("The screen doesn't have this resolution"));
++    }
++
++    OutputConfiguration changes;
++    changes.source = OutputConfiguration::Source::User;
++    const auto change = changes.changeSet(m_output);
++    change->currentMode = change->desiredMode = (*mode)->modeline();
++    change->scaleSetting = scale;
++    if (workspace()->applyOutputConfiguration(changes) != OutputConfigurationError::None) {
++        return fail(QStringLiteral("That didn't work"));
++    }
++    return getConfig();
++}
++
++QByteArray MinuxScreens::getEdid(int output) const
++{
++    return {};
++}
++
++QString MinuxScreensStarter::backend() const
++{
++    return QStringLiteral("KWin");
++}
++
++bool MinuxScreensStarter::requestBackend(const QString &name, const QVariantMap &arguments)
++{
++    return true;
++}
++
++} // namespace KWin
++
++#include "moc_minux_screens.cpp"
+diff --git a/src/backends/minux/minux_screens.h b/src/backends/minux/minux_screens.h
+new file mode 100644
+index 0000000..e6f7012
+--- /dev/null
++++ b/src/backends/minux/minux_screens.h
+@@ -0,0 +1,59 @@
++/*
++    KWin - the KDE window manager
++    This file is part of the KDE project.
++
++    SPDX-FileCopyrightText: 2026 The Minux authors
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++#pragma once
++
++#include <QDBusContext>
++#include <QObject>
++#include <QVariantMap>
++
++namespace KWin
++{
++
++class MinuxOutput;
++
++/**
++ * Answers KScreen, the library behind the page for the screen in System Settings, as its own
++ * service on the bus would. That one would need the right to change screens from KWin, and here
++ * the bus already decides who may ask.
++ */
++class MinuxScreens : public QObject, protected QDBusContext
++{
++    Q_OBJECT
++    Q_CLASSINFO("D-Bus Interface", "org.kde.kscreen.Backend")
++
++public:
++    explicit MinuxScreens(MinuxOutput *output);
++
++    Q_SCRIPTABLE QVariantMap getConfig() const;
++    Q_SCRIPTABLE QVariantMap setConfig(const QVariantMap &config);
++    Q_SCRIPTABLE QByteArray getEdid(int output) const;
++
++Q_SIGNALS:
++    Q_SCRIPTABLE void configChanged(const QVariantMap &config);
++
++private:
++    MinuxOutput *const m_output;
++};
++
++/**
++ * What KScreen asks first, to have its service started.
++ */
++class MinuxScreensStarter : public QObject
++{
++    Q_OBJECT
++    Q_CLASSINFO("D-Bus Interface", "org.kde.KScreen")
++
++public:
++    using QObject::QObject;
++
++    Q_SCRIPTABLE QString backend() const;
++    Q_SCRIPTABLE bool requestBackend(const QString &name, const QVariantMap &arguments);
 +};
 +
 +} // namespace KWin
