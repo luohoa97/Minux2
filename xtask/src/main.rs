@@ -1408,6 +1408,8 @@ const TESTS: &[Test] = &[
             // Without the colors of the shell's own `ls`, which the test can't read.
             Keys("p w d semicolon spc c o m m a n d spc l s spc dot dot ret"),
             Terminal(489, 159, "\n/var/home/bob\nbob\n"),
+            Keys("c l e a r semicolon c o m m a n d spc l s spc minus 1 ret"),
+            Terminal(489, 159, "Desktop\nDocuments\nDownloads\nMusic\nPictures\n"),
             Keys("u s e r spc a d d spc e v e ret"),
             Terminal(489, 159, "New password (empty for none): _"),
             Keys("ret"),
@@ -2761,8 +2763,16 @@ const TESTS: &[Test] = &[
         ],
         steps: &[
             Log("init: launcher is ready"),
-            // The terminal, in the start menu below "System".
             Pixel(800, 770, 0xcf_dd_ea),
+            // The start menu lets the colors behind it through, so Dolphin goes there first, as
+            // in the test above.
+            Point(76, 772),
+            Button(true),
+            Button(false),
+            Log("launcher: started dolphin"),
+            Pixel(330, 110, 0xef_f0_f1),
+            Pixel(700, 400, 0xff_ff_ff),
+            // The terminal, below "System".
             Point(31, 772),
             Button(true),
             Button(false),
@@ -2784,9 +2794,18 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Konsole(133, 137, "The same again: _"),
             Keys("h i 1 ret"),
-            Konsole(133, 137, "The same again:\n  @minux  > _"),
+            // Its prompt has the only one.
+            Konsole(133, 137, "The same again:\n"),
+            Konsole(133, 137, "> _"),
             Keys("l o g o u t ret"),
             Log("GREETER: Adding view"),
+            Pixel(700, 476, 0xff_ff_ff),
+            // A larger window: the wallpaper has to fill it too.
+            Resize(1920, 1080),
+            Size(1920, 1080),
+            Pixel(1900, 1060, 0x45_6d_8e),
+            Resize(1280, 800),
+            Size(1280, 800),
             // Where the password goes.
             Pixel(700, 476, 0xff_ff_ff),
             Pause(2000),
