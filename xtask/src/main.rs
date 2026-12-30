@@ -2739,6 +2739,110 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // SDDM's login screen, with a wrong password and the right one.
+        name: "kde-login",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        output: &[
+            "init: me logs out",
+            "accounts: wrong password for bob",
+            "init: bob is logged in",
+        ],
+        steps: &[
+            Log("init: launcher is ready"),
+            // The terminal, in the start menu below "System".
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xf2_f2_f3),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xbb_dd_ef),
+            Button(true),
+            Button(false),
+            Konsole(133, 137, "> _"),
+            Keys("u s e r spc a d d spc b o b ret"),
+            Konsole(133, 137, "New password (empty for none): _"),
+            Keys("h i 1 ret"),
+            Konsole(133, 137, "The same again: _"),
+            Keys("h i 1 ret"),
+            Konsole(133, 137, "The same again:\n  @minux  > _"),
+            Keys("l o g o u t ret"),
+            Log("GREETER: Adding view"),
+            // Where the password goes.
+            Pixel(700, 476, 0xff_ff_ff),
+            Pause(2000),
+            Keys("n o ret"),
+            Log("accounts: wrong password for bob"),
+            Pause(3000),
+            Keys("h i 1 ret"),
+            Log("init: bob is logged in"),
+            Pixel(800, 770, 0xcf_dd_ea),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // The parts of Plasma that search, and what comes before the desktop.
+    Test {
+        name: "kde-parts",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        network: Wire::Fake,
+        trusts_fake: true,
+        services: Some(kde::SERVICES),
+        hatpaks: true,
+        steps: &[
+            // KDE's own splash screen, until the desktop is there.
+            Pixel(680, 371, 0xef_f0_f1),
+            Pixel(640, 460, 0xa8_cb_da),
+            Pixel(800, 770, 0xcf_dd_ea),
+            // The start menu finds programs, and starts them.
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Keys("k o n s o l e"),
+            Pause(6000),
+            Keys("ret"),
+            Log("launcher: started konsole"),
+            Konsole(133, 137, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Installed jump 1. Type jump to start it"),
+            Keys("e x i t ret"),
+            Log("launcher: konsole ended"),
+            // One that the user installed, too.
+            Pause(5000),
+            Button(true),
+            Button(false),
+            Pause(4000),
+            Keys("j u m p"),
+            Pause(6000),
+            Keys("ret"),
+            Log("launcher: started jump"),
+            // KRunner.
+            Keys("alt-spc"),
+            Pause(4000),
+            Keys("d o l p h i n"),
+            Pause(6000),
+            Keys("ret"),
+            Log("launcher: started dolphin"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "lxqt-bus",
         options: WESTON_OPTIONS,
         absolute_mouse: true,
@@ -6990,7 +7094,9 @@ fn qemu(
                 "q35,vmport=off"
             },
             "-cpu",
-            "qemu64,+smep,+smap,+rdrand,+aes",
+            // Every real CPU with AES has the others too, and browsers count on that. No AVX,
+            // since the kernel doesn't keep those registers when it switches threads.
+            "qemu64,+smep,+smap,+rdrand,+aes,+pclmulqdq,+ssse3,+sse4.1,+sse4.2,+popcnt",
             "-smp",
             &cores.to_string(),
             "-m",
@@ -8106,6 +8212,8 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     // Python packages are those too.
     if url.ends_with(".zip") || url.ends_with(".whl") {
         ZipArchive::new(fs::File::open(&archive)?)?.extract(dir)?;
+    } else if url.ends_with(".ttf") {
+        fs::copy(&archive, dir.join("font.ttf"))?;
     } else {
         check(
             Command::new("tar")
