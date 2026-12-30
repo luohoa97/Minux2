@@ -78,6 +78,37 @@ impl<'a> Reader<'a> {
         })
     }
 
+    pub fn u64(&mut self) -> Result<u64> {
+        self.align(8)?;
+        let bytes = self.take(8)?.try_into().map_err(|_| Invalid)?;
+        Ok(match self.is_big {
+            true => u64::from_be_bytes(bytes),
+            false => u64::from_le_bytes(bytes),
+        })
+    }
+
+    /// Reads an array of bytes.
+    pub fn bytes(&mut self) -> Result<&'a [u8]> {
+        let length = self.u32()? as usize;
+        self.take(length)
+    }
+
+    /// Reads a dictionary with the type `a{sv}`. Calls `f` with each key, the type of its value
+    /// and a reader for that, which it can also leave alone.
+    pub fn dictionary(&mut self, mut f: impl FnMut(&'a str, &'a str, Self)) -> Result<()> {
+        let length = self.u32()? as usize;
+        self.align(8)?;
+        let end = self.at.checked_add(length).ok_or(Invalid)?;
+        while self.at < end {
+            self.align(8)?;
+            let key = self.string()?;
+            let kind = self.signature()?;
+            f(key, kind, Self { ..*self });
+            self.skip(kind, 0)?;
+        }
+        check(self.at == end)
+    }
+
     fn text(&mut self, length: usize) -> Result<&'a str> {
         let text = str::from_utf8(self.take(length)?).map_err(|_| Invalid)?;
         check(self.u8()? == 0 && !text.contains('\0'))?;
@@ -231,6 +262,14 @@ pub fn is_well_known(name: &str) -> bool {
 fn is_bus_name(name: &str) -> bool {
     let is_unique = |rest: &str| rest.contains('.') && rest.split('.').all(|p| is_word(p, "-"));
     is_well_known(name) || name.len() <= MAX_NAME && name.strip_prefix(':').is_some_and(is_unique)
+}
+
+/// What a dictionary that goes out can have in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Value<'a> {
+    Number(u32),
+    Long(u64),
+    Strings(&'a [&'a str]),
 }
 
 /// A message without what only its bytes need.
@@ -448,6 +487,14 @@ impl Message {
         self
     }
 
+    pub fn with_path(mut self, path: &str) -> Self {
+        let mut to = self.writer();
+        to.string(path);
+        self.body = to.bytes;
+        self.signature.push('o');
+        self
+    }
+
     pub fn with_number(mut self, number: u32) -> Self {
         let mut to = self.writer();
         to.u32(number);
@@ -466,15 +513,33 @@ impl Message {
     /// Adds an array of strings.
     pub fn with_list(mut self, strings: &[&str]) -> Self {
         let mut to = self.writer();
-        to.u32(0);
-        let start = to.bytes.len();
-        for string in strings {
-            to.string(string);
-        }
-        let length = to.number((to.bytes.len() - start) as u32);
-        to.bytes[start - 4..start].copy_from_slice(&length);
+        to.list(strings);
         self.body = to.bytes;
         self.signature.push_str("as");
+        self
+    }
+
+    /// Adds a value with its type.
+    pub fn with_variant(mut self, value: Value) -> Self {
+        let mut to = self.writer();
+        to.variant(value);
+        self.body = to.bytes;
+        self.signature.push('v');
+        self
+    }
+
+    /// Adds a dictionary with the type `a{sv}`.
+    pub fn with_dictionary(mut self, entries: &[(&str, Value)]) -> Self {
+        let mut to = self.writer();
+        to.array(8, |to| {
+            for (key, value) in entries {
+                to.align(8);
+                to.string(key);
+                to.variant(*value);
+            }
+        });
+        self.body = to.bytes;
+        self.signature.push_str("a{sv}");
         self
     }
 
@@ -512,5 +577,44 @@ impl Writer {
         self.u32(text.len() as u32);
         self.bytes.extend(text.bytes());
         self.bytes.push(0);
+    }
+
+    /// Writes an array with what `f` writes in it. The gap before the first item doesn't count
+    /// for the length.
+    fn array(&mut self, alignment: usize, f: impl FnOnce(&mut Self)) {
+        self.u32(0);
+        let place = self.bytes.len();
+        self.align(alignment);
+        let start = self.bytes.len();
+        f(self);
+        let length = self.number((self.bytes.len() - start) as u32);
+        self.bytes[place - 4..place].copy_from_slice(&length);
+    }
+
+    fn list(&mut self, strings: &[&str]) {
+        self.array(4, |to| strings.iter().for_each(|string| to.string(string)));
+    }
+
+    fn variant(&mut self, value: Value) {
+        let kind = match value {
+            Value::Number(_) => "u",
+            Value::Long(_) => "t",
+            Value::Strings(_) => "as",
+        };
+        self.bytes.push(kind.len() as u8);
+        self.bytes.extend(kind.bytes());
+        self.bytes.push(0);
+        match value {
+            Value::Number(number) => self.u32(number),
+            Value::Long(number) => {
+                self.align(8);
+                let bytes = match self.is_big {
+                    true => number.to_be_bytes(),
+                    false => number.to_le_bytes(),
+                };
+                self.bytes.extend(bytes);
+            }
+            Value::Strings(strings) => self.list(strings),
+        }
     }
 }
