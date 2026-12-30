@@ -117,10 +117,10 @@ jobs:
           KEY: ${{ secrets.PREBUILT_KEY }}
         run: .github/publish-prebuilt.sh "$RUNNER_TEMP/groups"
 
-  # Our own hatpaks are linked from this build. Also when it was there already, because a
+  # Our own hatpaks are linked from these builds. Also when it was there already, because a
   # program can have a new version without a new build.
   hatpaks:
     needs: [build, publish]
-    if: ${{ !cancelled() && inputs.group == 'lxqt' && github.ref == 'refs/heads/main' && needs.build.result == 'success' && needs.publish.result != 'failure' }}
+    if: ${{ !cancelled() && (inputs.group == 'lxqt' || inputs.group == 'hatpaks') && github.ref == 'refs/heads/main' && needs.build.result == 'success' && needs.publish.result != 'failure' }}
     uses: ./.github/workflows/hatpaks.yml
     secrets: inherit
