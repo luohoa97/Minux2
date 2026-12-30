@@ -145,7 +145,7 @@ pub enum RemoteAction<'a> {
         /// Its https:// address.
         address: &'a str,
     },
-    /// Forget a repository. Programs from it stay, and get no more updates.
+    /// Forget a repository, once nothing from it is installed.
     Remove {
         /// Its name, or its https:// address.
         name: &'a str,
