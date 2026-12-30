@@ -1,0 +1,10 @@
+window
+sound
+memory
+# KDE's icons and colors, and what it has inside of its own file.
+directory /usr/share read
+directory /etc/fonts read
+# Clips, projects and finished videos are what you pick, and it sees nothing else of yours.
+picker
+# Or the project or video that you open it with.
+arguments kdenlive: write

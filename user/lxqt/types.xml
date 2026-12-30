@@ -6,6 +6,12 @@
     <generic-icon name="package-x-generic"/>
     <glob pattern="*.hatpak"/>
   </mime-type>
+  <mime-type type="application/x-kdenlive">
+    <comment>Kdenlive project</comment>
+    <sub-class-of type="application/xml"/>
+    <generic-icon name="video-x-generic"/>
+    <glob pattern="*.kdenlive"/>
+  </mime-type>
   <mime-type type="text/plain">
     <glob pattern="*.inf"/>
     <glob pattern="*.ini"/>

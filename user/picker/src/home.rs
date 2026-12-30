@@ -87,10 +87,14 @@ impl Home {
             Old::Empty => flags::TRUNCATE,
             Old::Keep => 0,
         };
-        let how = flags::WRITE | flags::CREATE | old;
+        // A grant can't have more rights than what it's made from.
+        let (read, rights) = match and_read {
+            true => (flags::READ, rights::READ | rights::WRITE),
+            false => (0, rights::WRITE),
+        };
+        let how = flags::WRITE | flags::CREATE | read | old;
         let open = self.files.open(self.top, path.as_bytes(), how)?;
-        let read = if and_read { rights::READ } else { 0 };
-        let grant = self.files.share(open, rights::WRITE | read);
+        let grant = self.files.share(open, rights);
         self.files.close(open)?;
         grant
     }
