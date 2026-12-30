@@ -655,7 +655,7 @@ One that came with a program is called like the end of its address. `hatpak remo
 
 - In LXQt, a double click on a `.hatpak` does the same. A small window shows the program's icon, who signed it and where it says it's from, and installs it after one more click. It only draws: `hatpak show` reads the file and `hatpak install` does the rest, so both ways check the same things. The window can read that one file of yours, and nothing else.
 - `install` shows which program it is and where it and its updates come from, and asks if you want that. It doesn't ask about permissions. The [permission prompt](#permissions) does that when the program first reaches for something, as for any downloaded program.
-- An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, and saves things in its own directory below `~/Programs`, which stays the same after an update. `remove` leaves that directory alone.
+- An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, with `/app/share` first in `XDG_DATA_DIRS`, and saves things in its own directory below `~/Programs`, which stays the same after an update. `remove` leaves that directory alone.
 - Every hatpak is signed. The first install remembers the key, and after that only the same key can update the program. An older version than the installed one is refused.
 - The first key is taken on trust, like the first time with SSH: `install` can't know if the address you were given is the right one.
 - A repository only updates programs with its own key, and it can't go back to an older list than you have seen.

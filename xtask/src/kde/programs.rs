@@ -441,10 +441,15 @@ impl Build {
         }
         let usr = self.tree.join("usr");
         // With the time of the program, so that nobody strips it again.
-        let mut copy = std::process::Command::new("cp");
-        copy.arg("-p");
-        copy.arg(usr.join("bin").join(name)).arg(to.join("bin"));
-        crate::check(&mut copy)?;
+        let mut keep = std::process::Command::new("cp");
+        keep.arg("-p");
+        keep.arg(usr.join("bin").join(name)).arg(to.join("bin"));
+        crate::check(&mut keep)?;
+        // It finds this through `XDG_DATA_DIRS`.
+        let own = usr.join("share").join(name);
+        if own.exists() {
+            copy(&own, &to.join("share").join(name))?;
+        }
         fs::copy(
             self.sources.join(name).join(program.icon),
             to.join(format!("share/icons/{name}.png")),
