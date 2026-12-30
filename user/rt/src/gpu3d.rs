@@ -35,12 +35,23 @@ use crate::{
 use abi::{Error, FRAME_SIZE, access, kind, rights};
 use core::num::NonZeroU32;
 
+// A program that didn't come with the system gets a capability to connect from
+// [`for_download`]. It can do the same with that, but the card only gives it memory that is
+// clean, and not all of it, so that the others have some too.
+
 /// The badge of a capability to connect. Init's own badges are small numbers.
 pub const MAY_DRAW: u64 = 1 << 62;
 
 /// Only with [`MAY_DRAW`]. Takes a notification, and returns a connection. The words are the
 /// [`Kind`] of the card.
 pub const CONNECT: u64 = 1;
+
+/// Only with [`MAY_DRAW`]. Returns a capability that can only [`CONNECT`], for one downloaded
+/// program. There is none if the card can't keep it apart from the others.
+pub const FOR_DOWNLOAD: u64 = 2;
+
+/// Marks the badge of such a capability, unless one of the marks above it is there too.
+pub const DOWNLOAD: u64 = 1 << 60;
 
 // The others are for connections.
 
@@ -108,7 +119,7 @@ pub enum Failure {
     /// This computer has no card with 3D commands.
     NoCard,
     Busy,
-    /// The driver restarted, or it doesn't let this program do that.
+    /// The driver restarted, the program has too much, or it doesn't let this program do that.
     Refused,
     Kernel(Error),
 }
@@ -439,6 +450,12 @@ impl Gpu {
             Err(error) => Err(error),
         }
     }
+}
+
+/// Returns a capability to connect that is for one downloaded program.
+pub fn for_download(may_draw: Endpoint) -> Result<u64, Failure> {
+    let (_, only) = call(may_draw, FOR_DOWNLOAD, [0; 4], None)?;
+    only.ok_or(Failure::Refused)
 }
 
 /// Lets whoever got `ticket` from [`EXPECT`] use a resource that was handed over.
