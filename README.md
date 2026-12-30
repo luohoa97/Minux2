@@ -80,6 +80,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/portal/` | Answers programs that ask for files over D-Bus, as they do on Linux, with the file picker |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
+| `recipes/` | How to build more programs, each on its own, for any distro. [Its README](recipes/README.md) says how to add one. `xtask/src/recipes.rs` builds them |
 | `examples/rust/` | A small program in Rust, to start your own from. `xtask/src/toolchain.rs` has the target |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
@@ -164,6 +165,13 @@ Each proof starts from any valid state and shows that one operation is correct a
 | Making an object only takes unused frames from its own region | 8 frames |
 | Resetting a region destroys exactly what is in it, only if nothing outside needs it, and makes every old capability to it useless | 8 frames |
 | Any handle a program passes finds nothing, or a live object of the right kind that its table names, with the rights and badge stored there | 8 frames, 4 handles |
+| Whatever address a program uses, it reaches nothing, or memory made for programs that was mapped there, or a device, the screen or a file that was mapped there. It never reaches a page table, a thread, a table of capabilities, unused memory or the kernel's half, and can't write to what it may execute | 8 frames that objects are made of, tables of real size with any contents, all addresses |
+| Mapping, changing, moving or unmapping a page changes what that program reaches there, and nothing else that any program reaches | The same |
+| A program can only map memory with a capability to it, and only ever write there if that capability allowed it | 8 frames, 4 handles |
+| Every page and page table in an address space counts as one user of its memory, so the memory can't become something else while a page leads to it | 8 frames, tables of real size |
+| The kernel reads a program's memory only where the program could read it itself | The same |
+| What the kernel maps for itself stays out of every program's reach | The same |
+| Emptying an address space removes every page and table in it, and lets go of each exactly once | Tables with 2 entries |
 | A call only reaches a thread receiving on that endpoint, with the badge from the caller's capability | 3 threads |
 | A reply only reaches the thread that called this server, and only once | 3 threads |
 | Notification bits only reach a thread waiting for that notification, and none are lost | 3 threads |
@@ -177,7 +185,9 @@ Each proof starts from any valid state and shows that one operation is correct a
 | Sleeping, waking up and starting threads never gets a thread further ahead than a fixed limit, and a new thread is as urgent as its maker | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
-The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+
+For page tables, that leaves a few things to trust: that the CPU reads them as its manual says, which the proofs spell out in `reach` in `kcore/src/space.rs`, that `kernel` fills new tables with zeros and flushes what CPUs remember of a page before it lets go of the memory, and which addresses it takes for devices, the screen and files. A device with direct memory access can still reach all memory, so whoever drives one is trusted like the kernel.
 
 ## Easton
 
@@ -629,13 +639,14 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
 - `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. With `weston`, a distro can also bring its own list of services as `/usr/lib/minux/services`, to start more, fewer or others, and to decide what each may use. It replaces the whole list, so start from a copy of `/usr/lib/minux/services.default` in the base image. [Services](#services) has the rest. `image` and `run` refuse a list with a mistake, and say in which line it is. The list only knows programs that are part of init or in `/usr/lib/minux/boot/`.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
-- The picture behind the windows is `/usr/share/backgrounds/default.png`, on every desktop. A distro copies its own picture over it, and doesn't need to change anything else. Weston's settings, `WALLPAPER` in LXQt's service list, `/etc/xdg/pcmanfm-qt/lxqt/settings.conf` and a script of Plasma's name that file. The last two are for desktop programs that don't run yet, so they are untested.
+- Each desktop shows its own default picture behind the windows. To replace it, a distro sets `background-image` in `/etc/xdg/weston/weston.ini` for Weston, or `Wallpaper` in `/etc/xdg/pcmanfm-qt/lxqt/settings.conf` for LXQt.
 - Wallpapers are PNG files in `/usr/share/backgrounds/`, with up to about 2560x1440 pixels. One that is broken or too large leaves a plain color. Weston, its panel and its terminal can read the settings, and only the panel the wallpapers, but nothing else in `/etc` or `/usr`.
 - Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
 - `/usr/lib/minux/boot/` has the kernel and what the bootloader loads with it. The running system doesn't see `/usr/lib/minux/`.
 - Only `FROM` and `COPY` work in the `Containerfile`. `RUN` can't, because the programs in the image are for Minux and not for Linux. The image says that it's for Linux anyway, or the tools would refuse to build on it.
 - Minux has no links. A link to a file becomes a copy, which takes no more space, and a link to a directory is an error. Permissions and owners in the image are ignored.
 - Layers can be compressed with gzip, but not with zstd.
+- More programs come from [recipes](recipes/README.md), such as ripgrep. A distro lists the ones that it wants, and `cargo xtask recipes` builds them for its image.
 
 A newer image in a file with the same name becomes a new version on the same disk, `target/images/distro-example.img`, with the older ones still in the boot menu. Each distro also has its own `/var` and changes to `/etc`, on `disk-example.img` in this directory.
 
@@ -777,6 +788,7 @@ Minux has two licenses:
 
 Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 
+- A patch in `recipes/` is under the license of the program that it changes. The programs themselves aren't in this repository, and each brings its license to `/usr/share/licenses`.
 - [Fish](https://github.com/fish-shell/fish-shell/blob/4.10.0/COPYING) is under the GPL 2 only, and so is our change to it in `user/fish/minux.patch`. It's a program of its own, and only the parts of Minux with the MIT license are built into it.
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
@@ -804,5 +816,6 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [libjpeg-turbo](user/libjpeg/source/LICENSE.md) has the license of the Independent JPEG Group and the 3-clause BSD license. This software is based in part on the work of the Independent JPEG Group.
 - [curl](user/curl/source/COPYING) has its own license, much like the MIT one.
 - [libdbus](user/dbus/LICENSE) has the Academic Free License 2.1 or the GPL, version 2 or later, whichever you choose. What we added to it is under the same.
+- Plasma's wallpaper, [Waterfall](user/kde/files/usr/share/wallpapers/Next/metadata.json) by Krystian Zajdel, scaled down here to 1920x1080, is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 - The [list of trusted certificates](image/usr/share/certificates/README) is Mozilla's, under the Mozilla Public License 2.0.
 - For Doom and its data, see [Doom](#doom).

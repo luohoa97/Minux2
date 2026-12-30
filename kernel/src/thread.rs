@@ -11,7 +11,7 @@ use crate::{
     cpu::{self, FpuState},
     ipc,
     memory::Memory,
-    paging::{self, Access, AddressSpace, MapError},
+    paging::{self, KernelSpace},
     process,
     smp::{self, MAX_CPUS},
     timer,
@@ -23,6 +23,7 @@ use kcore::{
     frame::{FRAME_SIZE, Frame},
     ipc::Notifier,
     object::{ObjectId, THREAD_FRAMES},
+    paging::{KernelAccess, MapError, is_user_address},
     schedule::{Schedule, Urgency},
 };
 
@@ -242,7 +243,7 @@ pub fn prepare_stacks(memory: &mut Memory) -> Result<(), SpawnError> {
     for place in (STACKS..stack_top(SLOTS - 1)).step_by(TABLE as usize) {
         // The first page is a guard page, and all others here can't be in use yet either,
         // except for the main thread's. The table stays.
-        let result = memory.map_new_page(place, Access::Read);
+        let result = memory.map_new_page(place, KernelAccess::Read);
         result.map_err(|_| SpawnError::OutOfMemory)?;
         // SAFETY: nothing uses it.
         unsafe { memory.unmap_and_free(place) };
@@ -451,14 +452,14 @@ pub fn free_slot() -> Option<usize> {
 }
 
 /// Gives a slot to a new thread object, and maps the object as its stack.
-pub fn create(kernel: &mut AddressSpace, slot: usize, object: ObjectId) {
+pub fn create(kernel: &mut KernelSpace, slot: usize, object: ObjectId) {
     assert!(threads()[slot].state == State::Empty);
     for page in 0..STACK_PAGES {
         let frame = Frame::number(object.frame().index() + page as usize);
         let address = stack_bottom(slot) + page * FRAME_SIZE;
         // SAFETY: the object's frames are for this alone. `prepare_stacks` made sure that
         // there is a page table.
-        unsafe { kernel.map_with_tables(address, frame, Access::ReadWrite) }
+        unsafe { kernel.map_with_tables(address, frame, KernelAccess::ReadWrite) }
             .expect("mapping a kernel stack");
     }
     let new = Thread {
@@ -472,7 +473,7 @@ pub fn create(kernel: &mut AddressSpace, slot: usize, object: ObjectId) {
 
 /// Removes a thread, whatever it is doing, also on another CPU. Returns the program,
 /// whose objects it used, if it was started.
-pub fn destroy(kernel: &mut AddressSpace, object: ObjectId) -> Option<Program> {
+pub fn destroy(kernel: &mut KernelSpace, object: ObjectId) -> Option<Program> {
     let slot = find(object)?;
     assert!(slot != current(), "a thread can't destroy itself");
     if threads()[slot].state == State::Running {
@@ -572,7 +573,7 @@ pub fn flush_space(space: ObjectId) {
 
 /// Sets the current thread's `fs` base.
 pub fn set_thread_pointer(address: u64) -> Result<(), Error> {
-    if !paging::is_user_address(address) {
+    if !is_user_address(address) {
         return Err(Error::BadArgument);
     }
     threads()[current()].thread_pointer = address;
@@ -582,7 +583,7 @@ pub fn set_thread_pointer(address: u64) -> Result<(), Error> {
 
 /// Lets the current thread handle its own page faults. See [`abi::ON_FAULT`].
 pub fn on_fault(entry: u64, stack: u64) -> Result<(), Error> {
-    if !paging::is_user_address(entry) || !paging::is_user_address(stack) {
+    if !is_user_address(entry) || !is_user_address(stack) {
         return Err(Error::BadArgument);
     }
     threads()[current()].on_fault = (entry != 0).then_some((entry, stack));
@@ -704,7 +705,8 @@ pub fn program_of(slot: usize) -> Program {
 fn map_stack(memory: &mut Memory, slot: usize) -> Result<(), MapError> {
     let bottom = stack_bottom(slot);
     for page in 0..STACK_PAGES {
-        if let Err(error) = memory.map_new_page(bottom + page * FRAME_SIZE, Access::ReadWrite) {
+        if let Err(error) = memory.map_new_page(bottom + page * FRAME_SIZE, KernelAccess::ReadWrite)
+        {
             for mapped in 0..page {
                 // SAFETY: this function just mapped the page, and nothing uses it.
                 unsafe { memory.unmap_and_free(bottom + mapped * FRAME_SIZE) };
