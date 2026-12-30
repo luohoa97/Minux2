@@ -2032,7 +2032,7 @@ pub const WITH_FILES: &[Service] = &[
     Service {
         name: "reader",
         argument: 8,
-        frames: 128,
+        frames: 160,
         uses: USES_FILES,
         extras: &[
             Extra::Log,
