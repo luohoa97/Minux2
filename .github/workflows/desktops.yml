@@ -32,6 +32,9 @@ jobs:
           mkdir -p "target/prebuilt/$name" /tmp/vm
           tar -xf "$(find /tmp/kde/build -name '*.tar.xz')" -C "target/prebuilt/$name"
           ls "target/prebuilt/$name"
+          mkdir -p target/kde/breeze
+          tar -xf /tmp/kde/sources/*-breeze_*.orig.tar.xz -C target/kde/breeze --strip-components=1
+          ls -d target/kde/breeze/cursors/Breeze/Breeze
       - env:
           MINUX_COMPILE: never
         timeout-minutes: 15

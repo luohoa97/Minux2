@@ -9,6 +9,8 @@ directory /etc/xdg
 directory /etc/fonts
 # It's the file manager.
 directory ~
+# Hidden directories don't come with that. The same trash as Plasma's.
+directory ~/.local/share/Trash
 # Each window has a name below this one.
 bus own org.kde.dolphin
 bus own org.kde.dolphin.*
