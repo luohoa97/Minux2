@@ -8,14 +8,14 @@ Programs can only use what they hold a capability for. That includes memory, I/O
 
 ## Run it
 
-You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `curl`, `tar` with `xz`, `git`, and `cc` to link programs for your own computer. All C and C++ code for Minux is compiled by one fixed version of Clang, which the first build downloads into `target/` (about 80 MB). It's for x86-64 Linux. Elsewhere, or to try another version, set `MINUX_LLVM` to a directory with LLVM's `bin/clang`, `bin/llvm-ar` and `bin/ld.lld`, and with libc++ for labwc.
+You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `curl`, `tar` with `xz`, `git`, and `cc` to link programs for your own computer. All C and C++ code for Minux is compiled by one fixed version of Clang, which the first build downloads into `target/` (about 80 MB). It's for x86-64 Linux. Elsewhere, or to try another version, set `MINUX_LLVM` to a directory with LLVM's `bin/clang`, `bin/llvm-ar` and `bin/ld.lld`, and with libc++ for labwc. With `swtpm`, Minux also gets [a TPM](#the-tpm).
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
 cargo xtask run --gpu # programs can draw on your GPU, see below
 cargo xtask run lxqt # with LXQt instead of Weston, see below
 cargo xtask run kde # with KDE's Plasma and Dolphin, see below
-cargo xtask run kde --no-build # starts what the last run made, without building anything
+cargo xtask run kde --no-build # never compiles KDE: with the last finished build of it, and everything else from here
 cargo xtask run gtk  # LXQt with programs from GNOME, see below
 cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston
@@ -82,6 +82,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/updates/` | The service that checks those versions and puts them on the disk. Nothing else may change the boot menu |
 | `user/hatpak/` | The command [`hatpak`](#hatpaks), which installs programs. What the files and repositories look like is in `core/`, with unit tests that run on your computer |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
+| `user/tpm/` | The driver for the TPM, which keeps secrets for encrypted homes. What it says to the chip is in `core/`, with unit tests that run on your computer against `swtpm` |
 | `user/netcard/` | The driver for the network card, which only moves packets |
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
@@ -118,6 +119,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
 | `user/bus/` | The [bus](#the-bus), where the programs of a desktop talk to each other with D-Bus. The rules are in `core/`, with unit tests that run on your computer |
 | `user/dbus/` | libdbus 1.16.4, with which C programs and Qt use it |
+| `user/sessiond/` | [Sessiond](#power-buttons-of-desktops), which answers what desktops ask systemd-logind. What it says is in `core/`, with unit tests that run on your computer |
 | `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and can hand over one file with it or say in which directory the program starts. It gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
 | `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel, settings, notifications, file manager and runner, and the libraries for them, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
@@ -293,6 +295,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - Alt+F2 opens the runner in the middle of the screen. Type a part of a program's name and press Enter, or a calculation such as `6*7`, whose result Enter copies. The key is in labwc's `rc.xml`. The runner starts when you press it and ends when you're done, or, after a calculation, once something else is in the clipboard.
 - Labwc's keys and its menu start programs through the launcher too, so there is no service for a terminal in the list of LXQt.
 - The file manager is LXQt's `pcmanfm-qt`. It's in the menu under *Accessories*, and it also draws the wallpaper and the icons on the desktop, which are the files in `~/Desktop`. A right click on the desktop has its settings. It may read `/usr` and `/etc` and change what's in your home. It has the `launcher` line, so a double click on a `.desktop` file starts that program with that program's own needs.
+- The icon for your home is a link, so other desktops on the same disk can open it too. Once you delete it, it stays away, until you turn it on in the desktop's settings.
 - A double click on a document opens it with the program for that type, from `mimeapps.list` or *File Associations*. The file manager hands over a capability for that one file, and no path, so the program gets nothing else, and nobody can have a program open what they can't open themselves. It may change the file if both the file manager and the `arguments` line in the program's needs may. NetSurf opens no files this way yet.
 - *Open in Terminal* starts the terminal from `/etc/xdg/lxqt-qtxdg.conf`, or the one chosen in LXQt's settings, through the launcher. The file manager only says the path of the folder, and the shell can do there what every shell can.
 - In the file manager there is no trash, so *Delete* is for good, and it doesn't know how much space is free. New and removed files show up within a second or two, but a new size only after a refresh.
@@ -370,7 +373,24 @@ The programs of a desktop talk to each other with D-Bus. On other systems, every
 - Downloaded programs never get on it.
 - Programs speak the normal protocol, through libdbus in `user/dbus/`, whose source is unchanged. Underneath are calls between processes, and the socket `/var/run/bus` is only what the C library shows them.
 - `GetConnectionCredentials` says by which number the [file picker](#the-file-picker) knows a program, as `org.minux.Picker`. That comes from whoever started the program. Users and process numbers aren't in there, because nothing here depends on them.
-- Passing file descriptors, starting a program because someone calls it, and a bus for the whole system are missing.
+- Passing file descriptors and starting a program because someone calls it are missing. There is only one bus. Programs that look for the one of the whole system find the same with `DBUS_SYSTEM_BUS_ADDRESS`.
+
+### Power buttons of desktops
+
+KDE, COSMIC, GNOME and LXQt all ask systemd-logind to turn the computer off, to log out or to lock the screen. `user/sessiond/` answers to the same name, `org.freedesktop.login1`, so their buttons work without a change to each desktop. It does nothing of that itself: init turns the computer off, and the accounts service logs people out. Sessiond can only ask them for that, and who is logged in.
+
+| Asked for | What happens |
+| --- | --- |
+| `PowerOff`, `Reboot` | Init does it. `CanPowerOff` is `na` on a computer that doesn't say how to turn it off |
+| `TerminateSession`, `Terminate` | The accounts service logs the user out |
+| `Lock` | The desktop's lock screen hears the signal `Lock`. Without one, it's an error, so that nobody believes the screen is locked. Whether there is one is the `argument` in the service list |
+| `Unlock` | Always refused. Only the password unlocks, and the lock screen asks for that |
+| `Suspend`, `Hibernate` and so on | Minux can't sleep yet. `CanSuspend` is `na`, and trying it is an error |
+| `Inhibit` | An error, because the answer would be a file descriptor |
+
+A program needs the line `bus talk org.freedesktop.login1`, and then it can ask for all of these. Programs from the internet can't have it. In a service list, a program also needs `env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus`. There is always one session, `1`, while someone is logged in.
+
+A distro with a service list of its own and a desktop needs the service `sessiond` in it. `xtask/services/lxqt` has an example. For COSMIC, two things are left: its lock screen ends if `Inhibit` fails, and its settings and idle services run `loginctl` and `systemctl`.
 
 ## The file picker
 
@@ -488,12 +508,12 @@ An older `disk.img` without a journal gets one the next time Minux starts, and k
 
 ### Encrypted homes
 
-A user who gets a password with `user add` has an encrypted home. **The password is the only way in. If it's lost, so are the files**, and nobody can reset it, so write it down somewhere safe. Homes that were there before stay as they are: the first user, `me`, isn't encrypted, not even after `user password`.
+A user who gets a password with `user add` has an encrypted home. **If the password is lost, so are the files**, and nobody can reset it, so write it down somewhere safe. With [a TPM](#the-tpm), there is also a recovery key. Homes that were there before stay as they are: the first user, `me`, isn't encrypted, not even after `user password`.
 
 Each encrypted home is one file, `/var/lib/homes/NAME.luks`, with a file system of its own in it. The format is LUKS2, which Linux knows too:
 
-- A random key encrypts everything with AES-256 in XTS mode, in blocks of 4 KB. The file has this key only encrypted, with another key that Argon2id makes from the password with 64 MB of memory. So each guess at a password is expensive.
-- A new password only encrypts the same key again, and the files stay as they are. There can be more ways to unlock a home later, such as a TPM, without touching the files either.
+- A random key encrypts everything with AES-256 in XTS mode, in blocks of 4 KB. The file has this key only encrypted, with another key that Argon2id makes from the password with 64 MB of memory. So each guess at a password is expensive. With a TPM, part of that other key is in there.
+- A new password only encrypts the same key again, and the files stay as they are.
 - `user remove NAME --with-home` destroys the key first. After that, even the right password opens nothing.
 
 After a login, one more file service starts. It has only this user's home, and is the only program that gets the key. The main file service just sees encrypted blocks. When the user logs out, init ends everything of theirs, saves the home, and wipes the memory of that service.
@@ -508,12 +528,33 @@ And what it doesn't:
 - While you are logged in, your home is open for the programs that you gave it to.
 - Someone who can change the kernel or the boot files can wait for your password. Nothing checks those yet.
 - XTS hides files, but doesn't notice changes. Someone with the disk can damage files, or put back an older state of a home.
-- Someone who copied the disk while you had an old password can still open that copy with it. The same goes for a copy from before you removed the user.
+- Without a TPM, someone who copied the disk while you had an old password can still open that copy with it. The same goes for a copy from before you removed the user. With one, only the recovery key still opens such a copy.
 - The disk shows the names of the users, and how much room a home took at most. That room stays with the home when you remove files.
 - After logging out, what programs had in their windows and their memory can stay in the computer's memory until something else needs that room. No program can read it, but someone who can read the memory of the whole virtual machine can.
 - Without a random number instruction in the CPU, there are no encrypted homes.
 
-To open one on Linux while Minux isn't running:
+#### The TPM
+
+If the computer has a TPM 2.0, a new encrypted home needs it. The TPM keeps a random secret for each home, and only gives it to someone who knows the password. The password and that secret make the key together:
+
+- Argon2id makes two halves from the password. One is what the TPM wants to hear before it gives out the secret. The other never leaves the service for accounts, and is mixed with the secret. The result unlocks the home's key.
+- So nobody can guess passwords with only the disk. Someone who breaks into the TPM and has the disk still has to guess, and each guess is as expensive as without a TPM. The secret alone opens nothing.
+- The TPM counts wrong passwords, also after a restart or on another system. After 32 it refuses everyone, and forgives one every ten minutes. That comes on top of the waits in the login screen. It never deletes a secret because of wrong passwords, or anyone at the keyboard could destroy a home.
+- A new password makes a new secret, and the TPM deletes the old one. It also does that when the user is removed.
+
+**When a home first gets a TPM, `user add` or `user password` shows a recovery key, once.** Write it down on paper. If the TPM breaks, is cleared, or the disk moves to another computer, type it in place of the password, and then set a password again with `user password`. It's as good as the password and the TPM together, so keep it secret. A new password doesn't change it.
+
+A home that was encrypted before stays as it is, and gets both at the next `user password`. Without a TPM, everything works as before.
+
+`cargo xtask run` emulates a TPM if your computer has `swtpm` (package `swtpm` in Fedora, Debian and Ubuntu). What that keeps is in `disk.tpm/`, next to `disk.img`. **The two belong together: without `disk.tpm/`, only the recovery keys open the homes on that disk.** The emulated one is for trying this out and protects from nothing, because anyone who can copy the disk can copy that directory too.
+
+What it doesn't do yet: it doesn't check which system asks, so another system on the same computer can ask the TPM too, with the password. The way to the chip isn't encrypted, so someone with wires on a real one can see what it hands over, but still needs the password. And only TPMs with the interface CRB at the usual address work. With another one, everything is as without a TPM. This was only tried with the emulated one.
+
+`user/tpm/` is the driver. Only the service for accounts can call it, and only to keep, get and delete secrets.
+
+#### On Linux
+
+To open one while Minux isn't running, with the recovery key if the home has one:
 
 ```sh
 sudo mount -o loop disk.img /mnt

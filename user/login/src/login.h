@@ -17,6 +17,8 @@ enum login_answer {
 	LOGIN_FAILED,
 	/* Even the right one doesn't count for a while. */
 	LOGIN_TOO_OFTEN,
+	/* The TPM has no key for the home. */
+	LOGIN_NEEDS_RECOVERY,
 };
 
 /* Takes a moment. */

@@ -212,6 +212,10 @@ tick(struct toytimer *timer)
 			screen.message = "Too many wrong passwords. Wait a moment";
 			start(WAITS);
 			break;
+		case LOGIN_NEEDS_RECOVERY:
+			screen.message = "The TPM can't open this. Type the recovery key";
+			start(WAITS);
+			break;
 		case LOGIN_FAILED:
 			screen.message = "That didn't work. Try it again";
 			start(WAITS);
