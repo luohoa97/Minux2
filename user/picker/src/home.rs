@@ -7,6 +7,7 @@ use picker_core::Item;
 use rt::{
     Endpoint,
     files::{BUFFER_SIZE, Failure, Files, MAX_NAME, Open, entry, flags},
+    object::delete,
 };
 
 /// Where the buffer goes that this shares with the file service. Nothing else in this
@@ -109,5 +110,35 @@ impl Home {
         let grant = self.files.share(open, rights);
         self.files.close(open)?;
         grant
+    }
+
+    /// Makes two grants of what another program handed over, one with all rights that it has
+    /// there and one only to read, if it's really what is at this path.
+    pub fn check_and_share(
+        &mut self,
+        grant: Endpoint,
+        path: &str,
+    ) -> Result<(Endpoint, Endpoint), Failure> {
+        let open = self.files.adopt_from_anyone(grant)?;
+        let result = self.share_if_at(open, path);
+        self.files.close(open)?;
+        result
+    }
+
+    fn share_if_at(&mut self, open: Open, path: &str) -> Result<(Endpoint, Endpoint), Failure> {
+        let given = self.files.status(open, b"")?;
+        let there = self.files.status(self.top, path.as_bytes())?;
+        if given.number != there.number || given.rights & rights::READ == 0 {
+            return Err(Failure::NotAllowed);
+        }
+        // The service leaves out what `open` can't do.
+        let all = self.files.share(open, rights::READ | rights::WRITE)?;
+        match self.files.share(open, rights::READ) {
+            Ok(read) => Ok((all, read)),
+            Err(why) => {
+                let _ = delete(all.0);
+                Err(why)
+            }
+        }
     }
 }

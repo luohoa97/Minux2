@@ -74,6 +74,10 @@ pub const LOCK: u64 = 31;
 /// Words: what is open. Returns how many blocks of [`FRAME_SIZE`] the disk has, how many of
 /// them are free, how many files there can be, and how many more. All 0 without a disk.
 pub const ROOM: u64 = 32;
+/// Returns what the last [`ADOPT`] since [`EXPECT`] opened, plus one, or 0 if none did. Whoever
+/// got the grant from a program that it doesn't trust needs this: the grant could be an endpoint
+/// of that program, which answers what it wants.
+pub const ADOPTED: u64 = 33;
 
 /// The badge of the capability that may use [`GRANT`]. Only init has it.
 pub const ROOT: u64 = u64::MAX;

@@ -427,6 +427,16 @@ A program that wants to open or save something doesn't get your directories. It 
 - If the picker itself crashes, it starts again, but so do the shells and the browser, as with the network service.
 - In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages.
 
+### Dragging files
+
+Dropping a file on a window hands that program this one file, as if you had picked it in the file picker, and with no question: letting go there is your answer. It can also be a directory. The program finds it at its real path until it ends, and nothing else of yours.
+
+- The program that you drag from gives what it has itself, so it can't give away more than that. The compositor only carries a key to the window where you let go, and has no right to any file.
+- A window that you only drag something across gets the names of the files, as on Linux, but not the files.
+- Our [libwayland](user/libwayland/src/client.c) does this below all toolkits, so programs need no changes, only the line `picker` in their `.needs` file. With `picker read`, they can't change what they get. A program from a hatpak has it once it was linked again.
+- The picker checks that each file is really the one at the path that the other program says. So nobody can put a file where another program looks for its settings.
+- It works for what is in your own directory, and for up to 64 files at once. Copying a file and pasting it into another program doesn't hand it over yet, because any window in front can read the clipboard.
+
 ### The portal
 
 Programs for Linux often ask for files over D-Bus, from `org.freedesktop.portal.FileChooser` of [xdg-desktop-portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html). GTK 4 does that by itself. Here, `user/portal/` answers, a small program of ours, and what the user sees is the file picker.

@@ -154,6 +154,21 @@ impl Files {
         Err(Failure::NotAllowed)
     }
 
+    /// The same for a grant from a program that nobody trusts. Instead of a grant, it could be
+    /// an endpoint of its own that answers anything or nothing, so this doesn't wait long, and
+    /// asks the service itself what is open now.
+    pub fn adopt_from_anyone(&mut self, grant: Endpoint) -> Result<Open, Failure> {
+        const ANSWER_WITHIN: NonZeroU32 = NonZeroU32::new(1000).unwrap();
+        self.call(EXPECT, [0; 4])?;
+        let request = Message {
+            label: ADOPT,
+            words: [self.number, 0, 0, 0],
+        };
+        let _ = grant.call_for(request, ANSWER_WITHIN);
+        let [open, ..] = self.call(ADOPTED, [0; 4])?;
+        open.checked_sub(1).map(Open).ok_or(Failure::NotAllowed)
+    }
+
     /// Opens a path with [`flags`].
     pub fn open(&mut self, at: Open, path: &[u8], flags: u64) -> Result<Open, Failure> {
         let length = self.path(path)?;
