@@ -212,7 +212,11 @@ pub fn library() -> Result<PathBuf> {
     let archive = built(LIBRARY);
     let dir = target.join("libc");
     let library = dir.join("libc.a");
-    let hash = format!("{:x}", Sha256::digest(fs::read(&archive)?));
+    let mut hash = Sha256::new();
+    hash.update(fs::read(&archive)?);
+    // How it's made matters too.
+    hash.update(include_str!("sysroot.rs"));
+    let hash = format!("{:x}", hash.finalize());
     let made_from = dir.join("made-from");
     if fs::read_to_string(&made_from).is_ok_and(|old| old == hash) && library.exists() {
         return Ok(dir);
@@ -269,6 +273,13 @@ pub fn library() -> Result<PathBuf> {
     let object = dir.join("libc.o");
     copy("--keep-global-symbols", &shown, &whole, &hidden)?;
     copy("--redefine-syms", &renames, &hidden, &object)?;
+    // A program can bring its own version of a function, as with other C libraries. Those
+    // are many small files, and this is one.
+    check(
+        Command::new(rust_tool("rust-objcopy")?)
+            .arg("--weaken")
+            .arg(&object),
+    )?;
     if library.exists() {
         fs::remove_file(&library)?;
     }
