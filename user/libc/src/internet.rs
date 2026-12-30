@@ -14,7 +14,7 @@ use crate::{
     lock::hold,
     news,
     posix::{EINVAL, set_errno},
-    service, wants,
+    service, threads, wants,
 };
 use alloc::{boxed::Box, vec::Vec};
 use core::{
@@ -322,14 +322,22 @@ unsafe extern "C" fn connect(number: i32, address: *const Address, length: u32) 
     })
 }
 
-/// Only the end of what this side sends means anything to the service.
+/// For another computer, only the end of what this side sends means anything.
 #[unsafe(no_mangle)]
 extern "C" fn shutdown(number: i32, how: i32) -> i32 {
     let _lock = hold();
     const SHUT_RD: i32 = 0;
+    const SHUT_WR: i32 = 1;
     const SHUT_RDWR: i32 = 2;
     if !(SHUT_RD..=SHUT_RDWR).contains(&how) {
         return set_errno(EINVAL);
+    }
+    if let Ok(open) = get(number)
+        && let What::Socket(socket) = &open.what
+    {
+        socket.shut(how != SHUT_WR, how != SHUT_RD);
+        threads::changed();
+        return 0;
     }
     with_stream(number, |_, stream| {
         let stream = stream.stream()?;

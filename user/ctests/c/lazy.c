@@ -270,6 +270,32 @@ static void own(void) {
     CHECK(fails(mprotect(own_data, PAGE, RW | PROT_EXEC), EACCES));
 }
 
+#ifndef __linux__
+#define LOADED 64
+static _Alignas(PAGE) const volatile unsigned char loaded[LOADED * PAGE] = {1};
+
+/* Threads that write code need what the program was loaded with, all at the same moment. */
+static void *use_loaded(void *argument) {
+    int sum = 0;
+    minux_jit_write(1);
+    for (size_t i = 0; i < LOADED; i++) {
+        pthread_barrier_wait(&barrier);
+        sum += loaded[i * PAGE];
+    }
+    minux_jit_write(0);
+    CHECK(sum == 1);
+    return argument;
+}
+
+static void load_together(void) {
+    pthread_barrier_init(&barrier, NULL, THREADS);
+    pthread_t threads[THREADS];
+    for (size_t i = 0; i < THREADS; i++)
+        CHECK(pthread_create(&threads[i], NULL, use_loaded, NULL) == 0);
+    for (size_t i = 0; i < THREADS; i++) CHECK(pthread_join(threads[i], NULL) == 0);
+}
+#endif
+
 int test_lazy(void) {
     own();
     reserve_much();
@@ -277,6 +303,7 @@ int test_lazy(void) {
     compile();
 #ifndef __linux__
     compile_together();
+    load_together();
 #endif
     give_back();
     together();
