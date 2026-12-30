@@ -336,7 +336,7 @@ keep running
 service home
 program files
 argument 1
-frames 7300
+frames 9000
 use files files
 use accounts accounts
 user

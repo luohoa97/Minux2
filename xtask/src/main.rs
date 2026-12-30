@@ -1769,6 +1769,59 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // A new user with an encrypted home gets the whole desktop, and so does the first one again.
+    Test {
+        name: "lxqt-login",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        output: &[
+            "init: me logs out",
+            "init: bob is logged in",
+            "home: opened the one of bob",
+            "init: bob logs out",
+            "init: home finished: nobody is logged in",
+            "init: me is logged in",
+        ],
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(50, 784),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys("u s e r spc a d d spc b o b ret"),
+            Terminal(280, 157, "New password (empty for none): _"),
+            Keys("h i 1 ret"),
+            Terminal(280, 157, "The same again: _"),
+            Keys("h i 1 ret"),
+            Terminal(280, 157, "The same again:\n  @minux  > _"),
+            Keys("l o g o u t ret"),
+            // The blue button, once it stopped moving. The other user is the second one.
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("right"),
+            Pixel(655, 303, 0xcc_6b_3d),
+            Keys("h i 1 ret"),
+            // The panel, and the home folder on the desktop.
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(50, 784),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys("p w d ret"),
+            Terminal(280, 157, "\n/var/home/bob\n"),
+            Keys("l o g o u t ret"),
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("ret"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // The file manager draws the desktop, and sees new files without being told.
     Test {
         name: "lxqt-desktop",
@@ -1893,6 +1946,56 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // One of our own programs that isn't in the image, from its file to playing it.
+    Test {
+        name: "lxqt-gottet",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash g o t t e t dot h a t p a k ret",
+            ),
+            Terminal(280, 157, "Installed gottet 1.2.8. Type gottet to start it"),
+            // The panel looks for new programs about once a second.
+            Pause(5000),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(386, 394),
+            Button(true),
+            Button(false),
+            Pixel(470, 394, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Log("launcher: started gottet"),
+            // It asks for nothing. The message is over the empty board until the game starts.
+            Pixel(500, 425, 0xc8_c8_c8),
+            Point(575, 500),
+            Button(true),
+            Button(false),
+            Keys("left left spc right right spc spc"),
+            Pixel(500, 425, 0x00_00_00),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // A program that the user installs is in the menu right away, and an update keeps what the
     // user allowed.
     Test {
@@ -1983,13 +2086,12 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            // Among the games, it's between two that were there before.
+            // Among the games, it's the first.
             Point(386, 394),
             Button(true),
             Button(false),
             Pixel(470, 394, 0x3c_8c_e6),
-            Pixel(55, 349, 0x43_43_43),
-            Point(80, 317),
+            Point(80, 284),
             Button(true),
             Button(false),
             // It asks for the internet only when it uses that.
@@ -4161,6 +4263,22 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // The user hears about it at the login screen, and isn't stuck without a desktop.
+        name: "home-cannot-start",
+        options: "exit argument=72",
+        exit: 0,
+        output: &[
+            "init: eve is logged in",
+            "init: home can't start: Kernel(OutOfMemory)",
+            "init: eve logs out",
+            "init: restarting accounts: the user has to log in again",
+            "home-demo: the home can't open",
+        ],
+        steps: &[Log("home-demo: the home can't open"), Quit],
+        disk: true,
+        ..Test::DEFAULT
+    },
+    Test {
         // Nothing of it can be read on the disk, and no key stays after logging out.
         name: "home-encrypted",
         options: "exit argument=70",
@@ -4775,55 +4893,67 @@ const TESTS: &[Test] = &[
 
 fn main() -> ExitCode {
     let Cli { task, cores } = Cli::parse();
-    let result =
-        match task {
-            Task::Build => normal_image("minux", WESTON_OPTIONS)
-                .map(|(disk, _)| println!("{}", disk.display())),
-            Task::Run { what, gpu } => match what {
-                What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Qt) => run_qt((cores, gpu)),
-                What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
-                    run_desktop(&mode, (cores, gpu))
-                }
-                What::Image(file) => run_distro(&file, (cores, gpu)),
-            },
-            Task::Base => base(),
-            Task::Image { file } => {
-                distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
+    let result = match task {
+        Task::Build => {
+            normal_image("minux", WESTON_OPTIONS).map(|(disk, _)| println!("{}", disk.display()))
+        }
+        Task::Run { what, gpu } => match what {
+            What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Qt) => run_qt((cores, gpu)),
+            What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
+                run_desktop(&mode, (cores, gpu))
             }
-            Task::Key { file } => keys::create(&file).map(|public| {
-                println!(
-                    "{} is the private key. Keep it safe, and never share it.",
-                    file.display()
-                );
-                println!("{} goes into the image.", public.display());
-            }),
-            Task::Sign { file, key } => {
-                sign_distro(&file, &key).map(|path| println!("{}", path.display()))
-            }
-            Task::Hatpak { directory, key } => {
-                hatpak::pack(&directory, &key).map(|path| println!("{}", path.display()))
-            }
-            Task::Repository {
-                directory,
-                key,
-                title,
-            } => hatpak::repository(&directory, &key, &title)
-                .map(|path| println!("{}", path.display())),
-            Task::Gtk => gtk::build(),
-            Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
-            Task::Toolchain => sysroot::archive()
-                .and_then(|()| toolchain::make())
-                .map(|path| println!("{}", path.display())),
-            Task::Test { name } => test(&name, cores),
-            Task::Verify => verify(),
-            Task::Completions => cli::completions(&mut std::io::stdout()),
-        };
+            What::Image(file) => run_distro(&file, (cores, gpu)),
+        },
+        Task::Base => base(),
+        Task::Image { file } => {
+            distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
+        }
+        Task::Key { file } => keys::create(&file).map(|public| {
+            println!(
+                "{} is the private key. Keep it safe, and never share it.",
+                file.display()
+            );
+            println!("{} goes into the image.", public.display());
+        }),
+        Task::Sign { file, key } => {
+            sign_distro(&file, &key).map(|path| println!("{}", path.display()))
+        }
+        Task::Hatpak { directory, key } => {
+            hatpak::pack(&directory, &key).map(|path| println!("{}", path.display()))
+        }
+        Task::Repository {
+            directory,
+            key,
+            title,
+            elsewhere,
+        } => hatpak::repository(
+            &directory,
+            &key,
+            &title,
+            hatpak::elsewhere(&elsewhere).as_ref(),
+        )
+        .map(|path| println!("{}", path.display())),
+        Task::Publish {
+            directory,
+            key,
+            elsewhere,
+        } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
+            .map(|path| println!("{}", path.display())),
+        Task::Gtk => gtk::build(),
+        Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
+        Task::Toolchain => sysroot::archive()
+            .and_then(|()| toolchain::make())
+            .map(|path| println!("{}", path.display())),
+        Task::Test { name } => test(&name, cores),
+        Task::Verify => verify(),
+        Task::Completions => cli::completions(&mut std::io::stdout()),
+    };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -5342,7 +5472,12 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
     make_system_disk(doom)?;
     if tests.iter().any(|test| test.hatpaks) {
         let (fish, snake) = (fs::read(built("fish"))?, fs::read(built("snake"))?);
-        internet::add_files(hatpak::for_tests(&fish, &snake)?);
+        let mut files = hatpak::for_tests(&fish, &snake)?;
+        // That one needs Qt.
+        if tests.iter().any(|test| test.name == "lxqt-gottet") {
+            files.push(hatpak::own_for_tests("gottet")?);
+        }
+        internet::add_files(files);
     }
     let isos = tests
         .iter()
@@ -6177,8 +6312,61 @@ fn build_guest(blood: bool, doom: bool, more: &[&str]) -> Result<()> {
     if has_fish {
         fish::build()?;
     }
+    let mut new = [EMBEDDED, more].concat();
+    // Those that Cargo just built with the others, so they are there and not from before.
+    new.retain(|name| *name != "fish");
+    for (list, text) in [
+        (
+            "user/init/weston.services",
+            include_str!("../../user/init/weston.services"),
+        ),
+        ("xtask/services/lxqt", lxqt::SERVICES),
+        ("xtask/services/kde", kde::SERVICES),
+    ] {
+        check_memory(list, text, &new)?;
+    }
     // These have some of the others inside.
     build(&[&["kernel"], FIRST_PROGRAMS].concat())
+}
+
+/// Whether each service with one of these programs has the memory to start. Otherwise, a program
+/// that grew only shows at boot, and only with that list.
+fn check_memory(list: &str, text: &str, programs: &[&str]) -> Result<()> {
+    let mut storage = service_list::Storage::new();
+    let services = service_list::parse(text, &mut storage)
+        .map_err(|problem| format!("{list} has a mistake in {problem}"))?;
+    for service in services {
+        let Some(program) = service.loaded.filter(|name| programs.contains(name)) else {
+            continue;
+        };
+        let file = fs::read(built(program))?;
+        let needed = frames_needed(&file, service).ok_or(format!("{program} isn't a program"))?;
+        if service.frames < needed {
+            let (name, frames) = (service.name, service.frames);
+            return Err(format!(
+                "{list}: {name} has {frames} frames, and needs at least {needed} to start"
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// What init takes from a service's memory to start it, at least. Nothing if this is no program.
+fn frames_needed(file: &[u8], service: &service_list::Service) -> Option<u64> {
+    /// The stack, and what `Child::load` in `user/rt` makes for each program.
+    const FOR_EACH: u64 = 16 + 23;
+    let elf = elf::Elf::parse(file).ok()?;
+    let sizes = elf.segments().map(|segment| {
+        let pages = segment.pages();
+        (pages.end - pages.start).div_ceil(abi::FRAME_SIZE)
+    });
+    let pages: u64 = sizes.sum();
+    let regions = service.extras.iter().map(|extra| match extra {
+        service_list::Extra::Memory(frames) => *frames,
+        _ => 0,
+    });
+    Some(pages + pages / 512 + FOR_EACH + regions.sum::<u64>())
 }
 
 fn build(packages: &[&str]) -> Result<()> {
