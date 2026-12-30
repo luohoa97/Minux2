@@ -50,4 +50,4 @@ jobs:
           wait $test || true
           tail -5 /tmp/disk.log
           df -h /tmp | tail -1
-          SKIP=1 timeout 600 bash .github/try/try.sh
+          timeout 600 bash .github/try/try.sh
