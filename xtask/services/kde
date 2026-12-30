@@ -23,7 +23,7 @@ program kwin_wayland
 # The panel may place itself at the edge of the screen (1), and see and control windows (2).
 argument caller ps2
 # In front of everything, and nobody else can answer.
-prompts ask-permission
+prompts ask-window
 allow plasmashell 3
 # In front of the panel.
 allow logout-prompt 1
@@ -420,23 +420,65 @@ calls ask-permission
 pool
 keep answering-slowly
 
+# Asks whether a program may do something. KDE draws the question, see `ask-window`.
 service ask-permission
 program ask-permission
 frames 1600
-use compositor compositor
+use bus bus
 use files files
 use memory memory
 use accounts accounts
 user
-env XDG_RUNTIME_DIR /var/run
 space
 memory 64
 log
-directory /usr/share/fonts read
-directory /etc/fonts read
 pool
 confirm
+bus talk org.freedesktop.impl.portal.desktop.kde.questions
 keep answering-slowly
+
+# KDE's own window for these questions. The compositor keeps it in front of everything. It sees
+# nobody's files, and only `ask-permission` can call it and hear the answer.
+service ask-window
+program file-window
+frames 40000
+use compositor compositor
+use bus bus
+use files files
+use memory memory
+user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env XDG_CONFIG_HOME ~/.config/ask-window
+env XDG_CACHE_HOME ~/.cache/ask-window
+env XDG_DATA_HOME ~/.local/ask-window/share
+env XDG_STATE_HOME ~/.local/ask-window/state
+env QT_LOGGING_RULES kf.svg*.warning=false
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
+env LOG_NAME ask-window
+env MINUX_ASKS_AS org.freedesktop.impl.portal.desktop.kde.questions
+window
+space
+memory 256
+pool
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+directory ~/.config/ask-window write
+directory ~/.cache/ask-window write
+directory ~/.local/ask-window write
+bus own org.freedesktop.impl.portal.desktop.kde.questions
+keep running
 
 service bus
 program bus

@@ -17,13 +17,6 @@
 #define BUTTON 130
 #define BUTTON_HEIGHT 34
 #define ROUND 12
-#define FIELD_HEIGHT 36
-/* The line below the field, which says what was wrong. */
-#define MESSAGE_HEIGHT 22
-
-/* A password can't be longer, see `MAX_PASSWORD` in Rust. */
-#define MAX_PASSWORD 256
-
 /* How often to look for calls from other programs, in milliseconds. */
 #define LOOK_EVERY 50
 
@@ -48,12 +41,6 @@ static struct {
 	/* The button that Enter presses. */
 	enum prompt_answer selected;
 	struct rectangle deny, allow;
-	bool needs_password;
-	char password[MAX_PASSWORD + 1];
-	int length;
-	const char *message;
-	/* It gets checked once the screen shows that. */
-	bool checks;
 } screen;
 
 static uint64_t
@@ -208,45 +195,11 @@ draw_question(cairo_t *cairo, double x, double y, bool draws)
 }
 
 static void
-draw_password(cairo_t *cairo, double x, double y)
-{
-	const double width = WIDTH - 2 * GAP;
-	int dots = 0;
-
-	round_box(cairo, x, y, width, FIELD_HEIGHT, 7);
-	cairo_set_source_rgb(cairo, 1, 1, 1);
-	cairo_fill_preserve(cairo);
-	cairo_set_source_rgb(cairo, 0.72, 0.72, 0.74);
-	cairo_set_line_width(cairo, 1);
-	cairo_stroke(cairo);
-	for (int i = 0; i < screen.length; i++)
-		dots += (screen.password[i] & 0xc0) != 0x80;
-	/* More don't fit, and nobody counts them. */
-	if (dots > 32)
-		dots = 32;
-	cairo_set_source_rgb(cairo, 0.1, 0.1, 0.1);
-	for (int i = 0; i < dots; i++) {
-		cairo_new_sub_path(cairo);
-		cairo_arc(cairo, x + 16 + i * 13, y + FIELD_HEIGHT / 2.0, 4, 0, 6.283185307179586);
-	}
-	cairo_fill(cairo);
-	font(cairo, 14, false);
-	if (dots == 0) {
-		cairo_set_source_rgb(cairo, 0.5, 0.5, 0.5);
-		cairo_move_to(cairo, x + 12, y + 23);
-		cairo_show_text(cairo, "Your password");
-	}
-	cairo_set_source_rgb(cairo, 0.7, 0.15, 0.1);
-	cairo_move_to(cairo, x, y + FIELD_HEIGHT + 19);
-	cairo_show_text(cairo, screen.message);
-}
-
-static void
 redraw_handler(struct widget *widget, void *data)
 {
 	cairo_t *cairo = widget_cairo_create(widget);
 	struct rectangle all;
-	double height, bottom;
+	double height;
 	int x, y;
 
 	widget_get_allocation(widget, &all);
@@ -260,16 +213,12 @@ redraw_handler(struct widget *widget, void *data)
 	cairo_restore(cairo);
 
 	height = draw_question(cairo, 0, 0, false) + GAP + BUTTON_HEIGHT + 2 * GAP;
-	if (screen.needs_password)
-		height += 12 + FIELD_HEIGHT + MESSAGE_HEIGHT;
 	x = (all.width - WIDTH) / 2;
 	y = (all.height - (int)height) / 2;
 	round_box(cairo, x, y, WIDTH, (int)height, ROUND);
 	cairo_set_source_rgb(cairo, 0.96, 0.96, 0.96);
 	cairo_fill(cairo);
-	bottom = draw_question(cairo, x + GAP, y + GAP, true);
-	if (screen.needs_password)
-		draw_password(cairo, x + GAP, bottom + 12);
+	draw_question(cairo, x + GAP, y + GAP, true);
 
 	screen.allow = (struct rectangle){ x + WIDTH - GAP - BUTTON,
 					   y + (int)height - GAP - BUTTON_HEIGHT, BUTTON,
@@ -278,7 +227,7 @@ redraw_handler(struct widget *widget, void *data)
 	screen.deny.x -= BUTTON + 12;
 	font(cairo, 14, false);
 	button(cairo, screen.deny, "Don't Allow", screen.selected == PROMPT_DENY);
-	button(cairo, screen.allow, screen.checks ? "Checking..." : "Allow", screen.selected == PROMPT_ALLOW);
+	button(cairo, screen.allow, "Allow", screen.selected == PROMPT_ALLOW);
 	cairo_destroy(cairo);
 	if (!screen.since)
 		screen.since = now();
@@ -287,103 +236,18 @@ redraw_handler(struct widget *widget, void *data)
 /* What someone does. */
 
 static void
-forget_password(void)
-{
-	/* The compiler could leave out a simple `memset`. */
-	volatile char *password = screen.password;
-
-	for (int i = 0; i < MAX_PASSWORD; i++)
-		password[i] = 0;
-	screen.length = 0;
-}
-
-static void
 answer(enum prompt_answer answer)
 {
 	if (!screen.works && answer != PROMPT_LATER)
 		return;
-	if (answer == PROMPT_ALLOW) {
-		if (screen.needs_password && screen.length == 0)
-			return;
-		screen.checks = true;
-		widget_schedule_redraw(screen.widget);
-		return;
-	}
 	prompt_answer(answer);
 	display_exit(screen.display);
-}
-
-static void
-check(void)
-{
-	enum prompt_check result = prompt_check(screen.password);
-
-	forget_password();
-	screen.checks = false;
-	switch (result) {
-	case PROMPT_RIGHT:
-		prompt_answer(PROMPT_ALLOW);
-		display_exit(screen.display);
-		return;
-	case PROMPT_WRONG:
-		screen.message = "Wrong password";
-		break;
-	case PROMPT_TOO_OFTEN:
-		screen.message = "Too many wrong passwords. Wait a moment";
-		break;
-	case PROMPT_FAILED:
-		/* Without a field, there is no place to say so, and nothing to try again. */
-		if (!screen.needs_password) {
-			prompt_answer(PROMPT_LATER);
-			display_exit(screen.display);
-			return;
-		}
-		screen.message = "That didn't work. Try it again";
-		break;
-	}
-	widget_schedule_redraw(screen.widget);
-}
-
-/* Returns whether the key was for the password. */
-static bool
-type(struct input *input, uint32_t symbol)
-{
-	char text[8];
-	int length;
-
-	if (symbol == XKB_KEY_BackSpace) {
-		while (screen.length > 0) {
-			char last = screen.password[--screen.length];
-
-			screen.password[screen.length] = 0;
-			/* All bytes of one letter. */
-			if ((last & 0xc0) != 0x80)
-				break;
-		}
-		return true;
-	}
-	if (input_get_modifiers(input) & (MOD_CONTROL_MASK | MOD_ALT_MASK))
-		return false;
-	length = xkb_keysym_to_utf8(symbol, text, sizeof text) - 1;
-	if (length <= 0 || (unsigned char)text[0] < ' ' || screen.length + length > MAX_PASSWORD)
-		return false;
-	memcpy(screen.password + screen.length, text, length);
-	screen.length += length;
-	screen.message = "";
-	return true;
 }
 
 static void
 key_handler(struct window *window, struct input *input, uint32_t time, uint32_t key,
 	    uint32_t symbol, enum wl_keyboard_key_state state, void *data)
 {
-	/* A key that someone holds only repeats for the password. */
-	if (state == WL_KEYBOARD_KEY_STATE_RELEASED || screen.checks)
-		return;
-	if (screen.needs_password && screen.works && type(input, symbol)) {
-		widget_schedule_redraw(screen.widget);
-		return;
-	}
 	if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
 		return;
 	switch (symbol) {
@@ -417,7 +281,7 @@ button_handler(struct widget *widget, struct input *input, uint32_t time, uint32
 {
 	int x, y;
 
-	if (button != BTN_LEFT || state != WL_POINTER_BUTTON_STATE_PRESSED || screen.checks)
+	if (button != BTN_LEFT || state != WL_POINTER_BUTTON_STATE_PRESSED)
 		return;
 	input_get_position(input, &x, &y);
 	if (is_in(screen.allow, x, y))
@@ -446,12 +310,6 @@ look(struct toytimer *timer)
 	if (prompt_is_over()) {
 		display_exit(screen.display);
 		return;
-	}
-	/* By now the screen says so. */
-	if (screen.checks) {
-		check();
-		if (prompt_is_over())
-			return;
 	}
 	if (!screen.works && screen.since && now() - screen.since >= THINK) {
 		screen.works = true;
@@ -548,11 +406,6 @@ prompt_show(void)
 	bool is_ready;
 
 	memset(&screen, 0, sizeof screen);
-	screen.message = "";
-	screen.needs_password = prompt_needs_password();
-	/* Enter after the password means that they want it. */
-	if (screen.needs_password)
-		screen.selected = PROMPT_ALLOW;
 	/* A new connection each time, so that there is none while there is no question. */
 	screen.display = display_create(&count, arguments);
 	if (screen.display == NULL)
@@ -565,6 +418,5 @@ prompt_show(void)
 	if (screen.prompt)
 		minux_prompt_v1_destroy(screen.prompt);
 	display_destroy(screen.display);
-	forget_password();
 	return is_ready;
 }

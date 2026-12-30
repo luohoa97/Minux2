@@ -12,8 +12,8 @@ bench = false
 
 [dependencies]
 abi = { path = "../../abi" }
-bus-core = { path = "../bus/core" }
 cairo = { path = "../cairo" }
+desktop-window = { path = "../desktop-window" }
 fontconfig = { path = "../fontconfig" }
 minux-libc = { path = "../libc" }
 libwayland = { path = "../libwayland" }

@@ -14,6 +14,7 @@
 
 extern crate alloc;
 
+pub mod desktop;
 mod login;
 mod rules;
 #[cfg(test)]

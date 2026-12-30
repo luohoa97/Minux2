@@ -73,6 +73,18 @@ index fbd3882..15e63c4 100644
  add_subdirectory(src)
  add_subdirectory(autotests)
  
+diff --git a/src/AccessDialog.qml b/src/AccessDialog.qml
+index 62b716d..a0c14ad 100644
+--- a/src/AccessDialog.qml
++++ b/src/AccessDialog.qml
+@@ -23,6 +23,7 @@ PortalDialog {
+         spacing: Kirigami.Units.smallSpacing
+         QQC2.Label {
+             id: bodyLabel
++            textFormat: root.careful ? Text.PlainText : Text.AutoText
+             Layout.fillWidth: true
+             wrapMode: Text.WordWrap
+         }
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index 5a455b5..165d098 100644
 --- a/src/CMakeLists.txt
@@ -451,7 +463,7 @@ index 5a455b5..165d098 100644
  
 +install(TARGETS xdg-desktop-portal-kde DESTINATION ${KDE_INSTALL_BINDIR})
 diff --git a/src/PortalDialog.qml b/src/PortalDialog.qml
-index a05a893..c3f09e7 100644
+index a05a893..aaaaf8a 100644
 --- a/src/PortalDialog.qml
 +++ b/src/PortalDialog.qml
 @@ -11,7 +11,6 @@ import QtQuick.Controls as QQC2
@@ -462,7 +474,70 @@ index a05a893..c3f09e7 100644
  
  Kirigami.AbstractApplicationWindow {
      id: root
-@@ -163,18 +162,6 @@ Kirigami.AbstractApplicationWindow {
+@@ -80,6 +79,24 @@ Kirigami.AbstractApplicationWindow {
+      */
+     property bool acceptable: true
+ 
++    /**
++     * For a question that no key or click may answer by accident. The buttons wait for a moment,
++     * Enter presses the one that is selected, and that's "no" at first.
++     */
++    property bool careful: false
++    // Whether the button for "no" was it, and not Escape.
++    property bool denied: false
++    property bool ready: !careful
++
++    Timer {
++        interval: 700
++        running: root.careful && root.visible
++        onTriggered: {
++            root.ready = true;
++            root.dialogButtonBox.standardButton(QQC2.DialogButtonBox.Cancel).forceActiveFocus(Qt.TabFocusReason);
++        }
++    }
++
+     /**
+      * The layout of the action buttons in the footer of the dialog.
+      *
+@@ -130,7 +147,25 @@ Kirigami.AbstractApplicationWindow {
+         target: root.dialogButtonBox?.standardButton(QQC2.DialogButtonBox.Ok) ?? null
+         property: "enabled"
+         when: root.dialogButtonBox?.standardButtons & QQC2.DialogButtonBox.Ok
+-        value: root.acceptable
++        value: root.acceptable && root.ready
++    }
++
++    Binding {
++        target: root.dialogButtonBox?.standardButton(QQC2.DialogButtonBox.Cancel) ?? null
++        property: "enabled"
++        when: root.careful
++        value: root.ready
++    }
++
++    function pressSelected() : void {
++        if (!careful) {
++            accept();
++        } else if (ready && dialogButtonBox.standardButton(QQC2.DialogButtonBox.Ok).activeFocus) {
++            accept();
++        } else if (ready && dialogButtonBox.standardButton(QQC2.DialogButtonBox.Cancel).activeFocus) {
++            denied = true;
++            reject();
++        }
+     }
+ 
+     Item {
+@@ -142,8 +177,8 @@ Kirigami.AbstractApplicationWindow {
+         implicitHeight: control.implicitHeight
+ 
+         focus: true
+-        Keys.onEnterPressed: root.accept()
+-        Keys.onReturnPressed: root.accept()
++        Keys.onEnterPressed: root.pressSelected()
++        Keys.onReturnPressed: root.pressSelected()
+         Keys.onEscapePressed: root.reject()
+ 
+         Item {
+@@ -163,18 +198,6 @@ Kirigami.AbstractApplicationWindow {
                  // margins for shadow
                  implicitWidth: Math.min(Screen.width, control.implicitWidth + 2 * Kirigami.Units.gridUnit)
                  implicitHeight: Math.min(Screen.height, control.implicitHeight + 2 * Kirigami.Units.gridUnit)
@@ -481,7 +556,7 @@ index a05a893..c3f09e7 100644
              }
          }
  
-@@ -182,7 +169,7 @@ Kirigami.AbstractApplicationWindow {
+@@ -182,7 +205,7 @@ Kirigami.AbstractApplicationWindow {
              id: control
              anchors.fill: Kirigami.Settings.isMobile ? undefined : parent
              anchors.centerIn: Kirigami.Settings.isMobile ? parent : undefined
@@ -490,6 +565,47 @@ index a05a893..c3f09e7 100644
              topPadding: 0
              bottomPadding: 0
              rightPadding: 0
+@@ -437,7 +460,10 @@ Kirigami.AbstractApplicationWindow {
+                                 }
+ 
+                                 onAccepted: root.accept()
+-                                onRejected: root.reject()
++                                onRejected: {
++                                    root.denied = true;
++                                    root.reject();
++                                }
+ 
+                                 Repeater {
+                                     model: root.actions
+diff --git a/src/access.cpp b/src/access.cpp
+index 961c25f..046df69 100644
+--- a/src/access.cpp
++++ b/src/access.cpp
+@@ -70,6 +70,11 @@ void AccessPortal::AccessDialog(const QDBusObjectPath &handle,
+     accessDialog->windowHandle()->setModality(options.value(QStringLiteral("modal"), true).toBool() ? Qt::WindowModal : Qt::NonModal);
+ 
+     delayReply(message, accessDialog, this, [accessDialog](DialogResult result) {
++        // Whoever closes the question didn't answer it.
++        const QWindow *window = accessDialog->windowHandle();
++        if (result == DialogResult::Rejected && window->property("careful").toBool() && !window->property("denied").toBool()) {
++            return QVariantList{uint(PortalResponse::OtherError), QVariantMap()};
++        }
+         auto choices = accessDialog->selectedChoices();
+         QVariantMap results{{u"choices"_s, QVariant::fromValue(choices)}};
+         return QVariantList{PortalResponse::fromDialogResult(result), results};
+diff --git a/src/accessdialog.cpp b/src/accessdialog.cpp
+index b671204..413bc8b 100644
+--- a/src/accessdialog.cpp
++++ b/src/accessdialog.cpp
+@@ -76,6 +76,8 @@ Choices AccessDialog::selectedChoices() const
+ 
+ void AccessDialog::createDialog()
+ {
++    // The questions of Minux itself, see PortalDialog.qml.
++    m_props.insert(u"careful"_s, qEnvironmentVariableIsSet("MINUX_ASKS_AS"));
+     create(QStringLiteral("AccessDialog"), m_props);
+ }
+ 
 diff --git a/src/desktopportal.cpp b/src/desktopportal.cpp
 index 3649ec4..98bd3cd 100644
 --- a/src/desktopportal.cpp

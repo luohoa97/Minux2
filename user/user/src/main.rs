@@ -11,7 +11,8 @@ use minux_libc::text::{self, Text};
 use rt::{
     Endpoint,
     accounts::{
-        ADD, Accounts, Action, Answer, MAX_NAME, MAX_PASSWORD, Name, REMOVE, Recovery, flags,
+        ADD, Accounts, Action, Answer, Listed, MAX_NAME, MAX_PASSWORD, Name, REMOVE, Recovery,
+        flags,
     },
     line,
     permissions::{self, Confirmer},
@@ -89,7 +90,7 @@ fn do_it(user: User, results: Text, problems: Text) -> Outcome {
         }
         Some(UserAction::Remove { name, with_home }) => {
             let flags = given(flags::WITH_HOME, with_home);
-            remove(accounts, checked(name)?, flags)
+            remove(accounts, checked(name)?, flags, problems)
         }
     }
 }
@@ -143,7 +144,7 @@ fn add(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
     let _ = problems.print(ENCRYPTS.as_bytes());
     let password = new_password(problems)?;
     let what = ADD;
-    with_yes(Action { name, what, flags }, || {
+    with_yes(accounts, Action { name, what, flags }, problems, || {
         let (answer, recovery) = accounts.add(name, password.bytes(), flags)?;
         show_recovery(recovery, problems);
         Ok(answer)
@@ -162,19 +163,29 @@ fn show_recovery(recovery: Option<Recovery>, problems: Text) {
     }
 }
 
-fn remove(accounts: Accounts, name: Name, flags: u64) -> Outcome {
+fn remove(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
     let what = REMOVE;
-    with_yes(Action { name, what, flags }, || {
+    with_yes(accounts, Action { name, what, flags }, problems, || {
         accounts.remove(name, flags)
     })
 }
 
-/// Tries it. If the service wants to hear from the user first, this lets the system ask them,
-/// and tries again.
-fn with_yes(action: Action, change: impl Fn() -> Result<Answer, abi::Error>) -> Outcome {
+/// Tries it. If the service wants to hear from the user first, they type their password, and
+/// this tries again. Without a password, the system asks them in front of everything else.
+fn with_yes(
+    accounts: Accounts,
+    action: Action,
+    problems: Text,
+    change: impl Fn() -> Result<Answer, abi::Error>,
+) -> Outcome {
     let answer = change();
     if answer != Ok(Answer::NotConfirmed) {
         return explain(answer);
+    }
+    if me(accounts)?.flags & flags::HAS_PASSWORD != 0 {
+        let password = Password::ask("Your password: ", problems)?;
+        explain(accounts.confirm(action, password.bytes()))?;
+        return explain(change());
     }
     match confirm(action) {
         Some(permissions::Answer::Allowed) => explain(change()),
@@ -189,10 +200,14 @@ fn confirm(action: Action) -> Option<permissions::Answer> {
     prompt.ask(action).ok()
 }
 
-fn change_password(accounts: Accounts, problems: Text) -> Outcome {
+fn me(accounts: Accounts) -> Result<Listed, &'static str> {
     let mut all = accounts.list();
     let me = all.find(|listed| listed.flags & flags::IS_HERE != 0);
-    let me = me.ok_or("nobody is logged in")?;
+    me.ok_or("nobody is logged in")
+}
+
+fn change_password(accounts: Accounts, problems: Text) -> Outcome {
+    let me = me(accounts)?;
     let old = match me.flags & flags::HAS_PASSWORD {
         0 => Password::EMPTY,
         _ => Password::ask("Password now: ", problems)?,

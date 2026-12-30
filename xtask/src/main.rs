@@ -1441,7 +1441,7 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
-        // Removing someone takes the user's password, typed into the prompt.
+        // Removing someone takes a yes in the prompt, or the user's password if there is one.
         name: "accounts-confirm-run",
         slow: true,
         options: WESTON_OPTIONS,
@@ -1459,6 +1459,15 @@ const TESTS: &[Test] = &[
             Terminal(489, 159, "The same again: _"),
             Keys("ret"),
             Terminal(489, 159, "The same again:\n  @minux  > _"),
+            Keys("c l e a r semicolon spc u s e r spc r e m o v e spc b o b ret"),
+            // The buttons work after a moment.
+            Pause(4000),
+            Keys("esc"),
+            Terminal(
+                489,
+                159,
+                "user: you didn't allow that, so nothing changed\n",
+            ),
             Keys("c l e a r semicolon spc u s e r spc p a s s w o r d ret"),
             Terminal(489, 159, "New password (empty for none): _"),
             Keys("h i 1 ret"),
@@ -1466,21 +1475,13 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Terminal(489, 159, "The same again:\n  @minux  > _"),
             Keys("c l e a r semicolon spc u s e r spc r e m o v e spc b o b ret"),
-            Pixel(678, 493, 0x1a_1a_1a),
-            Keys("esc"),
-            Terminal(
-                489,
-                159,
-                "user: you didn't allow that, so nothing changed\n",
-            ),
+            Terminal(489, 159, "Your password: _"),
+            Keys("n o ret"),
+            Log("accounts: wrong password for me"),
             Keys(
                 "c l e a r semicolon spc u s e r spc r e m o v e spc b o b semicolon spc u s e r ret",
             ),
-            Pixel(678, 493, 0x1a_1a_1a),
-            Keys("n o ret"),
-            Log("accounts: wrong password for me"),
-            // It starts over with an empty field.
-            Pause(1000),
+            Terminal(489, 159, "Your password: _"),
             Keys("h i 1 ret"),
             Terminal(
                 489,
