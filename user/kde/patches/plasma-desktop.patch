@@ -61,10 +61,10 @@ index 568274d..471e85c 100644
      if (NOT EXISTS "${CMAKE_SYSROOT}/${XKBDIR}")
        message(FATAL_ERROR "Couldn't find XKB location in CMAKE_SYSROOT: \"${CMAKE_SYSROOT}/${XKBDIR}\"")
 diff --git a/containments/desktop/plugins/folder/foldermodel.cpp b/containments/desktop/plugins/folder/foldermodel.cpp
-index 98d6f81..b3c7e56 100644
+index 98d6f81..9d393f0 100644
 --- a/containments/desktop/plugins/folder/foldermodel.cpp
 +++ b/containments/desktop/plugins/folder/foldermodel.cpp
-@@ -501,6 +501,27 @@ QUrl FolderModel::resolvedUrl() const
+@@ -501,6 +501,34 @@ QUrl FolderModel::resolvedUrl() const
      return m_dirModel->dirLister()->url();
  }
  
@@ -76,6 +76,13 @@ index 98d6f81..b3c7e56 100644
 +    const QString path = desktop + QLatin1String("/user-home.desktop");
 +    if (!QFile::exists(path)) {
 +        return;
++    }
++    // Tells LXQt not to make it again if it gets deleted here.
++    const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
++    QDir().mkpath(state);
++    QFile marker(state + QLatin1String("/home-icon-made"));
++    if (!marker.open(QIODevice::WriteOnly)) {
++        qCWarning(FOLDERMODEL) << "can't write" << marker.fileName();
 +    }
 +    KDesktopFile file(path);
 +    KConfigGroup group = file.desktopGroup();
@@ -92,7 +99,7 @@ index 98d6f81..b3c7e56 100644
  QUrl FolderModel::resolve(const QString &url)
  {
      QUrl resolvedUrl;
-@@ -510,6 +531,15 @@ QUrl FolderModel::resolve(const QString &url)
+@@ -510,6 +538,15 @@ QUrl FolderModel::resolve(const QString &url)
      } else {
          resolvedUrl = QUrl::fromUserInput(url);
      }
@@ -108,7 +115,7 @@ index 98d6f81..b3c7e56 100644
  
      return resolvedUrl;
  }
-@@ -1501,6 +1531,21 @@ QVariant FolderModel::data(const QModelIndex &index, int role) const
+@@ -1501,6 +1538,21 @@ QVariant FolderModel::data(const QModelIndex &index, int role) const
          return QVariant();
      }
  

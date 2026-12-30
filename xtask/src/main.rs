@@ -2047,7 +2047,8 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
-    // LXQt's icon for the home, from before it was a link, is one that Plasma can open.
+    // LXQt's icon for the home, from before it was a link, is one that Plasma can open
+    // and delete.
     Test {
         name: "kde-home",
         options: WESTON_OPTIONS,
@@ -2067,17 +2068,25 @@ const TESTS: &[Test] = &[
             // Nobody asked.
             Log("launcher: started dolphin"),
             Pixel(330, 110, 0xe1_de_db),
+            Point(56, 45),
+            Button(true),
+            Button(false),
+            Keys("delete"),
+            Pause(3000),
             Point(172, 772),
             Button(true),
             Button(false),
             Terminal(280, 153, "> _"),
-            Keys("g r e p spc shift-u shift-r shift-l spc shift-d e s k t o p slash shift-8 ret"),
-            Terminal(280, 153, "\nURL=file:///var/home/me"),
+            // The file is in the trash, and gone from the desktop.
+            Keys(
+                "l s spc shift-d e s k t o p semicolon spc g r e p spc shift-u shift-r shift-l spc dot l o c a l slash s h a r e slash shift-t r a s h slash f i l e s slash shift-8 ret",
+            ),
+            Terminal(280, 153, "/files/*\nURL=file:///var/home/me"),
             Quit,
         ],
         ..Test::AS_RUN
     },
-    // The icon for the home is a link that other desktops can open too.
+    // The icon for the home opens without a question, and stays away once it's deleted.
     Test {
         name: "lxqt-home",
         options: WESTON_OPTIONS,
@@ -2089,6 +2098,21 @@ const TESTS: &[Test] = &[
             Log("init: launcher is ready"),
             Pixel(900, 790, 0xd8_d8_d8),
             Pixel(58, 52, 0x3d_ae_e9),
+            Point(58, 52),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            // The list of files in the new window.
+            Pixel(700, 500, 0xff_ff_ff),
+            Point(58, 52),
+            Button(true),
+            Button(false),
+            // There is no trash, so it asks.
+            Keys("delete"),
+            Pause(2000),
+            Keys("ret"),
+            Pause(2000),
             Point(14, 784),
             Button(true),
             Button(false),
@@ -2097,16 +2121,13 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(280, 157, "> _"),
-            Keys("g r e p spc shift-u shift-r shift-l spc shift-d e s k t o p slash shift-8 ret"),
-            Terminal(280, 157, "\nURL=file:///var/home/me"),
-            Keys("e x i t ret"),
-            Point(58, 52),
-            Button(true),
-            Button(false),
-            Button(true),
-            Button(false),
-            // The list of files in the new window.
-            Pixel(700, 500, 0xff_ff_ff),
+            // The next start doesn't bring it back.
+            Keys("s e r v i c e spc r e s t a r t spc p c m a n f m minus q t ret"),
+            Pause(5000),
+            Keys(
+                "l s spc shift-d e s k t o p semicolon spc l s spc dot l o c a l slash s t a t e ret",
+            ),
+            Terminal(280, 157, "state\nhome-icon-made"),
             Quit,
         ],
         ..Test::AS_RUN

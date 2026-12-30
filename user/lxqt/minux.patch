@@ -1844,7 +1844,7 @@ index 4c91599..f05eb2d 100644
      if(isPrimaryInstance) {
          qDebug("isPrimaryInstance");
 diff --git a/pcmanfm-qt/pcmanfm/desktopwindow.cpp b/pcmanfm-qt/pcmanfm/desktopwindow.cpp
-index bb60a2b..839239a 100644
+index bb60a2b..16e9272 100644
 --- a/pcmanfm-qt/pcmanfm/desktopwindow.cpp
 +++ b/pcmanfm-qt/pcmanfm/desktopwindow.cpp
 @@ -64,8 +64,6 @@
@@ -1856,8 +1856,56 @@ index bb60a2b..839239a 100644
  
  #define MIN_SLIDE_INTERVAL 5*60000 // 5 min
  #define MAX_SLIDE_INTERVAL (24*60+55)*60000 // 24 h and 55 min
-@@ -353,15 +351,9 @@ void DesktopWindow::createTrashShortcut(int items) {
+@@ -133,6 +131,14 @@ DesktopWindow::DesktopWindow(int screenNum, const QString& screenName):
+         folder_ = model_->folder();
+         connect(folder_.get(), &Fm::Folder::startLoading, this, &DesktopWindow::onFolderStartLoading);
+         connect(folder_.get(), &Fm::Folder::finishLoading, this, &DesktopWindow::onFolderFinishLoading);
++        connect(folder_.get(), &Fm::Folder::filesRemoved, this, [this](Fm::FileInfoList& files) {
++            for(const auto& file : files) {
++                if(file->name() == "user-home.desktop"
++                   && !QFile::exists(XdgDir::readDesktopDir() + QLatin1String("/user-home.desktop"))) {
++                    forgetHomeShortcut();
++                }
++            }
++        });
  
+         proxyModel_ = new Fm::ProxyFolderModel();
+         proxyModel_->setSourceModel(model_);
+@@ -288,7 +294,21 @@ void DesktopWindow::updateShortcutsFromSettings(Settings& settings, bool allowSh
+     }
+     // Home
+     if(ds.contains(QLatin1String("Home"))) {
+-        createHomeShortcut();
++        // Minux: someone who deleted it, maybe on another desktop, doesn't want it back at the next
++        // start. The marker says that it was there before, and Plasma sets it too.
++        const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
++        const QString marker = state + QLatin1String("/home-icon-made");
++        const bool exists = QFile::exists(XdgDir::readDesktopDir() + QLatin1String("/user-home.desktop"));
++        if(!exists && !allowShortcutRemoval && QFile::exists(marker)) {
++            forgetHomeShortcut();
++        }
++        else {
++            createHomeShortcut();
++            QDir().mkpath(state);
++            if(!QFile(marker).open(QIODevice::WriteOnly)) {
++                qWarning("can't write %s", qPrintable(marker));
++            }
++        }
+     }
+     else if(allowShortcutRemoval) {
+         QString home = XdgDir::readDesktopDir() + QLatin1String("/user-home.desktop");
+@@ -351,17 +371,19 @@ void DesktopWindow::createTrashShortcut(int items) {
+     g_key_file_free(kf);
+ }
+ 
++// Minux: the box in the settings follows, so that applying them doesn't bring the icon back.
++void DesktopWindow::forgetHomeShortcut() {
++    Settings& settings = static_cast<Application* >(qApp)->settings();
++    QStringList ds = settings.desktopShortcuts();
++    ds.removeAll(QLatin1String("Home"));
++    settings.setDesktopShortcuts(ds);
++}
++
  void DesktopWindow::createHomeShortcut() {
      GKeyFile* kf = g_key_file_new();
 -    if(static_cast<Application* >(qApp)->settings().openWithDefaultFileManager()) {
@@ -1875,7 +1923,20 @@ index bb60a2b..839239a 100644
      g_key_file_set_string(kf, "Desktop Entry", "Icon", "user-home");
      g_key_file_set_string(kf, "Desktop Entry", "Name", g_get_user_name());
  
-@@ -1379,9 +1371,7 @@ void DesktopWindow::trustOurDesktopShortcut(std::shared_ptr<const Fm::FileInfo>
+@@ -1085,6 +1107,12 @@ void DesktopWindow::onFileClicked(int type, const std::shared_ptr<const Fm::File
+                             Fm::FileOperation::deleteFiles(std::move(files), settings.confirmDelete(), this);
+                         });
+                     }
++                    // Minux: the others are only there if someone asked for them in the settings.
++                    if(fileName == QLatin1String("user-home.desktop")) {
++                        menu->addSeparator();
++                        action = menu->addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete"));
++                        connect(action, &QAction::triggered, this, &DesktopWindow::onDeleteActivated);
++                    }
+                     menu->exec(QCursor::pos());
+                     delete menu;
+                     return;
+@@ -1379,9 +1407,7 @@ void DesktopWindow::trustOurDesktopShortcut(std::shared_ptr<const Fm::FileInfo>
      const QString fileName = QString::fromStdString(file->name());
      bool isHome(fileName == QLatin1String("user-home.desktop") && ds.contains(QLatin1String("Home")));
      // we need this in advance because we get execStr with a nested ternary operator below
@@ -1886,7 +1947,7 @@ index bb60a2b..839239a 100644
      const char* execStr = isHome ? homeExec.get() :
                            fileName == QLatin1String("trash-can.desktop") && ds.contains(QLatin1String("Trash")) ? "pcmanfm-qt trash:///" :
                            fileName == QLatin1String("computer.desktop") && ds.contains(QLatin1String("Computer")) ? "pcmanfm-qt computer:///" :
-@@ -1390,7 +1380,7 @@ void DesktopWindow::trustOurDesktopShortcut(std::shared_ptr<const Fm::FileInfo>
+@@ -1390,7 +1416,7 @@ void DesktopWindow::trustOurDesktopShortcut(std::shared_ptr<const Fm::FileInfo>
          GKeyFile* kf = g_key_file_new();
          if(g_key_file_load_from_file(kf, file->path().toString().get(), G_KEY_FILE_NONE, nullptr)) {
              Fm::CStrPtr str{g_key_file_get_string(kf, "Desktop Entry",
@@ -1895,7 +1956,7 @@ index bb60a2b..839239a 100644
                                                    nullptr)};
              if(str && strcmp(str.get(), execStr) == 0) {
                  file->setTrustable(true);
-@@ -1929,25 +1919,6 @@ QModelIndex DesktopWindow::navigateWithKey(int key, Qt::KeyboardModifiers modifi
+@@ -1929,25 +1955,6 @@ QModelIndex DesktopWindow::navigateWithKey(int key, Qt::KeyboardModifiers modifi
  
  bool DesktopWindow::event(QEvent* event) {
      switch(event->type()) {
@@ -1922,7 +1983,7 @@ index bb60a2b..839239a 100644
      case QEvent::StyleChange:
      case QEvent::FontChange:
 diff --git a/pcmanfm-qt/pcmanfm/desktopwindow.h b/pcmanfm-qt/pcmanfm/desktopwindow.h
-index 8d3af85..daba953 100644
+index 8d3af85..cd95c34 100644
 --- a/pcmanfm-qt/pcmanfm/desktopwindow.h
 +++ b/pcmanfm-qt/pcmanfm/desktopwindow.h
 @@ -29,7 +29,6 @@
@@ -1933,3 +1994,11 @@ index 8d3af85..daba953 100644
  #include <libfm-qt6/core/folder.h>
  
  namespace Fm {
+@@ -162,6 +161,7 @@ private:
+     void updateShortcutsFromSettings(Settings& settings, bool allowShortcutRemoval);
+     void createTrashShortcut(int items);
+     void createHomeShortcut();
++    void forgetHomeShortcut();
+     void createComputerShortcut();
+     void createNetworkShortcut();
+ 
