@@ -2161,6 +2161,8 @@ const TESTS: &[Test] = &[
             Serial("me\x1b[m@"),
             Type("exit\r"),
         ],
+        // Completions start other programs, which don't fit into the memory of a small test.
+        as_run: true,
         system: true,
         disk: true,
         ..Test::DEFAULT
