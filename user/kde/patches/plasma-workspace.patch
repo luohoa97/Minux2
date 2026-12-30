@@ -297,17 +297,19 @@ index 2c9800db..9876e6c8 100644
  namespace TaskManager
  {
 diff --git a/logout-greeter/CMakeLists.txt b/logout-greeter/CMakeLists.txt
-index 00ac1632..7a8d37d0 100644
+index 00ac1632..6505e824 100644
 --- a/logout-greeter/CMakeLists.txt
 +++ b/logout-greeter/CMakeLists.txt
-@@ -10,6 +10,7 @@ ecm_qt_declare_logging_category(LOGOUT_GREETER_SRCS HEADER debug.h
+@@ -10,7 +10,8 @@ ecm_qt_declare_logging_category(LOGOUT_GREETER_SRCS HEADER debug.h
  
  qt_add_dbus_adaptor( LOGOUT_GREETER_SRCS ../ksmserver/org.kde.LogoutPrompt.xml greeter.h Greeter)
  add_executable(ksmserver-logout-greeter ${LOGOUT_GREETER_SRCS})
+-target_link_libraries(ksmserver-logout-greeter
 +target_include_directories(ksmserver-logout-greeter PRIVATE ${CMAKE_BINARY_DIR})
- target_link_libraries(ksmserver-logout-greeter
++target_link_libraries(ksmserver-logout-greeter PRIVATE
      PW::KWorkspace
      Qt::Widgets
+     Qt::Quick
 @@ -20,7 +21,6 @@ target_link_libraries(ksmserver-logout-greeter
      KF6::Package
      KF6::WindowSystem
@@ -326,7 +328,7 @@ index 00ac1632..7a8d37d0 100644
  
  if(BUILD_TESTING)
 diff --git a/logout-greeter/greeter.cpp b/logout-greeter/greeter.cpp
-index 766661a5..e25eddd0 100644
+index 766661a5..b1f3f4f0 100644
 --- a/logout-greeter/greeter.cpp
 +++ b/logout-greeter/greeter.cpp
 @@ -38,6 +38,7 @@ Greeter::~Greeter()
@@ -337,14 +339,33 @@ index 766661a5..e25eddd0 100644
      // If we're already shutting down we don't need another prompt,
      // just reply to the dbus message and exit
      if (QDBusConnection::sessionBus().interface()->isServiceRegistered(u"org.kde.Shutdown"_s)) {
-@@ -45,6 +46,7 @@ void Greeter::init()
+@@ -45,8 +46,15 @@ void Greeter::init()
          QApplication::quit();
          return;
      }
 +#endif
++
++    const auto screens = qApp->screens();
++    for (QScreen *screen : screens) {
++        adoptScreen(screen);
++    }
  
      if (!m_windowed) {
++        // The 3 seconds begin after loading the windows: that alone can take longer.
          // Quit if we lost focus or failed to gain it after 3 seconds
+         auto *quitTimer = new QTimer(this);
+         QObject::connect(quitTimer, &QTimer::timeout, this, [this] {
+@@ -74,10 +82,6 @@ void Greeter::init()
+         });
+     }
+ 
+-    const auto screens = qApp->screens();
+-    for (QScreen *screen : screens) {
+-        adoptScreen(screen);
+-    }
+     connect(qApp, &QGuiApplication::screenAdded, this, &Greeter::adoptScreen);
+     m_running = true;
+ }
 diff --git a/logout-greeter/shutdowndlg.cpp b/logout-greeter/shutdowndlg.cpp
 index 7b113bbf..637e02a2 100644
 --- a/logout-greeter/shutdowndlg.cpp

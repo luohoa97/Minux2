@@ -110,7 +110,7 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
 const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
 /// The same for programs with Qt. Several desktops at once share this computer.
-const QT_TIMEOUT: Duration = Duration::from_secs(240);
+const QT_TIMEOUT: Duration = Duration::from_secs(360);
 
 /// QEMU's exit codes for the kernel's `qemu::ExitCode` values.
 const SUCCESS: i32 = 33;
@@ -267,6 +267,8 @@ struct Test {
     cxx_test: bool,
     /// Adds the programs that test the bus.
     bus_test: bool,
+    /// Adds the programs that try what Plasma could do on the bus.
+    plasma_bus: bool,
     /// Whether it also has the test of Qt.
     qt_test: bool,
     /// Whether it also has the programs that use GTK.
@@ -321,6 +323,7 @@ impl Test {
         services: None,
         cxx_test: false,
         bus_test: false,
+        plasma_bus: false,
         qt_test: false,
         gtk: false,
         glib_test: false,
@@ -2479,6 +2482,7 @@ const TESTS: &[Test] = &[
         absolute_mouse: true,
         slow: true,
         services: Some(kde::SERVICES),
+        plasma_bus: true,
         steps: &[
             Log("init: launcher is ready"),
             // The panel, and the start menu, which KWin puts above its button.
@@ -2510,9 +2514,16 @@ const TESTS: &[Test] = &[
             Point(320, 330),
             Button(true),
             Button(false),
-            Konsole(133, 139, "> _"),
+            Konsole(133, 137, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
-            Konsole(133, 139, "\nhi"),
+            Konsole(133, 137, "\nhi"),
+            // With Plasma's own rights on the bus, and with those for all of it.
+            Keys("p l a s m a minus b u s semicolon spc a n y minus b u s ret"),
+            Konsole(
+                133,
+                137,
+                "nobody types for you\nrunCommand: ServiceUnknown\nsendText: ServiceUnknown\nconnectToEIS: UnknownObject\nWatchKeyboard: AccessDenied\nnobody types for you\n",
+            ),
             // A question covers everything, and takes the keys. Escape is no answer.
             Keys(
                 "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s ret",
@@ -2520,11 +2531,11 @@ const TESTS: &[Test] = &[
             Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l ret"),
             Pixel(678, 458, 0x1a_1a_1a),
             Keys("esc"),
-            Konsole(133, 139, "cat: D/l: Permission denied\n"),
+            Konsole(133, 137, "cat: D/l: Permission denied\n"),
             Keys("up ret"),
             Pixel(678, 458, 0x1a_1a_1a),
             Keys("tab ret"),
-            Konsole(133, 139, "yes\n"),
+            Konsole(133, 137, "yes\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -6311,6 +6322,17 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
                 gtk::spawn_test()?,
                 "user/gtk/test/spawn-test.needs",
             )?;
+        }
+        if test.plasma_bus {
+            let program = sysroot::bus_test("user/kde/test/plasma-bus.c")?;
+            for (name, lines) in [
+                ("plasma-bus", kde::bus_lines("plasmashell")?),
+                ("any-bus", "bus talk *\n".to_owned()),
+            ] {
+                let needs = format!("target/{name}.needs");
+                fs::write(root().join(&needs), format!("console\nmemory\n{lines}"))?;
+                add_program(name, program.clone(), &needs)?;
+            }
         }
         if test.bus_test {
             let program = sysroot::bus_test("user/sessiond/test/session-test.c")?;
