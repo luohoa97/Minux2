@@ -38,7 +38,6 @@ env XDG_CURRENT_DESKTOP KDE
 env XDG_CONFIG_DIRS /etc/xdg
 env XDG_DATA_DIRS /usr/share
 env LANG C.UTF-8
-env KWIN_COMPOSE Q
 # It asks for this name, and here it is called after the service.
 env KWIN_FORCE_OWN_QPA 1
 env XCURSOR_THEME breeze_cursors
@@ -50,6 +49,7 @@ endpoint
 log
 pool
 calls gpu
+gpu gpu
 directory /usr/share read
 directory /usr/lib/qml read
 directory /etc/xdg read

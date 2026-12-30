@@ -6139,7 +6139,7 @@ fn start(
 /// QEMU's name for a window that the GPU of this computer draws to.
 fn shared_window(has_desktop: bool) -> Result<&'static str> {
     if !has_desktop {
-        return Err("--gpu only works with Weston's or labwc's desktop".into());
+        return Err("--gpu only works with the desktops of Weston, labwc and KDE".into());
     }
     if !can_open_windows() {
         return Err("--gpu needs a window, and this terminal can't open any".into());

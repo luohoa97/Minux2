@@ -1,0 +1,49 @@
+diff --git a/src/sycoca/ksycoca.cpp b/src/sycoca/ksycoca.cpp
+index 44990364..688ea5f2 100644
+--- a/src/sycoca/ksycoca.cpp
++++ b/src/sycoca/ksycoca.cpp
+@@ -20,6 +20,7 @@
+ 
+ #include <QCoreApplication>
+ #include <QDataStream>
++#include <QDir>
+ #include <QFile>
+ #include <QFileInfo>
+ #include <QMetaMethod>
+@@ -690,6 +691,27 @@ bool KSycocaPrivate::buildSycoca()
+     return true;
+ }
+ 
++// On Minux, all files of the system have the same date in every version. So what the programs of
++// this version say is part of the database's name, or an update would never change the menu.
++static QByteArray systemPrograms()
++{
++    static const QByteArray hash = [] {
++        QCryptographicHash all(QCryptographicHash::Sha1);
++        const QDir programs(QStringLiteral("/usr/share/applications"));
++        const QStringList names = programs.entryList(QDir::Files, QDir::Name);
++        for (const QString &name : names) {
++            QFile file(programs.filePath(name));
++            if (file.open(QIODevice::ReadOnly)) {
++                all.addData(name.toUtf8());
++                all.addData(QByteArray::number(file.size()));
++                all.addData(&file);
++            }
++        }
++        return all.result();
++    }();
++    return hash;
++}
++
+ QString KSycoca::absoluteFilePath()
+ {
+     const QStringList paths = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+@@ -697,7 +719,7 @@ QString KSycoca::absoluteFilePath()
+ 
+     const QByteArray ksycoca_env = qgetenv("KDESYCOCA");
+     if (ksycoca_env.isEmpty()) {
+-        const QByteArray pathHash = QCryptographicHash::hash(paths.join(QLatin1Char(':')).toUtf8(), QCryptographicHash::Sha1);
++        const QByteArray pathHash = QCryptographicHash::hash(QByteArray(paths.join(QLatin1Char(':')).toUtf8() + systemPrograms()), QCryptographicHash::Sha1);
+         suffix += QLatin1Char('_') + QString::fromLatin1(pathHash.toBase64());
+         suffix.replace(QLatin1Char('/'), QLatin1Char('_'));
+ #ifdef Q_OS_WIN
