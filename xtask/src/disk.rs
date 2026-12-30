@@ -3,6 +3,7 @@
 use crate::Result;
 use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, ROOT, Slot};
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     fs::{self, File},
     io::{Read, Write},
@@ -60,12 +61,7 @@ pub fn create(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A file for `/usr`, or a directory if it has no contents.
-#[derive(Clone)]
-pub struct Entry {
-    pub path: String,
-    pub contents: Option<Vec<u8>>,
-}
+pub type Entry = system_image::distro::Entry<Vec<u8>>;
 
 /// Makes a disk with only the store, in place of an older one. Returns the list for the
 /// file service. Directories must come before what is in them.
@@ -78,24 +74,14 @@ pub fn create_system(path: &Path, entries: &[Entry]) -> Result<String> {
 
 /// The list of these files, with their hashes.
 pub fn list(entries: &[Entry]) -> Result<String> {
-    let mut list = store::list::START.to_owned();
     // Many commands are the same program.
-    let mut known = HashMap::new();
-    for Entry { path, contents } in entries {
-        if path.contains('\n') {
-            return Err(format!("the list can't have a file called {path:?}").into());
-        }
-        list += &match contents {
-            None => format!("directory {path}\n"),
-            Some(contents) => {
-                let file = known.entry(contents);
-                let file = file.or_insert_with(|| store::make::measure(contents).0);
-                let hash = store::digits(&file.hash);
-                format!("file {} {} {path}\n", str::from_utf8(&hash)?, file.size)
-            }
-        };
-    }
-    Ok(list)
+    let known = RefCell::new(HashMap::new());
+    Ok(system_image::distro::usr_list(entries, |contents| {
+        let mut known = known.borrow_mut();
+        *known
+            .entry(contents)
+            .or_insert_with(|| store::make::measure(contents).0)
+    })?)
 }
 
 /// Has a file in the user's home on a disk, where older versions of Minux had that.
@@ -157,7 +143,11 @@ pub fn with_store<T>(image: Image, run: impl FnOnce(&mut Store) -> Result<T>) ->
 }
 
 /// Reads a whole file, which must have the size of `contents`.
-pub fn read_store(store: &mut Store, file: &store::File, contents: &mut [u8]) -> Result<()> {
+pub fn read_store<D: ext2::Disk>(
+    store: &mut store::Store<D>,
+    file: &store::File,
+    contents: &mut [u8],
+) -> Result<()> {
     let length = contents.len();
     store
         .read(file, 0, length, |at, part| {

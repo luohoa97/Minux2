@@ -32,6 +32,8 @@ pub enum About {
     Program,
     /// The list of the programs in a repository.
     Repository,
+    /// A finished build of a part of Minux that takes long.
+    Build,
 }
 
 impl About {
@@ -41,6 +43,7 @@ impl About {
             Self::Version => "minux version\n",
             Self::Program => "minux program\n",
             Self::Repository => "minux repository\n",
+            Self::Build => "minux build\n",
         }
     }
 }
@@ -255,7 +258,12 @@ mod tests {
             number: 5,
             hash: HASH,
         };
-        let all = [About::Version, About::Program, About::Repository];
+        let all = [
+            About::Version,
+            About::Program,
+            About::Repository,
+            About::Build,
+        ];
         for signed in all {
             let text = statement.sign_as(signed, &PRIVATE).unwrap();
             for about in all {

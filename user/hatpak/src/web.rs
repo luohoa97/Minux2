@@ -60,6 +60,8 @@ pub fn get(url: &str, path: &str, most: u64) -> Result<()> {
 
 /// The list of a repository, whose signature is good.
 pub struct Fetched {
+    /// What the user calls it.
+    pub name: String,
     pub url: String,
     pub key: [u8; 32],
     pub number: u64,
@@ -74,6 +76,7 @@ impl Fetched {
 
     pub fn remote(&self) -> Remote<'_> {
         Remote {
+            name: &self.name,
             url: &self.url,
             key: self.key,
             number: self.number,
@@ -109,6 +112,7 @@ pub fn fetch(url: &str, known: Option<&Remote>, path: &str) -> Result<Fetched> {
         return Err(bad());
     }
     Ok(Fetched {
+        name: known.map_or(url, |known| known.name).into(),
         url: url.into(),
         key: signed.key,
         number: statement.number,

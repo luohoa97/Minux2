@@ -1,0 +1,7 @@
+console
+memory
+directory /usr/share/nano
+directory /etc/nanorc
+directory ~/.config/nano
+# Which arguments are files, see user/rt/start/src/arguments.rs.
+arguments nano: -CJoQrTXY --backupdir --guidestripe --operatingdir --quotestr --fill --tabsize --wordchars --syntax -f=read --rcfile=read write
