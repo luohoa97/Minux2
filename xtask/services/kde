@@ -117,7 +117,8 @@ env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS ~/.local/hatpak/share:/usr/share
+# The system's programs come first, so that an installed one only opens what they don't.
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 env LOG_NAME plasmashell
 env QT_LOGGING_RULES kf.svg*.warning=false
 env QT_QPA_PLATFORM wayland
