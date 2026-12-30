@@ -1087,7 +1087,7 @@ index 0000000..49da02f
 +} // namespace KWin
 diff --git a/src/backends/minux/minux_prompt.cpp b/src/backends/minux/minux_prompt.cpp
 new file mode 100644
-index 0000000..9e93c48
+index 0000000..0caeb0f
 --- /dev/null
 +++ b/src/backends/minux/minux_prompt.cpp
 @@ -0,0 +1,331 @@
@@ -1105,7 +1105,7 @@ index 0000000..9e93c48
 +#include "core/graphicsbufferview.h"
 +#include "core/output.h"
 +#include "effect/effecthandler.h"
-+#include "compositor.h"
++#include "main.h"
 +#include "input.h"
 +#include "keyboard_input.h"
 +#include "pointer_input.h"
@@ -1285,7 +1285,7 @@ index 0000000..9e93c48
 +
 +    const QImage frame = s_readFrame ? s_readFrame() : s_lastFrame;
 +    if (!frame.isNull()) {
-+        m_desktop = std::make_unique<ImageItem>(Compositor::self()->scene()->containerItem());
++        m_desktop = std::make_unique<ImageItem>(kwinApp()->scene()->containerItem());
 +        m_desktop->setImage(dimmed(frame));
 +        m_desktop->setPosition(screen.topLeft());
 +        m_desktop->setSize(screen.size());
@@ -2228,20 +2228,21 @@ index f0fa218..7afa5e0 100644
      XdgForeignV2Interface *m_XdgForeign = nullptr;
      XdgActivationV1Integration *m_xdgActivationIntegration = nullptr;
 diff --git a/src/waylandwindow.cpp b/src/waylandwindow.cpp
-index 559a334..66d6893 100644
+index 559a334..ec4eea5 100644
 --- a/src/waylandwindow.cpp
 +++ b/src/waylandwindow.cpp
-@@ -22,6 +22,9 @@
+@@ -21,6 +21,10 @@
+ 
  #include <sys/types.h>
  #include <unistd.h>
- 
++#include <wayland-server-core.h>
++
 +// In Minux's C library.
 +extern "C" bool minux_may_prompt(int socket);
-+
+ 
  namespace KWin
  {
- 
-@@ -33,7 +36,8 @@ enum WaylandGeometryType {
+@@ -33,7 +37,8 @@ enum WaylandGeometryType {
  Q_DECLARE_FLAGS(WaylandGeometryTypes, WaylandGeometryType)
  
  WaylandWindow::WaylandWindow(SurfaceInterface *surface)
