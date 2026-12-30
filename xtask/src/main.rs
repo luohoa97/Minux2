@@ -2544,15 +2544,15 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: launcher is ready"),
             // The panel, and the line above the tab in the start menu.
-            Pixel(800, 770, 0xe0_df_e0),
+            Pixel(800, 770, 0xcf_dd_ea),
             Point(31, 772),
             Button(true),
             Button(false),
-            Pixel(700, 606, 0xeb_ec_ec),
+            Pixel(700, 606, 0xec_ee_f1),
             Button(true),
             Button(false),
             // The wallpaper again.
-            Pixel(700, 606, 0x7c_75_72),
+            Pixel(700, 606, 0x96_bc_df),
             // Dolphin's title bar and its list of files.
             Point(76, 772),
             Button(true),
@@ -2563,9 +2563,9 @@ const TESTS: &[Test] = &[
             Point(172, 772),
             Button(true),
             Button(false),
-            Konsole(133, 139, "> _"),
+            Konsole(133, 135, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
-            Konsole(133, 139, "\nhi"),
+            Konsole(133, 135, "\nhi"),
             Quit,
         ],
         ..Test::AS_RUN
