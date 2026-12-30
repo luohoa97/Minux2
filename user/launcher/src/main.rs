@@ -15,6 +15,7 @@
 extern crate alloc;
 
 mod defaults;
+mod updates;
 
 use abi::Error;
 use alloc::{string::String, vec::Vec};
@@ -35,6 +36,8 @@ use rt::{
     shell::{ENDPOINT, MEMORY, NETWORK, SPACE},
     start::capability,
 };
+
+use updates::Updates;
 
 rt::entry!(main);
 
@@ -77,9 +80,17 @@ fn run() -> Result<(), Error> {
     }
     let ended = processes::ended()?;
     let mut waiting = Waiting::default();
+    let mut updates = Updates::new();
     service::ready()?;
     loop {
-        match CALLS.recv_or_wait(true, ended, None)? {
+        let event = match CALLS.recv_or_wait(true, ended, updates.left()) {
+            Err(Error::TimedOut) => {
+                updates.start();
+                continue;
+            }
+            event => event?,
+        };
+        match event {
             Event::Call(request) => {
                 let (answer, number) = waiting.handle(request.message, request.capability);
                 // Someone who is gone by now needs no answer.
@@ -89,6 +100,9 @@ fn run() -> Result<(), Error> {
                 });
             }
             _ => processes::forget_ended(|name, how| {
+                if updates.ended(name, how) {
+                    return;
+                }
                 let _ = match how {
                     0 => LOG.line(format_args!("launcher: {name} ended")),
                     _ => LOG.line(format_args!("launcher: {name} ended with {how:#x}")),

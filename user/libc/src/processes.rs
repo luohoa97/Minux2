@@ -855,6 +855,30 @@ pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotS
     result.map(|_| ()).map_err(NotStarted::Failed)
 }
 
+/// Starts a command of the system that works in the background, where nobody reads what it says.
+pub fn start_command(name: &str, arguments: &[&str]) -> Result<(), i32> {
+    let _lock = hold();
+    let path = [b"/", PROGRAMS, name.as_bytes()].concat();
+    let nothing = Rc::new(Open::new(What::Null, true, true));
+    let environment = start::page().environment();
+    let command = Command {
+        name: Name::new(&path).map_err(|why| why as i32)?,
+        arguments: [name]
+            .iter()
+            .chain(arguments)
+            .map(|word| String::from(*word))
+            .collect(),
+        environment: environment.filter_map(|text| text.to_str().ok()).collect(),
+        files: (0..3).map(|number| (number, nothing.clone())).collect(),
+        directory: Name::current(),
+        group: Some(0),
+        unknown: None,
+        terminal: None,
+        opened: None,
+    };
+    spawn(command).map(|_| ())
+}
+
 /// A program that `hatpak` installed, and what it says that it needs.
 fn installed(name: &str) -> Option<(Name, Rc<Vec<u8>>)> {
     Hatpak::paths(name).find_map(|path| {
