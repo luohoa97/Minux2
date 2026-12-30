@@ -198,9 +198,9 @@ fn file_name(group: &Group, sysroot: &Path) -> Result<String> {
             Ok(text) => text.replace(here, "").into_bytes(),
             Err(error) => error.into_bytes(),
         };
-        if !is_library(&file.path) {
-            add(&file.path, &contents);
-        }
+        // Builds look which libraries are there.
+        let is_library = is_library(&file.path);
+        add(&file.path, if is_library { b"" } else { &contents });
     }
     for input in group.inputs {
         let path = root.join(input);
