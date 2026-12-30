@@ -108,7 +108,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/kde/` | What changes in [KDE](https://kde.org)'s packages, which get downloaded, and what builds them as programs of one file. `patches/` has our changes, `glue/` what stands in for things that Minux doesn't have, `tools/` the programs that run on your computer during the build, and `files/` our settings. The list of packages is `xtask/src/kde/packages.rs` |
 | `user/nogl/` | Stands in for OpenGL in programs with Qt, and says that there is no graphics card. Then they draw on the CPU |
 | `user/gtk/` | What changes in [GTK](https://www.gtk.org) 4.24.1 and the libraries from GNOME around it, in `patches/`, what stands in for programs that a computer may not have, in `host/`, and what each program needs. `xtask/src/gtk.rs` lists all packages |
-| `user/programs/` | The [everyday programs](#everyday-programs) of LXQt's menu. Others wrote them, and `xtask/src/programs.rs` says where the releases are. Here is only what we change in one, in `minux.patch`, and what it may use, in its `.needs` file |
+| `user/programs/` | The [everyday programs](#everyday-programs) of LXQt's menu. Others wrote them, and `xtask/src/programs.rs` says where the releases are. Here is only what we change in one, in `minux.patch`, and what it may use, in its `.needs` file. Only the window that installs [hatpaks](#hatpaks), in `install-hatpak/`, is ours |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/liblzma/` | [liblzma](https://tukaani.org/xz/) 5.8.5 from XZ Utils, for `.xz` files. What is in `source/` is unchanged, and `import.sh` brings a newer version |
@@ -164,6 +164,13 @@ Each proof starts from any valid state and shows that one operation is correct a
 | Making an object only takes unused frames from its own region | 8 frames |
 | Resetting a region destroys exactly what is in it, only if nothing outside needs it, and makes every old capability to it useless | 8 frames |
 | Any handle a program passes finds nothing, or a live object of the right kind that its table names, with the rights and badge stored there | 8 frames, 4 handles |
+| Whatever address a program uses, it reaches nothing, or memory made for programs that was mapped there, or a device, the screen or a file that was mapped there. It never reaches a page table, a thread, a table of capabilities, unused memory or the kernel's half, and can't write to what it may execute | 8 frames that objects are made of, tables of real size with any contents, all addresses |
+| Mapping, changing, moving or unmapping a page changes what that program reaches there, and nothing else that any program reaches | The same |
+| A program can only map memory with a capability to it, and only ever write there if that capability allowed it | 8 frames, 4 handles |
+| Every page and page table in an address space counts as one user of its memory, so the memory can't become something else while a page leads to it | 8 frames, tables of real size |
+| The kernel reads a program's memory only where the program could read it itself | The same |
+| What the kernel maps for itself stays out of every program's reach | The same |
+| Emptying an address space removes every page and table in it, and lets go of each exactly once | Tables with 2 entries |
 | A call only reaches a thread receiving on that endpoint, with the badge from the caller's capability | 3 threads |
 | A reply only reaches the thread that called this server, and only once | 3 threads |
 | Notification bits only reach a thread waiting for that notification, and none are lost | 3 threads |
@@ -177,7 +184,9 @@ Each proof starts from any valid state and shows that one operation is correct a
 | Sleeping, waking up and starting threads never gets a thread further ahead than a fixed limit, and a new thread is as urgent as its maker | 3 threads |
 | An accepted ELF segment lies in the user half and takes its data from inside the file | One program header, 8-byte file |
 
-The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, page tables, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+The proofs are about one operation at a time, which the kernel's lock makes true with several CPUs. They don't cover the lock, asm, hardware or how `kernel` uses `kcore`. The QEMU tests do.
+
+For page tables, that leaves a few things to trust: that the CPU reads them as its manual says, which the proofs spell out in `reach` in `kcore/src/space.rs`, that `kernel` fills new tables with zeros and flushes what CPUs remember of a page before it lets go of the memory, and which addresses it takes for devices, the screen and files. A device with direct memory access can still reach all memory, so whoever drives one is trusted like the kernel.
 
 ## Easton
 
@@ -256,7 +265,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
 - Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The file manager, which draws the desktop, may only do the second.
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
-- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`.
+- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`. *File Associations* gets that one file of `~/.config`, with a line `file` in its needs, because the others there can say what your shell runs.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
 - The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
@@ -529,6 +538,7 @@ thing                                           # or from the menu of LXQt
 hatpak update                                   # all, or only the names after it
 hatpak remove thing
 hatpak list
+hatpak show thing.hatpak                        # what is in it, without installing it
 ```
 
 There is no central repository. Each hatpak can name the one that it gets updates from, and you can add any others:
@@ -539,6 +549,7 @@ hatpak find chess
 hatpak install chess
 ```
 
+- In LXQt, a double click on a `.hatpak` does the same. A small window shows the program's icon, who signed it and where it says it's from, and installs it after one more click. It only draws: `hatpak show` reads the file and `hatpak install` does the rest, so both ways check the same things. The window can read that one file of yours, and nothing else.
 - `install` shows which program it is and where it and its updates come from, and asks if you want that. It doesn't ask about permissions. The [permission prompt](#permissions) does that when the program first reaches for something, as for any downloaded program.
 - An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, and saves things in its own directory below `~/Programs`, which stays the same after an update. `remove` leaves that directory alone.
 - Every hatpak is signed. The first install remembers the key, and after that only the same key can update the program. An older version than the installed one is refused.
@@ -617,7 +628,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
 - `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. With `weston`, a distro can also bring its own list of services as `/usr/lib/minux/services`, to start more, fewer or others, and to decide what each may use. It replaces the whole list, so start from a copy of `/usr/lib/minux/services.default` in the base image. [Services](#services) has the rest. `image` and `run` refuse a list with a mistake, and say in which line it is. The list only knows programs that are part of init or in `/usr/lib/minux/boot/`.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
-- The picture behind the windows is `/usr/share/backgrounds/default.png`, on every desktop. A distro copies its own picture over it, and doesn't need to change anything else. Weston's settings, `WALLPAPER` in LXQt's service list, `/etc/xdg/pcmanfm-qt/lxqt/settings.conf` and a script of Plasma's name that file. The last two are for desktop programs that don't run yet, so they are untested.
+- Each desktop shows its own default picture behind the windows. To replace it, a distro sets `background-image` in `/etc/xdg/weston/weston.ini` for Weston, or `Wallpaper` in `/etc/xdg/pcmanfm-qt/lxqt/settings.conf` for LXQt.
 - Wallpapers are PNG files in `/usr/share/backgrounds/`, with up to about 2560x1440 pixels. One that is broken or too large leaves a plain color. Weston, its panel and its terminal can read the settings, and only the panel the wallpapers, but nothing else in `/etc` or `/usr`.
 - Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
 - `/usr/lib/minux/boot/` has the kernel and what the bootloader loads with it. The running system doesn't see `/usr/lib/minux/`.
@@ -675,13 +686,13 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 - There is no root and no administrator. A user is a name, a home, and what init hands to their programs when they log in. That's one home and nobody else's, and a program can't even see that there are others.
 - Only one user is logged in at a time. To switch, log out first.
 - The accounts service, `user/accounts/`, has the list of users, in `/var/lib/accounts`, where no program of a user can reach it. Of a password, it only keeps an Argon2id hash. It decides who may do what, and init only starts the desktop when it says so.
-- Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home, by removing its user and adding the name again `--with-home`. Only encryption will stop that.
-- Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds.
+- Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home that isn't [encrypted](#encrypted-homes), by removing its user and adding the name again `--with-home`.
+- Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds. `logout` and the button in the panel can only log out: their capability is good for nothing else.
 - After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`, and it starts over when the computer does.
 - If an encrypted home can't be opened after the login, or its service ends, you're logged out, and the login screen says so. For the next login screen that someone ports: init tells it with the environment variable `LOST_HOME`.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
-- **Homes aren't encrypted yet.** Whoever has `disk.img` can read all of them. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
+- **A user without a password has a home that isn't encrypted**, and so has the first user, `me`. Whoever has `disk.img` can read those. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
 
 ## Services
 
@@ -794,5 +805,6 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [libjpeg-turbo](user/libjpeg/source/LICENSE.md) has the license of the Independent JPEG Group and the 3-clause BSD license. This software is based in part on the work of the Independent JPEG Group.
 - [curl](user/curl/source/COPYING) has its own license, much like the MIT one.
 - [libdbus](user/dbus/LICENSE) has the Academic Free License 2.1 or the GPL, version 2 or later, whichever you choose. What we added to it is under the same.
+- Plasma's wallpaper, [Waterfall](user/kde/files/usr/share/wallpapers/Next/metadata.json) by Krystian Zajdel, scaled down here to 1920x1080, is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 - The [list of trusted certificates](image/usr/share/certificates/README) is Mozilla's, under the Mozilla Public License 2.0.
 - For Doom and its data, see [Doom](#doom).
