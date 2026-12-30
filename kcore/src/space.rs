@@ -746,12 +746,12 @@ mod proofs {
 
     /// Through a region, a program only gets frames that are in there, and never to write.
     #[kani::proof]
-    #[kani::unwind(14)]
+    #[kani::unwind(9)]
     fn mapping_from_a_region_stays_in_it() {
-        let state = any_state();
-        let mut records = state.records;
-        let region = any_object(&state, Kind::Untyped);
+        // Other than in [`State::any`], the regions make sense here.
+        let mut records = any_records();
         let objects = Objects::new_for_proof(&mut records);
+        let region = any_region(&objects);
         let (offset, access) = (kani::any(), kani::any());
         let result = objects.mappable_in(region, offset, access);
         kani::cover!(result.is_some());
