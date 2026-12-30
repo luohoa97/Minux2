@@ -5,7 +5,7 @@
 //! program itself gets a capability for each, which is only the way to ask. Its name says
 //! what it's for, see [`START`].
 //!
-//! Then [`file`] and [`network`] ask the first time that the program reaches for one. Until
+//! Then [`file`], [`network`] and [`gpu`] ask the first time that the program reaches for one. Until
 //! the user answers, whatever it called waits. A no is an error like any other that the
 //! function can have, and holds until the program ends.
 
@@ -27,9 +27,11 @@ use rt::{
 };
 
 /// The names of the capabilities start with this. After it come the number, the name that the
-/// user knows the program by, and the path or [`NETWORK`], with `:` in between.
+/// user knows the program by, and the path, [`NETWORK`] or [`GPU`], with `:` in between.
 const START: &str = "want:";
-const NETWORK: &str = "network";
+/// Paths start with `/`, so they can't be one of these.
+pub const NETWORK: &str = "network";
+pub const GPU: &str = "gpu";
 
 // For whoever starts the program.
 
@@ -45,9 +47,9 @@ pub fn offer(text: &str, handles: &[u64], region: impl rt::object::Source) -> Op
     Some(connection)
 }
 
-/// What the capability for this is called. There is no path for the network.
-pub fn name_for(number: usize, label: &str, path: Option<&str>) -> String {
-    format!("{START}{number}:{label}:{}", path.unwrap_or(NETWORK))
+/// What the capability for this is called: a path, [`NETWORK`] or [`GPU`].
+pub fn name_for(number: usize, label: &str, what: &str) -> String {
+    format!("{START}{number}:{label}:{what}")
 }
 
 // For the program.
@@ -63,12 +65,17 @@ enum State {
     Refused,
 }
 
+enum What {
+    Network,
+    Gpu,
+    Path(Name),
+}
+
 struct Wanted {
     number: u64,
     asker: Asker,
     label: &'static str,
-    /// None for the network.
-    path: Option<Name>,
+    what: What,
     state: State,
 }
 
@@ -77,15 +84,16 @@ static ALL: Local<Option<Vec<Wanted>>> = Local::new(None);
 fn read(name: &'static str, handle: u64) -> Option<Wanted> {
     let mut parts = name.strip_prefix(START)?.splitn(3, ':');
     let (number, label, what) = (parts.next()?, parts.next()?, parts.next()?);
-    let path = match what {
-        NETWORK => None,
-        path => Some(Name::new(path.as_bytes()).ok()?),
+    let what = match what {
+        NETWORK => What::Network,
+        GPU => What::Gpu,
+        path => What::Path(Name::new(path.as_bytes()).ok()?),
     };
     Some(Wanted {
         number: number.parse().ok()?,
         asker: Asker(Endpoint(handle)),
         label,
-        path,
+        what,
         state: State::Open,
     })
 }
@@ -109,7 +117,9 @@ pub fn file(name: &Name) -> Result<bool, Failure> {
     // The user is asked for as little as possible.
     let found = with(|all| {
         let fits = all.iter().enumerate().filter_map(|(i, wanted)| {
-            let path = wanted.path.as_ref()?;
+            let What::Path(path) = &wanted.what else {
+                return None;
+            };
             let rest = match path.get() == name.get() {
                 true => &[][..],
                 false => name.inside(path)?,
@@ -118,27 +128,41 @@ pub fn file(name: &Name) -> Result<bool, Failure> {
             let first = rest.split(|byte| *byte == b'/').next().unwrap_or(rest);
             let homes = HOMES.trim_start_matches('/').as_bytes();
             let is_home = path.parent().get() == homes;
-            (!is_home || !is_private(first)).then_some((path.get().len(), i))
+            (!is_home || !is_private(first)).then_some((path.get().len(), i, *path))
         });
-        fits.max().map(|(_, i)| i)
+        let best = fits.max_by_key(|(length, i, _)| (*length, *i));
+        best.map(|(_, i, path)| (i, path))
     });
-    let Some(i) = found else {
+    let Some((i, path)) = found else {
         return Ok(false);
     };
     let Some(grant) = ask(i)? else {
         // Another thread got it, or it was there and is gone.
         return Ok(true);
     };
-    let path = with(|all| all[i].path);
-    let result = files::mount_at(path.expect("it was found by that"), grant);
+    let result = files::mount_at(path, grant);
     let _ = delete(grant.0);
     result.map(|()| true)
 }
 
 /// If the user can let the program use the network, asks them.
 pub fn network() -> Result<Option<Endpoint>, Failure> {
-    let found = with(|all| all.iter().position(|wanted| wanted.path.is_none()));
+    let found = with(|all| all.iter().position(|w| matches!(w.what, What::Network)));
     found.map_or(Ok(None), ask)
+}
+
+/// The same for the graphics card.
+pub fn gpu() -> Result<Option<Endpoint>, Failure> {
+    place_of_gpu().map_or(Ok(None), ask)
+}
+
+/// Whether the program can ask for the graphics card, or has done so.
+pub fn has_gpu() -> bool {
+    place_of_gpu().is_some()
+}
+
+fn place_of_gpu() -> Option<usize> {
+    with(|all| all.iter().position(|w| matches!(w.what, What::Gpu)))
 }
 
 /// Waits for the user. Returns nothing if the program got it before.
