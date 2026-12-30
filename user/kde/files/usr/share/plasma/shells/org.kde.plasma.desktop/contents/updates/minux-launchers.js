@@ -6,7 +6,7 @@ for (const panel of panels()) {
         tasks.writeConfig("launchers", [
             "preferred://filemanager",
             "preferred://browser",
-            "applications:weston-terminal.desktop",
+            "applications:org.kde.konsole.desktop",
         ]);
     }
 }

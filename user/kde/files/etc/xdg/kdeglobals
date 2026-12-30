@@ -1,0 +1,3 @@
+[General]
+TerminalApplication=konsole
+TerminalService=org.kde.konsole.desktop
