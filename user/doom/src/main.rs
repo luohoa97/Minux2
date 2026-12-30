@@ -1,8 +1,8 @@
 //! Doom, in a window. The game itself is C code in `source/`, unchanged. This
 //! gives it a screen, a keyboard and a clock.
 //!
-//! `doom.needs` says what it gets from the shell. That includes the directory
-//! with the levels, pictures and so on, and one for saved games.
+//! It's a `.hatpak`, so it finds the levels, pictures and so on in `/app`, and has a directory
+//! of its own for saved games. `doom.needs` says what else it gets.
 
 #![no_std]
 #![no_main]
@@ -30,10 +30,14 @@ const WIDTH: u32 = 640;
 const HEIGHT: u32 = 400;
 
 /// How much memory Doom manages itself, in megabytes, is one of them. More can follow.
-const ARGUMENTS: [&CStr; 5] = [c"doom", c"-mb", c"16", c"-nogui", c"-iwad"];
-/// The levels, pictures and sounds, in the `.hatpak` and in the system.
-const OWN_DATA: &CStr = c"/app/share/doom/freedoom1.wad";
-const DATA: &CStr = c"/usr/share/doom/freedoom1.wad";
+const ARGUMENTS: [&CStr; 6] = [
+    c"doom",
+    c"-iwad",
+    c"/app/share/doom/freedoom1.wad",
+    c"-mb",
+    c"16",
+    c"-nogui",
+];
 
 const MAX_ARGUMENTS: usize = 32;
 
@@ -160,13 +164,7 @@ fn start() -> Result<(), Error> {
     unsafe { minux_libc::init(space, memory, print) }?;
     // Doom keeps saved games and settings where it starts. A `.hatpak` has a directory for
     // that as its home.
-    let is_hatpak = capability("/app").is_ok();
-    let mut own = start::page().capabilities().map(|(name, _)| name);
-    let own = match is_hatpak {
-        true => start::variable("HOME"),
-        false => own.find(|name| name.ends_with("/.doom")),
-    };
-    if let Some(own) = own {
+    if let Some(own) = start::variable("HOME") {
         let mut path = [0; 256];
         let place = path.get_mut(..own.len()).filter(|_| own.len() < 256);
         place.ok_or(Error::TooLong)?.copy_from_slice(own.as_bytes());
@@ -178,9 +176,7 @@ fn start() -> Result<(), Error> {
     let mut arguments = [core::ptr::null(); MAX_ARGUMENTS + 1];
     let mut count = 0;
     let given = start::page().arguments().skip(1);
-    let data = if is_hatpak { OWN_DATA } else { DATA };
-    let first = ARGUMENTS.into_iter().chain([data]);
-    for argument in first.chain(given).take(MAX_ARGUMENTS) {
+    for argument in ARGUMENTS.into_iter().chain(given).take(MAX_ARGUMENTS) {
         arguments[count] = argument.as_ptr();
         count += 1;
     }

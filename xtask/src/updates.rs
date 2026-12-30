@@ -31,7 +31,7 @@ fn is_kept(path: &str) -> bool {
 
 /// A system that calls itself so.
 fn small(name: &str) -> Result<Distro> {
-    let mut usr = usr(false)?;
+    let mut usr = usr()?;
     usr.retain(|entry| entry.contents.is_none() || is_kept(&entry.path));
     for entry in &mut usr {
         if entry.path == "lib/os-release" {

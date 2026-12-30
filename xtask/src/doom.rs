@@ -22,7 +22,7 @@ pub fn hatpak() -> Result<Vec<Entry>> {
     let files = [
         ("about".to_owned(), ours.join("about")),
         ("bin/doom".to_owned(), built("doom")),
-        (format!("{NEEDS}/doom.needs"), ours.join("hatpak.needs")),
+        (format!("{NEEDS}/doom.needs"), ours.join("doom.needs")),
         (
             "share/applications/doom.desktop".to_owned(),
             ours.join("doom.desktop"),
