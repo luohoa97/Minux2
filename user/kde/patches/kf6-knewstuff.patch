@@ -11,3 +11,116 @@ index d8e411f..10bf0a8 100644
  
  install(
      FILES
+diff --git a/src/qtquick/qml/Action.qml b/src/qtquick/qml/Action.qml
+index 51d292a..27cd659 100644
+--- a/src/qtquick/qml/Action.qml
++++ b/src/qtquick/qml/Action.qml
+@@ -109,17 +109,17 @@ Kirigami.Action {
+       Show the page/dialog (same as activating the action), if allowed by the Kiosk settings
+     */
+     function showHotNewStuff() {
+-        component._private.showHotNewStuff();
++        NewStuff.Settings.openStore(component.configFile);
+     }
+ 
+     onTriggered: showHotNewStuff()
+ 
+     icon.name: "get-hot-new-stuff"
+     visible: enabled || visibleWhenDisabled
+-    enabled: NewStuff.Settings.allowedByKiosk
++    enabled: NewStuff.Settings.allowedByKiosk && NewStuff.Settings.hasStore(configFile)
+     onEnabledChanged: {
+         // If the user resets this when kiosk has disallowed ghns, force enabled back to false
+-        if (enabled && !NewStuff.Settings.allowedByKiosk) {
++        if (enabled && !(NewStuff.Settings.allowedByKiosk && NewStuff.Settings.hasStore(configFile))) {
+             enabled = false;
+         }
+     }
+diff --git a/src/qtquick/qml/Button.qml b/src/qtquick/qml/Button.qml
+index cdd6386..13116ab 100644
+--- a/src/qtquick/qml/Button.qml
++++ b/src/qtquick/qml/Button.qml
+@@ -108,26 +108,17 @@ QQC2.Button {
+         // that the dialog is not constructed until we want it to be shown the first time,
+         // since it will initialise itself/compile itself when using Loader on the first
+         // load and we don't want that until the user explicitly asks for it.
+-        if (component.__ghnsDialog === null) {
+-            const dialogComponent = Qt.createComponent("Dialog.qml");
+-            component.__ghnsDialog = dialogComponent.createObject(component, {
+-                "configFile": Qt.binding(() => component.configFile),
+-                "viewMode": Qt.binding(() => component.viewMode),
+-            });
+-            dialogComponent.destroy();
+-        }
+-        component.__ghnsDialog.open();
+-        component.engine = component.__ghnsDialog.engine;
++        NewStuff.Settings.openStore(component.configFile);
+     }
+ 
+     onClicked: showDialog()
+ 
+     icon.name: "get-hot-new-stuff"
+     visible: enabled || visibleWhenDisabled
+-    enabled: NewStuff.Settings.allowedByKiosk
++    enabled: NewStuff.Settings.allowedByKiosk && NewStuff.Settings.hasStore(configFile)
+     onEnabledChanged: {
+         // If the user resets this when kiosk has disallowed ghns, force enabled back to false
+-        if (enabled && !NewStuff.Settings.allowedByKiosk) {
++        if (enabled && !(NewStuff.Settings.allowedByKiosk && NewStuff.Settings.hasStore(configFile))) {
+             enabled = false;
+         }
+     }
+diff --git a/src/qtquick/quicksettings.cpp b/src/qtquick/quicksettings.cpp
+index 777daec..a97e098 100644
+--- a/src/qtquick/quicksettings.cpp
++++ b/src/qtquick/quicksettings.cpp
+@@ -10,6 +10,10 @@
+ #include <KAuthorized>
+ 
+ #include <QCoreApplication>
++#include <QFile>
++#include <QFileInfo>
++
++#include <minux/launcher.h>
+ 
+ Q_GLOBAL_STATIC(KNewStuffQuick::Settings, s_settings)
+ 
+@@ -23,4 +27,21 @@ bool KNewStuffQuick::Settings::allowedByKiosk() const
+     return KAuthorized::authorize(KAuthorized::GHNS);
+ }
+ 
++static QString storeOf(const QString &configFile)
++{
++    return QLatin1String("knewstuff-") + QFileInfo(configFile).completeBaseName();
++}
++
++bool KNewStuffQuick::Settings::hasStore(const QString &configFile) const
++{
++    return !configFile.isEmpty() && QFile::exists(QLatin1String("/usr/share/needs/") + storeOf(configFile) + QLatin1String(".needs"));
++}
++
++void KNewStuffQuick::Settings::openStore(const QString &configFile) const
++{
++    if (launch(storeOf(configFile).toUtf8().constData()) != 0) {
++        qWarning("Can't open the store for %s", qPrintable(configFile));
++    }
++}
++
+ #include "moc_quicksettings.cpp"
+diff --git a/src/qtquick/quicksettings.h b/src/qtquick/quicksettings.h
+index 603db35..e64070f 100644
+--- a/src/qtquick/quicksettings.h
++++ b/src/qtquick/quicksettings.h
+@@ -26,6 +26,12 @@ public:
+     static Settings *instance();
+     bool allowedByKiosk() const;
+ 
++    /// Minux: whether there is a store for this configuration file. That is a program of its
++    /// own, with access to the internet and to where these things go, so that the program with
++    /// the button needs neither.
++    Q_INVOKABLE bool hasStore(const QString &configFile) const;
++    Q_INVOKABLE void openStore(const QString &configFile) const;
++
+     /// @internal
+     Settings()
+     {

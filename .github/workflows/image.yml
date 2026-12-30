@@ -25,12 +25,10 @@ concurrency:
 
 jobs:
   build:
-    # A run that a newer merge replaced made no builds.
-    if: github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
-      commit: ${{ steps.pack.outputs.commit }}
+      commit: ${{ steps.find.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,33 +41,34 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 xorriso
-      - name: Boot and pack
-        id: pack
+      - name: Find the newest commit with a finished build of KDE
+        id: find
         env:
-          MINUX_COMPILE: never
-          # The commit that KDE was just built for, if that's why this runs.
-          BUILT: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -o pipefail
-          newest=$(git rev-parse HEAD)
-          # On a busy day, the newest commit never has its KDE yet when this runs. Then the
-          # one that KDE was just built for is better than no image.
-          for commit in "$newest" $BUILT; do
-            # Only what is on `main` gets signed.
-            git merge-base --is-ancestor "$commit" "$newest" || continue
+          there=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/prebuilt" --jq '.assets[].name')
+          # On a busy day, the newest commit never has its KDE yet. An image that is a few
+          # merges old is better than none.
+          for commit in $(git rev-list --first-parent --max-count=30 HEAD); do
             git checkout --quiet "$commit"
-            # Nobody should get one that doesn't start.
-            if cargo xtask test =kde 2>&1 | tee "$RUNNER_TEMP/log"; then
-              cargo xtask pack kde "$RUNNER_TEMP/image.tar"
+            name=$(cargo xtask prebuilt name kde | tail -1) || continue
+            if grep -qxF "$name.sig" <<<"$there"; then
               git log -1 --format='%h %s' | tee -a "$GITHUB_STEP_SUMMARY"
               echo "commit=$commit" >> "$GITHUB_OUTPUT"
               exit
             fi
-            grep -q "there is no finished build" "$RUNNER_TEMP/log" || exit 1
           done
-          echo "::notice::There is no finished build of KDE yet. This runs again once there is."
+          echo "::warning::None of the last 30 merges has a finished build of KDE."
+      - name: Boot and pack
+        if: steps.find.outputs.commit
+        env:
+          MINUX_COMPILE: never
+        run: |
+          # Nobody should get one that doesn't start.
+          cargo xtask test =kde
+          cargo xtask pack kde "$RUNNER_TEMP/image.tar"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.pack.outputs.commit
+        if: steps.find.outputs.commit
         with:
           name: image
           path: ${{ runner.temp }}/image.tar

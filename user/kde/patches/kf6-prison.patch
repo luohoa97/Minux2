@@ -1,0 +1,16 @@
+diff --git a/KF6PrisonConfig.cmake.in b/KF6PrisonConfig.cmake.in
+index f3866d6..7887ff5 100644
+--- a/KF6PrisonConfig.cmake.in
++++ b/KF6PrisonConfig.cmake.in
+@@ -3,4 +3,11 @@
+ include(CMakeFindDependencyMacro)
+ find_dependency(Qt6Gui @REQUIRED_QT_VERSION@)
+ 
++# On Minux, this library is static, so programs need what it uses.
++if(NOT TARGET QRencode::QRencode)
++    add_library(QRencode::QRencode STATIC IMPORTED)
++    set_target_properties(QRencode::QRencode PROPERTIES
++        IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/lib/libqrencode.a")
++endif()
++
+ include("${CMAKE_CURRENT_LIST_DIR}/KF6PrisonTargets.cmake")

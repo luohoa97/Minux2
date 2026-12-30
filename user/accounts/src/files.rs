@@ -3,7 +3,7 @@
 use abi::Error;
 use accounts_core::Accounts;
 use alloc::{format, string::String, vec, vec::Vec};
-use homes::{Cost, ENDING, Help, Keeper, Key, Problem, SECRET, SIZE, Secret, file};
+use homes::{BLOCKS, Cost, ENDING, Help, Keeper, Key, Problem, SECRET, SIZE, Secret, file};
 use rt::{
     Endpoint,
     accounts::{FIRST_NUMBER, Recovery},
@@ -234,7 +234,15 @@ impl Disk {
             let time = date_at_boot().try_into().unwrap_or(u32::MAX);
             let help = help(chip, has_tpm, &text[..]);
             let random = &mut file::random;
-            homes::create(&mut file, password, Cost::NORMAL, help, time, random)
+            homes::create(
+                &mut file,
+                BLOCKS,
+                password,
+                Cost::NORMAL,
+                help,
+                time,
+                random,
+            )
         });
         let made = made.and_then(|_key| {
             let (from, to) = (new.as_bytes(), container(name));

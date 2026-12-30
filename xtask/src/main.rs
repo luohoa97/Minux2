@@ -16,6 +16,7 @@ mod network;
 mod oci;
 mod prebuilt;
 mod programs;
+mod qcow2;
 mod qt;
 mod recipes;
 mod sound;
@@ -92,8 +93,10 @@ const TWO_FISHES: &str = "exit argument=14";
 /// At the serial port, with internet.
 const ONE_SERIAL: &str = "exit argument=38";
 
-/// How much memory people get.
-const MEMORY: &str = "2G";
+/// How much memory people get, if they don't say.
+const MEMORY: &str = "4G";
+/// The same for tests of smaller systems.
+const SMALLER_MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "136M";
 /// The time zone in tests, whatever this computer has. It's Sydney's.
@@ -3009,7 +3012,7 @@ const TESTS: &[Test] = &[
             Pixel(800, 770, 0xcf_dd_ea),
             // The start menu lets the colors behind it through, so Dolphin goes there first, as
             // in the test above.
-            Point(76, 772),
+            Point(139, 772),
             Button(true),
             Button(false),
             Log("launcher: started dolphin"),
@@ -3017,9 +3020,11 @@ const TESTS: &[Test] = &[
             Pixel(700, 400, 0xff_ff_ff),
             // The terminal, below "System".
             Point(31, 772),
+            // The mouse comes from Dolphin's button, whose preview may be about to open.
+            Pause(1000),
             Button(true),
             Button(false),
-            Pixel(600, 606, 0xdf_e6_ed),
+            Pixel(600, 606, 0xf2_f2_f3),
             Point(80, 403),
             Button(true),
             Button(false),
@@ -3028,7 +3033,7 @@ const TESTS: &[Test] = &[
             Point(320, 330),
             Pause(200),
             Point(330, 334),
-            Pixel(640, 335, 0xae_d5_eb),
+            Pixel(560, 335, 0xbb_dd_ef),
             Button(true),
             Button(false),
             Konsole(133, 137, "> _"),
@@ -3058,6 +3063,57 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Log("init: bob is logged in"),
             Pixel(800, 770, 0xcf_dd_ea),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // The parts of Plasma that search, and what comes before the desktop.
+    Test {
+        name: "kde-parts",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        network: Wire::Fake,
+        trusts_fake: true,
+        services: Some(kde::SERVICES),
+        hatpaks: true,
+        steps: &[
+            // KDE's own splash screen, until the desktop is there.
+            Pixel(680, 371, 0xef_f0_f1),
+            Pixel(640, 460, 0xa8_cb_da),
+            Pixel(800, 770, 0xcf_dd_ea),
+            // The start menu finds programs, and starts them.
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Keys("k o n s o l e"),
+            Pause(6000),
+            Keys("ret"),
+            Log("launcher: started konsole"),
+            Konsole(133, 137, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Installed jump 1. Type jump to start it"),
+            Keys("e x i t ret"),
+            Log("launcher: konsole ended"),
+            // One that the user installed, too.
+            Pause(5000),
+            Button(true),
+            Button(false),
+            Pause(4000),
+            Keys("j u m p"),
+            Pause(6000),
+            Keys("ret"),
+            Log("launcher: started jump"),
+            // KRunner.
+            Keys("alt-spc"),
+            Pause(4000),
+            Keys("d o l p h i n"),
+            Pause(6000),
+            Keys("ret"),
+            Log("launcher: started dolphin"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -3591,6 +3647,9 @@ const TESTS: &[Test] = &[
             Serial("https://example.com/false: someone else signed its list than before"),
             Serial("skip\t1\tSkips it\tstart\r\n"),
             Serial("Installed skip 1. Type skip to start it\r\n"),
+            // It doesn't download the same version again, or it would say so in another line.
+            Type("echo lines (count (hatpak install start skip)); hatpak install start skip\r"),
+            Serial("lines 1\r\nskip 1 is installed already\r\n"),
             Type("complete -C 'hatpak install -y start s'; hatpak remote remove start\r"),
             Serial("skip\tSkips it\r\n"),
             Serial("skip gets its updates from there."),
@@ -6312,7 +6371,7 @@ fn run(mode: &Mode, hardware: Hardware) -> Result<()> {
         &system,
         versions,
         options,
-        &root().join("disk.img"),
+        &root().join("disk.qcow2"),
         hardware,
     )
 }
@@ -6334,7 +6393,7 @@ fn run_qt(hardware: Hardware) -> Result<()> {
         &system,
         versions,
         options,
-        &root().join("disk.img"),
+        &root().join("disk.qcow2"),
         hardware,
     )
 }
@@ -6350,7 +6409,7 @@ fn run_desktop(mode: &Mode, with: &[PathBuf], hardware: Hardware) -> Result<()> 
         &system,
         versions,
         options,
-        &root().join("disk.img"),
+        &root().join("disk.qcow2"),
         hardware,
     )
 }
@@ -6384,7 +6443,7 @@ fn run_installed(what: &What, hardware: Hardware) -> Result<()> {
         return Err("nothing is installed yet. Run this once without --installed".into());
     }
     let versions = versions::count(&system)?;
-    let disk = root().join("disk.img");
+    let disk = root().join("disk.qcow2");
     start(&system, versions, options, &disk, hardware)
 }
 
@@ -6462,7 +6521,7 @@ fn add_directory(usr: &mut Vec<Entry>, directory: &Path) -> Result<()> {
 /// Each distro has its own disk, because the settings on it are for that one.
 fn run_distro(file: &Path, hardware: Hardware) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
-    let disk = root().join(format!("disk-{}.img", distro_name(file)?));
+    let disk = root().join(format!("disk-{}.qcow2", distro_name(file)?));
     start(&system, versions, options, &disk, hardware)
 }
 
@@ -6479,10 +6538,7 @@ fn start(
         .iter()
         .any(|name| DESKTOPS.contains(name));
     let window = gpu.then(|| shared_window(has_desktop)).transpose()?;
-    if !disk.exists() {
-        disk::create(disk)?;
-        println!("Made an empty disk for Minux: {}", disk.display());
-    }
+    prepare_disk(disk)?;
     let mut qemu = qemu(
         None,
         &format!("{memory}G"),
@@ -6555,6 +6611,32 @@ fn start(
             .args(["-serial", "chardev:terminal", "-serial", "chardev:terminal"])
             .args(["-monitor", "chardev:terminal"]),
     )
+}
+
+/// Makes the user's disk if there is none, with everything from one that an older version of this
+/// made, if there is that.
+fn prepare_disk(disk: &Path) -> Result<()> {
+    if disk.exists() {
+        return Ok(());
+    }
+    let old = disk.with_extension("img");
+    if !old.exists() {
+        disk::create(disk)?;
+        println!("Made an empty disk for Minux: {}", disk.display());
+        return Ok(());
+    }
+    println!("Moving your files to a larger disk ...");
+    disk::move_old(&old, disk).map_err(|why| {
+        let old = old.display();
+        format!("can't move {old} to a larger disk, so it stays as it is: {why}")
+    })?;
+    println!("Everything is in {} now.", disk.display());
+    println!(
+        "{} is still as it was, and Minux doesn't use it any more. Delete it once you have seen \
+         that all your files are there.",
+        old.display()
+    );
+    Ok(())
 }
 
 /// QEMU's name for a window that the GPU of this computer draws to.
@@ -7000,15 +7082,20 @@ fn example_distro(name: &str) -> Result<PathBuf> {
 }
 
 fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> Result<()> {
-    let disk = iso.with_extension("disk");
+    let mut disk = iso.with_extension("disk");
     let _ = fs::remove_file(&disk);
     tpm::remove(&disk)?;
     let damaged = iso.with_extension("system");
     let mut disks = Vec::new();
     if test.disk {
-        disk::create(&disk)?;
+        disk::create_old(&disk)?;
         if test.old_home {
             disk::add_old_home(&disk)?;
+            // As `run` does it with a disk from before.
+            let new = iso.with_extension("qcow2");
+            disk::move_old(&disk, &new)?;
+            fs::remove_file(&disk)?;
+            disk = new;
         }
         if test.old_icon {
             disk::add_old_icon(&disk)?;
@@ -7086,7 +7173,8 @@ fn boot_test(
     }
     let socket = control_socket(iso);
     let memory = match test.own_programs() {
-        _ if test.as_run => MEMORY,
+        _ if test.services == Some(kde::SERVICES) => MEMORY,
+        _ if test.as_run => SMALLER_MEMORY,
         // A program outside `/usr/bin` gets only a quarter of it.
         _ if test.hatpaks => WESTON_MEMORY,
         _ if [ONE_DESKTOP, FRAGILE_DESKTOP, TWO_FISHES].contains(&test.options) => WESTON_MEMORY,
@@ -7468,13 +7556,14 @@ fn qemu(
             boots,
         } = drive;
         // A comma in the path would end it otherwise.
-        let path = path.display().to_string().replace(',', ",,");
+        let name = path.display().to_string().replace(',', ",,");
+        let format = if qcow2::is_name(path) { "qcow2" } else { "raw" };
         let read_only = if *read_only { "on" } else { "off" };
         let boots = if *boots { ",bootindex=0" } else { "" };
         command
             .arg("-drive")
             .arg(format!(
-                "file={path},if=none,id=disk{i},format=raw,readonly={read_only}"
+                "file={name},if=none,id=disk{i},format={format},readonly={read_only}"
             ))
             .arg("-device")
             .arg(format!(
@@ -8579,6 +8668,8 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     // Python packages are those too.
     if url.ends_with(".zip") || url.ends_with(".whl") {
         ZipArchive::new(fs::File::open(&archive)?)?.extract(dir)?;
+    } else if url.ends_with(".ttf") {
+        fs::copy(&archive, dir.join("font.ttf"))?;
     } else {
         check(
             Command::new("tar")

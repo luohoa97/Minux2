@@ -145,6 +145,15 @@ impl Command {
     }
 
     fn install(&self, what: &str) -> Result<bool> {
+        let answer = match what {
+            "redox" => "no\n",
+            "systemd" => "we talked about this\n",
+            _ => "",
+        };
+        if !answer.is_empty() {
+            self.say(answer);
+            return Ok(false);
+        }
         self.store.clean_up()?;
         if what.starts_with("https://") {
             return self.download(what, MAX_SIZE, |package| self.install_new(package, what));
@@ -192,6 +201,10 @@ impl Command {
     }
 
     fn install_item(&self, fetched: &Fetched, item: &Item) -> Result<bool> {
+        // The file has to be what the list says, so there's no need to have it for this.
+        if self.is_installed(item.name, &fetched.key, item.number)? {
+            return Ok(true);
+        }
         let from = item.url(&fetched.url);
         self.download_item(fetched, item, |package| self.install_new(package, &from))
     }
@@ -213,12 +226,11 @@ impl Command {
     /// Installs a program that the user named. `from` is a file or an address.
     fn install_new(&self, package: &Package, from: &str) -> Result<bool> {
         let name = &package.name;
-        let old = self.replaced_by(package)?;
-        let old = old.as_deref().and_then(|text| Installed::parse(name, text));
-        if let Some(old) = old.filter(|old| old.number == package.number) {
-            self.say(&format!("{name} {} is installed already\n", old.version));
+        if self.is_installed(name, &package.key, package.number)? {
             return Ok(true);
         }
+        let old = self.replaced_by(name, &package.key, package.number)?;
+        let old = old.as_deref().and_then(|text| Installed::parse(name, text));
         let unpacked = self.store.unpack(package)?;
         let result = (|| {
             let about = unpacked.about();
@@ -278,11 +290,22 @@ impl Command {
         Ok(true)
     }
 
+    /// Whether exactly this version is installed, and then it says so. Fails if it can't be
+    /// installed.
+    fn is_installed(&self, name: &str, key: &[u8; 32], number: u64) -> Result<bool> {
+        let old = self.replaced_by(name, key, number)?;
+        let old = old.as_deref().and_then(|text| Installed::parse(name, text));
+        let same = old.filter(|old| old.number == number);
+        if let Some(old) = &same {
+            self.say(&format!("{name} {} is installed already\n", old.version));
+        }
+        Ok(same.is_some())
+    }
+
     /// What is known about the installed program that this would replace, if there is one. It can
     /// be the same version. Nothing goes back to an older version, because that could have a
     /// hole that everybody knows by now.
-    fn replaced_by(&self, package: &Package) -> Result<Option<String>> {
-        let name = &package.name;
+    fn replaced_by(&self, name: &str, key: &[u8; 32], number: u64) -> Result<Option<String>> {
         let text = self.store.read(name)?;
         let Some(old) = text
             .as_deref()
@@ -293,13 +316,13 @@ impl Command {
                 false => Ok(None),
             };
         };
-        if old.key != package.key {
+        if old.key != *key {
             return Err(format!(
                 "another program called {name} is installed, and someone else signed that one. \
                  To replace it: hatpak remove {name}"
             ));
         }
-        if package.number < old.number {
+        if number < old.number {
             return Err(format!(
                 "this {name} is older than version {}, which is installed",
                 old.version
@@ -332,7 +355,7 @@ impl Command {
         let package = Package::open(path)?;
         let shown = package.show()?;
         let about = shown.about();
-        let old = self.replaced_by(&package)?;
+        let old = self.replaced_by(&package.name, &package.key, package.number)?;
         let old = old.as_deref();
         let old = old.and_then(|text| Installed::parse(&package.name, text));
         let is_known = self.knows_origin(&package, &about)?;

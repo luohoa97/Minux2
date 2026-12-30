@@ -430,3 +430,53 @@ fn repeats_a_journal_from_linux() {
     assert!(place(&ours, 3005) == vec![0; BLOCK]);
     assert_clean(&ours, "debugfs");
 }
+
+#[test]
+fn a_disk_grows_or_stays_as_it_was() {
+    const OLD: u32 = 2 * BITS;
+    const NEW: u32 = 4 * BITS;
+    let mut start = with_journal(OLD);
+    let data = pattern(5_000_000, 3);
+    {
+        let mut slots = slots();
+        let mut fs = Ext2::open(&mut start, OLD, &mut slots).unwrap();
+        let file = fs.create(ROOT, b"old", false, 0).unwrap();
+        write_all(&mut fs, file, 0, &data).unwrap();
+        // The computer stops here, so growing also has to finish what is in the journal.
+        fs.commit().unwrap();
+    }
+    start.data.resize(NEW as usize * BLOCK, 0);
+    let mut grown = false;
+    for writes in 0.. {
+        let mut disk = start.clone();
+        disk.limit = disk.writes + writes;
+        let mut slots = slots();
+        let done = Ext2::open(&mut disk, NEW, &mut slots).and_then(|mut fs| fs.grow(NEW));
+        disk.limit = usize::MAX;
+        let mut fs = Ext2::open(&mut disk, NEW, &mut slots).unwrap();
+        // It never goes back.
+        assert!(fs.blocks() == NEW || fs.blocks() == OLD && !grown);
+        grown = fs.blocks() == NEW;
+        assert!(grown || done.is_err());
+        let file = find(&mut fs, ROOT, b"old").unwrap();
+        assert!(read_all(&mut fs, file) == data);
+        // The next try goes on from there.
+        fs.grow(NEW).unwrap();
+        assert_eq!((fs.blocks(), fs.inodes()), (NEW, 4 * INODES));
+        if done.is_ok() {
+            // More than was there before.
+            let file = fs.create(ROOT, b"new", false, 0).unwrap();
+            let large = pattern(300 << 20, 5);
+            write_all(&mut fs, file, 0, &large).unwrap();
+            fs.settle(0).unwrap();
+            assert!(read_all(&mut fs, file) == large);
+            assert_clean(&disk, "grown");
+            break;
+        }
+        fs.settle(0).unwrap();
+        if writes % 8 == 0 {
+            assert_clean(&disk, "grown-later");
+        }
+    }
+    assert!(grown);
+}

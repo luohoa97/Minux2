@@ -250,6 +250,27 @@ index 922f5473..69f93ad2 100644
  }
  }
 +#endif
+diff --git a/components/shellprivate/widgetexplorer.cpp b/components/shellprivate/widgetexplorer.cpp
+index 236c678..890e3e4 100644
+--- a/components/shellprivate/widgetexplorer.cpp
++++ b/components/shellprivate/widgetexplorer.cpp
+@@ -232,6 +232,8 @@ QList<QObject *> WidgetExplorer::widgetsMenuActions()
+ 
+     WidgetAction *action = nullptr;
+ 
++    // On Minux, widgets from strangers would run inside of Plasma, with everything it may do.
++#ifndef __minux__
+     if (KAuthorized::authorize(KAuthorized::GHNS)) {
+         action = new WidgetAction(QIcon::fromTheme(QStringLiteral("internet-services")), i18n("Download New Plasma Widgets"), this);
+         connect(action, &QAction::triggered, this, &WidgetExplorer::downloadWidgets);
+@@ -241,6 +243,7 @@ QList<QObject *> WidgetExplorer::widgetsMenuActions()
+     action = new WidgetAction(this);
+     action->setSeparator(true);
+     actionList << action;
++#endif
+ 
+     action = new WidgetAction(QIcon::fromTheme(QStringLiteral("package-x-generic")), i18n("Install Widget From Local File…"), this);
+     QObject::connect(action, &QAction::triggered, this, &WidgetExplorer::openWidgetFile);
 diff --git a/kcms/CMakeLists.txt b/kcms/CMakeLists.txt
 index 3e4b540b..251df4b3 100644
 --- a/kcms/CMakeLists.txt
@@ -1380,6 +1401,79 @@ index f59d1639..4ac63ff7 100644
      KWorkSpace::ShutdownType m_shutdownType;
 +    bool m_isRunning = false;
  };
+diff --git a/wallpapers/image/wallpaper-mobile.knsrc b/wallpapers/image/wallpaper-mobile.knsrc
+index 6f2e673..e628f6b 100644
+--- a/wallpapers/image/wallpaper-mobile.knsrc
++++ b/wallpapers/image/wallpaper-mobile.knsrc
+@@ -58,4 +58,3 @@ Categories=Plamo Wallpapers
+ TargetDir=wallpapers
+ Uncompress=subdir-archive
+ 
+-AdoptionCommand=plasma-apply-wallpaperimage %f
+diff --git a/wallpapers/image/wallpaper.knsrc b/wallpapers/image/wallpaper.knsrc
+index 3dd73d7..9c37d35 100644
+--- a/wallpapers/image/wallpaper.knsrc
++++ b/wallpapers/image/wallpaper.knsrc
+@@ -58,4 +58,3 @@ Categories=KDE Wallpaper 800x600,KDE Wallpaper 1024x768,KDE Wallpaper 1280x1024,
+ TargetDir=wallpapers
+ Uncompress=subdir-archive
+ 
+-AdoptionCommand=plasma-apply-wallpaperimage %f
+diff --git a/klipper/historymodel.cpp b/klipper/historymodel.cpp
+--- a/klipper/historymodel.cpp
++++ b/klipper/historymodel.cpp
+@@ -699,6 +699,8 @@
+     }
+ 
+     QSqlQuery query(m_db);
++    // Nobody else opens it. Otherwise, WAL needs a file as shared memory, which Minux doesn't have.
++    query.exec(u"PRAGMA locking_mode=EXCLUSIVE"_s);
+     query.exec(u"PRAGMA journal_mode=WAL"_s);
+     // The main table only stores text data
+     query.exec(
+diff --git a/klipper/declarative/qml/ClipboardItemDelegate.qml b/klipper/declarative/qml/ClipboardItemDelegate.qml
+--- a/klipper/declarative/qml/ClipboardItemDelegate.qml
++++ b/klipper/declarative/qml/ClipboardItemDelegate.qml
+@@ -63,6 +63,9 @@
+ 
+     enabled: true
+ 
++    // The mask for the text under the buttons shows nothing without a graphics card.
++    readonly property bool softwareRendering: GraphicsInfo.api === GraphicsInfo.Software
++
+     onClicked: menuItem.itemSelected()
+ 
+     onItemSelected: (menuItem.ListView.view.parent as ClipboardMenu).itemSelected(uuid)
+@@ -129,7 +132,7 @@
+         anchors.fill: label
+         cached: true
+         maskSource: labelMaskSource
+-        visible: !!source && menuItem.ListView.isCurrentItem
++        visible: !!source && menuItem.ListView.isCurrentItem && !menuItem.softwareRendering
+ 
+         TapHandler {
+             enabled: !(toolButtonsLoader.item as DelegateToolButtons)?.hovered // https://bugreports.qt.io/browse/QTBUG-108821
+@@ -142,7 +145,7 @@
+     QQC.Control {
+         id: label
+         height: implicitHeight
+-        visible: !menuItem.ListView.isCurrentItem
++        visible: !menuItem.ListView.isCurrentItem || menuItem.softwareRendering
+         anchors {
+             left: parent.left
+             leftMargin: Math.ceil(Kirigami.Units.gridUnit / 2) - menuItem.listMargins.left
+diff --git a/wallpapers/image/plugin/model/imageproxymodel.cpp b/wallpapers/image/plugin/model/imageproxymodel.cpp
+--- a/wallpapers/image/plugin/model/imageproxymodel.cpp
++++ b/wallpapers/image/plugin/model/imageproxymodel.cpp
+@@ -51,6 +51,8 @@
+         m_imageModel->m_removableWallpapers = m_customPaths;
+         m_packageModel->m_removableWallpapers = m_customPaths;
+ 
++        // The store's window may be the first to put something there, and only what exists gets watched.
++        QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QLatin1String("/wallpapers"));
+         m_customPaths += QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, QStringLiteral("wallpapers/"), QStandardPaths::LocateDirectory);
+     }
+ 
 diff --git a/applets/notifications/draghelper.cpp b/applets/notifications/draghelper.cpp
 index 99564ad..4bd16dc 100644
 --- a/applets/notifications/draghelper.cpp

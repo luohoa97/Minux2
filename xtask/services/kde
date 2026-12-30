@@ -1,4 +1,7 @@
 # KDE Plasma's shell on KWin.
+#
+# The `frames` of KDE's programs are what they have when they start, and a quarter more. What they
+# take later is from the pool, which has less for everyone if these are too high.
 service names
 program names
 frames 64
@@ -24,10 +27,12 @@ program kwin_wayland
 argument caller ps2
 # In front of everything, and nobody else can answer.
 prompts ask-permission
-allow plasmashell 3
+allow plasmashell 7
+allow krunner 1
+allow ksplash 1
 # In front of the panel.
 allow logout-prompt 1
-frames 40000
+frames 32000
 urgency high
 use files files
 use memory memory
@@ -57,13 +62,15 @@ pool
 calls gpu
 gpu gpu
 directory /usr/share read
+# KDE looks whether KRunner is there before it calls it. KWin can start nothing.
+directory /usr/bin read
 directory /usr/lib/qml read
 directory /etc/xdg read
 directory /etc/fonts read
 # Nobody's files until someone is logged in.
 with-user
 directory ~/.config/plasma write
-bus own org.kde.KWin, own org.kde.KWin.*, own org.kde.kglobalaccel, talk org.kde.plasmashell, hear org.kde.systemsettings
+bus own org.kde.KWin, own org.kde.KWin.*, own org.kde.kglobalaccel, talk org.kde.plasmashell, talk org.kde.krunner, hear org.kde.systemsettings
 forgets
 # A busy computer can hold it up, and with a new one all windows are gone.
 keep answering-slowly
@@ -145,7 +152,7 @@ keep running
 
 service plasmashell
 program plasmashell
-frames 40000
+frames 27000
 use compositor compositor
 use bus bus
 use files files
@@ -196,14 +203,102 @@ directory ~/.config/plasma write
 directory ~/.cache/plasma write
 directory ~/.local/plasma write
 directory /var/tmp write
-bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel, own org.kde.Shutdown, talk org.kde.LogoutPrompt, talk org.freedesktop.login1, hear org.kde.systemsettings
+bus own org.kde.plasmashell, talk org.kde.KSplash, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel, own org.kde.Shutdown, talk org.kde.LogoutPrompt, talk org.freedesktop.login1, hear org.kde.systemsettings
+keep running
+
+# Covers the screen until Plasma says that the desktop is there, or for 30 seconds. Nothing waits
+# for it, so without it, people only see how the desktop appears.
+service ksplash
+program ksplashqml
+frames 20000
+use compositor compositor
+use bus bus
+use files files
+use memory memory
+user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+# Which splash screen the user picked.
+env XDG_CONFIG_HOME ~/.config/plasma
+env LOG_NAME ksplash
+env QT_LOGGING_RULES kf.svg*.warning=false
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
+window
+space
+memory 256
+pool
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+directory ~/.config/plasma read
+bus own org.kde.KSplash
+keep once
+
+# Searches for programs and places when someone presses Alt and Space. It's a program of its
+# own, as everywhere with KDE.
+service krunner
+program krunner
+frames 21000
+use compositor compositor
+use bus bus
+use files files
+use memory memory
+use launcher launcher
+user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env PATH /usr/bin
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env XDG_MENU_PREFIX plasma-
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+# With Plasma's settings, such as the colors.
+env XDG_CONFIG_HOME ~/.config/plasma
+env XDG_CACHE_HOME ~/.cache/plasma
+env XDG_DATA_HOME ~/.local/plasma/share
+env XDG_STATE_HOME ~/.local/plasma/state
+env LOG_NAME krunner
+env QT_LOGGING_RULES kf.svg*.warning=false
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
+window
+space
+memory 512
+pool
+directory /usr/share read
+directory /usr/bin read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+# What `hatpak` installed.
+directory ~/.local/hatpak read
+directory ~/.config/plasma write
+directory ~/.cache/plasma write
+directory ~/.local/plasma write
+directory /var/tmp write
+bus own org.kde.krunner, talk org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel, talk org.kde.plasmashell, hear org.kde.systemsettings
 keep running
 
 # Asks before it logs out, restarts or shuts down. It ends after each question, and waits for
 # the next one when it's started again.
 service logout-prompt
 program logout-prompt
-frames 40000
+frames 26000
 use compositor compositor
 use bus bus
 use files files
@@ -367,7 +462,7 @@ keep answering-slowly
 # picker which one it is.
 service file-window
 program file-window
-frames 40000
+frames 18000
 use compositor compositor
 use bus bus
 use files files
@@ -487,7 +582,7 @@ keep answering-slowly
 # SDDM's login screen. It shows the theme from /etc/sddm.conf, and has no files to write to.
 service login
 program sddm-greeter
-frames 40000
+frames 24000
 use compositor compositor
 use files files
 use memory memory
