@@ -178,13 +178,15 @@ enum Step {
     Secrets(&'static str, &'static str, bool),
     /// Presses the computer's power button.
     PowerButton,
+    /// Starts the computer again without telling Minux, like its reset button.
+    Reset,
     /// Stops the virtual machine, like pulling the plug.
     Quit,
 }
 use Step::{
     Attach, Button, Colors, Follow, Keys, Konsole, Log, Move, Pause, Pixel, Point, PowerButton,
-    Quit, Resize, RightButton, Screen, Secrets, Serial, SerialAfter, Shake, Size, Terminal, Type,
-    Wheel, Wiggle, Window,
+    Quit, Reset, Resize, RightButton, Screen, Secrets, Serial, SerialAfter, Shake, Size, Terminal,
+    Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -809,6 +811,16 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "c-trap",
+        options: "exit argument=65",
+        output: &[
+            "the trap is next",
+            "stopped by CPU exception 6, at 0x",
+            "init: ctests finished: Exited(",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "c-own-guard",
         options: "exit argument=62",
         output: &[
@@ -1386,11 +1398,16 @@ const TESTS: &[Test] = &[
             Button(false),
             Terminal(489, 159, "> _"),
             Keys("t o u c h spc m i n e ret u s e r spc a d d spc b o b ret"),
+            // Whoever adds users needs a password.
+            Terminal(489, 159, "New password: _"),
+            Keys("m e 1 ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("m e 1 ret"),
             Terminal(489, 159, "New password (empty for none): _"),
             Keys("h i 1 ret"),
             Terminal(489, 159, "The same again: _"),
             Keys("h i 1 ret"),
-            Terminal(489, 159, "The same again:\n  @minux  > _"),
+            Terminal(489, 159, "so keep it secret.\n  @minux  > _"),
             Keys("u s e r ret"),
             Terminal(
                 489,
@@ -1458,11 +1475,18 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
-        // Removing someone takes a yes in the prompt, or the user's password if there is one.
-        name: "accounts-confirm-run",
+        // The reset button is no way around the wait after too many wrong passwords.
+        name: "accounts-wait-run",
         slow: true,
         options: WESTON_OPTIONS,
-        output: &["init: me is logged in", "accounts: wrong password for me"],
+        output: &[
+            "init: me logs out",
+            "accounts: wrong password for bob",
+            "Minux ",
+            "accounts: bob has to wait",
+            "init: bob is logged in",
+        ],
+        reboots: true,
         steps: &[
             Log("init: panel is ready"),
             Pixel(20, 20, 0x55_55_55),
@@ -1471,25 +1495,83 @@ const TESTS: &[Test] = &[
             Button(false),
             Terminal(489, 159, "> _"),
             Keys("u s e r spc a d d spc b o b ret"),
-            Terminal(489, 159, "New password (empty for none): _"),
-            Keys("ret"),
+            // Whoever adds users needs a password.
+            Terminal(489, 159, "New password: _"),
+            Keys("m e 1 ret"),
             Terminal(489, 159, "The same again: _"),
-            Keys("ret"),
-            Terminal(489, 159, "The same again:\n  @minux  > _"),
-            Keys("c l e a r semicolon spc u s e r spc r e m o v e spc b o b ret"),
-            // The buttons work after a moment.
-            Pause(4000),
-            Keys("esc"),
-            Terminal(
-                489,
-                159,
-                "user: you didn't allow that, so nothing changed\n",
+            Keys("m e 1 ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "so keep it secret.\n  @minux  > _"),
+            Keys("l o g o u t ret"),
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("right"),
+            Pixel(655, 303, 0xcc_6b_3d),
+            Keys("n o ret"),
+            Log("accounts: wrong password for bob\r\n"),
+            Keys("n o ret"),
+            Log("accounts: wrong password for bob\r\naccounts: wrong password for bob\r\n"),
+            Keys("n o ret"),
+            Log(
+                "accounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\n",
             ),
-            Keys("c l e a r semicolon spc u s e r spc p a s s w o r d ret"),
-            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("n o ret"),
+            Log(
+                "accounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\n",
+            ),
+            Keys("n o ret"),
+            Log(
+                "accounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\n",
+            ),
+            Reset,
+            Log("accounts: wrong password for bob\r\nMinux "),
+            // Once, QEMU took no picture here, probably because the graphics card started again.
+            Pause(8000),
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("right"),
+            Pixel(655, 303, 0xcc_6b_3d),
+            // Even the right one has to wait.
             Keys("h i 1 ret"),
+            Log("accounts: bob has to wait"),
+            Pause(30_000),
+            Keys("h i 1 ret"),
+            Log("init: bob is logged in"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // Adding and removing users takes a password, and with that the home gets encrypted.
+        name: "accounts-confirm-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &[
+            "init: me is logged in",
+            "accounts: wrong password for me",
+            "init: me logs out",
+            "accounts: the home of me is encrypted",
+            "accounts: removed the old files of me",
+            "init: me is logged in",
+            "home: opened the one of me",
+        ],
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("t o u c h spc m i n e ret u s e r spc a d d spc b o b ret"),
+            Terminal(489, 159, "New password: _"),
+            Keys("m e 1 ret"),
             Terminal(489, 159, "The same again: _"),
-            Keys("h i 1 ret"),
+            Keys("m e 1 ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("ret"),
             Terminal(489, 159, "The same again:\n  @minux  > _"),
             Keys("c l e a r semicolon spc u s e r spc r e m o v e spc b o b ret"),
             Terminal(489, 159, "Your password: _"),
@@ -1499,12 +1581,34 @@ const TESTS: &[Test] = &[
                 "c l e a r semicolon spc u s e r spc r e m o v e spc b o b semicolon spc u s e r ret",
             ),
             Terminal(489, 159, "Your password: _"),
-            Keys("h i 1 ret"),
+            Keys("m e 1 ret"),
             Terminal(
                 489,
                 159,
-                "* me               has a password, manages users\n  @minux",
+                "* me               has a password, encrypted at the next login, manages users\n  @minux",
             ),
+            Keys("l o g o u t ret"),
+            Log("init: login is ready"),
+            Pause(3000),
+            Keys("m e 1 ret"),
+            Log("home: opened the one of me"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys(
+                "c l e a r semicolon spc c o m m a n d spc l s spc m i n e semicolon spc u s e r ret",
+            ),
+            Terminal(
+                489,
+                159,
+                "mine\n* me               has a password, encrypted home, manages users\n",
+            ),
+            Keys("c l e a r semicolon spc u s e r spc r e c o v e r y ret"),
+            Terminal(489, 159, "Your password: _"),
+            Keys("m e 1 ret"),
+            Terminal(489, 159, "so keep it secret.\n  @minux  > _"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2214,6 +2318,7 @@ const TESTS: &[Test] = &[
             "home: opened the one of bob",
             "init: bob logs out",
             "init: home finished: nobody is logged in",
+            "accounts: the home of me is encrypted",
             "init: me is logged in",
         ],
         steps: &[
@@ -2225,11 +2330,19 @@ const TESTS: &[Test] = &[
             Button(false),
             Konsole(133, 139, "> _"),
             Keys("u s e r spc a d d spc b o b ret"),
+            // Whoever adds users needs a password.
+            Konsole(133, 139, "New password: _"),
+            Keys("m e 1 ret"),
+            Konsole(133, 139, "The same again: _"),
+            Keys("m e 1 ret"),
             Konsole(133, 139, "New password (empty for none): _"),
             Keys("h i 1 ret"),
             Konsole(133, 139, "The same again: _"),
             Keys("h i 1 ret"),
-            Konsole(133, 139, "The same again:\n  @minux  > _"),
+            // The test can't read the terminal once it scrolled.
+            Pause(5000),
+            Keys("c l e a r ret"),
+            Konsole(133, 139, "> _"),
             Keys("l o g o u t ret"),
             // The blue button, once it stopped moving. The other user is the second one.
             Pixel(520, 460, 0x40_78_e8),
@@ -2247,7 +2360,8 @@ const TESTS: &[Test] = &[
             Konsole(133, 139, "\n/var/home/bob\n"),
             Keys("l o g o u t ret"),
             Pixel(520, 460, 0x40_78_e8),
-            Keys("ret"),
+            Keys("m e 1 ret"),
+            // The home gets encrypted first.
             Pixel(900, 790, 0xd8_d8_d8),
             Pixel(58, 52, 0x3d_ae_e9),
             Quit,
@@ -2582,14 +2696,16 @@ const TESTS: &[Test] = &[
             Keys("c l e a r semicolon spc h a t p a k spc i n s t a l l spc s k i p ret"),
             Konsole(133, 139, "Everyone has skip already"),
             Keys("c l e a r semicolon spc h a t p a k spc r e m o v e spc s k i p ret"),
-            Pixel(678, 458, 0x1a_1a_1a),
-            Keys("tab ret"),
+            Konsole(133, 139, "New password: _"),
+            Keys("m e 1 ret"),
+            Konsole(133, 139, "The same again: _"),
+            Keys("m e 1 ret"),
             Konsole(133, 139, "Removed skip"),
             Keys("c l e a r semicolon spc h a t p a k spc i n s t a l l spc s k i p ret"),
             Konsole(133, 139, "2) everyone"),
             Keys("2 ret"),
-            Pixel(678, 458, 0x1a_1a_1a),
-            Keys("tab ret"),
+            Konsole(133, 139, "Your password: _"),
+            Keys("m e 1 ret"),
             Konsole(133, 139, "Installed skip 1"),
             Keys("c l e a r semicolon spc h a t p a k spc l i s t ret"),
             Konsole(133, 139, "for everyone"),
@@ -3355,12 +3471,17 @@ const TESTS: &[Test] = &[
             Button(false),
             Konsole(133, 133, "> _"),
             Keys("u s e r spc a d d spc b o b ret"),
+            Konsole(133, 133, "New password: _"),
+            Keys("m e 1 ret"),
+            Konsole(133, 133, "The same again: _"),
+            Keys("m e 1 ret"),
             Konsole(133, 133, "New password (empty for none): _"),
             Keys("h i 1 ret"),
             Konsole(133, 133, "The same again: _"),
             Keys("h i 1 ret"),
-            // Its prompt has the only one.
-            Konsole(133, 133, "The same again:\n"),
+            // The test can't read the terminal once it scrolled.
+            Pause(5000),
+            Keys("c l e a r ret"),
             Konsole(133, 133, "> _"),
             Keys("l o g o u t ret"),
             Log("GREETER: Adding view"),
@@ -3486,6 +3607,7 @@ const TESTS: &[Test] = &[
             Serial("~\x1b[m\x1b[m> "),
             Type("library-test\r"),
             Serial("the end\r\n-first\r\n"),
+            Log("files: programs share libraries"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -5454,6 +5576,47 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // Who only asked to read a directory can't change it after a yes.
+        name: "weston-permission-read",
+        slow: true,
+        options: "exit argument=37",
+        network: Wire::Fake,
+        trusts_fake: true,
+        absolute_mouse: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: ", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Terminal(489, 159, "> _"),
+            Keys(
+                "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc c a t spc slash u s r slash b i n slash t e e spc shift-dot spc t e e ret",
+            ),
+            Keys(
+                "e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d spc r e a d apostrophe spc shift-backslash spc t e e spc c a t dot n e e d s spc shift-dot spc t e e dot n e e d s ret",
+            ),
+            Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l ret"),
+            Pixel(678, 458, 0x1a_1a_1a),
+            Keys("tab ret"),
+            Terminal(489, 159, "yes\n"),
+            Keys(
+                "c l e a r semicolon spc e c h o spc n o spc shift-backslash spc dot slash t e e spc shift-d slash l ret",
+            ),
+            // The same file as `cat`, which is Toybox, so the yes counts for it too.
+            Terminal(489, 159, "tee: D/l: Permission denied\nno\n"),
+            Keys(
+                "c l e a r semicolon spc c a t spc shift-d slash l semicolon spc p e r m i s s i o n s ret",
+            ),
+            Terminal(
+                489,
+                159,
+                "yes\ncat     yes     ~/cat   ~/D (only to read)\n",
+            ),
+            Keys("e x i t ret"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         // One yes to the home is one to all directories in there, but not to hidden ones.
         name: "weston-permission-home",
         slow: true,
@@ -5772,6 +5935,40 @@ const TESTS: &[Test] = &[
         disk: true,
         crashes_disk: true,
         cuts: 8,
+        ..Test::DEFAULT
+    },
+    Test {
+        // The power goes out again and again while a home gets encrypted. All files are there in
+        // the end, and nothing of them stays on the disk that anyone could read.
+        name: "home-moves",
+        options: "exit argument=74",
+        exit: 0,
+        output: &[
+            "home-demo: set a password",
+            "accounts: encrypting the home of me",
+            "accounts: the home of me is encrypted",
+            "accounts: removed the old files of me",
+            "home: opened the one of me",
+            "home-demo: all files are encrypted",
+        ],
+        steps: &[
+            Log("accounts: 10% of the home of me"),
+            Reset,
+            Log("accounts: 40% of the home of me"),
+            Reset,
+            Log("accounts: 80% of the home of me"),
+            Reset,
+            Log("accounts: the home of me is encrypted"),
+            Reset,
+            Log("home-demo: all files are encrypted"),
+            Quit,
+        ],
+        reboots: true,
+        slow: true,
+        disk: true,
+        crashes_disk: true,
+        tpm: true,
+        hidden: &["nobody else reads this", "battery staple"],
         ..Test::DEFAULT
     },
     Test {
@@ -7080,8 +7277,8 @@ fn shared_window(has_desktop: bool) -> Result<&'static str> {
                 .into(),
         );
     }
-    // It lists one per line. QEMU 8.2 crashes with GTK's window if the driver restarts,
-    // because it draws from the wrong thread then.
+    // It lists one per line. QEMU often crashes with GTK's window if the driver restarts,
+    // because it draws from the wrong thread then. With SDL's, that's rare.
     let windows = [("sdl\n", "sdl,gl=on"), ("gtk\n", "gtk,gl=on")];
     let found = windows.iter().find(|(name, _)| qemu_has("-display", name));
     Ok(found.ok_or("this QEMU can't open windows")?.1)
@@ -8595,6 +8792,10 @@ impl Step {
                     writeln!(monitor, "system_powerdown")?;
                     true
                 }
+                Reset => {
+                    writeln!(monitor, "system_reset")?;
+                    true
+                }
                 Quit => {
                     writeln!(monitor, "quit")?;
                     true
@@ -8629,6 +8830,7 @@ impl Step {
             Resize(..) => "ended before the window got another size".into(),
             Size(width, height) => format!("the screen never was {width} by {height}, but {last}"),
             Secrets(..) => "ended before looking at the memory".into(),
+            Reset => "ended before the reset".into(),
             PowerButton => "ended before someone pressed the power button".into(),
             Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | RightButton(_) | Follow(_) | Shake(_) | Wheel(_)
@@ -8978,6 +9180,10 @@ fn install(name: &str, version: versions::Offer, more_settings: &str) -> Result<
 }
 
 fn new_version(options: &str, distro: Distro, title: &str) -> Result<versions::Offer> {
+    // More options for the kernel, such as `lock-times`.
+    let more = env::var("MINUX_OPTIONS").unwrap_or_default();
+    let options = format!("{options} {more}");
+    let options = options.trim();
     let files = system_image::distro::version_files(
         distro.boot,
         files_archive(&distro.rest)?,

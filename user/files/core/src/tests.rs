@@ -1348,6 +1348,14 @@ fn a_store_for_usr() {
     assert_eq!(s.contents(usr, "lib/a").unwrap(), "one");
     assert_eq!(s.contents(usr, "lib/b/c").unwrap(), large);
     assert_eq!(s.open(0, usr, b"lib/a", RW, 0), Err(NotAllowed));
+    // Programs can share its memory, but not that of what can change.
+    let fixed = s.open(0, usr, b"lib/b/c", flags::READ, 0).unwrap();
+    let (_, size) = s.unchanging(0, fixed).unwrap();
+    assert_eq!(size, large.len() as u64);
+    let directory = s.unchanging(0, usr);
+    assert_eq!(directory, Err(IsDirectory));
+    let kept = s.open(0, 1, b"kept", flags::READ, 0).unwrap();
+    assert_eq!(s.unchanging(0, kept), Err(NotAllowed));
     assert_eq!(s.contents(1, "kept").unwrap(), "yes");
     assert_eq!(s.take_damaged(), None);
 

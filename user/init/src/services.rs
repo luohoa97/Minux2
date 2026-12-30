@@ -1684,7 +1684,7 @@ const UPDATES_SERVICE: Service = Service {
     file: UPDATES_PROGRAM,
     frames: 600,
     urgency: urgency::BACKGROUND,
-    uses: FILE_SERVICE_ON_DISKS.uses,
+    uses: FILE_SERVICE_WITHOUT_POOL.uses,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
@@ -1724,6 +1724,26 @@ const fn check_updates(services: &[Service]) {
 /// The file service with `/var` on one disk and `/usr` on the other, as far as there are
 /// any. It finds out by itself which is which.
 const FILE_SERVICE_ON_DISKS: Service = Service {
+    uses: &[
+        FILE_SERVICE_WITHOUT_POOL.uses[0],
+        FILE_SERVICE_WITHOUT_POOL.uses[1],
+        FROM_POOL,
+    ],
+    extras: &[
+        FILE_SERVICE.extras[0],
+        FILE_SERVICE.extras[1],
+        FILE_SERVICE.extras[2],
+        FILE_SERVICE.extras[3],
+        FILE_SERVICE.extras[4],
+        FILE_SERVICE.extras[5],
+        // For shared libraries, which are in memory only once.
+        Extra::Pool,
+    ],
+    ..FILE_SERVICE_WITHOUT_POOL
+};
+
+/// For lists without [`MEMORY_SERVICE`]. Each program has its own copy of a library there.
+const FILE_SERVICE_WITHOUT_POOL: Service = Service {
     uses: &[
         Use {
             role: "disk",
@@ -2136,6 +2156,25 @@ pub const WITH_ENCRYPTED_HOME: &[Service] = &[
     TPM_DRIVER,
 ];
 
+/// The first user gets a password, and with that an encrypted home.
+pub const WITH_MOVING_HOME: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    MEMORY_SERVICE,
+    ACCOUNTS_SERVICE,
+    HOME_SERVICE,
+    Service {
+        argument: 4,
+        ..HOME_LOGIN
+    },
+    Service {
+        argument: 3,
+        ..HOME_USER
+    },
+    TPM_DRIVER,
+];
+
 /// The encrypted home can't start, because its service has too little memory.
 pub const WITH_CRAMPED_HOME: &[Service] = &[
     NAME_SERVER,
@@ -2364,6 +2403,20 @@ pub const C_CODE_GUARD: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
+pub const C_TRAP: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 34,
+        frames: 2800,
+        uses: &[FROM_POOL],
+        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],
+        ..DEMO_CLIENT
+    },
+    MEMORY_SERVICE,
+];
+
 /// The C library's tests, with the internet.
 pub const C_NETWORK: &[Service] = &[
     NAME_SERVER,
@@ -2394,7 +2447,7 @@ pub const WITH_VERSIONS: &[Service] = &[
     NAME_SERVER,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
-    FILE_SERVICE_ON_DISKS,
+    FILE_SERVICE_WITHOUT_POOL,
     Service {
         argument: 16,
         frames: 240,
@@ -2414,7 +2467,7 @@ pub const WITH_SPEED: &[Service] = &[
     NAME_SERVER,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
-    FILE_SERVICE_ON_DISKS,
+    FILE_SERVICE_WITHOUT_POOL,
     Service {
         argument: 24,
         frames: 320,
@@ -2435,7 +2488,7 @@ pub const WITH_DAMAGE: &[Service] = &[
     NAME_SERVER,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
-    FILE_SERVICE_ON_DISKS,
+    FILE_SERVICE_WITHOUT_POOL,
     Service {
         argument: 11,
         frames: 240,

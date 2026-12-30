@@ -8,7 +8,7 @@ use crate::{
 };
 use abi::Error;
 use alloc::{format, string::String, vec::Vec};
-use confirm::confirm;
+use confirm::{confirm, first_password};
 use hatpak_core::{
     FOR_EVERYONE, PROGRAMS,
     everyone::{
@@ -110,7 +110,9 @@ impl Everyone {
             installs,
         };
         let accounts = capability(ACCOUNTS).map_err(|_| "this system has no accounts")?;
-        confirm(Accounts(Endpoint(accounts)), action, problems)?;
+        let accounts = Accounts(Endpoint(accounts));
+        let mine = first_password(accounts, problems)?;
+        confirm(accounts, action, mine.as_ref(), problems)?;
         starts();
         // The service is busy until it's done, and only then answers.
         self.ask(label, program.words())?

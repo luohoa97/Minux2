@@ -207,6 +207,10 @@ pub const MOVE: u64 = 44;
 /// error code, `rdx` where the thread was, and `r10` its stack pointer then. All other
 /// registers are as they were, also those for floating point. Another fault before
 /// [`FAULT_DONE`] ends the thread. With 0 in `rdi`, every page fault does that again.
+///
+/// The same goes for all other exceptions, such as the instructions that programs stop
+/// themselves with. There is no address for those, so `rdi` is 0. The exception's number is in
+/// `rsi` from bit 32 on, which has nothing there for page faults.
 pub const ON_FAULT: u64 = 45;
 /// Ends the handling of a page fault. With 0 in `rdi`, the thread goes on where it was, with
 /// all registers from then, except for those for floating point. With 1, the fault ends it, as
@@ -242,6 +246,15 @@ pub const VIEW_REGIONS: usize = 4;
 /// With 1 in `rdi`, the calling thread has the second view of its address space from now on,
 /// see [`SECOND_VIEW`], and with 0 the normal one, which each thread starts with.
 pub const SET_VIEW: u64 = 50;
+
+/// Maps frames that were made from the untyped memory in `rsi`, without a capability for each.
+/// They go to address `rdx` on in the space in `rdi`. The first one is `r10` frames after the
+/// start of the region, where the first object made from it is at 1, and there are `r8` of them,
+/// at most [`MOST_PAGES`]. All must be frames made from that region or something in it. `r9` is
+/// the [`access`], which can't be writable, now or later with [`PROTECT`]. After an error, nothing is
+/// mapped. Needs the write right on the space and the read right on the region, which allows
+/// nothing else. So a program can let others read a lot of memory at once.
+pub const MAP_REGION: u64 = 51;
 
 pub const FILE_NAME: usize = 16;
 

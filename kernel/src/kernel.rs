@@ -206,7 +206,7 @@ impl Kernel {
         // Threads first, since they use address spaces and tables. Then address
         // spaces, since they use frames and page tables.
         self.destroy_each(region, Kind::Thread, |kernel, id| {
-            if let Some(program) = thread::destroy(&mut kernel.space, id) {
+            if let Some(program) = thread::destroy(&mut kernel.space, &mut kernel.objects, id) {
                 kernel.objects.release(program.space);
                 kernel.objects.release(program.capabilities);
             }
@@ -218,7 +218,9 @@ impl Kernel {
             kernel.objects.clear_space(kernel.tables(), id);
         });
         for kind in [Kind::Endpoint, Kind::Notification] {
-            self.destroy_each(region, kind, |_, id| ipc::object_destroyed(id));
+            self.destroy_each(region, kind, |kernel, id| {
+                ipc::object_destroyed(&mut kernel.objects, id);
+            });
         }
         self.objects.reset(region).map_err(|error| match error {
             ResetError::InUse | ResetError::WornOut => Error::InUse,
@@ -245,6 +247,34 @@ impl Kernel {
     /// Maps a frame for programs, which keeps the frame from being destroyed.
     pub fn map(&mut self, space: ObjectId, page: u64, what: Mappable) -> Result<(), MapError> {
         self.objects.map(self.tables(), space, page, what)
+    }
+
+    /// Maps some of the frames in a region, only to read or execute.
+    pub fn map_region(
+        &mut self,
+        space: ObjectId,
+        region: ObjectId,
+        start: u64,
+        first: u64,
+        count: u64,
+        access: Access,
+    ) -> Result<(), Error> {
+        let first = u32::try_from(first).map_err(|_| Error::BadArgument)? as usize;
+        let what = |objects: &Objects, i| {
+            let what = objects.mappable_in(region, first + i, access);
+            what.ok_or(Error::BadArgument)
+        };
+        for (i, page) in pages(start, count)?.enumerate() {
+            what(&self.objects, i)?;
+            let space = self.objects.space(self.tables(), space);
+            space.is_free(page).map_err(map_error)?;
+        }
+        for (i, page) in pages(start, count)?.enumerate() {
+            // This works, since it was just checked.
+            let what = what(&self.objects, i)?;
+            self.map(space, page, what).map_err(map_error)?;
+        }
+        Ok(())
     }
 
     /// Unmaps some pages, up to the first that isn't mapped.

@@ -8,6 +8,9 @@ use core::num::NonZeroU32;
 /// The environment variable that a login screen has if the last login ended because the user's
 /// encrypted home couldn't be used.
 pub const LOST_HOME: &str = "LOST_HOME";
+/// The one that a user's programs have if they logged in with the recovery key. Then they should
+/// choose a new password, because they may not know the old one.
+pub const USED_RECOVERY: &str = "USED_RECOVERY";
 
 /// What [`LIST`] says about one user.
 #[derive(Clone, Copy, Debug)]
@@ -109,6 +112,25 @@ impl Accounts {
         self.ask_with(password, &[], CHECK, [a, b, 0, 0])
     }
 
+    /// How many wrong passwords the TPM counted, and how many are too many.
+    pub fn tpm_count(self) -> Result<Option<[u64; 2]>, Error> {
+        let reply = self.0.call(Message {
+            label: TPM_COUNT,
+            ..Message::default()
+        })?;
+        let is_known = Answer::new(reply.label) == Answer::Done;
+        Ok(is_known.then(|| [reply.words[0], reply.words[1]]))
+    }
+
+    /// How many seconds it takes until a password of this user counts again.
+    pub fn wait(self, name: Name) -> Result<u64, Error> {
+        let [a, b] = name.words();
+        let words = [a, b, 0, 0];
+        let reply = self.0.call(Message { label: WAIT, words })?;
+        let is_known = Answer::new(reply.label) == Answer::Done;
+        Ok(if is_known { reply.words[0] } else { 0 })
+    }
+
     /// Whether the one with this password is the user who is logged in, and wants this. The
     /// service then lets that happen once.
     pub fn confirm(self, action: Action, password: &[u8]) -> Result<Answer, Error> {
@@ -128,6 +150,17 @@ impl Accounts {
 
     pub fn enter(self) -> Result<Answer, Error> {
         self.ask(ENTER, [0; 4])
+    }
+
+    /// How much of the home of the user who just entered is encrypted by now, in percent. Nothing
+    /// if that isn't going on, and then init starts the desktop.
+    pub fn moves(self) -> Result<Option<u64>, Error> {
+        let reply = self.0.call(Message {
+            label: MOVES,
+            ..Message::default()
+        })?;
+        let is_moving = Answer::new(reply.label) == Answer::Done;
+        Ok(is_moving.then_some(reply.words[0]))
     }
 
     pub fn log_out(self) -> Result<Answer, Error> {
@@ -151,6 +184,11 @@ impl Accounts {
     /// The user has to see the recovery key if there is one, because nobody ever shows it again.
     pub fn set_password(self, old: &[u8], new: &[u8]) -> Result<(Answer, Option<Recovery>), Error> {
         self.ask_for_more(old, new, SET_PASSWORD, [0; 4])
+    }
+
+    /// Makes a new recovery key, which the user has to see too. The old one opens nothing any more.
+    pub fn new_recovery(self, password: &[u8]) -> Result<(Answer, Option<Recovery>), Error> {
+        self.ask_for_more(password, &[], NEW_RECOVERY, [0; 4])
     }
 
     /// As with [`set_password`](Self::set_password), there can be a recovery key.

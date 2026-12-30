@@ -2,8 +2,16 @@ use super::*;
 use accounts_protocol::{ADD, Action, REMOVE, flags};
 use alloc::format;
 
-fn with_bob() -> Accounts {
+/// With a password, so the first user can manage others.
+fn first() -> Accounts {
     let mut accounts = Accounts::first();
+    let hash = Hash::new(b"right", &[3; SALT]);
+    accounts.set_password("me", hash).unwrap();
+    accounts
+}
+
+fn with_bob() -> Accounts {
+    let mut accounts = first();
     let hash = Hash::new(b"secret", &[7; SALT]);
     assert!(hash.is_some());
     let added = accounts.add("me", "bob", false, Home::Plain, hash);
@@ -29,6 +37,8 @@ fn asks_with_a_password_or_two_users() {
     assert_eq!(accounts.without_asking(), None);
     accounts.set_password("me", None).unwrap();
     assert!(accounts.without_asking().is_some());
+    accounts.set_home("me", Home::Moving).unwrap();
+    assert_eq!(accounts.without_asking(), None);
     accounts.add("me", "bob", false, Home::Plain, None).unwrap();
     assert_eq!(accounts.without_asking(), None);
 }
@@ -41,8 +51,11 @@ fn checks_passwords() {
     assert!(!bob.lets_in(b"Secret"));
     assert!(!bob.lets_in(b""));
     let me = accounts.find("me").unwrap();
-    assert!(me.lets_in(b""));
+    assert!(me.lets_in(b"right"));
     assert!(!me.lets_in(b"secret"));
+    let alone = Accounts::first();
+    let alone = alone.find("me").unwrap();
+    assert!(alone.lets_in(b"") && !alone.lets_in(b"secret"));
     assert_eq!(Hash::new(b"", &[0; SALT]), None);
     // The salt makes the same password look different.
     assert_ne!(Hash::new(b"a", &[0; SALT]), Hash::new(b"a", &[1; SALT]));
@@ -130,7 +143,7 @@ fn numbers_are_never_used_again() {
 
 #[test]
 fn has_an_end() {
-    let mut accounts = Accounts::first();
+    let mut accounts = first();
     for i in 1..MAX_USERS {
         let name = format!("user{i}");
         accounts.add("me", &name, false, Home::Plain, None).unwrap();
@@ -170,7 +183,9 @@ fn slows_down_guessing() {
         attempts.was_wrong(bob, 1000);
     }
     assert!(!attempts.may_try(bob, 30_999));
+    assert_eq!(attempts.left(bob, 30_999), 1);
     assert!(attempts.may_try(eve, 1000));
+    assert_eq!(attempts.left(eve, 1000), 0);
     assert!(attempts.may_try(bob, 31_000));
     // From then on, each try has its own wait, up to the longest.
     attempts.was_wrong(bob, 31_000);
@@ -183,6 +198,39 @@ fn slows_down_guessing() {
     assert!(attempts.may_try(bob, 1_000_000));
     attempts.forget(bob);
     assert!(attempts.may_try(bob, 0));
+}
+
+#[test]
+fn a_restart_does_not_end_the_wait() {
+    let (bob, eve) = (Name::new("bob"), Name::new("eve"));
+    let mut attempts = Attempts::default();
+    assert_eq!(attempts.write(), "");
+    for _ in 0..6 {
+        attempts.was_wrong(bob, 500_000);
+    }
+    attempts.was_wrong(eve, 500_000);
+    assert_eq!(attempts.write(), "bob 6\neve 1\n");
+
+    // The clock starts over, and so does the wait of a minute.
+    let mut attempts = Attempts::read(&attempts.write(), 2000).unwrap();
+    assert!(!attempts.may_try(bob, 61_999));
+    assert!(attempts.may_try(bob, 62_000));
+    assert!(attempts.may_try(eve, 2000));
+    // The next wait is longer, as if nothing happened.
+    attempts.was_wrong(bob, 62_000);
+    assert!(!attempts.may_try(bob, 181_999));
+    assert!(attempts.may_try(bob, 182_000));
+
+    assert!(attempts.forget(bob));
+    assert!(!attempts.forget(bob));
+    assert_eq!(attempts.write(), "eve 1\n");
+
+    // Nobody ever waits longer than 15 minutes.
+    let most = Attempts::read("bob 4294967295\n", 0).unwrap();
+    assert!(most.may_try(bob, 900_000));
+    for bad in ["bob", "bob x", "bob -1", "Bob 1", " 1", "bob 1 2", "\n"] {
+        assert!(Attempts::read(bad, 0).is_none(), "{bad}");
+    }
 }
 
 #[test]
@@ -199,4 +247,39 @@ fn knows_what_is_dangerous() {
     let remove = action(REMOVE, flags::WITH_HOME);
     assert_eq!(Action::from_words(remove.words()), Some(remove));
     assert_eq!(Action::from_words([0; 4]), None);
+}
+
+#[test]
+fn who_manages_needs_a_password() {
+    let mut accounts = Accounts::first();
+    let add = |accounts: &mut Accounts, name: &str, home, password| {
+        accounts.add("me", name, true, home, password)
+    };
+    let first = Err(Answer::SetPasswordFirst);
+    assert_eq!(add(&mut accounts, "bob", Home::Encrypted, None), first);
+    assert_eq!(accounts.may_manage("me"), first);
+    assert!(accounts.manages("me"));
+    accounts.set_home("me", Home::Moving).unwrap();
+    assert_eq!(accounts.may_manage("me"), Ok(()));
+    let none = add(&mut accounts, "bob", Home::Plain, None);
+    assert_eq!(none, Err(Answer::NeedsPassword));
+    assert_eq!(add(&mut accounts, "bob", Home::Encrypted, None), Ok(()));
+    assert_eq!(accounts.may_manage("eve"), Err(Answer::NotAllowed));
+}
+
+#[test]
+fn a_home_is_plain_until_it_moved() {
+    let mut accounts = first();
+    let before = accounts.write();
+    accounts.set_home("me", Home::Moving).unwrap();
+    let me = accounts.find("me").unwrap();
+    assert!(me.has_password() && !me.user().is_encrypted);
+    // The old password is only for older versions.
+    assert!(!me.lets_in(b"right") && !me.lets_in(b""));
+    assert_eq!(accounts.write(), before);
+    accounts.set_home("me", Home::Encrypted).unwrap();
+    assert_eq!(
+        accounts.write(),
+        "next 1001\nuser me 1000 manages home encrypted\n"
+    );
 }

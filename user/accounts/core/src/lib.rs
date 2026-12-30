@@ -12,8 +12,15 @@
 //!
 //! `next` is the number of the next user, so that nobody gets that of someone who is gone. A
 //! user without the word `password` has none, unless the home is encrypted: then the right
-//! password is the one that opens the home, and it isn't in this file. A file that doesn't look like this is a mistake as a
-//! whole. Otherwise a broken disk could turn a user with a password into one without.
+//! password is the one that opens the home, and it isn't in this file. A file that doesn't look
+//! like this is a mistake as a whole. Otherwise a broken disk could turn a user with a password
+//! into one without.
+//!
+//! Every new password encrypts the home. `home plain password` is from older versions, where a
+//! password only guarded the login of a home that was there before.
+//!
+//! A home that gets encrypted at the next login is still `plain` in the file, because that's what
+//! it is. What says so is another file, with the key: see [`Home::Moving`].
 
 #![no_std]
 
@@ -43,6 +50,9 @@ pub const MAX_USERS: usize = 32;
 pub enum Home {
     /// As a directory like any other.
     Plain,
+    /// The same, but it moves to a container at the next login. The password is already the one
+    /// that opens the key for that.
+    Moving,
     /// In a container that only opens with the password.
     Encrypted,
 }
@@ -50,7 +60,7 @@ pub enum Home {
 impl Home {
     fn word(self) -> &'static str {
         match self {
-            Self::Plain => "plain",
+            Self::Plain | Self::Moving => "plain",
             Self::Encrypted => "encrypted",
         }
     }
@@ -77,6 +87,7 @@ impl Account {
             name: Name::new(&self.name),
             number: self.number,
             is_encrypted: self.is_encrypted(),
+            used_recovery: false,
         }
     }
 
@@ -84,15 +95,20 @@ impl Account {
         self.home == Home::Encrypted
     }
 
-    pub fn has_password(&self) -> bool {
-        self.password.is_some() || self.is_encrypted()
+    /// Whether only the key for the home knows the password.
+    pub fn has_key(&self) -> bool {
+        self.home != Home::Plain
     }
 
-    /// Whether someone with this password may log in. If the home is encrypted, only that can
-    /// tell, so nobody gets in here.
+    pub fn has_password(&self) -> bool {
+        self.password.is_some() || self.has_key()
+    }
+
+    /// Whether someone with this password may log in. If the home has a key, only that can tell, so
+    /// nobody gets in here.
     pub fn lets_in(&self, password: &[u8]) -> bool {
         match (&self.password, self.home) {
-            (_, Home::Encrypted) => false,
+            (_, Home::Moving | Home::Encrypted) => false,
             (Some(hash), Home::Plain) => hash.fits(password),
             (None, Home::Plain) => password.is_empty(),
         }
@@ -148,11 +164,20 @@ impl Accounts {
         self.find(who).is_some_and(|account| account.manages)
     }
 
+    /// Whether this user may do that right now. Without a password, anyone who sits down at the
+    /// computer could.
+    pub fn may_manage(&self, who: &str) -> Result<(), Answer> {
+        match self.find(who) {
+            Some(account) if !account.manages => Err(Answer::NotAllowed),
+            Some(account) if !account.has_password() => Err(Answer::SetPasswordFirst),
+            Some(_) => Ok(()),
+            None => Err(Answer::NotAllowed),
+        }
+    }
+
     /// Whether `who` may add this one.
     pub fn may_add(&self, who: &str, name: &str) -> Result<(), Answer> {
-        if !self.manages(who) {
-            return Err(Answer::NotAllowed);
-        }
+        self.may_manage(who)?;
         if !Name::is_fine(name) {
             return Err(Answer::BadName);
         }
@@ -174,6 +199,9 @@ impl Accounts {
         password: Option<Hash>,
     ) -> Result<(), Answer> {
         self.may_add(who, name)?;
+        if manages && password.is_none() && home == Home::Plain {
+            return Err(Answer::NeedsPassword);
+        }
         self.all.push(Account {
             name: name.into(),
             number: self.next,
@@ -188,9 +216,7 @@ impl Accounts {
     /// `who` is the one who is logged in, so they can't remove themselves. That also means that
     /// someone who manages the others always stays.
     pub fn remove(&mut self, who: &str, name: &str) -> Result<Account, Answer> {
-        if !self.manages(who) {
-            return Err(Answer::NotAllowed);
-        }
+        self.may_manage(who)?;
         if who == name {
             return Err(Answer::IsHere);
         }
@@ -202,6 +228,19 @@ impl Accounts {
         let mut all = self.all.iter_mut();
         let account = all.find(|account| account.name == who);
         account.ok_or(Answer::Unknown)?.password = password;
+        Ok(())
+    }
+
+    /// With a key for the home, the password isn't in this list any more. While it still moves,
+    /// an older one stays, so that older versions of Minux go on asking for that.
+    pub fn set_home(&mut self, who: &str, home: Home) -> Result<(), Answer> {
+        let mut all = self.all.iter_mut();
+        let account = all.find(|account| account.name == who);
+        let account = account.ok_or(Answer::Unknown)?;
+        account.home = home;
+        if home == Home::Encrypted {
+            account.password = None;
+        }
         Ok(())
     }
 

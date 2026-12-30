@@ -22,6 +22,7 @@ int test_memory(void);
 int test_lazy(void);
 int test_guard(void);
 int test_own_guard(void);
+int test_trap(void);
 int test_code_guard(void);
 int test_unicode_and_dates(void);
 int test_waiting(void);

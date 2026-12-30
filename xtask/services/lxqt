@@ -232,12 +232,14 @@ program files
 frames 11000
 use disk disk
 use disk-2 disk-2
+use memory memory
 log
 space
 memory 6000
 endpoint
 file files.tar
 file usr.list
+pool
 keep answering-slowly
 
 service net
@@ -455,8 +457,6 @@ space
 memory 6000
 endpoint
 directory /var/lib/homes write
-directory /usr/share/plasma/avatars read
-directory /var/lib/AccountsService/icons write
 home-key
 keep answering-slowly
 

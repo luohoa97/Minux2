@@ -172,6 +172,8 @@ struct Init {
     /// Where [`zone::find`] puts what it finds.
     zone: zone::Buffer,
     zone_length: usize,
+    /// Whether the computer turns off or restarts, so that no service starts again.
+    turning_off: bool,
 }
 
 /// The kernel's memory is mostly in one or two regions.
@@ -258,12 +260,14 @@ fn main(argument: usize) -> u64 {
         70 => services::WITH_ENCRYPTED_HOME,
         71 => services::WITH_BUSY_HOME,
         72 => services::WITH_CRAMPED_HOME,
+        74 => services::WITH_MOVING_HOME,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
         60 => services::C_LAZY,
         61 => services::C_GUARD,
         62 => services::C_OWN_GUARD,
         63 => services::C_CODE_GUARD,
+        65 => services::C_TRAP,
         _ => services::CIRCLE,
     };
     if list == 45 {
@@ -544,6 +548,7 @@ impl Init {
             },
             zone,
             zone_length,
+            turning_off: false,
         })
     }
 
@@ -913,16 +918,28 @@ impl Init {
         self.services[i].extras.contains(&Extra::AllMemory)
     }
 
+    /// Whether this service's device only gets its reset from the restart. It may still finish
+    /// something in memory that the service had, so everything has to be on the disk before the
+    /// service ends.
+    fn waits_for_restart(&self, i: usize) -> bool {
+        self.devices[i].is_some_and(|device| device.waits_for_restart())
+    }
+
     /// Ends all programs, waits until the disk has everything, and turns the computer off or
     /// restarts it. Only returns after an error.
     fn turn_off(&mut self, restart: bool) -> Result<(), Error> {
         log!("init: turning off");
+        self.turning_off = true;
         let runs =
             |init: &mut Self, i| matches!(init.running(i).state, State::Starting | State::Ready);
         // Those that use others mostly come after them.
         let all = || (1..self.services.len()).rev();
         for i in all() {
-            if runs(self, i) && !self.keeps_files(i) && !self.has_all_memory(i) {
+            if runs(self, i)
+                && !self.keeps_files(i)
+                && !self.has_all_memory(i)
+                && !self.waits_for_restart(i)
+            {
                 self.end(i, Next::Stop, format_args!("the computer turns off"))?;
             }
         }
@@ -1172,6 +1189,9 @@ impl Init {
                 ("PWD", home.as_str()),
             ] {
                 fits = fits.and(page.variable(name, value));
+            }
+            if user.used_recovery {
+                fits = fits.and(page.variable(accounts::USED_RECOVERY, "1"));
             }
         }
         // Drivers have no use for it.
@@ -1746,9 +1766,15 @@ impl Init {
         }
         let on_purpose = status(running.thread)? == Status::Exited(0);
         delete(running.thread)?;
-        if let Some(device) = &self.devices[i]
-            && !device.stop()?
-        {
+        let stopped = match &self.devices[i] {
+            Some(device) if self.turning_off && device.waits_for_restart() => {
+                device.mute()?;
+                true
+            }
+            Some(device) => device.stop()?,
+            None => true,
+        };
+        if !stopped {
             // It could still write to the driver's memory, so nobody may get that again.
             reset(running.endpoint_region)?;
             self.running(i).state = State::Stopped;

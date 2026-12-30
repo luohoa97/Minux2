@@ -18,7 +18,7 @@ use kcore::{
         CallOutcome, EitherOutcome, Notifier, ReceiveOutcome, Receiver, ReplyPending, Router,
         WaitOutcome, Woken,
     },
-    object::ObjectId,
+    object::{ObjectId, Objects},
     schedule::Callers,
 };
 
@@ -48,6 +48,11 @@ fn with_router<T>(f: impl FnOnce(&mut Router<MAX_THREADS>) -> T) -> T {
     f(unsafe { &mut *router })
 }
 
+/// The same with the objects, which have the queues.
+fn route<T>(f: impl FnOnce(&mut Router<MAX_THREADS>, &mut Objects) -> T) -> T {
+    kernel::with(|kernel| with_router(|router| f(router, &mut kernel.objects)))
+}
+
 /// Whom each server works for.
 pub fn callers() -> &'static impl Callers {
     smp::assert_locked();
@@ -62,7 +67,7 @@ pub fn call(handle: u64) -> Result<(), Error> {
     let caller = thread::current();
     let to = kernel::with(|k| k.look_up(|objects, table| objects.sender(table, handle)))?;
     check_capability(caller)?;
-    match with_router(|router| router.call(caller, to)) {
+    match route(|router, objects| router.call(caller, to, objects)) {
         CallOutcome::Deliver { server } => {
             copy_message(caller, server);
             set_value(server, to.badge());
@@ -85,9 +90,8 @@ pub fn receive_or_wait(endpoint: u64, notification: u64) -> Result<(), Error> {
     thread::settle();
     let outcome = kernel::with(|kernel| {
         let on = kernel.look_up(|objects, table| objects.waiter(table, notification))?;
-        let pending = kernel.objects.bits(on.notification());
-        let pending = pending.expect("it was just looked up");
-        with_router(|router| router.receive_or_wait(server, from, on, pending))
+        let objects = &mut kernel.objects;
+        with_router(|router| router.receive_or_wait(server, from, on, objects))
             .map_err(|ReplyPending| Error::ReplyPending)
     })?;
     match outcome {
@@ -146,10 +150,7 @@ pub fn notify(handle: u64) -> Result<(), Error> {
 
 /// Notifies a notification, unless it's gone.
 pub fn signal(to: Notifier) {
-    let woken = kernel::with(|kernel| {
-        let pending = kernel.objects.bits(to.notification())?;
-        with_router(|router| router.notify(to, pending))
-    });
+    let woken = route(|router, objects| router.notify(to, objects));
     if let Some(Woken {
         thread,
         bits,
@@ -170,9 +171,8 @@ pub fn wait(handle: u64) -> Result<(), Error> {
     let thread = thread::current();
     let outcome = kernel::with(|kernel| {
         let on = kernel.look_up(|objects, table| objects.waiter(table, handle))?;
-        let pending = kernel.objects.bits(on.notification());
-        let pending = pending.expect("it was just looked up");
-        Ok(with_router(|router| router.wait(thread, on, pending)))
+        let objects = &mut kernel.objects;
+        Ok(with_router(|router| router.wait(thread, on, objects)))
     })?;
     match outcome {
         WaitOutcome::Ready { bits } => {
@@ -184,23 +184,22 @@ pub fn wait(handle: u64) -> Result<(), Error> {
 }
 
 /// Wakes the caller that would otherwise wait forever for a thread that ended.
-pub fn thread_ended(thread: usize) {
-    if let Some(caller) = with_router(|router| router.remove(thread)) {
+pub fn thread_ended(objects: &mut Objects, thread: usize) {
+    if let Some(caller) = with_router(|router| router.remove(thread, objects)) {
         thread::wake(caller, Err(Error::Disconnected));
     }
 }
 
 /// Wakes everyone who waits on an endpoint or notification that is going away.
-pub fn object_destroyed(id: ObjectId) {
-    let released = with_router(|router| router.release(id));
-    for (thread, _) in released.iter().enumerate().filter(|(_, r)| **r) {
+pub fn object_destroyed(objects: &mut Objects, id: ObjectId) {
+    while let Some(thread) = with_router(|router| router.release(id, objects)) {
         thread::wake(thread, Err(Error::Disconnected));
     }
 }
 
 /// Makes a blocked thread stop waiting. The caller must wake it.
 pub fn cancel(thread: usize) {
-    with_router(|router| router.cancel(thread));
+    route(|router, objects| router.cancel(thread, objects));
 }
 
 /// When the current thread's syscall gives up.
@@ -218,7 +217,7 @@ struct Blocked;
 /// that case the caller of this function must block it.
 fn take_call(from: Receiver) -> Result<Wake, Blocked> {
     let server = thread::current();
-    match with_router(|router| router.receive(server, from)) {
+    match route(|router, objects| router.receive(server, from, objects)) {
         Ok(ReceiveOutcome::Deliver { caller, badge }) => {
             copy_message(caller, server);
             set_value(server, badge);

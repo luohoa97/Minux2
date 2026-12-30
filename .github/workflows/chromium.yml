@@ -8,6 +8,8 @@ on:
     branches: [main]
     paths:
       - user/chromium/package.sha256
+      # It does nothing for a version that is online already.
+      - .github/publish-hatpaks.sh
   workflow_dispatch:
 
 permissions:

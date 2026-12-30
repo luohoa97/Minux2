@@ -243,8 +243,11 @@ pub enum UserAction<'a> {
         #[arg(long)]
         with_home: bool,
     },
-    /// Change your own password.
+    /// Change your own password. Your first one also encrypts your files.
     Password,
+    /// Make a new recovery key, which opens your files without the password. The old one stops
+    /// working.
+    Recovery,
 }
 
 /// Ends all your programs, and shows the login screen.

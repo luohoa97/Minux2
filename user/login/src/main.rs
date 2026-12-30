@@ -138,6 +138,15 @@ unsafe extern "C" fn login_check(user: c_int, password: *const c_char) -> c_int 
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn login_wait(user: c_int) -> c_int {
+    with(|screen| {
+        let listed = screen.users.get(user as usize);
+        let seconds = listed.and_then(|listed| screen.accounts.wait(listed.user.name).ok());
+        seconds.unwrap_or(0).try_into().unwrap_or(c_int::MAX)
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn login_lost_home() -> bool {
     rt::start::variable(LOST_HOME).is_some()
 }
@@ -150,6 +159,13 @@ extern "C" fn login_enter() {
         // Init starts this again, and the user can try once more.
         rt::exit(1);
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn login_moves() -> c_int {
+    let moves = with(|screen| screen.accounts.moves());
+    let percent = moves.ok().flatten().map(c_int::try_from);
+    percent.and_then(Result::ok).unwrap_or(-1)
 }
 
 #[unsafe(no_mangle)]

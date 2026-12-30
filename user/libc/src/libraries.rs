@@ -31,7 +31,10 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use elf::{Access, Library as Headers};
-use rt::{files::flags, object::protect};
+use rt::{
+    files::{SHARED_PAGES, flags},
+    object::{delete, protect, unmap_pages},
+};
 
 /// Nothing else in a program uses addresses from here to [`END`].
 const START: u64 = 0x73_0000_0000;
@@ -420,6 +423,36 @@ impl File {
     }
 }
 
+impl File {
+    /// Maps pages of the file that all programs share. If that doesn't work, nothing is mapped,
+    /// and the program needs its own.
+    fn share(&self, first: u64, count: u64, address: u64, access: u64) -> bool {
+        let mut done = 0;
+        while done < count {
+            let page = first + done;
+            let start = page - page % SHARED_PAGES;
+            let Ok((region, there)) = service::with(|files| files.pages(self.0, start)) else {
+                break;
+            };
+            let end = (first + count).min(start + there);
+            let part = end.saturating_sub(page);
+            let place = address + done * FRAME_SIZE;
+            let result = heap::add_shared_pages(place, region, 1 + page - start, part, access);
+            let _ = delete(region);
+            if part == 0 || result.is_err() {
+                break;
+            }
+            done += part;
+        }
+        if done < count && done > 0 {
+            let (space, _) = heap::source();
+            // SAFETY: they were mapped above, and nobody knows of them yet.
+            let _ = unsafe { unmap_pages(space, address, done) };
+        }
+        done == count
+    }
+}
+
 impl Drop for File {
     fn drop(&mut self) {
         service::close(self.0);
@@ -542,6 +575,21 @@ impl Libraries {
         self.end = base + headers.size() + GAP;
         for segment in headers.segments() {
             let pages = segment.pages();
+            let access = match segment.access {
+                Access::ReadWrite => access::READ_WRITE,
+                Access::Read => access::READ,
+                Access::Execute => access::EXECUTE,
+            };
+            // Memory that all programs share, if there is any.
+            let start = segment.address - pages.start;
+            let is_whole = segment.offset >= start && (segment.offset - start) % FRAME_SIZE == 0;
+            if access != access::READ_WRITE && is_whole {
+                let count = (pages.end - pages.start) / FRAME_SIZE;
+                let first = (segment.offset - start) / FRAME_SIZE;
+                if file.share(first, count, base + pages.start, access) {
+                    continue;
+                }
+            }
             for page in pages.clone().step_by(FRAME_SIZE as usize) {
                 heap::add_page_at(base + page).map_err(|_| why(Failure::NoMemory))?;
             }
@@ -549,11 +597,9 @@ impl Libraries {
             // SAFETY: these pages are new, and all of the segment is in there.
             let to = unsafe { slice::from_raw_parts_mut(to, segment.length as usize) };
             file.read(segment.offset, to).map_err(fail)?;
-            let access = match segment.access {
-                Access::ReadWrite => continue,
-                Access::Read => access::READ,
-                Access::Execute => access::EXECUTE,
-            };
+            if access == access::READ_WRITE {
+                continue;
+            }
             change(base + pages.start, base + pages.end, access)?;
         }
         let list = headers.dynamic().expect("`parse_start` checked it");

@@ -707,7 +707,7 @@ extern "C" fn on_fault() -> ! {
 /// Returns what [`abi::FAULT_DONE`] wants. The thread was at the instruction `at`, and
 /// `frame` is what it had in `rbp`.
 extern "C" fn handle(address: usize, error: u64, at: usize, frame: usize) -> u64 {
-    if is_here(address) && fill(address, error) {
+    if error >> 32 == 0 && is_here(address) && fill(address, error) {
         return 0;
     }
     report(address, error, at, frame);
@@ -718,16 +718,23 @@ extern "C" fn handle(address: usize, error: u64, at: usize, frame: usize) -> u64
 /// has the same addresses, since nothing moves it.
 fn report(address: usize, error: u64, at: usize, frame: usize) {
     const MOST_CALLERS: usize = 24;
+    let mut line = Line::new();
     let what = match error {
+        error if error >> 32 != 0 => {
+            // Most of these are programs that stop themselves because something is wrong.
+            let _ = writeln!(line, "stopped by CPU exception {}, at {at:#x}", error >> 32);
+            ""
+        }
         error if error & 1 << 4 != 0 => "run",
         error if error & 1 << 1 != 0 => "write",
         _ => "read",
     };
-    let mut line = Line::new();
-    let _ = writeln!(
-        line,
-        "segmentation fault: can't {what} {address:#x}, at {at:#x}"
-    );
+    if !what.is_empty() {
+        let _ = writeln!(
+            line,
+            "segmentation fault: can't {what} {address:#x}, at {at:#x}"
+        );
+    }
     line.print();
     // This is a guess, because programs may use `rbp` for something else. A wrong one is
     // another fault, which ends the thread right here, as this one would have.

@@ -23,8 +23,13 @@ enum login_answer {
 
 /* Takes a moment. */
 enum login_answer login_check(int user, const char *password);
+/* How many seconds this user has to wait until a password counts again, or 0. */
+int login_wait(int user);
 /* Logs in the user whose password was right. Init ends this program then. */
 void login_enter(void);
+/* After that: how much of the user's home is encrypted by now, in percent, or -1 if that isn't
+ * going on. */
+int login_moves(void);
 void login_turn_off(void);
 /* The window is on the screen. */
 void login_is_ready(void);

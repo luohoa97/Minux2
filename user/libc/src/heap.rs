@@ -22,7 +22,7 @@ use core::{
 use rt::{
     line,
     loader::add_tables,
-    object::{Source, delete, make, map, unmap},
+    object::{Source, delete, make, map, map_region, unmap},
     pool::{Account, FOREVER, USABLE},
     shell::POOL,
     start,
@@ -311,6 +311,38 @@ impl Pages {
 pub fn add_page_at(address: u64) -> Result<(), Error> {
     assert!(!(START..END).contains(&address));
     PAGES.with(|pages| pages.map_new(address))
+}
+
+/// Maps pages that all programs share somewhere outside of what this module looks after, only to
+/// read or execute. `first` is where they start in the region.
+pub fn add_shared_pages(
+    mut address: u64,
+    region: u64,
+    mut first: u64,
+    mut count: u64,
+    access: u64,
+) -> Result<(), Error> {
+    /// What one page table is for.
+    const TABLE: u64 = 1 << 21;
+    assert!(!(START..END).contains(&address));
+    PAGES.with(|pages| {
+        while count > 0 {
+            let part = count.min((TABLE - address % TABLE) / FRAME_SIZE);
+            // SAFETY: the callers know that nothing uses these addresses.
+            let map = || unsafe { map_region(pages.space, region, address, first, part, access) };
+            match map() {
+                Err(Error::NoPageTable) => {
+                    add_tables(Memory, pages.space, address)?;
+                    map()?;
+                }
+                result => result?,
+            }
+            address += part * FRAME_SIZE;
+            first += part;
+            count -= part;
+        }
+        Ok(())
+    })
 }
 
 /// Zeroed pages, or null.

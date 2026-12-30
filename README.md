@@ -163,6 +163,10 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 
 Programs run on all CPUs at once, but the kernel runs on one at a time. A CPU takes the kernel's only lock when a program makes a syscall or an interrupt arrives, and gives it back when it returns to a program or has nothing to do. When memory is taken from a program, the kernel first makes every CPU that runs the program forget it, and when a program is killed while it runs, its CPU drops it before its memory is used again.
 
+How long a message takes doesn't depend on how many threads there are: every endpoint and notification has its own queue of those that wait there, and the first in it is served first. There can be 2048 threads in the whole system.
+
+To see how much time goes into the kernel's lock, start Minux with `MINUX_OPTIONS=lock-times cargo xtask run kde`. Every ten seconds, the kernel then prints how busy the CPUs were, for how much of the time one of them had the lock, and how much of their work was waiting for it.
+
 The first CPU handles the interrupts of all devices. A program with a single thread doesn't get faster with more CPUs.
 
 If more threads want a CPU than there are, the one that got the least time so far is next. So programs that use all they can get end up with the same share, as a thread that starts others passes on the time it used. A thread that wakes up takes the CPU of one that has worked for longer, right away. That's what keeps the mouse, typing and windows quick while other programs are busy, and the kernel doesn't need to know which programs those are. If a thread sleeps for long, that doesn't earn it more than about 20 ms of this.
@@ -194,7 +198,8 @@ Each proof starts from any valid state and shows that one operation is correct a
 | The kernel reads a program's memory only where the program could read it itself | The same |
 | What the kernel maps for itself stays out of every program's reach | The same |
 | Emptying an address space removes every page and table in it, and lets go of each exactly once | Tables with 2 entries |
-| A call only reaches a thread receiving on that endpoint, with the badge from the caller's capability | 3 threads |
+| A call only reaches a thread receiving on that endpoint, with the badge from the caller's capability | 3 threads, 2 endpoints, 2 notifications |
+| Whoever waited first at an endpoint or notification is served first, and nobody who stops waiting changes the order of the others | The same |
 | A reply only reaches the thread that called this server, and only once | 3 threads |
 | Notification bits only reach a thread waiting for that notification, and none are lost | 3 threads |
 | A thread that waits for calls and a notification at once gets one or the other, and only what was there for it | 3 threads |
@@ -271,7 +276,7 @@ The triangle is a real program from Weston, which knows nothing about Minux. Esc
 - What this doesn't stop: there is one queue for everyone, so a program that draws without end can freeze the whole screen, and a bug in your computer's virglrenderer or graphics driver is within reach of what programs send. Commands can also take memory on the card that the driver doesn't count. So only say yes to programs that you trust not to try that.
 - The commands go through your computer's virglrenderer, which has to read them safely. That is more trust than the 2D screen needs, and one reason why it's off unless you ask for it.
 - All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
-- If the driver crashes while the GPU draws the desktop, the compositor starts again, and all windows close. Without `--gpu`, they stay. Programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
+- If the driver crashes while the GPU draws the desktop, the compositor starts again, and all windows close. Without `--gpu`, they stay. Programs have to connect again and draw anew, as `gpu-test` does. That restart can crash QEMU itself, because of a mistake in how it resets the card. It's rarer with SDL's window than with GTK's, so `--gpu` uses SDL's if your QEMU has that. `reboot` doesn't have the problem, because init leaves the card's reset to QEMU then.
 
 The test `fish-gpu` checks what the card draws and what downloads get, `weston-permission-gpu` asks for the card, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` and `labwc-egl` run the triangle on a desktop that the GPU draws. All need a GPU or Xvfb, and are left out otherwise. `fish-gpu` and `weston-gpu` also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
 
@@ -357,7 +362,7 @@ None of them is in an image. They are [hatpaks](#our-own-hatpaks), so you have t
 | [Elisa](https://apps.kde.org/elisa/) 26.08 | Music: MP3, FLAC, Ogg, Opus, AAC, WAV and more, with [FFmpeg](https://ffmpeg.org) 9.1 | `hatpak install elisa` |
 | [Kdenlive](https://kdenlive.org) 26.08 | Editing videos, with [MLT](https://www.mltframework.org) 7.42 and FFmpeg | `hatpak install kdenlive` |
 
-- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the one file that you open with them by a double click. A path in a shell, as in `featherpad notes.txt`, doesn't work, as for any downloaded program. None has the internet, and only Elisa asks you for a permission: `Music` in your home, if you start it from the menu. It only reads there, but Minux can't ask for less than the whole directory yet, so a yes would let it write too. If you open a song with it, it only plays that and doesn't ask. Ark gets the archive that you open, and when you unpack it, you pick the folder and Ark gets that one. New archives and "Add Files" work the same way. An archive that you opened by a double click can't be changed, only a new one, because Ark needs its folder for that. It can't open the folder in Dolphin after unpacking.
+- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the one file that you open with them by a double click. A path in a shell, as in `featherpad notes.txt`, doesn't work, as for any downloaded program. None has the internet, and only Elisa asks you for a permission: `Music` in your home, if you start it from the menu. It can only read there. If you open a song with it, it only plays that and doesn't ask. Ark gets the archive that you open, and when you unpack it, you pick the folder and Ark gets that one. New archives and "Add Files" work the same way. An archive that you opened by a double click can't be changed, only a new one, because Ark needs its folder for that. It can't open the folder in Dolphin after unpacking.
 - Elisa can't change what a song says about itself, such as its title, and has no internet radio. Keys for play and pause only work in its window.
 - Kdenlive asks for no permission. Every clip, folder and project is one that you pick, drop on it or open with it, and it asks where a finished video goes when you start the export. A project only has the names of its clips in it, so when you open one, Kdenlive asks for their folder and finds them there. The preview and the export only use the processor. It writes MP4 and MOV (H.264, MPEG-4, DNxHD, ProRes), MKV, AVI and sound files, but not WebM, AV1, MPEG-2 or MP3. What needs other programs doesn't work: proxy clips, transcoding, recording, speech to text, object masks and subtitles inside of the video. The effects of frei0r, OpenTimelineIO files and downloads from inside of Kdenlive are missing too.
 - KDE's programs have the colors, fonts and icons that you picked in System Settings when they start. Every installed program with a window may read that one file, `kdeglobals`, and no other settings. The others keep Qt's own look. Their own settings are in their own directory below `~/.local/programs`.
@@ -579,7 +584,17 @@ An old disk without a journal gets one the next time Minux starts, and keeps all
 
 ### Encrypted homes
 
-A user who gets a password with `user add` has an encrypted home. **If the password is lost, so are the files**, and nobody can reset it, so write it down somewhere safe. With [a TPM](#the-tpm), there is also a recovery key. Homes that were there before stay as they are: the first user, `me`, isn't encrypted, not even after `user password`.
+**A user with a password has an encrypted home, and a user without one has an open one.** `user` shows which is which. With the password comes a recovery key, which shows only once. **If both are lost, so are the files**, and nobody can reset them, so write them down somewhere safe.
+
+A user who had no password, like `me` at the start, gets one with `user password`. Their files are encrypted at the next login, because nothing uses them then. The login screen shows how far it is:
+
+- Minux copies all files into the new home, saves it, and compares every byte with the old ones. Only then does the new home count, and Minux overwrites the old files with zeros and removes them.
+- If the power goes out at any moment, the next login starts over, or goes on with removing the old files. The test `home-moves` cuts it off four times.
+- Until the old files are gone, the disk needs room for both. If there isn't enough, `user password` says so and changes nothing. If the room runs out later, you get your old home, and the next login tries again. More than 49000 files don't fit either.
+- All files get the time of the copy as their date.
+- The old files are overwritten, but not everything about them. Their names can stay in places that the disk doesn't use any more, and so can files that you removed earlier. `disk.qcow2` and SSDs can also keep old blocks somewhere else. So set a password before you have secrets.
+
+There's no way back to an open home, so an encrypted one can't lose its password. Someone who got a password from an older version of Minux can still have an open home. `user` says so, and `user password` changes that.
 
 Each encrypted home is one file, `/var/lib/homes/NAME.luks`, with a file system of its own in it. The format is LUKS2, which Linux knows too:
 
@@ -610,12 +625,12 @@ If the computer has a TPM 2.0, a new encrypted home needs it. The TPM keeps a ra
 
 - Argon2id makes two halves from the password. One is what the TPM wants to hear before it gives out the secret. The other never leaves the service for accounts, and is mixed with the secret. The result unlocks the home's key.
 - So nobody can guess passwords with only the disk. Someone who breaks into the TPM and has the disk still has to guess, and each guess is as expensive as without a TPM. The secret alone opens nothing.
-- The TPM counts wrong passwords, also after a restart or on another system. After 32 it refuses everyone, and forgives one every ten minutes. That comes on top of the waits in the login screen. It never deletes a secret because of wrong passwords, or anyone at the keyboard could destroy a home.
+- The TPM counts wrong passwords, also after a restart or on another system. After 32 it refuses everyone, and forgives one every ten minutes. The recovery key still opens the home then. That comes on top of the waits in the login screen. It never deletes a secret because of wrong passwords, or anyone at the keyboard could destroy a home. `user` shows whose home needs the TPM, how many wrong passwords it has counted, and when it's locked.
 - A new password makes a new secret, and the TPM deletes the old one. It also does that when the user is removed.
 
-**When a home first gets a TPM, `user add` or `user password` shows a recovery key, once.** Write it down on paper. If the TPM breaks, is cleared, or the disk moves to another computer, type it in place of the password, and then set a password again with `user password`. It's as good as the password and the TPM together, so keep it secret. A new password doesn't change it.
+**Every encrypted home has a recovery key, which `user add` or `user password` shows once.** Write it down on paper. If you forget the password, the TPM breaks or is cleared, or the disk moves to another computer, type it in place of the password. That works at the login screen too, and the first terminal then reminds you to set a new password with `user password`, with the recovery key as the old one. It's as good as the password and the TPM together, so keep it secret. A new password doesn't change it. `user recovery` makes a new one, and the old one opens nothing any more, except in copies of the disk from before.
 
-A home that was encrypted before stays as it is, and gets both at the next `user password`. Without a TPM, everything works as before.
+A home that was encrypted before there was a TPM, or before it had a recovery key, gets both at the next `user password`.
 
 `cargo xtask run` emulates a TPM if your computer has `swtpm` (package `swtpm` in Fedora, Debian and Ubuntu). What that keeps is in `disk.tpm/`, next to `disk.qcow2`. **The two belong together: without `disk.tpm/`, only the recovery keys open the homes on that disk.** The emulated one is for trying this out and protects from nothing, because anyone who can copy the disk can copy that directory too.
 
@@ -676,7 +691,8 @@ clang --config=$etc/x86_64-unknown-minux.cfg main.c -o main -Wl,-Bdynamic -L. -l
 - Libraries are in `/usr/lib`, and the program's needs file says `directory /usr/lib read`. One from a hatpak looks in its own `/app/lib` first, and can also load what is in its own home. Nothing else counts: no `LD_LIBRARY_PATH`, no path in the file, and no library from anywhere else, so nobody can slip code into a system program.
 - Code and what gets filled in at the start are read-only once a library runs. C++ exceptions, thread-local variables and classes work across libraries.
 - A library stays until the program ends, also after `dlclose`. Not there: symbol versions, `IFUNC`, and `LD_PRELOAD`.
-- Each program still has its own copy of a library in memory. What boots with the kernel, and all desktops for now, have everything built in. CMake and Meson don't build shared libraries for Minux yet.
+- The code of a library in `/usr` is in memory once, however many programs use it. The file service has it, and programs can only read and run it. What a library changes, each program has for itself. A distro with its own service list needs `use memory memory` and, as the last extra, `pool` for the service `files`. Otherwise, and for libraries outside `/usr`, each program has its own copy.
+- What boots with the kernel, and all desktops for now, have everything built in. CMake and Meson don't build shared libraries for Minux yet.
 
 `cargo xtask test libraries` builds and runs the two in `user/libc/test/libraries`.
 
@@ -701,12 +717,12 @@ A downloaded program starts with next to nothing, and Minux asks you when it fir
 | Lines | What happens |
 | --- | --- |
 | `window`, `sound`, `picker` | It gets them without a question. A window sees only its own keys, sound can't listen, and with the [picker](#the-file-picker) you choose each file yourself |
-| `network internet`, `network`, `gpu`, `directory ~/Documents`, `directory ~` | Minux asks you when the program first uses that |
+| `network internet`, `network`, `gpu`, `directory ~/Documents`, `directory ~/Music read`, `directory ~` | Minux asks you when the program first uses that |
 | Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, which have [other programs' data](#downloaded-programs), and anything that isn't yours |
 
 Nothing asks when it starts. Once it opens a file in such a directory or connects to something, the question covers the whole screen, with your blurred or dimmed desktop behind it, and the program waits. "Allow" gives it that one thing, and "Don't Allow" is an ordinary error for it, like a file that it may not open. Minux remembers both. Escape is "not now": it gets the error too, but asks again after the next start.
 
-- A yes to a directory is one to everything in it. `directory ~` is all of your home, except hidden files and directories, which have your settings and other programs' private data.
+- A yes to a directory is one to everything in it. With `read` after it, the question says that the program can't change anything there, and a yes gives it only that. If a new version wants to write too, Minux asks again. `directory ~` is all of your home, except hidden files and directories, which have your settings and other programs' private data.
 - An answer is for that exact file, so a new version asks again. For a [hatpak](#hatpaks), it's for all versions with the same signature, and an update that wants something new makes Minux ask about that.
 - Each [user](#users) has their own answers.
 - What isn't in the list fails without a question. The same goes for a directory that doesn't exist when the program starts.
@@ -912,22 +928,24 @@ In KDE, that screen is the one of [SDDM](https://github.com/sddm/sddm), with the
 | Command | What it does |
 | --- | --- |
 | `user` | Shows all users |
-| `user add NAME` | Asks for a password and adds a user with an empty home, which is [encrypted](#encrypted-homes) if there is one. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
-| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too. That takes your password, or a yes in [the question](#permissions) if you have none |
-| `user password` | Changes your own password. An empty one means none |
+| `user add NAME` | Asks for a password and adds a user with an empty home, which is [encrypted](#encrypted-homes) if there is one. With `--manages`, they can add and remove users too, and must have a password. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
+| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too. That takes your password |
+| `user password` | Changes your own password. The first one [encrypts your home](#encrypted-homes) at the next login |
+| `user recovery` | Makes a new recovery key for your home. The old one stops working |
 | `logout` | Ends all your programs and shows the login screen. So does the last button in the panel, which asks first |
 
 - There is no root and no administrator. A user is a name, a home, and what init hands to their programs when they log in. That's one home and nobody else's, and a program can't even see that there are others.
 - Only one user is logged in at a time. To switch, log out first.
-- The accounts service, `user/accounts/`, has the list of users, in `/var/lib/accounts`, where no program of a user can reach it. Of a password, it only keeps an Argon2id hash. It decides who may do what, and init only starts the desktop when it says so.
+- The accounts service, `user/accounts/`, has the list of users, in `/var/lib/accounts`, where no program of a user can reach it. It keeps nothing of a password: the encrypted home itself shows whether it's right. It decides who may do what, and init only starts the desktop when it says so.
+- **Who manages users must have a password**, or anyone at the keyboard could. `me` manages users and starts without one, so the first `user add`, `user remove` or change to the programs for everyone asks for a new password first. Everything else works without one. They can't remove it again either.
 - Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home that isn't [encrypted](#encrypted-homes), by removing its user and adding the name again `--with-home`.
-- Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds. `logout` and the button in the panel can only log out: their capability is good for nothing else.
-- After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`, and it starts over when the computer does.
+- Before it removes a user, or adds one with `--manages` or `--with-home`, it asks for your password. The accounts service insists on that and checks the password itself, so the command can't go around it. A yes counts once, for that one thing and for 10 seconds. `logout` and the button in the panel can only log out: their capability is good for nothing else.
+- After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`. It's on the disk before you hear that a password was wrong, so neither a restart nor pulling the plug helps: the current wait then starts again from the beginning. Only the right password clears it. Versions of Minux from before this don't know the file, so whoever starts one of those from the boot menu gets around the wait, but not around the TPM's.
 - If an encrypted home can't be opened after the login, or its service ends, you're logged out, and the login screen says so. Init tells it with the environment variable `LOST_HOME`.
 - Each user gets one of KDE's pictures for users, as `/var/lib/AccountsService/icons/NAME`. SDDM's login screen and Plasma's start menu show it from there, as they do on Linux. There's nothing yet to choose another one with.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.qcow2` keeps everything.
-- **A user without a password has a home that isn't encrypted**, and so has the first user, `me`. Whoever has `disk.qcow2` can read those. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
+- **A user without a password has a home that isn't encrypted**, and whoever has `disk.qcow2` can read it. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password. Once the home of `me` is encrypted, they show an empty one.
 
 ## Services
 
