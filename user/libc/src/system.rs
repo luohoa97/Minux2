@@ -561,18 +561,6 @@ extern "C" fn inotify_rm_watch(_number: i32, _watch: i32) -> i32 {
     set_errno(ENOSYS)
 }
 
-/// Programs have no parts that load later.
-#[unsafe(no_mangle)]
-extern "C" fn dl_iterate_phdr(_f: *const c_void, _argument: *mut c_void) -> i32 {
-    0
-}
-
-/// Doesn't know the names of functions.
-#[unsafe(no_mangle)]
-extern "C" fn dladdr(_address: *const c_void, _result: *mut c_void) -> i32 {
-    0
-}
-
 /// Writes a `struct statfs` with how much is free on the disk that has a file. Fails if nobody
 /// knows, because programs take a 0 for a full disk and don't even try to write.
 ///

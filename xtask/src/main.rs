@@ -274,6 +274,8 @@ struct Test {
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
     cxx_test: bool,
+    /// Adds a program that uses shared libraries, and those.
+    library_test: bool,
     /// Adds the programs that test the bus.
     bus_test: bool,
     /// Adds the programs that try what Plasma could do on the bus.
@@ -333,6 +335,7 @@ impl Test {
         own_hatpaks: &[],
         services: None,
         cxx_test: false,
+        library_test: false,
         bus_test: false,
         plasma_bus: false,
         qt_test: false,
@@ -1695,7 +1698,8 @@ const TESTS: &[Test] = &[
         steps: &[
             Attach,
             Serial("~\x1b[m\x1b[m> "),
-            Type("echo one > a; echo two > b; echo at (cat a b)\r"),
+            // Without the directories that every home starts with.
+            Type("rm -r *; echo one > a; echo two > b; echo at (cat a b)\r"),
             Serial("at one two\r\n"),
             // Sed can open files that only its script names. Not here: not another one in
             // the same directory, not one that everybody may read, and none to write.
@@ -1727,6 +1731,53 @@ const TESTS: &[Test] = &[
             Serial("cat: nothing: No such file or directory\r\n"),
             Type("rm -f /etc/hostname\r"),
             Serial("rm: "),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // What isn't allowed says so, wherever the shell can see the thing.
+        name: "refused-changes",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("mkdir /new; echo made $status\r"),
+            Serial("mkdir: '/new': Permission denied\r\n"),
+            Serial("made 1\r\n"),
+            Type("mkdir -p /var/new/er; echo made $status\r"),
+            Serial("mkdir: '/var': Permission denied\r\n"),
+            Serial("made 1\r\n"),
+            // Those are there, which is all that `-p` asks for.
+            Type("mkdir -p /etc /var /usr/bin; echo there $status; mkdir /etc\r"),
+            Serial("there 0\r\n"),
+            Serial("mkdir: '/etc': File exists\r\n"),
+            Type("mkdir /etc/new; mkdir /usr/new\r"),
+            Serial("mkdir: '/etc/new': Permission denied\r\n"),
+            Serial("mkdir: '/usr/new': Permission denied\r\n"),
+            Type("rm -rf /etc 2>| tail -n 1; rm -rf /etc 2> /dev/null; echo removed $status\r"),
+            Serial(": Permission denied\r\n"),
+            Serial("removed 1\r\n"),
+            Type("rmdir /etc /var\r"),
+            Serial("rmdir: /etc: Permission denied\r\n"),
+            Serial("rmdir: /var: Permission denied\r\n"),
+            // Its home is in there, and stays.
+            Type("echo mine > a; rm -rf /var 2> /dev/null; echo still $status (cat a)\r"),
+            Serial("still 1 mine\r\n"),
+            Type("mv /etc b; echo moved $status; mv a /a; echo moved $status (cat a)\r"),
+            Serial("Permission denied\r\n"),
+            Serial("moved 1\r\n"),
+            Serial("Permission denied\r\n"),
+            Serial("moved 1 mine\r\n"),
+            Type("rm -f /dev/null; echo removed $status\r"),
+            Serial("rm: /dev/null: Permission denied\r\n"),
+            Serial("removed 1\r\n"),
+            // What isn't there is no error with `-f`, and what is allowed still works.
+            Type(
+                "rm -rf /nothing a; echo fine $status; mkdir -p a/d; rm -r a; test -e a; echo left $status\r",
+            ),
+            Serial("fine 0\r\n"),
+            Serial("left 1\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -3306,6 +3357,19 @@ const TESTS: &[Test] = &[
             Serial("~\x1b[m\x1b[m> "),
             Type("cxx-test\r"),
             Serial("the end\r\n-global\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "libraries",
+        options: HEADLESS_OPTIONS,
+        library_test: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("library-test\r"),
+            Serial("the end\r\n-first\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -7244,6 +7308,18 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
                 sysroot::cxx_test()?,
                 "user/cxx/test/cxx-test.needs",
             )?;
+        }
+        if test.library_test {
+            let (program, libraries) = sysroot::library_test()?;
+            let needs = "user/libc/test/libraries/library-test.needs";
+            add_program("library-test", program, needs)?;
+            for library in libraries {
+                let name = library.file_name().expect("it's a file");
+                usr.push(Entry {
+                    path: format!("lib/{}", name.to_string_lossy()),
+                    contents: Some(fs::read(&library)?),
+                });
+            }
         }
         if let Some(desktop) = &desktop {
             desktop.add_to_usr(&mut usr)?;

@@ -4,7 +4,8 @@
 //! Functions that end in `at` take an open directory that paths start from.
 
 use crate::{
-    descriptors::{AT_FDCWD, fail, get, name_at},
+    compositor,
+    descriptors::{AT_FDCWD, fail, get, name_at, special},
     files::{self, Failure, Kind, Name},
     heap::malloc,
     lock::hold,
@@ -40,6 +41,8 @@ unsafe extern "C" fn unlinkat(directory: i32, name: *const c_char, flags: i32) -
 
 fn remove_file(name: &Name) -> Result<(), Failure> {
     match files::find(name)? {
+        // Such as `/dev/null`.
+        None if special(name).is_some() => Err(Failure::NotAllowed),
         None => Err(Failure::NotFound),
         Some(Kind::Directory) => Err(Failure::IsDirectory),
         Some(Kind::File(file)) => files::remove(file),
@@ -61,6 +64,7 @@ unsafe extern "C" fn rmdir(name: *const c_char) -> i32 {
 fn remove_directory(name: &Name) -> Result<(), Failure> {
     match files::find(name)? {
         None => Err(Failure::NotFound),
+        Some(Kind::Directory) if files::is_real(name) => Err(Failure::NotAllowed),
         // It's only there because something is in it.
         Some(Kind::Directory) => Err(Failure::NotEmpty),
         Some(Kind::File(_)) => Err(Failure::NotDirectory),
@@ -117,6 +121,11 @@ unsafe extern "C" fn renameat(
                     files.rename((old_at, old.get()), (new_at, new.get()))
                 });
             }
+            // Or the program would try to copy it there.
+            (_, None) if !files::keeps_new(&to.parent()) => return Err(Failure::NotAllowed),
+            (Some(Kind::Directory), _) if files::is_real(&from) => {
+                return Err(Failure::NotAllowed);
+            }
             (Some(Kind::Served(..)), _) | (_, Some(Kind::Served(..))) => {
                 return Err(Failure::Elsewhere);
             }
@@ -133,8 +142,8 @@ unsafe extern "C" fn renameat(
     rename().map_or_else(fail, |()| 0)
 }
 
-/// Directories in memory come from the names of files, so there this only checks
-/// that nothing has the name.
+/// Directories in memory come from the names of files, so there this only checks that
+/// nothing has the name, and that the program could make a file in it.
 ///
 /// # Safety
 /// `name` must be a C string.
@@ -158,13 +167,20 @@ unsafe extern "C" fn mkdirat(directory: i32, name: *const c_char, _mode: u32) ->
 
 pub fn make_directory(name: &Name) -> Result<(), Failure> {
     match files::find(name)? {
-        None if files::is_real(&name.parent()) => Err(Failure::NotAllowed),
-        None => Ok(()),
+        None if files::keeps_new(&name.parent()) || is_for_sockets(name) => Ok(()),
+        // Nothing would be there afterwards.
+        None => Err(Failure::NotAllowed),
         Some(Kind::File(_) | Kind::Directory) => Err(Failure::Exists),
         // A connection starts there, so it exists.
         Some(Kind::Served(_, rest)) if rest.get().is_empty() => Err(Failure::Exists),
         Some(Kind::Served(at, rest)) => service::with(|files| files.make_directory(at, rest.get())),
     }
+}
+
+/// Whether this is where programs with windows look for sockets. There is no such directory,
+/// because any address leads to the compositor, but Qt gives up on it if it can't make it.
+fn is_for_sockets(name: &Name) -> bool {
+    name.get() == b"run" && compositor::is_granted()
 }
 
 // The current directory.

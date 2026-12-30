@@ -12,8 +12,8 @@ extern "C" {
 #define RTLD_LOCAL 0
 #define RTLD_DEFAULT ((void *)0)
 
-/* There are no shared libraries, only modules that a program has built in. See
- * `modules.rs`. */
+/* Loads a shared library from /usr/lib or the program's own files, see `libraries.rs`. The
+ * program must have been linked with -Wl,--export-dynamic or with some shared library. */
 void *dlopen(const char *path, int flags);
 void *dlsym(void *library, const char *name);
 int dlclose(void *library);
@@ -26,7 +26,7 @@ typedef struct {
     void *dli_saddr;
 } Dl_info;
 
-/* Never knows anything. */
+/* Only knows shared libraries. */
 int dladdr(const void *address, Dl_info *result);
 
 #ifdef __cplusplus
