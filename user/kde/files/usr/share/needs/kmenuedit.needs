@@ -1,0 +1,12 @@
+window
+memory
+directory /usr/share read
+directory /usr/bin read
+directory /etc/fonts read
+directory /etc/xdg read
+# What the user changed in Plasma's menu. Plasma reads it, and has its other settings elsewhere.
+directory ~/.config/plasma/menus
+directory ~/.local/plasma/share/applications
+directory ~/.local/plasma/share/desktop-directories
+directory ~/.local/kmenuedit
+bus own org.kde.kmenuedit

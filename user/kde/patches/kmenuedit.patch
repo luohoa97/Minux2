@@ -1,0 +1,49 @@
+diff --git a/main.cpp b/main.cpp
+index 8c56171..749c2e0 100644
+--- a/main.cpp
++++ b/main.cpp
+@@ -16,6 +16,8 @@
+ #include "kmenuedit.h"
+ #include <QApplication>
+ #include <QCommandLineParser>
++#include <QDir>
++#include <QFile>
+ 
+ class KMenuApplication : public QApplication
+ {
+@@ -32,6 +34,13 @@ public:
+ 
+ int main(int argc, char **argv)
+ {
++    // On Minux, Plasma keeps its files in directories of its own, and it's Plasma's menu. The
++    // settings of this window are beside them, because it can't change those of Plasma.
++    const QByteArray home = QFile::encodeName(QDir::homePath());
++    qputenv("XDG_DATA_HOME", home + "/.local/plasma/share");
++    qputenv("XDG_CONFIG_DIRS", home + "/.config/plasma:/etc/xdg");
++    qputenv("XDG_CONFIG_HOME", home + "/.local/kmenuedit");
++    qputenv("XDG_CACHE_HOME", home + "/.local/kmenuedit");
+     KMenuApplication app(argc, argv);
+     KLocalizedString::setApplicationDomain(QByteArrayLiteral("kmenuedit"));
+ 
+diff --git a/treeview.cpp b/treeview.cpp
+index 5e637a2..a35dee4 100644
+--- a/treeview.cpp
++++ b/treeview.cpp
+@@ -283,7 +283,7 @@ TreeView::TreeView(KActionCollection *ac, QWidget *parent)
+         itemSelected(currentItem());
+     });
+ 
+-    m_menuFile = new MenuFile(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + QStringLiteral("/menus/") +
++    m_menuFile = new MenuFile(QDir::homePath() + QStringLiteral("/.config/plasma") + QStringLiteral("/menus/") +
+                               QStringLiteral("applications-kmenuedit.menu"));
+     m_rootFolder = new MenuFolderInfo;
+     m_separator = new MenuSeparatorInfo;
+@@ -1890,7 +1890,7 @@ void TreeView::restoreMenuSystem()
+         == KMessageBox::SecondaryAction) {
+         return;
+     }
+-    const QString kmenueditfile = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + QStringLiteral("/menus/applications-kmenuedit.menu");
++    const QString kmenueditfile = QDir::homePath() + QStringLiteral("/.config/plasma") + QStringLiteral("/menus/applications-kmenuedit.menu");
+     if (QFile::exists(kmenueditfile)) {
+         if (!QFile::remove(kmenueditfile)) {
+             qCWarning(KMENUEDIT_LOG) << "Could not delete " << kmenueditfile;

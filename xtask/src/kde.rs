@@ -88,6 +88,7 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("krunner", "krunner"),
     ("kwin_wayland", "kwin"),
     ("plasma-emojier", "plasma-emojier"),
+    ("kmenuedit", "kmenuedit"),
 ];
 
 /// The terminal, which LXQt has too. That only needs the packages up to this one.
@@ -246,10 +247,16 @@ pub fn parts() -> Result<Parts> {
             .into_iter()
             .map(strip)
             .collect::<Result<_>>()?,
-        others: ["dolphin", KONSOLE, "knewstuff-dialog6", "plasma-emojier"]
-            .into_iter()
-            .map(strip)
-            .collect::<Result<_>>()?,
+        others: [
+            "dolphin",
+            KONSOLE,
+            "knewstuff-dialog6",
+            "plasma-emojier",
+            "kmenuedit",
+        ]
+        .into_iter()
+        .map(strip)
+        .collect::<Result<_>>()?,
     })
 }
 

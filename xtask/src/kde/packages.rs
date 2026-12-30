@@ -693,6 +693,26 @@ pub const PACKAGES: &[Package] = &[
              qml/org/kde/sonnet/*",
         ],
     },
+    Package {
+        name: "kmenuedit",
+        path: "pool/universe/k/kmenuedit/kmenuedit_6.7.5.orig.tar.xz",
+        sha256: "2d9801b7f89988046472c2b32385d848a0a98095fb178d58d6e3b5090ced9b8b",
+        settings: &[
+            "BUILD_DOC=OFF",
+            "MINUX_PROGRAMS=kmenuedit",
+            "MINUX_PLUGINS=\
+             plugins/platforms/libqwayland;\
+             plugins/wayland-shell-integration/libxdg-shell;\
+             plugins/platforminputcontexts/libcompose*;\
+             plugins/imageformats/*;\
+             plugins/iconengines/*;\
+             plugins/kiconthemes6/*;\
+             plugins/kf6/kio/libkio_file;\
+             plugins/kf6/kwindowsystem/*;\
+             plugins/styles/*;\
+             plugins/platformthemes/libKDE*",
+        ],
+    },
     // The window for what people download, such as wallpapers, as a program of its own. Its
     // library is above.
     Package {
