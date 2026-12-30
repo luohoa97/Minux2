@@ -661,6 +661,21 @@ index 6ebfefb..f17c105 100644
              m_backend = new WaylandKeyboardBackend(d);
              m_backend->init();
          }
+diff --git a/src/greeter/ScreenModel.cpp b/src/greeter/ScreenModel.cpp
+index ecf1978..0b57517 100644
+--- a/src/greeter/ScreenModel.cpp
++++ b/src/greeter/ScreenModel.cpp
+@@ -32,6 +32,10 @@ namespace SDDM {
+ 
+     ScreenModel::ScreenModel(QScreen *screen, QObject *parent) : QAbstractListModel(parent), d(new ScreenModelPrivate()) {
+         d->screen = screen;
++        // The theme gives the wallpaper this size, so it must hear when the screen changes.
++        connect(screen, &QScreen::geometryChanged, this, [this] {
++            emit dataChanged(index(0), index(0), { GeometryRole });
++        });
+     }
+ 
+     ScreenModel::~ScreenModel() {
 diff --git a/src/greeter/UserModel.cpp b/src/greeter/UserModel.cpp
 index 7c67222..fb74a75 100644
 --- a/src/greeter/UserModel.cpp
