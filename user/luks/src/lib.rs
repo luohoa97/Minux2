@@ -24,11 +24,13 @@ extern crate alloc;
 extern crate std;
 
 mod header;
+mod keeper;
 mod sectors;
 mod slot;
 #[cfg(test)]
 mod tests;
 
+pub use keeper::{Keeper, SECRET, Secret};
 pub use sectors::{BLOCK, Contents, KEY};
 pub use slot::Cost;
 use zeroize::Zeroizing;
@@ -73,6 +75,10 @@ pub enum Problem {
     Full,
     /// There are no random numbers.
     NotRandom,
+    /// The [`Keeper`] that has a part of the key isn't there, or it's another one.
+    NoKeeper,
+    /// The [`Keeper`] doesn't take any password for a while.
+    TooOften,
     Broken,
 }
 
@@ -88,40 +94,152 @@ impl From<Failure> for Problem {
 /// Fills something with random numbers that nobody can guess.
 pub type Random<'a> = &'a mut dyn FnMut(&mut [u8]) -> Result<(), Problem>;
 
+/// What a password doesn't have to do alone.
+pub struct Help<'a> {
+    /// Has a part of the key, so that nobody can guess the password without it.
+    pub keeper: &'a mut dyn Keeper,
+    /// Another password that works without the keeper. It must be a random one with at least
+    /// 128 bits, because nothing slows down guesses at it.
+    pub recovery: &'a [u8],
+}
+
 /// Makes a new container with a new key. Whatever was in the storage is lost. The space for the
 /// contents isn't touched, and should be filled through [`Contents`].
 pub fn create(
     storage: &mut impl Storage,
     password: &[u8],
     cost: Cost,
+    help: Option<Help>,
     random: Random,
 ) -> Result<Key, Problem> {
     let mut key = Key::new([0; KEY]);
     random(&mut key[..])?;
     let mut header = Header::new(&key, random)?;
-    let area = header.free_area()?;
-    let slot = slot::lock(storage, area, &key, password, cost, random)?;
-    header.set_slot("0", slot)?;
-    storage.flush()?;
-    header.write(storage, random)?;
+    let new = add_ways(
+        storage,
+        &mut header,
+        "0",
+        &key,
+        password,
+        cost,
+        help,
+        random,
+    )?;
+    if let Err(problem) = finish(storage, &mut header, random) {
+        new.undo();
+        return Err(problem);
+    }
     Ok(key)
 }
 
-/// Finds the key with a password.
-pub fn unlock(storage: &mut impl Storage, password: &[u8]) -> Result<Key, Problem> {
+fn finish(storage: &mut impl Storage, header: &mut Header, random: Random) -> Result<(), Problem> {
+    storage.flush()?;
+    header.write(storage, random)
+}
+
+/// What [`add_ways`] did outside of the container.
+struct Added<'a> {
+    kept: Option<(&'a mut dyn Keeper, u32)>,
+    has_new_recovery: bool,
+}
+
+impl Added<'_> {
+    /// Nobody needs that any more. If this doesn't work, it only takes some room.
+    fn undo(self) {
+        if let Some((keeper, place)) = self.kept {
+            let _ = keeper.forget(place);
+        }
+    }
+}
+
+/// Lets a password unlock the container, in the slot with this name, and the recovery password
+/// too if there is none yet. Someone still has to write the header.
+#[expect(clippy::too_many_arguments, reason = "they have nothing in common")]
+fn add_ways<'a>(
+    storage: &mut impl Storage,
+    header: &mut Header,
+    name: &str,
+    key: &Key,
+    password: &[u8],
+    cost: Cost,
+    help: Option<Help<'a>>,
+    random: Random,
+) -> Result<Added<'a>, Problem> {
+    let mut added = Added {
+        kept: None,
+        has_new_recovery: false,
+    };
+    let Some(Help { keeper, recovery }) = help else {
+        let area = header.free_area()?;
+        let slot = slot::lock(storage, area, key, password, cost, random)?;
+        header.set_slot(name, slot)?;
+        header.remove_token(name)?;
+        return Ok(added);
+    };
+    let (token, place, password) = keeper::keep(keeper, name, password, cost, random)?;
+    added.kept = Some((keeper, place));
+    let add = || {
+        let area = header.free_area()?;
+        let slot = slot::lock(storage, area, key, &*password, Cost::RANDOM, random)?;
+        header.set_slot(name, slot)?;
+        header.set_token(name, token)?;
+        if header.recovery()?.is_none() {
+            let name = header.free_name()?;
+            let area = header.free_area()?;
+            let slot = slot::lock(storage, area, key, recovery, Cost::RANDOM, random)?;
+            header.set_slot(&name, slot)?;
+            header.set_token(&name, keeper::recovery(&name))?;
+            return Ok(true);
+        }
+        Ok(false)
+    };
+    match add() {
+        Ok(is_new) => added.has_new_recovery = is_new,
+        Err(problem) => {
+            added.undo();
+            return Err(problem);
+        }
+    }
+    Ok(added)
+}
+
+/// Finds the key with a password. If a keeper has a part of the key, that must be there, or
+/// the password must be the one for recovery.
+pub fn unlock(
+    storage: &mut impl Storage,
+    password: &[u8],
+    keeper: Option<&mut dyn Keeper>,
+) -> Result<Key, Problem> {
     let (header, _) = Header::read(storage)?;
-    Ok(find_key(storage, &header, password)?.1)
+    Ok(find_key(storage, &header, password, keeper)?.1)
 }
 
 fn find_key(
     storage: &mut impl Storage,
     header: &Header,
     password: &[u8],
+    mut keeper: Option<&mut dyn Keeper>,
 ) -> Result<(alloc::string::String, Key), Problem> {
     let mut problem = Problem::WrongPassword;
-    for (name, slot) in header.slots()? {
+    let recovery = header.recovery()?;
+    let mut slots = header.slots()?;
+    // That one is quick, and then nobody has to ask the keeper, who counts.
+    slots.sort_by_key(|(name, _)| recovery.as_ref() != Some(name));
+    for (name, slot) in slots {
+        let password = match header.token(&name)? {
+            Some(token) if keeper::is_kept(token) => {
+                match keeper::get(keeper.as_deref_mut(), token, password) {
+                    Ok(password) => Zeroizing::new(password.to_vec()),
+                    Err(other) => {
+                        problem = other;
+                        continue;
+                    }
+                }
+            }
+            _ => Zeroizing::new(password.to_vec()),
+        };
         // One for another way to unlock is no reason to give up.
-        match slot::unlock(storage, &slot, password) {
+        match slot::unlock(storage, &slot, &password) {
             Ok(key) if header.is_key(&key)? => return Ok((name, key)),
             Ok(_) | Err(Problem::Unsupported) => {}
             Err(other) => problem = other,
@@ -130,7 +248,11 @@ fn find_key(
     Err(problem)
 }
 
-/// Replaces a password. Other ways to unlock stay as they are, and so do the contents.
+/// Replaces a password. Other ways to unlock stay as they are, and so do the contents. The old
+/// password can be the one for recovery, which stays too.
+///
+/// Returns whether there is a new password for recovery, which is the case if there was none.
+/// Without help, the password alone unlocks the container from now on.
 ///
 /// If the computer stops in the middle, the old or the new password works.
 pub fn change_password(
@@ -138,20 +260,37 @@ pub fn change_password(
     old: &[u8],
     new: &[u8],
     cost: Cost,
+    mut help: Option<Help>,
     random: Random,
-) -> Result<(), Problem> {
+) -> Result<bool, Problem> {
     let (mut header, are_same) = Header::read(storage)?;
-    let (name, key) = find_key(storage, &header, old)?;
+    let keeper = help.as_mut().map(|help| &mut *help.keeper);
+    let (mut name, key) = find_key(storage, &header, old, keeper.map(|k| k as _))?;
     if !are_same {
         // Or the other one could still need what is overwritten below.
         header.write(storage, random)?;
     }
-    let area = header.free_area()?;
-    let slot = slot::lock(storage, area, &key, new, cost, random)?;
-    storage.flush()?;
-    header.set_slot(&name, slot)?;
-    header.write(storage, random)?;
-    wipe_unused(storage, &header, random)
+    if header.recovery()?.as_ref() == Some(&name) {
+        name = match header.kept()? {
+            Some(kept) => kept,
+            None => header.free_name()?,
+        };
+    }
+    let place = header.token(&name)?.and_then(keeper::place);
+    let added = add_ways(storage, &mut header, &name, &key, new, cost, help, random)?;
+    // If this fails, one copy of the header may have the new password already, so the keeper goes
+    // on with both.
+    finish(storage, &mut header, random)?;
+    if let (Some((keeper, new)), Some(old)) = (added.kept, place)
+        // It can be another keeper than before, which by chance chose the same place.
+        && new != old
+    {
+        // Copies of the old header are worth nothing after this. The new password works in
+        // any case.
+        let _ = keeper.forget(old);
+    }
+    wipe_unused(storage, &header, random)?;
+    Ok(added.has_new_recovery)
 }
 
 /// Overwrites what older key slots left behind.
@@ -176,8 +315,22 @@ fn wipe(
 }
 
 /// Destroys all copies of the key in a container. What it had is lost for good, even for
-/// someone who knows the password, unless they have a copy of the header.
-pub fn destroy(storage: &mut impl Storage, random: Random) -> Result<(), Problem> {
+/// someone who knows the password, unless they have a copy of the header. If a keeper has a part
+/// of the key and is there, such a copy is worth nothing either, except with the password for
+/// recovery.
+pub fn destroy(
+    storage: &mut impl Storage,
+    keeper: Option<&mut dyn Keeper>,
+    random: Random,
+) -> Result<(), Problem> {
+    // A damaged header is no reason to keep the rest.
+    let place = Header::read(storage).and_then(|(header, _)| {
+        let name = header.kept()?.ok_or(Problem::NoKeeper)?;
+        Ok(header.token(&name)?.and_then(keeper::place))
+    });
+    if let (Some(keeper), Ok(Some(place))) = (keeper, place) {
+        let _ = keeper.forget(place);
+    }
     wipe(storage, 0..CONTENTS, random)?;
     Ok(storage.flush()?)
 }

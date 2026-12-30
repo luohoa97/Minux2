@@ -35,6 +35,7 @@ pub mod soundcard;
 pub mod start;
 pub mod terminal;
 pub mod text;
+pub mod tpm;
 
 use abi::Error;
 use core::{arch::asm, fmt, num::NonZeroU32, panic::PanicInfo};

@@ -270,7 +270,7 @@ pub fn home_key(path: &Path, user: &str, password: &str) -> Result<homes::Key> {
         place = found.ok_or_else(|| format!("there is no {name}"))?;
     }
     let mut home = Home { disk, file: place };
-    let key = homes::unlock(&mut home, password.as_bytes());
+    let key = homes::unlock(&mut home, password.as_bytes(), None);
     Ok(key.map_err(|problem| format!("can't unlock the home of {user}: {problem:?}"))?)
 }
 

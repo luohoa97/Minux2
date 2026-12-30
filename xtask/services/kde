@@ -409,6 +409,7 @@ memory 64
 pool
 endpoint
 sessions
+calls tpm
 keep answering-slowly
 
 service sessiond
@@ -476,3 +477,13 @@ space
 memory 64
 file version
 keep running
+
+# Keeps a part of the keys of encrypted homes, if the computer has a TPM.
+service tpm
+program tpm
+frames 96
+log
+tpm
+space
+memory 8
+keep answering-slowly
