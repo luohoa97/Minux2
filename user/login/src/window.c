@@ -642,7 +642,7 @@ login_show(void)
 	char *arguments[] = { name, NULL };
 	int count = 1;
 
-	screen.message = "";
+	screen.message = login_lost_home() ? "Your files couldn't be opened, so you were logged out" : "";
 	screen.display = display_create(&count, arguments);
 	if (screen.display == NULL)
 		return;
