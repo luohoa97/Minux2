@@ -206,7 +206,7 @@ impl Kernel {
         // Threads first, since they use address spaces and tables. Then address
         // spaces, since they use frames and page tables.
         self.destroy_each(region, Kind::Thread, |kernel, id| {
-            if let Some(program) = thread::destroy(&mut kernel.space, id) {
+            if let Some(program) = thread::destroy(&mut kernel.space, &mut kernel.objects, id) {
                 kernel.objects.release(program.space);
                 kernel.objects.release(program.capabilities);
             }
@@ -218,7 +218,9 @@ impl Kernel {
             kernel.objects.clear_space(kernel.tables(), id);
         });
         for kind in [Kind::Endpoint, Kind::Notification] {
-            self.destroy_each(region, kind, |_, id| ipc::object_destroyed(id));
+            self.destroy_each(region, kind, |kernel, id| {
+                ipc::object_destroyed(&mut kernel.objects, id);
+            });
         }
         self.objects.reset(region).map_err(|error| match error {
             ResetError::InUse | ResetError::WornOut => Error::InUse,

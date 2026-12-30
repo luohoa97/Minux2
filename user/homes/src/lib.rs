@@ -22,6 +22,7 @@ extern crate std;
 
 #[cfg(feature = "files")]
 pub mod file;
+mod filling;
 #[cfg(test)]
 mod tests;
 
@@ -31,8 +32,10 @@ use ext2::{Block, Broken, Disk, Ext2, Label, Room, Slot};
 use luks::{BLOCK, Contents};
 pub use luks::{
     CONTENTS, Cost, Failure, Help, KEY, Keeper, Key, Problem, Random, SECRET, Secret, Storage,
-    change_password, destroy, has_keeper, unlock,
+    change_password, change_recovery, create as create_header, destroy, has_keeper, unlock,
 };
+
+pub use filling::{AT_ONCE as WRITES_AT_ONCE, Filling};
 
 /// Where containers are, each called like its user with [`ENDING`] behind it.
 pub const PLACE: &str = "/var/lib/homes";
@@ -239,7 +242,32 @@ pub fn create(
     random: Random,
 ) -> Result<Key, Problem> {
     let key = luks::create(storage, password, cost, help, random)?;
-    let mut disk = Container::open(Borrowed(storage), size(blocks), &key)?;
+    format(storage, blocks, &key, time, random)?;
+    Ok(key)
+}
+
+/// Copies the header of a container, with all ways to unlock it, to a new file of zeros. Then
+/// [`format`] makes a new home there that has the same key and the same passwords.
+pub fn copy_header(from: &mut impl Storage, to: &mut impl Storage) -> Result<(), Problem> {
+    const PART: usize = 64 << 10;
+    const { assert!(CONTENTS.is_multiple_of(PART as u64)) };
+    let mut part = vec![0; PART];
+    for at in (0..CONTENTS).step_by(PART) {
+        from.read(at, &mut part)?;
+        to.write(at, &part)?;
+    }
+    Ok(to.flush()?)
+}
+
+/// Makes an empty home in a container that has only a header. The rest must be zeros.
+pub fn format(
+    storage: &mut impl Storage,
+    blocks: u32,
+    key: &Key,
+    time: u32,
+    random: Random,
+) -> Result<(), Problem> {
+    let mut disk = Container::open(Borrowed(storage), size(blocks), key)?;
     for tables in ext2::tables(blocks, INODES) {
         for part in tables.start / PART..tables.end.div_ceil(PART) {
             disk.prepare_part(part)?;
@@ -264,11 +292,12 @@ pub fn create(
     slots.resize(SLOTS, Slot::EMPTY);
     let mut files = Ext2::open(disk, blocks, &mut slots).map_err(why)?;
     files.add_journal().map_err(why)?;
-    files.settle(0).map_err(why)?;
-    Ok(key)
+    files.settle(0).map_err(why)
 }
 
 const SLOTS: usize = 96;
+/// With fewer, each new file would wait for the disk.
+const SLOTS_TO_FILL: usize = 256;
 
 /// How much a home grows at once.
 const STEP: u32 = 1 << 15;

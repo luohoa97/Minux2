@@ -32,6 +32,8 @@
 #define SHAKE 400
 #define LEAVE 300
 #define FRAME 16
+/* How often it asks how far the user's home is. */
+#define ASK_AGAIN 500
 
 enum phase {
 	APPEARS,
@@ -62,6 +64,8 @@ static struct {
 	char password[MAX_PASSWORD + 1];
 	int length;
 	const char *message;
+	/* How much of the user's home is encrypted after the login, in percent, or -1. */
+	int moved;
 } screen;
 
 /* Where everything is on the whole screen. */
@@ -250,12 +254,17 @@ tick(struct toytimer *timer)
 		if (passed >= LEAVE) {
 			start(GONE);
 			login_enter();
+			screen.moved = login_moves();
 		}
 		break;
-	case WAITS:
 	case GONE:
+		screen.moved = login_moves();
+		break;
+	case WAITS:
 		break;
 	}
+	if (screen.phase == GONE && screen.moved >= 0)
+		toytimer_arm_once_usec(&screen.timer, ASK_AGAIN * 1000);
 	if (screen.phase != WAITS && screen.phase != GONE)
 		toytimer_arm_once_usec(&screen.timer, FRAME * 1000);
 	widget_schedule_redraw(screen.widget);
@@ -390,6 +399,21 @@ draw_card(cairo_t *cairo, struct places at)
 }
 
 static void
+draw_moving(cairo_t *cairo, struct rectangle card)
+{
+	struct rectangle line = card;
+	char text[64];
+
+	snprintf(text, sizeof text, "Encrypting your files: %d%%", screen.moved);
+	line.height /= 2;
+	cairo_set_source_rgb(cairo, 1, 1, 1);
+	write_text(cairo, line, 20, text);
+	line.y += 32;
+	cairo_set_source_rgba(cairo, 1, 1, 1, 0.6);
+	write_text(cairo, line, 14, "This happens once, and can take a few minutes");
+}
+
+static void
 make_colors(struct rectangle all)
 {
 	cairo_pattern_t *colors = cairo_pattern_create_linear(0, 0, all.width, all.height);
@@ -466,6 +490,8 @@ redraw_handler(struct widget *widget, void *data)
 	draw_background(cairo, at.all);
 	cairo_select_font_face(cairo, "sans-serif", CAIRO_FONT_SLANT_NORMAL,
 			       CAIRO_FONT_WEIGHT_NORMAL);
+	if (screen.phase == GONE && screen.moved >= 0)
+		draw_moving(cairo, at.card);
 	if (alpha > 0) {
 		draw_button(cairo, at.turn_off, "Turn off", false);
 		cairo_save(cairo);
@@ -665,6 +691,7 @@ login_show(void)
 	char *arguments[] = { name, NULL };
 	int count = 1;
 
+	screen.moved = -1;
 	screen.message = login_lost_home() ? "Your files couldn't be opened, so you were logged out" : "";
 	screen.display = display_create(&count, arguments);
 	if (screen.display == NULL)

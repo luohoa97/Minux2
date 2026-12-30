@@ -2,8 +2,16 @@ use super::*;
 use accounts_protocol::{ADD, Action, REMOVE, flags};
 use alloc::format;
 
-fn with_bob() -> Accounts {
+/// With a password, so the first user can manage others.
+fn first() -> Accounts {
     let mut accounts = Accounts::first();
+    let hash = Hash::new(b"right", &[3; SALT]);
+    accounts.set_password("me", hash).unwrap();
+    accounts
+}
+
+fn with_bob() -> Accounts {
+    let mut accounts = first();
     let hash = Hash::new(b"secret", &[7; SALT]);
     assert!(hash.is_some());
     let added = accounts.add("me", "bob", false, Home::Plain, hash);
@@ -29,6 +37,8 @@ fn asks_with_a_password_or_two_users() {
     assert_eq!(accounts.without_asking(), None);
     accounts.set_password("me", None).unwrap();
     assert!(accounts.without_asking().is_some());
+    accounts.set_home("me", Home::Moving).unwrap();
+    assert_eq!(accounts.without_asking(), None);
     accounts.add("me", "bob", false, Home::Plain, None).unwrap();
     assert_eq!(accounts.without_asking(), None);
 }
@@ -41,8 +51,11 @@ fn checks_passwords() {
     assert!(!bob.lets_in(b"Secret"));
     assert!(!bob.lets_in(b""));
     let me = accounts.find("me").unwrap();
-    assert!(me.lets_in(b""));
+    assert!(me.lets_in(b"right"));
     assert!(!me.lets_in(b"secret"));
+    let alone = Accounts::first();
+    let alone = alone.find("me").unwrap();
+    assert!(alone.lets_in(b"") && !alone.lets_in(b"secret"));
     assert_eq!(Hash::new(b"", &[0; SALT]), None);
     // The salt makes the same password look different.
     assert_ne!(Hash::new(b"a", &[0; SALT]), Hash::new(b"a", &[1; SALT]));
@@ -130,7 +143,7 @@ fn numbers_are_never_used_again() {
 
 #[test]
 fn has_an_end() {
-    let mut accounts = Accounts::first();
+    let mut accounts = first();
     for i in 1..MAX_USERS {
         let name = format!("user{i}");
         accounts.add("me", &name, false, Home::Plain, None).unwrap();
@@ -234,4 +247,39 @@ fn knows_what_is_dangerous() {
     let remove = action(REMOVE, flags::WITH_HOME);
     assert_eq!(Action::from_words(remove.words()), Some(remove));
     assert_eq!(Action::from_words([0; 4]), None);
+}
+
+#[test]
+fn who_manages_needs_a_password() {
+    let mut accounts = Accounts::first();
+    let add = |accounts: &mut Accounts, name: &str, home, password| {
+        accounts.add("me", name, true, home, password)
+    };
+    let first = Err(Answer::SetPasswordFirst);
+    assert_eq!(add(&mut accounts, "bob", Home::Encrypted, None), first);
+    assert_eq!(accounts.may_manage("me"), first);
+    assert!(accounts.manages("me"));
+    accounts.set_home("me", Home::Moving).unwrap();
+    assert_eq!(accounts.may_manage("me"), Ok(()));
+    let none = add(&mut accounts, "bob", Home::Plain, None);
+    assert_eq!(none, Err(Answer::NeedsPassword));
+    assert_eq!(add(&mut accounts, "bob", Home::Encrypted, None), Ok(()));
+    assert_eq!(accounts.may_manage("eve"), Err(Answer::NotAllowed));
+}
+
+#[test]
+fn a_home_is_plain_until_it_moved() {
+    let mut accounts = first();
+    let before = accounts.write();
+    accounts.set_home("me", Home::Moving).unwrap();
+    let me = accounts.find("me").unwrap();
+    assert!(me.has_password() && !me.user().is_encrypted);
+    // The old password is only for older versions.
+    assert!(!me.lets_in(b"right") && !me.lets_in(b""));
+    assert_eq!(accounts.write(), before);
+    accounts.set_home("me", Home::Encrypted).unwrap();
+    assert_eq!(
+        accounts.write(),
+        "next 1001\nuser me 1000 manages home encrypted\n"
+    );
 }

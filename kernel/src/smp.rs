@@ -88,6 +88,10 @@ pub fn assert_locked() {
         flags & INTERRUPTS_ON == 0,
         "kernel state used with interrupts on"
     );
+    assert!(
+        flags & cpu::ALIGNMENT_CHECK == 0,
+        "the kernel could touch user pages"
+    );
     assert!(has_lock(), "kernel state used without the lock");
 }
 
@@ -96,12 +100,18 @@ pub fn assert_locked() {
 pub fn acquire() {
     let this = this_cpu();
     assert!(!has_lock(), "this CPU already has the lock");
+    let start = MEASURING.load(Ordering::Relaxed).then(timer::cycles);
+    let mut waited = false;
     while OWNER
         .compare_exchange_weak(NOBODY, this, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
     {
+        waited = true;
         answer();
         hint::spin_loop();
+    }
+    if let Some(start) = start {
+        TIMES[this].entered(start, waited);
     }
     if STALE[this].swap(false, Ordering::Relaxed) {
         flush();
@@ -114,7 +124,117 @@ pub fn acquire() {
 pub fn release() {
     assert_locked();
     thread::wake_cpus();
+    if MEASURING.load(Ordering::Relaxed) {
+        TIMES[this_cpu()].left();
+    }
     OWNER.store(NOBODY, Ordering::Release);
+}
+
+/// Whether to count how long CPUs have the lock and wait for it. The kernel's option
+/// `lock-times` turns this on.
+static MEASURING: AtomicBool = AtomicBool::new(false);
+
+/// What a CPU did with the lock since the last [`print_times`]. Only that CPU changes it, and
+/// whoever prints it, which has the lock. All times are in [`timer::cycles`].
+struct Times {
+    /// When it got the lock, or 0 if it didn't have it since the start.
+    since: AtomicU64,
+    had: AtomicU64,
+    waited: AtomicU64,
+    longest_had: AtomicU64,
+    longest_waited: AtomicU64,
+    entries: AtomicU64,
+    /// How many of these had to wait.
+    waits: AtomicU64,
+}
+
+static TIMES: [Times; MAX_CPUS] = [const {
+    Times {
+        since: AtomicU64::new(0),
+        had: AtomicU64::new(0),
+        waited: AtomicU64::new(0),
+        longest_had: AtomicU64::new(0),
+        longest_waited: AtomicU64::new(0),
+        entries: AtomicU64::new(0),
+        waits: AtomicU64::new(0),
+    }
+}; MAX_CPUS];
+
+impl Times {
+    fn entered(&self, start: u64, waited: bool) {
+        let now = timer::cycles();
+        self.since.store(now, Ordering::Relaxed);
+        self.entries.fetch_add(1, Ordering::Relaxed);
+        if waited {
+            let time = now.saturating_sub(start);
+            self.waits.fetch_add(1, Ordering::Relaxed);
+            self.waited.fetch_add(time, Ordering::Relaxed);
+            self.longest_waited.fetch_max(time, Ordering::Relaxed);
+        }
+    }
+
+    fn left(&self) {
+        let since = self.since.swap(0, Ordering::Relaxed);
+        if since != 0 {
+            let time = timer::cycles().saturating_sub(since);
+            self.had.fetch_add(time, Ordering::Relaxed);
+            self.longest_had.fetch_max(time, Ordering::Relaxed);
+        }
+    }
+}
+
+pub fn measure_lock() {
+    MEASURING.store(true, Ordering::Relaxed);
+}
+
+/// Prints how much time went into the lock since the last call, if someone wants to know.
+pub fn print_times() {
+    if !MEASURING.load(Ordering::Relaxed) {
+        return;
+    }
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static LAST_IDLE: AtomicU64 = AtomicU64::new(0);
+    let now = timer::cycles();
+    let last = LAST.swap(now, Ordering::Relaxed);
+    let idle = thread::idle_cycles();
+    let last_idle = LAST_IDLE.swap(idle, Ordering::Relaxed);
+    let sum = |value: fn(&Times) -> &AtomicU64| {
+        let all = TIMES
+            .iter()
+            .map(|times| value(times).swap(0, Ordering::Relaxed));
+        all.fold((0, 0), |(sum, most), time| (sum + time, time.max(most)))
+    };
+    let (had, _) = sum(|times| &times.had);
+    let (waited, _) = sum(|times| &times.waited);
+    let (_, longest_had) = sum(|times| &times.longest_had);
+    let (_, longest_waited) = sum(|times| &times.longest_waited);
+    let (entries, _) = sum(|times| &times.entries);
+    let (waits, _) = sum(|times| &times.waits);
+    if last == 0 {
+        return;
+    }
+    let time = now - last;
+    let all = time * count() as u64;
+    let busy = all.saturating_sub(idle - last_idle);
+    // In hundredths of a percent.
+    let share = |part: u64, of: u64| {
+        let share = u128::from(part) * 10_000 / u128::from(of.max(1));
+        (share / 100, share % 100)
+    };
+    let (busy_share, had_share) = (share(busy, all), share(had, time));
+    let waited_share = share(waited, busy);
+    println!(
+        "lock: CPUs busy {}.{:02}%, lock taken {}.{:02}%, waiting for it {}.{:02}% of the busy \
+         time, {waits} of {entries} had to wait, longest wait {} us, longest use {} us",
+        busy_share.0,
+        busy_share.1,
+        had_share.0,
+        had_share.1,
+        waited_share.0,
+        waited_share.1,
+        timer::microseconds(longest_waited),
+        timer::microseconds(longest_had),
+    );
 }
 
 /// Does what another CPU asked for. The caller must be outside of the kernel's lock.

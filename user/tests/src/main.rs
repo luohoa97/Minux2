@@ -119,7 +119,7 @@ type Grant = (u64, u8, u64);
 impl Tests {
     fn new(regions: u64) -> Self {
         let handles = init::FIRST_REGION..init::FIRST_REGION + regions;
-        let size = PROGRAMS as u64 * PROGRAM_FRAMES + 3000;
+        let size = PROGRAMS as u64 * PROGRAM_FRAMES + 9000;
         let memory = { handles }.find_map(|region| make_region(region, size).ok());
         let memory = ok(memory.ok_or(Error::OutOfMemory));
         ok(add_tables(memory, init::SPACE, WINDOW));

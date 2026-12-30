@@ -121,7 +121,7 @@ pub fn reuse(t: &mut Tests) {
         ok(reset(small));
     }
     // Threads run out before memory does.
-    let threads = ok(make_region(t.memory, 2400));
+    let threads = ok(make_region(t.memory, 8300));
     let mut made = 0;
     let error = loop {
         match make(threads, kind::THREAD) {
@@ -134,7 +134,7 @@ pub fn reuse(t: &mut Tests) {
     };
     check(error, Error::TooManyThreads);
     log!("{made} more threads fit");
-    check(made > 400, true);
+    check(made > 1900, true);
     ok(reset(threads));
     ok(make(threads, kind::THREAD));
 }

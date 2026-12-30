@@ -102,6 +102,14 @@ extern "C" fn minux_login_enter() -> i32 {
     number(accounts().and_then(|accounts| check(accounts.enter())))
 }
 
+/// See `minux/login.h`.
+#[unsafe(no_mangle)]
+extern "C" fn minux_login_moves() -> i32 {
+    let moves = accounts().ok().and_then(|accounts| accounts.moves().ok());
+    let percent = moves.flatten().map(i32::try_from);
+    percent.and_then(Result::ok).unwrap_or(-1)
+}
+
 fn ask_init(what: u64) -> i32 {
     let ask = || {
         let init = start::capability(POWER).map_err(|_| Failure::NotPermitted)?;

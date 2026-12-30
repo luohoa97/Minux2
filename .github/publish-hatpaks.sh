@@ -12,7 +12,7 @@ program=${2:-}
 repository=luohoa97/hatpaks
 
 # This only runs when there is something to publish, so without any it got the wrong files.
-if ! compgen -G "$prepared/*.tar" >/dev/null; then
+if [ ! -e "$prepared/$program/about" ] && ! compgen -G "$prepared/*.tar" >/dev/null; then
     echo "::error::There are no programs in $prepared."
     exit 1
 fi

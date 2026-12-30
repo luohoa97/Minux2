@@ -216,7 +216,7 @@ const RECOVERY: &[u8] = b"0123-4567-89ab-cdef-0123-4567-89ab-cdef";
 
 fn help(keeper: &mut Safe) -> Option<Help<'_>> {
     Some(Help {
-        keeper,
+        keeper: Some(keeper),
         recovery: RECOVERY,
     })
 }
@@ -288,6 +288,44 @@ fn recovery_works_without_the_keeper() {
     assert_eq!(unlock(&mut disk, b"c", None).unwrap(), key);
     assert_eq!(unlock(&mut disk, RECOVERY, None).unwrap(), key);
     assert!(unlock(&mut disk, b"b", Some(&mut next)).is_err());
+}
+
+#[test]
+fn recovery_can_change() {
+    const NEXT: &[u8] = b"fedc-ba98-7654-3210-fedc-ba98-7654-3210";
+    let (mut disk, key, mut safe) = kept(b"a");
+    let wrong = change_recovery(&mut disk, b"b", NEXT, Some(&mut safe), &mut random);
+    assert_eq!(wrong, Err(Problem::WrongPassword));
+    change_recovery(&mut disk, b"a", NEXT, Some(&mut safe), &mut random).unwrap();
+    assert!(unlock(&mut disk, RECOVERY, None).is_err());
+    assert_eq!(unlock(&mut disk, NEXT, None).unwrap(), key);
+    assert_eq!(unlock(&mut disk, b"a", Some(&mut safe)).unwrap(), key);
+    // One can also replace itself, and there needn't be one before.
+    change_recovery(&mut disk, NEXT, RECOVERY, None, &mut random).unwrap();
+    assert!(unlock(&mut disk, NEXT, None).is_err());
+    let (mut disk, key) = new(b"a");
+    change_recovery(&mut disk, b"a", RECOVERY, None, &mut random).unwrap();
+    assert_eq!(unlock(&mut disk, RECOVERY, None).unwrap(), key);
+    assert_eq!(unlock(&mut disk, b"a", None).unwrap(), key);
+}
+
+#[test]
+fn recovery_needs_no_keeper() {
+    let help = || {
+        Some(Help {
+            keeper: None,
+            recovery: RECOVERY,
+        })
+    };
+    let mut disk = Fake::new(SIZE);
+    let key = create(&mut disk, b"a", Cost::NONE, help(), &mut random).unwrap();
+    assert_eq!(has_keeper(&mut disk), Ok(false));
+    assert_eq!(unlock(&mut disk, b"a", None).unwrap(), key);
+    assert_eq!(unlock(&mut disk, RECOVERY, None).unwrap(), key);
+    let is_new = change_password(&mut disk, b"a", b"b", Cost::NONE, help(), &mut random);
+    assert_eq!(is_new, Ok(false));
+    assert!(unlock(&mut disk, b"a", None).is_err());
+    assert_eq!(unlock(&mut disk, b"b", None).unwrap(), key);
 }
 
 #[test]

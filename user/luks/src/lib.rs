@@ -96,8 +96,9 @@ pub type Random<'a> = &'a mut dyn FnMut(&mut [u8]) -> Result<(), Problem>;
 
 /// What a password doesn't have to do alone.
 pub struct Help<'a> {
-    /// Has a part of the key, so that nobody can guess the password without it.
-    pub keeper: &'a mut dyn Keeper,
+    /// Has a part of the key, so that nobody can guess the password without it. Some computers
+    /// have none.
+    pub keeper: Option<&'a mut dyn Keeper>,
     /// Another password that works without the keeper. It must be a random one with at least
     /// 128 bits, because nothing slows down guesses at it.
     pub recovery: &'a [u8],
@@ -176,19 +177,24 @@ fn add_ways<'a>(
         header.remove_token(name)?;
         return Ok(added);
     };
-    let (token, place, password) = keeper::keep(keeper, name, password, cost, random)?;
-    added.kept = Some((keeper, place));
+    let (token, password, cost) = match keeper {
+        Some(keeper) => {
+            let (token, place, secret) = keeper::keep(keeper, name, password, cost, random)?;
+            added.kept = Some((keeper, place));
+            (Some(token), Zeroizing::new(secret.to_vec()), Cost::RANDOM)
+        }
+        None => (None, Zeroizing::new(password.to_vec()), cost),
+    };
     let add = || {
         let area = header.free_area()?;
-        let slot = slot::lock(storage, area, key, &*password, Cost::RANDOM, random)?;
+        let slot = slot::lock(storage, area, key, &password, cost, random)?;
         header.set_slot(name, slot)?;
-        header.set_token(name, token)?;
+        match token {
+            Some(token) => header.set_token(name, token)?,
+            None => header.remove_token(name)?,
+        }
         if header.recovery()?.is_none() {
-            let name = header.free_name()?;
-            let area = header.free_area()?;
-            let slot = slot::lock(storage, area, key, recovery, Cost::RANDOM, random)?;
-            header.set_slot(&name, slot)?;
-            header.set_token(&name, keeper::recovery(&name))?;
+            add_recovery(storage, header, key, recovery, random)?;
             return Ok(true);
         }
         Ok(false)
@@ -201,6 +207,24 @@ fn add_ways<'a>(
         }
     }
     Ok(added)
+}
+
+/// Lets a recovery password unlock the container, in place of the one from before.
+fn add_recovery(
+    storage: &mut impl Storage,
+    header: &mut Header,
+    key: &Key,
+    recovery: &[u8],
+    random: Random,
+) -> Result<(), Problem> {
+    let name = match header.recovery()? {
+        Some(name) => name,
+        None => header.free_name()?,
+    };
+    let area = header.free_area()?;
+    let slot = slot::lock(storage, area, key, recovery, Cost::RANDOM, random)?;
+    header.set_slot(&name, slot)?;
+    header.set_token(&name, keeper::recovery(&name))
 }
 
 /// Finds the key with a password. If a keeper has a part of the key, that must be there, or
@@ -258,7 +282,7 @@ fn find_key(
 /// password can be the one for recovery, which stays too.
 ///
 /// Returns whether there is a new password for recovery, which is the case if there was none.
-/// Without help, the password alone unlocks the container from now on.
+/// Without a keeper, the password alone unlocks the container from now on.
 ///
 /// If the computer stops in the middle, the old or the new password works.
 pub fn change_password(
@@ -270,7 +294,7 @@ pub fn change_password(
     random: Random,
 ) -> Result<bool, Problem> {
     let (mut header, are_same) = Header::read(storage)?;
-    let keeper = help.as_mut().map(|help| &mut *help.keeper);
+    let keeper = help.as_mut().and_then(|help| help.keeper.as_deref_mut());
     let (mut name, key) = find_key(storage, &header, old, keeper.map(|k| k as _))?;
     if !are_same {
         // Or the other one could still need what is overwritten below.
@@ -297,6 +321,27 @@ pub fn change_password(
     }
     wipe_unused(storage, &header, random)?;
     Ok(added.has_new_recovery)
+}
+
+/// Replaces the password for recovery, or adds one. The old one opens nothing any more, except in
+/// a copy that someone made of the container before. If the computer stops in the middle, one of
+/// the two works, and all other passwords do in any case.
+pub fn change_recovery(
+    storage: &mut impl Storage,
+    password: &[u8],
+    recovery: &[u8],
+    keeper: Option<&mut dyn Keeper>,
+    random: Random,
+) -> Result<(), Problem> {
+    let (mut header, are_same) = Header::read(storage)?;
+    let (_, key) = find_key(storage, &header, password, keeper)?;
+    if !are_same {
+        // Or the other one could still need what is overwritten below.
+        header.write(storage, random)?;
+    }
+    add_recovery(storage, &mut header, &key, recovery, random)?;
+    finish(storage, &mut header, random)?;
+    wipe_unused(storage, &header, random)
 }
 
 /// Overwrites what older key slots left behind.
