@@ -3526,6 +3526,8 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(600, 606, 0xdf_e6_ed),
+            // It takes keys a bit later than it's there.
+            Pause(6000),
             Keys("k o n s o l e"),
             Pause(6000),
             Keys("ret"),
