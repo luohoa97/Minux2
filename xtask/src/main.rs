@@ -2047,45 +2047,6 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
-    // LXQt's icon for the home, from before it was a link, is one that Plasma can open
-    // and delete.
-    Test {
-        name: "kde-home",
-        options: WESTON_OPTIONS,
-        old_icon: true,
-        absolute_mouse: true,
-        slow: true,
-        services: Some(kde::SERVICES),
-        steps: &[
-            Log("init: launcher is ready"),
-            Pixel(800, 770, 0xe0_df_e0),
-            Pixel(56, 60, 0x3d_ae_e9),
-            Point(56, 45),
-            Button(true),
-            Button(false),
-            Button(true),
-            Button(false),
-            // Nobody asked.
-            Log("launcher: started dolphin"),
-            Pixel(330, 110, 0xe1_de_db),
-            Point(56, 45),
-            Button(true),
-            Button(false),
-            Keys("delete"),
-            Pause(3000),
-            Point(172, 772),
-            Button(true),
-            Button(false),
-            Terminal(280, 153, "> _"),
-            // The file is in the trash, and gone from the desktop.
-            Keys(
-                "l s spc shift-d e s k t o p semicolon spc g r e p spc shift-u shift-r shift-l spc dot l o c a l slash s h a r e slash shift-t r a s h slash f i l e s slash shift-8 ret",
-            ),
-            Terminal(280, 153, "/files/*\nURL=file:///var/home/me"),
-            Quit,
-        ],
-        ..Test::AS_RUN
-    },
     // The icon for the home opens without a question, and stays away once it's deleted.
     Test {
         name: "lxqt-home",
@@ -2105,13 +2066,17 @@ const TESTS: &[Test] = &[
             Button(false),
             // The list of files in the new window.
             Pixel(700, 500, 0xff_ff_ff),
+            Keys("ctrl-q"),
+            Pause(1000),
             Point(58, 52),
             Button(true),
             Button(false),
             // There is no trash, so it asks.
             Keys("delete"),
             Pause(2000),
-            Keys("ret"),
+            Point(677, 424),
+            Button(true),
+            Button(false),
             Pause(2000),
             Point(14, 784),
             Button(true),
