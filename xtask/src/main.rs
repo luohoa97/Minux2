@@ -2447,9 +2447,9 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys("s e s s i o n minus t e s t ret"),
-            Terminal(280, 157, "all as expected"),
+            Konsole(133, 139, "all as expected"),
             // The menu of the button is above it, with room for "Logout" at its end.
             Point(14, 784),
             Button(true),
