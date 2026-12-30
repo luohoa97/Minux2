@@ -1,3 +1,41 @@
+--- a/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h
++++ b/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h
+@@ -6,6 +6,9 @@
+ #define PARTITION_ALLOC_PAGE_ALLOCATOR_INTERNALS_POSIX_H_
+ 
+ #include <sys/mman.h>
++#if defined(__minux__)
++#include <minux/jit.h>
++#endif
+ #include <sys/syscall.h>
+ 
+ #include <algorithm>
+@@ -94,6 +97,25 @@
+   }
+ #endif
+ 
++#if defined(__minux__)
++  // Code can only be in memory from here, wherever that is.
++  if (accessibility.permissions ==
++          PageAccessibilityConfiguration::kInaccessibleWillJitLater ||
++      accessibility.permissions ==
++          PageAccessibilityConfiguration::kReadWriteExecute) {
++    void* code = minux_jit_reserve(length);
++    if (code && access_flag != PROT_NONE &&
++        mprotect(code, length, access_flag) != 0) {
++      munmap(code, length);
++      code = nullptr;
++    }
++    if (!code) {
++      s_allocPageErrorCode = errno;
++    }
++    return reinterpret_cast<uintptr_t>(code);
++  }
++#endif
++
+   void* ret = mmap(reinterpret_cast<void*>(hint), length, access_flag,
+                    map_flags, fd, 0);
+   if (ret == MAP_FAILED) {
 --- a/base/base_paths_posix.cc
 +++ b/base/base_paths_posix.cc
 @@ -40,12 +40,22 @@
@@ -152,6 +190,29 @@
    CHECK(it != usages_.end());
    usages_.erase(it);
  }
+--- a/base/process/process_metrics_linux.cc
++++ b/base/process/process_metrics_linux.cc
+@@ -514,6 +514,20 @@
+ }
+ 
+ bool GetSystemMemoryInfo(SystemMemoryInfo* meminfo) {
++#if defined(__minux__)
++  // There is no /proc. These are what this program may have at most, and what
++  // it can still get.
++  const long total = sysconf(_SC_PHYS_PAGES);
++  const long available = sysconf(_SC_AVPHYS_PAGES);
++  const long page = sysconf(_SC_PAGESIZE);
++  if (total <= 0 || available < 0 || page <= 0) {
++    return false;
++  }
++  meminfo->total = ByteSize(static_cast<uint64_t>(total) * page);
++  meminfo->free = ByteSize(static_cast<uint64_t>(available) * page);
++  meminfo->available = meminfo->free;
++  return true;
++#endif
+   // Used memory is: total - free - buffers - caches
+   // ReadFileToStringNonBlocking doesn't require ScopedAllowIO, and reading
+   // /proc/meminfo is fast. See crbug.com/1160988 for details.
 --- a/base/rand_util_posix.cc
 +++ b/base/rand_util_posix.cc
 @@ -54,7 +54,9 @@
@@ -189,6 +250,17 @@
      # Work-around for gold being slow-by-default. http://crbug.com/632230
      fast_env = dict(os.environ)
      fast_env['LC_ALL'] = 'C'
+--- a/build/toolchain/minux/BUILD.gn
++++ b/build/toolchain/minux/BUILD.gn
+@@ -14,7 +14,7 @@
+   extra_cflags = _flags
+   extra_cxxflags = "$_flags -fnew-alignment=16"
+   extra_asmflags = _flags
+-  extra_ldflags = "-static -nostdlib -no-pie -L$minux_sysroot/lib -Wl,-T,$minux_sysroot/lib/minux.ld -Wl,--eh-frame-hdr $minux_port/lib/libglibc-names.a -lc $minux_port/lib/libunwind-alone.a -lclang_rt.builtins"
++  extra_ldflags = "-static -nostdlib -no-pie -L$minux_sysroot/lib -Wl,-T,$minux_sysroot/lib/minux.ld -Wl,--eh-frame-hdr $minux_port/lib/libminux-opengl.a $minux_sysroot/lib/libwayland-alone.a $minux_sysroot/lib/libwayland-egl.a $minux_port/lib/libglibc-names.a -lc $minux_port/lib/libunwind-alone.a -lclang_rt.builtins"
+   toolchain_args = {
+     current_cpu = "x64"
+     current_os = "linux"
 --- a/build_overrides/pdfium.gni
 +++ b/build_overrides/pdfium.gni
 @@ -11,7 +11,7 @@
@@ -709,6 +781,38 @@
  #if BUILDFLAG(IS_WIN)
        temp_base_file = base::CreateAndOpenTemporaryFileInDirWithFlags(
            default_directory, &temp_file, kTempFileFlags);
+--- a/components/memory_pressure/system_memory_pressure_evaluator.cc
++++ b/components/memory_pressure/system_memory_pressure_evaluator.cc
+@@ -8,6 +8,7 @@
+ #include <utility>
+ 
+ #include "base/feature_list.h"
++#include "base/system/sys_info.h"
+ #include "build/build_config.h"
+ 
+ #if BUILDFLAG(IS_FUCHSIA)
+@@ -22,7 +23,7 @@
+ #include "components/memory_pressure/free_memory_pressure_evaluator.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || defined(__minux__)
+ #include "components/memory_pressure/threshold_memory_pressure_evaluator.h"
+ #endif
+ 
+@@ -56,6 +57,12 @@
+ #elif BUILDFLAG(IS_WIN)
+   return ThresholdMemoryPressureEvaluator::CreateWithWinDefaults(
+       monitor->CreateVoter(MemoryPressureVoterType::kAvailableMemory));
++#elif defined(__minux__)
++  // Nothing swaps, and a program that can't get a page it was promised dies.
++  const base::ByteSize total = base::SysInfo::AmountOfTotalPhysicalMemory();
++  return std::make_unique<ThresholdMemoryPressureEvaluator>(
++      total / 4, total / 8,
++      monitor->CreateVoter(MemoryPressureVoterType::kAvailableMemory));
+ #else
+   // Chrome OS and Chromecast evaluators are created in separate components.
+   return nullptr;
 --- a/components/url_formatter/spoof_checks/common_words/BUILD.gn
 +++ b/components/url_formatter/spoof_checks/common_words/BUILD.gn
 @@ -60,7 +60,7 @@
@@ -735,7 +839,19 @@
  
 --- a/content/app/content_main.cc
 +++ b/content/app/content_main.cc
-@@ -45,6 +45,7 @@
+@@ -4,6 +4,11 @@
+ 
+ #include "content/public/app/content_main.h"
+ 
++#if defined(__minux__)
++#include <fcntl.h>
++#include <unistd.h>
++#endif
++
+ #include <memory>
+ #include <optional>
+ 
+@@ -45,6 +50,7 @@
  #include "mojo/public/cpp/platform/platform_channel.h"
  #include "partition_alloc/buildflags.h"
  #include "sandbox/policy/sandbox_type.h"
@@ -743,7 +859,7 @@
  #include "ui/base/ui_base_paths.h"
  #include "ui/base/ui_base_switches.h"
  
-@@ -291,7 +292,18 @@
+@@ -291,7 +297,27 @@
  #endif
  #endif
  
@@ -754,8 +870,17 @@
 +    command_line->AppendSwitch(switches::kSingleProcess);
 +    command_line->AppendSwitch(switches::kNoZygote);
 +    command_line->AppendSwitch(sandbox::policy::switches::kNoSandbox);
-+    // The CPU draws.
-+    command_line->AppendSwitch(switches::kDisableGpu);
++    // Without 3D, or if the user doesn't allow it, the CPU draws. This asks them, so it
++    // comes before anything that would wait for the GPU.
++    if (int card = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC); card >= 0) {
++      close(card);
++      command_line->AppendSwitchASCII("use-gl", "angle");
++      command_line->AppendSwitchASCII("use-angle", "gles-egl");
++      command_line->AppendSwitch("ignore-gpu-blocklist");
++      command_line->AppendSwitch("disable-gpu-watchdog");
++    } else {
++      command_line->AppendSwitch(switches::kDisableGpu);
++    }
 +#endif
 +
 +#if (BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)) && !defined(COMPONENT_BUILD) && \
@@ -782,6 +907,46 @@
        !base::DiscardableMemoryAllocator::HasInstance()) {
      base::DiscardableMemoryAllocator::SetInstance(
          discardable_memory::DiscardableSharedMemoryManager::Get());
+--- a/content/browser/browser_main_runner_impl.cc
++++ b/content/browser/browser_main_runner_impl.cc
+@@ -14,6 +14,7 @@
+ #include "base/debug/leak_annotations.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "base/no_destructor.h"
++#include "base/process/process.h"
+ #include "base/run_loop.h"
+ #include "base/synchronization/atomic_flag.h"
+ #include "base/task/execution_fence.h"
+@@ -174,6 +175,16 @@
+ 
+     main_loop_->ShutdownThreadsAndCleanUp();
+ 
++#if defined(__minux__)
++    // Everything is saved now. The renderer still runs here with
++    // --single-process and uses what comes next, so leave, as Chrome does on
++    // Windows.
++    if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++            switches::kSingleProcess)) {
++      base::Process::TerminateCurrentProcessImmediately(0);
++    }
++#endif
++
+     ui::ShutdownInputMethod();
+ #if BUILDFLAG(IS_WIN)
+     ole_initializer_.reset(NULL);
+--- a/content/browser/gpu/gpu_process_host.cc
++++ b/content/browser/gpu/gpu_process_host.cc
+@@ -966,6 +966,10 @@
+     // WGL needs to create its own window and pump messages on it.
+     options.message_pump_type = base::MessagePumpType::UI;
+ #endif
++#if defined(__minux__)
++    // Mesa's compiler for shaders needs much.
++    options.stack_size = 8 * 1024 * 1024;
++#endif
+     options.thread_type = base::ThreadType::kPresentation;
+     in_process_gpu_thread_->StartWithOptions(std::move(options));
+   } else if (!LaunchGpuProcess()) {
 --- a/content/browser/sandbox_host_linux.cc
 +++ b/content/browser/sandbox_host_linux.cc
 @@ -26,6 +26,11 @@
@@ -848,6 +1013,76 @@
  #elif BUILDFLAG(IS_APPLE)
    CHECK(base::PathService::Get(base::DIR_APP_DATA, result));
    *result = result->Append("Chromium Content Shell");
+--- a/gin/v8_initializer.cc
++++ b/gin/v8_initializer.cc
+@@ -4,6 +4,11 @@
+ 
+ #include "gin/v8_initializer.h"
+ 
++#if defined(__minux__)
++#include <minux/jit.h>
++#include <sys/mman.h>
++#endif
++
+ #include <stddef.h>
+ #include <stdint.h>
+ 
+@@ -322,6 +327,15 @@
+ void SetFlags(IsolateHolder::ScriptMode mode,
+               const std::string& js_command_line_flags) {
+ 
++#if defined(__minux__)
++  // A Minux from before it had this can't run code that a program wrote.
++  void* code = minux_jit_reserve(4096);
++  if (code == nullptr) {
++    SetV8Flags("--jitless");
++  } else {
++    munmap(code, 4096);
++  }
++#endif
+   if (IsolateHolder::kStrictMode == mode) {
+     SetV8Flags("--use_strict");
+   }
+--- a/media/audio/BUILD.gn
++++ b/media/audio/BUILD.gn
+@@ -293,7 +293,11 @@
+   }
+ 
+   if (is_linux || is_chromeos) {
+-    sources += [ "linux/audio_manager_linux.cc" ]
++    sources += [
++      "linux/audio_manager_linux.cc",
++      "minux/audio_manager_minux.cc",
++      "minux/audio_manager_minux.h",
++    ]
+   }
+ 
+   if (use_alsa) {
+--- a/media/audio/linux/audio_manager_linux.cc
++++ b/media/audio/linux/audio_manager_linux.cc
+@@ -15,6 +15,10 @@
+ #include "media/audio/alsa/audio_manager_alsa.h"
+ #endif
+ 
++#if defined(__minux__)
++#include "media/audio/minux/audio_manager_minux.h"
++#endif
++
+ #if BUILDFLAG(USE_CRAS)
+ #include "media/audio/cras/audio_manager_cras.h"
+ #endif
+@@ -54,7 +58,10 @@
+                   "available or could not be initialized.";
+ #endif
+ 
+-#if defined(USE_ALSA)
++#if defined(__minux__)
++  return std::make_unique<AudioManagerMinux>(std::move(audio_thread),
++                                             audio_log_factory);
++#elif defined(USE_ALSA)
+   return std::make_unique<AudioManagerAlsa>(std::move(audio_thread),
+                                             audio_log_factory);
+ #else
 --- a/net/cert/crl_set.cc
 +++ b/net/cert/crl_set.cc
 @@ -4,6 +4,8 @@
@@ -1036,6 +1271,61 @@
  
  #include <sys/types.h>
  #ifdef __BIONIC__
+--- a/third_party/angle/src/libANGLE/renderer/gl/egl/FunctionsEGLDL.cpp
++++ b/third_party/angle/src/libANGLE/renderer/gl/egl/FunctionsEGLDL.cpp
+@@ -10,6 +10,11 @@
+ 
+ #include <dlfcn.h>
+ 
++#if defined(__minux__)
++// Mesa, linked into this program.
++extern "C" __eglMustCastToProperFunctionPointerType minux_eglGetProcAddress(const char *name);
++#endif
++
+ namespace rx
+ {
+ namespace
+@@ -21,7 +26,9 @@
+ // That's why we dlopen() this handle once and never dlclose() it.
+ // This is consistent with Chromium's CleanupNativeLibraries() code,
+ // referencing crbug.com/250813 and http://www.xfree86.org/4.3.0/DRI11.html
++#if !defined(__minux__)
+ void *nativeEGLHandle;
++#endif
+ }  // anonymous namespace
+ 
+ FunctionsEGLDL::FunctionsEGLDL() : mGetProcAddressPtr(nullptr) {}
+@@ -33,7 +40,9 @@
+                                       const char *libName,
+                                       void *eglHandle)
+ {
+-
++#if defined(__minux__)
++    mGetProcAddressPtr = reinterpret_cast<PFNEGLGETPROCADDRESSPROC>(minux_eglGetProcAddress);
++#else
+     if (eglHandle)
+     {
+         // If the handle is provided, use it.
+@@ -58,6 +67,7 @@
+     {
+         return egl::Error(EGL_NOT_INITIALIZED, "Could not find eglGetProcAddress");
+     }
++#endif
+ 
+     return FunctionsEGL::initialize(platformType, nativeDisplay);
+ }
+@@ -69,7 +79,11 @@
+     {
+         return f;
+     }
++#if defined(__minux__)
++    return nullptr;
++#else
+     return dlsym(nativeEGLHandle, name);
++#endif
+ }
+ 
+ }  // namespace rx
 --- a/third_party/blink/renderer/platform/network/mime/mime_type_registry.cc
 +++ b/third_party/blink/renderer/platform/network/mime/mime_type_registry.cc
 @@ -121,7 +121,12 @@
@@ -1142,6 +1432,37 @@
    }
  }
  
+--- a/ui/native_theme/os_settings_provider.cc
++++ b/ui/native_theme/os_settings_provider.cc
+@@ -5,8 +5,10 @@
+ #include "ui/native_theme/os_settings_provider.h"
+ 
+ #include <array>
++#include <cstdlib>
+ #include <forward_list>
+ #include <optional>
++#include <string_view>
+ #include <tuple>
+ #include <utility>
+ 
+@@ -168,6 +170,17 @@
+     }
+   }
+ 
++#if defined(__minux__)
++  // Minux's launcher says which look the desktop had when this started.
++  const char* scheme = std::getenv("COLOR_SCHEME");
++  if (scheme && std::string_view(scheme) == "dark") {
++    return NativeTheme::PreferredColorScheme::kDark;
++  }
++  if (scheme && std::string_view(scheme) == "light") {
++    return NativeTheme::PreferredColorScheme::kLight;
++  }
++#endif
++
+   return NativeTheme::PreferredColorScheme::kNoPreference;
+ }
+ 
 --- a/ui/ozone/platform/wayland/gpu/gl_surface_egl_readback_wayland.cc
 +++ b/ui/ozone/platform/wayland/gpu/gl_surface_egl_readback_wayland.cc
 @@ -11,6 +11,12 @@
@@ -1232,6 +1553,39 @@
    shared_memory_mapping_ = shared_memory_region.Map();
    if (!shared_memory_mapping_.IsValid()) {
      PLOG(ERROR) << "Create and mmap failed.";
+--- a/ui/ozone/platform/wayland/ozone_platform_wayland.cc
++++ b/ui/ozone/platform/wayland/ozone_platform_wayland.cc
+@@ -270,6 +270,7 @@
+     // wl_display_cancel_read or wl_display_read_events is not called). This
+     // incomplete state can cause deadlock from gpu thread reading wayland
+     // event.
++    single_process_ = args.single_process;
+     bool use_threaded_polling = args.single_process;
+ 
+     base::ScopedFD drm_render_node_fd;
+@@ -505,6 +506,14 @@
+   }
+ 
+   void PostMainMessageLoopRun() override {
++#if defined(__minux__)
++    // The renderer runs in this process and still uses these, and so does the
++    // thread that waits for the compositor. The process ends right after
++    // everything is saved, see BrowserMainRunnerImpl.
++    if (single_process_) {
++      return;
++    }
++#endif
+     linux_ui_delegate_.reset();
+     wayland_utils_.reset();
+     menu_utils_.reset();
+@@ -552,6 +561,7 @@
+ #endif
+ 
+   std::unique_ptr<KeyboardLayoutEngine> keyboard_layout_engine_;
++  bool single_process_ = false;
+   std::unique_ptr<WaylandConnection> connection_;
+   std::unique_ptr<WaylandSurfaceFactory> surface_factory_;
+   std::unique_ptr<CursorFactory> cursor_factory_;
 --- a/ui/shell_dialogs/shell_dialog_linux.cc
 +++ b/ui/shell_dialogs/shell_dialog_linux.cc
 @@ -2,6 +2,20 @@
@@ -1395,7 +1749,7 @@
  namespace internal {
 --- a/v8/src/base/build_config.h
 +++ b/v8/src/base/build_config.h
-@@ -29,7 +29,7 @@
+@@ -29,15 +29,15 @@
  
  // PKU support (and by extension support for JIT code protections based on PKU)
  // is currently only available on x64 Linux.
@@ -1404,34 +1758,294 @@
  #define V8_HAS_PKU_SUPPORT 1
  #else
  #define V8_HAS_PKU_SUPPORT 0
---- /dev/null
-+++ b/build/toolchain/minux/BUILD.gn
-@@ -0,0 +1,22 @@
-+# Minux: Linux's settings, with the headers and the C library of Minux.
-+import("//build/toolchain/gcc_toolchain.gni")
+ #endif
+ #define V8_HAS_PKU_JIT_WRITE_PROTECT V8_HAS_PKU_SUPPORT
+ 
+-// pthread_jit_write_protect is only available on arm64 Mac.
+-#if defined(V8_HOST_ARCH_ARM64) && defined(V8_OS_MACOS)
++// pthread_jit_write_protect is only available on arm64 Mac. Minux has its own.
++#if (defined(V8_HOST_ARCH_ARM64) && defined(V8_OS_MACOS)) || defined(__minux__)
+ #define V8_HAS_PTHREAD_JIT_WRITE_PROTECT 1
+ #else
+ #define V8_HAS_PTHREAD_JIT_WRITE_PROTECT 0
+--- a/v8/src/base/platform/platform-posix.cc
++++ b/v8/src/base/platform/platform-posix.cc
+@@ -50,6 +50,10 @@
+ #include <atomic>
+ #endif
+ 
++#if defined(__minux__)
++#include <minux/jit.h>
++#endif
 +
-+declare_args() {
-+  # Where `cargo xtask sysroot` put it.
-+  minux_sysroot = ""
-+
-+  # Our own additions to the headers.
-+  minux_port = ""
-+}
-+
-+clang_toolchain("x64") {
-+  _flags = "--target=x86_64-unknown-linux-musl -nostdlibinc -D__minux__ -D_POSIX_TIMERS=200809L -D_POSIX_MONOTONIC_CLOCK=200809L -mlong-double-64 -isystem $minux_port/include -idirafter $minux_sysroot/include"
-+  extra_cflags = _flags
-+  extra_cxxflags = "$_flags -fnew-alignment=16"
-+  extra_asmflags = _flags
-+  extra_ldflags = "-static -nostdlib -no-pie -L$minux_sysroot/lib -Wl,-T,$minux_sysroot/lib/minux.ld -Wl,--eh-frame-hdr $minux_port/lib/libglibc-names.a -lc $minux_port/lib/libunwind-alone.a -lclang_rt.builtins"
-+  toolchain_args = {
-+    current_cpu = "x64"
-+    current_os = "linux"
+ #if V8_OS_DARWIN || V8_OS_LINUX
+ #include <dlfcn.h>  // for dlsym
+ #endif
+@@ -186,6 +190,19 @@
+ #else
+   int fd = handle.has_value() ? handle->GetPlatformHandle() : -1;
+ #endif
++#if defined(__minux__)
++  // Code can only be in memory from here, wherever that is.
++  if (access == OS::MemoryPermission::kNoAccessWillJitLater ||
++      access == OS::MemoryPermission::kReadWriteExecute) {
++    void* code = minux_jit_reserve(size);
++    if (code == nullptr) return nullptr;
++    if (prot != PROT_NONE && mprotect(code, size, prot) != 0) {
++      munmap(code, size);
++      return nullptr;
++    }
++    return code;
 +  }
++#endif
+   void* result = mmap(hint, size, prot, flags, fd, kMmapFdOffset);
+   if (result == MAP_FAILED) return nullptr;
+ 
+@@ -715,6 +732,10 @@
+ #endif
+ }
+ 
++#if defined(__minux__)
++void SetJitWriteProtected(int enable) { minux_jit_write(!enable); }
++#endif
++
+ // static
+ bool OS::CanReserveAddressSpace() { return true; }
+ 
+--- a/v8/src/base/platform/platform.h
++++ b/v8/src/base/platform/platform.h
+@@ -338,7 +338,7 @@
+   // Whether the platform supports mapping a given address in another location
+   // in the address space.
+   V8_WARN_UNUSED_RESULT static constexpr bool IsRemapPageSupported() {
+-#if (defined(V8_OS_MACOS) || defined(V8_OS_LINUX)) && \
++#if (defined(V8_OS_MACOS) || defined(V8_OS_LINUX)) && !defined(__minux__) && \
+     !(defined(V8_TARGET_ARCH_PPC64) || defined(V8_TARGET_ARCH_S390X))
+     return true;
+ #else
+--- /dev/null
++++ b/media/audio/minux/audio_manager_minux.cc
+@@ -0,0 +1,179 @@
++#include "media/audio/minux/audio_manager_minux.h"
++
++#include <minux/sound.h>
++#include <stdint.h>
++
++#include <algorithm>
++#include <atomic>
++#include <memory>
++#include <utility>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "base/memory/raw_ptr.h"
++#include "base/threading/platform_thread.h"
++#include "base/threading/simple_thread.h"
++#include "base/time/time.h"
++#include "media/audio/audio_io.h"
++#include "media/base/audio_bus.h"
++#include "media/base/audio_sample_types.h"
++
++namespace media {
++
++namespace {
++
++constexpr int kChannels = 2;
++constexpr int kFramesPerBuffer = 1024;
++// How many frames wait at a time, about 85 ms. The kernel's clock has steps of
++// 10 ms, and everybody hears a gap.
++constexpr int kAhead = 4 * kFramesPerBuffer;
++constexpr base::TimeDelta kPause = base::Milliseconds(10);
++
++class MinuxOutputStream : public AudioOutputStream,
++                          public base::DelegateSimpleThread::Delegate {
++ public:
++  MinuxOutputStream(AudioManagerBase* manager, const AudioParameters& params)
++      : manager_(manager),
++        params_(params),
++        bus_(AudioBus::Create(params)),
++        samples_(kChannels * params.frames_per_buffer()) {}
++
++  ~MinuxOutputStream() override = default;
++
++  bool Open() override {
++    sound_ = minux_sound_open();
++    return sound_ != nullptr;
++  }
++
++  void Start(AudioSourceCallback* callback) override {
++    callback_ = callback;
++    stops_ = false;
++    thread_ = std::make_unique<base::DelegateSimpleThread>(
++        this, "MinuxSound",
++        base::SimpleThread::Options(base::ThreadType::kRealtimeAudio));
++    thread_->Start();
++  }
++
++  void Stop() override {
++    if (!thread_) {
++      return;
++    }
++    stops_ = true;
++    thread_->Join();
++    thread_.reset();
++    callback_ = nullptr;
++    minux_sound_flush(sound_);
++  }
++
++  void Flush() override {
++    if (sound_) {
++      minux_sound_flush(sound_);
++    }
++  }
++
++  void Close() override {
++    Stop();
++    if (sound_) {
++      minux_sound_close(std::exchange(sound_, nullptr));
++    }
++    // Deletes this.
++    manager_->ReleaseOutputStream(this);
++  }
++
++  void SetVolume(double volume) override { volume_ = volume; }
++  void GetVolume(double* volume) override { *volume = volume_; }
++
++  void Run() override {
++    const int count = params_.frames_per_buffer();
++    while (!stops_) {
++      const int waiting = minux_sound_waiting(sound_);
++      if (waiting < 0) {
++        callback_->OnError(AudioSourceCallback::ErrorType::kUnknown);
++        return;
++      }
++      if (waiting + count > std::max(kAhead, 2 * count)) {
++        base::PlatformThread::Sleep(kPause);
++        continue;
++      }
++      const base::TimeDelta delay =
++          base::Seconds(static_cast<double>(waiting) / params_.sample_rate());
++      const int filled =
++          callback_->OnMoreData(delay, base::TimeTicks::Now(), {}, bus_.get());
++      if (filled < count) {
++        bus_->ZeroFramesPartial(filled, count - filled);
++      }
++      bus_->Scale(volume_);
++      bus_->ToInterleaved<SignedInt16SampleTypeTraits>(samples_);
++      int done = 0;
++      while (done < count && !stops_) {
++        const int taken = minux_sound_play(
++            sound_,
++            reinterpret_cast<const int16_t(*)[2]>(
++                base::span(samples_).subspan(size_t(kChannels * done)).data()),
++            count - done);
++        if (taken < 0) {
++          break;
++        }
++        done += taken;
++        if (done < count) {
++          base::PlatformThread::Sleep(kPause);
++        }
++      }
++    }
++  }
++
++ private:
++  const raw_ptr<AudioManagerBase> manager_;
++  const AudioParameters params_;
++  std::unique_ptr<AudioBus> bus_;
++  std::vector<int16_t> samples_;
++  raw_ptr<minux_sound> sound_ = nullptr;
++  raw_ptr<AudioSourceCallback> callback_ = nullptr;
++  std::unique_ptr<base::DelegateSimpleThread> thread_;
++  std::atomic<bool> stops_ = false;
++  std::atomic<double> volume_ = 1.0;
++};
++
++}  // namespace
++
++AudioManagerMinux::AudioManagerMinux(std::unique_ptr<AudioThread> audio_thread,
++                                     AudioLogFactory* audio_log_factory)
++    : FakeAudioManager(std::move(audio_thread), audio_log_factory) {}
++
++AudioManagerMinux::~AudioManagerMinux() = default;
++
++bool AudioManagerMinux::HasAudioOutputDevices() {
++  return true;
 +}
++
++const std::string_view AudioManagerMinux::GetName() {
++  return "Minux";
++}
++
++AudioOutputStream* AudioManagerMinux::MakeLinearOutputStream(
++    const AudioParameters& params,
++    const LogCallback& log_callback) {
++  return MakeLowLatencyOutputStream(params, std::string(), log_callback);
++}
++
++AudioOutputStream* AudioManagerMinux::MakeLowLatencyOutputStream(
++    const AudioParameters& params,
++    const std::string& device_id,
++    const LogCallback& log_callback) {
++  if (params.sample_rate() != MINUX_SOUND_RATE ||
++      params.channels() != kChannels) {
++    return nullptr;
++  }
++  return new MinuxOutputStream(this, params);
++}
++
++AudioParameters AudioManagerMinux::GetPreferredOutputStreamParameters(
++    const std::string& output_device_id,
++    const AudioParameters& input_params) {
++  // Chromium converts everything else to this.
++  return AudioParameters(AudioParameters::AUDIO_PCM_LOW_LATENCY,
++                         ChannelLayoutConfig::Stereo(), MINUX_SOUND_RATE,
++                         kFramesPerBuffer);
++}
++
++}  // namespace media
+--- /dev/null
++++ b/media/audio/minux/audio_manager_minux.h
+@@ -0,0 +1,35 @@
++// Plays sound through Minux's sound service. It can't record.
++
++#ifndef MEDIA_AUDIO_MINUX_AUDIO_MANAGER_MINUX_H_
++#define MEDIA_AUDIO_MINUX_AUDIO_MANAGER_MINUX_H_
++
++#include "media/audio/fake_audio_manager.h"
++
++namespace media {
++
++// Only what plays differs from the manager for computers without sound.
++class MEDIA_EXPORT AudioManagerMinux : public FakeAudioManager {
++ public:
++  AudioManagerMinux(std::unique_ptr<AudioThread> audio_thread,
++                    AudioLogFactory* audio_log_factory);
++  ~AudioManagerMinux() override;
++
++  bool HasAudioOutputDevices() override;
++  const std::string_view GetName() override;
++  AudioOutputStream* MakeLinearOutputStream(
++      const AudioParameters& params,
++      const LogCallback& log_callback) override;
++  AudioOutputStream* MakeLowLatencyOutputStream(
++      const AudioParameters& params,
++      const std::string& device_id,
++      const LogCallback& log_callback) override;
++
++ protected:
++  AudioParameters GetPreferredOutputStreamParameters(
++      const std::string& output_device_id,
++      const AudioParameters& input_params) override;
++};
++
++}  // namespace media
++
++#endif  // MEDIA_AUDIO_MINUX_AUDIO_MANAGER_MINUX_H_
 --- /dev/null
 +++ b/chrome/browser/process_singleton_minux.cc
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,249 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1476,6 +2090,12 @@
 +constexpr int kAttempts = 20;
 +constexpr char kNewSuffix[] = ".new";
 +
++// Files that the user opened with this program are here, but only for the process that was
++// started with them.
++constexpr char kGiven[] = "/picked/";
++// So the first one gets a copy, which stays until the next start.
++constexpr char kCopies[] = "Opened Files";
++
 +// There is one browser per process, and the header has no place for these.
 +base::File& LockFile() {
 +  static base::NoDestructor<base::File> file;
@@ -1485,6 +2105,25 @@
 +std::unique_ptr<base::RepeatingTimer>& Timer() {
 +  static base::NoDestructor<std::unique_ptr<base::RepeatingTimer>> timer;
 +  return *timer;
++}
++
++// The path of a copy that the first process can open.
++std::string CopyIfGiven(const std::string& argument,
++                        const base::FilePath& profile) {
++  if (!argument.starts_with(kGiven)) {
++    return argument;
++  }
++  const base::FilePath given(argument);
++  // Under its own name, which the tab shows.
++  const base::FilePath directory = profile.AppendASCII(kCopies).AppendASCII(
++      base::NumberToString(base::RandUint64()));
++  const base::FilePath copy = directory.Append(given.BaseName());
++  if (!base::CreateDirectory(directory) || !base::CopyFile(given, copy)) {
++    PLOG(ERROR) << "Can't copy the file for the browser that runs already";
++    base::DeletePathRecursively(directory);
++    return argument;
++  }
++  return copy.value();
 +}
 +
 +}  // namespace
@@ -1525,6 +2164,7 @@
 +    return false;
 +  }
 +  LockFile() = std::move(file);
++  base::DeletePathRecursively(lock_path_.DirName().AppendASCII(kCopies));
 +  return true;
 +}
 +
@@ -1561,7 +2201,7 @@
 +  std::string text = directory.value();
 +  for (const std::string& argument : command_line.argv()) {
 +    text.push_back('\0');
-+    text.append(argument);
++    text.append(CopyIfGiven(argument, lock_path_.DirName()));
 +  }
 +
 +  // Under another name first, so that nobody sees half of it.

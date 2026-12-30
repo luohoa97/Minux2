@@ -679,7 +679,8 @@ clang --config=$etc/x86_64-unknown-minux.cfg main.c -o main -Wl,-Bdynamic -L. -l
 - Libraries are in `/usr/lib`, and the program's needs file says `directory /usr/lib read`. One from a hatpak looks in its own `/app/lib` first, and can also load what is in its own home. Nothing else counts: no `LD_LIBRARY_PATH`, no path in the file, and no library from anywhere else, so nobody can slip code into a system program.
 - Code and what gets filled in at the start are read-only once a library runs. C++ exceptions, thread-local variables and classes work across libraries.
 - A library stays until the program ends, also after `dlclose`. Not there: symbol versions, `IFUNC`, and `LD_PRELOAD`.
-- Each program still has its own copy of a library in memory. What boots with the kernel, and all desktops for now, have everything built in. CMake and Meson don't build shared libraries for Minux yet.
+- The code of a library in `/usr` is in memory once, however many programs use it. The file service has it, and programs can only read and run it. What a library changes, each program has for itself. A distro with its own service list needs `use memory memory` and, as the last extra, `pool` for the service `files`. Otherwise, and for libraries outside `/usr`, each program has its own copy.
+- What boots with the kernel, and all desktops for now, have everything built in. CMake and Meson don't build shared libraries for Minux yet.
 
 `cargo xtask test libraries` builds and runs the two in `user/libc/test/libraries`.
 
