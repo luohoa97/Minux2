@@ -28,6 +28,9 @@ pub const LOGIN_SCREEN: u64 = 1 << 62 | 1;
 pub const PROMPT: u64 = 1 << 62 | 2;
 /// That of the service with the encrypted home of the user who is logged in.
 pub const HOME: u64 = 1 << 62 | 3;
+/// That of the service that desktops ask to log out. It can do that and ask [`HERE`], and
+/// nothing else.
+pub const SESSION: u64 = 1 << 62 | 4;
 
 /// Adds to a password. The words are up to 32 bytes, the label's upper half says how many,
 /// and [`NEW`] may be set too.
@@ -55,6 +58,10 @@ pub const HOME_KEY: u64 = 7;
 pub const PART: usize = 32;
 /// The key for a home.
 pub const KEY: usize = 64;
+
+/// Only for [`SESSION`]: returns the [`User`] who is logged in, with a number in the last word
+/// that is another one after each login. The answer is [`Answer::Unknown`] if nobody is.
+pub const HERE: u64 = 8;
 
 /// The others are for the user who is logged in. This ends their programs.
 pub const LOG_OUT: u64 = 16;

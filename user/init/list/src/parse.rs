@@ -420,6 +420,7 @@ fn read_line<'a>(
                 "accounts" => Extra::Accounts,
                 "log-in" => Extra::LogIn,
                 "confirm" => Extra::Confirm,
+                "log-out" => Extra::LogOut,
                 "sessions" => Extra::Sessions,
                 "home-key" => Extra::HomeKey,
                 "virtio-interrupt" => Extra::VirtioInterrupt,

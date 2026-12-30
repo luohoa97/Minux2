@@ -157,11 +157,13 @@ pub fn cxx_test() -> Result<PathBuf> {
     Ok(program)
 }
 
-/// Builds the program in `user/dbus/test/`, and returns where it is.
-pub fn bus_test() -> Result<PathBuf> {
+/// Builds a program from this one file, which uses the bus, and returns where it is.
+pub fn bus_test(source: &str) -> Result<PathBuf> {
     let sysroot = make()?;
     libraries::add(&sysroot)?;
-    let program = root().join("target/bus-test");
+    let source = root().join(source);
+    let name = source.file_stem().expect("it's a file");
+    let program = root().join("target").join(name);
     check(
         Command::new(tool("clang"))
             .arg(format!(
@@ -171,7 +173,7 @@ pub fn bus_test() -> Result<PathBuf> {
             .arg("-I")
             .arg(sysroot.join("include/dbus-1.0"))
             .args(["-O2", "-Wall", "-Wextra", "-Werror"])
-            .arg(root().join("user/dbus/test/bus-test.c"))
+            .arg(&source)
             .arg("-ldbus-1")
             .arg("-o")
             .arg(&program),

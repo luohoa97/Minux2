@@ -101,6 +101,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
 | `user/bus/` | The [bus](#the-bus), where the programs of a desktop talk to each other with D-Bus. The rules are in `core/`, with unit tests that run on your computer |
 | `user/dbus/` | libdbus 1.16.4, with which C programs and Qt use it |
+| `user/sessiond/` | [Sessiond](#power-buttons-of-desktops), which answers what desktops ask systemd-logind. What it says is in `core/`, with unit tests that run on your computer |
 | `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, or hands over one file with it, and gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
 | `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel, settings, notifications, file manager and runner, and the libraries for them, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
@@ -337,7 +338,24 @@ The programs of a desktop talk to each other with D-Bus. On other systems, every
 - A program can only hand on what it may do itself. Init gives the first ones their names, from the lines `bus` in the [service list](#services), and the launcher and the shells pass on what the needs of a program say.
 - Downloaded programs never get on it.
 - Programs speak the normal protocol, through libdbus in `user/dbus/`, whose source is unchanged. Underneath are calls between processes, and the socket `/var/run/bus` is only what the C library shows them.
-- Passing file descriptors, starting a program because someone calls it, and a bus for the whole system are missing.
+- Passing file descriptors and starting a program because someone calls it are missing. There is only one bus. Programs that look for the one of the whole system find the same with `DBUS_SYSTEM_BUS_ADDRESS`.
+
+### Power buttons of desktops
+
+KDE, COSMIC, GNOME and LXQt all ask systemd-logind to turn the computer off, to log out or to lock the screen. `user/sessiond/` answers to the same name, `org.freedesktop.login1`, so their buttons work without a change to each desktop. It does nothing of that itself: init turns the computer off, and the accounts service logs people out. Sessiond can only ask them for that, and who is logged in.
+
+| Asked for | What happens |
+| --- | --- |
+| `PowerOff`, `Reboot` | Init does it. `CanPowerOff` is `na` on a computer that doesn't say how to turn it off |
+| `TerminateSession`, `Terminate` | The accounts service logs the user out |
+| `Lock` | The desktop's lock screen hears the signal `Lock`. Without one, it's an error, so that nobody believes the screen is locked. Whether there is one is the `argument` in the service list |
+| `Unlock` | Always refused. Only the password unlocks, and the lock screen asks for that |
+| `Suspend`, `Hibernate` and so on | Minux can't sleep yet. `CanSuspend` is `na`, and trying it is an error |
+| `Inhibit` | An error, because the answer would be a file descriptor |
+
+A program needs the line `bus talk org.freedesktop.login1`, and then it can ask for all of these. Programs from the internet can't have it. In a service list, a program also needs `env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus`. There is always one session, `1`, while someone is logged in.
+
+A distro with a service list of its own and a desktop needs the service `sessiond` in it. `xtask/services/lxqt` has an example. For COSMIC, two things are left: its lock screen ends if `Inhibit` fails, and its settings and idle services run `loginctl` and `systemctl`.
 
 ## The file picker
 

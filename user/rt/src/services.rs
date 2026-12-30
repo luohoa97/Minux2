@@ -122,6 +122,8 @@ impl Programs {
 pub const RESTART: u64 = 1;
 pub const POWER_OFF: u64 = 2;
 pub const REBOOT: u64 = 3;
+/// Only asks whether [`POWER_OFF`] can work. The answer is [`Answer::Done`] if it can.
+pub const CAN_POWER_OFF: u64 = 4;
 
 /// What init answers. It does what it was asked for only after that, because the one
 /// who asked could end with it.
@@ -178,7 +180,7 @@ pub fn restart(init: Endpoint, name: &str) -> Result<Answer, Error> {
     )
 }
 
-/// Asks init for [`POWER_OFF`] or [`REBOOT`], with the capability called
+/// Asks init for [`POWER_OFF`], [`REBOOT`] or [`CAN_POWER_OFF`], with the capability called
 /// [`POWER`](crate::shell::POWER).
 pub fn power(init: Endpoint, label: u64) -> Result<Answer, Error> {
     ask(

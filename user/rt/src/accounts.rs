@@ -44,6 +44,16 @@ impl Accounts {
         })
     }
 
+    /// Who is logged in, and the number of that login. Only for [`SESSION`].
+    pub fn here(self) -> Result<Option<(User, u64)>, Error> {
+        let reply = self.0.call(Message {
+            label: HERE,
+            ..Message::default()
+        })?;
+        let is_there = Answer::new(reply.label) == Answer::Done;
+        Ok(is_there.then(|| (User::from_words(reply.words), reply.words[3])))
+    }
+
     fn send(self, password: &[u8], new: u64) -> Result<Answer, Error> {
         for piece in password.chunks(32) {
             let mut bytes = [0; 32];

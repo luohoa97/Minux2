@@ -25,9 +25,9 @@ use homes::{Key, Problem};
 use rt::{
     Endpoint, Log, Message, Received,
     accounts::{
-        ADD, Action, Answer, CHECK, CONFIRM, ENTER, FOR_USER, FORGET, HOME, HOME_KEY, LIST,
+        ADD, Action, Answer, CHECK, CONFIRM, ENTER, FOR_USER, FORGET, HERE, HOME, HOME_KEY, LIST,
         LOG_OUT, LOGIN_SCREEN, Listed, MAX_PASSWORD, NEW, Name, PART, PIECE, PROMPT, REMOVE,
-        SET_PASSWORD, Sessions, User, flags, piece,
+        SESSION, SET_PASSWORD, Sessions, User, flags, piece,
     },
     clock, random, reply,
     service::{self, CALLS, EXTRAS},
@@ -96,6 +96,7 @@ fn run() -> Result<core::convert::Infallible, Error> {
         password: Password::default(),
         new: Password::default(),
         untold: false,
+        logins: 0,
     };
     if service.here.is_none()
         && let Some(accounts) = &service.accounts
@@ -172,6 +173,8 @@ struct Service {
     new: Password,
     /// Whether init has yet to hear who is there.
     untold: bool,
+    /// Counts the logins since this program started.
+    logins: u64,
 }
 
 impl Service {
@@ -186,6 +189,13 @@ impl Service {
             return self.give_key(message.words[0] as usize);
         }
         let from = request.badge;
+        if from == SESSION {
+            return match message.label {
+                HERE => self.who_is_here(),
+                LOG_OUT => only(self.log_out().err().unwrap_or(Answer::Done)),
+                _ => only(Answer::NotAllowed),
+            };
+        }
         if !matches!(from, LOGIN_SCREEN | FOR_USER | PROMPT) {
             return only(Answer::NotAllowed);
         }
@@ -223,6 +233,18 @@ impl Service {
             _ => Err(Answer::NotAllowed),
         };
         only(answer.err().unwrap_or(Answer::Done))
+    }
+
+    fn who_is_here(&self) -> Message {
+        let Some(user) = self.user() else {
+            return only(Answer::Unknown);
+        };
+        let mut words = user.words();
+        words[3] = self.logins;
+        Message {
+            label: Answer::Done as u64,
+            words,
+        }
     }
 
     /// Has one part of the name and the key.
@@ -342,6 +364,7 @@ impl Service {
         self.here = Some(name);
         self.key = key;
         self.untold = true;
+        self.logins += 1;
         Ok(())
     }
 
