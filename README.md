@@ -89,6 +89,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/give-permission/` | The service `permissions`, which decides what to ask, keeps the answers and hands over what you allowed. What the question says and how answers are kept is in `core/`, with unit tests that run on your computer |
 | `user/permissions/` | The command `permissions`, which shows the answers and forgets them |
 | `user/picker/` | The file picker, which asks the user what to open or where to save, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
+| `user/portal/` | Answers programs that ask for files over D-Bus, as they do on Linux, with the file picker |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
 | `recipes/` | How to build more programs, each on its own, for any distro. [Its README](recipes/README.md) says how to add one. `xtask/src/recipes.rs` builds them |
@@ -273,16 +274,18 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## LXQt
 
-`cargo xtask run lxqt` starts LXQt's panel on labwc. The first time, it downloads a [finished build](#finished-builds). If there is none, it builds Qt, which takes about 10 minutes, and then LXQt, which takes a few more. What works on labwc works here too, such as Super+Enter for a terminal.
+`cargo xtask run lxqt` starts LXQt's panel on labwc. The first time, it downloads [finished builds](#finished-builds) of LXQt and of KDE, which has the terminal. If there are none, it builds Qt, which takes about 10 minutes, then LXQt, which takes a few more, and then the terminal with the libraries of KDE that it needs, which can take over half an hour. What works on labwc works here too, such as Super+Enter for a terminal.
 
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
 - Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The file manager, which draws the desktop, may only do the second.
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
 - The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`. *File Associations* gets that one file of `~/.config`, with a line `file` in its needs, because the others there can say what your shell runs.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
-- The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
+- The terminal is KDE's [Konsole](https://konsole.kde.org), in both LXQt and [KDE](#kde), with tabs and split windows. Each tab is a pseudo terminal that Konsole makes itself with `openpty`, and `posix_spawn` starts the shell that `SHELL` names on it, so nothing forks. Its `.needs` file has the line `shell`, so Konsole gets what the launcher holds for shells, and hands it to those in its tabs. That is no more than it could do anyway: whoever is the terminal of a shell can type any command there. When Konsole ends, so does everything that runs in its tabs.
+- A `.needs` file can also have the line `terminal`, as that of Weston's terminal does. Such a program has one shell, which comes from whoever starts it, and it holds none of the shell's rights.
+- Konsole's defaults are in `/etc/xdg/konsolerc` and `/usr/share/konsole/Minux.profile`, and yours in `~/.config/konsolerc` and `~/.local/share/konsole/`. Missing are its SSH manager, its quick commands, and sounds inside the terminal. Other programs can't type into it over the bus, unless you allow that in its settings.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
-- Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
+- Labwc draws the title bars, also for NetSurf. On Weston, NetSurf and Weston's terminal draw their own.
 - Notifications show up in a corner of the screen. A program can send some if its `.needs` file has `bus talk org.freedesktop.Notifications`, with the calls that desktops on Linux use. Where they appear and how long they stay is in *Desktop Notifications* in the settings, with a button for an example. A click on one doesn't raise the window it came from.
 - Alt+F2 opens the runner in the middle of the screen. Type a part of a program's name and press Enter, or a calculation such as `6*7`, whose result Enter copies. The key is in labwc's `rc.xml`. The runner starts when you press it and ends when you're done, or, after a calculation, once something else is in the clipboard.
 - Labwc's keys and its menu start programs through the launcher too, so there is no service for a terminal in the list of LXQt.
@@ -294,9 +297,9 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## KDE
 
-`cargo xtask run kde` starts Plasma, KDE's desktop, on labwc: the wallpaper, the panel with its start menu, tray and clock, and [Dolphin](https://apps.kde.org/dolphin/), the file manager. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
+`cargo xtask run kde` starts Plasma, KDE's desktop, on labwc: the wallpaper, the panel with its start menu, tray and clock, [Dolphin](https://apps.kde.org/dolphin/), the file manager, and [Konsole](https://konsole.kde.org), the terminal. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
 
-- These are KDE's real programs: Plasma 6.7, Dolphin and KDE's libraries, with small patches. All that a program would load while it runs, such as Plasma's widgets, is in its one file, because Minux loads no libraries later. So no other widgets can be added.
+- These are KDE's real programs: Plasma 6.7, Dolphin, Konsole and KDE's libraries, with small patches. All that a program would load while it runs, such as Plasma's widgets, is in its one file, because Minux loads no libraries later. So no other widgets can be added.
 - Plasma's shell draws on the CPU, like everything here without `--gpu`.
 - The start menu and the panel start programs through the [launcher](#services), as LXQt's do. Both can use your files: Plasma keeps its settings there and shows what is in `~/Desktop`.
 - Labwc arranges the windows, not KWin, which is KDE's own. So the panel doesn't show open windows yet, and the start menu opens in the middle of the screen.
@@ -308,10 +311,10 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 `cargo xtask run gtk` starts LXQt with three programs that use GTK 4, also in the panel's menu: GNOME's Text Editor (`gnome-text-editor notes.txt`), and `gtk4-widget-factory` and `adwaita-1-demo`, which show what GTK and libadwaita can do. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads about 40 MB of source and builds that, which takes about 10 minutes, after Qt and LXQt.
 
 - It's the real GTK, with the real GLib, Pango and Cairo under it. It draws with Cairo, on the CPU, and talks to labwc over Wayland. The icons are GNOME's, from Adwaita.
-- The changes are few: no introspection, static libraries instead of shared ones, no list of mounted disks, and pictures in SVG that GTK draws itself instead of loading librsvg.
-- A program gets the files in its arguments, as always. So the Text Editor can change `notes.txt`, but its windows for opening and saving other files find nothing, because they don't ask the [file picker](#the-file-picker) yet. What you write without a file is kept as a draft.
+- The changes are few: no introspection, static libraries instead of shared ones, no list of mounted disks, and pictures in SVG that GTK draws itself instead of loading librsvg. A program that runs twice stays two, because the first one couldn't open the files of the second.
+- A program gets the files in its arguments, as always. For others, Open and Save show the [file picker](#the-file-picker), in LXQt and KDE. On Weston and labwc alone there is no bus to ask over, so there those windows find nothing. What you write without a file is kept as a draft.
 - Settings are in `~/.config/glib-2.0/settings/keyfile`, one file for all of these programs. What a program had to say is in `~/.cache/`, in a file with its name.
-- There is no D-Bus, no printing, no video, no spell checking and no language but English.
+- There is no printing, no video, no spell checking and no language but English.
 - Each program has all of GTK in it, because Minux has no shared libraries. That's about 25 MB for each.
 
 ### Everyday programs
@@ -361,6 +364,7 @@ The programs of a desktop talk to each other with D-Bus. On other systems, every
 - A program can only hand on what it may do itself. Init gives the first ones their names, from the lines `bus` in the [service list](#services), and the launcher and the shells pass on what the needs of a program say.
 - Downloaded programs never get on it.
 - Programs speak the normal protocol, through libdbus in `user/dbus/`, whose source is unchanged. Underneath are calls between processes, and the socket `/var/run/bus` is only what the C library shows them.
+- `GetConnectionCredentials` says by which number the [file picker](#the-file-picker) knows a program, as `org.minux.Picker`. That comes from whoever started the program. Users and process numbers aren't in there, because nothing here depends on them.
 - Passing file descriptors, starting a program because someone calls it, and a bus for the whole system are missing.
 
 ## The file picker
@@ -376,6 +380,17 @@ A program that wants to open or save something doesn't get your directories. It 
 - It shows one window at a time, and others wait. When the program ends, its window closes.
 - If the picker itself crashes, it starts again, but so do the shells and the browser, as with the network service.
 - In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages.
+
+### The portal
+
+Programs for Linux often ask for files over D-Bus, from `org.freedesktop.portal.FileChooser` of [xdg-desktop-portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html). GTK 4 does that by itself. Here, `user/portal/` answers, a small program of ours, and what the user sees is the file picker.
+
+- A program needs the lines `picker` and `bus talk org.freedesktop.portal.Desktop`. Without the first one, the portal says no.
+- The answer is an address like `file:///picked/3/notes.txt`. That path only exists in the program that asked: when it opens that, its C library gets the file from the picker. For any other program, there is nothing.
+- The portal has no files, and never gets the ones that you pick. It can only tell the picker which program asks, and it has that from the bus, not from the program.
+- `OpenFile` always gives one file, also to a program that would take several. The picker doesn't know about filters by type. Directories and `SaveFiles` fail.
+- An address is good until the program ends. If it remembers one, it finds nothing there the next time.
+- `user/portal/core` has what goes over the bus, with unit tests that run on your computer.
 
 ## Doom
 

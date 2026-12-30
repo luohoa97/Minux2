@@ -1,0 +1,7 @@
+window
+memory
+# Its tabs have shells, and they can only get what this has. Whoever is the terminal of a
+# shell can type anything there, so this gives Konsole nothing that it couldn't do anyway.
+shell
+launcher
+picker

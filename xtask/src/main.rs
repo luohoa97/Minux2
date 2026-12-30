@@ -133,6 +133,8 @@ enum Step {
     /// The same for text in Weston's terminal. Its small L looks like a large I, so this
     /// takes one for the other.
     Terminal(usize, usize, &'static str),
+    /// The same for text in Konsole.
+    Konsole(usize, usize, &'static str),
     /// Sends text to the second serial port.
     Type(&'static str),
     /// Waits until that port's output contains this.
@@ -176,9 +178,9 @@ enum Step {
     Quit,
 }
 use Step::{
-    Attach, Button, Follow, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, Resize,
-    RightButton, Screen, Secrets, Serial, SerialAfter, Shake, Size, Terminal, Type, Wheel, Wiggle,
-    Window,
+    Attach, Button, Follow, Keys, Konsole, Log, Move, Pause, Pixel, Point, PowerButton, Quit,
+    Resize, RightButton, Screen, Secrets, Serial, SerialAfter, Shake, Size, Terminal, Type, Wheel,
+    Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -1783,6 +1785,52 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // GNOME Text Editor asks for files over D-Bus, and the portal has the picker ask.
+        name: "lxqt-portal",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        gtk: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            // The terminal's button in the panel.
+            Point(50, 784),
+            Button(true),
+            Button(false),
+            Konsole(133, 139, "> _"),
+            Keys("e c h o spc d i s k shift-dot a dot t x t ret"),
+            Keys("g n o m e minus t e x t minus e d i t o r ret"),
+            Pixel(800, 400, 0xff_ff_ff),
+            Keys("ctrl-o"),
+            Pixel(825, 575, 0x30_61_bf),
+            Keys("a dot t x t ret"),
+            Pixel(825, 575, 0xff_ff_ff),
+            // It has a place already, so nobody is asked.
+            Pause(2000),
+            Keys("o l d spc ctrl-s"),
+            Pause(2000),
+            Keys("n e w spc ctrl-shift-s"),
+            Pixel(825, 575, 0x30_61_bf),
+            // Only the part before the dot is selected.
+            Keys("b ret"),
+            Pixel(825, 575, 0xff_ff_ff),
+            Pause(2000),
+            Keys("ctrl-o"),
+            Pixel(825, 575, 0x30_61_bf),
+            Keys("esc"),
+            Pixel(825, 575, 0xff_ff_ff),
+            Keys("ctrl-q"),
+            // The shell asks again once it ended.
+            Konsole(133, 139, "> _"),
+            Keys("c a t spc a dot t x t spc b dot t x t ret"),
+            Konsole(133, 139, "\nold disk\nold new disk\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         // Its page of default programs has only that list, and not the directory around it.
         name: "lxqt-associations",
         options: WESTON_OPTIONS,
@@ -1793,7 +1841,7 @@ const TESTS: &[Test] = &[
             Log("init: launcher is ready"),
             Pixel(900, 790, 0xd8_d8_d8),
             Keys("meta_l-ret"),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys("alt-f2"),
             Pixel(640, 384, 0xff_ff_ff),
             Keys("f i l e spc a s s o c"),
@@ -1824,7 +1872,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Keys("c a t spc dot c o n f i g slash m i m e a p p s dot l i s t ret"),
-            Terminal(280, 157, "\nx-scheme-handler/mailto=featherpad.desktop;\n"),
+            Konsole(133, 139, "\nx-scheme-handler/mailto=featherpad.desktop;\n"),
             // Its button to reset, which also has to write that file.
             Point(420, 784),
             Button(true),
@@ -1841,7 +1889,7 @@ const TESTS: &[Test] = &[
             Keys(
                 "w c spc minus c spc shift-comma spc dot c o n f i g slash m i m e a p p s dot l i s t ret",
             ),
-            Terminal(280, 157, "\n0\n"),
+            Konsole(133, 139, "\n0\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1885,11 +1933,11 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys(
                 "c a t spc o n e dot t x t semicolon e c h o spc o l d shift-dot t w o dot t x t ret",
             ),
-            Terminal(280, 157, "\nsaved\n"),
+            Konsole(133, 139, "\nsaved\n"),
             Keys("e x i t ret"),
             Pixel(800, 400, 0xff_ff_ff),
             Keys("ctrl-o"),
@@ -1908,9 +1956,9 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys("c a t spc t w o dot t x t ret"),
-            Terminal(280, 157, "\nnot old\n"),
+            Konsole(133, 139, "\nnot old\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -1974,24 +2022,31 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
-            Terminal(280, 157, "\nhi"),
+            Konsole(133, 139, "\nhi"),
+            // Another tab has a shell of its own, and the bar with both is above it.
+            Keys("ctrl-shift-t"),
+            Konsole(133, 171, "> _"),
+            Keys("e c h o spc t w o semicolon spc c a t ret"),
+            Konsole(133, 171, "\ntwo\n_"),
+            Keys("ctrl-c"),
+            Konsole(133, 171, "> _"),
+            Keys("e x i t ret"),
+            Konsole(133, 139, "\nhi"),
             // The launcher knows the browser from the settings.
             Keys(
                 "ret c l e a r semicolon e c h o spc shift-4 shift-b shift-r shift-o shift-w shift-s shift-e shift-r ret",
             ),
-            Terminal(280, 157, "netsurf\n"),
+            Konsole(133, 139, "netsurf\n"),
             // A shell can open a terminal too, which ends with the shell in it.
-            Keys(
-                "w e s t o n minus t e r m i n a l semicolon e c h o spc e n d minus shift-4 s t a t u s ret",
-            ),
-            Terminal(312, 189, "> _"),
+            Keys("k o n s o l e semicolon e c h o spc e n d minus shift-4 s t a t u s ret"),
+            Konsole(165, 171, "> _"),
             // Its shell can still reach what asks about permissions.
             Keys("p e r m i s s i o n s ret"),
-            Terminal(312, 189, "no downloaded program asked"),
+            Konsole(165, 171, "no downloaded program asked"),
             Keys("e x i t spc 3 ret"),
-            Terminal(280, 157, "\nend-3"),
+            Konsole(133, 139, "\nend-0"),
             // The browser, from its category in the menu.
             Point(14, 784),
             Button(true),
@@ -2033,13 +2088,13 @@ const TESTS: &[Test] = &[
             Point(50, 784),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys("u s e r spc a d d spc b o b ret"),
-            Terminal(280, 157, "New password (empty for none): _"),
+            Konsole(133, 139, "New password (empty for none): _"),
             Keys("h i 1 ret"),
-            Terminal(280, 157, "The same again: _"),
+            Konsole(133, 139, "The same again: _"),
             Keys("h i 1 ret"),
-            Terminal(280, 157, "The same again:\n  @minux  > _"),
+            Konsole(133, 139, "The same again:\n  @minux  > _"),
             Keys("l o g o u t ret"),
             // The blue button, once it stopped moving. The other user is the second one.
             Pixel(520, 460, 0x40_78_e8),
@@ -2052,9 +2107,9 @@ const TESTS: &[Test] = &[
             Point(50, 784),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys("p w d ret"),
-            Terminal(280, 157, "\n/var/home/bob\n"),
+            Konsole(133, 139, "\n/var/home/bob\n"),
             Keys("l o g o u t ret"),
             Pixel(520, 460, 0x40_78_e8),
             Keys("ret"),
@@ -2084,7 +2139,7 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys(
                 "c p spc slash u s r slash s h a r e slash a p p l i c a t i o n s slash n e t s u r f dot d e s k t o p spc shift-d e s k t o p ret",
             ),
@@ -2129,7 +2184,7 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys(
                 "e c h o spc o l d spc shift-dot spc shift-d e s k t o p slash n o t e s dot t x t ret",
             ),
@@ -2148,7 +2203,7 @@ const TESTS: &[Test] = &[
             Keys("ctrl-q"),
             Log("launcher: featherpad ended"),
             Keys("c a t spc shift-d e s k t o p slash n o t e s dot t x t ret"),
-            Terminal(280, 157, "\nnot old\n"),
+            Konsole(133, 139, "\nnot old\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2173,11 +2228,11 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys(
                 "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash g o t t e t dot h a t p a k ret",
             ),
-            Terminal(280, 157, "Installed gottet 1.2.8. Type gottet to start it"),
+            Konsole(133, 139, "Installed gottet 1.2.8. Type gottet to start it"),
             // The panel looks for new programs about once a second.
             Pause(5000),
             Point(14, 784),
@@ -2236,10 +2291,10 @@ const TESTS: &[Test] = &[
             Keys("ctrl-q"),
             Log("launcher: featherpad ended"),
             Keys("meta_l-ret"),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             // What fish colors can't be read here.
             Keys("e c h o spc ctrl-shift-v ret"),
-            Terminal(280, 157, "\n42\n"),
+            Konsole(133, 139, "\n42\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2266,7 +2321,7 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys(
                 "c d spc shift-d e s k t o p semicolon spc c u r l spc minus s spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash d a m a g e d dot h a t p a k spc shift-dot spc a dot h a t p a k semicolon spc c u r l spc minus s spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k spc shift-dot spc b dot h a t p a k ret",
             ),
@@ -2321,16 +2376,16 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys(
                 "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
             ),
-            Terminal(280, 157, "Installed jump 1. Type jump to start it"),
+            Konsole(133, 139, "Installed jump 1. Type jump to start it"),
             // People can choose it as their browser, which programs that start after that see.
             Keys(
                 "p r i n t f spc apostrophe bracket_left shift-d e f a u l t spc shift-a p p l i c a t i o n s bracket_right backslash n x minus s c h e m e minus h a n d l e r slash h t t p equal h a t p a k minus j u m p dot d e s k t o p backslash n apostrophe spc shift-dot spc shift-grave_accent slash dot c o n f i g slash m i m e a p p s dot l i s t semicolon spc e x i t ret",
             ),
-            Log("launcher: weston-terminal ended"),
+            Log("launcher: konsole ended"),
             Point(14, 784),
             Button(true),
             Button(false),
@@ -2338,9 +2393,9 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys("e c h o spc shift-4 shift-b shift-r shift-o shift-w shift-s shift-e shift-r ret"),
-            Terminal(280, 157, "\njump\n"),
+            Konsole(133, 139, "\njump\n"),
             Keys(
                 "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash h o p minus 1 dot h a t p a k semicolon spc c l e a r ret",
             ),
@@ -2350,14 +2405,14 @@ const TESTS: &[Test] = &[
             // The question comes once it opens the file, and not before.
             Pixel(678, 458, 0x1a_1a_1a),
             Keys("tab ret"),
-            Terminal(280, 157, "yes\n"),
+            Konsole(133, 139, "yes\n"),
             // The new version is by the same people, so it still may.
             Keys(
                 "h a t p a k spc u p d a t e semicolon spc c l e a r semicolon spc e c h o spc apostrophe r e a d spc y spc shift-comma spc shift-d slash l semicolon spc e c h o spc a g a i n spc shift-4 y apostrophe spc shift-backslash spc h o p semicolon spc p e r m i s s i o n s ret",
             ),
-            Terminal(
-                280,
-                157,
+            Konsole(
+                133,
+                139,
                 "again yes\nhop     yes     https://example.com/programs",
             ),
             // The panel looks for new programs about once a second.
@@ -2408,9 +2463,9 @@ const TESTS: &[Test] = &[
             Point(172, 772),
             Button(true),
             Button(false),
-            Terminal(280, 153, "> _"),
+            Konsole(133, 139, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
-            Terminal(280, 153, "\nhi"),
+            Konsole(133, 139, "\nhi"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2481,14 +2536,14 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             // What their needs files say decides who hears whom.
             Keys("b u s minus s p y spc shift-7 ret"),
-            Terminal(280, 157, "listening"),
+            Konsole(133, 139, "listening"),
             Keys("b u s minus s e r v e r spc shift-7 ret"),
             Keys("b u s minus c l i e n t ret"),
-            Terminal(280, 157, "heard it"),
-            Terminal(280, 157, "heard nothing"),
+            Konsole(133, 139, "heard it"),
+            Konsole(133, 139, "heard nothing"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -5968,6 +6023,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "picker-core",
         "--package",
+        "portal-core",
+        "--package",
         "accounts-core",
         "--package",
         "permissions-core",
@@ -6746,6 +6803,7 @@ const LXQT: &[&str] = &[
     "launcher",
     "bus",
     "picker",
+    "portal",
     "ask-permission",
     "give-permission",
     "weston-terminal",
@@ -7039,6 +7097,10 @@ impl Step {
                     last = Picture::take(monitor, iso)?.text(left, top, &TERMINAL_FONT);
                     last.contains(text)
                 }
+                Konsole(left, top, text) => {
+                    last = Picture::take(monitor, iso)?.text(left, top, &KONSOLE_FONT);
+                    last.contains(text)
+                }
                 // QEMU may not be there yet.
                 Attach => attach(serial, iso).is_ok(),
                 Type(text) => {
@@ -7167,7 +7229,7 @@ impl Step {
             Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | RightButton(_) | Follow(_) | Shake(_) | Wheel(_)
             | Wiggle(_) => "ended before using the mouse".into(),
-            Screen(text) | Window(_, _, text) | Terminal(_, _, text) => {
+            Screen(text) | Window(_, _, text) | Terminal(_, _, text) | Konsole(_, _, text) => {
                 format!("the screen never showed {text:?}, but:\n{last}\n")
             }
             Pixel(x, y, color) => {
@@ -7214,6 +7276,18 @@ const TERMINAL_FONT: Font = Font {
     ],
     // Just above that of green text, which would only half be there.
     darkest: 0x5a,
+};
+
+/// The same font in Konsole, where Qt draws it a little differently.
+const KONSOLE_FONT: Font = Font {
+    glyphs: include_bytes!("konsole-font.bin"),
+    // It starts one row lower than the letters.
+    cursor: &[
+        0, 0, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80,
+        0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff,
+        0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80, 0xff, 0x80,
+    ],
+    ..TERMINAL_FONT
 };
 
 /// Connects to the second serial port, unless that's done. The port stops when nobody takes

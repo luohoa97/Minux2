@@ -15,7 +15,7 @@ use rt::{
     files::{HOMES, is_private},
     object::delete,
     picker::{self, AND_READ, IS_PATH, KEEP, Picker},
-    shell::{PICKER, PICKER_FOR_PATHS},
+    shell::{BUS, PICKER, PICKER_FOR_PATHS},
     start,
 };
 
@@ -37,8 +37,15 @@ impl From<picker::Failure> for Failure {
 }
 
 fn get() -> Result<Picker, Failure> {
-    let handle = start::capability(PICKER).or_else(|_| start::capability(PICKER_FOR_PATHS));
-    let handle = handle.map_err(|_| Failure::NotPermitted)?;
+    // A terminal like Konsole has two. The first one is what its shells introduce others with,
+    // and the last one is its own.
+    let last = |wanted: &str| {
+        let all = start::page().capabilities();
+        all.filter(|(name, _)| *name == wanted).last()
+    };
+    let (_, handle) = last(PICKER)
+        .or_else(|| last(PICKER_FOR_PATHS))
+        .ok_or(Failure::NotPermitted)?;
     Ok(Picker(Endpoint(handle)))
 }
 
@@ -160,6 +167,31 @@ unsafe fn mount_picked(
     });
     let _ = delete(grant.0);
     result
+}
+
+/// Mounts a file that the user picked when the program asked the portal, if this is a path of
+/// one, without `/picked/`. The portal only says that path, and the file waits at the picker.
+/// It can be there again, because the user picked the same one again.
+pub fn take(path: &[u8]) {
+    let number = path.split(|byte| *byte == b'/').next().unwrap_or(path);
+    let number = str::from_utf8(number).ok().and_then(|n| n.parse().ok());
+    // Without the bus, there is no portal.
+    if let Some(number) = number
+        && start::capability(BUS).is_ok()
+        && let Ok(picker) = get()
+        && let Ok(grant) = picker.take(number)
+    {
+        // If that fails, there is no such file.
+        let _ = mount_taken(picker, number, grant);
+        let _ = delete(grant.0);
+    }
+}
+
+fn mount_taken(picker: Picker, number: u64, grant: Endpoint) -> Result<(), Failure> {
+    let mut name = [0; MAX_NAME];
+    let length = picker.name_of(number, &mut name)?;
+    let name = str::from_utf8(&name[..length]).map_err(|_| Failure::Broken)?;
+    files::mount_again(&format!("/picked/{number}/{name}"), grant)
 }
 
 /// See `minux/picker.h`.

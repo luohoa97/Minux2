@@ -64,7 +64,7 @@ pub fn ready(open: &Open) -> u32 {
                 0
             }
         }
-        What::Signals | What::Card(_) => 0,
+        What::Signals | What::Card(_) | What::Shell(_) => 0,
         // Whoever uses it gives commands to the card, which does them in order.
         What::Picture(_) => IN | OUT,
         What::Process(process) => {

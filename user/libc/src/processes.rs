@@ -25,7 +25,7 @@ use crate::{
     pipes::{End, HANDLES, Pipe, Side},
     posix::{EBADF, EINVAL, ENOSYS, getenv, set_errno},
     proc::{self, Entry},
-    service, signals,
+    pty, service, signals,
     system::{self, Usage},
     terminal, threads, wants,
 };
@@ -161,7 +161,8 @@ fn lend(open: &Open) -> Result<Lent, i32> {
         end: None,
     };
     match &open.what {
-        What::Terminal => lent.kind.push('t'),
+        // The other one only knows one terminal, which is this.
+        What::Terminal | What::Shell(_) => lent.kind.push('t'),
         What::Null => lent.kind.push('n'),
         What::Random => lent.kind.push('d'),
         What::Pipe(end) => {
@@ -423,9 +424,9 @@ struct Command<'a> {
     group: Option<i32>,
     /// Only if this program or a script that led to it isn't installed.
     unknown: Option<Unknown>,
-    /// For a shell: the terminal it's in, and that one's process. Any other program gets the
-    /// terminal of this one.
-    terminal: Option<(u64, i32)>,
+    /// For a shell: the terminal it's in, and that one's process, unless that's this program. Any
+    /// other program gets the terminal of this one.
+    terminal: Option<(u64, Option<i32>)>,
 }
 
 /// What a program gets that Minux knows nothing about, besides [`UNKNOWN`].
@@ -653,7 +654,7 @@ fn start_shell(terminal: &Command, endpoint: u64, process: i32) -> Result<(), i3
         directory: terminal.directory,
         group: Some(0),
         unknown: None,
-        terminal: Some((endpoint, process)),
+        terminal: Some((endpoint, Some(process))),
     })
     .map(|_| ())
 }
@@ -713,7 +714,7 @@ fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Re
                 has_terminal,
                 directory: command.own_directory().copied(),
                 names,
-                terminal: command.terminal.map(|(_, process)| process),
+                terminal: command.terminal.and_then(|(_, process)| process),
                 result: None,
                 cpu_time: 0,
             });
@@ -1006,7 +1007,9 @@ fn start_in(
     }
     if needs.shell {
         for (name, handle) in start::page().capabilities() {
-            if name.starts_with('/') || FOR_SHELLS.contains(&name) {
+            // A terminal like Konsole has two of some. The first one is for its shells.
+            let is_first = start::capability(name) == Ok(handle);
+            if name.starts_with('/') || is_first && FOR_SHELLS.contains(&name) {
                 give(name, handle, rights::ALL)?;
             }
         }
@@ -1094,28 +1097,12 @@ fn start_in(
     {
         give(GPU, gpu, rights::SEND)?;
     }
-    let on_bus: Vec<_> = needs.names_on_bus().collect();
-    let on_bus = on_bus.join("\n");
-    // A shell gets what this one may do there, to hand on.
-    if (needs.bus || needs.shell)
-        && let Ok(own) = start::capability(BUS)
-        // It can say best itself that it has none.
-        && let Ok(connection) =
-            bus::introduce(Endpoint(own), (!needs.shell).then_some(&*on_bus), supply)
-    {
-        let result = give(BUS, connection, rights::SEND | rights::GRANT);
-        let _ = delete(connection);
-        result?;
-    }
-    if needs.launcher
-        && let Some(Endpoint(launcher)) = LAUNCHER_TO_SHARE.with(|shared| *shared)
-    {
-        give(LAUNCHER, launcher, rights::SEND)?;
-    }
+    // The portal on the bus asks the picker by this number.
+    let mut number = None;
     if needs.picker
         && let Ok(picker) = start::capability(PICKER)
         // Without one, the program can say best what it misses.
-        && let Ok(connection) = picker::introduce(
+        && let Ok((connection, its)) = picker::introduce(
             Endpoint(picker),
             &program_in(command),
             needs.picker_only_reads,
@@ -1129,6 +1116,25 @@ fn start_in(
         let result = give(name, connection, rights::SEND);
         let _ = delete(connection);
         result?;
+        number = Some(its);
+    }
+    let on_bus: Vec<_> = needs.names_on_bus().collect();
+    let on_bus = on_bus.join("\n");
+    // A shell gets what this one may do there, to hand on.
+    if (needs.bus || needs.shell)
+        && let Ok(own) = start::capability(BUS)
+        // It can say best itself that it has none.
+        && let Ok(connection) =
+            bus::introduce(Endpoint(own), (!needs.shell).then_some(&*on_bus), number, supply)
+    {
+        let result = give(BUS, connection, rights::SEND | rights::GRANT);
+        let _ = delete(connection);
+        result?;
+    }
+    if needs.launcher
+        && let Some(Endpoint(launcher)) = LAUNCHER_TO_SHARE.with(|shared| *shared)
+    {
+        give(LAUNCHER, launcher, rights::SEND)?;
     }
     for (name, needed, purpose) in [
         (PERMISSIONS, needs.permissions, permissions::TO_MANAGE),
@@ -2032,7 +2038,13 @@ pub(crate) unsafe extern "C" fn posix_spawn(
             let attributes = attributes.as_ref();
             let attributes = attributes.filter(|this| this.flags & SETPGROUP != 0);
             let (files, directory) = files_after(actions.map_or(&[], Vec::as_slice))?;
-            spawn(Command {
+            // Its input says which terminal it's in, if this program made some.
+            let own = files.iter().find_map(|(number, open)| match open.what {
+                What::Shell(own) if *number == 0 => Some(own),
+                _ => None,
+            });
+            let console = own.map(pty::console).transpose().map_err(number_of)?;
+            let result = spawn(Command {
                 name: Name::new(CStr::from_ptr(path).to_bytes()).map_err(|why| why as i32)?,
                 arguments: texts(arguments)?.into_iter().map(String::from).collect(),
                 environment: texts(environment)?,
@@ -2040,8 +2052,15 @@ pub(crate) unsafe extern "C" fn posix_spawn(
                 directory,
                 group: attributes.map(|attributes| attributes.group),
                 unknown: None,
-                terminal: None,
-            })
+                terminal: console.map(|console| (console, None)),
+            });
+            if let Some(console) = console {
+                let _ = delete(console);
+            }
+            if let (Some(own), Ok(process)) = (own, &result) {
+                pty::use_shell(own, *process);
+            }
+            result
         })()
     };
     match result {
