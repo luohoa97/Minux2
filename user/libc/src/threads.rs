@@ -35,7 +35,7 @@ use rt::{
 const ESRCH: i32 = 3;
 const EPERM: i32 = 1;
 const ERANGE: i32 = 34;
-const EAGAIN: i32 = 11;
+pub const EAGAIN: i32 = 11;
 const EBUSY: i32 = 16;
 const EDEADLK: i32 = 35;
 const ETIMEDOUT: i32 = 110;
