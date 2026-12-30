@@ -658,17 +658,16 @@ If you lose the key, nobody who has your programs can get updates for them.
 
 #### Our own hatpaks
 
-The [everyday programs](#everyday-programs) are in a repository of our own, at `https://luohoa97.github.io/hatpaks`. Add it once with `hatpak remote add` and that address. To fill it:
-
-```sh
-cargo xtask publish ~/Projects/hatpaks ~/programs.key
-```
-
-To get them in Minux:
+The [everyday programs](#everyday-programs) are in a repository of our own, at `https://luohoa97.github.io/hatpaks`. Add it once, and then `hatpak install featherpad` finds it:
 
 ```sh
 hatpak remote add hatpak https://luohoa97.github.io/hatpaks
-hatpak install hatpak gottet
+```
+
+To fill it:
+
+```sh
+cargo xtask publish ~/Projects/hatpaks ~/programs.key
 ```
 
 `publish` builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`, and an `icon.png` if it only brings its icon as SVG. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
