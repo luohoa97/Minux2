@@ -604,7 +604,6 @@ pub const PACKAGES: &[Package] = &[
              kcms/desktoppaths;\
              kcms/gamecontroller;\
              kcms/kded;\
-             kcms/keyboard;\
              kcms/ksmserver;\
              kcms/ksplash;\
              kcms/qtquicksettings;\
@@ -912,7 +911,14 @@ pub const PACKAGES: &[Package] = &[
              qml/*",
         ],
     },
-    // Its pages come from Plasma and KWin, so this is last.
+    // Only the page for the screen. KWin itself does what the rest is for.
+    Package {
+        name: "kscreen",
+        path: "pool/universe/k/kscreen/kscreen_6.7.5.orig.tar.xz",
+        sha256: "a1742210a0cf4ea76959f708c55180b2573648e9cd35cb4e38f349fe5694c9df",
+        settings: &["MINUX_SKIP=kded;osd;plasmoid;tests;console;hdrcalibrator"],
+    },
+    // Its pages come from Plasma, KWin and KScreen, so this is last.
     Package {
         name: "systemsettings",
         path: "pool/universe/s/systemsettings/systemsettings_6.7.5.orig.tar.xz",

@@ -1,0 +1,16 @@
+diff --git a/kcm/ui/OutputPanel.qml b/kcm/ui/OutputPanel.qml
+index 6edb235..b441bd8 100644
+--- a/kcm/ui/OutputPanel.qml
++++ b/kcm/ui/OutputPanel.qml
+@@ -135,7 +135,10 @@ Kirigami.FormLayout {
+         }
+     }
+ 
+-    Orientation {}
++    Orientation {
++        // KWin can't turn the picture on Minux yet.
++        visible: false
++    }
+ 
+     RowLayout {
+         Kirigami.FormData.label: i18n("Refresh rate:")

@@ -124,6 +124,11 @@ const EMOJI: &str =
     "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/NotoColorEmoji.ttf";
 const EMOJI_SHA256: &str = "72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b";
 
+/// All keyboard layouts, and their names for System Settings. The other desktops only have those in
+/// `user/xkbcommon/data`, which are from the same version.
+const LAYOUTS: &str = "http://archive.ubuntu.com/ubuntu/pool/main/x/xkeyboard-config/xkeyboard-config_2.48.orig.tar.xz";
+const LAYOUTS_SHA256: &str = "b77041324f0109f77161ee43743fe04baa485866af8460d31e476ad3f7648fd5";
+
 /// The keys for KRunner. Those of other programs aren't here, because KWin can't start any: the
 /// launcher waits for it. KRunner always runs.
 const KEYS: &str = "share/kglobalaccel/org.kde.krunner.desktop";
@@ -274,6 +279,24 @@ pub fn parts() -> Result<Parts> {
         "share/xkb/",
         entries(&root().join("user/xkbcommon/data"))?,
     ));
+    let layouts = crate::download(
+        &root().join("target/xkeyboard-config-2.48"),
+        LAYOUTS,
+        LAYOUTS_SHA256,
+    )?
+    .join("xkeyboard-config-2.48");
+    for directory in ["compat", "keycodes", "symbols", "types"] {
+        let mut all = entries(&layouts.join(directory))?;
+        all.retain(|entry| !entry.path.ends_with("meson.build"));
+        replace(&mut usr, below(&format!("share/xkb/{directory}/"), all));
+    }
+    // Its own build only copies these.
+    for (from, to) in [("base.xml", "evdev.xml"), ("base.extras.xml", "evdev.extras.xml")] {
+        usr.push(Entry {
+            path: format!("share/xkb/rules/{to}"),
+            contents: Some(fs::read(layouts.join("rules").join(from))?),
+        });
+    }
     // KDE's settings that differ from what its programs do without any.
     replace(&mut usr, entries(&ours.join("files/usr"))?);
     let emoji = crate::download(&root().join("target/noto-emoji-2.051"), EMOJI, EMOJI_SHA256)?;
