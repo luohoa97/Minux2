@@ -19,6 +19,8 @@ permissions:
 jobs:
   boot:
     name: ${{ matrix.desktop }}
+    # A run that a newer merge replaced made no builds.
+    if: github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
