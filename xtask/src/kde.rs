@@ -322,12 +322,17 @@ fn build(last: Option<&str>) -> Result<PathBuf> {
         None => "done".to_owned(),
         Some(last) => format!("done-{last}"),
     });
+    let is_there = |name: &str| packages.iter().any(|package| package.name == name);
+    let programs = || PROGRAMS.iter().filter(|(_, package)| is_there(package));
+    for (name, package) in programs() {
+        let program = build.place.join(package).join("bin").join(name);
+        build.tools.forget_old(&program)?;
+    }
     if fs::read_to_string(&done).is_ok_and(|old| old == state) {
-        let is_there = |name: &str| packages.iter().any(|package| package.name == name);
-        for (name, package) in PROGRAMS.iter().filter(|(_, package)| is_there(package)) {
-            let directory = build.place.join(package);
-            build.tools.forget_old(&directory.join("bin").join(name))?;
-            build.tools.install(&directory, &build.tree)?;
+        for (_, package) in programs() {
+            build
+                .tools
+                .install(&build.place.join(package), &build.tree)?;
         }
         return Ok(build.place);
     }
