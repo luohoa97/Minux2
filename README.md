@@ -87,7 +87,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/tpm/` | The driver for the TPM, which keeps secrets for encrypted homes. What it says to the chip is in `core/`, with unit tests that run on your computer against `swtpm` |
 | `user/netcard/` | The driver for the network card, which only moves packets |
-| `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
+| `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send. All programs together can have 252 connections, one program 200. Their memory comes from the shared pool, three connections at a time, and goes back when nobody needs it, so a system with its own list of services needs the lines for `net` from `xtask/services/kde` |
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
 | `user/accounts/` | The service that knows the users and checks their passwords. Its rules and its file are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |

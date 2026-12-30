@@ -1795,12 +1795,12 @@ const USES_NETWORK: &[Use] = &[Use {
 
 const NETWORK_USER: Service = Service {
     argument: 12,
-    frames: 160,
+    frames: 200,
     uses: USES_NETWORK,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(400),
+        Extra::Memory(48),
         Extra::Network("internet"),
     ],
     ..DEMO_CLIENT
@@ -1818,7 +1818,7 @@ pub const WITH_NETWORK: &[Service] = &[
         extras: &[
             Extra::Log,
             Extra::OwnSpace,
-            Extra::Memory(400),
+            Extra::Memory(48),
             Extra::Network("example.com:80"),
         ],
         ..NETWORK_USER
@@ -1851,7 +1851,7 @@ pub const WITH_REAL_NETWORK: &[Service] = &[
         extras: &[
             Extra::Log,
             Extra::OwnSpace,
-            Extra::Memory(400),
+            Extra::Memory(48),
             Extra::Network("*"),
         ],
         ..NETWORK_USER

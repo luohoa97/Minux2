@@ -7,7 +7,7 @@ use rt::{
     Endpoint, Notification, clock,
     loader::{WINDOW, add_tables},
     names::look_up,
-    network::{self, BUFFER_SIZE, Failure, Network, Stream, flags},
+    network::{self, Failure, Network, Stream, flags},
     object::{delete, make, make_region, reset, unmap},
     service::EXTRAS,
 };
@@ -17,7 +17,7 @@ const GRANT: Endpoint = Endpoint(EXTRAS + 3);
 
 /// Where buffers go. Nothing else here uses addresses like these.
 const FIRST: u64 = 0x10_0000_0000;
-const SECOND: u64 = FIRST + BUFFER_SIZE as u64;
+const SECOND: u64 = FIRST + network::ALL_FRAMES * abi::FRAME_SIZE;
 
 /// The fake internet of the tests, which `xtask/internet` describes.
 const ROUTER: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
