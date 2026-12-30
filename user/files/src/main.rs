@@ -31,9 +31,9 @@ use programs::{MAX_PROGRAMS, Programs, is_connection};
 use rt::{
     Extra, Log, Message, Received, clock, date_at_boot,
     files::{
-        ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, HOMES, LIST, LOCK,
-        MAKE, MAKE_DIRECTORY, MAX_GRANT_PATH, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE,
-        ROOM, ROOT, SAVE, SET_MODE, SHARE, STATUS, SYNC, WRITE, node,
+        ADOPT, ADOPTED, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, HOMES,
+        LIST, LOCK, MAKE, MAKE_DIRECTORY, MAX_GRANT_PATH, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME,
+        RESIZE, ROOM, ROOT, SAVE, SET_MODE, SHARE, STATUS, SYNC, WRITE, node,
     },
     loader::map_whole_file,
     object::{copy, delete},
@@ -330,7 +330,9 @@ impl Service {
             ADOPT => {
                 let client = self.programs.take_invitation(message.words[0]);
                 let client = client.ok_or(Failure::NotAllowed)?;
-                Ok([self.server.adopt(client, grant)?, 0].into())
+                let open = self.server.adopt(client, grant)?;
+                self.programs.set_adopted(client, open);
+                Ok([open, 0].into())
             }
             _ => Err(Failure::BadArgument),
         }
@@ -367,6 +369,7 @@ impl Service {
                 programs.invite(client);
                 [0; 2]
             }
+            ADOPTED => [programs.adopted(client).map_or(0, |open| open + 1), 0],
             OPEN => {
                 let length = path(0, a)?;
                 [server.open(client, open, &paths[..length], b, now)?, 0]

@@ -26,6 +26,8 @@ pub struct Socket {
 pub struct Queue {
     parts: VecDeque<Part>,
     length: usize,
+    /// Nothing more goes in, see [`Socket::shut`].
+    is_ended: bool,
 }
 
 /// What was sent together.
@@ -108,9 +110,25 @@ impl Socket {
         Rc::strong_count(&self.outgoing) == 1
     }
 
+    /// How many bytes can be read right away.
+    pub fn waiting(&self) -> usize {
+        self.incoming.borrow().length
+    }
+
+    /// Ends one direction or both, for both ends. Who waits for bytes gets the end then.
+    pub fn shut(&self, reading: bool, writing: bool) {
+        self.incoming.borrow_mut().is_ended |= reading;
+        self.outgoing.borrow_mut().is_ended |= writing;
+    }
+
     pub fn ready(&self) -> u32 {
-        let has_bytes = self.incoming.borrow().length > 0;
-        let has_room = self.outgoing.borrow().length < ROOM;
+        let is_read = self.incoming.borrow().is_ended;
+        let is_written = self.outgoing.borrow().is_ended;
+        if is_read && is_written && !self.is_alone() {
+            return IN | OUT | HANG_UP;
+        }
+        let has_bytes = self.incoming.borrow().length > 0 || is_read;
+        let has_room = self.outgoing.borrow().length < ROOM || is_written;
         match (self.is_alone(), has_bytes) {
             (true, _) => IN | OUT | HANG_UP | ERROR,
             (false, true) if has_room => IN | OUT,
@@ -145,9 +163,13 @@ impl Socket {
         Ok(self.incoming.borrow().peek(to))
     }
 
-    /// There are none if the other end is gone.
+    /// There are none if the other end is gone, or this direction ended.
     fn wait_for_bytes(&self, open: &Open, is_impatient: bool) -> Result<(), Failure> {
-        if self.incoming.borrow().length > 0 || self.is_alone() {
+        let has_answer = {
+            let incoming = self.incoming.borrow();
+            incoming.length > 0 || incoming.is_ended
+        };
+        if has_answer || self.is_alone() {
             return Ok(());
         }
         if is_impatient {
@@ -163,7 +185,8 @@ impl Socket {
         with: Vec<Rc<Open>>,
         is_impatient: bool,
     ) -> Result<usize, Failure> {
-        if self.is_alone() {
+        let is_over = || self.is_alone() || self.outgoing.borrow().is_ended;
+        if is_over() {
             return Err(Failure::Disconnected);
         }
         if self.outgoing.borrow().length >= ROOM {
@@ -171,6 +194,9 @@ impl Socket {
                 return Err(Failure::TryAgain);
             }
             wait_until_ready(open, OUT)?;
+            if is_over() {
+                return Err(Failure::Disconnected);
+            }
         }
         let mut queue = self.outgoing.borrow_mut();
         let mut bytes = from.concat();

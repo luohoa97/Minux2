@@ -446,7 +446,7 @@ fn is_allowed(name: &Name) -> bool {
 
 /// Opens a file, and also returns its number and size.
 fn open(name: &Name) -> Result<(File, rt::files::Status), Failure> {
-    let Some(Kind::Served(at, rest)) = files::look_up(name)? else {
+    let Some(Kind::Served(at, rest)) = files::find_own(name)? else {
         return Err(Failure::NotFound);
     };
     let file = File(service::with(|files| {

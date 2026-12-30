@@ -17,6 +17,7 @@ pub mod connections;
 mod descriptors;
 mod directories;
 mod downloads;
+mod drops;
 mod events;
 mod ffi;
 pub mod files;

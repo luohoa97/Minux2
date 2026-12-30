@@ -333,7 +333,12 @@ pub(crate) fn find(name: &Name) -> Result<Option<Kind>, Failure> {
     }
 }
 
-pub(crate) fn look_up(name: &Name) -> Result<Option<Kind>, Failure> {
+/// The same without asking anyone. So it only finds what the program has.
+pub(crate) fn find_own(name: &Name) -> Result<Option<Kind>, Failure> {
+    look_up(name)
+}
+
+fn look_up(name: &Name) -> Result<Option<Kind>, Failure> {
     let found = FILES.with(|files| {
         // The innermost mount.
         let mounts = files.iter().flatten().filter_map(|entry| match entry {
