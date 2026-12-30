@@ -138,6 +138,13 @@ pub enum HatpakAction<'a> {
     Find {
         /// Something in the name or the summary. Without it, this shows everything.
         word: Option<&'a str>,
+        /// Only look in this repository.
+        #[arg(long, value_name = "REPOSITORY")]
+        from: Option<&'a str>,
+        /// Use the lists from the last time, so this works without the internet. It only gets
+        /// those that were never there.
+        #[arg(long)]
+        saved: bool,
     },
     /// Show your repositories, or change which ones you have.
     Remote {
@@ -284,7 +291,7 @@ commands! {
     Snake, &[];
     Hatpak<'a>, &[
         (
-            "__fish_seen_subcommand_from install show",
+            "__fish_seen_subcommand_from install show; and __fish_is_nth_token 2",
             "(__fish_complete_suffix .hatpak)",
         ),
         (
@@ -294,6 +301,14 @@ commands! {
         (
             "__fish_seen_subcommand_from install; and __fish_is_nth_token 2",
             r"(command hatpak remote | string replace -r '\t.*?\t' \t)",
+        ),
+        (
+            "__fish_seen_subcommand_from install; and __fish_is_nth_token 2",
+            r"(command hatpak find --saved 2>/dev/null | string replace -r '^(\S+)\t\S+\t(.*)\t\S+$' '$1'\t'$2')",
+        ),
+        (
+            "__fish_seen_subcommand_from install; and __fish_is_nth_token 3",
+            r"(command hatpak find --saved --from (commandline -pxc | string match -v -- '-*')[3] 2>/dev/null | string replace -r '^(\S+)\t\S+\t(.*)\t\S+$' '$1'\t'$2')",
         ),
         (
             "__fish_seen_subcommand_from remote; and __fish_seen_subcommand_from remove",
