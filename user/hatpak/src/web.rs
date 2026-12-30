@@ -5,7 +5,7 @@ use alloc::{
     format,
     string::{String, ToString},
 };
-use core::ffi::{CStr, c_char, c_int};
+use core::ffi::{CStr, c_char, c_int, c_long};
 use curl as _;
 use hatpak_core::{LIST, List, Remote, Signed, is_text};
 use rt::start;
@@ -13,21 +13,23 @@ use signed::{About, Statement};
 
 /// What a system trusts besides the usual ones.
 const CERTIFICATES: &CStr = c"/etc/certificates";
-const MAX_LIST: u64 = 4 << 20;
+pub const MAX_LIST: u64 = 4 << 20;
 
 unsafe extern "C" {
     fn hatpak_get(
         url: *const c_char,
         file: c_int,
         most: i64,
+        seconds: c_long,
         certificates: *const c_char,
         why: *mut c_char,
         size: usize,
     ) -> c_int;
 }
 
-/// Saves what is at this address in a new file, if that's at most so many bytes.
-pub fn get(url: &str, path: &str, most: u64) -> Result<()> {
+/// Saves what is at this address in a new file, if that's at most so many bytes and takes at
+/// most so many seconds. With 0, that can be any time.
+pub fn get(url: &str, path: &str, most: u64, seconds: u32) -> Result<()> {
     let file = File::new(path)?;
     let mut why = [0; 512];
     // It knows the others by itself.
@@ -45,6 +47,7 @@ pub fn get(url: &str, path: &str, most: u64) -> Result<()> {
             address.as_ptr().cast(),
             file.number(),
             most.min(i64::MAX as u64) as i64,
+            seconds.into(),
             certificates,
             why.as_mut_ptr(),
             why.len(),
@@ -74,6 +77,10 @@ impl Fetched {
         List::parse(&self.text).expect("it was parsed before")
     }
 
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     pub fn remote(&self) -> Remote<'_> {
         Remote {
             name: &self.name,
@@ -88,9 +95,9 @@ impl Fetched {
 /// Gets the list. If the repository is known already, it must be signed with the same key, and
 /// not be older than the last one: otherwise someone could hide that there are updates.
 /// `path` is for a new file, which is gone after this.
-pub fn fetch(url: &str, known: Option<&Remote>, path: &str) -> Result<Fetched> {
-    let text =
-        get(&format!("{url}/{LIST}"), path, MAX_LIST).and_then(|()| read_text(path, MAX_LIST));
+pub fn fetch(url: &str, known: Option<&Remote>, path: &str, seconds: u32) -> Result<Fetched> {
+    let text = get(&format!("{url}/{LIST}"), path, MAX_LIST, seconds)
+        .and_then(|()| read_text(path, MAX_LIST));
     let _ = remove(path);
     let text = text?.unwrap_or_default();
     let bad = || format!("{url}: this isn't a repository");

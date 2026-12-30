@@ -3258,6 +3258,21 @@ const TESTS: &[Test] = &[
         steps: &[
             Attach,
             Serial("me\x1b[m@"),
+            // Some repositories are there from the start, and fish knows what is in them.
+            Type("complete -C 'hatpak install '; echo; hatpak remote list\r"),
+            Serial("skip\tSkips it\r\n"),
+            Serial("start\thttps://example.com/start\tFirst programs\t"),
+            // The key comes with the system, so nobody else can take their place.
+            Type("hatpak find; hatpak remote remove false; hatpak install -y start skip\r"),
+            Serial("https://example.com/false: someone else signed its list than before"),
+            Serial("skip\t1\tSkips it\tstart\r\n"),
+            Serial("Installed skip 1. Type skip to start it\r\n"),
+            Type("complete -C 'hatpak install -y start s'; hatpak remote remove start\r"),
+            Serial("skip\tSkips it\r\n"),
+            Serial("skip gets its updates from there."),
+            // One that the user removed stays away.
+            Type("hatpak remove skip; hatpak remote remove start; hatpak remote | wc -l\r"),
+            Serial("Removed start\r\n0\r\n"),
             Type("hatpak install https://example.com/damaged.hatpak; echo a $status\r"),
             Serial("damaged.hatpak: it's damaged, or someone changed it\r\n"),
             Serial("a 1\r\n"),
@@ -5955,7 +5970,7 @@ fn run_desktop(mode: &Mode, hardware: Hardware) -> Result<()> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
     let (image, name, services, desktop) = match mode {
-        Mode::Kde => ("minux-kde", "KDE", kde::SERVICES, kde::parts()?),
+        Mode::Kde => ("minux-kde", "KDE", kde::SERVICES, kde_parts()?),
         Mode::Gtk => ("minux-gtk", "LXQt and GTK", lxqt::SERVICES, lxqt::parts()?),
         _ => ("minux-lxqt", "LXQt", lxqt::SERVICES, lxqt::parts()?),
     };
@@ -6395,7 +6410,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         let desktop = match test.name.split('-').next() {
             Some("lxqt") => Some(lxqt::parts()?),
-            Some("kde") => Some(kde::parts()?),
+            Some("kde") => Some(kde_parts()?),
             _ => None,
         };
         if test.qt_test {
@@ -7763,6 +7778,10 @@ fn first_files(trusted: Option<&str>) -> Result<Vec<Entry>> {
             path: "etc/certificates/test.pem".to_owned(),
             contents: Some(certificate.into()),
         });
+        let remotes = &hatpak_core::DEFAULTS[1..];
+        for entry in all.iter_mut().filter(|entry| entry.path == remotes) {
+            entry.contents = Some(hatpak::first_remotes_for_tests().into());
+        }
     }
     Ok(all)
 }
@@ -7812,6 +7831,15 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
         }
     }
     Ok(all)
+}
+
+/// KDE's desktop. Finished builds don't have the sources of KDE, but `kde.rs` looks for the
+/// pointers in there. They are in `user/kde/files` too, so an empty directory is enough.
+/// Changing `kde.rs` instead means a new build, so that waits for the next one.
+fn kde_parts() -> Result<lxqt::Parts> {
+    let pointers = root().join("target/kde/breeze/cursors/Breeze/Breeze");
+    fs::create_dir_all(pointers)?;
+    kde::parts()
 }
 
 /// Adds a version to the disk of this name, or makes the disk. Returns its path and how

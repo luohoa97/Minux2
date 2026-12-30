@@ -13,6 +13,7 @@ use blake2::{Blake2b512, digest::Output};
 use sha2::{Digest, Sha256};
 use signed::{Refusal, Statement};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
     path::Path,
@@ -204,6 +205,11 @@ pub fn install(path: &Path, new: Offer, limine: &Path, settings: &str) -> Result
     versions.retain(|old| old.id != version.id);
     versions.insert(0, version);
     versions.truncate(KEPT);
+    let kept = fitting(&versions);
+    if kept < versions.len() {
+        println!("The disk has no room for all older versions, so the oldest are gone");
+        versions.truncate(kept);
+    }
 
     let unfinished = path.with_extension("img.new");
     write(
@@ -215,6 +221,32 @@ pub fn install(path: &Path, new: Offer, limine: &Path, settings: &str) -> Result
     )?;
     fs::rename(&unfinished, path)?;
     Ok(versions.len())
+}
+
+/// How many of these fit in the store, from the newest. The first one always counts, so that
+/// its error says what is wrong.
+fn fitting(versions: &[Version]) -> usize {
+    /// What the store has beside the files: its tables and directories.
+    const OTHERS: usize = 8192;
+    let mut known = HashSet::new();
+    let mut blocks = OTHERS;
+    for (count, version) in versions.iter().enumerate() {
+        for contents in version
+            .usr
+            .iter()
+            .filter_map(|entry| entry.contents.as_ref())
+        {
+            if known.insert(contents) {
+                let own = contents.len().div_ceil(ext2::BLOCK);
+                // And the hashes of these blocks, and where they are.
+                blocks += own + own / 100 + 2;
+            }
+        }
+        if blocks > disk::STORE_BLOCKS as usize {
+            return count.max(1);
+        }
+    }
+    versions.len()
 }
 
 fn start_of_menu(count: usize, settings: &str) -> String {
@@ -503,6 +535,20 @@ mod tests {
             entry("lib/same", Some(vec![7; 1_000_000])),
         ];
         Offer::new(name, "some options", files, usr).unwrap()
+    }
+
+    #[test]
+    fn old_versions_make_room() {
+        let large = |byte: u8| Version {
+            usr: vec![Entry {
+                path: "large".to_owned(),
+                contents: Some(vec![byte; 400 << 20]),
+            }],
+            ..version("large", None).version
+        };
+        let versions = [large(1), large(1), large(2), large(3)];
+        assert_eq!(fitting(&versions), 3);
+        assert_eq!(fitting(&versions[..1]), 1);
     }
 
     fn setup(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {

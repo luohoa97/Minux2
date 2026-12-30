@@ -33,10 +33,11 @@ static size_t save(char *data, size_t one, size_t count, void *argument)
     return count;
 }
 
-/* Writes what is at this address to a file, if that's at most so many bytes. Otherwise, or if
+/* Writes what is at this address to a file, if that's at most so many bytes and takes at most so
+ * many seconds, or any time with 0. Otherwise, or if
  * anything on the way isn't encrypted, it returns -1 and says why. */
-int hatpak_get(const char *url, int file, long long most, const char *certificates, char *why,
-               size_t size)
+int hatpak_get(const char *url, int file, long long most, long seconds,
+               const char *certificates, char *why, size_t size)
 {
     static char error[CURL_ERROR_SIZE];
     struct target target = {.file = file, .left = most};
@@ -57,6 +58,7 @@ int hatpak_get(const char *url, int file, long long most, const char *certificat
     curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, seconds);
     /* Large files can take long, but not without any progress. */
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L);
