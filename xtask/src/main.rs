@@ -1844,7 +1844,10 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started weston-terminal"),
-            Terminal(357, 194, "~/Desktop> _"),
+            // The prompt says it too, but in green, which this can't read.
+            Terminal(357, 194, "> _"),
+            Keys("p w d ret"),
+            Terminal(357, 194, "\n/var/home/me/Desktop\n"),
             Quit,
         ],
         ..Test::AS_RUN
