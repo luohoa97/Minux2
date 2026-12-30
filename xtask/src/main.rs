@@ -1695,7 +1695,8 @@ const TESTS: &[Test] = &[
         steps: &[
             Attach,
             Serial("~\x1b[m\x1b[m> "),
-            Type("echo one > a; echo two > b; echo at (cat a b)\r"),
+            // Without the directories that every home starts with.
+            Type("rm -r *; echo one > a; echo two > b; echo at (cat a b)\r"),
             Serial("at one two\r\n"),
             // Sed can open files that only its script names. Not here: not another one in
             // the same directory, not one that everybody may read, and none to write.
