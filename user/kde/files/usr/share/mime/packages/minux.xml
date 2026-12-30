@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Types that Qt's own list lacks. KDE also wants an empty file for each, as in `application/`. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-kdenlive">
+    <comment>Kdenlive project</comment>
+    <sub-class-of type="application/xml"/>
+    <generic-icon name="video-x-generic"/>
+    <glob pattern="*.kdenlive"/>
+  </mime-type>
+</mime-info>

@@ -3309,6 +3309,66 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // A double click on a video opens it in Kdenlive, which shows it without a graphics card.
+    Test {
+        name: "kde-video",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["kdenlive"],
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The terminal, in the start menu below "System".
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xae_d5_eb),
+            Button(true),
+            Button(false),
+            Konsole(133, 133, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash k d e n l i v e dot h a t p a k ret",
+            ),
+            Konsole(133, 133, "Type kdenlive to start it"),
+            Keys(
+                "c l e a r semicolon spc c u r l spc minus s spc minus o spc shift-d e s k t o p slash c l i p dot m p 4 spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash c l i p dot m p 4 ret",
+            ),
+            // The file on the desktop.
+            Pixel(48, 46, 0x4d_ae_eb),
+            Pause(2000),
+            Point(57, 40),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started kdenlive"),
+            // The preview shows the clip, and Kdenlive asks whether the project should get its
+            // size.
+            Pixel(560, 250, 0xb2_18_8c),
+            Pause(3000),
+            Point(690, 421),
+            Button(true),
+            Button(false),
+            // Now with the clip's own color.
+            Pixel(560, 250, 0xc0_31_91),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     Test {
         name: "kde-hatpak",
         options: WESTON_OPTIONS,
@@ -7430,6 +7490,10 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         files.push((
             "/song.mp3".to_owned(),
             include_bytes!("../song.mp3").to_vec(),
+        ));
+        files.push((
+            "/clip.mp4".to_owned(),
+            include_bytes!("../clip.mp4").to_vec(),
         ));
         internet::add_files(files);
     }

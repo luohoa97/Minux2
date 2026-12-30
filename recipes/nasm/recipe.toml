@@ -1,0 +1,18 @@
+# An assembler that runs on the computer that builds Minux, for the fast parts of x264 and FFmpeg.
+# The system gets nothing of it.
+version = "3.02"
+license = "BSD-2-Clause"
+license-files = ["LICENSE"]
+
+[source]
+urls = ["http://archive.ubuntu.com/ubuntu/pool/universe/n/nasm/nasm_{version}.orig.tar.xz"]
+sha256 = "87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d"
+
+[build]
+with = "script"
+# Recipes that depend on it find it as `../system/share/tools/nasm`.
+script = """
+[ -e Makefile ] || ./configure CC=cc AR=ar RANLIB=ranlib STRIP=strip
+make nasm
+install -D nasm "$ROOT/usr/share/tools/nasm"
+"""
