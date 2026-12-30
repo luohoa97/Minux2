@@ -3839,7 +3839,7 @@ const TESTS: &[Test] = &[
             ),
             Serial("left 0\r\n"),
             Serial("\nnow\r\n"),
-            Type("hatpak remove --keep-data --delete-data hop; hatpak remove --keep-data hop\r"),
+            Type("hatpak remove --keep-data --delete-data hop; hatpak uninstall --keep-data hop\r"),
             Serial("choose one of --delete-data and --keep-data\r\n"),
             Serial("Removed hop\r\n"),
             Type("exit\r"),
