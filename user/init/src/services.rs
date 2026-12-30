@@ -368,7 +368,7 @@ const GPU: &[u8] = include_bytes!(env!("PROGRAM_GPU"));
 
 /// The driver for the screen of a desktop. Only the compositor uses it, so nobody else can put
 /// anything there.
-const SCREEN_DRIVER: Service = Service {
+pub const SCREEN_DRIVER: Service = Service {
     name: "gpu",
     file: GPU,
     // It has the pictures of the compositor and the memory of other programs mapped, so it
@@ -744,6 +744,9 @@ const ACCOUNTS_SERVICE: Service = Service {
         // To make homes, and to remove them.
         Extra::Directory(HOMES, READ_WRITE),
         Extra::Directory(CONTAINERS, READ_WRITE),
+        // KDE's pictures for users, and the one that each has.
+        Extra::Directory("/usr/share/plasma/avatars", rights::READ),
+        Extra::Directory("/var/lib/AccountsService/icons", READ_WRITE),
         Extra::OwnSpace,
         Extra::Memory(64),
         // Checking a password takes up to 64 MB for a moment.

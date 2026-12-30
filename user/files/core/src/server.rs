@@ -78,7 +78,10 @@ pub struct Status {
     /// Without the right to write if nobody can.
     pub rights: u8,
     pub number: u64,
+    /// In milliseconds since the start, or 0 if it hasn't changed since then.
     pub modified: u64,
+    /// When it last changed before that, in seconds since 1970, or 0 if nobody knows.
+    pub old_date: u32,
     /// The permission bits, which have nothing to do with the rights.
     pub mode: u16,
 }
@@ -496,6 +499,7 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
             rights: at.rights & RIGHTS & !lost,
             number: node.number(),
             modified: node.modified(),
+            old_date: node.old_date(),
             mode: node.mode(),
         })
     }

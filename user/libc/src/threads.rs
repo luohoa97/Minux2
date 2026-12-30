@@ -10,7 +10,7 @@
 //! Linux's `futex` does, needs nothing from the kernel.
 
 use crate::{
-    Local, heap, lazy,
+    Local, connections, heap, lazy,
     lock::{self, hold, pause},
     news,
     posix::{EINVAL, ENOSYS, Time, set_errno},
@@ -565,6 +565,12 @@ unsafe extern "C" fn pthread_create(
         None => (DEFAULT_STACK, false),
     };
     let _lock = hold();
+    if connections::needs_thread() {
+        match start(connections::listen_alone, null_mut(), DEFAULT_STACK, true) {
+            Ok(_) => connections::has_thread(),
+            Err(_) => return EAGAIN,
+        }
+    }
     match start(function, argument, stack, is_detached) {
         Ok(thread) => {
             // SAFETY: as above.
