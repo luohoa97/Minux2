@@ -2036,6 +2036,21 @@ pub const WITH_ENCRYPTED_HOME: &[Service] = &[
     HOME_USER,
 ];
 
+/// The encrypted home can't start, because its service has too little memory.
+pub const WITH_CRAMPED_HOME: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    MEMORY_SERVICE,
+    ACCOUNTS_SERVICE,
+    Service {
+        frames: 6100,
+        ..HOME_SERVICE
+    },
+    HOME_LOGIN,
+    HOME_USER,
+];
+
 /// One that writes to it all the time.
 pub const WITH_BUSY_HOME: &[Service] = &[
     NAME_SERVER,

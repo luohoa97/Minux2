@@ -8,6 +8,9 @@ int login_users(void);
 const char *login_name(int user);
 bool login_has_password(int user);
 
+/* Whether the last login ended because the user's files couldn't be opened. */
+bool login_lost_home(void);
+
 enum login_answer {
 	LOGIN_RIGHT,
 	LOGIN_WRONG,

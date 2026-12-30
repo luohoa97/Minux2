@@ -32,6 +32,9 @@ struct Shape { virtual ~Shape() = default; virtual double area() const = 0; };
 struct Circle : Shape { double r = 2; double area() const override { return M_PI * r * r; } };
 struct Square : virtual Shape { double s = 3; double area() const override { return s * s; } };
 
+// Programs may bring their own version of a function from the C library.
+extern "C" int strverscmp(const char *, const char *) { return 42; }
+
 static Loud global("global");
 thread_local std::unique_ptr<Loud> own;
 
@@ -189,5 +192,6 @@ int main() {
     threads();
     text();
     files();
+    check("its own version of a C function", strverscmp("a", "a") == 42);
     std::cout << "the end\n";
 }
