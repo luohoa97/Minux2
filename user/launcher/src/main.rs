@@ -118,6 +118,8 @@ struct Given {
     program: Asked,
     /// Only for a file.
     grant: Option<u64>,
+    /// Whether the program shows the directory, and doesn't start there.
+    shows: bool,
     name: Vec<u8>,
 }
 
@@ -142,7 +144,7 @@ impl Waiting {
     /// Returns the answer, and the number of a file whose name comes next.
     fn handle(&mut self, message: Message, came: Option<u64>) -> (Answer, u32) {
         if let (Some(Request::OpenFile(program)), Some(grant)) = (Request::new(message), came) {
-            return (Answer::Started, self.wait(program, Some(grant)));
+            return (Answer::Started, self.wait(program, Some(grant), false));
         }
         if let Some(handle) = came {
             let _ = delete(handle);
@@ -150,7 +152,10 @@ impl Waiting {
         let answer = match Request::new(message) {
             Some(Request::Open(program)) => open(&program, With::Nothing),
             Some(Request::OpenIn(program)) => {
-                return (Answer::Started, self.wait(program, None));
+                return (Answer::Started, self.wait(program, None, false));
+            }
+            Some(Request::Show(program)) => {
+                return (Answer::Started, self.wait(program, None, true));
             }
             Some(Request::Name { number, text }) => self.name(number, &text),
             _ => Answer::Unknown,
@@ -159,7 +164,7 @@ impl Waiting {
     }
 
     /// Returns the number to say the name with.
-    fn wait(&mut self, program: Asked, grant: Option<u64>) -> u32 {
+    fn wait(&mut self, program: Asked, grant: Option<u64>, shows: bool) -> u32 {
         if self.files.len() == Self::MOST {
             self.files.remove(0);
         }
@@ -168,6 +173,7 @@ impl Waiting {
             number: self.last,
             program,
             grant,
+            shows,
             name: Vec::new(),
         });
         self.last
@@ -193,7 +199,11 @@ impl Waiting {
             if !name.starts_with('/') || name.len() > MAX_PATH {
                 return Answer::Failed;
             }
-            return open(&file.program, With::Directory(name));
+            let with = match file.shows {
+                true => With::Shown(name),
+                false => With::Directory(name),
+            };
+            return open(&file.program, with);
         };
         if matches!(name, "" | "." | "..") || name.contains('/') || name.len() > MAX_FILE_NAME {
             return Answer::Failed;
