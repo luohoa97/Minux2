@@ -5,7 +5,10 @@
 //! need its own C++ compiler. Everything for Minux comes from the same Clang as the rest.
 
 use crate::{Result, check, download, fish::output, libraries, root, sysroot};
-use build_c::clang::{LLVM_VERSION, tool};
+use build_c::{
+    clang::{LLVM_VERSION, tool},
+    headers::only_adds,
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -346,13 +349,20 @@ impl Tools {
         names.into_iter().map(set)
     }
 
-    /// Links a program again if the C library changed since. Ninja doesn't know that it's
-    /// in there.
+    /// Links a program again if one of Minux's own libraries changed since. Ninja doesn't
+    /// know that they're in there.
     pub fn forget_old(&self, program: &Path) -> Result<()> {
         let changed = |path: &Path| fs::metadata(path)?.modified();
-        let library = self.sysroot.join("lib/libc.a");
-        if program.exists() && changed(program)? < changed(&library)? {
-            fs::remove_file(program)?;
+        if !program.exists() {
+            return Ok(());
+        }
+        let linked = changed(program)?;
+        for entry in fs::read_dir(self.sysroot.join("lib"))? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() && linked < changed(&entry.path())? {
+                fs::remove_file(program)?;
+                break;
+            }
         }
         Ok(())
     }
@@ -532,7 +542,9 @@ pub fn apply(patch: &Path, directory: &Path) -> Result<()> {
 }
 
 /// Makes a directory the same as another one, without touching files that already are.
-fn update(from: &Path, to: &Path) -> Result<()> {
+/// A header in C that only got more in it keeps its old time, so what was compiled with
+/// it stays.
+pub fn update(from: &Path, to: &Path) -> Result<()> {
     fs::create_dir_all(to)?;
     let mut names = BTreeSet::new();
     for entry in fs::read_dir(from)? {
@@ -544,8 +556,27 @@ fn update(from: &Path, to: &Path) -> Result<()> {
             continue;
         }
         let new = fs::read(entry.path())?;
-        if fs::read(&target).ok().as_ref() != Some(&new) {
-            fs::write(target, new)?;
+        let old = fs::read(&target).ok();
+        if old.as_ref() == Some(&new) {
+            continue;
+        }
+        let only_grew = target.extension().is_some_and(|end| end == "h")
+            // In C++, one more function can change which one gets called.
+            && !target.iter().any(|part| part == "c++")
+            && old.is_some_and(|old| {
+                let [old, new] = [&old, &new].map(|text| String::from_utf8_lossy(text));
+                only_adds(&old, &new)
+            });
+        let time = match only_grew {
+            true => Some(fs::metadata(&target)?.modified()?),
+            false => None,
+        };
+        fs::write(&target, new)?;
+        if let Some(time) = time {
+            fs::File::options()
+                .write(true)
+                .open(target)?
+                .set_modified(time)?;
         }
     }
     for entry in fs::read_dir(to)? {
@@ -578,6 +609,31 @@ mod tests {
         let text = "[1/3] a\na.cpp: warning: x\nFAILED: [code=1] b.o\nb.cpp: error: y\n";
         assert_eq!(what_failed(text), "FAILED: [code=1] b.o\nb.cpp: error: y\n");
         assert_eq!(what_failed("CMake Error"), "CMake Error");
+    }
+
+    #[test]
+    fn headers_that_grew_keep_their_time() -> Result<()> {
+        let place = std::env::temp_dir().join(format!("update-{}", std::process::id()));
+        let (from, to) = (place.join("from"), place.join("to"));
+        fs::create_dir_all(from.join("c++"))?;
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for (name, text, keeps) in [
+            ("grew.h", "int a(void);\nint b(void);\n", true),
+            ("other.h", "int a(int);\n", false),
+            ("c++/grew.h", "int a(void);\nint b(void);\n", false),
+        ] {
+            fs::write(from.join(name), "int a(void);\n")?;
+            update(&from, &to)?;
+            let file = fs::File::options().write(true).open(to.join(name))?;
+            file.set_modified(old)?;
+            fs::write(from.join(name), text)?;
+            update(&from, &to)?;
+            assert_eq!(fs::read_to_string(to.join(name))?, text);
+            let time = fs::metadata(to.join(name))?.modified()?;
+            assert_eq!(time == old, keeps, "{name}");
+        }
+        fs::remove_dir_all(place)?;
+        Ok(())
     }
 
     #[test]

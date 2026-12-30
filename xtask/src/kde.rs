@@ -19,6 +19,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 
 /// Where the paths of the packages start.
@@ -229,14 +230,23 @@ fn build() -> Result<PathBuf> {
     ]
     .concat()
     .into_bytes();
-    for directory in [&glue, &root().join("user/kde/tools"), &build.tools.sysroot] {
+    for directory in [&glue, &root().join("user/kde/tools")] {
         for entry in entries(directory)? {
-            // The programs get linked again below if only this one changed.
-            if entry.path != "lib/libc.a" {
-                parts.extend(entry.path.into_bytes());
-                parts.extend(entry.contents.unwrap_or_default());
-            }
+            parts.extend(entry.path.into_bytes());
+            parts.extend(entry.contents.unwrap_or_default());
         }
+    }
+    for entry in entries(&build.tools.sysroot)? {
+        // The programs get linked again below if only a library changed.
+        if entry.path.ends_with(".a") || entry.path == "lib/minux.ld" {
+            continue;
+        }
+        // Ninja goes by these times too. A header can change without a new one.
+        if entry.contents.is_some() {
+            let changed = fs::metadata(build.tools.sysroot.join(&entry.path))?.modified()?;
+            parts.extend(changed.duration_since(UNIX_EPOCH)?.as_nanos().to_le_bytes());
+        }
+        parts.extend(entry.path.into_bytes());
     }
     let state = hash_of(&parts);
     fs::create_dir_all(&build.place)?;
