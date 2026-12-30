@@ -237,7 +237,7 @@ This is what `cargo xtask run` starts. Programs don't notice whether Weston or E
 
 ## The screen
 
-Weston and labwc don't touch the screen themselves. They draw a whole frame in their own memory, and tell the driver `gpu` what changed. It shows all of that at once. With `--gpu` the graphics card draws the frame instead, see below. `user/rt/src/gpu.rs` describes how they talk.
+Weston, labwc and KWin don't touch the screen themselves. They draw a whole frame in their own memory, and tell the driver `gpu` what changed. It shows all of that at once. With `--gpu` the graphics card draws the frame instead, see below. `user/rt/src/gpu.rs` describes how they talk.
 
 - With QEMU's virtio-gpu, the desktop is as large as QEMU's window, and follows it when you change its size. `cargo xtask run` uses it if your QEMU has `virtio-vga`, which some systems keep in a package of its own.
 - Without it, the driver uses the picture that the bootloader set up through VESA or UEFI. That works on every computer, but the size stays the same.
@@ -260,13 +260,13 @@ The triangle is a real program from Weston, which knows nothing about Minux. Esc
 
 - The commands are those of [virgl](https://docs.mesa3d.org/drivers/virgl.html): OpenGL, more or less. The driver passes them on to QEMU, which gives them to your computer's OpenGL. `user/rt/src/gpu3d.rs` has the calls.
 - OpenGL comes from Mesa, unchanged. It asks for the file `/dev/dri/renderD128`, as on Linux, and `user/libc/src/gpu.rs` stands in for Linux's driver. Programs in C find it by `pkg-config` as `egl`, `glesv2` and `gbm`. OpenGL without the ES works too, but only through `eglGetProcAddress`.
-- Weston and labwc draw the desktop with the GPU too, and use the pictures of programs right there. Nothing gets copied to memory. A picture is a file, as on Linux, with a capability inside that stands for only that picture. Whoever gets it can use that one until they close it, also if its owner ended before.
+- Weston, labwc and KWin draw the desktop with the GPU too, and use the pictures of programs right there. Nothing gets copied to memory. A picture is a file, as on Linux, with a capability inside that stands for only that picture. Whoever gets it can use that one until they close it, also if its owner ended before.
 - A compositor needs `gpu gpu` in the list of services, `frames` for Mesa, and a stack of 4 MB, which `minux_libc::stack::run` makes. If it can't open the card, it draws on the CPU as before.
 - Without `--gpu`, `eglInitialize` fails, and programs have to draw on the CPU.
 - A program needs a line `gpu` in its `.needs` file. Each one has a connection of its own, and can't reach the pictures or the memory of others. When it ends, the driver throws away everything it had.
 - The commands go through your computer's virglrenderer, which has to read them safely. That is more trust than the 2D screen needs, and one reason why it's off unless you ask for it.
 - All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
-- If the driver crashes while the GPU draws the desktop, Weston or labwc starts again, and all windows close. Without `--gpu`, they stay. Programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
+- If the driver crashes while the GPU draws the desktop, the compositor starts again, and all windows close. Without `--gpu`, they stay. Programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
 
 The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` and `labwc-egl` run the triangle on a desktop that the GPU draws. All need a GPU or Xvfb, and are left out otherwise. `fish-gpu` and `weston-gpu` also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
 
@@ -309,7 +309,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - These are KDE's real programs: Plasma 6.7, Dolphin, Konsole and KDE's libraries, with small patches. All that a program would load while it runs, such as Plasma's widgets, is in its one file, because Minux loads no libraries later. So no other widgets can be added.
 - Plasma's shell draws on the CPU, like everything here without `--gpu`.
 - The start menu and the panel start programs through the [launcher](#services), as LXQt's do. Dolphin can use your files. Plasma only gets `~/Desktop`, which it shows, and directories for its own settings in `~/.config/plasma`, `~/.cache/plasma` and `~/.local/plasma`.
-- KWin draws on the CPU too, into memory that the [screen's driver](#the-screen) shows, so its effects that need OpenGL are missing. Only Plasma may place itself at the edge of the screen, and see and control the windows of others. KWin also shows the permission question, in front of everything.
+- With `cargo xtask run kde --gpu`, KWin draws on the [graphics card](#3d) and has its effects that need OpenGL, such as the blur behind the start menu. Without it, KWin draws on the CPU, into memory that the [screen's driver](#the-screen) shows, and leaves them out. Only Plasma may place itself at the edge of the screen, and see and control the windows of others. KWin also shows the permission question, in front of everything.
 - Dolphin's *Open Terminal Here* starts the terminal from `/etc/xdg/kdeglobals`, in that folder.
 - Dolphin can hand a file to the program for it, as LXQt's file manager does. But no program here opens files yet, because KDE's editor and viewers are still missing.
 - The desktops share `~/Desktop`. LXQt's icon for your home is a link there, so Plasma opens it in Dolphin without a question, and turns one from an older Minux into a link. Plasma shows the names that links have in them. A `.desktop` file that starts a program keeps its file name, and Plasma asks before it starts it.
@@ -404,14 +404,15 @@ A distro with a service list of its own and a desktop needs the service `session
 
 ## The file picker
 
-A program that wants to open or save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That shows a window with your files, you pick one, and the program gets a capability for that one file. It learns its name, but not where it is, and it can't see what else is there.
+A program that wants to open or save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That has a window with your files, you pick one, and the program gets a capability for that one file. It learns its name, but not where it is, and it can't see what else is there.
 
 - A program can only ask if its `.needs` file has a line `picker`. With `picker read`, it can't change what it opens.
 - With `picker paths`, a program in the terminal doesn't need any code for it. When it opens a file of yours that it doesn't have, the C library shows the picker, with the path that you typed filled in, and waits. If you pick another name there, the program still calls the file what you typed. Once picked, the file stays there for the program until it ends, so nothing asks twice. Hidden files, and files outside your own directory, just can't be opened. A program that first looks whether a file is there finds nothing, so it has to call `minux_picker_open_path` for files to read.
 - Every program with Qt uses it for its usual dialogs, without a change in the program. The files show up for it in `/picked`, until it ends. Dialogs that ask for a directory are still Qt's own, and show only what the program may see anyway.
 - The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program. Behind the name of a downloaded one it says "(download)".
+- In KDE, the window is KDE's own, the same one as in KDE's programs. The picker asks for it over D-Bus, through `org.freedesktop.impl.portal.FileChooser`, which GNOME and others have too. KDE's side is the service `file-window`, a part of [xdg-desktop-portal-kde](https://invent.kde.org/plasma/xdg-desktop-portal-kde). It may read your files but not change them, so "New Folder" doesn't work there. It only says which path you picked, and only the picker can ask it. The picker checks that the path is in your own directory and not in a hidden one, and otherwise the window opens again and says why. LXQt, Weston and labwc have the picker's own window.
 - For a new file, the program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
-- It never replaces a file unless you click on "Replace". If a program only adds to a file, that button says "Change", and what is in the file stays. After "Replace", the old one is gone at once, even if the new one never arrives.
+- It never replaces a file unless you click on "Replace", or "Overwrite" in KDE. If a program only adds to a file, that button says "Change" outside of KDE, and what is in the file stays. After "Replace", the old one is gone at once, even if the new one never arrives.
 - It shows one window at a time, and others wait. When the program ends, its window closes.
 - If the picker itself crashes, it starts again, but so do the shells and the browser, as with the network service.
 - In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages.

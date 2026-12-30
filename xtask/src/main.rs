@@ -2628,6 +2628,53 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // KDE's own window for files, for a program in the terminal. That only gets what is picked.
+    Test {
+        name: "kde-picker",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(800, 770, 0xcf_dd_ea),
+            // Konsole, from the menu, as above.
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pause(3000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pause(500),
+            Button(true),
+            Button(false),
+            Konsole(133, 137, "> _"),
+            Keys("m k d i r spc shift-d semicolon e c h o spc t w o spc shift-dot shift-d slash b"),
+            Keys("semicolon n a n o ret"),
+            Konsole(133, 137, " Write Out"),
+            Keys("o n e ctrl-o shift-d slash c ret"),
+            // The window starts in the directory, and has the name.
+            Pixel(700, 450, 0xff_ff_ff),
+            Pause(1000),
+            Keys("ret"),
+            Pixel(700, 450, 0x23_26_27),
+            // Another file, by its name in the same directory.
+            Keys("ctrl-r shift-d slash x ret"),
+            Pixel(700, 450, 0xff_ff_ff),
+            Pause(1000),
+            Keys("b ret"),
+            Pixel(700, 450, 0x23_26_27),
+            // The letter "t" of "onetwo", which is half from this file.
+            Pixel(163, 167, 0xec_ec_ec),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // Dolphin's "Open Terminal Here", in a directory other than the one where terminals start.
     Test {
         name: "kde-terminal",
@@ -6378,7 +6425,7 @@ fn start(
 /// QEMU's name for a window that the GPU of this computer draws to.
 fn shared_window(has_desktop: bool) -> Result<&'static str> {
     if !has_desktop {
-        return Err("--gpu only works with Weston's or labwc's desktop".into());
+        return Err("--gpu only works with the desktops of Weston, labwc and KDE".into());
     }
     if !can_open_windows() {
         return Err("--gpu needs a window, and this terminal can't open any".into());
@@ -8112,12 +8159,8 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
     Ok(all)
 }
 
-/// KDE's desktop. Finished builds don't have the sources of KDE, but `kde.rs` looks for the
-/// pointers in there. They are in `user/kde/files` too, so an empty directory is enough.
-/// Changing `kde.rs` instead means a new build, so that waits for the next one.
+/// KDE's desktop, without the programs that a finished build from before them doesn't have.
 fn kde_parts() -> Result<lxqt::Parts> {
-    let pointers = root().join("target/kde/breeze/cursors/Breeze/Breeze");
-    fs::create_dir_all(pointers)?;
     let mut parts = kde::parts()?;
     let left_out = prebuilt::left_out();
     if !left_out.is_empty() {
