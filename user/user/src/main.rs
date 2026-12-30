@@ -6,12 +6,14 @@
 #![no_main]
 
 use commands::{Logout, User, UserAction, run};
-use confirm::{Outcome, Password, confirm, explain, me};
+use confirm::{
+    AT_NEXT_LOGIN, ENCRYPTS, Outcome, Password, confirm, explain, first_password, me, show_recovery,
+};
 use core::ffi::CStr;
 use minux_libc::text::{self, Text};
 use rt::{
     Endpoint,
-    accounts::{ADD, Accounts, Action, Answer, MAX_NAME, Name, REMOVE, Recovery, flags},
+    accounts::{ADD, Accounts, Action, Answer, MAX_NAME, Name, REMOVE, flags},
     line,
     shell::ACCOUNTS,
     start::{self, capability},
@@ -19,22 +21,9 @@ use rt::{
 
 rt::entry!(main);
 
-const ENCRYPTS: &str =
-    "The password encrypts the user's files. Without it, nobody can ever read them
-again. Minux can't reset it, so write it down somewhere safe.
-";
-
-const RECOVERS: &str = "
-Write this down too, on paper, and not on this computer. It won't show again:
-
-    ";
-const RECOVERS_WHEN: &str = "
-
-It's the recovery key. This computer's TPM has a part of the key for the
-files, so the password only works here. If the TPM breaks or forgets it, type
-the recovery key in place of the password. It opens the files alone, so keep
-it secret.
-";
+const LEAVE: &str =
+    "To do that now, close your programs, write down the recovery key, and type yes.
+You get logged out then. Anything else leaves it for later: ";
 
 fn main(_: usize) -> u64 {
     // SAFETY: nothing else ran yet, and there is one thread.
@@ -67,6 +56,7 @@ fn do_it(user: User, results: Text, problems: Text) -> Outcome {
     match user.action {
         None => show(accounts, results),
         Some(UserAction::Password) => change_password(accounts, problems),
+        Some(UserAction::Recovery) => change_recovery(accounts, problems),
         Some(UserAction::Add {
             name,
             manages,
@@ -103,7 +93,10 @@ fn show(accounts: Accounts, results: Text) -> Outcome {
         let encrypted = match (has(flags::ENCRYPTED), has(flags::HAS_TPM)) {
             (true, true) => ", encrypted home with the TPM",
             (true, false) => ", encrypted home",
-            (false, _) => "",
+            _ if has(flags::WILL_ENCRYPT) => ", home gets encrypted at the next login",
+            // From an older version of Minux.
+            _ if has(flags::HAS_PASSWORD) => ", home NOT encrypted: a new password changes that",
+            _ => ", so anyone can read the home",
         };
         let line = line!(
             "{here} {:MAX_NAME$} {password}{encrypted}{manages}\n",
@@ -139,11 +132,22 @@ fn add(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
     if accounts.list().any(|listed| listed.user.name == name) {
         return explain(Ok(Answer::Exists));
     }
-    let _ = problems.print(ENCRYPTS.as_bytes());
-    let password = new_password(problems)?;
+    let mine = first_password(accounts, problems)?;
+    let password = match flags & flags::MANAGES {
+        0 => {
+            let _ = problems.print(ENCRYPTS.as_bytes());
+            Password::new(NEW, problems)?
+        }
+        _ => {
+            let _ = problems.print(MANAGERS.as_bytes());
+            let _ = problems.print(ENCRYPTS.as_bytes());
+            Password::new("New password: ", problems)?
+        }
+    };
     let what = ADD;
     with_yes(
         accounts,
+        mine.as_ref(),
         Action::User { name, what, flags },
         problems,
         || {
@@ -154,22 +158,12 @@ fn add(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
     )
 }
 
-fn show_recovery(recovery: Option<Recovery>, problems: Text) {
-    if let Some(recovery) = recovery {
-        for part in [
-            RECOVERS.as_bytes(),
-            &recovery.text(),
-            RECOVERS_WHEN.as_bytes(),
-        ] {
-            let _ = problems.print(part);
-        }
-    }
-}
-
 fn remove(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
+    let mine = first_password(accounts, problems)?;
     let what = REMOVE;
     with_yes(
         accounts,
+        mine.as_ref(),
         Action::User { name, what, flags },
         problems,
         || accounts.remove(name, flags),
@@ -179,6 +173,7 @@ fn remove(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome
 /// Tries it. If the service wants to hear from the user first, this asks them, and tries again.
 fn with_yes(
     accounts: Accounts,
+    mine: Option<&Password>,
     action: Action,
     problems: Text,
     change: impl Fn() -> Result<Answer, abi::Error>,
@@ -187,7 +182,7 @@ fn with_yes(
     if answer != Ok(Answer::NotConfirmed) {
         return explain(answer);
     }
-    confirm(accounts, action, problems)?;
+    confirm(accounts, action, mine, problems)?;
     explain(change())
 }
 
@@ -197,24 +192,36 @@ fn change_password(accounts: Accounts, problems: Text) -> Outcome {
         0 => Password::EMPTY,
         _ => Password::ask("Password now: ", problems)?,
     };
-    let about = match me.flags & flags::ENCRYPTED {
-        0 => "This only guards the login. Your files are not encrypted.\n",
-        _ => ENCRYPTS,
-    };
-    let _ = problems.print(about.as_bytes());
-    let new = new_password(problems)?;
+    let is_encrypted = me.flags & flags::ENCRYPTED != 0;
+    let must_have_one = me.flags & (flags::ENCRYPTED | flags::WILL_ENCRYPT | flags::MANAGES) != 0;
+    let _ = problems.print(ENCRYPTS.as_bytes());
+    let new = Password::new(if must_have_one { "New password: " } else { NEW }, problems)?;
     let changed = accounts.set_password(old.bytes(), new.bytes());
+    explain(changed.map(|(answer, recovery)| {
+        show_recovery(recovery, problems);
+        answer
+    }))?;
+    if is_encrypted || new.bytes().is_empty() {
+        return Ok(());
+    }
+    let _ = problems.print(AT_NEXT_LOGIN.as_bytes());
+    match Password::is_typed("yes", LEAVE, problems) {
+        true => explain(accounts.log_out()),
+        false => Ok(()),
+    }
+}
+
+fn change_recovery(accounts: Accounts, problems: Text) -> Outcome {
+    if me(accounts)?.flags & flags::HAS_PASSWORD == 0 {
+        return Err("you have no password, so there is nothing to recover. Run: user password");
+    }
+    let password = Password::ask("Your password: ", problems)?;
+    let changed = accounts.new_recovery(password.bytes());
     explain(changed.map(|(answer, recovery)| {
         show_recovery(recovery, problems);
         answer
     }))
 }
 
-fn new_password(problems: Text) -> Result<Password, &'static str> {
-    let new = Password::ask("New password (empty for none): ", problems)?;
-    let again = Password::ask("The same again: ", problems)?;
-    match new.bytes() == again.bytes() {
-        true => Ok(new),
-        false => Err("these are two different passwords, so nothing changed"),
-    }
-}
+const NEW: &str = "New password (empty for none): ";
+const MANAGERS: &str = "Whoever manages users must have a password.\n";

@@ -27,6 +27,11 @@ int minux_login_wait(const char *name);
 /* Logs in the user whose password was right. Init ends the calling program then. */
 int minux_login_enter(void);
 
+/* After that: how much of the user's home is encrypted by now, in percent. That goes on before
+ * the desktop starts if the home wasn't encrypted yet, and can take some minutes. Returns -1 if
+ * it isn't going on. */
+int minux_login_moves(void);
+
 /* Turns the computer off, or restarts it. */
 int minux_login_turn_off(void);
 int minux_login_reboot(void);

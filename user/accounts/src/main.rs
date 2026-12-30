@@ -5,9 +5,14 @@
 //! screen can only bring the right password, and the user's own programs only get here if their
 //! file of needs says so.
 //!
-//! A user with a password gets an encrypted home. The password unlocks the key for it, and
+//! A user with a password has an encrypted home. The password unlocks the key for it, and
 //! this program keeps that only until the service with the home asked for it, which is right
 //! after the login.
+//!
+//! Someone who had no password before has a home that isn't encrypted. When they choose one, it
+//! gets a key. The files move at the next login, between the right password and the desktop,
+//! because nothing uses them then. It also means that they know the password when the old files
+//! go away.
 
 #![no_std]
 #![no_main]
@@ -17,7 +22,7 @@ extern crate alloc;
 mod files;
 
 use abi::{Error, rights};
-use accounts_core::{Accounts, Attempts, Hash, Home, SALT};
+use accounts_core::{Accounts, Attempts, Home};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::num::NonZeroU32;
 use files::Disk;
@@ -26,13 +31,13 @@ use rt::{
     Endpoint, Extra, Log, Message, Received,
     accounts::{
         ADD, Action, Answer, CHECK, CONFIRM, ENTER, FOR_USER, FORGET, HERE, HOME, HOME_KEY, LIST,
-        LOG_OUT, LOGIN_SCREEN, LOGS_OUT, Listed, MAX_PASSWORD, MAY_CHANGE_PROGRAMS, NEW, Name,
-        PART, PIECE, PROGRAMS, PROMPT, REMOVE, Recovery, SAID_YES, SESSION, SET_PASSWORD, Sessions,
-        TO_LOG_OUT, TPM_COUNT, User, WAIT, flags, piece,
+        LOG_OUT, LOGIN_SCREEN, LOGS_OUT, Listed, MAX_PASSWORD, MAY_CHANGE_PROGRAMS, MOVES, NEW,
+        NEW_RECOVERY, Name, PART, PIECE, PROGRAMS, PROMPT, REMOVE, Recovery, SAID_YES, SESSION,
+        SET_PASSWORD, Sessions, TO_LOG_OUT, TPM_COUNT, User, WAIT, flags, piece,
     },
     clock,
     object::{copy, delete},
-    random, reply, reply_with,
+    reply, reply_with,
     service::{self, CALLS, EXTRAS},
     shell::{ENDPOINT, MEMORY, SESSIONS, SPACE, TPM},
     start::capability,
@@ -56,6 +61,10 @@ const MOMENT: NonZeroU32 = NonZeroU32::new(100).unwrap();
 /// How long it then waits for calls, before it asks init again.
 const PAUSE: NonZeroU32 = NonZeroU32::new(5).unwrap();
 
+/// How often this answers calls while it encrypts a home, in milliseconds. Init thinks that a
+/// service is stuck after some seconds, and the login screen shows how far it is.
+const ANSWER_EVERY: u64 = 300;
+
 /// How long a yes counts, in milliseconds. The program that waits for it goes on at once.
 const FRESH: u64 = 10_000;
 
@@ -78,7 +87,10 @@ fn run() -> Result<core::convert::Infallible, Error> {
     let tpm = capability(TPM).ok().map(|tpm| Tpm(Endpoint(tpm)));
     let mut disk = Disk::new(OWN, HOMES, CONTAINERS, PICTURES, tpm, space, memory)?;
     let accounts = match disk.read() {
-        Ok(accounts) => Some(accounts),
+        Ok(mut accounts) => {
+            disk.find_moving(&mut accounts);
+            Some(accounts)
+        }
         Err(why) => {
             let _ = LOG.line(format_args!(
                 "accounts: can't read the list of users: {why}"
@@ -104,12 +116,14 @@ fn run() -> Result<core::convert::Infallible, Error> {
         accounts,
         here: here.map(|user| user.name),
         key: None,
+        used_recovery: false,
         checked: None,
         confirmed: None,
         attempts,
         password: Password::default(),
         new: Password::default(),
         untold: false,
+        entered: false,
         logins: 0,
     };
     if service.here.is_none()
@@ -147,6 +161,10 @@ fn run() -> Result<core::convert::Infallible, Error> {
         let answer = service.answer(&request);
         // The caller may be gone.
         let _ = reply(answer);
+        if core::mem::take(&mut service.entered) {
+            // Init hears about the login after this, so nobody uses the home yet.
+            service.move_home();
+        }
         // This program goes on after the user logged out.
         rt::wipe_stack();
     }
@@ -164,6 +182,26 @@ fn hand_out(endpoint: u64) -> Result<(), Error> {
     // The caller may be gone.
     let _ = reply_with(only(Answer::Done), extra);
     delete(new)
+}
+
+/// Answers those who call while a home gets encrypted. Nobody has a desktop then, so all that
+/// anyone needs to know is how far that is.
+fn answer_meanwhile(percent: u64) {
+    // Others could call without an end.
+    for _ in 0..8 {
+        let Ok(request) = CALLS.recv_for(false, NonZeroU32::MIN) else {
+            return;
+        };
+        let answer = match (request.badge, request.message.label) {
+            (LOGIN_SCREEN, MOVES) => Message {
+                label: Answer::Done as u64,
+                words: [percent, 0, 0, 0],
+            },
+            (SESSION, HERE) => only(Answer::Unknown),
+            _ => only(Answer::NotAllowed),
+        };
+        let _ = reply(answer);
+    }
 }
 
 /// Never stays in memory after it was used.
@@ -188,6 +226,15 @@ impl Drop for Password {
     }
 }
 
+/// What a right password opened.
+#[derive(Default)]
+struct Opened {
+    /// The key for the home, if that has one. It's in a box, because moving it would leave a copy
+    /// behind.
+    key: Option<Box<Key>>,
+    used_recovery: bool,
+}
+
 struct Service {
     disk: Disk,
     /// Nothing if the list can't be read. Then nobody can log in, and nothing overwrites it.
@@ -196,9 +243,10 @@ struct Service {
     here: Option<Name>,
     /// The key for their home, if that's encrypted and nobody asked for it yet.
     key: Option<Box<Key>>,
-    /// Whose password the login screen just had, and the key for that home. It's in a box, because
-    /// moving it would leave a copy behind.
-    checked: Option<(Name, Option<Box<Key>>)>,
+    /// Whether they typed the recovery key to log in.
+    used_recovery: bool,
+    /// Whose password the login screen just had.
+    checked: Option<(Name, Opened)>,
     /// What the user said yes to in the prompt, and until when that counts.
     confirmed: Option<(Action, u64)>,
     attempts: Attempts,
@@ -206,6 +254,8 @@ struct Service {
     new: Password,
     /// Whether init has yet to hear who is there.
     untold: bool,
+    /// Whether someone logged in with the last call.
+    entered: bool,
     /// Counts the logins since this program started.
     logins: u64,
 }
@@ -213,7 +263,10 @@ struct Service {
 impl Service {
     fn user(&self) -> Option<User> {
         let account = self.accounts.as_ref()?.find(self.here.as_ref()?.as_str());
-        account.map(|account| account.user())
+        account.map(|account| User {
+            used_recovery: self.used_recovery,
+            ..account.user()
+        })
     }
 
     /// Everyone has one, also those who were there before there were any.
@@ -240,7 +293,11 @@ impl Service {
         }
         if from == PROGRAMS {
             let answer = match message.label {
-                MAY_CHANGE_PROGRAMS => self.manages(),
+                // They may have to choose a password first, but not only to ask this.
+                MAY_CHANGE_PROGRAMS => match self.may_manage() {
+                    Err(Answer::SetPasswordFirst) => Ok(()),
+                    answer => answer,
+                },
                 SAID_YES => self.changes_programs(message.words),
                 _ => Err(Answer::NotAllowed),
             };
@@ -290,6 +347,7 @@ impl Service {
         let with_recovery = match (message.label, from) {
             (SET_PASSWORD, FOR_USER) => Some(self.set_password(&password, &new)),
             (ADD, FOR_USER) => Some(self.add(name.as_str(), &new, flags)),
+            (NEW_RECOVERY, FOR_USER) => Some(self.new_recovery(&password)),
             _ => None,
         };
         if let Some(result) = with_recovery {
@@ -364,8 +422,9 @@ impl Service {
             (flags::ENCRYPTED, account.is_encrypted()),
             (
                 flags::HAS_TPM,
-                account.is_encrypted() && self.disk.needs_tpm(&account.name),
+                account.has_key() && self.disk.needs_tpm(&account.name, account.home),
             ),
+            (flags::WILL_ENCRYPT, account.home == Home::Moving),
             (flags::IS_HERE, self.here == Some(user.name)),
         ] {
             flags |= if is { flag } else { 0 };
@@ -375,23 +434,26 @@ impl Service {
 
     fn check(&mut self, name: Name, password: &Password) -> Result<(), Answer> {
         self.checked = None;
-        let key = self.is_user(name, password)?;
-        self.checked = Some((name, key));
+        let opened = self.is_user(name, password)?;
+        self.checked = Some((name, opened));
         Ok(())
     }
 
     /// The only place that decides whether someone is this user. All who ask share the same
-    /// limit, and none of them learns how this knows. Returns the key for the home if that's
-    /// encrypted, because there it's the key that knows.
-    fn is_user(&mut self, name: Name, password: &Password) -> Result<Option<Box<Key>>, Answer> {
+    /// limit, and none of them learns how this knows. Returns the key for the home if that has
+    /// one, because there it's the key that knows.
+    fn is_user(&mut self, name: Name, password: &Password) -> Result<Opened, Answer> {
         let accounts = self.accounts.as_ref().ok_or(Answer::Unknown)?;
         let account = accounts.find(name.as_str()).ok_or(Answer::Unknown)?;
         self.may_try(name)?;
-        let key = if account.is_encrypted() {
-            let key = self.disk.unlock(name.as_str(), &password.0);
-            key.map(|key| Some(Box::new(key)))
+        let key = if account.has_key() {
+            let opened = self.disk.unlock(name.as_str(), account.home, &password.0);
+            opened.map(|(key, used_recovery)| Opened {
+                key: Some(Box::new(key)),
+                used_recovery,
+            })
         } else if account.lets_in(&password.0) {
-            Ok(None)
+            Ok(Opened::default())
         } else {
             Err(Problem::WrongPassword)
         };
@@ -487,16 +549,13 @@ impl Service {
         }
     }
 
-    fn manages(&self) -> Result<(), Answer> {
+    fn may_manage(&self) -> Result<(), Answer> {
         let accounts = self.accounts.as_ref().ok_or(Answer::NotAllowed)?;
-        match accounts.manages(&self.caller()?) {
-            true => Ok(()),
-            false => Err(Answer::NotAllowed),
-        }
+        accounts.may_manage(&self.caller()?)
     }
 
     fn changes_programs(&mut self, words: [u64; 4]) -> Result<(), Answer> {
-        self.manages()?;
+        self.may_manage()?;
         match Action::from_words(words) {
             Some(action @ Action::Program { .. }) => self.needs_yes(action),
             _ => Err(Answer::BadName),
@@ -507,18 +566,81 @@ impl Service {
         if self.here.is_some() {
             return Err(Answer::NotAllowed);
         }
-        let (name, key) = self.checked.take().ok_or(Answer::NotAllowed)?;
+        let (name, opened) = self.checked.take().ok_or(Answer::NotAllowed)?;
         self.here = Some(name);
-        self.key = key;
+        self.key = opened.key;
+        self.used_recovery = opened.used_recovery;
+        self.entered = true;
         self.untold = true;
         self.logins += 1;
         Ok(())
+    }
+
+    /// Encrypts the home of the user who just logged in, if that's due. Whatever goes wrong, they
+    /// get the home that has all their files.
+    fn move_home(&mut self) {
+        let (Some(name), Some(accounts)) = (self.here, &self.accounts) else {
+            return;
+        };
+        let Some(home) = accounts.find(name.as_str()).map(|account| account.home) else {
+            return;
+        };
+        let (mut last, mut said) = (0, u64::MAX);
+        let name = name.as_str();
+        let mut on_the_way = |percent| {
+            if clock() - last >= ANSWER_EVERY {
+                answer_meanwhile(percent);
+                last = clock();
+            }
+            let tenth = percent / 10;
+            if said != tenth {
+                said = tenth;
+                let _ = LOG.line(format_args!("accounts: {percent}% of the home of {name}"));
+            }
+        };
+        match home {
+            Home::Plain => return,
+            Home::Moving => {
+                // Nobody gets this key unless the home is really in the container.
+                let Some(key) = self.key.take() else {
+                    return;
+                };
+                let _ = LOG.line(format_args!("accounts: encrypting the home of {name}"));
+                let moved = self.disk.move_home(name, &key, &mut on_the_way);
+                let moved = moved.map_err(|problem| not_saved("encrypt a home", problem));
+                let moved = moved.and_then(|()| {
+                    let changed = self.change(|all| all.set_home(name, Home::Encrypted));
+                    if changed.is_err()
+                        && let Err(problem) = self.disk.take_back(name)
+                    {
+                        not_saved("remove the copy of a home", problem);
+                    }
+                    changed
+                });
+                if moved.is_err() {
+                    return;
+                }
+                self.key = Some(key);
+                let _ = LOG.line(format_args!("accounts: the home of {name} is encrypted"));
+            }
+            Home::Encrypted if !self.disk.has_header(name) => return,
+            Home::Encrypted => {}
+        }
+        match self.disk.remove_old(name, &mut on_the_way) {
+            Ok(()) => {
+                let _ = LOG.line(format_args!("accounts: removed the old files of {name}"));
+            }
+            Err(problem) => {
+                not_saved("remove the old files", problem);
+            }
+        }
     }
 
     fn log_out(&mut self) -> Result<(), Answer> {
         self.here.take().ok_or(Answer::NotAllowed)?;
         self.checked = None;
         self.key = None;
+        self.used_recovery = false;
         self.confirmed = None;
         self.untold = true;
         Ok(())
@@ -546,25 +668,57 @@ impl Service {
         Ok(())
     }
 
-    /// Returns the recovery key if there is a new one, and so does `add`.
+    /// Returns the recovery key if there is a new one, and so do the next two.
     fn set_password(&mut self, old: &Password, new: &Password) -> Result<Option<Recovery>, Answer> {
         let who = self.caller()?;
         let accounts = self.accounts.as_ref().ok_or(Answer::NotSaved)?;
         let account = accounts.find(&who).ok_or(Answer::Unknown)?;
-        let is_encrypted = account.is_encrypted();
-        if is_encrypted && new.0.is_empty() {
+        let home = account.home;
+        let is_none = new.0.is_empty();
+        if is_none && (account.has_key() || account.manages) {
             return Err(Answer::NeedsPassword);
         }
         self.is_user(Name::new(&who), old)?;
-        if is_encrypted {
-            // The list says nothing about this password.
-            let changed = self.disk.change_password(&who, &old.0, &new.0);
-            return changed.map_err(|problem| not_changed("change the password", problem));
+        let recovery = match home {
+            Home::Plain if is_none => {
+                self.change(|accounts| accounts.set_password(&who, None))?;
+                None
+            }
+            Home::Plain => {
+                let made = self.disk.prepare_move(&who, &new.0);
+                let made = made.map_err(|problem| not_changed("make a key", problem))?;
+                self.will_move(&who)?;
+                Some(made)
+            }
+            Home::Moving | Home::Encrypted => {
+                // The list says nothing about this password.
+                let changed = self.disk.change_password(&who, home, &old.0, &new.0);
+                changed.map_err(|problem| not_changed("change the password", problem))?
+            }
+        };
+        // Now they know one.
+        self.used_recovery = false;
+        Ok(recovery)
+    }
+
+    /// The disk already says so, and this is what this program goes by.
+    fn will_move(&mut self, who: &str) -> Result<(), Answer> {
+        let accounts = self.accounts.as_mut().ok_or(Answer::NotSaved)?;
+        accounts.set_home(who, Home::Moving)
+    }
+
+    fn new_recovery(&mut self, password: &Password) -> Result<Option<Recovery>, Answer> {
+        let who = self.caller()?;
+        let accounts = self.accounts.as_ref().ok_or(Answer::NotSaved)?;
+        let account = accounts.find(&who).ok_or(Answer::Unknown)?;
+        if !account.has_key() {
+            return Err(Answer::NeedsPassword);
         }
-        let hash = hash(new)?;
-        // This home was there before anyone chose a password, and stays as it is.
-        self.change(|accounts| accounts.set_password(&who, hash))?;
-        Ok(None)
+        let home = account.home;
+        self.is_user(Name::new(&who), password)?;
+        let made = self.disk.change_recovery(&who, home, &password.0);
+        let made = made.map_err(|problem| not_changed("change the recovery key", problem))?;
+        Ok(Some(made))
     }
 
     fn add(
@@ -576,6 +730,9 @@ impl Service {
         let who = self.caller()?;
         let accounts = self.accounts.as_ref().ok_or(Answer::NotSaved)?;
         accounts.may_add(&who, name)?;
+        if flags & flags::MANAGES != 0 && password.0.is_empty() {
+            return Err(Answer::NeedsPassword);
+        }
         let (is_plain, is_encrypted) = (self.disk.has_home(name), self.disk.has_container(name));
         let has_home = is_plain || is_encrypted;
         if has_home && flags & flags::WITH_HOME == 0 {
@@ -586,33 +743,35 @@ impl Service {
             what: ADD,
             flags,
         })?;
-        let home = match is_encrypted || !is_plain && !password.0.is_empty() {
-            true => Home::Encrypted,
-            false => Home::Plain,
+        let home = match (is_encrypted, is_plain) {
+            (true, _) => Home::Encrypted,
+            (_, _) if password.0.is_empty() => Home::Plain,
+            (_, true) => Home::Moving,
+            (_, false) => Home::Encrypted,
         };
-        let hash = match home {
-            Home::Plain => hash(password)?,
-            Home::Encrypted => None,
-        };
-        let mut recovery = None;
-        if is_encrypted {
+        let recovery = if is_encrypted {
             // Whoever takes it over must know the password.
             self.may_try(Name::new(name))?;
-            let opened = self.disk.unlock(name, &password.0).map(|_key| ());
+            let opened = self.disk.unlock(name, home, &password.0).map(|_key| ());
             self.count(Name::new(name), opened)?;
-        } else if !has_home {
+            None
+        } else {
             let made = match home {
-                Home::Encrypted => self.disk.make_container(name, &password.0),
+                Home::Encrypted => self.disk.make_container(name, &password.0).map(Some),
+                Home::Moving => self.disk.prepare_move(name, &password.0).map(Some),
+                Home::Plain if is_plain => Ok(None),
                 Home::Plain => match self.disk.make_home(name) {
                     Ok(()) => Ok(None),
                     Err(_) => Err(Problem::Broken),
                 },
             };
-            recovery = made.map_err(|problem| not_changed("make a home", problem))?;
-        }
+            made.map_err(|problem| not_changed("make a home", problem))?
+        };
         let manages = flags & flags::MANAGES != 0;
-        let added = self.change(|accounts| accounts.add(&who, name, manages, home, hash));
-        if added.is_err() && !has_home {
+        let added = self.change(|accounts| accounts.add(&who, name, manages, home, None));
+        if added.is_err() && home == Home::Moving {
+            let _ = self.disk.cancel_move(name);
+        } else if added.is_err() && !has_home {
             let _ = self.remove_home(name, home);
         }
         if added.is_ok() {
@@ -623,8 +782,8 @@ impl Service {
 
     fn remove_home(&mut self, name: &str, home: Home) -> Result<(), Answer> {
         let removed = match home {
-            Home::Plain if !self.disk.has_home(name) => Ok(()),
-            Home::Plain => self.disk.remove_home(name).map_err(|_| Problem::Broken),
+            Home::Plain | Home::Moving if !self.disk.has_home(name) => Ok(()),
+            Home::Plain | Home::Moving => self.disk.remove_home(name).map_err(|_| Problem::Broken),
             Home::Encrypted => self.disk.remove_container(name),
         };
         removed.map_err(|problem| {
@@ -648,6 +807,18 @@ impl Service {
         self.change(|accounts| accounts.remove(&who, name).map(|_| ()))?;
         self.forget_attempts(who_goes);
         self.disk.remove_picture(name);
+        let ended = match home {
+            Home::Moving => self.disk.cancel_move(name),
+            Home::Encrypted if self.disk.has_header(name) => {
+                self.disk.remove_old(name, &mut |_| {})
+            }
+            Home::Plain | Home::Encrypted => Ok(()),
+        };
+        if let Err(problem) = ended {
+            // The next user with this name must not get what is left.
+            not_saved("remove the old files", problem);
+            return Err(Answer::HomeStays);
+        }
         match flags & flags::WITH_HOME {
             0 => Ok(()),
             _ => self.remove_home(name, home),
@@ -655,10 +826,11 @@ impl Service {
     }
 }
 
-/// The same as `not_saved`, unless it was the TPM that refused.
+/// The same as `not_saved`, unless the TPM refused or the disk is too full.
 fn not_changed(what: &str, problem: Problem) -> Answer {
     match (not_saved(what, problem), problem) {
         (_, Problem::TooOften) => Answer::TooOften,
+        (_, Problem::Full) => Answer::NoRoom,
         (answer, _) => answer,
     }
 }
@@ -667,19 +839,6 @@ fn not_changed(what: &str, problem: Problem) -> Answer {
 fn not_saved(what: &str, problem: Problem) -> Answer {
     let _ = LOG.line(format_args!("accounts: can't {what}: {problem:?}"));
     Answer::NotSaved
-}
-
-fn hash(password: &Password) -> Result<Option<Hash>, Answer> {
-    if password.0.is_empty() {
-        return Ok(None);
-    }
-    let mut salt = [0; SALT];
-    let has_salt = random::fill(&mut salt).is_ok();
-    let hash = has_salt.then(|| Hash::new(&password.0, &salt)).flatten();
-    if hash.is_none() {
-        let _ = LOG.line(format_args!("accounts: no random numbers or no memory"));
-    }
-    Ok(Some(hash.ok_or(Answer::NotSaved)?))
 }
 
 fn only(answer: Answer) -> Message {

@@ -2136,6 +2136,25 @@ pub const WITH_ENCRYPTED_HOME: &[Service] = &[
     TPM_DRIVER,
 ];
 
+/// The first user gets a password, and with that an encrypted home.
+pub const WITH_MOVING_HOME: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    FILE_SERVICE_ON_DISK,
+    MEMORY_SERVICE,
+    ACCOUNTS_SERVICE,
+    HOME_SERVICE,
+    Service {
+        argument: 4,
+        ..HOME_LOGIN
+    },
+    Service {
+        argument: 3,
+        ..HOME_USER
+    },
+    TPM_DRIVER,
+];
+
 /// The encrypted home can't start, because its service has too little memory.
 pub const WITH_CRAMPED_HOME: &[Service] = &[
     NAME_SERVER,

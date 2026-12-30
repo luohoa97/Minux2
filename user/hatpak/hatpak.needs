@@ -15,9 +15,8 @@ permissions
 # yes from the user.
 directory /var/lib/hatpak read
 hatpaks
-# How the user says that: with their password, or to the system if they have none.
+# How the user says that: with their password.
 accounts
-confirm
 # Only to see which names the system uses.
 directory /usr/bin
 arguments hatpak: text read

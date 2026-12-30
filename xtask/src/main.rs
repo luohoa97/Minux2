@@ -5722,6 +5722,40 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // The power goes out again and again while a home gets encrypted. All files are there in
+        // the end, and nothing of them stays on the disk that anyone could read.
+        name: "home-moves",
+        options: "exit argument=74",
+        exit: 0,
+        output: &[
+            "home-demo: set a password",
+            "accounts: encrypting the home of me",
+            "accounts: the home of me is encrypted",
+            "accounts: removed the old files of me",
+            "home: opened the one of me",
+            "home-demo: all files are encrypted",
+        ],
+        steps: &[
+            Log("accounts: 10% of the home of me"),
+            Reset,
+            Log("accounts: 40% of the home of me"),
+            Reset,
+            Log("accounts: 80% of the home of me"),
+            Reset,
+            Log("accounts: the home of me is encrypted"),
+            Reset,
+            Log("home-demo: all files are encrypted"),
+            Quit,
+        ],
+        reboots: true,
+        slow: true,
+        disk: true,
+        crashes_disk: true,
+        tpm: true,
+        hidden: &["nobody else reads this", "battery staple"],
+        ..Test::DEFAULT
+    },
+    Test {
         // The user hears about it at the login screen, and isn't stuck without a desktop.
         name: "home-cannot-start",
         options: "exit argument=72",

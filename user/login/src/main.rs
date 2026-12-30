@@ -162,6 +162,13 @@ extern "C" fn login_enter() {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn login_moves() -> c_int {
+    let moves = with(|screen| screen.accounts.moves());
+    let percent = moves.ok().flatten().map(c_int::try_from);
+    percent.and_then(Result::ok).unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn login_turn_off() {
     if let Ok(init) = capability(POWER) {
         let _ = power(Endpoint(init), POWER_OFF);
