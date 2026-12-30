@@ -1,0 +1,12 @@
+[package]
+name = "portal-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bus-core = { path = "../../bus/core" }
+
+[lints]
+workspace = true

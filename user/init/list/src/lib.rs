@@ -32,8 +32,8 @@
 //!
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
-//! `ask-for-files`, `bus RULES`, `restart`, `stop`, `power`, `accounts`, `log-in`, `confirm`,
-//! `sessions`, `home-key`, `file NAME`,
+//! `ask-for-files`, `ask-for-others`, `bus RULES`, `restart`, `stop`, `power`, `accounts`,
+//! `log-in`, `confirm`, `log-out`, `sessions`, `home-key`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading; in a service with `user`, a path
 //! can be `~` or start with `~/`, for the user's home), `network RULES`,
 //! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`, `gpu SERVICE`,
@@ -166,13 +166,16 @@ pub enum Extra<'a> {
     /// directory gets made.
     Directory(&'a str, u8),
     /// Lets the program ask the service for accounts to change something for the user who is
-    /// logged in. It must use the role "accounts", and so must the next two.
+    /// logged in. It must use the role "accounts", and so must the next three.
     Accounts,
     /// Lets the program log someone in who knows the password.
     LogIn,
     /// Lets the program tell the service for accounts that the user confirmed something. That
     /// one still checks that it was them.
     Confirm,
+    /// Lets the program log the user out, and ask who that is. Unlike with [`Self::Accounts`],
+    /// that's all.
+    LogOut,
     /// Lets the program tell init who is logged in. Only one may have it.
     Sessions,
     /// Lets the program ask the service for accounts for the key of the user's encrypted home.
@@ -208,6 +211,9 @@ pub enum Extra<'a> {
     /// Lets the program itself ask the user for a file, like a line `picker` in a file of
     /// needs. It must use the role "picker".
     AskForFiles,
+    /// Lets the program ask the user for files that other programs get. That's for the portal,
+    /// see `rt::picker::ASK_FOR`. It must use the role "picker".
+    AskForOthers,
     /// Lets the program open windows, as if a shell had started it: it finds the compositor
     /// on its start page, and never says that it's ready. It must use the role
     /// "compositor".

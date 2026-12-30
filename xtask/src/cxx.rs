@@ -1,14 +1,16 @@
 //! Builds the C++ library that programs link to: libc++ from LLVM, with its parts for
 //! exceptions. All of it ends up in one archive.
 
-use crate::{Result, check, root};
-use build_c::clang::tool;
-use sha2::{Digest, Sha256};
+use crate::{Result, check, qt, root};
+use build_c::{
+    clang::tool,
+    record::{self, Headers, Record},
+};
 use std::{
     fs, io,
     path::{Path, PathBuf},
     process::Command,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::Mutex,
     thread,
 };
 
@@ -38,36 +40,14 @@ pub fn add(sysroot: &Path) -> Result<()> {
     }
     crate::sysroot::copy(&ours.join("config"), &headers)?;
 
-    let settings = sysroot.join("etc/x86_64-unknown-minux.cfg");
-    let mut hash = Sha256::new();
-    hash.update(
-        Command::new(tool("clang"))
-            .arg("--version")
-            .output()?
-            .stdout,
-    );
-    hash.update(include_bytes!("cxx.rs"));
-    hash.update(fs::read(&settings)?);
-    for file in files(&source)?
-        .into_iter()
-        .chain(files(&sysroot.join("include"))?)
-    {
-        hash.update(file.to_string_lossy().as_bytes());
-        hash.update(fs::read(file)?);
-    }
-    let hash = format!("{:x}", hash.finalize());
+    // The compiler reads these from a place where only what changed gets a new time.
     let built = root().join("target/cxx");
-    let archive = built.join("libc++.a");
-    let made_from = built.join("made-from");
-    if fs::read_to_string(&made_from).ok().as_ref() != Some(&hash) || !archive.exists() {
-        if built.exists() {
-            fs::remove_dir_all(&built)?;
-        }
-        fs::create_dir_all(&built)?;
-        println!("Building the C++ library");
-        build(&source, &settings, &built, &archive)?;
-        fs::write(made_from, hash)?;
+    let stable = built.join("sysroot");
+    for name in ["etc", "include"] {
+        qt::update_sysroot(&sysroot.join(name), &stable.join(name))?;
     }
+    let archive = built.join("libc++.a");
+    build(&source, &stable.join("etc"), &built, &archive)?;
     fs::copy(archive, sysroot.join("lib/libc++.a"))?;
     for part in PARTS {
         // An archive without files.
@@ -76,7 +56,9 @@ pub fn add(sysroot: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build(source: &Path, settings: &Path, built: &Path, archive: &Path) -> Result<()> {
+/// Compiles what changed since the last time. `etc` has the settings for the compiler.
+fn build(source: &Path, etc: &Path, built: &Path, archive: &Path) -> Result<()> {
+    let settings = etc.join("x86_64-unknown-minux.cfg");
     let mut all: Vec<PathBuf> = UNWIND
         .iter()
         .map(|file| source.join("libunwind/src").join(file))
@@ -87,42 +69,73 @@ fn build(source: &Path, settings: &Path, built: &Path, archive: &Path) -> Result
                 && !LEFT_OUT.iter().any(|left_out| file.ends_with(left_out))
         }));
     }
-    let objects: Vec<PathBuf> = (0..all.len())
-        .map(|i| built.join(format!("{i}.o")))
-        .collect();
-    let next = AtomicUsize::new(0);
-    let work = || {
-        while let Some((file, object)) = {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            all.get(i).zip(objects.get(i))
-        } {
-            let mut command = compiler(source, settings, file);
-            command.arg("-c").arg(file).arg("-o").arg(object);
-            check(&mut command).map_err(|error| error.to_string())?;
+    let mut version = Command::new(tool("clang"))
+        .arg("--version")
+        .output()?
+        .stdout;
+    version.extend(fs::read(&settings)?);
+    let setup = record::setup(&version, &[]);
+    // As the settings name it.
+    let headers = Headers::new(etc.join("../include"), built.join("headers"));
+    let mut objects = Vec::new();
+    let mut old = Vec::new();
+    for file in &all {
+        let command = compiler(source, &settings, file);
+        let arguments = command.get_args().chain([file.as_os_str()]);
+        let arguments: Vec<_> = arguments
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        let record = Record::new(&setup, &arguments);
+        let object = built.join(format!("{}.o", record.id()));
+        if record.up_to_date(&object, &headers).is_none() {
+            old.push((command, file, record, object.clone()));
         }
-        Ok(())
+        objects.push(object);
+    }
+    if old.is_empty() && archive.exists() {
+        return Ok(());
+    }
+    println!(
+        "Building the C++ library, {} of {} files",
+        old.len(),
+        all.len()
+    );
+    let next = Mutex::new(old.into_iter());
+    let work = || {
+        loop {
+            let one = next.lock().map_err(|error| error.to_string())?.next();
+            let Some((mut command, file, record, object)) = one else {
+                return Ok::<_, String>(());
+            };
+            record.compile(&object, &headers, |list| {
+                command.arg("-c").arg(file).arg("-o").arg(&object);
+                command.arg("-MD").arg("-MF").arg(list);
+                let file = file.display();
+                assert!(check(&mut command).is_ok(), "can't compile {file}");
+            });
+        }
     };
     thread::scope(|scope| {
         let workers: Vec<_> = (0..thread::available_parallelism()?.get())
             .map(|_| scope.spawn(work))
             .collect();
         for worker in workers {
-            let result: std::result::Result<(), String> =
-                worker.join().map_err(|_| "a worker panicked")?;
-            result?;
+            worker
+                .join()
+                .map_err(|_| "the C++ library doesn't compile")??;
         }
         Result::Ok(())
     })?;
+    // It would keep files that are gone, and be there although this stopped halfway.
+    if archive.exists() {
+        fs::remove_file(archive)?;
+    }
     check(
         Command::new(tool("llvm-ar"))
             .arg("crs")
             .arg(archive)
             .args(&objects),
-    )?;
-    for object in objects {
-        fs::remove_file(object)?;
-    }
-    Ok(())
+    )
 }
 
 /// The compiler with the options for one file.

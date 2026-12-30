@@ -728,11 +728,22 @@ fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Re
     }
 }
 
+/// What [`start_program`] gives a program besides its name.
+#[derive(Clone, Copy)]
+pub enum With<'a> {
+    Nothing,
+    /// A name and a grant for it. That's the program's only argument, and it gets as much of it as
+    /// its needs say for an argument.
+    File(&'a str, Endpoint),
+    /// The path where it starts. It gets no right to that.
+    Directory(&'a str),
+}
+
 /// Why [`start_program`] started nothing.
 pub enum NotStarted {
     /// No installed program with a window has this name.
     Unknown,
-    /// Its needs don't say that it opens files.
+    /// Its needs don't say that it opens files, or give it files of the directory it starts in.
     TakesNoFile,
     /// The number is an error of C.
     Failed(i32),
@@ -741,14 +752,7 @@ pub enum NotStarted {
 /// Starts an installed program that opens windows, for someone who only knows its name. It
 /// has no terminal. `more` is for its environment, as `NAME=value`. Programs of
 /// the system come before those that the user installed.
-///
-/// Its only argument is the file, if there is one: a name and a grant for it. The program gets as
-/// much of that as its needs say for an argument.
-pub fn start_program(
-    name: &str,
-    more: &[String],
-    file: Option<(&str, Endpoint)>,
-) -> Result<(), NotStarted> {
+pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotStarted> {
     let _lock = hold();
     let path = [b"/", PROGRAMS, name.as_bytes()].concat();
     let path = Name::new(&path).map_err(|_| NotStarted::Unknown)?;
@@ -760,8 +764,21 @@ pub fn start_program(
     let Some(Ok(needs)) = needs.filter(|needs| matches!(needs, Ok(needs) if needs.window)) else {
         return Err(NotStarted::Unknown);
     };
+    let mut directory = Name::current();
+    if let With::Directory(path) = with {
+        directory = Name::new(path.as_bytes()).map_err(|why| NotStarted::Failed(why as i32))?;
+        // Whoever asked may not have this directory, so the program must not get it that way.
+        let mut takes = false;
+        needs.files_in(&[name], |_, _| takes = true);
+        if takes {
+            return Err(NotStarted::TakesNoFile);
+        }
+    }
     // The same place as for files from the picker.
-    let file = file.map(|(name, grant)| (alloc::format!("/picked/given/{name}"), grant));
+    let file = match with {
+        With::File(name, grant) => Some((alloc::format!("/picked/given/{name}"), grant)),
+        _ => None,
+    };
     let mut arguments = Vec::from([String::from(name)]);
     arguments.extend(file.iter().map(|(path, _)| path.clone()));
     if file.is_some() {
@@ -784,7 +801,7 @@ pub fn start_program(
             .chain(more.iter().map(String::as_str))
             .collect(),
         files: (0..3).map(|number| (number, nothing.clone())).collect(),
-        directory: Name::current(),
+        directory,
         group: Some(0),
         unknown: None,
         terminal: None,
@@ -1097,28 +1114,12 @@ fn start_in(
     {
         give(GPU, gpu, rights::SEND)?;
     }
-    let on_bus: Vec<_> = needs.names_on_bus().collect();
-    let on_bus = on_bus.join("\n");
-    // A shell gets what this one may do there, to hand on.
-    if (needs.bus || needs.shell)
-        && let Ok(own) = start::capability(BUS)
-        // It can say best itself that it has none.
-        && let Ok(connection) =
-            bus::introduce(Endpoint(own), (!needs.shell).then_some(&*on_bus), supply)
-    {
-        let result = give(BUS, connection, rights::SEND | rights::GRANT);
-        let _ = delete(connection);
-        result?;
-    }
-    if needs.launcher
-        && let Some(Endpoint(launcher)) = LAUNCHER_TO_SHARE.with(|shared| *shared)
-    {
-        give(LAUNCHER, launcher, rights::SEND)?;
-    }
+    // The portal on the bus asks the picker by this number.
+    let mut number = None;
     if needs.picker
         && let Ok(picker) = start::capability(PICKER)
         // Without one, the program can say best what it misses.
-        && let Ok(connection) = picker::introduce(
+        && let Ok((connection, its)) = picker::introduce(
             Endpoint(picker),
             &program_in(command),
             needs.picker_only_reads,
@@ -1132,6 +1133,25 @@ fn start_in(
         let result = give(name, connection, rights::SEND);
         let _ = delete(connection);
         result?;
+        number = Some(its);
+    }
+    let on_bus: Vec<_> = needs.names_on_bus().collect();
+    let on_bus = on_bus.join("\n");
+    // A shell gets what this one may do there, to hand on.
+    if (needs.bus || needs.shell)
+        && let Ok(own) = start::capability(BUS)
+        // It can say best itself that it has none.
+        && let Ok(connection) =
+            bus::introduce(Endpoint(own), (!needs.shell).then_some(&*on_bus), number, supply)
+    {
+        let result = give(BUS, connection, rights::SEND | rights::GRANT);
+        let _ = delete(connection);
+        result?;
+    }
+    if needs.launcher
+        && let Some(Endpoint(launcher)) = LAUNCHER_TO_SHARE.with(|shared| *shared)
+    {
+        give(LAUNCHER, launcher, rights::SEND)?;
     }
     for (name, needed, purpose) in [
         (PERMISSIONS, needs.permissions, permissions::TO_MANAGE),
@@ -1882,6 +1902,38 @@ unsafe extern "C" fn launch_with_file(name: *const c_char, path: *const c_char) 
     let result = launcher::open_file(launcher, name, grant, file.unwrap_or_default());
     let _ = delete(grant.0);
     match result {
+        Ok(Answer::Started) => 0,
+        Ok(Answer::Unknown) => set_errno(Failure::NotFound as i32),
+        Ok(Answer::TakesNoFile) => set_errno(ENOTSUP),
+        _ => set_errno(Failure::TryAgain as i32),
+    }
+}
+
+/// # Safety
+/// `name` and `path` must be C strings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn launch_in_directory(name: *const c_char, path: *const c_char) -> i32 {
+    let _lock = hold();
+    let Some(launcher) = launcher() else {
+        return set_errno(ENOSYS);
+    };
+    // SAFETY: the caller guarantees it.
+    let (name, path) = unsafe { (CStr::from_ptr(name), CStr::from_ptr(path)) };
+    let Ok(name) = name.to_str() else {
+        return set_errno(EILSEQ);
+    };
+    let path = match Name::current().join(path.to_bytes()) {
+        Ok(path) => path,
+        Err(why) => return set_errno(why as i32),
+    };
+    // The launcher doesn't say whether it's there, since not everyone who asks may know.
+    match crate::status::status_of(&path) {
+        Ok(status) if status.is_directory() => {}
+        Ok(_) => return set_errno(Failure::NotDirectory as i32),
+        Err(why) => return set_errno(why as i32),
+    }
+    let path = [b"/", path.get()].concat();
+    match launcher::open_in(launcher, name, &path) {
         Ok(Answer::Started) => 0,
         Ok(Answer::Unknown) => set_errno(Failure::NotFound as i32),
         Ok(Answer::TakesNoFile) => set_errno(ENOTSUP),
