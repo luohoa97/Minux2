@@ -233,6 +233,23 @@ impl Files {
         }
     }
 
+    /// Gets memory with pages of a file in `/usr` that all programs share. See [`PAGES`].
+    /// Returns a new handle for the region, and how many pages there are.
+    pub fn pages(&mut self, file: Open, first: u64) -> Result<(u64, u64), Failure> {
+        let message = Message {
+            label: PAGES,
+            words: [file.0, first, 0, 0],
+        };
+        let extra = Extra {
+            send: None,
+            accept: true,
+        };
+        let reply = self.connection.call_with(message, extra)?;
+        let [count, ..] = check(reply.message)?;
+        // There was no free handle for it.
+        Ok((reply.capability.ok_or(Failure::NoSpace)?, count))
+    }
+
     /// Writes at `offset`, or at the end of the file with [`END`]. The file grows
     /// as needed. Returns how many bytes it wrote, which is less only if memory
     /// ran out, and where they end.
@@ -460,6 +477,11 @@ impl Services {
     pub fn read(&mut self, file: Open, offset: u64, to: &mut [u8]) -> Result<usize, Failure> {
         let (files, file) = self.of(file)?;
         files.read(file, offset, to)
+    }
+
+    pub fn pages(&mut self, file: Open, first: u64) -> Result<(u64, u64), Failure> {
+        let (files, file) = self.of(file)?;
+        files.pages(file, first)
     }
 
     pub fn write(&mut self, file: Open, offset: u64, from: &[u8]) -> Result<(usize, u64), Failure> {

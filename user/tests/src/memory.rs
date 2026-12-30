@@ -7,8 +7,8 @@ use rt::{
     loader::{Child, WINDOW, read_shared, write_shared},
     object::{
         Status, acknowledge, bind, copy, copy_to, delete, frame_address, make, make_region, map,
-        map_registers, map_table, move_pages, narrow, port_read, port_read_32, port_write,
-        port_write_16, port_write_32, protect, region_at, reset, status, unmap, watch,
+        map_region, map_registers, map_table, move_pages, narrow, port_read, port_read_32,
+        port_write, port_write_16, port_write_32, protect, region_at, reset, status, unmap, watch,
     },
     syscall,
 };
@@ -80,6 +80,7 @@ pub fn regions(t: &mut Tests) {
     check(reset(region), Err(Error::InUse));
     // SAFETY: as above.
     ok(unsafe { unmap(init::SPACE, WINDOW) });
+    shared_regions(region, read_only, frame);
     let inner = ok(make_region(region, 4));
     let nested = ok(make(inner, kind::NOTIFICATION));
     // The frame is at 1, and this region after it.
@@ -127,6 +128,49 @@ pub fn regions(t: &mut Tests) {
     ok(reset(outside));
     ok(reset(memory));
     log!("old handles are dead");
+}
+
+/// The right to read a region is enough to read its frames, and for nothing else. The first
+/// object in `region` must be `frame`, which starts with a secret.
+fn shared_regions(region: u64, read_only: u64, frame: u64) {
+    // SAFETY: the window is free, and nothing refers to the memory.
+    let try_map = |region, address, first, count, access| unsafe {
+        map_region(init::SPACE, region, address, first, count, access)
+    };
+    ok(try_map(read_only, WINDOW, 1, 1, access::READ));
+    // SAFETY: it's mapped, and nobody writes to it meanwhile.
+    let text = unsafe { (WINDOW as *const [u8; 6]).read_volatile() };
+    check(&text, b"secret");
+    // SAFETY: this must fail.
+    let error = unsafe { protect(init::SPACE, WINDOW, 1, access::READ_WRITE) };
+    check(error, Err(Error::MissingRight));
+    let error = try_map(read_only, WINDOW, 1, 1, access::READ);
+    check(error, Err(Error::AlreadyMapped));
+    check(reset(region), Err(Error::InUse));
+    // SAFETY: nothing refers to it.
+    ok(unsafe { unmap(init::SPACE, WINDOW) });
+
+    let nothing = ok(copy(region, 0, 0));
+    for (region, first, count, access, error) in [
+        (nothing, 1, 1, access::READ, Error::MissingRight),
+        (frame, 1, 1, access::READ, Error::BadHandle),
+        (region, 1, 1, access::READ_WRITE, Error::BadArgument),
+        (region, 1, 1, access::NONE, Error::BadArgument),
+        (region, 0, 1, access::READ, Error::BadArgument),
+        (region, 2, 1, access::READ, Error::BadArgument),
+        // One of the two isn't there, so none gets mapped.
+        (region, 1, 2, access::READ, Error::BadArgument),
+        (region, u64::MAX, 1, access::READ, Error::BadArgument),
+        (region, 1, 0, access::READ, Error::BadArgument),
+        (region, 1, u64::MAX, access::READ, Error::BadArgument),
+    ] {
+        let result = try_map(region, WINDOW, first, count, access);
+        check(result, Err(error));
+    }
+    // SAFETY: this must fail.
+    let error = unsafe { unmap(init::SPACE, WINDOW) };
+    check(error, Err(Error::BadArgument));
+    ok(delete(nothing));
 }
 
 pub fn mappings(t: &mut Tests) {

@@ -247,6 +247,34 @@ impl Kernel {
         self.objects.map(self.tables(), space, page, what)
     }
 
+    /// Maps some of the frames in a region, only to read or execute.
+    pub fn map_region(
+        &mut self,
+        space: ObjectId,
+        region: ObjectId,
+        start: u64,
+        first: u64,
+        count: u64,
+        access: Access,
+    ) -> Result<(), Error> {
+        let first = u32::try_from(first).map_err(|_| Error::BadArgument)? as usize;
+        let what = |objects: &Objects, i| {
+            let what = objects.mappable_in(region, first + i, access);
+            what.ok_or(Error::BadArgument)
+        };
+        for (i, page) in pages(start, count)?.enumerate() {
+            what(&self.objects, i)?;
+            let space = self.objects.space(self.tables(), space);
+            space.is_free(page).map_err(map_error)?;
+        }
+        for (i, page) in pages(start, count)?.enumerate() {
+            // This works, since it was just checked.
+            let what = what(&self.objects, i)?;
+            self.map(space, page, what).map_err(map_error)?;
+        }
+        Ok(())
+    }
+
     /// Unmaps some pages, up to the first that isn't mapped.
     pub fn unmap(&mut self, id: ObjectId, start: u64, count: u64) -> Result<(), Error> {
         let mut result = Ok(());
