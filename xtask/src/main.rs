@@ -2087,10 +2087,10 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            Point(380, 466),
+            Point(380, 394),
             Button(true),
             Button(false),
-            Pixel(470, 466, 0x3c_8c_e6),
+            Pixel(470, 394, 0x3c_8c_e6),
             // Only the favorites have a second line.
             Pixel(55, 320, 0xef_ef_ef),
             Point(80, 284),
