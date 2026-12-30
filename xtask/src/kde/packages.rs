@@ -3,7 +3,7 @@
 
 pub struct Package {
     pub name: &'static str,
-    /// Below [`super::SERVER`].
+    /// Below [`super::SERVER`], or a whole address.
     pub path: &'static str,
     pub sha256: &'static str,
     /// For CMake, without the `-D`.
@@ -403,7 +403,7 @@ pub const PACKAGES: &[Package] = &[
             "BUILD_QT5=OFF",
             "BUILD_CURSOR=OFF",
             "BUILD_WITH_QTQUICK=OFF",
-            "WITH_DECORATIONS=OFF",
+            "WITH_DECORATIONS=ON",
             "WITH_WALLPAPERS=OFF",
         ],
     },
@@ -529,6 +529,78 @@ pub const PACKAGES: &[Package] = &[
              applets/keyboardlayout;\
              applets/window-list",
         ],
+    },
+    Package {
+        name: "kwin",
+        path: "pool/universe/k/kwin/kwin_6.7.5.orig.tar.xz",
+        sha256: "6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2",
+        settings: &[
+            "KWIN_BUILD_X11=OFF",
+            "KWIN_BUILD_KCMS=OFF",
+            "KWIN_BUILD_SCREENLOCKER=OFF",
+            "KWIN_BUILD_NOTIFICATIONS=OFF",
+            "KWIN_BUILD_RUNNERS=OFF",
+            "KWIN_BUILD_GLOBALSHORTCUTS=OFF",
+            "KWIN_BUILD_TABBOX=OFF",
+            "KWIN_BUILD_ACTIVITIES=OFF",
+            "MINUX_WITHOUT=\
+             KWin;\
+             Qt6UiTools;\
+             EGL;\
+             epoxy;\
+             Vulkan;\
+             Canberra;\
+             Libinput;\
+             UDev;\
+             Libdrm;\
+             gbm;\
+             lcms2;\
+             hwdata",
+            // What it uses on Linux. Its way to the screen here is in the patch.
+            "MINUX_SKIP=\
+             src/backends/drm;\
+             src/backends/libinput;\
+             src/backends/virtual;\
+             src/backends/wayland;\
+             src/helpers;\
+             src/plugins/buttonrebinds;\
+             src/plugins/systembell;\
+             kconf_update",
+            "MINUX_PROGRAMS=kwin_wayland",
+            "MINUX_QML=ON",
+            "MINUX_PLUGINS=\
+             plugins/imageformats/*;\
+             plugins/iconengines/*;\
+             plugins/kiconthemes6/*;\
+             plugins/kf6/packagestructure/*;\
+             plugins/org.kde.kdecoration3/*;\
+             plugins/styles/*;\
+             qml/*",
+        ],
+    },
+];
+
+/// Libraries that only one of the packages uses, which builds them itself: KWin, see
+/// `user/kde/glue/without/KWin.cmake`.
+pub const SOURCES: &[Package] = &[
+    Package {
+        name: "lcms2",
+        path: "pool/main/l/lcms2/lcms2_2.19.1.orig.tar.gz",
+        sha256: "bfc54f7bab59fbc921012014a8032e4cba4abd46db47d46b76416a8c0b2815c8",
+        settings: &[],
+    },
+    Package {
+        name: "libepoxy",
+        path: "pool/main/libe/libepoxy/libepoxy_1.5.10.orig.tar.gz",
+        sha256: "a7ced37f4102b745ac86d6a70a9da399cc139ff168ba6b8002b4d8d43c900c15",
+        settings: &[],
+    },
+    // Only headers, and those for C++ aren't in Mesa's sources.
+    Package {
+        name: "vulkan-headers",
+        path: "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.335.tar.gz",
+        sha256: "8ee39bee575bdccc1ecacd0bdb26f181841de35d7409a3eca468c6b622daa2f1",
+        settings: &[],
     },
 ];
 

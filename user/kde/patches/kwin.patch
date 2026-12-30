@@ -1,0 +1,1742 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 73f0fea..2d5f623 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -331,9 +331,6 @@ else()
+     set(HAVE_GBM_BO_CREATE_WITH_MODIFIERS2 0)
+ endif()
+ 
+-pkg_check_modules(Libxcvt IMPORTED_TARGET libxcvt>=0.1.1 REQUIRED)
+-add_feature_info(Libxcvt Libxcvt_FOUND "Required for generating modes in the drm backend")
+-
+ add_feature_info("XInput" X11_Xi_FOUND "Required for poll-free mouse cursor updates")
+ set(HAVE_X11_XINPUT ${X11_Xinput_FOUND})
+ 
+@@ -367,9 +364,6 @@ if(KWIN_BUILD_GLOBALSHORTCUTS)
+     find_package(KGlobalAccelD REQUIRED)
+ endif()
+ 
+-pkg_check_modules(libdisplayinfo REQUIRED IMPORTED_TARGET libdisplay-info>=0.2.0)
+-add_feature_info(libdisplayinfo libdisplayinfo_FOUND "EDID and DisplayID library: https://gitlab.freedesktop.org/emersion/libdisplay-info")
+-
+ pkg_check_modules(PipeWire IMPORTED_TARGET libpipewire-0.3>=1.0.9)
+ add_feature_info(PipeWire PipeWire_FOUND "Required for Wayland screencasting")
+ 
+@@ -536,7 +530,6 @@ install(
+     COMPONENT Devel
+ )
+ 
+-install(EXPORT KWinTargets DESTINATION "${CMAKECONFIG_INSTALL_DIR}" FILE KWinTargets.cmake NAMESPACE KWin:: )
+ 
+ ecm_install_configured_files(INPUT plasma-kwin_wayland.service.in @ONLY
+             DESTINATION ${KDE_INSTALL_SYSTEMDUSERUNITDIR})
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index ac1a3a5..5d4a4a2 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -17,7 +17,7 @@ if (KWIN_BUILD_KCMS)
+     add_subdirectory(kcms)
+ endif()
+ 
+-add_library(kwin SHARED)
++add_library(kwin STATIC)
+ target_include_directories(kwin INTERFACE "$<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}/kwin>")
+ set_target_properties(kwin PROPERTIES
+    VERSION ${PROJECT_VERSION}
+@@ -285,7 +285,6 @@ target_link_libraries(kwin
+ 
+         Threads::Threads
+         lcms2::lcms2
+-        PkgConfig::libdisplayinfo
+ )
+ 
+ if (TARGET K::KGlobalAccelD)
+@@ -420,29 +419,29 @@ if(TARGET PkgConfig::libsystemd)
+     target_link_libraries(kwin_wayland PkgConfig::libsystemd)
+ endif()
+ 
+-target_link_libraries(kwin_wayland
++target_link_libraries(kwin_wayland PRIVATE
+     kwin
+     KF6::Crash
+     KF6::I18n
+ )
+ if (KWIN_BUILD_X11)
+-    target_link_libraries(kwin_wayland KWinXwaylandServerModule)
++    target_link_libraries(kwin_wayland PRIVATE KWinXwaylandServerModule)
+ endif()
+ target_compile_definitions(kwin_wayland PRIVATE
+     -DTRANSLATION_DOMAIN=\"kwin\"
+ )
+-kcoreaddons_target_static_plugins(kwin_wayland NAMESPACE "kwin/effects/plugins")
++kcoreaddons_target_static_plugins(kwin_wayland LINK_OPTION PRIVATE NAMESPACE "kwin/effects/plugins")
+ 
+ install(TARGETS kwin_wayland ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+ 
+-target_link_libraries(kwin_wayland
++target_link_libraries(kwin_wayland PRIVATE
+     KWinQpaPlugin
+     KF6WindowSystemKWinPlugin
+     KF6IdleTimeKWinPlugin
+ )
+ 
+ if (TARGET KF6GlobalAccelKWinPlugin)
+-    target_link_libraries(kwin_wayland KF6GlobalAccelKWinPlugin)
++    target_link_libraries(kwin_wayland PRIVATE KF6GlobalAccelKWinPlugin)
+ endif()
+ 
+ add_custom_target(
+@@ -469,7 +468,6 @@ install(
+         ${KDE_INSTALL_DBUSINTERFACEDIR}
+ )
+ 
+-install(EXPORT KWinTargets DESTINATION "${KDE_INSTALL_CMAKEPACKAGEDIR}/KWin" FILE KWinTargets.cmake NAMESPACE KWin:: )
+ 
+ if (KWIN_BUILD_X11)
+     install(FILES atoms.h DESTINATION ${KDE_INSTALL_INCLUDEDIR}/kwin COMPONENT Devel)
+diff --git a/src/backends/CMakeLists.txt b/src/backends/CMakeLists.txt
+index e94a1c6..08b7573 100644
+--- a/src/backends/CMakeLists.txt
++++ b/src/backends/CMakeLists.txt
+@@ -1,5 +1,6 @@
+ add_subdirectory(drm)
+ add_subdirectory(fakeinput)
++add_subdirectory(minux)
+ add_subdirectory(libinput)
+ add_subdirectory(virtual)
+ add_subdirectory(wayland)
+diff --git a/src/backends/minux/CMakeLists.txt b/src/backends/minux/CMakeLists.txt
+new file mode 100644
+index 0000000..7dc5a6c
+--- /dev/null
++++ b/src/backends/minux/CMakeLists.txt
+@@ -0,0 +1,6 @@
++set(minux_shared "${MINUX_GLUE}/../../ask-permission")
++target_sources(kwin PRIVATE
++    "${minux_shared}/shared/blur.c"
++    minux_backend.cpp
++    minux_prompt.cpp
++)
+diff --git a/src/backends/minux/minux_backend.cpp b/src/backends/minux/minux_backend.cpp
+new file mode 100644
+index 0000000..1471a3c
+--- /dev/null
++++ b/src/backends/minux/minux_backend.cpp
+@@ -0,0 +1,438 @@
++/*
++    KWin - the KDE window manager
++    This file is part of the KDE project.
++
++    SPDX-FileCopyrightText: 2026 The Minux authors
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++#include "minux_backend.h"
++#include "minux_prompt.h"
++
++#include "core/graphicsbufferview.h"
++#include "core/outputconfiguration.h"
++#include "core/renderbackend.h"
++#include "core/renderloop.h"
++#include "core/shmgraphicsbufferallocator.h"
++#include "qpainter/qpainterswapchain.h"
++#include "utils/softwarevsyncmonitor.h"
++
++#include <QSocketNotifier>
++
++#include <drm_fourcc.h>
++#include <unistd.h>
++
++// These are in user/libc/src/screen.rs and connections.rs, and other compositors on Minux use them too.
++extern "C" {
++int minux_open_input(void);
++int minux_screen_width(void);
++int minux_screen_height(void);
++void minux_screen_copy(const uint32_t *pixels, int row, int left, int top, int right, int bottom);
++bool minux_screen_show(const int32_t (*boxes)[4], int count);
++int minux_screen_look(int size[2]);
++bool minux_screen_replace(int width, int height);
++}
++
++namespace KWin
++{
++
++// What minux_screen_look says.
++enum {
++    Nothing,
++    Lost,
++    Resized,
++};
++// What the input driver says, as in user/rt/src/compositor.rs.
++enum {
++    Key,
++    Motion,
++    Button,
++    Position,
++    Wheel,
++};
++static const double s_positionEnd = 65536;
++// How far one click of the wheel scrolls, as with libinput.
++static const int s_wheelStep = 15;
++// In mHz.
++static const int s_refreshRate = 60000;
++static const std::chrono::milliseconds s_lookEvery(100);
++
++MinuxOutput::MinuxOutput()
++    : m_renderLoop(std::make_unique<RenderLoop>(this))
++    , m_vsyncMonitor(SoftwareVsyncMonitor::create())
++    , m_pictureSize(minux_screen_width(), minux_screen_height())
++{
++    connect(m_vsyncMonitor.get(), &VsyncMonitor::vblankOccurred, this, [this](std::chrono::nanoseconds timestamp) {
++        if (m_frame) {
++            m_frame->presented(timestamp, PresentationMode::VSync);
++            m_frame.reset();
++        }
++    });
++    m_renderLoop->setRefreshRate(s_refreshRate);
++    m_vsyncMonitor->setRefreshRate(s_refreshRate);
++    setInformation(Information{
++        .name = QStringLiteral("screen"),
++        .model = QStringLiteral("Screen"),
++    });
++    setSize(m_pictureSize);
++}
++
++MinuxOutput::~MinuxOutput() = default;
++
++void MinuxOutput::setSize(const QSize &size)
++{
++    const auto mode = std::make_shared<OutputMode>(OutputModeline(size, s_refreshRate, OutputModeline::Flag::Preferred));
++    State next = m_state;
++    next.modes = {mode};
++    next.currentMode = mode;
++    setState(next);
++}
++
++RenderLoop *MinuxOutput::renderLoop() const
++{
++    return m_renderLoop.get();
++}
++
++bool MinuxOutput::testPresentation(const std::shared_ptr<OutputFrame> &frame)
++{
++    // While there are no windows, KWin would like to have only the pointer in the one layer.
++    return m_layer && m_layer->targetRect() == Rect(QPoint(0, 0), modeSize());
++}
++
++bool MinuxOutput::present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame)
++{
++    m_frame = frame;
++    m_vsyncMonitor->arm();
++    return true;
++}
++
++void MinuxOutput::applyChanges(const OutputConfiguration &config)
++{
++    const auto props = config.constChangeSet(this);
++    if (!props) {
++        return;
++    }
++    Q_EMIT aboutToChange(props.get());
++
++    // The window that shows the screen decides about the mode.
++    State next = m_state;
++    next.enabled = props->enabled.value_or(m_state.enabled);
++    next.transform = props->transform.value_or(m_state.transform);
++    next.position = props->pos.value_or(m_state.position);
++    next.scale = props->scale.value_or(m_state.scale);
++    next.scaleSetting = props->scaleSetting.value_or(m_state.scaleSetting);
++    next.uuid = props->uuid.value_or(m_state.uuid);
++    next.replicationSource = props->replicationSource.value_or(m_state.replicationSource);
++    next.priority = props->priority.value_or(m_state.priority);
++    next.deviceOffset = props->deviceOffset.value_or(m_state.deviceOffset);
++    next.dpmsMode = props->dpmsMode.value_or(m_state.dpmsMode);
++    setState(next);
++
++    Q_EMIT changed();
++}
++
++void MinuxOutput::setOutputLayer(std::unique_ptr<OutputLayer> &&layer)
++{
++    m_layer = std::move(layer);
++}
++
++OutputLayer *MinuxOutput::outputLayer() const
++{
++    return m_layer.get();
++}
++
++bool MinuxOutput::look()
++{
++    int size[2];
++    switch (minux_screen_look(size)) {
++    case Lost:
++        if (minux_screen_replace(m_pictureSize.width(), m_pictureSize.height())) {
++            m_isNew = true;
++        }
++        break;
++    case Resized:
++        setSize(QSize(size[0], size[1]));
++        return true;
++    }
++    if (m_layer && (m_isNew || !m_changed.isEmpty())) {
++        m_layer->addDeviceRepaint(Region::infinite());
++    }
++    return false;
++}
++
++bool MinuxOutput::show(QImage *image, const Region &damage)
++{
++    if (image->size() != m_pictureSize) {
++        if (!minux_screen_replace(image->width(), image->height())) {
++            return false;
++        }
++        m_pictureSize = image->size();
++        m_isNew = true;
++    }
++    const Rect all(0, 0, image->width(), image->height());
++    m_changed = m_isNew ? Region(all) : (m_changed | damage) & all;
++    if (m_changed.isEmpty()) {
++        return true;
++    }
++    std::vector<std::array<int32_t, 4>> boxes;
++    for (const Rect &rect : m_changed.rects()) {
++        boxes.push_back({rect.left(), rect.top(), rect.right(), rect.bottom()});
++        minux_screen_copy(reinterpret_cast<const uint32_t *>(image->constBits()), image->bytesPerLine() / 4,
++                          rect.left(), rect.top(), rect.right(), rect.bottom());
++    }
++    // Otherwise `look` asks for another frame.
++    if (minux_screen_show(reinterpret_cast<const int32_t (*)[4]>(boxes.data()), boxes.size())) {
++        m_changed = Region();
++    }
++    m_isNew = false;
++    return true;
++}
++
++MinuxQPainterLayer::MinuxQPainterLayer(MinuxOutput *output, GraphicsBufferAllocator *allocator)
++    : OutputLayer(output, OutputLayerType::Primary)
++    , m_screen(output)
++    , m_allocator(allocator)
++{
++}
++
++MinuxQPainterLayer::~MinuxQPainterLayer() = default;
++
++std::optional<OutputLayerBeginFrameInfo> MinuxQPainterLayer::doBeginFrame()
++{
++    const QSize size = m_output->modeSize();
++    if (!m_swapchain || m_swapchain->size() != size) {
++        MinuxPrompt::setLastFrame(QImage());
++        m_swapchain = std::make_unique<QPainterSwapchain>(m_allocator, size, DRM_FORMAT_XRGB8888);
++        m_journal = DamageJournal();
++    }
++    m_current = m_swapchain->acquire();
++    if (!m_current) {
++        return std::nullopt;
++    }
++    m_renderTime = std::make_unique<CpuRenderTimeQuery>();
++    return OutputLayerBeginFrameInfo{
++        .renderTarget = RenderTarget(m_current->view()->image()),
++        .repaint = m_journal.accumulate(m_current->age(), Region::infinite()),
++    };
++}
++
++bool MinuxQPainterLayer::doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
++{
++    const bool shown = m_screen->show(m_current->view()->image(), damagedDeviceRegion);
++    m_renderTime->end();
++    if (frame) {
++        frame->addRenderTimeQuery(std::move(m_renderTime));
++    }
++    MinuxPrompt::setLastFrame(*m_current->view()->image());
++    m_journal.add(damagedDeviceRegion);
++    m_swapchain->release(m_current);
++    return shown;
++}
++
++DrmDevice *MinuxQPainterLayer::scanoutDevice() const
++{
++    return nullptr;
++}
++
++FormatModifierMap MinuxQPainterLayer::supportedDrmFormats() const
++{
++    return {{DRM_FORMAT_XRGB8888, {DRM_FORMAT_MOD_LINEAR}}};
++}
++
++void MinuxQPainterLayer::releaseBuffers()
++{
++    MinuxPrompt::setLastFrame(QImage());
++    m_current.reset();
++    m_swapchain.reset();
++}
++
++MinuxQPainterBackend::MinuxQPainterBackend(MinuxOutput *output)
++    : m_output(output)
++    , m_allocator(std::make_unique<ShmGraphicsBufferAllocator>())
++{
++    m_output->setOutputLayer(std::make_unique<MinuxQPainterLayer>(m_output, m_allocator.get()));
++}
++
++MinuxQPainterBackend::~MinuxQPainterBackend()
++{
++    m_output->setOutputLayer(nullptr);
++}
++
++QList<OutputLayer *> MinuxQPainterBackend::compatibleOutputLayers(BackendOutput *output)
++{
++    return {m_output->outputLayer()};
++}
++
++QString MinuxInputDevice::name() const
++{
++    return QStringLiteral("Keyboard and mouse");
++}
++
++bool MinuxInputDevice::isEnabled() const
++{
++    return true;
++}
++
++void MinuxInputDevice::setEnabled(bool enabled)
++{
++}
++
++bool MinuxInputDevice::isKeyboard() const
++{
++    return true;
++}
++
++bool MinuxInputDevice::isPointer() const
++{
++    return true;
++}
++
++bool MinuxInputDevice::isTouchpad() const
++{
++    return false;
++}
++
++bool MinuxInputDevice::isTouch() const
++{
++    return false;
++}
++
++bool MinuxInputDevice::isTabletTool() const
++{
++    return false;
++}
++
++bool MinuxInputDevice::isTabletPad() const
++{
++    return false;
++}
++
++bool MinuxInputDevice::isTabletModeSwitch() const
++{
++    return false;
++}
++
++bool MinuxInputDevice::isLidSwitch() const
++{
++    return false;
++}
++
++MinuxInputBackend::MinuxInputBackend(MinuxOutput *output)
++    : m_output(output)
++{
++}
++
++MinuxInputBackend::~MinuxInputBackend()
++{
++    if (m_file >= 0) {
++        close(m_file);
++    }
++}
++
++void MinuxInputBackend::initialize()
++{
++    m_file = minux_open_input();
++    if (m_file < 0) {
++        qWarning("Can't use the keyboard and the mouse");
++        return;
++    }
++    m_notifier = std::make_unique<QSocketNotifier>(m_file, QSocketNotifier::Read);
++    connect(m_notifier.get(), &QSocketNotifier::activated, this, &MinuxInputBackend::read);
++    Q_EMIT deviceAdded(&m_device);
++}
++
++void MinuxInputBackend::read()
++{
++    // The driver's calls each put a whole event there.
++    uint64_t events[16][4];
++    const ssize_t length = ::read(m_file, events, sizeof events);
++    for (ssize_t i = 0; i < length / ssize_t(sizeof events[0]); i++) {
++        const uint64_t *event = events[i];
++        const auto time = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch());
++        const bool isDown = event[2] != 0;
++        switch (event[0]) {
++        case Key:
++            Q_EMIT m_device.keyChanged(event[1], isDown ? KeyboardKeyState::Pressed : KeyboardKeyState::Released, time, &m_device);
++            continue;
++        case Button:
++            Q_EMIT m_device.pointerButtonChanged(event[1], isDown ? PointerButtonState::Pressed : PointerButtonState::Released, time, &m_device);
++            break;
++        case Wheel: {
++            const int clicks = int32_t(event[1]);
++            Q_EMIT m_device.pointerAxisChanged(PointerAxis::Vertical, clicks * s_wheelStep, clicks * 120, PointerAxisSource::Wheel, false, time, &m_device);
++            break;
++        }
++        case Motion: {
++            const QPointF delta{qreal(int64_t(event[1])), qreal(int64_t(event[2]))};
++            Q_EMIT m_device.pointerMotion(delta, delta, time, &m_device);
++            break;
++        }
++        case Position: {
++            const QSizeF size = QSizeF(m_output->modeSize()) / m_output->scale();
++            const QPointF position(std::min(event[1] / s_positionEnd, 1.0) * size.width(),
++                                   std::min(event[2] / s_positionEnd, 1.0) * size.height());
++            Q_EMIT m_device.pointerMotionAbsolute(position, time, &m_device);
++            break;
++        }
++        default:
++            continue;
++        }
++        Q_EMIT m_device.pointerFrame(&m_device);
++    }
++}
++
++MinuxBackend::MinuxBackend()
++{
++    connect(&m_lookTimer, &QTimer::timeout, this, [this]() {
++        if (m_output->look()) {
++            Q_EMIT outputsQueried();
++        }
++    });
++}
++
++MinuxBackend::~MinuxBackend()
++{
++    if (m_output) {
++        m_output->unref();
++    }
++}
++
++bool MinuxBackend::initialize()
++{
++    m_output = new MinuxOutput();
++    Q_EMIT outputAdded(m_output);
++    Q_EMIT outputsQueried();
++    // Always, because the driver can restart and the screen can change while nothing else
++    // happens.
++    m_lookTimer.start(s_lookEvery);
++    return true;
++}
++
++std::unique_ptr<InputBackend> MinuxBackend::createInputBackend()
++{
++    return std::make_unique<MinuxInputBackend>(m_output);
++}
++
++std::unique_ptr<QPainterBackend> MinuxBackend::createQPainterBackend()
++{
++    return std::make_unique<MinuxQPainterBackend>(m_output);
++}
++
++EglDisplay *MinuxBackend::sceneEglDisplayObject() const
++{
++    return nullptr;
++}
++
++QList<CompositingType> MinuxBackend::supportedCompositors() const
++{
++    return {QPainterCompositing};
++}
++
++QList<BackendOutput *> MinuxBackend::outputs() const
++{
++    return m_output ? QList<BackendOutput *>{m_output} : QList<BackendOutput *>{};
++}
++
++} // namespace KWin
++
++#include "moc_minux_backend.cpp"
+diff --git a/src/backends/minux/minux_backend.h b/src/backends/minux/minux_backend.h
+new file mode 100644
+index 0000000..d55411f
+--- /dev/null
++++ b/src/backends/minux/minux_backend.h
+@@ -0,0 +1,172 @@
++/*
++    KWin - the KDE window manager
++    This file is part of the KDE project.
++
++    SPDX-FileCopyrightText: 2026 The Minux authors
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++#pragma once
++
++#include "core/backendoutput.h"
++#include "core/inputbackend.h"
++#include "core/inputdevice.h"
++#include "core/outputbackend.h"
++#include "core/outputlayer.h"
++#include "core/region.h"
++#include "qpainter/qpainterbackend.h"
++#include "utils/damagejournal.h"
++
++#include <QTimer>
++
++class QSocketNotifier;
++
++namespace KWin
++{
++
++class CpuRenderTimeQuery;
++class GraphicsBufferAllocator;
++class MinuxBackend;
++class QPainterSwapchain;
++class QPainterSwapchainSlot;
++class SoftwareVsyncMonitor;
++
++/**
++ * The screen, as the driver for it shows it.
++ */
++class MinuxOutput : public BackendOutput
++{
++    Q_OBJECT
++
++public:
++    explicit MinuxOutput();
++    ~MinuxOutput() override;
++
++    RenderLoop *renderLoop() const override;
++    bool testPresentation(const std::shared_ptr<OutputFrame> &frame) override;
++    bool present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame) override;
++    void applyChanges(const OutputConfiguration &config) override;
++
++    void setOutputLayer(std::unique_ptr<OutputLayer> &&layer);
++    OutputLayer *outputLayer() const;
++
++    /**
++     * Looks whether the screen has another size or needs a new picture.
++     * Returns whether it has another size.
++     */
++    bool look();
++    bool show(QImage *image, const Region &damage);
++
++private:
++    void setSize(const QSize &size);
++
++    std::unique_ptr<OutputLayer> m_layer;
++    std::unique_ptr<RenderLoop> m_renderLoop;
++    std::unique_ptr<SoftwareVsyncMonitor> m_vsyncMonitor;
++    std::shared_ptr<OutputFrame> m_frame;
++    // What the driver's picture has, which only changes with a frame of the new size.
++    QSize m_pictureSize;
++    bool m_isNew = true;
++    // What the screen doesn't show yet.
++    Region m_changed;
++};
++
++class MinuxQPainterLayer : public OutputLayer
++{
++public:
++    MinuxQPainterLayer(MinuxOutput *output, GraphicsBufferAllocator *allocator);
++    ~MinuxQPainterLayer() override;
++
++    std::optional<OutputLayerBeginFrameInfo> doBeginFrame() override;
++    bool doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame) override;
++    DrmDevice *scanoutDevice() const override;
++    FormatModifierMap supportedDrmFormats() const override;
++    void releaseBuffers() override;
++
++private:
++    MinuxOutput *const m_screen;
++    GraphicsBufferAllocator *const m_allocator;
++    std::unique_ptr<QPainterSwapchain> m_swapchain;
++    std::shared_ptr<QPainterSwapchainSlot> m_current;
++    std::unique_ptr<CpuRenderTimeQuery> m_renderTime;
++    DamageJournal m_journal;
++};
++
++class MinuxQPainterBackend : public QPainterBackend
++{
++    Q_OBJECT
++
++public:
++    explicit MinuxQPainterBackend(MinuxOutput *output);
++    ~MinuxQPainterBackend() override;
++
++    QList<OutputLayer *> compatibleOutputLayers(BackendOutput *output) override;
++
++private:
++    MinuxOutput *const m_output;
++    const std::unique_ptr<GraphicsBufferAllocator> m_allocator;
++};
++
++/**
++ * The keyboard and the mouse in one, because one driver has both.
++ */
++class MinuxInputDevice : public InputDevice
++{
++    Q_OBJECT
++
++public:
++    using InputDevice::InputDevice;
++
++    QString name() const override;
++    bool isEnabled() const override;
++    void setEnabled(bool enabled) override;
++    bool isKeyboard() const override;
++    bool isPointer() const override;
++    bool isTouchpad() const override;
++    bool isTouch() const override;
++    bool isTabletTool() const override;
++    bool isTabletPad() const override;
++    bool isTabletModeSwitch() const override;
++    bool isLidSwitch() const override;
++};
++
++class MinuxInputBackend : public InputBackend
++{
++    Q_OBJECT
++
++public:
++    explicit MinuxInputBackend(MinuxOutput *output);
++    ~MinuxInputBackend() override;
++
++    void initialize() override;
++
++private:
++    void read();
++
++    MinuxOutput *const m_output;
++    MinuxInputDevice m_device;
++    int m_file = -1;
++    std::unique_ptr<QSocketNotifier> m_notifier;
++};
++
++class MinuxBackend : public OutputBackend
++{
++    Q_OBJECT
++
++public:
++    explicit MinuxBackend();
++    ~MinuxBackend() override;
++
++    bool initialize() override;
++    std::unique_ptr<InputBackend> createInputBackend() override;
++    std::unique_ptr<QPainterBackend> createQPainterBackend() override;
++    EglDisplay *sceneEglDisplayObject() const override;
++    QList<CompositingType> supportedCompositors() const override;
++    QList<BackendOutput *> outputs() const override;
++
++private:
++    MinuxOutput *m_output = nullptr;
++    QTimer m_lookTimer;
++};
++
++} // namespace KWin
+diff --git a/src/backends/minux/minux_prompt.cpp b/src/backends/minux/minux_prompt.cpp
+new file mode 100644
+index 0000000..ea11dfb
+--- /dev/null
++++ b/src/backends/minux/minux_prompt.cpp
+@@ -0,0 +1,266 @@
++/*
++    KWin - the KDE window manager
++    This file is part of the KDE project.
++
++    SPDX-FileCopyrightText: 2026 The Minux authors
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++#include "minux_prompt.h"
++
++#include "core/graphicsbuffer.h"
++#include "core/graphicsbufferview.h"
++#include "core/output.h"
++#include "effect/effecthandler.h"
++#include "input.h"
++#include "keyboard_input.h"
++#include "pointer_input.h"
++#include "scene/windowitem.h"
++#include "wayland/display.h"
++#include "wayland/surface.h"
++#include "wayland_server.h"
++#include "workspace.h"
++
++// In user/ask-permission/shared/blur.c.
++extern "C" bool minux_blur(const uint32_t *from, int from_row, uint32_t *to, int to_row, int width, int height);
++
++namespace KWin
++{
++
++static QImage s_lastFrame;
++
++MinuxPrompt::MinuxPrompt(Display *display, QObject *parent)
++    : QObject(parent)
++    , QtWaylandServer::minux_prompt_v1(*display, 1)
++{
++    const auto init = [this] {
++        connect(workspace(), &Workspace::outputsChanged, this, &MinuxPrompt::sendSize);
++        connect(workspace(), &Workspace::geometryChanged, this, &MinuxPrompt::sendSize);
++    };
++    if (Workspace::self()) {
++        init();
++    } else {
++        connect(kwinApp(), &Application::workspaceCreated, this, init);
++    }
++}
++
++bool MinuxPrompt::isShown() const
++{
++    return m_isShown;
++}
++
++void MinuxPrompt::setLastFrame(const QImage &frame)
++{
++    // This doesn't copy the pixels, which are in one of the buffers for the screen.
++    s_lastFrame = QImage(frame.constBits(), frame.width(), frame.height(), frame.bytesPerLine(), frame.format());
++}
++
++void MinuxPrompt::sendSize()
++{
++    // There is one screen, and its size in pixels is what counts.
++    const auto outputs = workspace()->outputs();
++    if (outputs.isEmpty()) {
++        return;
++    }
++    const QSize size = outputs.constFirst()->modeSize();
++    const auto resources = resourceMap();
++    for (Resource *resource : resources) {
++        send_size(resource->handle, size.width(), size.height());
++    }
++}
++
++void MinuxPrompt::minux_prompt_v1_bind_resource(Resource *resource)
++{
++    if (Workspace::self() && !workspace()->outputs().isEmpty()) {
++        const QSize size = workspace()->outputs().constFirst()->modeSize();
++        send_size(resource->handle, size.width(), size.height());
++    }
++}
++
++void MinuxPrompt::minux_prompt_v1_destroy(Resource *resource)
++{
++    wl_resource_destroy(resource->handle);
++}
++
++void MinuxPrompt::minux_prompt_v1_still(Resource *resource, wl_resource *buffer_resource)
++{
++    GraphicsBuffer *buffer = Display::bufferForResource(buffer_resource);
++    if (!buffer || s_lastFrame.isNull() || buffer->size() != s_lastFrame.size() || !buffer->shmAttributes()) {
++        wl_resource_post_error(resource->handle, error_buffer, "the picture doesn't fit");
++        return;
++    }
++    const GraphicsBufferView view(buffer, GraphicsBuffer::Read | GraphicsBuffer::Write);
++    const QImage *image = view.image();
++    if (!image || image->isNull() || image->depth() != 32) {
++        wl_resource_post_error(resource->handle, error_buffer, "the picture doesn't fit");
++        return;
++    }
++    const bool done = minux_blur(reinterpret_cast<const uint32_t *>(s_lastFrame.constBits()), s_lastFrame.bytesPerLine() / 4,
++                                 reinterpret_cast<uint32_t *>(const_cast<uchar *>(image->constBits())), image->bytesPerLine() / 4,
++                                 s_lastFrame.width(), s_lastFrame.height());
++    if (done) {
++        send_done(resource->handle);
++    } else {
++        wl_client_post_no_memory(resource->client());
++    }
++}
++
++void MinuxPrompt::minux_prompt_v1_show(Resource *resource, wl_resource *surface_resource)
++{
++    static SurfaceRole role(QByteArrayLiteral("minux_prompt_v1"));
++    SurfaceInterface *surface = SurfaceInterface::get(surface_resource);
++    if (m_window) {
++        wl_resource_post_error(resource->handle, error_busy, "there is a question already");
++        return;
++    }
++    if (surface->role() && surface->role() != &role) {
++        wl_resource_post_error(resource->handle, error_role, "the surface has another role");
++        return;
++    }
++    surface->setRole(&role);
++    m_window = new PromptWindow(surface, this);
++    Q_EMIT windowCreated(m_window);
++}
++
++void MinuxPrompt::shown()
++{
++    if (m_isShown) {
++        return;
++    }
++    Q_EMIT effects->screenAboutToLock();
++    // Its button would never come up again.
++    if (Window *window = workspace()->moveResizeWindow()) {
++        window->cancelInteractiveMoveResize();
++    }
++    m_isShown = true;
++    Q_EMIT shownChanged();
++    Q_EMIT effects->screenLockingChanged(true);
++    input()->keyboard()->update();
++    input()->pointer()->update();
++}
++
++void MinuxPrompt::closed(PromptWindow *window)
++{
++    m_window = nullptr;
++    if (!m_isShown) {
++        return;
++    }
++    m_isShown = false;
++    Q_EMIT shownChanged();
++    Q_EMIT effects->screenLockingChanged(false);
++    input()->keyboard()->update();
++    input()->pointer()->update();
++}
++
++PromptWindow::PromptWindow(SurfaceInterface *surface, MinuxPrompt *prompt)
++    : WaylandWindow(surface)
++    , m_prompt(prompt)
++{
++    setOutput(workspace()->activeOutput());
++    setMoveResizeOutput(workspace()->activeOutput());
++    setSkipSwitcher(true);
++    setSkipPager(true);
++    setSkipTaskbar(true);
++    setSkipCloseAnimation(true);
++    setOnAllDesktops(true);
++
++    connect(surface, &SurfaceInterface::aboutToBeDestroyed, this, &PromptWindow::destroyWindow);
++    connect(surface, &SurfaceInterface::mapped, this, &PromptWindow::map);
++    connect(surface, &SurfaceInterface::sizeChanged, this, &PromptWindow::reposition);
++}
++
++void PromptWindow::map()
++{
++    if (isDeleted()) {
++        return;
++    }
++    reposition();
++    markAsMapped();
++    m_prompt->shown();
++}
++
++void PromptWindow::reposition()
++{
++    moveResize(RectF(workspace()->activeOutput()->geometryF().topLeft(), surface()->size()));
++}
++
++void PromptWindow::destroyWindow()
++{
++    surface()->disconnect(this);
++    markAsDeleted();
++    Q_EMIT closed();
++    m_prompt->closed(this);
++
++    StackingUpdatesBlocker blocker(workspace());
++    waylandServer()->removeWindow(this);
++    unref();
++}
++
++bool PromptWindow::isLockScreen() const
++{
++    return true;
++}
++
++bool PromptWindow::isPlaceable() const
++{
++    return false;
++}
++
++bool PromptWindow::isCloseable() const
++{
++    return false;
++}
++
++bool PromptWindow::isResizable() const
++{
++    return false;
++}
++
++bool PromptWindow::isMovable() const
++{
++    return false;
++}
++
++bool PromptWindow::isMovableAcrossScreens() const
++{
++    return false;
++}
++
++bool PromptWindow::acceptsFocus() const
++{
++    // It gets all keys anyway, and the window from before still has the focus afterwards.
++    return false;
++}
++
++bool PromptWindow::wantsInput() const
++{
++    return false;
++}
++
++void PromptWindow::closeWindow()
++{
++}
++
++WindowType PromptWindow::windowType() const
++{
++    return WindowType::Override;
++}
++
++RectF PromptWindow::frameRectToBufferRect(const RectF &rect) const
++{
++    return RectF(rect.topLeft(), surface()->size());
++}
++
++Layer PromptWindow::belongsToLayer() const
++{
++    return OverlayLayer;
++}
++
++void PromptWindow::moveResizeInternal(const RectF &rect, MoveResizeMode mode)
++{
++    updateGeometry(rect);
++}
++
++} // namespace KWin
++
++#include "moc_minux_prompt.cpp"
+diff --git a/src/backends/minux/minux_prompt.h b/src/backends/minux/minux_prompt.h
+new file mode 100644
+index 0000000..69d9d97
+--- /dev/null
++++ b/src/backends/minux/minux_prompt.h
+@@ -0,0 +1,97 @@
++/*
++    KWin - the KDE window manager
++    This file is part of the KDE project.
++
++    SPDX-FileCopyrightText: 2026 The Minux authors
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++#pragma once
++
++#include "wayland/qwayland-server-minux-prompt-v1.h"
++#include "waylandwindow.h"
++
++#include <QImage>
++#include <QPointer>
++
++namespace KWin
++{
++
++class Display;
++class PromptWindow;
++
++/**
++ * The question whether a downloaded program may do something, in front of everything else.
++ *
++ * Only one program can show such a thing, user/ask-permission, and the others don't even see that
++ * there is a way. While it's there, KWin treats the screen as locked: other windows are hidden and
++ * can't get keys or clicks, and no shortcut or effect does anything.
++ */
++class MinuxPrompt : public QObject, public QtWaylandServer::minux_prompt_v1
++{
++    Q_OBJECT
++
++public:
++    explicit MinuxPrompt(Display *display, QObject *parent);
++
++    bool isShown() const;
++    /**
++     * The window calls these.
++     */
++    void shown();
++    void closed(PromptWindow *window);
++
++    /**
++     * What the screen shows, which stays valid until the next frame.
++     */
++    static void setLastFrame(const QImage &frame);
++
++Q_SIGNALS:
++    void shownChanged();
++    void windowCreated(Window *window);
++
++protected:
++    void minux_prompt_v1_bind_resource(Resource *resource) override;
++    void minux_prompt_v1_destroy(Resource *resource) override;
++    void minux_prompt_v1_still(Resource *resource, wl_resource *buffer) override;
++    void minux_prompt_v1_show(Resource *resource, wl_resource *surface) override;
++
++private:
++    void sendSize();
++
++    QPointer<PromptWindow> m_window;
++    bool m_isShown = false;
++};
++
++class PromptWindow : public WaylandWindow
++{
++    Q_OBJECT
++
++public:
++    PromptWindow(SurfaceInterface *surface, MinuxPrompt *prompt);
++
++    bool isLockScreen() const override;
++    void destroyWindow() override;
++    bool isPlaceable() const override;
++    bool isCloseable() const override;
++    bool isResizable() const override;
++    bool isMovable() const override;
++    bool isMovableAcrossScreens() const override;
++    bool acceptsFocus() const override;
++    bool wantsInput() const override;
++    void closeWindow() override;
++    WindowType windowType() const override;
++    RectF frameRectToBufferRect(const RectF &rect) const override;
++
++protected:
++    Layer belongsToLayer() const override;
++    void moveResizeInternal(const RectF &rect, MoveResizeMode mode) override;
++
++private:
++    void map();
++    void reposition();
++
++    MinuxPrompt *const m_prompt;
++};
++
++} // namespace KWin
+diff --git a/src/input.cpp b/src/input.cpp
+index fc75e54..532cb1f 100644
+--- a/src/input.cpp
++++ b/src/input.cpp
+@@ -289,7 +289,6 @@ public:
+     }
+ };
+ 
+-#if KWIN_BUILD_SCREENLOCKER
+ class LockScreenFilter : public InputEventFilter
+ {
+ public:
+@@ -303,10 +302,6 @@ public:
+             return false;
+         }
+ 
+-        if (!event->warp) {
+-            ScreenLocker::KSldApp::self()->userActivity();
+-        }
+-
+         auto window = input()->findToplevel(event->position);
+         if (window && window->isClient() && window->isLockScreen()) {
+             workspace()->activateWindow(window);
+@@ -326,8 +321,6 @@ public:
+             return false;
+         }
+ 
+-        ScreenLocker::KSldApp::self()->userActivity();
+-
+         auto window = input()->findToplevel(event->position);
+         if (window && window->isClient() && window->isLockScreen()) {
+             workspace()->activateWindow(window);
+@@ -359,8 +352,6 @@ public:
+             return false;
+         }
+ 
+-        ScreenLocker::KSldApp::self()->userActivity();
+-
+         auto seat = waylandServer()->seat();
+         if (pointerSurfaceAllowed()) {
+             seat->setTimestamp(event->timestamp);
+@@ -374,31 +365,6 @@ public:
+             return false;
+         }
+ 
+-        // FIXME: Ideally we want to move all whitelisted global shortcuts here and process it here instead of lockscreen
+-        if (event->key == Qt::Key_PowerOff) {
+-            // globalshortcuts want to use this
+-            return false;
+-        }
+-
+-        ScreenLocker::KSldApp::self()->userActivity();
+-
+-        // send event to KSldApp for global accel
+-        // if event is set to accepted it means a whitelisted shortcut was triggered
+-        // in that case we filter it out and don't process it further
+-        QKeyEvent keyEvent(event->state == KeyboardKeyState::Released ? QEvent::KeyRelease : QEvent::KeyPress,
+-                           event->key,
+-                           event->modifiers,
+-                           event->nativeScanCode,
+-                           event->nativeVirtualKey,
+-                           0,
+-                           event->text,
+-                           event->state == KeyboardKeyState::Repeated);
+-        keyEvent.setAccepted(false);
+-        QCoreApplication::sendEvent(ScreenLocker::KSldApp::self(), &keyEvent);
+-        if (keyEvent.isAccepted()) {
+-            return true;
+-        }
+-
+         // continue normal processing
+         input()->keyboard()->update();
+         if (!keyboardSurfaceAllowed()) {
+@@ -416,8 +382,6 @@ public:
+             return false;
+         }
+ 
+-        ScreenLocker::KSldApp::self()->userActivity();
+-
+         Window *window = input()->findToplevel(event->pos);
+         if (window && surfaceAllowed(window->surface())) {
+             auto seat = waylandServer()->seat();
+@@ -432,8 +396,6 @@ public:
+             return false;
+         }
+ 
+-        ScreenLocker::KSldApp::self()->userActivity();
+-
+         auto seat = waylandServer()->seat();
+         seat->setTimestamp(event->time);
+         seat->notifyTouchMotion(event->id, event->pos);
+@@ -445,8 +407,6 @@ public:
+             return false;
+         }
+ 
+-        ScreenLocker::KSldApp::self()->userActivity();
+-
+         auto seat = waylandServer()->seat();
+         seat->setTimestamp(event->time);
+         seat->notifyTouchUp(event->id);
+@@ -529,7 +489,6 @@ private:
+         return surfaceAllowed(waylandServer()->seat()->focusedKeyboardSurface());
+     }
+ };
+-#endif
+ 
+ class EffectsFilter : public InputEventFilter
+ {
+@@ -3162,10 +3121,9 @@ void InputRedirection::setupInputFilters()
+     m_userActivitySpy = std::make_unique<UserActivitySpy>();
+     installInputEventSpy(m_userActivitySpy.get());
+ 
+-#if KWIN_BUILD_SCREENLOCKER
++    // Also for questions about permissions.
+     m_lockscreenFilter = std::make_unique<LockScreenFilter>();
+     installInputEventFilter(m_lockscreenFilter.get());
+-#endif
+ 
+     if (kwinApp()->supportsGlobalShortcuts()) {
+         m_screenEdgeFilter = std::make_unique<ScreenEdgeInputFilter>();
+diff --git a/src/input.h b/src/input.h
+index b607ebb..bc65568 100644
+--- a/src/input.h
++++ b/src/input.h
+@@ -317,9 +317,7 @@ private:
+ 
+     std::unique_ptr<InputEventFilter> m_virtualTerminalFilter;
+     std::unique_ptr<InputEventFilter> m_dragAndDropFilter;
+-#if KWIN_BUILD_SCREENLOCKER
+     std::unique_ptr<InputEventFilter> m_lockscreenFilter;
+-#endif
+     std::unique_ptr<InputEventFilter> m_screenEdgeFilter;
+     std::unique_ptr<InputEventFilter> m_tabboxFilter;
+     std::unique_ptr<InputEventFilter> m_globalShortcutFilter;
+diff --git a/src/main_wayland.cpp b/src/main_wayland.cpp
+index 70432da..d45b4e3 100644
+--- a/src/main_wayland.cpp
++++ b/src/main_wayland.cpp
+@@ -10,9 +10,7 @@
+ 
+ #include "config-kwin.h"
+ 
+-#include "backends/drm/drm_backend.h"
+-#include "backends/virtual/virtual_backend.h"
+-#include "backends/wayland/wayland_backend.h"
++#include "backends/minux/minux_backend.h"
+ #include "compositor.h"
+ #include "core/outputbackend.h"
+ #include "core/session.h"
+@@ -460,132 +458,14 @@ int main(int argc, char *argv[])
+ 
+     a.createGpuManager();
+ 
+-    enum class BackendType {
+-        Kms,
+-#if KWIN_BUILD_X11
+-        X11,
+-#endif
+-        Wayland,
+-        Virtual,
+-    };
+-
+-    BackendType backendType;
+-    QSize initialWindowSize;
+-    int outputCount = 1;
+-    qreal outputScale = 1;
+-
+-    // Decide what backend to use.
+-    if (parser.isSet(drmOption)) {
+-        backendType = BackendType::Kms;
+-#if KWIN_BUILD_X11
+-    } else if (parser.isSet(x11DisplayOption)) {
+-        backendType = BackendType::X11;
+-#endif
+-    } else if (parser.isSet(waylandDisplayOption)) {
+-        backendType = BackendType::Wayland;
+-    } else if (parser.isSet(virtualFbOption)) {
+-        backendType = BackendType::Virtual;
+-    } else {
+-        if (qEnvironmentVariableIsSet("WAYLAND_DISPLAY")) {
+-            qInfo("No backend specified, automatically choosing Wayland because WAYLAND_DISPLAY is set");
+-            backendType = BackendType::Wayland;
+-#if KWIN_BUILD_X11
+-        } else if (qEnvironmentVariableIsSet("DISPLAY")) {
+-            qInfo("No backend specified, automatically choosing X11 because DISPLAY is set");
+-            backendType = BackendType::X11;
+-#endif
+-        } else {
+-            qInfo("No backend specified, automatically choosing drm");
+-            backendType = BackendType::Kms;
+-        }
+-    }
+-
+     if (parser.isSet(locale1Option)) {
+         a.setFollowLocale1(true);
+     } else {
+         a.setFollowLocale1(a.config()->group(QStringLiteral("Wayland")).readEntry("FollowLocale1", false));
+     }
+ 
+-    bool ok = false;
+-    const int width = parser.value(widthOption).toInt(&ok);
+-    if (!ok) {
+-        std::cerr << "FATAL ERROR incorrect value for width" << std::endl;
+-        return 1;
+-    }
+-    const int height = parser.value(heightOption).toInt(&ok);
+-    if (!ok) {
+-        std::cerr << "FATAL ERROR incorrect value for height" << std::endl;
+-        return 1;
+-    }
+-    const qreal scale = parser.value(scaleOption).toDouble(&ok);
+-    if (!ok || scale <= 0) {
+-        std::cerr << "FATAL ERROR incorrect value for scale" << std::endl;
+-        return 1;
+-    }
+-    const bool fullscreen = parser.isSet(fullscreenOption);
+-
+-    outputScale = scale;
+-    initialWindowSize = QSize(width, height);
+-
+-    const int count = parser.value(outputCountOption).toInt(&ok);
+-    if (ok) {
+-        outputCount = std::max(1, count);
+-    }
+-
+-    switch (backendType) {
+-    case BackendType::Kms:
+-        a.setSession(KWin::Session::create());
+-        if (!a.session()) {
+-            std::cerr << "FATAL ERROR: could not acquire a session" << std::endl;
+-            return 1;
+-        }
+-        a.setOutputBackend(std::make_unique<KWin::DrmBackend>(a.session()));
+-        break;
+-    case BackendType::Virtual: {
+-        auto outputBackend = std::make_unique<KWin::VirtualBackend>();
+-        for (int i = 0; i < outputCount; ++i) {
+-            outputBackend->addOutput(KWin::VirtualBackend::OutputInfo{
+-                .size = initialWindowSize,
+-                .scale = outputScale,
+-            });
+-        }
+-        a.setSession(KWin::Session::create(KWin::Session::Type::Noop));
+-        a.setOutputBackend(std::move(outputBackend));
+-        break;
+-    }
+-#if KWIN_BUILD_X11
+-    case BackendType::X11: {
+-        QString display = parser.value(x11DisplayOption);
+-        if (display.isEmpty()) {
+-            display = qgetenv("DISPLAY");
+-        }
+-        a.setSession(KWin::Session::create(KWin::Session::Type::Noop));
+-        a.setOutputBackend(std::make_unique<KWin::X11WindowedBackend>(KWin::X11WindowedBackendOptions{
+-            .display = display,
+-            .outputCount = outputCount,
+-            .outputScale = outputScale,
+-            .outputSize = initialWindowSize,
+-            .fullscreen = fullscreen,
+-        }));
+-        break;
+-    }
+-#endif
+-    case BackendType::Wayland: {
+-        QString socketName = parser.value(waylandDisplayOption);
+-        if (socketName.isEmpty()) {
+-            socketName = qgetenv("WAYLAND_DISPLAY");
+-        }
+-        a.setSession(KWin::Session::create(KWin::Session::Type::Noop));
+-        a.setOutputBackend(std::make_unique<KWin::Wayland::WaylandBackend>(KWin::Wayland::WaylandBackendOptions{
+-            .socketName = socketName,
+-            .outputCount = outputCount,
+-            .outputScale = outputScale,
+-            .outputSize = initialWindowSize,
+-            .fullscreen = fullscreen,
+-        }));
+-        break;
+-    }
+-    }
++    a.setSession(KWin::Session::create(KWin::Session::Type::Noop));
++    a.setOutputBackend(std::make_unique<KWin::MinuxBackend>());
+ 
+     KWin::WaylandServer *server = KWin::WaylandServer::create();
+ #if KWIN_BUILD_SCREENLOCKER
+diff --git a/src/tabletmodemanager.cpp b/src/tabletmodemanager.cpp
+index 5e49092..d569d96 100644
+--- a/src/tabletmodemanager.cpp
++++ b/src/tabletmodemanager.cpp
+@@ -8,7 +8,6 @@
+ 
+ #include "tabletmodemanager.h"
+ 
+-#include "backends/libinput/device.h"
+ #include "core/inputdevice.h"
+ #include "input.h"
+ #include "input_event.h"
+@@ -22,15 +21,6 @@ namespace KWin
+ 
+ static bool blocksTabletMode(InputDevice *device)
+ {
+-    if (auto libinputDevice = qobject_cast<LibInput::Device *>(device)) {
+-        bool ignore = false;
+-        if (auto udev = libinput_device_get_udev_device(libinputDevice->device()); udev) {
+-            ignore = udev_device_has_tag(udev, "kwin-ignore-tablet-mode");
+-            udev_device_unref(udev);
+-        }
+-        return !ignore;
+-    }
+-
+     return false;
+ }
+ 
+diff --git a/src/utils/CMakeLists.txt b/src/utils/CMakeLists.txt
+index ddbd4c1..f966ef6 100644
+--- a/src/utils/CMakeLists.txt
++++ b/src/utils/CMakeLists.txt
+@@ -18,7 +18,7 @@ if (KWIN_BUILD_X11)
+     target_sources(kwin PRIVATE xcbutils.cpp)
+ endif()
+ 
+-if(CMAKE_SYSTEM_NAME MATCHES "Linux")
++if(CMAKE_SYSTEM_NAME MATCHES "Linux|Minux")
+     target_sources(kwin PRIVATE executable_path_proc.cpp)
+ elseif(CMAKE_SYSTEM_NAME MATCHES "FreeBSD")
+     target_sources(kwin PRIVATE executable_path_sysctl.cpp)
+diff --git a/src/wayland/CMakeLists.txt b/src/wayland/CMakeLists.txt
+index 423ee5b..e06de7b 100644
+--- a/src/wayland/CMakeLists.txt
++++ b/src/wayland/CMakeLists.txt
+@@ -11,6 +11,7 @@ ecm_add_qtwayland_server_protocol_kde(WaylandProtocols_xml
+     PRIVATE_CODE
+     FILES
+         ${Wayland_DATADIR}/wayland.xml
++        ${MINUX_GLUE}/../../ask-permission/protocol/minux-prompt-v1.xml
+ 
+         ${PLASMA_WAYLAND_PROTOCOLS_DIR}/appmenu.xml
+         ${PLASMA_WAYLAND_PROTOCOLS_DIR}/dpms.xml
+@@ -104,7 +105,6 @@ target_sources(kwin PRIVATE
+     datasource.cpp
+     display.cpp
+     dpms.cpp
+-    drmlease_v1.cpp
+     externalbrightness_v1.cpp
+     fifo_v1.cpp
+     filtered_display.cpp
+@@ -197,7 +197,6 @@ install(FILES
+     datasource.h
+     display.h
+     dpms.h
+-    drmlease_v1.h
+     externalbrightness_v1.h
+     fifo_v1.h
+     fractionalscale_v1.h
+diff --git a/src/wayland/display.cpp b/src/wayland/display.cpp
+index 1699e10..ee813ea 100644
+--- a/src/wayland/display.cpp
++++ b/src/wayland/display.cpp
+@@ -88,12 +88,13 @@ bool Display::addSocketFileDescriptor(int fileDescriptor, const QString &name)
+ bool Display::addSocketName(const QString &name)
+ {
+     if (name.isEmpty()) {
+-        const char *socket = wl_display_add_socket_auto(d->display);
+-        if (!socket) {
+-            qCWarning(KWIN_CORE, "Failed to find a free display socket");
++        // On Minux, the socket isn't a file. Programs get their connection when they start.
++        const int listener = ::socket(AF_UNIX, SOCK_STREAM, 0);
++        if (listener < 0 || ::listen(listener, 128) < 0) {
++            qCWarning(KWIN_CORE, "Failed to listen for programs: %s", strerror(errno));
+             return false;
+         }
+-        d->registerSocketName(QString::fromUtf8(socket));
++        return addSocketFileDescriptor(listener, QStringLiteral("wayland-0"));
+     } else {
+         if (wl_display_add_socket(d->display, qPrintable(name))) {
+             qCWarning(KWIN_CORE, "Failed to add %s socket to display", qPrintable(name));
+@@ -270,7 +271,7 @@ SecurityContext::~SecurityContext()
+ 
+ void SecurityContext::onListenFdActivated(QSocketDescriptor socketDescriptor)
+ {
+-    const int clientFd = accept4(socketDescriptor, nullptr, nullptr, SOCK_CLOEXEC);
++    const int clientFd = ::accept(socketDescriptor, nullptr, nullptr);
+     if (clientFd < 0) {
+         qCWarning(KWIN_CORE) << "Failed to accept client from security listen FD:" << strerror(errno);
+         return;
+diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
+index 031182e..73cdaf6 100644
+--- a/src/wayland_server.cpp
++++ b/src/wayland_server.cpp
+@@ -7,10 +7,10 @@
+     SPDX-License-Identifier: GPL-2.0-or-later
+ */
+ #include "wayland_server.h"
++#include "backends/minux/minux_prompt.h"
+ 
+ #include "config-kwin.h"
+ 
+-#include "backends/drm/drm_backend.h"
+ #include "core/backendoutput.h"
+ #include "core/drmdevice.h"
+ #include "core/outputbackend.h"
+@@ -38,7 +38,6 @@
+ #include "wayland/datadevicemanager.h"
+ #include "wayland/display.h"
+ #include "wayland/dpms.h"
+-#include "wayland/drmlease_v1.h"
+ #include "wayland/externalbrightness_v1.h"
+ #include "wayland/fifo_v1.h"
+ #include "wayland/filtered_display.h"
+@@ -114,6 +113,12 @@
+ #include <KScreenLocker/KsldApp>
+ #endif
+ 
++// These are in Minux's C library.
++extern "C" {
++unsigned minux_rights(int socket);
++bool minux_may_prompt(int socket);
++}
++
+ namespace KWin
+ {
+ 
+@@ -127,76 +132,91 @@ public:
+     {
+     }
+ 
+-    QStringList fetchRequestedInterfaces(ClientConnection *client) const
+-    {
+-        if (!client->securityContextAppId().isEmpty()) {
+-            return KWin::fetchRequestedInterfacesForDesktopId(client->securityContextAppId());
+-        }
+-        return KWin::fetchRequestedInterfaces(client->executablePath());
+-    }
+-
+-    const QSet<QByteArray> interfacesBlackList = {
+-        QByteArrayLiteral("org_kde_plasma_window_management"),
+-        QByteArrayLiteral("org_kde_kwin_fake_input"),
+-        QByteArrayLiteral("zkde_screencast_unstable_v1"),
+-        QByteArrayLiteral("org_kde_plasma_activation_feedback"),
+-        QByteArrayLiteral("kde_lockscreen_overlay_v1"),
++    // What a program may do beyond its own windows. Init decides that, see user/libc/src/rights.rs.
++    enum Right {
++        ForEveryone = 0,
++        // Place panels, backgrounds and notifications, which can cover other windows.
++        PlaceLayers = 1,
++        // See the names of all windows and desktops, and control them.
++        ControlWindows = 2,
++        // Whether the user may do something. Only one program asks that.
++        AskUser,
+     };
+ 
+-    const QSet<QByteArray> inputmethodInterfaces = {"zwp_input_panel_v1", "zwp_input_method_v1"};
+-    const QSet<QByteArray> xwaylandInterfaces = {
+-        QByteArrayLiteral("zwp_xwayland_keyboard_grab_manager_v1"),
+-        QByteArrayLiteral("xwayland_shell_v1"),
++    // What programs see at all, and the right that each takes. Whatever isn't here, such as pressing
++    // keys and reading what others copied, stays hidden from everyone. So does something new in KWin,
++    // until someone thought about it.
++    const QHash<QByteArray, Right> known = {
++        {"ext_background_effect_manager_v1", ForEveryone},
++        {"org_kde_kwin_appmenu_manager", ForEveryone},
++        {"org_kde_kwin_blur_manager", ForEveryone},
++        {"org_kde_kwin_contrast_manager", ForEveryone},
++        {"org_kde_kwin_server_decoration_manager", ForEveryone},
++        {"org_kde_kwin_server_decoration_palette_manager", ForEveryone},
++        {"org_kde_kwin_shadow_manager", ForEveryone},
++        {"org_kde_kwin_slide_manager", ForEveryone},
++        {"wl_compositor", ForEveryone},
++        {"wl_data_device_manager", ForEveryone},
++        {"wl_fixes", ForEveryone},
++        {"wl_output", ForEveryone},
++        {"wl_seat", ForEveryone},
++        {"wl_shm", ForEveryone},
++        {"wl_subcompositor", ForEveryone},
++        {"wp_alpha_modifier_v1", ForEveryone},
++        {"wp_color_manager_v1", ForEveryone},
++        {"wp_color_representation_manager_v1", ForEveryone},
++        {"wp_content_type_manager_v1", ForEveryone},
++        {"wp_cursor_shape_manager_v1", ForEveryone},
++        {"wp_fifo_manager_v1", ForEveryone},
++        {"wp_fractional_scale_manager_v1", ForEveryone},
++        {"wp_presentation", ForEveryone},
++        {"wp_single_pixel_buffer_manager_v1", ForEveryone},
++        {"wp_tearing_control_manager_v1", ForEveryone},
++        {"wp_viewporter", ForEveryone},
++        {"xdg_activation_v1", ForEveryone},
++        {"xdg_system_bell_v1", ForEveryone},
++        {"xdg_toplevel_drag_manager_v1", ForEveryone},
++        {"xdg_toplevel_icon_manager_v1", ForEveryone},
++        {"xdg_toplevel_tag_manager_v1", ForEveryone},
++        {"xdg_wm_base", ForEveryone},
++        {"xdg_wm_dialog_v1", ForEveryone},
++        {"zwp_idle_inhibit_manager_v1", ForEveryone},
++        {"zwp_linux_dmabuf_v1", ForEveryone},
++        {"zwp_pointer_constraints_v1", ForEveryone},
++        {"zwp_pointer_gestures_v1", ForEveryone},
++        {"zwp_primary_selection_device_manager_v1", ForEveryone},
++        {"zwp_relative_pointer_manager_v1", ForEveryone},
++        {"zwp_tablet_manager_v2", ForEveryone},
++        {"zwp_text_input_manager_v3", ForEveryone},
++        {"zxdg_decoration_manager_v1", ForEveryone},
++        {"zxdg_exporter_v2", ForEveryone},
++        {"zxdg_importer_v2", ForEveryone},
++        {"zxdg_output_manager_v1", ForEveryone},
++        {"kde_output_device_registry_v2", PlaceLayers},
++        {"kde_output_order_v1", PlaceLayers},
++        {"kde_screen_edge_manager_v1", PlaceLayers},
++        {"org_kde_plasma_shell", PlaceLayers},
++        {"zwlr_layer_shell_v1", PlaceLayers},
++        {"org_kde_plasma_activation_feedback", ControlWindows},
++        {"org_kde_plasma_virtual_desktop_management", ControlWindows},
++        {"org_kde_plasma_window_management", ControlWindows},
++        {"minux_prompt_v1", AskUser},
+     };
+ 
+-    QSet<QString> m_reported;
+-
++    // On Linux, KWin looks up which program it is, and whether its .desktop file asks for this. Here,
++    // init says who may do more, and programs can't.
+     bool allowInterface(ClientConnection *client, const QByteArray &interfaceName) override
+     {
+-        if (!client->securityContextAppId().isEmpty() && interfaceName == QByteArrayLiteral("wp_security_context_manager_v1")) {
+-            return false;
+-        }
+-
+-        if (client->processId() == getpid()) {
+-            return true;
+-        }
+-
+-        if (client != waylandServer()->xWaylandConnection() && xwaylandInterfaces.contains(interfaceName)) {
++        const auto right = known.constFind(interfaceName);
++        if (right == known.constEnd()) {
+             return false;
+         }
+-
+-        if (!interfacesBlackList.contains(interfaceName)) {
+-            return true;
+-        }
+-
+-        static bool permissionCheckDisabled = qEnvironmentVariableIntValue("KWIN_WAYLAND_NO_PERMISSION_CHECKS") == 1;
+-        if (!permissionCheckDisabled) {
+-            if (client != waylandServer()->inputMethodConnection() && inputmethodInterfaces.contains(interfaceName)) {
+-                return false;
+-            }
+-            if (client->executablePath().isEmpty()) {
+-                qCDebug(KWIN_CORE) << "Could not identify process with pid" << client->processId();
+-                return false;
+-            }
+-            auto requestedInterfaces = client->property("requestedInterfaces");
+-            if (requestedInterfaces.isNull()) {
+-                requestedInterfaces = fetchRequestedInterfaces(client);
+-                client->setProperty("requestedInterfaces", requestedInterfaces);
+-            }
+-            if (!requestedInterfaces.toStringList().contains(QString::fromUtf8(interfaceName))) {
+-                if (KWIN_CORE().isDebugEnabled()) {
+-                    const QString id = client->executablePath() + QLatin1Char('|') + QString::fromUtf8(interfaceName);
+-                    if (!m_reported.contains(id)) {
+-                        m_reported.insert(id);
+-                        qCDebug(KWIN_CORE) << "Interface" << interfaceName << "not in X-KDE-Wayland-Interfaces of" << client->executablePath();
+-                    }
+-                }
+-                return false;
+-            }
++        // It only looks up the socket.
++        const int socket = wl_client_get_fd(client->client());
++        if (*right == AskUser) {
++            return minux_may_prompt(socket);
+         }
+-
+-        qCDebug(KWIN_CORE) << "authorized" << client->executablePath() << interfaceName;
+-        return true;
++        return (*right & ~minux_rights(socket)) == 0;
+     }
+ };
+ 
+@@ -516,6 +536,10 @@ bool WaylandServer::init()
+         }
+     });
+ 
++    m_prompt = new MinuxPrompt(m_display, m_display);
++    connect(m_prompt, &MinuxPrompt::shownChanged, this, &WaylandServer::lockStateChanged);
++    connect(m_prompt, &MinuxPrompt::windowCreated, this, &WaylandServer::registerWindow);
++
+     new FrogColorManagementV1(m_display, m_display);
+     new PresentationTime(m_display, m_display);
+     m_colorManager = new ColorManagerV1(m_display, m_display);
+@@ -627,10 +651,6 @@ void WaylandServer::initWorkspace()
+         initScreenLocker();
+     }
+ 
+-    if (auto backend = qobject_cast<DrmBackend *>(kwinApp()->outputBackend())) {
+-        m_leaseManager = new DrmLeaseManagerV1(backend, m_display, m_display);
+-    }
+-
+     m_outputOrder = new OutputOrderV1Interface(m_display, m_display);
+     m_outputOrder->setOutputOrder(workspace()->outputOrder());
+     connect(workspace(), &Workspace::outputOrderChanged, m_outputOrder, [this]() {
+@@ -811,7 +831,8 @@ bool WaylandServer::isScreenLocked() const
+     }
+     return ScreenLocker::KSldApp::self()->lockState() == ScreenLocker::KSldApp::Locked || ScreenLocker::KSldApp::self()->lockState() == ScreenLocker::KSldApp::AcquiringLock;
+ #else
+-    return false;
++    // A question in front of everything takes all input, too.
++    return m_prompt && m_prompt->isShown();
+ #endif
+ }
+ 
+diff --git a/src/wayland_server.h b/src/wayland_server.h
+index f0fa218..7afa5e0 100644
+--- a/src/wayland_server.h
++++ b/src/wayland_server.h
+@@ -17,6 +17,7 @@
+ namespace KWin
+ {
+ 
++class MinuxPrompt;
+ class AppMenuManagerInterface;
+ class ClientConnection;
+ class CompositorInterface;
+@@ -278,6 +279,7 @@ private:
+     QPointer<ClientConnection> m_xwaylandConnection;
+     InputMethodV1Interface *m_inputMethod = nullptr;
+     QPointer<ClientConnection> m_inputMethodServerConnection;
++    QPointer<MinuxPrompt> m_prompt;
+     QPointer<ClientConnection> m_screenLockerClientConnection;
+     XdgForeignV2Interface *m_XdgForeign = nullptr;
+     XdgActivationV1Integration *m_xdgActivationIntegration = nullptr;

@@ -12,7 +12,7 @@ use crate::{
     qt::{self, Tools},
     root,
 };
-use packages::{PACKAGES, Package, SHELL};
+use packages::{PACKAGES, Package, SHELL, SOURCES};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -78,7 +78,11 @@ const HOST_SETTINGS: &[&str] = &[
 ];
 
 /// The programs, with the package that each comes from.
-const PROGRAMS: &[(&str, &str)] = &[("plasmashell", "plasma-workspace"), ("dolphin", "dolphin")];
+const PROGRAMS: &[(&str, &str)] = &[
+    ("plasmashell", "plasma-workspace"),
+    ("dolphin", "dolphin"),
+    ("kwin_wayland", "kwin"),
+];
 
 /// What init starts, in place of its own list.
 pub const SERVICES: &str = include_str!("../services/kde");
@@ -93,6 +97,7 @@ const SHARED: &[&str] = &[
     "icons",
     "kf6",
     "kio",
+    "kwin",
     "knotifications6",
     "plasma",
     "solid",
@@ -148,13 +153,32 @@ pub fn parts() -> Result<Parts> {
     // The programs of Minux itself have their buttons from here.
     let ours_too = entries(&root().join("user/lxqt/files/usr/share/applications"))?;
     replace(&mut usr, below("share/applications/", ours_too));
+    // KWin draws the pointer and knows the keyboard's layouts. Others leave both to it.
+    let cursors = root().join("target/kde/breeze/cursors/Breeze/Breeze");
+    for (from, to) in [
+        (cursors, "share/icons/breeze_cursors"),
+        (root().join("user/xkbcommon/data"), "share/xkb"),
+    ] {
+        let mut files = below(&format!("{to}/"), entries(&from)?);
+        // The same as pictures for each size, 15 MB.
+        files.retain(|entry| {
+            !entry
+                .path
+                .starts_with("share/icons/breeze_cursors/cursors/")
+        });
+        usr.push(Entry {
+            path: to.to_owned(),
+            contents: None,
+        });
+        usr.extend(files);
+    }
     // KDE's settings that differ from what its programs do without any.
     replace(&mut usr, entries(&ours.join("files/usr"))?);
     replace(&mut etc, below("etc/", entries(&ours.join("files/etc"))?));
     Ok(Parts {
         usr,
         etc,
-        programs: vec![strip("plasmashell")?],
+        programs: vec![strip("kwin_wayland")?, strip("plasmashell")?],
         others: vec![strip("dolphin")?],
     })
 }
@@ -182,7 +206,7 @@ fn build() -> Result<PathBuf> {
     let place = tools.qt.with_file_name("kde");
     let tree = place.join("root");
     let mut keys = BTreeMap::new();
-    for package in PACKAGES {
+    for package in PACKAGES.iter().chain(SOURCES) {
         keys.insert(package.name, source(&sources, package)?);
     }
     let all_keys: String = keys.values().map(String::as_str).collect();
@@ -273,6 +297,10 @@ fn settings(tools: &Tools, place: &Path, glue: &Path) -> Vec<String> {
             "QtWaylandScanner_EXECUTABLE",
             tools.host.join("libexec/qtwaylandscanner"),
         ),
+        (
+            "QTWAYLANDSCANNER_KDE_EXECUTABLE",
+            place.join("host-kde/bin/qtwaylandscanner_kde"),
+        ),
     ] {
         settings.push(format!("{name}={}", path.display()));
     }
@@ -356,6 +384,7 @@ impl Build {
                 "kf6-kcmutils",
                 "kf6-kconfig",
                 "kf6-sonnet",
+                "kwin",
             ],
         )?;
         let sources = format!("KDE={}", self.sources.display());
@@ -421,7 +450,11 @@ fn source(sources: &Path, package: &Package) -> Result<String> {
             fs::remove_dir_all(old)?;
         }
     }
-    download(&new, &format!("{SERVER}{}", package.path), package.sha256)?;
+    let address = match package.path.starts_with("https://") {
+        true => package.path.to_owned(),
+        false => format!("{SERVER}{}", package.path),
+    };
+    download(&new, &address, package.sha256)?;
     // Everything is in one directory, which has the version in its name.
     let inside = fs::read_dir(&new)?.filter_map(|entry| Some(entry.ok()?.path()));
     let inside = inside.into_iter().find(|path| path.is_dir());

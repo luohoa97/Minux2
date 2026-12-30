@@ -34,6 +34,8 @@ mod pipes;
 mod posix;
 pub mod processes;
 pub mod pty;
+pub mod rights;
+pub mod screen;
 mod service;
 mod shared;
 mod signals;

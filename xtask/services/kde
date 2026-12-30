@@ -1,4 +1,4 @@
-# KDE Plasma's shell on labwc.
+# KDE Plasma's shell on KWin.
 service names
 program names
 frames 64
@@ -19,29 +19,40 @@ ports 0x5658 0x565b
 keep running
 
 service compositor
-program labwc
+program kwin_wayland
 # The panel may place itself at the edge of the screen (1), and see and control windows (2).
 argument caller ps2
 # In front of everything, and nobody else can answer.
 prompts ask-permission
 allow plasmashell 3
-frames 7200
+frames 40000
 urgency high
 use files files
 use memory memory
+use bus bus
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env XDG_RUNTIME_DIR /var/run
+env XDG_CURRENT_DESKTOP KDE
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env LANG C.UTF-8
+env KWIN_COMPOSE Q
+# It asks for this name, and here it is called after the service.
+env KWIN_FORCE_OWN_QPA 1
+env XCURSOR_THEME breeze_cursors
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
 space
-memory 128
+memory 512
 endpoint
 log
-directory /etc/xdg/labwc read
-directory /usr/share/fonts read
-directory /etc/fonts read
 pool
 calls gpu
-gpu gpu
-# Its keys and menu start programs. The launcher waits for labwc, so labwc can't wait for it.
-calls launcher
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+bus own org.kde.KWin, own org.kde.KWin.*, own org.kde.kglobalaccel, talk org.kde.plasmashell
 forgets
 # A busy computer can hold it up, and with a new one all windows are gone.
 keep answering-slowly
@@ -118,6 +129,12 @@ env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
 env XDG_DATA_DIRS ~/.local/hatpak/share:/usr/share
+# Its settings are its own, and not beside those of other programs: what fish's say, a shell
+# runs.
+env XDG_CONFIG_HOME ~/.config/plasma
+env XDG_CACHE_HOME ~/.cache/plasma
+env XDG_DATA_HOME ~/.local/plasma/share
+env XDG_STATE_HOME ~/.local/plasma/state
 env LOG_NAME plasmashell
 env QT_LOGGING_RULES kf.svg*.warning=false
 env QT_QPA_PLATFORM wayland
@@ -128,11 +145,19 @@ window
 space
 memory 512
 pool
-directory /usr read
-directory /etc read
-directory ~ write
+directory /usr/share read
+directory /usr/bin read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+# What `hatpak` installed.
+directory ~/.local/hatpak read
+directory ~/Desktop write
+directory ~/.config/plasma write
+directory ~/.cache/plasma write
+directory ~/.local/plasma write
 directory /var/tmp write
-bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.*
+bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel
 keep running
 
 service disk
