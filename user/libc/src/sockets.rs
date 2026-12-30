@@ -108,6 +108,11 @@ impl Socket {
         Rc::strong_count(&self.outgoing) == 1
     }
 
+    /// How many bytes can be read right away.
+    pub fn waiting(&self) -> usize {
+        self.incoming.borrow().length
+    }
+
     pub fn ready(&self) -> u32 {
         let has_bytes = self.incoming.borrow().length > 0;
         let has_room = self.outgoing.borrow().length < ROOM;

@@ -383,11 +383,16 @@ impl Kernel {
 
     /// Gives the second view a page that the normal one has. Returns false if it doesn't
     /// lack that one, so the page fault has another reason.
-    pub fn fill_view(&mut self, of: ObjectId, address: u64) -> bool {
+    pub fn fill_view(&mut self, of: ObjectId, address: u64, was_missing: bool) -> bool {
         let Some(view) = self.view(of) else {
             return false;
         };
         let page = address / FRAME_SIZE * FRAME_SIZE;
+        let filled = self.objects.space(self.tables(), view.space);
+        if was_missing && filled.access(page).is_some() {
+            // Another thread with this view needed it at the same time, and was first.
+            return true;
+        }
         let space = self.objects.space(self.tables(), of);
         let (Some(access), Some(memory)) = (space.access(page), space.user_address(page)) else {
             return false;

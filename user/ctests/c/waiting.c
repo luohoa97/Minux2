@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -129,6 +130,9 @@ static void test_sockets(void) {
     CHECK(transfer(ends[0], text, 10, NULL, 0) == -1 && errno == EAGAIN);
     CHECK(write(ends[0], "hello", 5) == 5 && write(ends[0], " you", 4) == 4);
     CHECK(is_ready(ends[1]) == (POLLIN | POLLOUT) && is_ready(ends[0]) == POLLOUT);
+    int waiting = -1;
+    CHECK(ioctl(ends[1], FIONREAD, &waiting) == 0 && waiting == 9);
+    CHECK(ioctl(ends[0], FIONREAD, &waiting) == 0 && waiting == 0);
     /* Looking takes nothing away. */
     CHECK(recv(ends[0], text, 1, MSG_PEEK | MSG_DONTWAIT) == -1 && errno == EAGAIN);
     CHECK(recv(ends[1], text, 1, MSG_PEEK) == 1 && text[0] == 'h');

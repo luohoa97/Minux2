@@ -802,6 +802,7 @@ const TESTS: &[Test] = &[
         options: "exit argument=61",
         output: &[
             "the guard page is next",
+            "segmentation fault: can't write",
             "init: ctests finished: Exited(139)",
         ],
         ..Test::DEFAULT
