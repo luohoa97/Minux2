@@ -514,7 +514,7 @@ The same by hand, for any registry:
 ```sh
 cargo xtask pack kde kde.tar                    # the whole system as a container image
 cargo xtask sign kde.tar ~/system.key --to signed.tar
-skopeo copy --dest-compress-format gzip oci-archive:signed.tar docker://ghcr.io/you/example
+skopeo copy --format oci --dest-compress-format gzip docker-archive:signed.tar docker://ghcr.io/you/example
 ```
 
 ### Going back to an older version
@@ -794,7 +794,7 @@ To let others install and update it with [`system`](#updating-from-inside), push
 
 ```sh
 cargo xtask sign example.tar ~/example.key --to signed.tar
-skopeo copy --dest-compress-format gzip oci-archive:signed.tar docker://ghcr.io/you/example
+skopeo copy --format oci --dest-compress-format gzip docker-archive:signed.tar docker://ghcr.io/you/example
 ```
 
 The image has to be public. Sign each new version before you push it.
