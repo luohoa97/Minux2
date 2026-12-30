@@ -746,6 +746,8 @@ The [everyday programs](#everyday-programs) are in a repository of our own, at `
 
 GitHub fills it. After each merge into `main`, [a workflow](.github/workflows/hatpaks.yml) builds the ones whose version isn't there yet, signs them and the list, and pushes them. The key that signs them is a secret that only `main` gets, in a job where nothing that was compiled runs.
 
+Chromium (`hatpak install chromium`) takes 11 hours to compile, so that's done by hand, and [another workflow](.github/workflows/chromium.yml) only signs it. [`user/chromium`](user/chromium/README.md) says how, and what it can't do yet.
+
 Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`, and an `icon.png` if it only brings its icon as SVG. After a change to one, give it a new version in `about`, such as `1.2.8-2`, or nobody gets it.
 
 The same by hand, for a repository of your own or if GitHub can't. Nothing gets uploaded, so commit and push the directory afterwards:
@@ -974,6 +976,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [procps](user/procps/source/COPYING) has the GPL, version 2 or later, and its library in `user/procps/source/library/` the [LGPL](user/procps/source/COPYING.LIB), version 2.1 or later.
 - [tree](user/tree/source/LICENSE) has the GPL, version 2 or later.
 - [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.
+- [Chromium](https://source.chromium.org/chromium/chromium/src/+/main:LICENSE) has the 3-clause BSD license, and so do our changes in `user/chromium/`. The page `chrome://credits` in it has the licenses of the many projects inside.
 - [NetSurf](user/netsurf/source/netsurf/COPYING) has the GPL, version 2 only. The libraries it comes with, beside it in `user/netsurf/source/`, are under the MIT license, and so is what we added. Its picture in the panel is cut out of `netsurf.png` and has the MIT license too, like all of NetSurf's artwork.
 - [libjpeg-turbo](user/libjpeg/source/LICENSE.md) has the license of the Independent JPEG Group and the 3-clause BSD license. This software is based in part on the work of the Independent JPEG Group.
 - [curl](user/curl/source/COPYING) has its own license, much like the MIT one.
