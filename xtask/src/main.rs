@@ -270,6 +270,8 @@ struct Test {
     qt_test: bool,
     /// Whether it also has the programs that use GTK.
     gtk: bool,
+    /// Whether it also has the program that starts others with GLib.
+    glib_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -317,6 +319,7 @@ impl Test {
         bus_test: false,
         qt_test: false,
         gtk: false,
+        glib_test: false,
         distro: false,
         versions: false,
         second_run: &[],
@@ -1815,6 +1818,38 @@ const TESTS: &[Test] = &[
     },
     // The file manager hands over a document to the program for it, and nothing else.
     Test {
+        // From a folder's menu in the file manager.
+        name: "lxqt-terminal",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(69, 45),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Pixel(450, 276, 0x3c_8c_e6),
+            // The icon of ~/Desktop, and its menu in front of that.
+            Pixel(520, 268, 0x21_a0_a9),
+            Point(532, 282),
+            RightButton(true),
+            RightButton(false),
+            Pixel(536, 290, 0xff_ff_ff),
+            Point(612, 390),
+            Button(true),
+            Button(false),
+            Log("launcher: started weston-terminal"),
+            Terminal(357, 194, "~/Desktop> _"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "lxqt-open",
         options: WESTON_OPTIONS,
         absolute_mouse: true,
@@ -2033,6 +2068,20 @@ const TESTS: &[Test] = &[
             Serial("~\x1b[m\x1b[m> "),
             Type("cxx-test\r"),
             Serial("the end\r\n-global\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "glib-spawn",
+        options: HEADLESS_OPTIONS,
+        glib_test: true,
+        slow: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("spawn-test\r"),
+            Serial("glib starts programs\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -5384,6 +5433,13 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         if test.rust_example {
             add_program("words", toolchain::example()?, "examples/rust/words.needs")?;
+        }
+        if test.glib_test {
+            add_program(
+                "spawn-test",
+                gtk::spawn_test()?,
+                "user/gtk/test/spawn-test.needs",
+            )?;
         }
         if test.bus_test {
             let program = sysroot::bus_test()?;

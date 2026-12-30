@@ -565,8 +565,8 @@ fn gtk(packages: &[&Package]) -> Result<Gtk> {
     let mut ours = entries(&root().join("user/gtk"))?;
     ours.sort_by(|one, other| one.path.cmp(&other.path));
     for Entry { path, contents } in ours {
-        // These only say what a program gets when it runs.
-        if !path.ends_with(".needs") {
+        // These only say what a program gets when it runs, and nothing here uses the test.
+        if !path.ends_with(".needs") && !path.starts_with("test") {
             hash.update(path);
             hash.update(contents.unwrap_or_default());
         }
@@ -722,6 +722,39 @@ fn directory(name: &str) -> Entry {
 /// Only GLib, with GIO, for programs that don't use GTK. Returns the root of its system.
 pub fn glib() -> Result<PathBuf> {
     Ok(gtk(&[&PCRE2, &GLIB])?.tree())
+}
+
+/// Builds the program in `user/gtk/test/`, and returns where it is.
+pub fn spawn_test() -> Result<PathBuf> {
+    let gtk = gtk(&[&PCRE2, &GLIB])?;
+    let mut command = Command::new(&gtk.tools.pkg_config);
+    gtk.with_programs(&mut command, &gtk.tree());
+    let output = command
+        .env("PKG_CONFIG_SYSROOT_DIR", gtk.tree())
+        .args(["--cflags", "--libs", "--static", "glib-2.0"])
+        .output()?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into());
+    }
+    let flags = String::from_utf8(output.stdout)?;
+    let settings = gtk.tools.sysroot.join("etc/x86_64-unknown-minux.cfg");
+    let program = gtk.place.join("spawn-test");
+    check(
+        Command::new(tool("clang"))
+            .arg(format!("--config={}", settings.display()))
+            .args([
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-unused-parameter",
+            ])
+            .arg(root().join("user/gtk/test/spawn-test.c"))
+            .args(flags.split_whitespace())
+            .arg("-o")
+            .arg(&program),
+    )?;
+    Ok(program)
 }
 
 pub fn build() -> Result<()> {

@@ -211,6 +211,20 @@ index 21fdf06..6e566bb 100644
    return nullptr;
  }
  
+diff --git a/libfm-qt/src/core/archiver.cpp b/libfm-qt/src/core/archiver.cpp
+index 762c8a3..59fbf1b 100644
+--- a/libfm-qt/src/core/archiver.cpp
++++ b/libfm-qt/src/core/archiver.cpp
+@@ -116,7 +116,8 @@ Archiver* Archiver::defaultArchiver() {
+ }
+ 
+ void Archiver::setDefaultArchiverByName(const char *name) {
+-    if(name) {
++    // Minux: one that isn't there gets no entries in the menu, which would do nothing.
++    if(name && CStrPtr{g_find_program_in_path(name)}) {
+         auto& all = allArchivers();
+         for(auto& archiver: all) {
+             if(archiver->program_ && strcmp(archiver->program_.get(), name) == 0) {
 diff --git a/libfm-qt/src/core/basicfilelauncher.cpp b/libfm-qt/src/core/basicfilelauncher.cpp
 index cf08d3b..cd30658 100644
 --- a/libfm-qt/src/core/basicfilelauncher.cpp
@@ -340,6 +354,150 @@ index edf2733..5cea5a3 100644
  private Q_SLOTS:
  
      void reallyReload();
+diff --git a/libfm-qt/src/core/terminal.cpp b/libfm-qt/src/core/terminal.cpp
+index cbc32cd..52e4f25 100644
+--- a/libfm-qt/src/core/terminal.cpp
++++ b/libfm-qt/src/core/terminal.cpp
+@@ -2,130 +2,24 @@
+ 
+ #include <glib.h>
+ #include <gio/gdesktopappinfo.h>
++#include <cerrno>
+ #include <cstring>
+-#include <unistd.h>
++#include <minux/launcher.h>
+ 
+ namespace Fm {
+ 
+ static std::string defaultTerminalName{"xterm"};
+ 
+-#if !GLIB_CHECK_VERSION(2, 28, 0) && !HAVE_DECL_ENVIRON
+-extern char** environ;
+-#endif
+-
+-static void child_setup(gpointer user_data) {
+-    /* Move child to grandparent group so it will not die with parent */
+-    setpgid(0, (pid_t)(gsize)user_data);
+-}
+-
+ bool launchTerminal(const char* programName, const FilePath& workingDir, Fm::GErrorPtr& error) {
+-    CStrPtr desktop_id;
+-    CStrPtr launch;
+-    CStrPtr custom_args;
+-
+-    /* read local and global terminals lists */
+-    GKeyFile* kf = g_key_file_new();
+-    if(g_key_file_load_from_data_dirs(kf, "libfm-qt/terminals.list", nullptr, G_KEY_FILE_NONE, nullptr)
+-       && g_key_file_has_group(kf, programName)) {
+-        desktop_id = CStrPtr{g_key_file_get_string(kf, programName, "desktop_id", nullptr)};
+-        launch = CStrPtr{g_key_file_get_string(kf, programName, "launch", nullptr)};
+-        /* read only from the local list */
+-        custom_args = CStrPtr{g_key_file_get_string(kf, programName, "custom_args", nullptr)};
+-    }
+-    if (!desktop_id || !launch // file or key did not exist
+-        // value did not exist
+-        || g_strcmp0(desktop_id.get(), "") == 0 || g_strcmp0(launch.get(), "") == 0) {
+-        g_key_file_free(kf);
+-        kf = g_key_file_new();
+-        if(g_key_file_load_from_file(kf, LIBFM_QT_DATA_DIR "/terminals.list", G_KEY_FILE_NONE, &error)
+-           && g_key_file_has_group(kf, programName)) {
+-            if (!desktop_id || g_strcmp0(desktop_id.get(), "") == 0) {
+-                desktop_id = CStrPtr{g_key_file_get_string(kf, programName, "desktop_id", nullptr)};
+-            }
+-            if (!launch || g_strcmp0(launch.get(), "") == 0) {
+-                launch = CStrPtr{g_key_file_get_string(kf, programName, "launch", nullptr)};
+-            }
+-        }
+-    }
+-    g_key_file_free(kf);
+-
+-    GDesktopAppInfo* appinfo = nullptr;
+-    if(desktop_id && g_strcmp0(desktop_id.get(), "") != 0) {
+-        appinfo = g_desktop_app_info_new(desktop_id.get());
+-    }
+-
+-    const gchar* cmd;
+-    gchar* _cmd = nullptr;
+-    if(appinfo) {
+-        cmd = g_app_info_get_commandline(G_APP_INFO(appinfo));
+-    }
+-    else if(launch && g_strcmp0(launch.get(), "") != 0) {
+-        cmd = _cmd = g_strdup_printf("%s %s", programName, launch.get());
+-    }
+-    else {
+-        cmd = programName;
+-    }
+-
+-    if(custom_args && g_strcmp0(custom_args.get(), "") != 0) {
+-        cmd = g_strdup_printf("%s %s", cmd, custom_args.get());
+-        g_free(_cmd);
+-        _cmd = (char*)cmd;
+-    }
+-
+-    char** argv;
+-    int argc;
+-    if(!g_shell_parse_argv(cmd, &argc, &argv, nullptr)) {
+-        argv = nullptr;
+-    }
+-    g_free(_cmd);
+-
+-    if(appinfo) {
+-        g_object_unref(appinfo);
+-    }
+-    if(!argv) { /* parsing failed */
+-        return false;
+-    }
+-    char** envp;
+-#if GLIB_CHECK_VERSION(2, 28, 0)
+-    envp = g_get_environ();
+-#else
+-    envp = g_strdupv(environ);
+-#endif
+-
++    // Minux: the launcher starts it, by its name, because a shell needs more than this program has.
++    CStrPtr name{g_path_get_basename(programName)};
+     auto dir = workingDir ? workingDir.localPath() : nullptr;
+-    if(dir) {
+-#if GLIB_CHECK_VERSION(2, 32, 0)
+-        envp = g_environ_setenv(envp, "PWD", dir.get(), TRUE);
+-#else
+-        char** env = envp;
+-
+-        if(env) while(*env != nullptr) {
+-                if(strncmp(*env, "PWD=", 4) == 0) {
+-                    break;
+-                }
+-                env++;
+-            }
+-        if(env == nullptr || *env == nullptr) {
+-            gint length;
+-
+-            length = envp ? g_strv_length(envp) : 0;
+-            envp = g_renew(gchar*, envp, length + 2);
+-            env = &envp[length];
+-            env[1] = nullptr;
+-        }
+-        else {
+-            g_free(*env);
+-        }
+-        *env = g_strdup_printf("PWD=%s", dir);
+-#endif
++    if((dir ? launch_in_directory(name.get(), dir.get()) : launch(name.get())) == 0) {
++        return true;
+     }
+-
+-    bool ret = g_spawn_async(dir.get(), argv, envp, G_SPAWN_SEARCH_PATH,
+-                             child_setup, (gpointer)(gsize)getpgid(getppid()),
+-                             nullptr, &error);
+-    g_strfreev(argv);
+-    g_strfreev(envp);
+-    return ret;
++    const int code = errno;
++    error = GErrorPtr{G_IO_ERROR, g_io_error_from_errno(code), QString::fromUtf8(g_strerror(code))};
++    return false;
+ }
+ 
+ std::vector<CStrPtr> internalTerminals() {
 diff --git a/libfm-qt/src/folderview.cpp b/libfm-qt/src/folderview.cpp
 index 288b602..3f7c928 100644
 --- a/libfm-qt/src/folderview.cpp
@@ -1815,10 +1973,24 @@ index c670d2d..c5e1926 100644
  )
  
 diff --git a/pcmanfm-qt/pcmanfm/application.cpp b/pcmanfm-qt/pcmanfm/application.cpp
-index 4c91599..f05eb2d 100644
+index 4c91599..2763209 100644
 --- a/pcmanfm-qt/pcmanfm/application.cpp
 +++ b/pcmanfm-qt/pcmanfm/application.cpp
-@@ -58,7 +58,6 @@
+@@ -35,10 +35,13 @@
+ #include <QScreen>
+ #include <QWindow>
+ #include <QFileSystemWatcher>
++#include <QSettings>
++#include <QStandardPaths>
+ 
+ #include <algorithm>
+ 
+ #include <gio/gio.h>
++#include <gio/gdesktopappinfo.h>
+ #include <sys/socket.h>
+ 
+ #include <libfm-qt6/mountoperation.h>
+@@ -58,7 +61,6 @@
  #include "xdgdir.h"
  #include "connectserverdialog.h"
  
@@ -1826,7 +1998,7 @@ index 4c91599..f05eb2d 100644
  
  
  namespace PCManFM {
-@@ -223,7 +222,15 @@ bool Application::parseCommandLineArgs() {
+@@ -223,7 +225,15 @@ bool Application::parseCommandLineArgs() {
  
      parser.addPositionalArgument(QStringLiteral("files"), tr("Files or directories to open"), tr("[FILE1, FILE2,...]"));
  
@@ -1843,6 +2015,38 @@ index 4c91599..f05eb2d 100644
  
      if(isPrimaryInstance) {
          qDebug("isPrimaryInstance");
+@@ -660,10 +670,29 @@ void Application::openFolders(Fm::FileInfoList files) {
+     Launcher(nullptr).launchFiles(nullptr, std::move(files));
+ }
+ 
++// Minux: the terminal that someone chose for the whole desktop, where LXQt's settings keep it.
++static QByteArray desktopTerminal() {
++    const QString desktop = qEnvironmentVariable("XDG_CURRENT_DESKTOP").section(QLatin1Char(':'), 0, 0).toLower();
++    QSettings settings(QSettings::UserScope, desktop.isEmpty() ? QStringLiteral("qtxdg") : desktop + QStringLiteral("-qtxdg"));
++    const QByteArray id = settings.value(QStringLiteral("TerminalEmulator")).toString().toUtf8();
++    if(id.isEmpty()) {
++        return QByteArray();
++    }
++    Fm::GAppInfoPtr app{reinterpret_cast<GAppInfo*>(g_desktop_app_info_new(id.constData())), false};
++    return app ? QByteArray(g_app_info_get_executable(app.get())) : QByteArray();
++}
++
+ void Application::openFolderInTerminal(Fm::FilePath path) {
+-    if(!settings_.terminal().isEmpty()) {
++    // The one from this program's own settings comes first, if it's still there.
++    QByteArray terminalName = settings_.terminal().toUtf8();
++    if(terminalName.isEmpty() || QStandardPaths::findExecutable(QString::fromUtf8(terminalName)).isEmpty()) {
++        const QByteArray other = desktopTerminal();
++        if(!other.isEmpty()) {
++            terminalName = other;
++        }
++    }
++    if(!terminalName.isEmpty()) {
+         Fm::GErrorPtr err;
+-        auto terminalName = settings_.terminal().toUtf8();
+         if(!Fm::launchTerminal(terminalName.constData(), path, err)) {
+             QMessageBox::critical(nullptr, tr("Error"), err.message());
+         }
 diff --git a/pcmanfm-qt/pcmanfm/desktopwindow.cpp b/pcmanfm-qt/pcmanfm/desktopwindow.cpp
 index bb60a2b..a047d24 100644
 --- a/pcmanfm-qt/pcmanfm/desktopwindow.cpp
@@ -1894,3 +2098,17 @@ index 8d3af85..daba953 100644
  #include <libfm-qt6/core/folder.h>
  
  namespace Fm {
+diff --git a/pcmanfm-qt/pcmanfm/settings.cpp b/pcmanfm-qt/pcmanfm/settings.cpp
+index ba42adc..59859c1 100644
+--- a/pcmanfm-qt/pcmanfm/settings.cpp
++++ b/pcmanfm-qt/pcmanfm/settings.cpp
+@@ -217,7 +217,8 @@ bool Settings::loadFile(QString filePath) {
+         fallbackIconThemeName_ = QLatin1String("oxygen"); // fallback icon theme name
+     }
+     suCommand_ = settings.value(QStringLiteral("SuCommand"), QStringLiteral("lxqt-sudo %s")).toString();
+-    setTerminal(settings.value(QStringLiteral("Terminal"), QStringLiteral("xterm")).toString());
++    // Minux: without one, it is the terminal of the whole desktop.
++    setTerminal(settings.value(QStringLiteral("Terminal")).toString());
+     setArchiver(settings.value(QStringLiteral("Archiver"), QStringLiteral("file-roller")).toString());
+     setSiUnit(settings.value(QStringLiteral("SIUnit"), false).toBool());
+ 
