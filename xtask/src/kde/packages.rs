@@ -662,6 +662,10 @@ pub const PACKAGES: &[Package] = &[
              appiumtests",
             "MINUX_PROGRAMS=systemsettings",
             "MINUX_QML=ON",
+            // The first has a `KeySequenceHelper` that isn't the one behind the buttons for
+            // shortcuts. The others are pages: for swipes on a touchscreen, and for shortcuts,
+            // which needs kglobalacceld in KWin.
+            "MINUX_NOT_LINKED=kirigamiaddons/statefulapp|libkcm_kwintouchscreen|libkcm_keys",
             "MINUX_PLUGINS=\
              plugins/platforms/libqwayland;\
              plugins/wayland-shell-integration/libxdg-shell;\

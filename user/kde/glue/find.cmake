@@ -118,6 +118,8 @@ endif()
 # MINUX_PROGRAMS: targets that are programs.
 # MINUX_PLUGINS: patterns for the plugins of Qt and of the packages before this one, such as
 # `plugins/kf6/kio/*`.
+# MINUX_NOT_LINKED: what to leave out of those, as a regular expression, because it has a class
+# with the same name as another one that the program needs.
 # MINUX_QML: whether a program shows windows written in QML.
 function(minux_symbols pattern result)
     execute_process(
@@ -163,6 +165,9 @@ function(minux_plugins)
             # Only System Settings asks for its pages by their directory.
             if(NOT pattern MATCHES "/kcms")
                 list(FILTER found EXCLUDE REGEX "plugins/plasma/kcms/")
+            endif()
+            if(MINUX_NOT_LINKED)
+                list(FILTER found EXCLUDE REGEX "${MINUX_NOT_LINKED}")
             endif()
             foreach(archive ${found})
                 if(archive MATCHES "plugins/plasma/kcms/")

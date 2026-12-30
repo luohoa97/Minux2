@@ -615,6 +615,19 @@ index 8de614ac..b96e01c8 100644
 -                   COMMAND ${CMAKE_COMMAND} -E create_symlink ../kcms/systemsettings/kcm_style.so kcm_style_init.so)
 -
 -install( FILES ${CMAKE_CURRENT_BINARY_DIR}/kcm_style_init.so DESTINATION ${KDE_INSTALL_PLUGINDIR}/plasma/kcminit)
+diff --git a/kcms/wallpaper/wallpapermodule.cpp b/kcms/wallpaper/wallpapermodule.cpp
+index 96adb2e6..a362707b 100644
+--- a/kcms/wallpaper/wallpapermodule.cpp
++++ b/kcms/wallpaper/wallpapermodule.cpp
+@@ -71,6 +71,8 @@ WallpaperModule::WallpaperModule(QObject *parent, const KPluginMetaData &data)
+     KActivities::Consumer c(this);
+ 
+     connect(m_activityConsumer, &KActivities::Consumer::currentActivityChanged, this, &WallpaperModule::setCurrentActivity);
++    // Another page may have asked already, and then nothing changes any more.
++    setCurrentActivity(m_activityConsumer->currentActivity());
+ 
+     constexpr const char *uri = "org.kde.plasma.kcm.wallpaper";
+ 
 diff --git a/libklookandfeel/LibKLookAndFeelConfig.cmake.in b/libklookandfeel/LibKLookAndFeelConfig.cmake.in
 index dd5c10c8..97056da8 100644
 --- a/libklookandfeel/LibKLookAndFeelConfig.cmake.in

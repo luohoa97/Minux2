@@ -8,9 +8,9 @@ directory /etc/xdg
 directory /etc/fonts
 # The desktop's settings, which are what this is for, and what belongs to them, such as the
 # color schemes that you add. Nothing else of yours.
-directory ~/.config/plasma write
-directory ~/.cache/plasma write
-directory ~/.local/plasma write
+directory ~/.config/plasma
+directory ~/.cache/plasma
+directory ~/.local/plasma
 bus own org.kde.systemsettings
 # A second window asks the first one to open a page.
 bus talk org.kde.systemsettings

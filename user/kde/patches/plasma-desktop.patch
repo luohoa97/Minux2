@@ -193,6 +193,50 @@ index 98d6f815..12a93e0c 100644
  
      return resolvedUrl;
  }
+diff --git a/kcms/keys/CMakeLists.txt b/kcms/keys/CMakeLists.txt
+index 93394754..27345bea 100644
+--- a/kcms/keys/CMakeLists.txt
++++ b/kcms/keys/CMakeLists.txt
+@@ -18,8 +18,9 @@ set_source_files_properties(${kglobalaccel_component_xml} PROPERTIES
+ )
+ qt_add_dbus_interface(kcm_keys_DBUS_SRCS ${kglobalaccel_component_xml} kglobalaccel_component_interface)
+ 
+-# Shared library
+-add_library(kglobalaccelmodel SHARED)
++# Part of the page, and not a library: others have classes with the same names.
++add_library(kglobalaccelmodel OBJECT)
++set_property(TARGET kglobalaccelmodel PROPERTY POSITION_INDEPENDENT_CODE ON)
+ target_sources(kglobalaccelmodel PRIVATE
+     basemodel.cpp
+     filteredmodel.cpp
+@@ -54,15 +55,12 @@ ecm_qt_declare_logging_category(kglobalaccelmodel
+ )
+ ecm_qt_install_logging_categories(EXPORT KCMKEYS DESTINATION ${KDE_INSTALL_LOGGINGCATEGORIESDIR})
+ 
+-install(TARGETS kglobalaccelmodel ${KDE_INSTALL_TARGETS_DEFAULT_ARGS} LIBRARY NAMELINK_SKIP)
+-
+ # KCM
+ kcmutils_add_qml_kcm(kcm_keys)
+ 
+ target_sources(kcm_keys PRIVATE
+     kcm_keys.cpp
+     keysdata.cpp
+-    ${kcm_keys_DBUS_SRCS}
+ )
+ 
+ target_link_libraries(kcm_keys PRIVATE
+diff --git a/kcms/keys/kcm_keys.cpp b/kcms/keys/kcm_keys.cpp
+index 224437d9..fe825eaa 100644
+--- a/kcms/keys/kcm_keys.cpp
++++ b/kcms/keys/kcm_keys.cpp
+@@ -34,7 +34,6 @@
+ #include "standardshortcutsmodel.h"
+ 
+ Q_DECLARE_LOGGING_CATEGORY(KCMKEYS)
+-Q_LOGGING_CATEGORY(KCMKEYS, "org.kde.kcm_keys", QtInfoMsg)
+ K_PLUGIN_FACTORY_WITH_JSON(KCMKeysFactory, "kcm_keys.json", registerPlugin<KCMKeys>(); registerPlugin<KeysData>();)
+ 
+ KCMKeys::KCMKeys(QObject *parent, const KPluginMetaData &metaData, const QVariantList &args)
 diff --git a/kcms/landingpage/landingpage.cpp b/kcms/landingpage/landingpage.cpp
 index 18cc87c5..6391033a 100644
 --- a/kcms/landingpage/landingpage.cpp

@@ -1,9 +1,15 @@
 diff --git a/app/main.cpp b/app/main.cpp
-index 5b1834d..1e89481 100644
+index 5b1834d5..85754854 100644
 --- a/app/main.cpp
 +++ b/app/main.cpp
-@@ -24,6 +24,16 @@
+@@ -22,8 +22,24 @@
+ #include "SettingsBase.h"
+ #include "kcmmetadatahelpers.h"
  
++#ifdef __minux__
++extern "C" void lxqt_keep_messages(void);
++#endif
++
  int main(int argc, char *argv[])
  {
 +#ifdef __minux__
@@ -14,6 +20,8 @@ index 5b1834d..1e89481 100644
 +    qputenv("XDG_CONFIG_DIRS", QByteArray(home + "/.config/plasma/kdedefaults:/etc/xdg"));
 +    qputenv("XDG_CACHE_HOME", QByteArray(home + "/.cache/plasma"));
 +    qputenv("XDG_DATA_HOME", QByteArray(home + "/.local/plasma/share"));
++    // It can only write its messages there, and not to where they go before this.
++    lxqt_keep_messages();
 +#endif
 +
      auto format = QSurfaceFormat::defaultFormat();

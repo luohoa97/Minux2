@@ -9,6 +9,8 @@ directory /etc/xdg
 directory /etc/fonts
 # It's the file manager.
 directory ~
+# The desktop's colors, icons and fonts. `~` leaves out what is hidden.
+directory ~/.config/plasma read
 # Each window has a name below this one.
 bus own org.kde.dolphin
 bus own org.kde.dolphin.*
