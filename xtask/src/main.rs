@@ -5993,6 +5993,7 @@ const TESTS: &[Test] = &[
             Serial("CPU\x1b[m: "),
             Serial("Memory\x1b[m: "),
             Serial("Disk (/var/home/me)\x1b[m: "),
+            Serial(" - ext3"),
             Serial("\x1b]133;D;0"),
             // Without a terminal, it's plain text, and what it can't know isn't there.
             Type(
