@@ -470,6 +470,10 @@ extern "C" fn munlock(_start: *const u8, _length: usize) -> i32 {
 /// All other memory stays readable and writable, so guard pages don't work there.
 #[unsafe(no_mangle)]
 extern "C" fn mprotect(start: *mut u8, length: usize, protection: i32) -> i32 {
+    let protection = match lazy::is_for_code(start as usize, length) {
+        true if protection == PROT_ALL => PROT_ALL & !PROT_WRITE,
+        _ => protection,
+    };
     let result = access_for(protection).and_then(|access| {
         if lazy::is_here(start as usize) {
             return lazy::change(start as usize, length, access);

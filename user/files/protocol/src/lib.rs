@@ -114,12 +114,12 @@ const _: () = assert!(flags::READ == rights::READ as u64 && flags::WRITE == righ
 
 /// For [`SHARE`], beside the rights: whoever gets this home doesn't find what is private in
 /// it. Those are hidden files, such as settings and keys, and what programs keep in
-/// [`downloads::NAME`]. Grants that are made from that one have it too.
+/// [`downloads::PLACE`] or kept in [`downloads::OLD`]. Grants that are made from that one have it too.
 pub const WITHOUT_PRIVATE: u8 = 1 << 2;
 
 /// Whether something right inside a home is private.
 pub fn is_private(name: &[u8]) -> bool {
-    name.starts_with(b".") || name == downloads::NAME
+    name.starts_with(b".") || name == downloads::OLD
 }
 
 /// For [`LOCK`]. Locks only stop other locks, never reading or writing itself.
@@ -151,10 +151,45 @@ pub const HOMES: &str = "/var/home";
 pub const SERVICE_SHIFT: u32 = 48;
 
 /// The directories of programs that didn't come with the system. Each has one of its own,
-/// in the directory [`NAME`](downloads::NAME) of a user, who is one in [`HOMES`].
+/// in the directory [`PLACE`](downloads::PLACE) of a user, who is one in [`HOMES`].
 /// The service limits what is in it, so that none of them can fill the disk.
 pub mod downloads {
-    pub const NAME: &[u8] = b"Programs";
+    /// From the user's home. The first part starts with a dot, so it's private.
+    pub const PLACE: [&str; 2] = [".local", "programs"];
+    /// Where they were in older versions, right in the home. The service moves them from there
+    /// when it starts. That name stays private, for what couldn't move.
+    pub const OLD: &[u8] = b"Programs";
+    /// After the name of one that an older version made beside the one that counts. The ones
+    /// after the first also get a number, as in `-old-2`.
+    pub const KEPT: &str = "-old";
+    /// How long the end of a name is that says which program it belongs to: a dash, and half of a
+    /// SHA-256 hash in small hexadecimal digits. Before that is what people call the program.
+    pub const ENDING: usize = 33;
+
+    /// The end of a directory's name that says which program it belongs to, if this is one.
+    pub fn ending(name: &[u8]) -> Option<&[u8]> {
+        let start = name.len().checked_sub(ENDING).filter(|start| *start > 0)?;
+        let ending = &name[start..];
+        let is_digit = |byte: &u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+        (ending[0] == b'-' && ending[1..].iter().all(is_digit)).then_some(ending)
+    }
+
+    /// Whether what is in the directory with this name was saved by the program with this ending,
+    /// also if it's only [`KEPT`].
+    pub fn is_by(name: &[u8], ending: &[u8]) -> bool {
+        let is_number = |rest: &[u8]| {
+            let digits = rest.strip_prefix(b"-");
+            rest.is_empty() || digits.is_some_and(|all| all.iter().all(u8::is_ascii_digit))
+        };
+        let mut starts = 1..name.len().saturating_sub(ending.len() - 1);
+        starts.any(|start| {
+            name[start..].strip_prefix(ending).is_some_and(|rest| {
+                let kept = rest.strip_prefix(KEPT.as_bytes());
+                rest.is_empty() || kept.is_some_and(is_number)
+            })
+        })
+    }
+
     /// How many files and directories each can have: a quarter of what fits on a disk.
     pub const MAX_FILES: u32 = 2048;
     /// Which part of the disk each can take: one of this many.

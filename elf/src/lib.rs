@@ -49,44 +49,51 @@ pub enum Access {
 
 /// Part of a program to place in memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Segment<'a> {
+pub struct Segment {
     pub address: u64,
-    /// At least as long as `data`. The rest is zero.
+    /// At least as much as `length`. The rest is zero.
     pub size: u64,
-    pub data: &'a [u8],
+    /// Where its data is in the file, and how much that is. The file is large enough.
+    pub offset: u64,
+    pub length: u64,
     pub access: Access,
 }
 
-impl<'a> Segment<'a> {
+impl Segment {
     /// The pages the segment touches, as a page-aligned address range.
     pub fn pages(&self) -> Range<u64> {
         let start = self.address - self.address % FRAME_SIZE;
         start..(self.address + self.size).next_multiple_of(FRAME_SIZE)
     }
 
-    /// The part of the data that belongs in a page, and where it starts there.
-    pub fn data_in(&self, page: u64) -> (usize, &'a [u8]) {
-        let end = self.address + self.data.len() as u64;
-        let start = self.address.max(page);
-        let end = end.min(page.saturating_add(FRAME_SIZE));
+    /// Which part of the file belongs in some pages, and how many bytes after the start of
+    /// those. It can be empty.
+    pub fn data_in(&self, pages: Range<u64>) -> (u64, Range<u64>) {
+        let start = self.address.max(pages.start);
+        let end = (self.address + self.length).min(pages.end);
         if start >= end {
-            return (0, &[]);
+            return (0, 0..0);
         }
-        let data = &self.data[(start - self.address) as usize..(end - self.address) as usize];
-        ((start - page) as usize, data)
+        let place = |address| self.offset + (address - self.address);
+        (start - pages.start, place(start)..place(end))
     }
 }
 
-/// A checked program.
+/// A checked program. This only has its headers, and says where the rest is in the file.
 #[derive(Clone, Copy, Debug)]
 pub struct Elf<'a> {
-    file: &'a [u8],
+    file_size: u64,
     headers: &'a [u8],
     entry: u64,
 }
 
 impl<'a> Elf<'a> {
     pub fn parse(file: &'a [u8]) -> Result<Self, ElfError> {
+        Self::parse_start(file, file.len() as u64)
+    }
+
+    /// The same with only the start of a file of that size. All headers must be in there.
+    pub fn parse_start(file: &'a [u8], file_size: u64) -> Result<Self, ElfError> {
         let header = file.get(..FILE_HEADER_SIZE).ok_or(ElfError::Truncated)?;
         // Magic number, 64-bit, little-endian, version 1.
         let supported = header[..7] == *b"\x7fELF\x02\x01\x01"
@@ -103,7 +110,7 @@ impl<'a> Elf<'a> {
             (count * PROGRAM_HEADER_SIZE) as u64,
         )?;
         let elf = Self {
-            file,
+            file_size,
             headers,
             entry: u64_at(header, 24),
         };
@@ -114,7 +121,7 @@ impl<'a> Elf<'a> {
             if u32_at(header, 0) == SEGMENT_INTERPRETER {
                 return Err(ElfError::NotStatic);
             }
-            let Some(segment) = segment(file, header)? else {
+            let Some(segment) = segment(file_size, header)? else {
                 continue;
             };
             let pages = segment.pages();
@@ -137,30 +144,30 @@ impl<'a> Elf<'a> {
     }
 
     /// The segments, sorted by address. No two touch the same page.
-    pub fn segments(&self) -> impl Iterator<Item = Segment<'a>> {
-        let file = self.file;
+    pub fn segments(&self) -> impl Iterator<Item = Segment> {
+        let file_size = self.file_size;
         self.headers
             .as_chunks::<PROGRAM_HEADER_SIZE>()
             .0
             .iter()
             // `parse` already rejected files where this fails.
-            .filter_map(move |header| segment(file, header).ok().flatten())
+            .filter_map(move |header| segment(file_size, header).ok().flatten())
     }
 }
 
 /// Reads one program header. Returns nothing if it isn't loaded into memory.
-fn segment<'a>(
-    file: &'a [u8],
+fn segment(
+    file_size: u64,
     header: &[u8; PROGRAM_HEADER_SIZE],
-) -> Result<Option<Segment<'a>>, ElfError> {
+) -> Result<Option<Segment>, ElfError> {
     let size = u64_at(header, 40);
     if u32_at(header, 0) != SEGMENT_LOAD || size == 0 {
         return Ok(None);
     }
     let address = u64_at(header, 16);
-    let file_size = u64_at(header, 32);
+    let (offset, length) = (u64_at(header, 8), u64_at(header, 32));
     let end = address.checked_add(size).ok_or(ElfError::BadSegment)?;
-    if file_size > size || address < LOAD_RANGE.start || end > LOAD_RANGE.end {
+    if length > size || address < LOAD_RANGE.start || end > LOAD_RANGE.end {
         return Err(ElfError::BadSegment);
     }
     let flags = u32_at(header, 4);
@@ -170,10 +177,15 @@ fn segment<'a>(
         (false, true) => Access::Execute,
         (false, false) => Access::Read,
     };
+    let data_end = offset.checked_add(length);
+    if data_end.is_none_or(|end| end > file_size) {
+        return Err(ElfError::Truncated);
+    }
     Ok(Some(Segment {
         address,
         size,
-        data: bytes(file, u64_at(header, 8), file_size)?,
+        offset,
+        length,
         access,
     }))
 }
@@ -247,12 +259,31 @@ mod tests {
         assert_eq!(elf.entry(), 0x40_0002);
         let mut segments = elf.segments();
         let code = segments.next().unwrap();
-        assert_eq!((code.data, code.access), (&b"code"[..], Access::Execute));
+        let place = SIZE as u64 - 4..SIZE as u64;
+        assert_eq!((code.offset, code.length), (place.start, 4));
+        assert_eq!(code.access, Access::Execute);
         assert_eq!(code.pages(), 0x40_0000..0x40_1000);
         let data = segments.next().unwrap();
         assert_eq!((data.size, data.access), (0x2000, Access::ReadWrite));
         assert_eq!(data.pages(), 0x40_1000..0x40_4000);
+        assert_eq!(data.data_in(data.pages()), (0x10, place.clone()));
+        assert_eq!(data.data_in(0x40_2000..0x40_4000).1, 0..0);
+        assert_eq!(
+            data.data_in(0x40_1000..0x40_1012),
+            (0x10, place.start..place.start + 2)
+        );
         assert_eq!(segments.next(), None);
+    }
+
+    #[test]
+    fn needs_only_the_headers() {
+        let file = sample();
+        let elf = Elf::parse_start(&file[..64 + 2 * 56], SIZE as u64).unwrap();
+        assert!(elf.segments().eq(Elf::parse(&file).unwrap().segments()));
+        for (length, size) in [(64 + 2 * 56 - 1, SIZE), (64 + 2 * 56, SIZE - 1)] {
+            let result = Elf::parse_start(&file[..length], size as u64);
+            assert_eq!(result.unwrap_err(), ElfError::Truncated);
+        }
     }
 
     #[test]
@@ -314,13 +345,14 @@ mod proofs {
     /// that is accepted lies in the load range and takes its data from the file.
     #[kani::proof]
     fn accepted_segments_are_safe_to_load() {
-        let file: [u8; 8] = kani::any();
+        let file_size: u64 = kani::any();
         let header: [u8; PROGRAM_HEADER_SIZE] = kani::any();
-        if let Ok(Some(segment)) = segment(&file, &header) {
-            kani::cover!(segment.data.len() == 8);
+        if let Ok(Some(segment)) = segment(file_size, &header) {
+            kani::cover!(segment.length == 8);
             assert!(segment.address >= LOAD_RANGE.start);
             assert!(segment.address + segment.size <= LOAD_RANGE.end);
-            assert!(segment.data.len() as u64 <= segment.size);
+            assert!(segment.length <= segment.size);
+            assert!(segment.offset + segment.length <= file_size);
             let pages = segment.pages();
             assert!(pages.start <= segment.address);
             assert!(pages.end >= segment.address + segment.size);

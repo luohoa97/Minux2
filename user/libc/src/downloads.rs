@@ -1,5 +1,5 @@
 //! Where programs that didn't come with the system keep what they save. Each has a
-//! directory of its own in the user's `Programs`, and learns about no other.
+//! directory of its own in the user's `~/.local/programs`, and learns about no other.
 //!
 //! It belongs to exactly one program file, by its hash. The name is only for people, so a
 //! program can't get at what another one saved by having the same name. It also means that
@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 const ENOEXEC: i32 = 8;
 /// How much of the hash is in the name of the directory, in bytes. Finding another file
 /// with the same is out of reach.
-const ID: usize = 16;
+const ID: usize = (downloads::ENDING - 1) / 2;
 /// How much of the program's name is before that.
 const MAX_LABEL: usize = 32;
 
@@ -40,7 +40,7 @@ impl Identity {
     }
 
     /// All versions of a program by the same people.
-    fn signed(key: &[u8; 32], name: &str) -> Self {
+    pub fn signed(key: &[u8; 32], name: &str) -> Self {
         let mut identity = Self::default();
         // No file has this hash, so none can be taken for it.
         identity.0.update(b"hatpak");
@@ -57,9 +57,9 @@ impl Identity {
     }
 
     /// What the name of its directory ends in.
-    fn ending(self) -> String {
+    pub fn ending(&self) -> String {
         let mut text = String::from("-");
-        for byte in &self.0.finalize()[..ID] {
+        for byte in &self.0.clone().finalize()[..ID] {
             text += &alloc::format!("{byte:02x}");
         }
         text
@@ -184,9 +184,12 @@ fn shorten(url: &str) -> String {
 pub fn directory_for(program: &Name, identity: Identity) -> Option<Name> {
     // Anywhere else, nothing would limit it.
     let home = own_home()?;
-    let all = home.join(downloads::NAME).ok()?;
-    // It may be there already.
-    let _ = paths::make_directory(&all);
+    let mut all = home;
+    for part in downloads::PLACE {
+        all = all.join(part.as_bytes()).ok()?;
+        // It may be there already.
+        let _ = paths::make_directory(&all);
+    }
     let ending = identity.ending();
     // The file may have had another name the last time.
     if let Some(found) = find(&all, ending.as_bytes()).ok()? {

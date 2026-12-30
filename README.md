@@ -351,7 +351,7 @@ None of them is in an image. They are [hatpaks](#our-own-hatpaks), so you have t
 | [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks | `hatpak install gottet` |
 
 - None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the one file that you open with them by a double click. A path in a shell, as in `featherpad notes.txt`, doesn't work, as for any downloaded program. None has the internet, and none asks you for anything.
-- They keep Qt's own look, because a downloaded program can't read the settings of the desktop. Their own settings are in their own directory below `~/Programs`.
+- They keep Qt's own look, because a downloaded program can't read the settings of the desktop. Their own settings are in their own directory below `~/.local/programs`.
 - They are in LXQt's [finished build](#finished-builds). Without one, their sources get downloaded, about 14 MB, checked, and compiled in a few minutes. Each has its own copy of Qt inside, about 25 MB.
 - SpeedCrunch comes without its manual, which would need another part of Qt. FeatherPad can check spelling with [Hunspell](https://hunspell.github.io) 1.7.6, but there are no dictionaries yet. PDFs with pictures in JPEG 2000 show without those.
 - qView shows one picture at a time. It can't go on to the next one in the directory, because it only gets the one that you opened.
@@ -661,11 +661,11 @@ A downloaded program starts with next to nothing, and Minux asks you when it fir
 | --- | --- |
 | `window`, `sound`, `picker` | It gets them without a question. A window sees only its own keys, sound can't listen, and with the [picker](#the-file-picker) you choose each file yourself |
 | `network internet`, `network`, `gpu`, `directory ~/Documents`, `directory ~` | Minux asks you when the program first uses that |
-| Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, `~/Programs`, and anything that isn't yours |
+| Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, which have [other programs' data](#downloaded-programs), and anything that isn't yours |
 
 Nothing asks when it starts. Once it opens a file in such a directory or connects to something, the question covers the whole screen, with your blurred or dimmed desktop behind it, and the program waits. "Allow" gives it that one thing, and "Don't Allow" is an ordinary error for it, like a file that it may not open. Minux remembers both. Escape is "not now": it gets the error too, but asks again after the next start.
 
-- A yes to a directory is one to everything in it. `directory ~` is all of your home, except hidden files and directories and `~/Programs`, which have other programs' private data.
+- A yes to a directory is one to everything in it. `directory ~` is all of your home, except hidden files and directories, which have your settings and other programs' private data.
 - An answer is for that exact file, so a new version asks again. For a [hatpak](#hatpaks), it's for all versions with the same signature, and an update that wants something new makes Minux ask about that.
 - Each [user](#users) has their own answers.
 - What isn't in the list fails without a question. The same goes for a directory that doesn't exist when the program starts.
@@ -723,7 +723,8 @@ One that came with a program is called like the end of its address. `hatpak remo
 
 - In LXQt, a double click on a `.hatpak` does the same. A small window shows the program's icon, who signed it and where it says it's from, and installs it after one more click. It only draws: `hatpak show` reads the file and `hatpak install` does the rest, so both ways check the same things. The window can read that one file of yours, and nothing else.
 - `install` shows which program it is and where it and its updates come from, and asks if you want that. It doesn't ask about permissions. The [permission prompt](#permissions) does that when the program first reaches for something, as for any downloaded program.
-- An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, with `/app/share` first in `XDG_DATA_DIRS`, and saves things in its own directory below `~/Programs`, which stays the same after an update. `remove` leaves that directory alone.
+- An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, with `/app/share` first in `XDG_DATA_DIRS`, and saves things in [its own directory](#downloaded-programs), which stays the same after an update.
+- `remove` asks whether that directory should go too, and Enter leaves it there. `--delete-data` and `--keep-data` answer in advance. Deleting it also forgets what you allowed the program. It only ever deletes your own: other users keep theirs when a program for everyone goes. Nothing asks while another copy of the program still uses it.
 - Every hatpak is signed. The first install remembers the key, and after that only the same key can update the program. An older version than the installed one is refused.
 - The first key is taken on trust, like the first time with SSH: `install` can't know if the address you were given is the right one.
 - A repository only updates programs with its own key, and it can't go back to an older list than you have seen.
@@ -856,7 +857,7 @@ Services have a fixed amount of memory, which the service list says. Everything 
 - `free` and `munmap` give blocks of 1 MB or more back at once. Smaller ones stay with the program, which uses them again.
 - `mmap` only reserves addresses, and memory comes page by page when the program first uses it. So a program can reserve many gigabytes, as browsers do. The kernel sends a page fault back to the thread that caused it, and the C library in the same program gets the page (`user/libc/src/lazy.rs`). Files, `malloc`, stacks and a program's own code still take everything right away.
 - If nothing is left when a program first uses a page, the program ends. `mmap` refuses what is larger than all memory that's left, except with `PROT_NONE` or `MAP_NORESERVE`.
-- `mprotect` works for memory from `mmap`, and for the program's own variables if it has `memory`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
+- `mprotect` works for memory from `mmap`, and for the program's own variables if it has `memory`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two. With `<minux/jit.h>`, each thread does that for itself: it either writes code or runs it, while the others go on.
 - `mmap` of a file is a copy of it. So `MAP_SHARED` is refused for a file that the program can also write, and databases such as SQLite's then read it the normal way.
 - Locks on parts of files work with `fcntl`, between programs too (`user/files/core/src/locks.rs`). They only stop others that ask for a lock as well, and end when the program closes the file or ends. `flock` always succeeds.
 - If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
@@ -953,14 +954,16 @@ The limits of all that:
 
 ### Downloaded programs
 
-A program outside `/usr/bin` can save things in one directory, such as `~/Programs/thing-33d18558…` for `./thing`. It has no other, and it finds this one as its home, in `HOME`. The [C library](user/libc/src/downloads.rs) makes it when the program starts, and removes it when the program ends without having saved anything. To see them all, use `ls ~/Programs`, and `rm -r` to delete one.
+A program outside `/usr/bin` can save things in one directory, such as `~/.local/programs/thing-33d18558…` for `./thing`. It has no other, and it finds this one as its home, in `HOME`. The [C library](user/libc/src/downloads.rs) makes it when the program starts, and removes it when the program ends without having saved anything. To see them all, use `ls ~/.local/programs`, and `rm -r` to delete one.
 
 - The directory belongs to that exact file, by its SHA-256 hash. The name in front is only for you. So another program that is also called `thing` gets another directory, and you can rename or move the program and it still finds its own.
 - A program from a [hatpak](#hatpaks) keeps its directory after an update, because the same key signed it.
 - Any other new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
 - For a script, the hash is of the script and of the program after `#!`, if that is a download too.
 - The file service limits each directory to a quarter of the disk and 2048 files and directories. What you put there counts too. Several programs together can still fill the disk.
-- This only works in `/var/home/NAME/Programs`. With another `HOME` in the shell, a download gets no directory.
+- Its `HOME` is the only place it knows, so its `~/.config`, `~/.cache` and `~/.local/share` are in there. The `XDG_…_HOME` variables of your shell or desktop aren't passed on, because they name your own directories.
+- Older versions of Minux had these directories in `~/Programs`. The file service moves them when it starts, or at the login for an encrypted home, by giving them a new name, so nothing gets copied. Anything else in `~/Programs` is yours and stays. If you go back to an older version, programs start with nothing there, and what they had waits in the new place. What they save in the meantime is kept beside it afterwards, as `thing-33d18558…-old`.
+- This only works in `/var/home/NAME/.local/programs`. With another `HOME` in the shell, a download gets no directory.
 - If the shell ends before the program does, an empty directory can stay.
 
 ## Limits of the Blood service
