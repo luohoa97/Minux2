@@ -1148,6 +1148,8 @@ const TESTS: &[Test] = &[
             Keys("s e r v i c e spc s t a r t spc l a u n c h e r ret"),
             Log("init: launcher is ready"),
             Log("init: panel is ready"),
+            // The pointer is still on the button.
+            Point(600, 750),
             Pixel(20, 20, 0x55_55_55),
             Quit,
         ],
