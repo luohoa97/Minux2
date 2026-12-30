@@ -311,6 +311,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - When the mouse is on a window's button in the panel, the picture of that window stays empty: KDE sends it through PipeWire, which isn't here.
 - KDE has its own look here: Breeze, and its fonts, Noto Sans and Hack. The menu is see-through without the blur that belongs behind it, because KWin needs a graphics card for that. We only change what doesn't work on Minux.
 - Plasma's scripting console is locked, because scripts in there could change what Plasma runs.
+- Shut down, restart and log out in the start menu show KDE's own question, which is the service `logout-prompt`. After a yes, KWin closes the windows, and Plasma asks [sessiond](#power-buttons-of-desktops) for the rest. If a program doesn't close its window, for example because it asks about a file that isn't saved, nothing happens to the computer.
 - Not there yet: the settings, search, notifications, the lock screen, and KDE's other programs.
 
 ## GTK

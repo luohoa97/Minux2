@@ -25,6 +25,8 @@ argument caller ps2
 # In front of everything, and nobody else can answer.
 prompts ask-permission
 allow plasmashell 3
+# In front of the panel.
+allow logout-prompt 1
 frames 40000
 urgency high
 use files files
@@ -112,6 +114,24 @@ calls updates
 bus own *, talk *
 keep running
 
+service sessiond
+program sessiond
+# This desktop has no lock screen yet. With one, it's 1.
+argument 0
+frames 400
+use bus bus
+use accounts accounts
+use memory memory
+# The first capability, before those that it finds by name.
+log
+space
+memory 64
+pool
+power
+log-out
+bus own org.freedesktop.login1
+keep running
+
 service plasmashell
 program plasmashell
 frames 40000
@@ -122,6 +142,7 @@ use memory memory
 use launcher launcher
 user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
 env PATH /usr/bin
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP KDE
@@ -160,7 +181,47 @@ directory ~/.config/plasma write
 directory ~/.cache/plasma write
 directory ~/.local/plasma write
 directory /var/tmp write
-bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel
+bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel, own org.kde.Shutdown, talk org.kde.LogoutPrompt, talk org.freedesktop.login1
+keep running
+
+# Asks before it logs out, restarts or shuts down. It ends after each question, and waits for
+# the next one when it's started again.
+service logout-prompt
+program ksmserver-logout-greeter
+frames 40000
+use compositor compositor
+use bus bus
+use files files
+use memory memory
+user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env XDG_MENU_PREFIX plasma-
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+env XDG_CONFIG_HOME ~/.config/plasma
+env QT_LOGGING_RULES kf.svg*.warning=false
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
+env LOG_NAME logout-prompt
+window
+space
+memory 256
+pool
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+directory ~/.config/plasma read
+directory /var/tmp write
+bus own org.kde.LogoutPrompt, talk org.kde.Shutdown, talk org.freedesktop.login1
 keep running
 
 service disk
@@ -356,24 +417,6 @@ pool
 endpoint
 sessions
 keep answering-slowly
-
-service sessiond
-program sessiond
-# This desktop has no lock screen yet. With one, it's 1.
-argument 0
-frames 400
-use bus bus
-use accounts accounts
-use memory memory
-# The first capability, before those that it finds by name.
-log
-space
-memory 64
-pool
-power
-log-out
-bus own org.freedesktop.login1
-keep running
 
 service login
 program login
