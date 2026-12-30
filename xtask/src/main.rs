@@ -2638,7 +2638,7 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: launcher is ready"),
             Pixel(800, 770, 0xcf_dd_ea),
-            Point(76, 772),
+            Point(139, 772),
             Button(true),
             Button(false),
             Log("launcher: started dolphin"),
