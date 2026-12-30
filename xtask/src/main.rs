@@ -4634,6 +4634,23 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // Init gets what the bootloader didn't load from `/usr`, and the others don't wait for what
+    // is missing there.
+    Test {
+        name: "programs-from-usr",
+        exit: 0,
+        services: Some(include_str!("../services/from-usr")),
+        output: &[
+            "init: files is ready",
+            "init: there is no gone in /usr/libexec or /usr/bin",
+            "init: gone can't start: Unreadable",
+            "init: started printenv",
+        ],
+        steps: &[Log("init: printenv finished"), Quit],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
+    },
     Test {
         name: "missing-program",
         exit: 0,

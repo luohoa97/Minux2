@@ -403,12 +403,13 @@ impl Init {
             return Err(Error::BadArgument);
         }
         // Before anything else, so that another list can still have all the memory.
+        // Those that come after the files can still be in `/usr`.
         let file_service = files_service(services);
         for (i, service) in services.iter().enumerate() {
             let waits = file_service.is_some_and(|f| needing(services, i) & 1 << f == 0);
             if !waits && !service.has_program(|name| files.position(name).is_some()) {
                 let name = service.loaded.unwrap_or_default();
-                log!("init: {name} has to be there before the files, but isn't");
+                log!("init: this image was built without {name}");
                 return Err(Error::BadArgument);
             }
         }

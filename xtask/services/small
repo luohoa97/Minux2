@@ -20,7 +20,7 @@ keep answering
 
 service demo
 program demo
-frames 96
+frames 160
 use adder adder
 use display serial
 log
