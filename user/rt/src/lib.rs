@@ -35,6 +35,7 @@ pub mod soundcard;
 pub mod start;
 pub mod terminal;
 pub mod text;
+pub mod time;
 pub mod tpm;
 
 use abi::Error;
@@ -120,18 +121,7 @@ pub fn wipe_stack() {
     }
 }
 
-/// Milliseconds since boot, in steps of [`abi::CLOCK_STEP`].
-pub fn clock() -> u64 {
-    object::value(abi::CLOCK, [0; 4]).expect("reading the clock can't fail")
-}
-
-/// When the computer started, in seconds since 1970, or 0 if it doesn't know the date.
-pub fn date_at_boot() -> u64 {
-    // SAFETY: changes nothing in this program.
-    let [_, date, ..] =
-        unsafe { syscall(abi::CLOCK, [0; 6]) }.expect("reading the clock can't fail");
-    date
-}
+pub use time::{clock, cpus, date_at_boot, nanoseconds};
 
 /// Milliseconds since 1970. Unlike [`clock`], this isn't for measuring time: it can be
 /// wrong, and it's the same as that one if the computer doesn't know the date.
