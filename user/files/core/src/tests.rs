@@ -466,6 +466,32 @@ fn makes_paths() {
 }
 
 #[test]
+fn homes_get_the_usual_directories() {
+    let mut s = server();
+    s.make_path(b"/var/home/me/Music/old", 0).unwrap();
+    s.furnish(b"/var/home/me", 0).unwrap();
+    let all = [
+        ".config",
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Music",
+        "Pictures",
+        "Videos",
+    ];
+    assert_eq!(sorted(&mut s, "home/me"), all);
+    assert_eq!(s.ls(0, "home/me/Music"), ["old"]);
+    let list = s.contents(0, "home/me/.config/user-dirs.dirs").unwrap();
+    assert!(list.starts_with("XDG_DESKTOP_DIR=\"$HOME/Desktop\"\nXDG_DOCUMENTS_DIR="));
+    assert_eq!(list.lines().count(), 6);
+    // What the user deletes stays away.
+    s.remove(0, 0, b"home/me/Videos", node::DIRECTORY, 0)
+        .unwrap();
+    s.furnish(b"/var/home/me", 0).unwrap();
+    assert_eq!(sorted(&mut s, "home/me"), all[..6]);
+}
+
+#[test]
 fn open_flags() {
     let mut s = server();
     assert_eq!(s.o(0, "f", RW), Err(NotFound));

@@ -1408,6 +1408,8 @@ const TESTS: &[Test] = &[
             // Without the colors of the shell's own `ls`, which the test can't read.
             Keys("p w d semicolon spc c o m m a n d spc l s spc dot dot ret"),
             Terminal(489, 159, "\n/var/home/bob\nbob\n"),
+            Keys("c l e a r semicolon c o m m a n d spc l s spc minus 1 ret"),
+            Terminal(489, 159, "Desktop\nDocuments\nDownloads\nMusic\nPictures\n"),
             Keys("u s e r spc a d d spc e v e ret"),
             Terminal(489, 159, "New password (empty for none): _"),
             Keys("ret"),
@@ -2748,6 +2750,63 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "kde-hatpak",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The terminal, in the start menu below "System".
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xae_d5_eb),
+            Button(true),
+            Button(false),
+            Konsole(133, 137, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Installed jump 1. Type jump to start it"),
+            // Plasma looks for new programs every few seconds.
+            Pause(5000),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xd0_d1_d2),
+            // It's the only game, so without it "Internet" would be here.
+            Point(73, 369),
+            Button(true),
+            Button(false),
+            // What says that it's new.
+            Pixel(640, 285, 0xc7_e3_d4),
+            Pause(1000),
+            Point(320, 280),
+            Pause(200),
+            Point(330, 286),
+            Pause(500),
+            Button(true),
+            Button(false),
+            Log("launcher: started jump"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         // SDDM's login screen, with a wrong password and the right one.
         name: "kde-login",
         options: WESTON_OPTIONS,
@@ -2761,12 +2820,20 @@ const TESTS: &[Test] = &[
         ],
         steps: &[
             Log("init: launcher is ready"),
-            // The terminal, in the start menu below "System".
             Pixel(800, 770, 0xcf_dd_ea),
+            // The start menu lets the colors behind it through, so Dolphin goes there first, as
+            // in the test above.
+            Point(76, 772),
+            Button(true),
+            Button(false),
+            Log("launcher: started dolphin"),
+            Pixel(330, 110, 0xef_f0_f1),
+            Pixel(700, 400, 0xff_ff_ff),
+            // The terminal, below "System".
             Point(31, 772),
             Button(true),
             Button(false),
-            Pixel(600, 606, 0xf2_f2_f3),
+            Pixel(600, 606, 0xdf_e6_ed),
             Point(80, 403),
             Button(true),
             Button(false),
@@ -2775,7 +2842,7 @@ const TESTS: &[Test] = &[
             Point(320, 330),
             Pause(200),
             Point(330, 334),
-            Pixel(640, 335, 0xbb_dd_ef),
+            Pixel(640, 335, 0xae_d5_eb),
             Button(true),
             Button(false),
             Konsole(133, 137, "> _"),
@@ -2784,9 +2851,18 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Konsole(133, 137, "The same again: _"),
             Keys("h i 1 ret"),
-            Konsole(133, 137, "The same again:\n  @minux  > _"),
+            // Its prompt has the only one.
+            Konsole(133, 137, "The same again:\n"),
+            Konsole(133, 137, "> _"),
             Keys("l o g o u t ret"),
             Log("GREETER: Adding view"),
+            Pixel(700, 476, 0xff_ff_ff),
+            // A larger window: the wallpaper has to fill it too.
+            Resize(1920, 1080),
+            Size(1920, 1080),
+            Pixel(1900, 1060, 0x45_6d_8e),
+            Resize(1280, 800),
+            Size(1280, 800),
             // Where the password goes.
             Pixel(700, 476, 0xff_ff_ff),
             Pause(2000),
