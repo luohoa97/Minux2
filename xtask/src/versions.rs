@@ -205,7 +205,7 @@ pub fn install(path: &Path, new: Offer, limine: &Path, settings: &str) -> Result
     versions.retain(|old| old.id != version.id);
     versions.insert(0, version);
     versions.truncate(KEPT);
-    let kept = fitting(&versions);
+    let kept = fitting(&versions, disk::STORE_BLOCKS);
     if kept < versions.len() {
         println!("The disk has no room for all older versions, so the oldest are gone");
         versions.truncate(kept);
@@ -223,9 +223,9 @@ pub fn install(path: &Path, new: Offer, limine: &Path, settings: &str) -> Result
     Ok(versions.len())
 }
 
-/// How many of these fit in the store, from the newest. The first one always counts, so that
-/// its error says what is wrong.
-fn fitting(versions: &[Version]) -> usize {
+/// How many of these fit in a store with so many blocks, from the newest. The first one always
+/// counts, so that its error says what is wrong.
+fn fitting(versions: &[Version], store: u32) -> usize {
     /// What the store has beside the files: its tables and directories.
     const OTHERS: usize = 8192;
     let mut known = HashSet::new();
@@ -242,7 +242,7 @@ fn fitting(versions: &[Version]) -> usize {
                 blocks += own + own / 100 + 2;
             }
         }
-        if blocks > disk::STORE_BLOCKS as usize {
+        if blocks > store as usize {
             return count.max(1);
         }
     }
@@ -542,13 +542,14 @@ mod tests {
         let large = |byte: u8| Version {
             usr: vec![Entry {
                 path: "large".to_owned(),
-                contents: Some(vec![byte; 400 << 20]),
+                contents: Some(vec![byte; 100 << 20]),
             }],
             ..version("large", None).version
         };
         let versions = [large(1), large(1), large(2), large(3)];
-        assert_eq!(fitting(&versions), 3);
-        assert_eq!(fitting(&versions[..1]), 1);
+        let store = (256 << 20) / ext2::BLOCK as u32;
+        assert_eq!(fitting(&versions, store), 3);
+        assert_eq!(fitting(&versions[..1], store), 1);
     }
 
     fn setup(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
