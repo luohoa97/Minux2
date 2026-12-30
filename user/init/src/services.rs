@@ -94,7 +94,7 @@ const DEMO_CLIENT: Service = Service {
     file: DEMO,
     loaded: None,
     argument: 0,
-    frames: 96,
+    frames: 160,
     urgency: urgency::NORMAL,
     uses: &[
         Use {
