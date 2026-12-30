@@ -7031,6 +7031,7 @@ fn desktop(mode: &Mode, with: &[PathBuf]) -> Result<Distro> {
         _ => ("LXQt", lxqt::SERVICES.to_owned(), lxqt::parts()?),
     };
     desktop.add_to_usr(&mut usr)?;
+    bundle::add_to_usr(&mut usr)?;
     if matches!(mode, Mode::Gtk) {
         gtk::add_to_usr(&mut usr)?;
     }
@@ -7581,6 +7582,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         if let Some(desktop) = &desktop {
             desktop.add_to_usr(&mut usr)?;
+            bundle::add_to_usr(&mut usr)?;
         }
         for entry in &mut usr {
             if entry.path == "lib/os-release"

@@ -9,17 +9,18 @@
 //! What they use is protected: the library always takes its own, as with DLLs on Windows.
 //! Qt and KDE can cope with that, and there are far fewer names to look up at each start.
 
-use crate::{Result, check};
+use crate::{Entry, Result, check, lxqt::replace, qt};
 use build_c::clang::tool;
 use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::Mutex,
     thread,
 };
 
-pub const NAME: &str = "libkde.so";
+const NAME: &str = "libkde.so";
 /// Where it goes in a finished build.
 pub const LIBRARY: &str = "root/usr/lib/libkde.so";
 
@@ -39,6 +40,27 @@ const VERSION_TAGS: &str = "qversiontagging.cpp.o";
 /// How the linker complains about objects that were compiled without `-fPIC`.
 const NOT_MOVABLE: &str = "recompile with -fPIC";
 
+/// The build that has one, if anything needed that build so far.
+static LINKED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Adds the library to an image with programs that need it. Those come from `kde.rs`, but this
+/// isn't there, because all finished builds would have to be made again after each change.
+pub fn add_to_usr(usr: &mut Vec<Entry>) -> Result<()> {
+    let Some(place) = LINKED.lock().unwrap().clone() else {
+        return Ok(());
+    };
+    let library = place.join(LIBRARY);
+    let stripped = library.with_extension("stripped");
+    qt::strip(&library, &stripped)?;
+    let entry = |path: String, contents| Entry { path, contents };
+    let new = vec![
+        entry("lib".to_owned(), None),
+        entry(format!("lib/{NAME}"), Some(fs::read(stripped)?)),
+    ];
+    replace(usr, new);
+    Ok(())
+}
+
 /// Whether it goes into the library. Plugins don't, because each program has others. Neither
 /// do the parts of single programs: some have classes with the same names.
 fn is_shared(input: &str) -> bool {
@@ -51,6 +73,14 @@ fn is_shared(input: &str) -> bool {
 /// Links the library of the build in `place`, if that isn't done yet. Returns whether there
 /// is one. `links` are files with the arguments for the linker, for each program.
 pub fn link(place: &Path, links: &[PathBuf]) -> Result<bool> {
+    let has_library = link_library(place, links)?;
+    if has_library {
+        *LINKED.lock().unwrap() = Some(place.to_owned());
+    }
+    Ok(has_library)
+}
+
+fn link_library(place: &Path, links: &[PathBuf]) -> Result<bool> {
     let done = place.join(DONE);
     match fs::read_to_string(&done).ok().as_deref() {
         Some(VERSION) if place.join(LIBRARY).exists() => return Ok(true),
