@@ -11,6 +11,12 @@ prepared=$1
 program=${2:-}
 repository=luohoa97/hatpaks
 
+# This only runs when there is something to publish, so without any it got the wrong files.
+if ! compgen -G "$prepared/*.tar" >/dev/null; then
+    echo "::error::There are no programs in $prepared."
+    exit 1
+fi
+
 missing=()
 [ -n "$KEY" ] || missing+=(HATPAK_KEY)
 [ -n "$DEPLOY_KEY" ] || missing+=(HATPAK_DEPLOY_KEY)

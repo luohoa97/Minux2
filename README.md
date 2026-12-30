@@ -320,7 +320,7 @@ The test `fish-gpu` checks what the card draws and what downloads get, `weston-p
 - When the mouse is on a window's button in the panel, the picture of that window stays empty: KDE sends it through PipeWire, which isn't here.
 - KDE has its own look here: Breeze, and its fonts, Noto Sans and Hack. The menu is see-through without the blur that belongs behind it, because KWin needs a graphics card for that. We only change what doesn't work on Minux.
 - Plasma's scripting console is locked, because scripts in there could change what Plasma runs.
-- System Settings is KDE's, with the pages that have something behind them here: quick settings, global theme, colors, application and Plasma style, icons, fonts, wallpaper, window decorations and behavior, screen edges, virtual desktops, animations, window rules, general behavior, notifications, default programs and the mouse. Not there yet: shortcuts, screen, keyboard, pointer, users, and date and time. It changes the desktop's settings in `~/.config/plasma`, which KWin and Plasma's shell have too, and KDE's other programs with a line `directory` for them in their needs file only read them. "Get New" and the switch to a dark theme at night are hidden, because nothing here does what they need.
+- System Settings is KDE's, with the pages that have something behind them here: quick settings, global theme, colors, application and Plasma style, icons, fonts, wallpaper, window decorations and behavior, screen edges, virtual desktops, animations, window rules, general behavior, notifications, default programs, the mouse, the keyboard, shortcuts and the screen. Not there yet: pointer, users, and date and time. KWin answers the screen page itself, over the bus, and only System Settings may ask it (`bus talk org.kde.KScreen`): it changes the resolution and the scale, but doesn't rotate. The keyboard page has every layout, without the picture of its keys. It changes the desktop's settings in `~/.config/plasma`, which KWin and Plasma's shell have too, and KDE's other programs with a line `directory` for them in their needs file only read them. "Get New" and the switch to a dark theme at night are hidden, because nothing here does what they need.
 - Shut down, restart and log out in the start menu show KDE's own question, which is the service `logout-prompt`. After a yes, KWin closes the windows, and Plasma asks [sessiond](#power-buttons-of-desktops) for the rest. If a program doesn't close its window, for example because it asks about a file that isn't saved, nothing happens to the computer.
 - Not there yet: search, the lock screen, and KDE's other programs.
 
@@ -923,7 +923,7 @@ The limits of all that:
 - `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it. For the same reason, it waits until the server hangs up, which can take seconds after the last byte. `curl` does neither.
 - Our own terminal, in Easton and without windows, shows only ASCII and can't scroll back. Weston's can, with the wheel.
 - At the serial port, Minux can't know the terminal's size and assumes 80 by 24 characters. If nothing reads the port's output, its driver stops, and init restarts it with the shell.
-- US keyboard layout only.
+- US keyboard layout only, except in KDE, where System Settings has all of them. The login screen stays with US.
 
 ### Downloaded programs
 

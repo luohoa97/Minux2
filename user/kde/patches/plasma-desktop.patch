@@ -315,6 +315,534 @@ index c68cdca..fe54ac5 100644
  
      QObject *destination() const;
      void setDestination(QObject *destination);
+diff --git a/kcms/CMakeLists.txt b/kcms/CMakeLists.txt
+index 43ad7d4..aafb8fb 100644
+--- a/kcms/CMakeLists.txt
++++ b/kcms/CMakeLists.txt
+@@ -2,9 +2,7 @@ remove_definitions(-DQT_NO_CAST_FROM_ASCII -DQT_STRICT_ITERATORS -DQT_NO_CAST_FR
+ 
+ add_subdirectory(libkwindevices)
+ 
+-if(X11_Xkb_FOUND AND XCB_XKB_FOUND)
+-    add_subdirectory( keyboard )
+-endif()
++add_subdirectory( keyboard )
+ 
+ add_subdirectory( access )
+ add_subdirectory( dateandtime )
+diff --git a/kcms/keyboard/CMakeLists.txt b/kcms/keyboard/CMakeLists.txt
+index f5cea7a..bb31ab0 100644
+--- a/kcms/keyboard/CMakeLists.txt
++++ b/kcms/keyboard/CMakeLists.txt
+@@ -1,6 +1,8 @@
+ add_definitions(-DTRANSLATION_DOMAIN=\"kcm_keyboard\")
+ 
+-add_subdirectory(tastenbrett)
++if(X11_FOUND)
++    add_subdirectory(tastenbrett)
++endif()
+ 
+ option(HAVE_XINPUT "X11 XInput" OFF)
+ 
+@@ -10,6 +12,7 @@ if (X11_Xinput_FOUND)
+ endif()
+ 
+ ### kded daemon ###
++if(X11_FOUND)
+ 
+ set( kded_keyboard_SRCS
+     ${CMAKE_CURRENT_BINARY_DIR}/debug.cpp
+@@ -60,6 +63,7 @@ target_link_libraries(kded_keyboard Qt::GuiPrivate)
+ if (HAVE_XINPUT)
+     target_link_libraries(kded_keyboard X11::Xi)
+ endif()
++endif()
+ 
+ ### kcm keyboard ###
+ kcmutils_add_qml_kcm(kcm_keyboard SOURCES kcmmain.cpp)
+@@ -71,7 +75,6 @@ set( kcm_keyboard_PART_SRCS
+     flags.cpp
+     tastenbrett.cpp
+     x11_helper.cpp
+-    xkb_helper.cpp
+     xkb_rules.cpp
+     shortcuthelper.cpp
+     xkboptionsmodel.cpp
+@@ -103,7 +106,8 @@ kcmutils_generate_module_data(kcm_keyboard
+     SETTINGS_CLASSES WorkspaceOptions KeyboardMiscSettings KeyboardSettings
+ )
+ 
+-add_library(kcm_keyboard_static STATIC ${kcm_keyboard_PART_SRCS})
++# Its files become part of the page and of the QML module, which are static libraries here.
++add_library(kcm_keyboard_static OBJECT ${kcm_keyboard_PART_SRCS})
+ set_property(TARGET kcm_keyboard_static PROPERTY POSITION_INDEPENDENT_CODE ON)
+ 
+ qt_extract_metatypes(kcm_keyboard_static)
+@@ -121,12 +125,10 @@ target_link_libraries(kcm_keyboard_static
+     Plasma::Plasma
+     KF6::XmlGui
+     KF6::GuiAddons
+-    XCB::XCB
+-    XCB::XKB
+-    X11::X11
+-    X11::xkbfile
+-    PkgConfig::XKBREGISTRY
+ )
++if(X11_FOUND)
++    target_link_libraries(kcm_keyboard_static XCB::XCB XCB::XKB X11::X11 X11::xkbfile)
++endif()
+ 
+ target_link_libraries(kcm_keyboard kcm_keyboard_static)
+ 
+@@ -153,4 +155,6 @@ if(BUILD_TESTING)
+     add_subdirectory( tests )
+ endif()
+ 
+-add_dependencies(kcm_keyboard tastenbrett)
++if(X11_FOUND)
++    add_dependencies(kcm_keyboard tastenbrett)
++endif()
+diff --git a/kcms/keyboard/kcm_keyboard.cpp b/kcms/keyboard/kcm_keyboard.cpp
+index 610f410..7ebb696 100644
+--- a/kcms/keyboard/kcm_keyboard.cpp
++++ b/kcms/keyboard/kcm_keyboard.cpp
+@@ -115,6 +115,11 @@ int KCMKeyboard::maxGroupCount() const
+     return X11Helper::MAX_GROUP_COUNT;
+ }
+ 
++bool KCMKeyboard::canPreview() const
++{
++    return Tastenbrett::exists();
++}
++
+ bool KCMKeyboard::hasAccentSupport()
+ {
+     static bool isPlasmaIM = (qgetenv("QT_IM_MODULE") == "plasmaim");
+diff --git a/kcms/keyboard/kcm_keyboard.h b/kcms/keyboard/kcm_keyboard.h
+index f4a69ed..ad285ef 100644
+--- a/kcms/keyboard/kcm_keyboard.h
++++ b/kcms/keyboard/kcm_keyboard.h
+@@ -34,6 +34,7 @@ Q_ENUM_NS(NumLockState)
+ class KCMKeyboard final : public KQuickManagedConfigModule
+ {
+     Q_OBJECT
++    Q_PROPERTY(bool canPreview READ canPreview CONSTANT)
+     Q_PROPERTY(WorkspaceOptions *workspaceOptions READ workspaceOptions CONSTANT)
+     Q_PROPERTY(KeyboardMiscSettings *miscSettings READ miscSettings CONSTANT)
+     Q_PROPERTY(KeyboardSettings *keyboardSettings READ keyboardSettings CONSTANT)
+@@ -54,6 +55,8 @@ public:
+     ShortcutHelper *shortcutHelper() const;
+     XkbOptionsModel *xkbOptionsModel() const;
+ 
++    // The program that shows a layout needs X11.
++    bool canPreview() const;
+     int maxGroupCount() const;
+ 
+     Q_INVOKABLE bool hasAccentSupport();
+diff --git a/kcms/keyboard/ui/LayoutDialog.qml b/kcms/keyboard/ui/LayoutDialog.qml
+index f9f3a8d..3357d1c 100644
+--- a/kcms/keyboard/ui/LayoutDialog.qml
++++ b/kcms/keyboard/ui/LayoutDialog.qml
+@@ -148,6 +148,7 @@ Kirigami.Dialog {
+     footerLeadingComponent: QQC2.Button {
+         icon.name: "input-keyboard-virtual-symbolic"
+         text: i18nc("@action:button", "Preview")
++        visible: kcm.canPreview
+         enabled: variantView.currentIndex >= 0
+         onClicked: kcm.requestPreview(kcm.keyboardModel, variantView.currentItem.shortName, variantView.currentItem.variantName)
+     }
+diff --git a/kcms/keyboard/ui/main.qml b/kcms/keyboard/ui/main.qml
+index 9a28cf9..54b7881 100644
+--- a/kcms/keyboard/ui/main.qml
++++ b/kcms/keyboard/ui/main.qml
+@@ -285,6 +285,7 @@ KCM.ScrollViewKCM {
+                 Kirigami.Action {
+                     icon.name: "input-keyboard-virtual-symbolic"
+                     text: i18nc("@action:button", "Preview")
++                    visible: kcm.canPreview
+                     Accessible.name: i18nc("@action:button accessible", "Preview")
+                     onTriggered: kcm.requestPreview(kcm.keyboardSettings.keyboardModel, layout, variant, variantName)
+                 },
+diff --git a/kcms/keyboard/x11_helper.cpp b/kcms/keyboard/x11_helper.cpp
+index 08168e8..5167ac1 100644
+--- a/kcms/keyboard/x11_helper.cpp
++++ b/kcms/keyboard/x11_helper.cpp
+@@ -10,6 +10,7 @@
+ #include <QCoreApplication>
+ #include <QDebug>
+ 
++#if HAVE_X11
+ #include <X11/X.h>
+ #include <X11/XKBlib.h>
+ #include <X11/Xatom.h>
+@@ -17,6 +18,7 @@
+ #include <X11/extensions/XKBrules.h>
+ 
+ #include <fixx11h.h>
++#endif
+ 
+ // more information about the limit https://bugs.freedesktop.org/show_bug.cgi?id=19501
+ const int X11Helper::MAX_GROUP_COUNT = 4;
+@@ -24,6 +26,7 @@ const int X11Helper::MAX_GROUP_COUNT = 4;
+ const char X11Helper::LEFT_VARIANT_STR[] = "(";
+ const char X11Helper::RIGHT_VARIANT_STR[] = ")";
+ 
++#if HAVE_X11
+ bool X11Helper::xkbSupported(int *xkbOpcode)
+ {
+     if (!QX11Info::isPlatformX11()) {
+@@ -72,6 +75,8 @@ void X11Helper::scrollLayouts(int delta)
+     X11Helper::setGroup(group);
+ }
+ 
++#endif
++
+ QStringList X11Helper::getLayoutsListAsString(const QList<LayoutUnit> &layoutsList)
+ {
+     QStringList stringList;
+@@ -81,6 +86,7 @@ QStringList X11Helper::getLayoutsListAsString(const QList<LayoutUnit> &layoutsLi
+     return stringList;
+ }
+ 
++#if HAVE_X11
+ bool X11Helper::setLayout(const LayoutUnit &layout)
+ {
+     QList<LayoutUnit> currentLayouts = getLayoutsList();
+@@ -135,8 +141,11 @@ LayoutSet X11Helper::getCurrentLayouts()
+     return layoutSet;
+ }
+ 
++#endif
++
+ QList<LayoutUnit> X11Helper::getLayoutsList()
+ {
++#if HAVE_X11
+     if (!QX11Info::isPlatformX11()) {
+         return QList<LayoutUnit>();
+     }
+@@ -155,8 +164,13 @@ QList<LayoutUnit> X11Helper::getLayoutsList()
+         qCWarning(KCM_KEYBOARD) << "Failed to get layout groups from X server";
+     }
+     return layouts;
++#else
++    // Only an X server knows a list of its own.
++    return {};
++#endif
+ }
+ 
++#if HAVE_X11
+ bool X11Helper::setGroup(unsigned int group)
+ {
+     qCDebug(KCM_KEYBOARD) << group;
+@@ -366,6 +380,8 @@ int XEventNotifier::registerForXkbEvents(Display *display)
+     return true;
+ }
+ 
++#endif
++
+ static const char LAYOUT_VARIANT_SEPARATOR_PREFIX[] = "(";
+ static const char LAYOUT_VARIANT_SEPARATOR_SUFFIX[] = ")";
+ 
+diff --git a/kcms/keyboard/x11_helper.h b/kcms/keyboard/x11_helper.h
+index 265938b..64043d0 100644
+--- a/kcms/keyboard/x11_helper.h
++++ b/kcms/keyboard/x11_helper.h
+@@ -11,6 +11,10 @@
+ #include <QString>
+ #include <QStringList>
+ #include <QWidget>
++
++#include "config-X11.h"
++
++#if HAVE_X11
+ #include <QtGui/private/qtx11extras_p.h>
+ 
+ QT_WARNING_DISABLE_CLANG("-Wkeyword-macro")
+@@ -67,6 +71,7 @@ private:
+ 
+     int xkbOpcode;
+ };
++#endif
+ 
+ struct XkbConfig {
+     QString keyboardModel;
+@@ -232,6 +237,7 @@ public:
+     static const char LEFT_VARIANT_STR[];
+     static const char RIGHT_VARIANT_STR[];
+ 
++#if HAVE_X11
+     static bool xkbSupported(int *xkbOpcode);
+ 
+     static void switchToNextLayout();
+@@ -241,9 +247,11 @@ public:
+     static bool setLayout(const LayoutUnit &layout);
+     static LayoutUnit getCurrentLayout();
+     static LayoutSet getCurrentLayouts();
++#endif
+     static QList<LayoutUnit> getLayoutsList();
+     static QStringList getLayoutsListAsString(const QList<LayoutUnit> &layoutsList);
+ 
++#if HAVE_X11
+     enum FetchType {
+         ALL,
+         LAYOUTS_ONLY,
+@@ -253,4 +261,5 @@ public:
+ 
+     static unsigned int getGroup();
+     static bool setGroup(unsigned int group);
++#endif
+ };
+diff --git a/kcms/keyboard/xkb_rules.cpp b/kcms/keyboard/xkb_rules.cpp
+index 0fdbf49..0516ecf 100644
+--- a/kcms/keyboard/xkb_rules.cpp
++++ b/kcms/keyboard/xkb_rules.cpp
+@@ -12,7 +12,9 @@
+ 
+ #include <QtConcurrentFilter>
+ 
+-#include <xkbcommon/xkbregistry.h>
++#include <QFile>
++#include <QStandardPaths>
++#include <QXmlStreamReader>
+ 
+ static QString translate_xml_item(const QString &itemText)
+ {
+@@ -86,111 +88,131 @@ static void postProcess(Rules &rules)
+ 
+ const char Rules::XKB_OPTION_GROUP_SEPARATOR = ':';
+ 
+-static void rxkbLogHandler(rxkb_context *context, rxkb_log_level priority, const char *format, va_list args)
+-{
+-    Q_UNUSED(context)
+-    char buf[1024];
+-    int length = std::vsnprintf(buf, 1023, format, args);
+-    while (length > 0 && std::isspace(buf[length - 1])) {
+-        --length;
+-    }
+-    if (length <= 0) {
+-        return;
+-    }
+-    switch (priority) {
+-    case RXKB_LOG_LEVEL_DEBUG:
+-        qCDebug(KCM_KEYBOARD(), "XKB: %.*s", length, buf);
+-        break;
+-    case RXKB_LOG_LEVEL_INFO:
+-        qCInfo(KCM_KEYBOARD(), "XKB: %.*s", length, buf);
+-        break;
+-    case RXKB_LOG_LEVEL_WARNING:
+-        qCWarning(KCM_KEYBOARD(), "XKB: %.*s", length, buf);
+-        break;
+-    case RXKB_LOG_LEVEL_ERROR:
+-    case RXKB_LOG_LEVEL_CRITICAL:
+-    default:
+-        qCCritical(KCM_KEYBOARD(), "XKB: %.*s", length, buf);
+-        break;
+-    }
+-}
+-
+ Rules &Rules::self()
+ {
+     static Rules instance = readRules();
+     return instance;
+ }
+ 
+-Rules Rules::readRules()
++// Minux has no libxkbregistry, so this reads the same files itself. xkb.dtd says what is in them.
++namespace
+ {
+-    rxkb_context *context = rxkb_context_new(RXKB_CONTEXT_LOAD_EXOTIC_RULES);
+-    if (!context) {
+-        qCDebug(KCM_KEYBOARD) << "Could not create xkb-registry context";
+-        return {};
+-    }
+-    rxkb_context_set_log_level(context, RXKB_LOG_LEVEL_DEBUG);
+-    rxkb_context_set_log_fn(context, &rxkbLogHandler);
++struct ConfigItem {
++    QByteArray name;
++    QByteArray description;
++    QByteArray vendor;
++    QStringList languages;
++};
++}
+ 
+-    if (!rxkb_context_parse_default_ruleset(context)) {
+-        rxkb_context_unref(context);
+-        qCDebug(KCM_KEYBOARD) << "Could not parse xkb rules";
+-        return {};
++static ConfigItem readConfigItem(QXmlStreamReader &xml)
++{
++    ConfigItem item;
++    while (xml.readNextStartElement()) {
++        if (xml.name() == QLatin1String("name")) {
++            item.name = xml.readElementText().toUtf8();
++        } else if (xml.name() == QLatin1String("description")) {
++            item.description = xml.readElementText().toUtf8();
++        } else if (xml.name() == QLatin1String("vendor")) {
++            item.vendor = xml.readElementText().toUtf8();
++        } else if (xml.name() == QLatin1String("languageList")) {
++            while (xml.readNextStartElement()) {
++                item.languages << xml.readElementText();
++            }
++        } else {
++            xml.skipCurrentElement();
++        }
+     }
+-    Rules rules;
++    return item;
++}
+ 
+-    rxkb_model *m = rxkb_model_first(context);
+-    while (m != nullptr) {
+-        rules.modelInfos << ModelInfo(rxkb_model_get_name(m), rxkb_model_get_description(m), rxkb_model_get_vendor(m));
+-        m = rxkb_model_next(m);
++static void readLayout(QXmlStreamReader &xml, QList<LayoutInfo> &layouts)
++{
++    // The second file adds variants to layouts of the first one.
++    qsizetype at = -1;
++    while (xml.readNextStartElement()) {
++        if (xml.name() == QLatin1String("configItem")) {
++            const ConfigItem item = readConfigItem(xml);
++            LayoutInfo layout(item.name.constData(), item.description.constData());
++            layout.languages = item.languages;
++            const auto known = std::ranges::find(layouts, layout.name, &LayoutInfo::name);
++            at = known - layouts.begin();
++            if (known == layouts.end()) {
++                layouts << layout;
++            }
++        } else if (xml.name() == QLatin1String("variantList") && at >= 0) {
++            while (xml.readNextStartElement()) {
++                while (xml.readNextStartElement()) {
++                    const ConfigItem item = readConfigItem(xml);
++                    VariantInfo variant(item.name.constData(), item.description.constData());
++                    variant.languages = item.languages;
++                    layouts[at].variantInfos << variant;
++                }
++            }
++        } else {
++            xml.skipCurrentElement();
++        }
+     }
++}
+ 
+-    for (rxkb_layout *l = rxkb_layout_first(context); l != nullptr; l = rxkb_layout_next(l)) {
+-        QStringList languages;
+-        for (rxkb_iso639_code *iso639 = rxkb_layout_get_iso639_first(l); iso639 != nullptr; iso639 = rxkb_iso639_code_next(iso639)) {
+-            languages << QString::fromUtf8(rxkb_iso639_code_get_code(iso639));
++static void readOptionGroup(QXmlStreamReader &xml, QList<OptionGroupInfo> &groups)
++{
++    const bool exclusive = xml.attributes().value(QLatin1String("allowMultipleSelection")) != QLatin1String("true");
++    qsizetype at = -1;
++    while (xml.readNextStartElement()) {
++        if (xml.name() == QLatin1String("configItem")) {
++            const ConfigItem item = readConfigItem(xml);
++            const OptionGroupInfo group(item.name.constData(), item.description.constData(), exclusive);
++            const auto known = std::ranges::find(groups, group.name, &OptionGroupInfo::name);
++            at = known - groups.begin();
++            if (known == groups.end()) {
++                groups << group;
++            }
++        } else if (xml.name() == QLatin1String("option") && at >= 0) {
++            while (xml.readNextStartElement()) {
++                const ConfigItem item = readConfigItem(xml);
++                groups[at].optionInfos << OptionInfo(item.name.constData(), item.description.constData());
++            }
++        } else {
++            xml.skipCurrentElement();
+         }
++    }
++}
+ 
+-        const char *layoutName = rxkb_layout_get_name(l);
+-        const char *variant = rxkb_layout_get_variant(l);
+-
+-        // Add new layout
+-        if (variant == nullptr) {
+-            LayoutInfo layout(layoutName, rxkb_layout_get_description(l));
+-            layout.languages = languages;
+-            rules.layoutInfos << layout;
++Rules Rules::readRules()
++{
++    Rules rules;
++    for (const QString &name : {QStringLiteral("xkb/rules/evdev.xml"), QStringLiteral("xkb/rules/evdev.extras.xml")}) {
++        QFile file(QStandardPaths::locate(QStandardPaths::GenericDataLocation, name));
++        if (!file.open(QIODevice::ReadOnly)) {
++            qCWarning(KCM_KEYBOARD) << "Could not open" << name;
+             continue;
+         }
+-
+-        // Find the layout and add the new variant
+-        auto layoutIt = std::find_if(rules.layoutInfos.rbegin(), rules.layoutInfos.rend(), [layoutName](const auto &info) {
+-            return info.name == layoutName;
+-        });
+-
+-        if (layoutIt != rules.layoutInfos.rend()) {
+-            VariantInfo v(variant, rxkb_layout_get_description(l));
+-            v.languages = languages;
+-            layoutIt->variantInfos << v;
++        QXmlStreamReader xml(&file);
++        xml.readNextStartElement();
++        while (xml.readNextStartElement()) {
++            // A list of models, layouts or options.
++            while (xml.readNextStartElement()) {
++                if (xml.name() == QLatin1String("model")) {
++                    while (xml.readNextStartElement()) {
++                        const ConfigItem item = readConfigItem(xml);
++                        rules.modelInfos << ModelInfo(item.name.constData(), item.description.constData(), item.vendor.constData());
++                    }
++                } else if (xml.name() == QLatin1String("layout")) {
++                    readLayout(xml, rules.layoutInfos);
++                } else if (xml.name() == QLatin1String("group")) {
++                    readOptionGroup(xml, rules.optionGroupInfos);
++                } else {
++                    xml.skipCurrentElement();
++                }
++            }
+         }
+-    }
+-
+-    rxkb_option_group *g = rxkb_option_group_first(context);
+-
+-    while (g != nullptr) {
+-        OptionGroupInfo group(rxkb_option_group_get_name(g), rxkb_option_group_get_description(g), !rxkb_option_group_allows_multiple(g));
+-
+-        rxkb_option *o = rxkb_option_first(g);
+-        while (o != nullptr) {
+-            group.optionInfos << OptionInfo(rxkb_option_get_name(o), rxkb_option_get_description(o));
+-            o = rxkb_option_next(o);
++        if (xml.hasError()) {
++            qCWarning(KCM_KEYBOARD) << "Could not read" << name << xml.errorString();
+         }
+-        rules.optionGroupInfos << group;
+-        g = rxkb_option_group_next(g);
+     }
+ 
+     postProcess(rules);
+-
+-    rxkb_context_unref(context);
+-
+     return rules;
+ }
+ 
+diff --git a/kcms/keyboard/xkboptionsmodel.cpp b/kcms/keyboard/xkboptionsmodel.cpp
+index fe68a80..e237d68 100644
+--- a/kcms/keyboard/xkboptionsmodel.cpp
++++ b/kcms/keyboard/xkboptionsmodel.cpp
+@@ -202,6 +202,7 @@ void XkbOptionsModel::populateWithCurrentXkbOptions()
+         return;
+     }
+ 
++#if HAVE_X11
+     XkbConfig xkbConfig;
+     QStringList xkbOptions;
+     if (X11Helper::getGroupNames(QX11Info::display(), &xkbConfig, X11Helper::ALL)) {
+@@ -209,6 +210,7 @@ void XkbOptionsModel::populateWithCurrentXkbOptions()
+     }
+ 
+     setXkbOptions(xkbOptions);
++#endif
+ }
+ 
+ bool XkbOptionsModel::setData(const QModelIndex &index, const QVariant &value, int role)
 diff --git a/kcms/keys/CMakeLists.txt b/kcms/keys/CMakeLists.txt
 index 9339475..27345be 100644
 --- a/kcms/keys/CMakeLists.txt

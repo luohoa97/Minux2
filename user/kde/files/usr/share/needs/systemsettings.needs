@@ -18,6 +18,8 @@ bus talk org.kde.systemsettings
 bus talk org.kde.plasmashell
 bus talk org.kde.KWin
 bus talk org.kde.KWin.*
+# To change the resolution and the scale of the screen.
+bus talk org.kde.KScreen
 # For the shortcuts.
 bus talk org.kde.kglobalaccel
 bus talk org.freedesktop.Notifications
