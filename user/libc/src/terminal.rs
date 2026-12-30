@@ -3,13 +3,13 @@
 
 use crate::{
     Local,
-    descriptors::{Open, fail, get, is_terminal},
+    descriptors::{Open, What, fail, get, is_terminal},
     events::{IN, wait, wait_until_ready},
     files::Failure,
     lock::{self, hold},
     news,
     posix::{EINVAL, set_errno, set_output},
-    processes, signals,
+    processes, pty, signals,
 };
 use abi::{Error, rights};
 use alloc::{collections::VecDeque, vec::Vec};
@@ -48,7 +48,7 @@ struct Lines {
 /// `struct termios`.
 #[derive(Clone, Copy)]
 #[repr(C)]
-struct Modes {
+pub struct Modes {
     input: u32,
     output: u32,
     control: u32,
@@ -81,7 +81,7 @@ const VTIME: usize = 5;
 const VMIN: usize = 6;
 
 impl Modes {
-    const LINES: Self = Self {
+    pub const LINES: Self = Self {
         input: ICRNL | IXON,
         output: OPOST | ONLCR,
         control: CONTROL,
@@ -435,6 +435,15 @@ pub unsafe fn control(request: u64, argument: *mut c_void) -> i32 {
     }
 }
 
+/// The number of a terminal that this program made for others, from either side.
+fn own_terminal(number: i32) -> Option<u32> {
+    match &get(number).ok()?.what {
+        What::Master(master) => Some(master.number()),
+        What::Shell(number) => Some(*number),
+        _ => None,
+    }
+}
+
 /// Fails if that isn't the terminal.
 fn check(number: i32) -> Result<(), Failure> {
     match is_terminal(&*get(number)?) {
@@ -448,6 +457,11 @@ fn check(number: i32) -> Result<(), Failure> {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn tcgetattr(number: i32, modes: *mut Modes) -> i32 {
     let _lock = hold();
+    if let Some(own) = own_terminal(number).and_then(pty::modes) {
+        // SAFETY: the caller guarantees it.
+        unsafe { modes.write(own) };
+        return 0;
+    }
     if let Err(why) = check(number) {
         return fail(why);
     }
@@ -466,6 +480,11 @@ unsafe extern "C" fn tcsetattr(number: i32, when: i32, modes: *const Modes) -> i
     /// away the input.
     const TCSAFLUSH: i32 = 2;
     let _lock = hold();
+    if let Some(own) = own_terminal(number) {
+        // SAFETY: the caller guarantees it.
+        pty::set_modes(own, unsafe { *modes });
+        return 0;
+    }
     if let Err(why) = check(number) {
         return fail(why);
     }
@@ -487,6 +506,9 @@ unsafe extern "C" fn tcsetattr(number: i32, when: i32, modes: *const Modes) -> i
 #[unsafe(no_mangle)]
 extern "C" fn tcgetpgrp(number: i32) -> i32 {
     let _lock = hold();
+    if let Some(group) = own_terminal(number).and_then(pty::foreground) {
+        return group;
+    }
     let mut group = 0;
     // SAFETY: that's what the request writes.
     let result = check(number).map(|()| unsafe { control(TIOCGPGRP, (&raw mut group).cast()) });
