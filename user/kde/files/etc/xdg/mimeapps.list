@@ -1,23 +1,23 @@
 # What opens what, until you choose something else.
 [Default Applications]
 inode/directory=org.kde.dolphin.desktop
-text/html=netsurf.desktop
-x-scheme-handler/http=netsurf.desktop
-x-scheme-handler/https=netsurf.desktop
-# These are hatpaks. What isn't installed doesn't count.
-application/pdf=okular.desktop
-image/bmp=gwenview.desktop
-image/gif=gwenview.desktop
-image/jpeg=gwenview.desktop
-image/png=gwenview.desktop
-image/svg+xml=gwenview.desktop
-application/gzip=ark.desktop
-application/vnd.rar=ark.desktop
-application/x-7z-compressed=ark.desktop
-application/x-bzip2-compressed-tar=ark.desktop
-application/x-compressed-tar=ark.desktop
-application/x-tar=ark.desktop
-application/x-xz-compressed-tar=ark.desktop
-application/x-zstd-compressed-tar=ark.desktop
-application/zip=ark.desktop
-text/plain=kate.desktop
+text/html=hatpak-chromium.desktop;netsurf.desktop
+x-scheme-handler/http=hatpak-chromium.desktop;netsurf.desktop
+x-scheme-handler/https=hatpak-chromium.desktop;netsurf.desktop
+# These are hatpaks too. What isn't installed doesn't count, and the next one opens it.
+application/pdf=hatpak-okular.desktop
+image/bmp=hatpak-gwenview.desktop
+image/gif=hatpak-gwenview.desktop
+image/jpeg=hatpak-gwenview.desktop
+image/png=hatpak-gwenview.desktop
+image/svg+xml=hatpak-gwenview.desktop
+application/gzip=hatpak-ark.desktop
+application/vnd.rar=hatpak-ark.desktop
+application/x-7z-compressed=hatpak-ark.desktop
+application/x-bzip2-compressed-tar=hatpak-ark.desktop
+application/x-compressed-tar=hatpak-ark.desktop
+application/x-tar=hatpak-ark.desktop
+application/x-xz-compressed-tar=hatpak-ark.desktop
+application/x-zstd-compressed-tar=hatpak-ark.desktop
+application/zip=hatpak-ark.desktop
+text/plain=hatpak-kate.desktop
