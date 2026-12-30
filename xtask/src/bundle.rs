@@ -61,13 +61,33 @@ pub fn add_to_usr(usr: &mut Vec<Entry>) -> Result<()> {
     Ok(())
 }
 
+/// Qt's descriptions of basic types such as `int`, and the file with them. The code of programs
+/// can only reach its own copy. Qt compares their numbers too, because it's the same with DLLs.
+const TYPES: &str = "QMetaTypeInterfaceWrapper";
+const TYPES_FILE: &str = "qmetatype.cpp.o";
+const OWN_TYPES: &str = "types.o";
+
+/// What `user/kde/glue/bus.cpp` puts in place of a function in Qt, see `find.cmake`.
+const WRAPPED: &str = "_ZNK15QDBusConnection9interfaceEv";
+const WRAPPER_FILE: &str = "/glue/bus.cpp.o";
+
+/// Parts of KDE's frameworks that are in files of their own.
+const HELPERS: [&str; 3] = [
+    "libkcmutils_logging_STATIC.a",
+    "libknscore_jobs_static.a",
+    "libktranscript.a",
+];
+
 /// Whether it goes into the library. Plugins don't, because each program has others. Neither
 /// do the parts of single programs: some have classes with the same names.
 fn is_shared(input: &str) -> bool {
+    if input.ends_with(WRAPPER_FILE) {
+        return true;
+    }
     let (directory, name) = input.rsplit_once('/').unwrap_or(("", input));
     name.ends_with(".a")
         && directory.ends_with("/lib")
-        && (name.starts_with("libQt6") || name.starts_with("libKF6"))
+        && (name.starts_with("libQt6") || name.starts_with("libKF6") || HELPERS.contains(&name))
 }
 
 /// Links the library of the build in `place`, if that isn't done yet. Returns whether there
@@ -100,12 +120,22 @@ fn link_library(place: &Path, links: &[PathBuf]) -> Result<bool> {
         inputs.extend(files.map(str::to_owned));
     }
     let (shared, others): (Vec<_>, Vec<_>) = inputs.into_iter().partition(|path| is_shared(path));
-    let (has, _) = symbols(place, &shared)?;
-    let (_, wanted) = symbols(place, &others)?;
-    let names: Vec<_> = has.intersection(&wanted).map(String::as_str).collect();
-    if names.is_empty() {
-        return Err("KDE's programs use nothing of Qt, which can't be right".into());
-    }
+    let has = symbols(place, &shared)?.has;
+    let others = symbols(place, &others)?;
+    let mut wanted = others.wants;
+    wanted.insert(format!("__wrap_{WRAPPED}"));
+    let core = shared
+        .iter()
+        .position(|path| path.ends_with("/libQt6Core.a"))
+        .ok_or("KDE's programs don't use Qt, which can't be right")?;
+    wanted.extend(link_types(place, &shared[core], &wanted, &has)?);
+    // Some parts of KDE have something of their own with a name that's in the library too, such
+    // as newer versions of Wayland's protocols. They have to get theirs.
+    let names: Vec<_> = has
+        .intersection(&wanted)
+        .filter(|name| !others.own.contains(*name))
+        .map(String::as_str)
+        .collect();
 
     // In a static build, everything is hidden.
     let list = scratch.join("names");
@@ -137,16 +167,11 @@ fn link_library(place: &Path, links: &[PathBuf]) -> Result<bool> {
             }
         }
     }
-    let core = shared
-        .iter()
-        .position(|path| path.ends_with("/libQt6Core.a"));
-    if let Some(core) = core {
-        check(Command::new(tool("llvm-ar")).current_dir(place).args([
-            "d",
-            &copies[core],
-            VERSION_TAGS,
-        ]))?;
-    }
+    check(Command::new(tool("llvm-ar")).current_dir(place).args([
+        "d",
+        &copies[core],
+        VERSION_TAGS,
+    ]))?;
 
     let mut version = "{ global:\n".to_owned();
     let mut arguments = String::new();
@@ -179,15 +204,22 @@ fn link_library(place: &Path, links: &[PathBuf]) -> Result<bool> {
         ])
         // As the programs, see `find.cmake`.
         .args(["-z", "muldefs"])
+        .args(["--wrap", WRAPPED])
         .arg(format!("--version-script={PLACE}/version"))
         .arg(format!("@{PLACE}/arguments"))
+        .args([
+            "-L",
+            "sysroot/lib",
+            "-lminux-library",
+            "-lclang_rt.builtins",
+        ])
         .args(["-o", LIBRARY])
         .output()?;
     let is_too_old = if result.status.success() {
         // It has everything that a program needs from these.
         for link in links {
             let text = fs::read_to_string(link)?;
-            let mut own = format!("{LIBRARY}\n");
+            let mut own = format!("{PLACE}/{OWN_TYPES}\n{LIBRARY}\n");
             for line in text.lines().filter(|line| !is_shared(line)) {
                 own += line;
                 own.push('\n');
@@ -213,14 +245,63 @@ fn link_library(place: &Path, links: &[PathBuf]) -> Result<bool> {
     Ok(!is_too_old)
 }
 
+/// Cuts the descriptions of types that programs use out of Qt, without anything that has to be
+/// there only once. Returns the names that they want from the library, which has `shared`.
+fn link_types(
+    place: &Path,
+    core: &str,
+    wanted: &BTreeSet<String>,
+    shared: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    let scratch = place.join(PLACE);
+    let file = scratch.join(TYPES_FILE);
+    check(
+        Command::new(tool("llvm-ar"))
+            .current_dir(&scratch)
+            .arg("x")
+            .arg(place.join(core))
+            .arg(TYPES_FILE),
+    )?;
+    let has = symbols(place, &[format!("{PLACE}/{TYPES_FILE}")])?.has;
+    let types = wanted
+        .iter()
+        .filter(|name| name.contains(TYPES) && has.contains(*name));
+    let own = format!("{PLACE}/{OWN_TYPES}");
+    check(
+        Command::new(tool("ld.lld"))
+            .current_dir(place)
+            .args(["-r", "--gc-sections"])
+            .args(types.flat_map(|name| ["-u", name.as_str()]))
+            .arg(&file)
+            .args(["-o", &own]),
+    )?;
+    fs::remove_file(file)?;
+    let Symbols { has, wants, .. } = symbols(place, &[own])?;
+    let mut twice = has
+        .intersection(wanted)
+        .filter(|name| shared.contains(*name));
+    match twice.find(|name| !name.contains(TYPES)) {
+        Some(name) => Err(format!("{name} would be there twice").into()),
+        None => Ok(wants),
+    }
+}
+
 /// The arguments for a program that uses the library.
 pub fn arguments(name: &str) -> String {
     format!("{PLACE}/{name}")
 }
 
-/// The names that these files have, and those that they want from others.
-fn symbols(place: &Path, files: &[String]) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
-    let (mut has, mut wants) = (BTreeSet::new(), BTreeSet::new());
+/// Names in files for the linker.
+#[derive(Default)]
+struct Symbols {
+    has: BTreeSet<String>,
+    /// Those of `has` that aren't from headers, which many files have a copy of.
+    own: BTreeSet<String>,
+    wants: BTreeSet<String>,
+}
+
+fn symbols(place: &Path, files: &[String]) -> Result<Symbols> {
+    let mut symbols = Symbols::default();
     // There is a limit for how long arguments can be.
     for files in files.chunks(100) {
         let result = Command::new(tool("llvm-nm"))
@@ -234,14 +315,19 @@ fn symbols(place: &Path, files: &[String]) -> Result<(BTreeSet<String>, BTreeSet
         for line in String::from_utf8(result.stdout)?.lines() {
             let mut words = line.split(' ');
             if let (Some(name), Some(kind)) = (words.next(), words.next()) {
-                match kind {
-                    "U" | "w" | "v" => wants.insert(name.to_owned()),
-                    _ => has.insert(name.to_owned()),
-                };
+                let name = name.to_owned();
+                if matches!(kind, "U" | "w" | "v") {
+                    symbols.wants.insert(name);
+                    continue;
+                }
+                if !matches!(kind, "W" | "V" | "u") {
+                    symbols.own.insert(name.clone());
+                }
+                symbols.has.insert(name);
             }
         }
     }
-    Ok((has, wants))
+    Ok(symbols)
 }
 
 #[cfg(test)]
@@ -254,6 +340,7 @@ mod tests {
         assert!(is_shared(
             "objects/target/qt/1/kde/root/usr/lib/libKF6KIOCore.a"
         ));
+        assert!(is_shared("objects/1/konsole.dir/user/kde/glue/bus.cpp.o"));
         assert!(!is_shared("objects/target/qt/1/kde/kwin/lib/libkwin.a"));
         assert!(!is_shared(
             "objects/1/minux/plugins/platforms/libQt6Thing.a"

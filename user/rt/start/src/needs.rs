@@ -4,7 +4,7 @@
 use crate::{Arguments, Mode};
 use core::fmt;
 
-pub const MAX_DIRECTORIES: usize = 10;
+pub const MAX_DIRECTORIES: usize = 12;
 
 /// Something that a program can't have unless the user says so, if it didn't come with the
 /// system. It's written like the line that asks for it.
