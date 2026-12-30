@@ -16,22 +16,24 @@ extern crate alloc;
 
 mod files;
 
-use abi::Error;
+use abi::{Error, rights};
 use accounts_core::{Accounts, Attempts, Hash, Home, SALT};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::num::NonZeroU32;
 use files::Disk;
 use homes::{Key, Problem};
 use rt::{
-    Endpoint, Log, Message, Received,
+    Endpoint, Extra, Log, Message, Received,
     accounts::{
         ADD, Action, Answer, CHECK, CONFIRM, ENTER, FOR_USER, FORGET, HOME, HOME_KEY, LIST,
-        LOG_OUT, LOGIN_SCREEN, Listed, MAX_PASSWORD, NEW, Name, PART, PIECE, PROMPT, REMOVE,
-        SET_PASSWORD, Sessions, User, flags, piece,
+        LOG_OUT, LOGIN_SCREEN, LOGS_OUT, Listed, MAX_PASSWORD, NEW, Name, PART, PIECE, PROMPT,
+        REMOVE, SET_PASSWORD, Sessions, TO_LOG_OUT, User, flags, piece,
     },
-    clock, random, reply,
+    clock,
+    object::{copy, delete},
+    random, reply, reply_with,
     service::{self, CALLS, EXTRAS},
-    shell::{MEMORY, SESSIONS, SPACE},
+    shell::{ENDPOINT, MEMORY, SESSIONS, SPACE},
     start::capability,
 };
 use zeroize::Zeroize;
@@ -67,6 +69,7 @@ fn run() -> Result<core::convert::Infallible, Error> {
     let (space, memory) = (capability(SPACE)?, capability(MEMORY)?);
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(space, memory, |_| {}) }?;
+    let endpoint = capability(ENDPOINT)?;
     let sessions = Sessions(Endpoint(capability(SESSIONS)?));
     let mut disk = Disk::new(OWN, HOMES, CONTAINERS, space, memory)?;
     let accounts = match disk.read() {
@@ -124,12 +127,30 @@ fn run() -> Result<core::convert::Infallible, Error> {
         } else {
             CALLS.recv()?
         };
+        if (request.badge, request.message.label) == (FOR_USER, TO_LOG_OUT) {
+            hand_out(endpoint)?;
+            continue;
+        }
         let answer = service.answer(&request);
         // The caller may be gone.
         let _ = reply(answer);
         // This program goes on after the user logged out.
         rt::wipe_stack();
     }
+}
+
+/// Answers with a capability that can only log out.
+fn hand_out(endpoint: u64) -> Result<(), Error> {
+    // Whoever starts a program hands it on.
+    const HAND_ON: u8 = rights::SEND | rights::GRANT;
+    let new = copy(endpoint, HAND_ON, LOGS_OUT)?;
+    let extra = Extra {
+        send: Some((new, HAND_ON)),
+        accept: false,
+    };
+    // The caller may be gone.
+    let _ = reply_with(only(Answer::Done), extra);
+    delete(new)
 }
 
 /// Never stays in memory after it was used.
@@ -186,6 +207,9 @@ impl Service {
             return self.give_key(message.words[0] as usize);
         }
         let from = request.badge;
+        if (from, message.label) == (LOGS_OUT, LOG_OUT) {
+            return only(self.log_out().err().unwrap_or(Answer::Done));
+        }
         if !matches!(from, LOGIN_SCREEN | FOR_USER | PROMPT) {
             return only(Answer::NotAllowed);
         }
