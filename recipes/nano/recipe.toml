@@ -1,0 +1,39 @@
+version = "9.4"
+license = "GPL-3.0-or-later"
+license-files = ["COPYING"]
+install = ["bin/nano", "share/nano"]
+
+[source]
+urls = ["https://www.nano-editor.org/dist/v9/nano-{version}.tar.xz"]
+sha256 = "f3b688f50d7458cd6cfcea1200a8dad7405fe92da7036200eb7ecf42480c99be"
+
+[build]
+with = "configure"
+depends = ["ncurses"]
+options = [
+    "--disable-nls",
+    "--disable-libmagic",
+    "--enable-utf8",
+    # Nothing can start a program with `fork`.
+    "--disable-speller",
+    "--disable-formatter",
+    "--disable-linter",
+    # It would look for the keys of Linux's own console.
+    "CPPFLAGS=-U__linux__",
+    # `configure` can't find these out without running something.
+    "gl_cv_onwards_func___fseterr=yes",
+    "gl_cv_func_printf_directive_b=yes",
+    "gl_cv_func_printf_directive_lc=yes",
+    "gl_cv_func_printf_enomem=yes",
+    "gl_cv_func_printf_sizes_c23=yes",
+    "gl_cv_func_memchr_works=yes",
+    "gl_cv_func_fstatat_null_file=yes",
+    "gl_cv_func_futimens_works=yes",
+    "gl_cv_func_getopt_gnu=yes",
+    "gl_cv_func_getlogin_r_works=yes",
+    "gl_cv_func_mbrtowc_stores_incomplete=no",
+    "gl_cv_func_mbrtowc_C_locale_sans_EILSEQ=yes",
+    "gl_cv_func_mbrtoc32_utf8_locale_works=yes",
+    "gl_cv_func_mbrtoc32_C_locale_sans_EILSEQ=yes",
+    "gl_cv_func_fcntl_f_dupfd_cloexec=yes",
+]
