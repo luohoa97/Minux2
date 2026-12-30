@@ -176,13 +176,31 @@ pub fn get(group: &Group, build: impl FnOnce() -> Result<PathBuf>) -> Result<Pat
         }
     }
     println!(
-        "There is no finished build of {} for these sources, so it gets compiled here. \
-         GitHub makes one after each merge, which can take two hours. Stop this with Ctrl-C \
-         if you'd rather wait: \
-         https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml",
-        group.title
+        "There is no finished build of {} for these sources yet, so it gets compiled here, \
+         which can take more than an hour. {} You can stop this with Ctrl-C and wait for \
+         that: https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml\n\
+         `cargo xtask run {} --no-build` starts what you built last, right now.",
+        group.title,
+        if is_github_building() {
+            "GitHub is making finished builds at the moment."
+        } else {
+            "GitHub makes one after each merge into main."
+        },
+        group.name
     );
     build()
+}
+
+/// Whether GitHub makes builds right now. If it doesn't say so soon, it doesn't matter.
+fn is_github_building() -> bool {
+    let address = "https://api.github.com/repos/luohoa97/Minux2/actions/workflows/\
+                   prebuilt.yml/runs?branch=main&status=in_progress&per_page=1";
+    let mut curl = Command::new("curl");
+    let answer = output(curl.args(["-fsSL", "--max-time", "5", address]));
+    answer
+        .ok()
+        .and_then(|answer| serde_json::from_str::<serde_json::Value>(&answer).ok())
+        .is_some_and(|answer| answer["total_count"].as_u64() > Some(0))
 }
 
 /// A build that was made from the same as what is here, except for the headers of the C
