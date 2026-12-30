@@ -24,6 +24,8 @@ add_executable(qtwaylandscanner_kde ${KDE}/kwin/src/wayland/tools/qtwaylandscann
 foreach(program generate-symbolic-dark qrcAlias parsetrigrams6 kcmdesktopfilegenerator qtwaylandscanner_kde)
     target_link_libraries(${program} Qt6::Core)
 endforeach()
+# KWin compiles it without this, too.
+target_compile_options(qtwaylandscanner_kde PRIVATE -UQT_NO_CAST_FROM_ASCII)
 
 # Where the packages look for them, with KF6_HOST_TOOLING.
 function(provide file target program)

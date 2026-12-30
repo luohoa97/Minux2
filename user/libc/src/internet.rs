@@ -5,8 +5,9 @@
 //! no other way out: without a grant, or a yes from the user, everything here fails.
 
 use crate::{
-    Local,
-    descriptors::{Open, What, add_new, fail, get},
+    Local, bus,
+    compositor::Client,
+    descriptors::{Open, What, add_new, close, dup2, fail, get},
     events::{ERROR, HANG_UP, IN, OUT, wait, wait_until_ready},
     files::Failure,
     heap,
@@ -253,6 +254,14 @@ fn with_stream(number: i32, f: impl FnOnce(&Open, &Stream) -> Result<(), Failure
 #[unsafe(no_mangle)]
 unsafe extern "C" fn connect(number: i32, address: *const Address, length: u32) -> i32 {
     let _lock = hold();
+    // A compositor's sockets are for listening, but it can also be on the bus.
+    if bus::is_granted() && get(number).is_ok_and(|open| matches!(open.what, What::Listener)) {
+        let client = add_new(What::Client(Client::default()), 0);
+        if client < 0 || dup2(client, number) < 0 {
+            return -1;
+        }
+        close(client);
+    }
     if let Ok(open) = get(number)
         && let What::Client(client) = &open.what
     {

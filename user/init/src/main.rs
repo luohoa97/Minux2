@@ -1224,6 +1224,7 @@ impl Init {
         delete(handle)?;
         let name = match extra {
             Extra::OwnSpace => shell::SPACE,
+            Extra::Log => shell::LOG,
             Extra::Memory(_) => shell::MEMORY,
             Extra::Pool if granted.is_some() => shell::POOL,
             Extra::OwnEndpoint => shell::ENDPOINT,

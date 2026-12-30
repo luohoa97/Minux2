@@ -13,10 +13,10 @@ use minux_libc::{
     processes::share_compositor, rights, screen, terminal::use_terminal, threads,
 };
 use rt::{
-    Endpoint,
+    Endpoint, Log,
     names::look_up,
     service,
-    shell::{COMPOSITOR, CONSOLE, ENDPOINT, MEMORY, NAMES, NETWORK, SCREEN, SPACE},
+    shell::{COMPOSITOR, CONSOLE, ENDPOINT, LOG, MEMORY, NAMES, NETWORK, SCREEN, SPACE},
     start::{self, capability},
 };
 
@@ -46,7 +46,7 @@ fn run(argument: usize) -> u64 {
 fn start(argument: u64) -> Result<Error, Error> {
     let (space, memory) = (capability(SPACE)?, capability(MEMORY)?);
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { minux_libc::init_without_constructors(space, memory, |_| {}) }?;
+    unsafe { minux_libc::init_without_constructors(space, memory, log) }?;
     let is_service = capability(NAMES).is_ok();
     let find = |role, own| match is_service {
         true => look_up(role).ok(),
@@ -76,6 +76,17 @@ fn start(argument: u64) -> Result<Error, Error> {
         service::ready()?;
     }
     Ok(threads::run(first_thread, core::ptr::null_mut(), STACK))
+}
+
+/// What goes to standard output and error, as long as no terminal or file is there. Only some
+/// services may write to the log.
+fn log(text: &[u8]) {
+    let Ok(log) = capability(LOG).map(Log) else {
+        return;
+    };
+    for piece in text.chunks(abi::MAX_LOG) {
+        let _ = log.write(str::from_utf8(piece).unwrap_or("?"));
+    }
 }
 
 /// Init only knows where the user's own directory should be.

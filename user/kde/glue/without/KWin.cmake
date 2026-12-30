@@ -4,16 +4,20 @@
 foreach(minux_name EGL::EGL Libdrm::Libdrm UDev::UDev gbm::gbm)
     add_library(${minux_name} INTERFACE IMPORTED GLOBAL)
 endforeach()
-target_include_directories(Libdrm::Libdrm INTERFACE "${CMAKE_SYSROOT}/include/libdrm")
+find_path(MINUX_LIBDRM drm_fourcc.h PATH_SUFFIXES libdrm include/libdrm REQUIRED)
+target_include_directories(Libdrm::Libdrm INTERFACE "${MINUX_LIBDRM}")
 target_link_libraries(Libdrm::Libdrm INTERFACE drm)
 
 # Only for finding out where a program with X11 runs.
 add_compile_definitions(AI_CANONNAME=0)
 
 add_library(Vulkan::Vulkan INTERFACE IMPORTED GLOBAL)
-target_include_directories(Vulkan::Vulkan INTERFACE "${MINUX_GLUE}/../../mesa/source/include")
-
+target_include_directories(Vulkan::Vulkan INTERFACE "${CMAKE_SOURCE_DIR}/../vulkan-headers/include")
 enable_language(C)
+add_library(minux_vulkan STATIC "${CMAKE_CURRENT_LIST_DIR}/vulkan.c")
+target_include_directories(minux_vulkan PRIVATE "${CMAKE_SOURCE_DIR}/../vulkan-headers/include")
+target_link_libraries(Vulkan::Vulkan INTERFACE minux_vulkan)
+
 set(minux_source "${CMAKE_SOURCE_DIR}/../lcms2")
 file(GLOB minux_files "${minux_source}/src/*.c")
 add_library(minux_lcms2 STATIC ${minux_files})

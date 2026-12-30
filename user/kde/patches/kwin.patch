@@ -31,7 +31,7 @@ index 73f0fea..2d5f623 100644
  ecm_install_configured_files(INPUT plasma-kwin_wayland.service.in @ONLY
              DESTINATION ${KDE_INSTALL_SYSTEMDUSERUNITDIR})
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index ac1a3a5..16aea7e 100644
+index ac1a3a5..5d4a4a2 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -17,7 +17,7 @@ if (KWIN_BUILD_KCMS)
@@ -51,6 +51,41 @@ index ac1a3a5..16aea7e 100644
  )
  
  if (TARGET K::KGlobalAccelD)
+@@ -420,29 +419,29 @@ if(TARGET PkgConfig::libsystemd)
+     target_link_libraries(kwin_wayland PkgConfig::libsystemd)
+ endif()
+ 
+-target_link_libraries(kwin_wayland
++target_link_libraries(kwin_wayland PRIVATE
+     kwin
+     KF6::Crash
+     KF6::I18n
+ )
+ if (KWIN_BUILD_X11)
+-    target_link_libraries(kwin_wayland KWinXwaylandServerModule)
++    target_link_libraries(kwin_wayland PRIVATE KWinXwaylandServerModule)
+ endif()
+ target_compile_definitions(kwin_wayland PRIVATE
+     -DTRANSLATION_DOMAIN=\"kwin\"
+ )
+-kcoreaddons_target_static_plugins(kwin_wayland NAMESPACE "kwin/effects/plugins")
++kcoreaddons_target_static_plugins(kwin_wayland LINK_OPTION PRIVATE NAMESPACE "kwin/effects/plugins")
+ 
+ install(TARGETS kwin_wayland ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+ 
+-target_link_libraries(kwin_wayland
++target_link_libraries(kwin_wayland PRIVATE
+     KWinQpaPlugin
+     KF6WindowSystemKWinPlugin
+     KF6IdleTimeKWinPlugin
+ )
+ 
+ if (TARGET KF6GlobalAccelKWinPlugin)
+-    target_link_libraries(kwin_wayland KF6GlobalAccelKWinPlugin)
++    target_link_libraries(kwin_wayland PRIVATE KF6GlobalAccelKWinPlugin)
+ endif()
+ 
+ add_custom_target(
 @@ -469,7 +468,6 @@ install(
          ${KDE_INSTALL_DBUSINTERFACEDIR}
  )
@@ -84,10 +119,10 @@ index 0000000..7dc5a6c
 +)
 diff --git a/src/backends/minux/minux_backend.cpp b/src/backends/minux/minux_backend.cpp
 new file mode 100644
-index 0000000..265ae2a
+index 0000000..1471a3c
 --- /dev/null
 +++ b/src/backends/minux/minux_backend.cpp
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,438 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -185,7 +220,8 @@ index 0000000..265ae2a
 +
 +bool MinuxOutput::testPresentation(const std::shared_ptr<OutputFrame> &frame)
 +{
-+    return true;
++    // While there are no windows, KWin would like to have only the pointer in the one layer.
++    return m_layer && m_layer->targetRect() == Rect(QPoint(0, 0), modeSize());
 +}
 +
 +bool MinuxOutput::present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame)
@@ -705,7 +741,7 @@ index 0000000..d55411f
 +} // namespace KWin
 diff --git a/src/backends/minux/minux_prompt.cpp b/src/backends/minux/minux_prompt.cpp
 new file mode 100644
-index 0000000..8ad6779
+index 0000000..ea11dfb
 --- /dev/null
 +++ b/src/backends/minux/minux_prompt.cpp
 @@ -0,0 +1,266 @@
@@ -830,7 +866,7 @@ index 0000000..8ad6779
 +    }
 +    surface->setRole(&role);
 +    m_window = new PromptWindow(surface, this);
-+    waylandServer()->registerWindow(m_window);
++    Q_EMIT windowCreated(m_window);
 +}
 +
 +void MinuxPrompt::shown()
@@ -977,10 +1013,10 @@ index 0000000..8ad6779
 +#include "moc_minux_prompt.cpp"
 diff --git a/src/backends/minux/minux_prompt.h b/src/backends/minux/minux_prompt.h
 new file mode 100644
-index 0000000..d190185
+index 0000000..69d9d97
 --- /dev/null
 +++ b/src/backends/minux/minux_prompt.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,97 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -1031,6 +1067,7 @@ index 0000000..d190185
 +
 +Q_SIGNALS:
 +    void shownChanged();
++    void windowCreated(Window *window);
 +
 +protected:
 +    void minux_prompt_v1_bind_resource(Resource *resource) override;
@@ -1403,7 +1440,7 @@ index ddbd4c1..f966ef6 100644
  elseif(CMAKE_SYSTEM_NAME MATCHES "FreeBSD")
      target_sources(kwin PRIVATE executable_path_sysctl.cpp)
 diff --git a/src/wayland/CMakeLists.txt b/src/wayland/CMakeLists.txt
-index 423ee5b..4dfa05d 100644
+index 423ee5b..e06de7b 100644
 --- a/src/wayland/CMakeLists.txt
 +++ b/src/wayland/CMakeLists.txt
 @@ -11,6 +11,7 @@ ecm_add_qtwayland_server_protocol_kde(WaylandProtocols_xml
@@ -1414,11 +1451,45 @@ index 423ee5b..4dfa05d 100644
  
          ${PLASMA_WAYLAND_PROTOCOLS_DIR}/appmenu.xml
          ${PLASMA_WAYLAND_PROTOCOLS_DIR}/dpms.xml
+@@ -104,7 +105,6 @@ target_sources(kwin PRIVATE
+     datasource.cpp
+     display.cpp
+     dpms.cpp
+-    drmlease_v1.cpp
+     externalbrightness_v1.cpp
+     fifo_v1.cpp
+     filtered_display.cpp
+@@ -197,7 +197,6 @@ install(FILES
+     datasource.h
+     display.h
+     dpms.h
+-    drmlease_v1.h
+     externalbrightness_v1.h
+     fifo_v1.h
+     fractionalscale_v1.h
 diff --git a/src/wayland/display.cpp b/src/wayland/display.cpp
-index 1699e10..f3ffb72 100644
+index 1699e10..ee813ea 100644
 --- a/src/wayland/display.cpp
 +++ b/src/wayland/display.cpp
-@@ -270,7 +270,7 @@ SecurityContext::~SecurityContext()
+@@ -88,12 +88,13 @@ bool Display::addSocketFileDescriptor(int fileDescriptor, const QString &name)
+ bool Display::addSocketName(const QString &name)
+ {
+     if (name.isEmpty()) {
+-        const char *socket = wl_display_add_socket_auto(d->display);
+-        if (!socket) {
+-            qCWarning(KWIN_CORE, "Failed to find a free display socket");
++        // On Minux, the socket isn't a file. Programs get their connection when they start.
++        const int listener = ::socket(AF_UNIX, SOCK_STREAM, 0);
++        if (listener < 0 || ::listen(listener, 128) < 0) {
++            qCWarning(KWIN_CORE, "Failed to listen for programs: %s", strerror(errno));
+             return false;
+         }
+-        d->registerSocketName(QString::fromUtf8(socket));
++        return addSocketFileDescriptor(listener, QStringLiteral("wayland-0"));
+     } else {
+         if (wl_display_add_socket(d->display, qPrintable(name))) {
+             qCWarning(KWIN_CORE, "Failed to add %s socket to display", qPrintable(name));
+@@ -270,7 +271,7 @@ SecurityContext::~SecurityContext()
  
  void SecurityContext::onListenFdActivated(QSocketDescriptor socketDescriptor)
  {
@@ -1428,10 +1499,10 @@ index 1699e10..f3ffb72 100644
          qCWarning(KWIN_CORE) << "Failed to accept client from security listen FD:" << strerror(errno);
          return;
 diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
-index 031182e..00fdf47 100644
+index 031182e..73cdaf6 100644
 --- a/src/wayland_server.cpp
 +++ b/src/wayland_server.cpp
-@@ -7,6 +7,7 @@
+@@ -7,10 +7,10 @@
      SPDX-License-Identifier: GPL-2.0-or-later
  */
  #include "wayland_server.h"
@@ -1439,7 +1510,19 @@ index 031182e..00fdf47 100644
  
  #include "config-kwin.h"
  
-@@ -114,6 +115,12 @@
+-#include "backends/drm/drm_backend.h"
+ #include "core/backendoutput.h"
+ #include "core/drmdevice.h"
+ #include "core/outputbackend.h"
+@@ -38,7 +38,6 @@
+ #include "wayland/datadevicemanager.h"
+ #include "wayland/display.h"
+ #include "wayland/dpms.h"
+-#include "wayland/drmlease_v1.h"
+ #include "wayland/externalbrightness_v1.h"
+ #include "wayland/fifo_v1.h"
+ #include "wayland/filtered_display.h"
+@@ -114,6 +113,12 @@
  #include <KScreenLocker/KsldApp>
  #endif
  
@@ -1452,7 +1535,7 @@ index 031182e..00fdf47 100644
  namespace KWin
  {
  
-@@ -127,76 +134,91 @@ public:
+@@ -127,76 +132,91 @@ public:
      {
      }
  
@@ -1567,11 +1650,7 @@ index 031182e..00fdf47 100644
 -
 -        if (!interfacesBlackList.contains(interfaceName)) {
 -            return true;
-+        // It only looks up the socket.
-+        const int socket = wl_client_get_fd(client->client());
-+        if (*right == AskUser) {
-+            return minux_may_prompt(socket);
-         }
+-        }
 -
 -        static bool permissionCheckDisabled = qEnvironmentVariableIntValue("KWIN_WAYLAND_NO_PERMISSION_CHECKS") == 1;
 -        if (!permissionCheckDisabled) {
@@ -1597,7 +1676,11 @@ index 031182e..00fdf47 100644
 -                }
 -                return false;
 -            }
--        }
++        // It only looks up the socket.
++        const int socket = wl_client_get_fd(client->client());
++        if (*right == AskUser) {
++            return minux_may_prompt(socket);
+         }
 -
 -        qCDebug(KWIN_CORE) << "authorized" << client->executablePath() << interfaceName;
 -        return true;
@@ -1605,17 +1688,29 @@ index 031182e..00fdf47 100644
      }
  };
  
-@@ -516,6 +538,9 @@ bool WaylandServer::init()
+@@ -516,6 +536,10 @@ bool WaylandServer::init()
          }
      });
  
 +    m_prompt = new MinuxPrompt(m_display, m_display);
 +    connect(m_prompt, &MinuxPrompt::shownChanged, this, &WaylandServer::lockStateChanged);
++    connect(m_prompt, &MinuxPrompt::windowCreated, this, &WaylandServer::registerWindow);
 +
      new FrogColorManagementV1(m_display, m_display);
      new PresentationTime(m_display, m_display);
      m_colorManager = new ColorManagerV1(m_display, m_display);
-@@ -811,7 +836,8 @@ bool WaylandServer::isScreenLocked() const
+@@ -627,10 +651,6 @@ void WaylandServer::initWorkspace()
+         initScreenLocker();
+     }
+ 
+-    if (auto backend = qobject_cast<DrmBackend *>(kwinApp()->outputBackend())) {
+-        m_leaseManager = new DrmLeaseManagerV1(backend, m_display, m_display);
+-    }
+-
+     m_outputOrder = new OutputOrderV1Interface(m_display, m_display);
+     m_outputOrder->setOutputOrder(workspace()->outputOrder());
+     connect(workspace(), &Workspace::outputOrderChanged, m_outputOrder, [this]() {
+@@ -811,7 +831,8 @@ bool WaylandServer::isScreenLocked() const
      }
      return ScreenLocker::KSldApp::self()->lockState() == ScreenLocker::KSldApp::Locked || ScreenLocker::KSldApp::self()->lockState() == ScreenLocker::KSldApp::AcquiringLock;
  #else

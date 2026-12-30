@@ -3,7 +3,7 @@
 
 pub struct Package {
     pub name: &'static str,
-    /// Below [`super::SERVER`].
+    /// Below [`super::SERVER`], or a whole address.
     pub path: &'static str,
     pub sha256: &'static str,
     /// For CMake, without the `-D`.
@@ -593,6 +593,13 @@ pub const SOURCES: &[Package] = &[
         name: "libepoxy",
         path: "pool/main/libe/libepoxy/libepoxy_1.5.10.orig.tar.gz",
         sha256: "a7ced37f4102b745ac86d6a70a9da399cc139ff168ba6b8002b4d8d43c900c15",
+        settings: &[],
+    },
+    // Only headers, and those for C++ aren't in Mesa's sources.
+    Package {
+        name: "vulkan-headers",
+        path: "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.335.tar.gz",
+        sha256: "8ee39bee575bdccc1ecacd0bdb26f181841de35d7409a3eca468c6b622daa2f1",
         settings: &[],
     },
 ];
