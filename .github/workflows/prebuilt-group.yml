@@ -44,6 +44,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+        # With this, it also fails if the script does.
+        shell: bash
         run: .github/compiled.sh find ${{ inputs.group }} | tee -a "$GITHUB_OUTPUT"
       # If this fails, so does the build. Starting from nothing takes hours, and the next
       # one would then start from that.
