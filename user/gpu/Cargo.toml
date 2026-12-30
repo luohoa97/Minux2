@@ -12,6 +12,7 @@ bench = false
 
 [dependencies]
 abi = { path = "../../abi" }
+gpu-core = { path = "core" }
 rt = { path = "../rt" }
 virtio = { path = "../virtio" }
 

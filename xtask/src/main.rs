@@ -485,6 +485,9 @@ const NO_3D: &[Step] = &[
     Serial("me\x1b[m@"),
     Type("gpu-test\r"),
     Serial("gpu-test: this computer shares no graphics card for 3D\r\n"),
+    // A download that wants the card isn't asked about. It just isn't there.
+    Type("cp /usr/bin/cat .; echo gpu > cat.needs; ./cat /dev/dri/renderD128\r"),
+    Serial("renderD128: No such file or directory\r\n"),
     Type("exit\r"),
 ];
 
@@ -5981,6 +5984,7 @@ const TESTS: &[Test] = &[
             Serial("The card drew a cube\r\n"),
             Serial("And its back\r\n"),
             Serial("Nobody else can reach it\r\n"),
+            Serial("Downloads get clean memory, and not all\r\n"),
             Serial("\x1b]133;D;0"),
             Type("service restart gpu\r"),
             Log("init: restarting gpu"),
@@ -6049,6 +6053,42 @@ const TESTS: &[Test] = &[
             Keys("g r e p spc f p s spc l o g semicolon spc e x i t spc shift-4 s t a t u s ret"),
             Pause(25_000),
             Keys("esc"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        // A downloaded program asks the user for the card, and draws with it after a yes.
+        // Once the user forgot that and says no, there is no 3D for it.
+        name: "weston-permission-gpu",
+        options: "exit argument=37",
+        gpu: Gpu::Shared,
+        absolute_mouse: true,
+        slow: true,
+        system: true,
+        disk: true,
+        output: &["init: fish finished: Exited(4)", "init: all done"],
+        steps: &[
+            Log("init: ps2 is ready"),
+            Pause(6000),
+            Keys(
+                "c p spc slash u s r slash b i n slash w e s t o n minus s i m p l e minus e g l spc e g l ret",
+            ),
+            Keys(
+                "e c h o spc w i n d o w spc shift-dot spc e g l dot n e e d s semicolon spc e c h o spc g p u spc shift-dot shift-dot spc e g l dot n e e d s ret",
+            ),
+            Keys(
+                "dot slash e g l spc shift-dot spc l o g semicolon spc g r e p spc f p s spc l o g",
+            ),
+            Keys("semicolon spc a n d spc p e r m i s s i o n s spc f o r g e t spc e g l ret"),
+            Pause(8000),
+            Keys("tab ret"),
+            Pause(15_000),
+            Keys("esc"),
+            Pause(2000),
+            // If it could draw now, it wouldn't end.
+            Keys("dot slash e g l semicolon spc o r spc e x i t spc 4 ret"),
+            Pause(8000),
+            Keys("ret"),
         ],
         ..Test::DEFAULT
     },
@@ -6210,7 +6250,14 @@ fn main() -> ExitCode {
             recipes,
             to,
         } => recipes::run(&names, list.as_deref(), recipes.as_deref(), to.as_deref()),
-        Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
+        Task::Sysroot { libraries } => sysroot::make().and_then(|path| {
+            if libraries {
+                libraries::add(&path)?;
+                libraries::hide_opengl(&path)?;
+            }
+            println!("{}", path.display());
+            Ok(())
+        }),
         Task::Toolchain => sysroot::archive()
             .and_then(|()| toolchain::make())
             .map(|path| println!("{}", path.display())),
@@ -6884,6 +6931,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "accounts-core",
         "--package",
         "permissions-core",
+        "--package",
+        "gpu-core",
         "--package",
         "service-list",
         "--package",

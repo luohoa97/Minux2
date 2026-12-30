@@ -733,6 +733,7 @@ fn wants(needs: &str) -> String {
         Want::Network(Network::Internet) => "the internet".into(),
         Want::Network(_) => "the hosts in its arguments".into(),
         Want::Directory(path) => format!("~/{path}"),
+        Want::Gpu => "the graphics card".into(),
     });
     words.collect::<Vec<_>>().join(", ")
 }
