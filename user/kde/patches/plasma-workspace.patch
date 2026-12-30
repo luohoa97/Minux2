@@ -1026,3 +1026,34 @@ diff --git a/klipper/historymodel.cpp b/klipper/historymodel.cpp
      query.exec(u"PRAGMA journal_mode=WAL"_s);
      // The main table only stores text data
      query.exec(
+diff --git a/klipper/declarative/qml/ClipboardItemDelegate.qml b/klipper/declarative/qml/ClipboardItemDelegate.qml
+--- a/klipper/declarative/qml/ClipboardItemDelegate.qml
++++ b/klipper/declarative/qml/ClipboardItemDelegate.qml
+@@ -63,6 +63,9 @@
+ 
+     enabled: true
+ 
++    // The mask for the text under the buttons shows nothing without a graphics card.
++    readonly property bool softwareRendering: GraphicsInfo.api === GraphicsInfo.Software
++
+     onClicked: menuItem.itemSelected()
+ 
+     onItemSelected: (menuItem.ListView.view.parent as ClipboardMenu).itemSelected(uuid)
+@@ -129,7 +132,7 @@
+         anchors.fill: label
+         cached: true
+         maskSource: labelMaskSource
+-        visible: !!source && menuItem.ListView.isCurrentItem
++        visible: !!source && menuItem.ListView.isCurrentItem && !menuItem.softwareRendering
+ 
+         TapHandler {
+             enabled: !(toolButtonsLoader.item as DelegateToolButtons)?.hovered // https://bugreports.qt.io/browse/QTBUG-108821
+@@ -142,7 +145,7 @@
+     QQC.Control {
+         id: label
+         height: implicitHeight
+-        visible: !menuItem.ListView.isCurrentItem
++        visible: !menuItem.ListView.isCurrentItem || menuItem.softwareRendering
+         anchors {
+             left: parent.left
+             leftMargin: Math.ceil(Kirigami.Units.gridUnit / 2) - menuItem.listMargins.left

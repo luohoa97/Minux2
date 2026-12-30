@@ -655,14 +655,18 @@ pub const PACKAGES: &[Package] = &[
              qml/QtCore/*;\
              qml/QtQml/*;\
              qml/QtQuick/*;\
+             qml/org/kde/breeze/*;\
              qml/org/kde/config/*;\
+             qml/org/kde/desktop/*;\
              qml/org/kde/kcmutils/*;\
              qml/org/kde/kirigami/*;\
              qml/org/kde/ksvg/*;\
              qml/org/kde/milou/*;\
              qml/org/kde/plasma/components/*;\
              qml/org/kde/plasma/core/*;\
-             qml/org/kde/plasma/extras/*",
+             qml/org/kde/plasma/extras/*;\
+             qml/org/kde/qqc2desktopstyle/*;\
+             qml/org/kde/sonnet/*",
         ],
     },
     Package {
