@@ -1652,12 +1652,12 @@ const DISK: &[u8] = include_bytes!(env!("PROGRAM_DISK"));
 const DISK_DRIVER: Service = Service {
     name: "disk",
     file: DISK,
-    frames: 128,
+    frames: 640,
     extras: &[
         Extra::Virtio(virtio::kind::DISK, 0),
         Extra::Dma,
         Extra::OwnSpace,
-        Extra::Memory(48),
+        Extra::Memory(400),
     ],
     keep: Keep::AnsweringSlowly,
     ..NAME_SERVER
@@ -1670,7 +1670,7 @@ const SECOND_DISK_DRIVER: Service = Service {
         Extra::Virtio(virtio::kind::DISK, 1),
         Extra::Dma,
         Extra::OwnSpace,
-        Extra::Memory(48),
+        Extra::Memory(400),
     ],
     ..DISK_DRIVER
 };
@@ -1797,7 +1797,7 @@ const NETWORK_USER: Service = Service {
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(48),
+        Extra::Memory(400),
         Extra::Network("internet"),
     ],
     ..DEMO_CLIENT
@@ -1815,7 +1815,7 @@ pub const WITH_NETWORK: &[Service] = &[
         extras: &[
             Extra::Log,
             Extra::OwnSpace,
-            Extra::Memory(48),
+            Extra::Memory(400),
             Extra::Network("example.com:80"),
         ],
         ..NETWORK_USER
@@ -1846,7 +1846,7 @@ pub const WITH_REAL_NETWORK: &[Service] = &[
         extras: &[
             Extra::Log,
             Extra::OwnSpace,
-            Extra::Memory(48),
+            Extra::Memory(400),
             Extra::Network("*"),
         ],
         ..NETWORK_USER

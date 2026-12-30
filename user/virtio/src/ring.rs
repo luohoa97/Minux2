@@ -95,6 +95,12 @@ impl<const PARTS: usize> Ring<PARTS> {
         self.put(at, value);
     }
 
+    /// Reads from there. The device can write to it.
+    pub fn word(&self, at: usize) -> u32 {
+        assert!(at >= RING_ROOM && at.is_multiple_of(4));
+        self.get(at)
+    }
+
     /// Which slots the device has, as bits.
     pub fn busy(&self) -> u32 {
         self.busy

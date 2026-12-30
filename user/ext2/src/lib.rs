@@ -91,6 +91,17 @@ const UNSUPPORTED_FLAGS: u32 = 0x8_0000 | 0x1000_0000 | 0x10 | 0x20 | 0x4 | 0x80
 pub trait Disk {
     fn read(&mut self, block: u32, data: &mut Block) -> Result<(), Broken>;
     fn write(&mut self, block: u32, data: &Block) -> Result<(), Broken>;
+    /// Writes many different blocks, in any order. If it fails, any of them can be written.
+    /// It's quickest if they're sorted.
+    fn write_many(
+        &mut self,
+        blocks: &mut dyn Iterator<Item = (u32, &Block)>,
+    ) -> Result<(), Broken> {
+        for (block, data) in blocks {
+            self.write(block, data)?;
+        }
+        Ok(())
+    }
     /// Makes sure that everything written so far stays, even without power.
     fn flush(&mut self) -> Result<(), Broken>;
     /// Called before a block that was free gets used. A disk that is only a file on another

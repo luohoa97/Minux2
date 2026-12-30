@@ -6818,6 +6818,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "luks",
         "--package",
+        "shani",
+        "--package",
         "homes",
         "--package",
         "aesni",
@@ -7642,7 +7644,7 @@ fn qemu(
             "-cpu",
             // Every real CPU with AES has the others too, and browsers count on that. No AVX,
             // since the kernel doesn't keep those registers when it switches threads.
-            "qemu64,+smep,+smap,+rdrand,+aes,+pclmulqdq,+ssse3,+sse4.1,+sse4.2,+popcnt",
+            "qemu64,+smep,+smap,+rdrand,+aes,+pclmulqdq,+ssse3,+sse4.1,+sse4.2,+popcnt,+sha-ni",
             "-smp",
             &cores.to_string(),
             "-m",
