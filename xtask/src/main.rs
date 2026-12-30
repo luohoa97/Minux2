@@ -1894,8 +1894,13 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Log("launcher: started gottet"),
-            Pause(8000),
-            Pixel(1, 1, 0x12_34_56),
+            // It asks for nothing. The message is over the empty board until the game starts.
+            Pixel(500, 425, 0xc8_c8_c8),
+            Point(575, 500),
+            Button(true),
+            Button(false),
+            Keys("left left spc right right spc spc"),
+            Pixel(500, 425, 0x00_00_00),
             Quit,
         ],
         ..Test::AS_RUN
