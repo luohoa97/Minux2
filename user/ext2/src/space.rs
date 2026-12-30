@@ -53,7 +53,7 @@ impl<D: Disk> Ext2<'_, D> {
     }
 
     /// Free blocks and inodes, as the groups count them.
-    pub(crate) fn count_free(&mut self) -> Result<(u32, u32)> {
+    pub fn count_free(&mut self) -> Result<(u32, u32)> {
         let groups = self.cache.read(GROUPS)?;
         let sum = |counter| {
             let each = (0..self.groups as usize).map(|i| get16(groups, 32 * i + counter));

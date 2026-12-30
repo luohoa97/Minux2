@@ -262,7 +262,7 @@ keep answering-slowly
 
 service files
 program files
-frames 9000
+frames 11000
 use disk disk
 use disk-2 disk-2
 log
@@ -474,7 +474,7 @@ keep running
 service home
 program files
 argument 1
-frames 9000
+frames 11000
 use files files
 use accounts accounts
 user

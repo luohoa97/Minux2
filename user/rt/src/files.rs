@@ -303,6 +303,12 @@ impl Files {
         Ok((stopped != 0).then_some(stopped))
     }
 
+    /// How many blocks the disk has, how many are free, how many files there can be, and how
+    /// many more. All 0 without a disk.
+    pub fn room(&mut self, open: Open) -> Result<[u64; 4], Failure> {
+        self.call(ROOM, [open.0, 0, 0, 0])
+    }
+
     /// Waits until everything written so far stays, even without power. Otherwise that
     /// takes up to a second.
     pub fn save(&mut self, open: Open) -> Result<(), Failure> {
@@ -478,6 +484,11 @@ impl Services {
     pub fn set_mode(&mut self, at: Open, path: &[u8], mode: u16) -> Result<(), Failure> {
         let (files, at) = self.of(at)?;
         files.set_mode(at, path, mode)
+    }
+
+    pub fn room(&mut self, open: Open) -> Result<[u64; 4], Failure> {
+        let (files, open) = self.of(open)?;
+        files.room(open)
     }
 
     pub fn save(&mut self, open: Open) -> Result<(), Failure> {
