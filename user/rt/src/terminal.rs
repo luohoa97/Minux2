@@ -304,6 +304,16 @@ impl Input {
         }
     }
 
+    /// How many more bytes fit.
+    pub fn room(&self) -> usize {
+        ROOM - self.length
+    }
+
+    /// The group that gets the input, or none if that's the shell.
+    pub fn reader(&self) -> Option<u32> {
+        (self.reader != SHELL).then_some(self.reader)
+    }
+
     /// Adds what someone typed, all of it or nothing if there is no room.
     pub fn push(&mut self, typed: &[u8]) {
         if typed == [0x03]
@@ -361,6 +371,16 @@ impl Input {
         }
         self.tell();
         true
+    }
+
+    /// Tells nobody about anything any more. Call this when the terminal goes away before the
+    /// program does.
+    pub fn forget_all(&mut self) {
+        replace(&mut self.interrupt, None);
+        for (_, listener) in self.listeners.iter_mut().filter_map(Option::take) {
+            let _ = delete(listener.0);
+        }
+        replace(&mut self.watcher, None);
     }
 
     /// Answers what has to do with the input. `own` is the terminal's endpoint, to
@@ -426,11 +446,7 @@ impl Input {
                 }
             }
             (END, None) if shell => {
-                replace(&mut self.interrupt, None);
-                for (_, listener) in self.listeners.iter_mut().filter_map(Option::take) {
-                    let _ = delete(listener.0);
-                }
-                replace(&mut self.watcher, None);
+                self.forget_all();
                 Answer::End
             }
             (READ..=PASS, _) => refuse(),

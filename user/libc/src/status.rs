@@ -57,7 +57,9 @@ fn stat_of(open: &Open) -> Result<Stat, Failure> {
             let status = service::with(|files| files.status(file.0, b""))?;
             return Ok(stat_of_status(status, &open.name.unwrap_or(Name::TOP)));
         }
-        What::Terminal | What::Null | What::Random | What::Master(_) => (CHARACTERS, 0),
+        What::Terminal | What::Null | What::Random | What::Master(_) | What::Shell(_) => {
+            (CHARACTERS, 0)
+        }
         What::Pipe(_) => (PIPE, 0),
         What::Socket(_) | What::Program(_) | What::Listener | What::Stream(_) | What::Client(_) => {
             (SOCKET, 0)

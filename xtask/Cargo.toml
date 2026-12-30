@@ -14,7 +14,7 @@ commands = { path = "../user/commands", features = ["completions"] }
 ext2 = { path = "../user/ext2" }
 internet = { path = "internet" }
 fatfs = { version = "0.3", default-features = false, features = ["alloc", "std"] }
-homes = { path = "../user/homes" }
+homes = { path = "../user/homes", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 hatpak-core = { path = "../user/hatpak/core" }
 memchr = "2"

@@ -285,6 +285,65 @@ pub const PACKAGES: &[Package] = &[
         settings: &[],
     },
     Package {
+        name: "breeze",
+        path: "pool/universe/b/breeze/breeze_6.7.5.orig.tar.xz",
+        sha256: "aa05c0c31c852ed5b137327e7798fd763a54c643875d5d8070625475e0af6976",
+        settings: &[
+            "BUILD_QT5=OFF",
+            "BUILD_CURSOR=OFF",
+            "BUILD_WITH_QTQUICK=OFF",
+            "WITH_DECORATIONS=OFF",
+            "WITH_WALLPAPERS=OFF",
+        ],
+    },
+    Package {
+        name: "plasma-integration",
+        path: "pool/universe/p/plasma-integration/plasma-integration_6.7.5.orig.tar.xz",
+        sha256: "0786c49f2f357744e0f4cfda49f55284faa1a97da85a667ca6cf1d8ab07aff89",
+        settings: &["BUILD_QT5=OFF"],
+    },
+    Package {
+        name: "icu",
+        path: "pool/main/i/icu/icu_79.1.orig.tar.gz",
+        sha256: "a1230e023f3f1d678cd6c490efaf65fbceca8bcc368892b0e639665d71b790b6",
+        settings: &[],
+    },
+    Package {
+        name: "kf6-kpty",
+        path: "pool/universe/k/kf6-kpty/kf6-kpty_6.30.0.orig.tar.xz",
+        sha256: "ad66149c20470de29d483f0ccdcb057d42ccf778f3f8cc8e68aefca5380bace7",
+        settings: &["CMAKE_DISABLE_FIND_PACKAGE_UTEMPTER=ON"],
+    },
+    Package {
+        name: "kf6-knotifyconfig",
+        path: "pool/universe/k/kf6-knotifyconfig/kf6-knotifyconfig_6.30.0.orig.tar.xz",
+        sha256: "4a133decdb0d3731dbaa1d3625b30f057089e5c59c8326ff88a047cef35b2efb",
+        settings: &["CMAKE_DISABLE_FIND_PACKAGE_Canberra=ON"],
+    },
+    Package {
+        name: "konsole",
+        path: "pool/universe/k/konsole/konsole_26.08.3.orig.tar.xz",
+        sha256: "3189d1d048300fbe0628eab001b8ea11bfd6fe4fb6c0bbabc7c5aa0461dad430",
+        settings: &[
+            "ENABLE_PLUGIN_QUICKCOMMANDS=OFF",
+            "ENABLE_PLUGIN_SSHMANAGER=OFF",
+            "WITH_LIBSSH=OFF",
+            "MINUX_WITHOUT=ICU;Qt6Multimedia",
+            "MINUX_PROGRAMS=konsole",
+            "MINUX_PLUGINS=\
+             plugins/platforms/libqwayland;\
+             plugins/wayland-shell-integration/libxdg-shell;\
+             plugins/platforminputcontexts/libcompose*;\
+             plugins/imageformats/*;\
+             plugins/iconengines/*;\
+             plugins/kiconthemes6/*;\
+             plugins/kf6/kio/libkio_file;\
+             plugins/kf6/kwindowsystem/*;\
+             plugins/styles/*;\
+             plugins/platformthemes/libKDE*",
+        ],
+    },
+    Package {
         name: "dolphin",
         path: "pool/universe/d/dolphin/dolphin_26.08.3.orig.tar.xz",
         sha256: "8d73851ba561f81b9aa27bba53157a59d9eeaa548fd82f0c9c2167b5a7c4a65d",
@@ -396,28 +455,10 @@ pub const PACKAGES: &[Package] = &[
         settings: &[],
     },
     Package {
-        name: "breeze",
-        path: "pool/universe/b/breeze/breeze_6.7.5.orig.tar.xz",
-        sha256: "aa05c0c31c852ed5b137327e7798fd763a54c643875d5d8070625475e0af6976",
-        settings: &[
-            "BUILD_QT5=OFF",
-            "BUILD_CURSOR=OFF",
-            "BUILD_WITH_QTQUICK=OFF",
-            "WITH_DECORATIONS=OFF",
-            "WITH_WALLPAPERS=OFF",
-        ],
-    },
-    Package {
         name: "plasma5support",
         path: "pool/universe/p/plasma5support/plasma5support_6.7.5.orig.tar.xz",
         sha256: "dcd58d280b9c3f9570b1790134f692374ecae633cd15c60b1ee76947d5543e80",
         settings: &["WITH_X11=OFF"],
-    },
-    Package {
-        name: "plasma-integration",
-        path: "pool/universe/p/plasma-integration/plasma-integration_6.7.5.orig.tar.xz",
-        sha256: "0786c49f2f357744e0f4cfda49f55284faa1a97da85a667ca6cf1d8ab07aff89",
-        settings: &["BUILD_QT5=OFF"],
     },
     Package {
         name: "knighttime",

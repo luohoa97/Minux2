@@ -32,7 +32,13 @@ impl From<picker::Failure> for Failure {
 }
 
 fn get() -> Result<Picker, Failure> {
-    let handle = start::capability(PICKER).map_err(|_| Failure::NotPermitted)?;
+    // A terminal like Konsole has two. The first one is what its shells introduce others with,
+    // and the last one is its own.
+    let all = start::page().capabilities();
+    let (_, handle) = all
+        .filter(|(name, _)| *name == PICKER)
+        .last()
+        .ok_or(Failure::NotPermitted)?;
     Ok(Picker(Endpoint(handle)))
 }
 

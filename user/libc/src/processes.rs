@@ -24,7 +24,7 @@ use crate::{
     news, paths,
     pipes::{End, HANDLES, Pipe, Side},
     posix::{EBADF, EINVAL, ENOSYS, getenv, set_errno},
-    service, signals,
+    pty, service, signals,
     system::{self, Usage},
     terminal, threads, wants,
 };
@@ -153,7 +153,8 @@ fn lend(open: &Open) -> Result<Lent, i32> {
         end: None,
     };
     match &open.what {
-        What::Terminal => lent.kind.push('t'),
+        // The other one only knows one terminal, which is this.
+        What::Terminal | What::Shell(_) => lent.kind.push('t'),
         What::Null => lent.kind.push('n'),
         What::Random => lent.kind.push('d'),
         What::Pipe(end) => {
@@ -415,9 +416,9 @@ struct Command<'a> {
     group: Option<i32>,
     /// Only if this program or a script that led to it isn't installed.
     unknown: Option<Unknown>,
-    /// For a shell: the terminal it's in, and that one's process. Any other program gets the
-    /// terminal of this one.
-    terminal: Option<(u64, i32)>,
+    /// For a shell: the terminal it's in, and that one's process, unless that's this program. Any
+    /// other program gets the terminal of this one.
+    terminal: Option<(u64, Option<i32>)>,
 }
 
 /// What a program gets that Minux knows nothing about, besides [`UNKNOWN`].
@@ -645,7 +646,7 @@ fn start_shell(terminal: &Command, endpoint: u64, process: i32) -> Result<(), i3
         directory: terminal.directory,
         group: Some(0),
         unknown: None,
-        terminal: Some((endpoint, process)),
+        terminal: Some((endpoint, Some(process))),
     })
     .map(|_| ())
 }
@@ -703,7 +704,7 @@ fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Re
                 has_terminal,
                 directory: command.own_directory().copied(),
                 names,
-                terminal: command.terminal.map(|(_, process)| process),
+                terminal: command.terminal.and_then(|(_, process)| process),
                 result: None,
                 cpu_time: 0,
             });
@@ -991,7 +992,9 @@ fn start_in(
     }
     if needs.shell {
         for (name, handle) in start::page().capabilities() {
-            if name.starts_with('/') || FOR_SHELLS.contains(&name) {
+            // A terminal like Konsole has two of some. The first one is for its shells.
+            let is_first = start::capability(name) == Ok(handle);
+            if name.starts_with('/') || is_first && FOR_SHELLS.contains(&name) {
                 give(name, handle, rights::ALL)?;
             }
         }
@@ -1873,7 +1876,13 @@ pub(crate) unsafe extern "C" fn posix_spawn(
             let attributes = attributes.as_ref();
             let attributes = attributes.filter(|this| this.flags & SETPGROUP != 0);
             let (files, directory) = files_after(actions.map_or(&[], Vec::as_slice))?;
-            spawn(Command {
+            // Its input says which terminal it's in, if this program made some.
+            let own = files.iter().find_map(|(number, open)| match open.what {
+                What::Shell(own) if *number == 0 => Some(own),
+                _ => None,
+            });
+            let console = own.map(pty::console).transpose().map_err(number_of)?;
+            let result = spawn(Command {
                 name: Name::new(CStr::from_ptr(path).to_bytes()).map_err(|why| why as i32)?,
                 arguments: texts(arguments)?.into_iter().map(String::from).collect(),
                 environment: texts(environment)?,
@@ -1881,8 +1890,15 @@ pub(crate) unsafe extern "C" fn posix_spawn(
                 directory,
                 group: attributes.map(|attributes| attributes.group),
                 unknown: None,
-                terminal: None,
-            })
+                terminal: console.map(|console| (console, None)),
+            });
+            if let Some(console) = console {
+                let _ = delete(console);
+            }
+            if let (Some(own), Ok(process)) = (own, &result) {
+                pty::use_shell(own, *process);
+            }
+            result
         })()
     };
     match result {

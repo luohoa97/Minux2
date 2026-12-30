@@ -14,7 +14,7 @@ use crate::{
     pipes::End,
     posix::{EBADF, EINVAL, output, set_errno},
     processes::take_files,
-    pty::Master,
+    pty::{self, Master},
     service,
     shared::Memory,
     sockets::Socket,
@@ -75,6 +75,9 @@ pub enum What {
     Client(Client),
     /// The program is a terminal, and this leads to the programs in it.
     Master(Master),
+    /// The other side of a terminal that this program made, by its number. It's for programs
+    /// that this one starts.
+    Shell(u32),
     Memory(Rc<Memory>),
     /// The graphics card, for 3D.
     Card(Rc<Card>),
@@ -156,7 +159,7 @@ pub fn special(name: &Name) -> Option<What> {
         b"dev/null" => Some(What::Null),
         b"dev/random" | b"dev/urandom" => Some(What::Random),
         b"dev/tty" if terminal::is_there() => Some(What::Terminal),
-        _ => None,
+        path => pty::find(path).map(What::Shell),
     }
 }
 
@@ -407,7 +410,12 @@ unsafe fn read_at(
         }
         What::Master(master) => return master.read(&open, bytes()),
         What::Signals => return Err(Failure::TryAgain),
-        What::Poller(_) | What::Listener | What::Process(_) | What::Card(_) | What::Picture(_) => {
+        What::Poller(_)
+        | What::Listener
+        | What::Process(_)
+        | What::Card(_)
+        | What::Picture(_)
+        | What::Shell(_) => {
             return Err(Failure::BadArgument);
         }
     };
@@ -535,7 +543,7 @@ pub fn write_to(open: &Open, bytes: &[u8]) -> Result<usize, Failure> {
         What::Program(program) => program.send(&[bytes], &[]),
         What::Stream(stream) => stream.write(open, bytes, true),
         What::Client(client) => client.send(open, &[bytes], &[], open.is_impatient.get()),
-        What::Master(master) => Ok(master.write(bytes)),
+        What::Master(master) => master.write(open, bytes),
         _ => Err(Failure::BadArgument),
     }
 }
@@ -754,6 +762,11 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
     }
 }
 
+/// Whether it's a side of a terminal that this program made.
+fn is_own_terminal(open: &Open) -> bool {
+    matches!(open.what, What::Master(_) | What::Shell(_))
+}
+
 pub fn is_terminal_number(number: i32) -> bool {
     get(number).is_ok_and(|open| is_terminal(&open))
 }
@@ -766,7 +779,7 @@ pub fn is_terminal(open: &Open) -> bool {
 extern "C" fn isatty(number: i32) -> i32 {
     let _lock = hold();
     match get(number) {
-        Ok(open) if is_terminal(&open) => return 1,
+        Ok(open) if is_terminal(&open) || is_own_terminal(&open) => return 1,
         Ok(_) => fail(Failure::NotTerminal),
         Err(why) => fail(why),
     };
@@ -804,6 +817,8 @@ unsafe extern "C" fn ioctl(number: i32, request: u64, argument: *mut c_void) -> 
         Ok(open) => match &open.what {
             // SAFETY: as above.
             What::Master(master) => unsafe { master.control(request, argument) },
+            // SAFETY: as above.
+            What::Shell(number) => unsafe { pty::control(*number, request, argument) },
             What::Pipe(end) if request == FIONREAD => {
                 // SAFETY: as above.
                 unsafe { argument.cast::<i32>().write(end.waiting() as i32) };
