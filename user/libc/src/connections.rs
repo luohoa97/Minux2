@@ -41,8 +41,8 @@ use core::{
 use rt::{
     Extra, Message, Notification, Received, clock,
     compositor::{
-        CLOSE, CONNECT, FRAME, INPUT, OK, PICTURE, POOL, READ, RECEIVE, REFUSED, RING_FRAMES,
-        Receiver, STREAM, Sender, WAKE, WRITE, compositor_side, memories_sent,
+        CLOSE, CONNECT, FRAME, IN_USE, INPUT, OK, PICTURE, POOL, READ, RECEIVE, REFUSED,
+        RING_FRAMES, Receiver, STREAM, Sender, WAKE, WRITE, compositor_side, memories_sent,
     },
     loader::add_tables,
     object::{copy, delete, make, map, unmap},
@@ -55,10 +55,11 @@ use wayland::wire::{HEADER, Header, MAX_MESSAGE};
 /// How many programs can be connected at once. The addresses from [`START`] have room for 64,
 /// with the one of [`EXPECTED`].
 const MAX_PROGRAMS: usize = 48;
-/// How much memory each can share at most, in frames. That's enough for eight buffers of
-/// 1920 by 1080 pixels. The pool only counts it as this program's own, so there has to be
-/// some limit.
-const SHARED_FRAMES: u64 = 1 << 14;
+/// How much memory each can share at most, in frames. That's enough for 14 buffers of 3440 by
+/// 1340 pixels. A desktop needs two or three for each large window and for what's behind them,
+/// and it ends if there's no room. The pool only counts it as this program's own, so there has
+/// to be some limit.
+const SHARED_FRAMES: u64 = 1 << 16;
 /// The place of the one that [`expect`] is about, after the others.
 const EXPECTED: usize = MAX_PROGRAMS;
 /// How much C code can send that the program didn't take yet. Programs in Rust never do.
@@ -68,7 +69,7 @@ const MOST_NAMED: usize = 32;
 
 /// Nothing else in a program uses addresses from here on, up to the end of the last
 /// program's memory.
-const START: u64 = 0x21_0000_0000;
+const START: u64 = 0x78_0000_0000;
 
 /// Marks the badge of a connection. Init's badges are small numbers.
 const CONNECTION: u64 = 1 << 63;
@@ -134,6 +135,8 @@ fn make_frame(slot: usize) -> Option<u64> {
 pub struct Area {
     slot: usize,
     frames: Cell<u64>,
+    /// What C code got of it, and may still use.
+    memories: RefCell<Vec<Weak<Memory>>>,
 }
 
 impl Area {
@@ -173,6 +176,22 @@ impl Area {
     pub fn has(&self, start: *mut u8, size: usize) -> bool {
         let first = (start as u64 - self.address(0)) / FRAME_SIZE;
         first + (size as u64).div_ceil(FRAME_SIZE) <= self.frames.get()
+    }
+
+    fn lend(&self, memory: &Rc<Memory>) {
+        let mut all = self.memories.borrow_mut();
+        all.retain(|memory| memory.strong_count() > 0);
+        all.push(Rc::downgrade(memory));
+    }
+
+    /// Whether anything here still uses some of these frames.
+    fn is_in_use(&self, first: u64, count: u64) -> bool {
+        let (start, end) = (self.address(first), self.address(first + count));
+        let all = self.memories.borrow();
+        all.iter().filter_map(Weak::upgrade).any(|memory| {
+            let own = memory.start() as u64;
+            own < end && start < own + memory.size() as u64
+        })
     }
 }
 
@@ -281,12 +300,9 @@ impl Connection {
             };
             let start = area.address(first) as *mut u8;
             let size = (count * FRAME_SIZE) as usize;
-            let memory = Memory::of_program(start, size, area.clone());
-            with.push(Rc::new(Open::new(
-                What::Memory(Rc::new(memory)),
-                true,
-                true,
-            )));
+            let memory = Rc::new(Memory::of_program(start, size, area.clone()));
+            area.lend(&memory);
+            with.push(Rc::new(Open::new(What::Memory(memory), true, true)));
         }
         incoming.push(bytes, with);
     }
@@ -361,6 +377,20 @@ impl Connection {
         self.next_pool.set(None);
         named.push(Named::Pool(first, count));
         true
+    }
+
+    /// Whether C code uses some of these frames, or will once it reads the requests. It's
+    /// nothing if they aren't the program's.
+    fn is_in_use(&self, first: u64, count: u64) -> Option<bool> {
+        if !self.owns(first, count) {
+            return None;
+        }
+        let named = self.named.borrow();
+        let is_named = named.iter().any(|this| match this {
+            Named::Pool(other, length) => *other < first + count && first < other + length,
+            Named::Open(_) => false,
+        });
+        Some(is_named || self.area.get()?.is_in_use(first, count))
     }
 
     /// Makes a stream, and returns its number.
@@ -575,7 +605,13 @@ impl Listening {
             .notification
             .set(Some(Notification(notification)));
         let frames = Cell::new(0);
-        let area = connection.area.set(Rc::new(Area { slot, frames }));
+        let memories = RefCell::default();
+        let area = Area {
+            slot,
+            frames,
+            memories,
+        };
+        let area = connection.area.set(Rc::new(area));
         assert!(area.is_ok(), "it had no notification, so it's new");
         copy(
             self.endpoint,
@@ -633,6 +669,11 @@ impl Listening {
             POOL => self
                 .find(badge)
                 .is_some_and(|connection| connection.name_pool(first, second)),
+            IN_USE => {
+                let used = self.find(badge).and_then(|c| c.is_in_use(first, second));
+                result.0 = used.unwrap_or(true).into();
+                used.is_some()
+            }
             RECEIVE => {
                 let given = self.find(badge).and_then(|c| c.give(first, second));
                 result = given.unwrap_or_default();

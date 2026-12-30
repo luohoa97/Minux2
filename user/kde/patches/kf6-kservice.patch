@@ -1,0 +1,53 @@
+diff --git a/src/sycoca/ksycoca.cpp b/src/sycoca/ksycoca.cpp
+index 4499036..c17c966 100644
+--- a/src/sycoca/ksycoca.cpp
++++ b/src/sycoca/ksycoca.cpp
+@@ -26,6 +26,7 @@
+ #include <QStandardPaths>
+ #include <QThread>
+ #include <QThreadStorage>
++#include <QTimer>
+ 
+ #include <QCryptographicHash>
+ #include <fcntl.h>
+@@ -748,6 +749,8 @@ QDataStream *&KSycoca::stream()
+     return d->stream();
+ }
+ 
++extern KSERVICE_EXPORT int ksycoca_ms_between_checks;
++
+ void KSycoca::connectNotify(const QMetaMethod &signal)
+ {
+     if (signal.name() == "databaseChanged" && !d->m_haveListeners) {
+@@ -757,6 +760,23 @@ void KSycoca::connectNotify(const QMetaMethod &signal)
+         } else if (d->m_fileWatcher) {
+             d->m_fileWatcher->addFile(d->m_databasePath);
+         }
++#ifdef __minux__
++        // Elsewhere, kded looks for programs that come and go, and changes the database.
++        if (QCoreApplication::instance() && thread() == QCoreApplication::instance()->thread()) {
++            auto *timer = new QTimer(this);
++            timer->setSingleShot(true);
++            // An earlier check could have been the last one before the change.
++            timer->setInterval(ksycoca_ms_between_checks + 100);
++            connect(timer, &QTimer::timeout, this, &KSycoca::ensureCacheValid);
++            auto *watcher = new KDirWatch(this);
++            connect(watcher, &KDirWatch::dirty, timer, qOverload<>(&QTimer::start));
++            connect(watcher, &KDirWatch::created, timer, qOverload<>(&QTimer::start));
++            const QStringList places = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
++            for (const QString &place : places) {
++                watcher->addDir(place + QLatin1String("/applications"));
++            }
++        }
++#endif
+     }
+ }
+ 
+@@ -767,7 +787,6 @@ void KSycoca::clearCaches()
+     }
+ }
+ 
+-extern KSERVICE_EXPORT int ksycoca_ms_between_checks;
+ KSERVICE_EXPORT int ksycoca_ms_between_checks = 1500;
+ 
+ void KSycoca::ensureCacheValid()
