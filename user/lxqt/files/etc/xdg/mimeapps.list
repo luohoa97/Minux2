@@ -3,6 +3,6 @@
 [Default Applications]
 application/x-hatpak=install-hatpak.desktop
 inode/directory=pcmanfm-qt.desktop
-text/html=netsurf.desktop
-x-scheme-handler/http=netsurf.desktop
-x-scheme-handler/https=netsurf.desktop
+text/html=hatpak-chromium.desktop;netsurf.desktop
+x-scheme-handler/http=hatpak-chromium.desktop;netsurf.desktop
+x-scheme-handler/https=hatpak-chromium.desktop;netsurf.desktop
