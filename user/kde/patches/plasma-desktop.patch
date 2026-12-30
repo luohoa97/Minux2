@@ -194,7 +194,7 @@ index 98d6f815..12a93e0c 100644
      return resolvedUrl;
  }
 diff --git a/kcms/landingpage/landingpage.cpp b/kcms/landingpage/landingpage.cpp
-index 18cc87c..6391033 100644
+index 18cc87c5..6391033a 100644
 --- a/kcms/landingpage/landingpage.cpp
 +++ b/kcms/landingpage/landingpage.cpp
 @@ -28,6 +28,7 @@
@@ -239,7 +239,7 @@ index 18cc87c..6391033 100644
  
  QAction *KCMLandingPage::kcmAction(const QString &storageId)
 diff --git a/kcms/landingpage/ui/main.qml b/kcms/landingpage/ui/main.qml
-index 337519f..8f61c08 100644
+index 337519f3..8f61c081 100644
 --- a/kcms/landingpage/ui/main.qml
 +++ b/kcms/landingpage/ui/main.qml
 @@ -83,6 +83,8 @@ KCMUtils.SimpleKCM {

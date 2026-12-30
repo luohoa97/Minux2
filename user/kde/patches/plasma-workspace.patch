@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 1693761..93300ba 100644
+index 16937612..93300ba8 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -75,7 +75,7 @@ find_package(PlasmaActivitiesStats ${PROJECT_DEP_VERSION} REQUIRED)
@@ -35,7 +35,7 @@ index 1693761..93300ba 100644
      set(HAVE_ICU TRUE)
  endif()
 diff --git a/applets/digital-clock/plugin/CMakeLists.txt b/applets/digital-clock/plugin/CMakeLists.txt
-index a110509..3190aef 100644
+index a110509a..3190aef5 100644
 --- a/applets/digital-clock/plugin/CMakeLists.txt
 +++ b/applets/digital-clock/plugin/CMakeLists.txt
 @@ -34,8 +34,10 @@ target_link_libraries(digitalclockplugin
@@ -52,7 +52,7 @@ index a110509..3190aef 100644
  
  ecm_finalize_qml_module(digitalclockplugin)
 diff --git a/applets/digital-clock/plugin/timezonesi18n.cpp b/applets/digital-clock/plugin/timezonesi18n.cpp
-index 081ec89..8a55cfe 100644
+index 081ec896..8a55cfe0 100644
 --- a/applets/digital-clock/plugin/timezonesi18n.cpp
 +++ b/applets/digital-clock/plugin/timezonesi18n.cpp
 @@ -9,7 +9,9 @@
@@ -98,7 +98,7 @@ index 081ec89..8a55cfe 100644
      m_isInitialized = true;
  }
 diff --git a/applets/digital-clock/plugin/timezonesi18n.h b/applets/digital-clock/plugin/timezonesi18n.h
-index 0663b7e..2d8de8f 100644
+index 0663b7ec..2d8de8f4 100644
 --- a/applets/digital-clock/plugin/timezonesi18n.h
 +++ b/applets/digital-clock/plugin/timezonesi18n.h
 @@ -11,7 +11,9 @@
@@ -121,7 +121,7 @@ index 0663b7e..2d8de8f 100644
      bool m_isInitialized;
  };
 diff --git a/applets/kicker/recentusagemodel.cpp b/applets/kicker/recentusagemodel.cpp
-index e8ca59f..9dc29a4 100644
+index e8ca59f9..9dc29a4e 100644
 --- a/applets/kicker/recentusagemodel.cpp
 +++ b/applets/kicker/recentusagemodel.cpp
 @@ -9,7 +9,7 @@
@@ -146,7 +146,7 @@ index e8ca59f..9dc29a4 100644
  
      invalidate();
 diff --git a/applets/kicker/rootmodel.cpp b/applets/kicker/rootmodel.cpp
-index 6d33bad..38251a7 100644
+index 6d33bad3..38251a75 100644
 --- a/applets/kicker/rootmodel.cpp
 +++ b/applets/kicker/rootmodel.cpp
 @@ -7,7 +7,7 @@
@@ -177,7 +177,7 @@ index 6d33bad..38251a7 100644
  
              QList<AbstractEntry *> groups;
 diff --git a/applets/kicker/rootmodel.h b/applets/kicker/rootmodel.h
-index 65e4500..3e18d9a 100644
+index 65e4500c..3e18d9a8 100644
 --- a/applets/kicker/rootmodel.h
 +++ b/applets/kicker/rootmodel.h
 @@ -8,7 +8,7 @@
@@ -199,7 +199,7 @@ index 65e4500..3e18d9a 100644
  
      bool m_showAllApps;
 diff --git a/components/dbus/CMakeLists.txt b/components/dbus/CMakeLists.txt
-index ab26eed..dee6a04 100644
+index ab26eed6..dee6a04c 100644
 --- a/components/dbus/CMakeLists.txt
 +++ b/components/dbus/CMakeLists.txt
 @@ -27,8 +27,10 @@ target_link_libraries(dbusplugin
@@ -215,7 +215,7 @@ index ab26eed..dee6a04 100644
  
  if (BUILD_TESTING)
 diff --git a/components/dbus/dbusencoder.cpp b/components/dbus/dbusencoder.cpp
-index 922f547..69f93ad 100644
+index 922f5473..69f93ad2 100644
 --- a/components/dbus/dbusencoder.cpp
 +++ b/components/dbus/dbusencoder.cpp
 @@ -4,7 +4,9 @@
@@ -251,7 +251,7 @@ index 922f547..69f93ad 100644
  }
 +#endif
 diff --git a/kcms/CMakeLists.txt b/kcms/CMakeLists.txt
-index 3e4b540..251df4b 100644
+index 3e4b540b..251df4b3 100644
 --- a/kcms/CMakeLists.txt
 +++ b/kcms/CMakeLists.txt
 @@ -16,10 +16,8 @@ endif()
@@ -268,7 +268,7 @@ index 3e4b540..251df4b 100644
  
  add_subdirectory(autostart)
 diff --git a/kcms/colors/CMakeLists.txt b/kcms/colors/CMakeLists.txt
-index 1a55c53..f2f87ee 100644
+index 1a55c53c..f2f87ee2 100644
 --- a/kcms/colors/CMakeLists.txt
 +++ b/kcms/colors/CMakeLists.txt
 @@ -39,71 +39,7 @@ target_sources(kcm_colors PRIVATE
@@ -344,7 +344,7 @@ index 1a55c53..f2f87ee 100644
  
  add_subdirectory(editor)
 diff --git a/kcms/colors/ui/main.qml b/kcms/colors/ui/main.qml
-index 9f5d8ed..76741bf 100644
+index 9f5d8ede..76741bf1 100644
 --- a/kcms/colors/ui/main.qml
 +++ b/kcms/colors/ui/main.qml
 @@ -304,6 +304,8 @@ KCM.GridViewKCM {
@@ -357,7 +357,7 @@ index 9f5d8ed..76741bf 100644
              },
              Kirigami.Action {
 diff --git a/kcms/desktoptheme/CMakeLists.txt b/kcms/desktoptheme/CMakeLists.txt
-index dba962f..effd18f 100644
+index dba962f8..effd18f7 100644
 --- a/kcms/desktoptheme/CMakeLists.txt
 +++ b/kcms/desktoptheme/CMakeLists.txt
 @@ -31,19 +31,5 @@ target_link_libraries(kcm_desktoptheme PRIVATE
@@ -381,7 +381,7 @@ index dba962f..effd18f 100644
  install(FILES plasma-themes.knsrc DESTINATION ${KDE_INSTALL_KNSRCDIR})
 -install(TARGETS plasma-apply-desktoptheme DESTINATION ${KDE_INSTALL_BINDIR})
 diff --git a/kcms/fonts/CMakeLists.txt b/kcms/fonts/CMakeLists.txt
-index 29b412a..543e2ec 100644
+index 29b412a1..543e2ecb 100644
 --- a/kcms/fonts/CMakeLists.txt
 +++ b/kcms/fonts/CMakeLists.txt
 @@ -3,7 +3,7 @@ add_definitions(-DTRANSLATION_DOMAIN=\"kcm_fonts\")
@@ -426,7 +426,7 @@ index 29b412a..543e2ec 100644
  if (BUILD_TESTING)
     add_subdirectory(autotests)
 diff --git a/kcms/fonts/kxftconfig.cpp b/kcms/fonts/kxftconfig.cpp
-index b67d885..e8127d5 100644
+index b67d885d..e8127d53 100644
 --- a/kcms/fonts/kxftconfig.cpp
 +++ b/kcms/fonts/kxftconfig.cpp
 @@ -21,7 +21,6 @@
@@ -453,7 +453,7 @@ index b67d885..e8127d5 100644
  
  static bool equal(double d1, double d2)
 diff --git a/kcms/fonts/previewimageprovider.cpp b/kcms/fonts/previewimageprovider.cpp
-index 90700b3..b363c65 100644
+index 90700b35..b363c657 100644
 --- a/kcms/fonts/previewimageprovider.cpp
 +++ b/kcms/fonts/previewimageprovider.cpp
 @@ -9,7 +9,9 @@
@@ -535,7 +535,7 @@ index 90700b3..b363c65 100644
      *size = img.size();
  
 diff --git a/kcms/icons/CMakeLists.txt b/kcms/icons/CMakeLists.txt
-index e3ba195..f5b00a4 100644
+index e3ba1957..f5b00a4f 100644
 --- a/kcms/icons/CMakeLists.txt
 +++ b/kcms/icons/CMakeLists.txt
 @@ -26,22 +26,9 @@ target_link_libraries(kcm_icons PRIVATE
@@ -562,7 +562,7 @@ index e3ba195..f5b00a4 100644
 -install(TARGETS plasma-changeicons DESTINATION ${KDE_INSTALL_LIBEXECDIR} )
  
 diff --git a/kcms/krdb/CMakeLists.txt b/kcms/krdb/CMakeLists.txt
-index ecb65e8..474907f 100644
+index ecb65e8c..474907f6 100644
 --- a/kcms/krdb/CMakeLists.txt
 +++ b/kcms/krdb/CMakeLists.txt
 @@ -6,7 +6,7 @@ generate_export_header(krdb)
@@ -575,7 +575,7 @@ index ecb65e8..474907f 100644
  if(HAVE_X11)
    target_link_libraries(krdb PRIVATE XCB::XCB XCB::CURSOR)
 diff --git a/kcms/krdb/krdb.cpp b/kcms/krdb/krdb.cpp
-index 0a3fb44..235f859 100644
+index 0a3fb446..235f8598 100644
 --- a/kcms/krdb/krdb.cpp
 +++ b/kcms/krdb/krdb.cpp
 @@ -345,6 +345,11 @@ int xftDpi()
@@ -591,7 +591,7 @@ index 0a3fb44..235f859 100644
      bool exportQtColors = flags & KRdbExportQtColors;
      bool exportQtSettings = flags & KRdbExportQtSettings;
 diff --git a/kcms/lookandfeel/ui/main.qml b/kcms/lookandfeel/ui/main.qml
-index 7c7eeaf..6668b37 100644
+index 7c7eeaf1..6668b37f 100644
 --- a/kcms/lookandfeel/ui/main.qml
 +++ b/kcms/lookandfeel/ui/main.qml
 @@ -19,6 +19,8 @@ KCM.AbstractKCM {
@@ -604,7 +604,7 @@ index 7c7eeaf..6668b37 100644
              checkable: true
              checked: kcm.settings.automaticLookAndFeel
 diff --git a/kcms/style/CMakeLists.txt b/kcms/style/CMakeLists.txt
-index 8de614a..b96e01c 100644
+index 8de614ac..b96e01c8 100644
 --- a/kcms/style/CMakeLists.txt
 +++ b/kcms/style/CMakeLists.txt
 @@ -55,7 +55,3 @@ target_link_libraries(kcm_style PRIVATE
@@ -616,7 +616,7 @@ index 8de614a..b96e01c 100644
 -
 -install( FILES ${CMAKE_CURRENT_BINARY_DIR}/kcm_style_init.so DESTINATION ${KDE_INSTALL_PLUGINDIR}/plasma/kcminit)
 diff --git a/libklookandfeel/LibKLookAndFeelConfig.cmake.in b/libklookandfeel/LibKLookAndFeelConfig.cmake.in
-index dd5c10c..97056da 100644
+index dd5c10c8..97056da8 100644
 --- a/libklookandfeel/LibKLookAndFeelConfig.cmake.in
 +++ b/libklookandfeel/LibKLookAndFeelConfig.cmake.in
 @@ -6,5 +6,22 @@
@@ -643,7 +643,7 @@ index dd5c10c..97056da 100644
  
  include("${CMAKE_CURRENT_LIST_DIR}/LibKLookAndFeelLibraryTargets.cmake")
 diff --git a/libnotificationmanager/CMakeLists.txt b/libnotificationmanager/CMakeLists.txt
-index fa08a7f..3294bb8 100644
+index fa08a7ff..3294bb87 100644
 --- a/libnotificationmanager/CMakeLists.txt
 +++ b/libnotificationmanager/CMakeLists.txt
 @@ -114,7 +114,7 @@ set_target_properties(notificationmanager PROPERTIES
@@ -656,7 +656,7 @@ index fa08a7f..3294bb8 100644
  install(TARGETS notificationmanager EXPORT notificationmanagerLibraryTargets ${KDE_INSTALL_TARGETS_DEFAULT_ARGS} )
  
 diff --git a/libtaskmanager/CMakeLists.txt b/libtaskmanager/CMakeLists.txt
-index bba86df..27168e2 100644
+index bba86dfd..27168e21 100644
 --- a/libtaskmanager/CMakeLists.txt
 +++ b/libtaskmanager/CMakeLists.txt
 @@ -135,7 +135,7 @@ if (HAVE_X11)
@@ -669,7 +669,7 @@ index bba86df..27168e2 100644
  write_basic_config_version_file(${CMAKE_CURRENT_BINARY_DIR}/LibTaskManagerConfigVersion.cmake VERSION "${PROJECT_VERSION}" COMPATIBILITY AnyNewerVersion)
  
 diff --git a/libtaskmanager/virtualdesktopinfo.cpp b/libtaskmanager/virtualdesktopinfo.cpp
-index 2c9800d..9876e6c 100644
+index 2c9800db..9876e6c8 100644
 --- a/libtaskmanager/virtualdesktopinfo.cpp
 +++ b/libtaskmanager/virtualdesktopinfo.cpp
 @@ -28,6 +28,7 @@
@@ -689,17 +689,19 @@ index 2c9800d..9876e6c 100644
  namespace TaskManager
  {
 diff --git a/logout-greeter/CMakeLists.txt b/logout-greeter/CMakeLists.txt
-index 00ac163..7a8d37d 100644
+index 00ac1632..6505e824 100644
 --- a/logout-greeter/CMakeLists.txt
 +++ b/logout-greeter/CMakeLists.txt
-@@ -10,6 +10,7 @@ ecm_qt_declare_logging_category(LOGOUT_GREETER_SRCS HEADER debug.h
+@@ -10,7 +10,8 @@ ecm_qt_declare_logging_category(LOGOUT_GREETER_SRCS HEADER debug.h
  
  qt_add_dbus_adaptor( LOGOUT_GREETER_SRCS ../ksmserver/org.kde.LogoutPrompt.xml greeter.h Greeter)
  add_executable(ksmserver-logout-greeter ${LOGOUT_GREETER_SRCS})
+-target_link_libraries(ksmserver-logout-greeter
 +target_include_directories(ksmserver-logout-greeter PRIVATE ${CMAKE_BINARY_DIR})
- target_link_libraries(ksmserver-logout-greeter
++target_link_libraries(ksmserver-logout-greeter PRIVATE
      PW::KWorkspace
      Qt::Widgets
+     Qt::Quick
 @@ -20,7 +21,6 @@ target_link_libraries(ksmserver-logout-greeter
      KF6::Package
      KF6::WindowSystem
@@ -718,7 +720,7 @@ index 00ac163..7a8d37d 100644
  
  if(BUILD_TESTING)
 diff --git a/logout-greeter/greeter.cpp b/logout-greeter/greeter.cpp
-index 766661a..e25eddd 100644
+index 766661a5..b1f3f4f0 100644
 --- a/logout-greeter/greeter.cpp
 +++ b/logout-greeter/greeter.cpp
 @@ -38,6 +38,7 @@ Greeter::~Greeter()
@@ -729,16 +731,35 @@ index 766661a..e25eddd 100644
      // If we're already shutting down we don't need another prompt,
      // just reply to the dbus message and exit
      if (QDBusConnection::sessionBus().interface()->isServiceRegistered(u"org.kde.Shutdown"_s)) {
-@@ -45,6 +46,7 @@ void Greeter::init()
+@@ -45,8 +46,15 @@ void Greeter::init()
          QApplication::quit();
          return;
      }
 +#endif
++
++    const auto screens = qApp->screens();
++    for (QScreen *screen : screens) {
++        adoptScreen(screen);
++    }
  
      if (!m_windowed) {
++        // The 3 seconds begin after loading the windows: that alone can take longer.
          // Quit if we lost focus or failed to gain it after 3 seconds
+         auto *quitTimer = new QTimer(this);
+         QObject::connect(quitTimer, &QTimer::timeout, this, [this] {
+@@ -74,10 +82,6 @@ void Greeter::init()
+         });
+     }
+ 
+-    const auto screens = qApp->screens();
+-    for (QScreen *screen : screens) {
+-        adoptScreen(screen);
+-    }
+     connect(qApp, &QGuiApplication::screenAdded, this, &Greeter::adoptScreen);
+     m_running = true;
+ }
 diff --git a/logout-greeter/shutdowndlg.cpp b/logout-greeter/shutdowndlg.cpp
-index 7b113bb..637e02a 100644
+index 7b113bbf..637e02a2 100644
 --- a/logout-greeter/shutdowndlg.cpp
 +++ b/logout-greeter/shutdowndlg.cpp
 @@ -32,17 +32,22 @@
@@ -782,7 +803,7 @@ index 7b113bb..637e02a 100644
      // QQuickView *windowContainer = QQuickView::createWindowContainer(m_view, this);
      // windowContainer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
 diff --git a/lookandfeel/components/componentsplugin.cpp b/lookandfeel/components/componentsplugin.cpp
-index 1cf88d3..c339e70 100644
+index 1cf88d3a..c339e703 100644
 --- a/lookandfeel/components/componentsplugin.cpp
 +++ b/lookandfeel/components/componentsplugin.cpp
 @@ -3,7 +3,7 @@
@@ -795,7 +816,7 @@ index 1cf88d3..c339e70 100644
      Q_PLUGIN_METADATA(IID QQmlExtensionInterface_iid)
      Q_OBJECT
 diff --git a/shell/CMakeLists.txt b/shell/CMakeLists.txt
-index 8042178..35ba153 100644
+index 8042178a..35ba153d 100644
 --- a/shell/CMakeLists.txt
 +++ b/shell/CMakeLists.txt
 @@ -110,6 +110,11 @@ qt6_generate_wayland_protocol_client_sources(plasmashell_osd
@@ -811,7 +832,7 @@ index 8042178..35ba153 100644
   KF6::ConfigCore # Activate KRunner on the desktop
   KF6::ConfigGui
 diff --git a/shell/desktopview.cpp b/shell/desktopview.cpp
-index 2a8cef0..fa87c94 100644
+index 2a8cef0f..fa87c946 100644
 --- a/shell/desktopview.cpp
 +++ b/shell/desktopview.cpp
 @@ -22,7 +22,10 @@
@@ -850,7 +871,7 @@ index 2a8cef0..fa87c94 100644
  }
  
 diff --git a/shell/main.cpp b/shell/main.cpp
-index 7f55101..ec5f768 100644
+index 7f55101a..ec5f7686 100644
 --- a/shell/main.cpp
 +++ b/shell/main.cpp
 @@ -9,6 +9,7 @@
@@ -870,7 +891,7 @@ index 7f55101..ec5f768 100644
  
      return app.exec();
 diff --git a/startkde/plasma-shutdown/CMakeLists.txt b/startkde/plasma-shutdown/CMakeLists.txt
-index 49c8a61..8e10c44 100644
+index 49c8a61d..8e10c448 100644
 --- a/startkde/plasma-shutdown/CMakeLists.txt
 +++ b/startkde/plasma-shutdown/CMakeLists.txt
 @@ -1,9 +1,6 @@
@@ -901,7 +922,7 @@ index 49c8a61..8e10c44 100644
 -install(TARGETS plasma-shutdown ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 -
 diff --git a/startkde/plasma-shutdown/shutdown.cpp b/startkde/plasma-shutdown/shutdown.cpp
-index 1e1a8a3..afbc5a7 100644
+index 1e1a8a37..afbc5a74 100644
 --- a/startkde/plasma-shutdown/shutdown.cpp
 +++ b/startkde/plasma-shutdown/shutdown.cpp
 @@ -3,17 +3,12 @@
@@ -1066,7 +1087,7 @@ index 1e1a8a3..afbc5a7 100644
  
  #include "moc_shutdown.cpp"
 diff --git a/startkde/plasma-shutdown/shutdown.h b/startkde/plasma-shutdown/shutdown.h
-index f59d163..4ac63ff 100644
+index f59d1639..4ac63ff7 100644
 --- a/startkde/plasma-shutdown/shutdown.h
 +++ b/startkde/plasma-shutdown/shutdown.h
 @@ -27,7 +27,6 @@ private Q_SLOTS:

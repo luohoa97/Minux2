@@ -1,0 +1,19 @@
+diff --git a/src/platform/platformpluginfactory.cpp b/src/platform/platformpluginfactory.cpp
+index 2de9c02c..bb8ac371 100644
+--- a/src/platform/platformpluginfactory.cpp
++++ b/src/platform/platformpluginfactory.cpp
+@@ -42,6 +42,14 @@ PlatformPluginFactory *PlatformPluginFactory::findPlugin(const QString &preferre
+ #ifdef KIRIGAMI_BUILD_TYPE_STATIC
+     for (QObject *staticPlugin : QPluginLoader::staticInstances()) {
+         PlatformPluginFactory *factory = qobject_cast<PlatformPluginFactory *>(staticPlugin);
++#ifdef Q_OS_MINUX // Plasma has both in one program, and a plugin in a program has no file name.
++        const QByteArray wanted = pluginName == QLatin1String("KirigamiPlasmaStyle") ? "Plugin"
++            : pluginName == QLatin1String("org.kde.desktop")                         ? "KirigamiPlasmaFactory"
++                                                                                     : "";
++        if (factory && factory->metaObject()->className() != wanted) {
++            continue;
++        }
++#endif
+         if (factory) {
+             factories[pluginName] = factory;
+             break;
