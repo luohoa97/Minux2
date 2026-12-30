@@ -455,8 +455,6 @@ space
 memory 6000
 endpoint
 directory /var/lib/homes write
-directory /usr/share/plasma/avatars read
-directory /var/lib/AccountsService/icons write
 home-key
 keep answering-slowly
 

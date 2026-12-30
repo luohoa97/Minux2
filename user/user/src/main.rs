@@ -138,17 +138,19 @@ fn add(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
         return explain(Ok(Answer::Exists));
     }
     let mine = first_password(accounts, problems)?;
-    let password = match flags & flags::MANAGES {
-        0 => {
-            let _ = problems.print(ENCRYPTS.as_bytes());
-            Password::new(NEW, problems)?
-        }
-        _ => {
-            let _ = problems.print(MANAGERS.as_bytes());
-            let _ = problems.print(ENCRYPTS.as_bytes());
-            Password::new("New password: ", problems)?
-        }
+    let (rule, question) = match flags & flags::MANAGES {
+        0 => ("", NEW),
+        _ => (MANAGERS, "New password: "),
     };
+    let next = line!("A password for {}.\n", name.as_str());
+    for part in [next.as_str(), rule] {
+        let _ = problems.print(part.as_bytes());
+    }
+    // Whoever just chose their own has read that.
+    if mine.is_none() {
+        let _ = problems.print(ENCRYPTS.as_bytes());
+    }
+    let password = Password::new(question, problems)?;
     let what = ADD;
     with_yes(
         accounts,
@@ -157,7 +159,7 @@ fn add(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
         problems,
         || {
             let (answer, recovery) = accounts.add(name, password.bytes(), flags)?;
-            show_recovery(recovery, problems);
+            show_recovery(name, recovery, problems);
             Ok(answer)
         },
     )
@@ -203,7 +205,7 @@ fn change_password(accounts: Accounts, problems: Text) -> Outcome {
     let new = Password::new(if must_have_one { "New password: " } else { NEW }, problems)?;
     let changed = accounts.set_password(old.bytes(), new.bytes());
     explain(changed.map(|(answer, recovery)| {
-        show_recovery(recovery, problems);
+        show_recovery(me.user.name, recovery, problems);
         answer
     }))?;
     if is_encrypted || new.bytes().is_empty() {
@@ -217,13 +219,14 @@ fn change_password(accounts: Accounts, problems: Text) -> Outcome {
 }
 
 fn change_recovery(accounts: Accounts, problems: Text) -> Outcome {
-    if me(accounts)?.flags & flags::HAS_PASSWORD == 0 {
+    let me = me(accounts)?;
+    if me.flags & flags::HAS_PASSWORD == 0 {
         return Err("you have no password, so there is nothing to recover. Run: user password");
     }
     let password = Password::ask("Your password: ", problems)?;
     let changed = accounts.new_recovery(password.bytes());
     explain(changed.map(|(answer, recovery)| {
-        show_recovery(recovery, problems);
+        show_recovery(me.user.name, recovery, problems);
         answer
     }))
 }

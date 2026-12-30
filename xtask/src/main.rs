@@ -2339,7 +2339,10 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Konsole(133, 139, "The same again: _"),
             Keys("h i 1 ret"),
-            Konsole(133, 139, "so keep it secret.\n  @minux  > _"),
+            // The test can't read the terminal once it scrolled.
+            Pause(5000),
+            Keys("c l e a r ret"),
+            Konsole(133, 139, "> _"),
             Keys("l o g o u t ret"),
             // The blue button, once it stopped moving. The other user is the second one.
             Pixel(520, 460, 0x40_78_e8),
@@ -3416,8 +3419,9 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Konsole(133, 133, "The same again: _"),
             Keys("h i 1 ret"),
-            // Its prompt has the only one.
-            Konsole(133, 133, "so keep it secret.\n"),
+            // The test can't read the terminal once it scrolled.
+            Pause(5000),
+            Keys("c l e a r ret"),
             Konsole(133, 133, "> _"),
             Keys("l o g o u t ret"),
             Log("GREETER: Adding view"),

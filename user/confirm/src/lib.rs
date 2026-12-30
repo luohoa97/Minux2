@@ -9,7 +9,7 @@
 
 use core::ffi::{c_int, c_void};
 use minux_libc::text::Text;
-use rt::accounts::{Accounts, Action, Answer, Listed, MAX_PASSWORD, Recovery, flags};
+use rt::accounts::{Accounts, Action, Answer, Listed, MAX_PASSWORD, Name, Recovery, flags};
 use zeroize::Zeroize;
 
 unsafe extern "C" {
@@ -29,10 +29,10 @@ const RECOVERS: &str = "
 Write this down now, on paper, and not on this computer. It won't show again:
 
     ";
-const RECOVERS_WHEN: &str = "
-
-It's the recovery key. Type it in place of the password if you forget that, or
-if this computer's TPM breaks. It opens the files alone, so keep it secret.
+const RECOVERS_WHO: &str = "\n\nThis is the recovery key of ";
+const RECOVERS_WHEN: &str = ". Type it in place of the password
+if that gets lost, or if this computer's TPM breaks.
+It opens the files alone, so keep it secret.
 ";
 
 const FIRST: &str = "You manage this computer, so you need a password before you can do that.
@@ -60,7 +60,7 @@ pub fn first_password(
     let new = Password::new("New password: ", problems)?;
     let (answer, recovery) = accounts.set_password(&[], new.bytes()).map_err(|_| GONE)?;
     explain(Ok(answer))?;
-    show_recovery(recovery, problems);
+    show_recovery(me.user.name, recovery, problems);
     let _ = problems.print(AT_NEXT_LOGIN.as_bytes());
     let _ = problems.print(b"\n");
     Ok(Some(new))
@@ -82,11 +82,13 @@ pub fn confirm(
 }
 
 /// Nobody can ever show it again.
-pub fn show_recovery(recovery: Option<Recovery>, problems: Text) {
+pub fn show_recovery(of: Name, recovery: Option<Recovery>, problems: Text) {
     if let Some(recovery) = recovery {
         for part in [
             RECOVERS.as_bytes(),
             &recovery.text(),
+            RECOVERS_WHO.as_bytes(),
+            of.as_str().as_bytes(),
             RECOVERS_WHEN.as_bytes(),
         ] {
             let _ = problems.print(part);
