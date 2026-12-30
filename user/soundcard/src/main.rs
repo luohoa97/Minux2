@@ -346,7 +346,7 @@ impl Card {
 
     /// Asks the service what to do now.
     fn play_next(&mut self) -> Result<(), Problem> {
-        let [count, numbers, rest, _] = tell_service(NEXT, self.playing.busy().into(), None)?;
+        let [count, numbers, rest, _] = tell_service(NEXT, self.playing.busy() as u64, None)?;
         for number in numbers.to_le_bytes().into_iter().take(count as usize) {
             let number = usize::from(number);
             if number >= PERIODS || self.playing.busy() & 1 << number != 0 {

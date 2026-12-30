@@ -547,7 +547,7 @@ impl Card {
     fn free(&self) -> u32 {
         const ALL: u32 = !((1 << OWN_SLOTS) - 1);
         let done = self.shared.as_ref().map_or(ALL, |shared| shared.done);
-        ALL & !self.ring.busy() & !done
+        ALL & !(self.ring.busy() as u32) & !done
     }
 
     pub fn free_slots(&self) -> usize {
