@@ -14,7 +14,9 @@ const EFER_SYSCALL: u64 = 1 << 0;
 
 /// Trap, interrupt, direction, I/O privilege, nested task and alignment check.
 /// Userspace may set most of these, and the kernel must start without them.
-const FLAGS_TO_CLEAR: u64 = 1 << 8 | 1 << 9 | 1 << 10 | 3 << 12 | 1 << 14 | 1 << 18;
+const FLAGS_TO_CLEAR: u64 = 1 << 8 | 1 << 9 | 1 << 10 | 3 << 12 | 1 << 14 | ALIGNMENT_CHECK;
+/// In the kernel, this flag turns SMAP off instead.
+pub const ALIGNMENT_CHECK: u64 = 1 << 18;
 
 const CR0_MONITOR_FPU: u64 = 1 << 1;
 const CR0_EMULATE_FPU: u64 = 1 << 2;

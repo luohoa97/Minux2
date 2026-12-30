@@ -13,6 +13,9 @@ const UNMAPPED: u64 = 0x1234_5000;
 const KERNEL: u64 = 0xffff_ffff_8000_0000;
 const NON_CANONICAL: u64 = 0x8000_0000_0000_0000;
 
+/// The alignment check flag, which turns SMAP off in the kernel.
+const AC: i32 = 1 << 18;
+
 /// Arguments from here up ask for [`keep_sse_state`], with the rest as a seed.
 const SSE: usize = 100;
 /// And from here up for [`keep_thread_pointer`].
@@ -28,14 +31,14 @@ fn main(what: usize) -> u64 {
             2 => asm!("mov byte ptr [{}], 0", in(reg) main as fn(usize) -> u64),
             3 => asm!("jmp rsp"),
             4 => asm!("cli"),
-            5 => asm!("ud2"),
+            // The kernel checks by itself that it starts without the AC flag.
+            5 => asm!("pushfq", "or qword ptr [rsp], {ac}", "popfq", "ud2", ac = const AC),
             6 => asm!("int 32"), // the timer's vector
             7 => asm!("in al, 0x60", out("al") _),
             8 => asm!("xor edx, edx", "div edx", out("eax") _, out("edx") _),
             9 => return bad_syscalls(),
-            10 => loop {
-                core::hint::spin_loop();
-            },
+            10 => asm!("pushfq", "or qword ptr [rsp], {ac}", "popfq", "2:", "pause", "jmp 2b",
+                       ac = const AC),
             11 => asm!("2:", "push 0", "jmp 2b"),
             // The kernel must not touch this stack pointer.
             12 => asm!("mov rsp, {}", "mov eax, {number}", "syscall", "push 0",
