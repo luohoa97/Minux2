@@ -461,7 +461,9 @@ A program can play sound if it was handed a capability for that. In the shell, t
 `cargo xtask run` tries which way of playing sound works in your QEMU: PipeWire, PulseAudio, ALSA or SDL. If none does, it says so, and Minux is silent. On Fedora, QEMU needs the package `qemu-audio-pipewire` or `qemu-audio-pa` for that.
 
 - Doom's music comes from an imitation of the sound chip on cards from 1994, the way most people heard it then.
-- There is no volume control inside Minux.
+- In KDE, the icon in the panel is KDE's own, with the volume of everything together and of each program that plays. The volume keys work too. Plasma keeps the volume of everything, and the sound service remembers what it was for a program until Minux stops. Changing the volume is a right of its own (`volume SERVICE` in a service list), which only Plasma's shell has: a program can't make another one louder or quieter, and can't see what plays.
+- KDE knows sound from PulseAudio, which isn't here. A small stand-in answers it with our sound service: `user/kde/glue/without/pulse.cpp`. There is one device and no microphone, and no page for sound in System Settings.
+- Weston and LXQt have no control for the volume.
 
 ## Files
 
