@@ -10,6 +10,9 @@ use std::{boxed::Box, cell::RefCell, format, process::Command, rc::Rc, string::S
 /// Large enough for a home and the disk's own journal.
 const SYSTEM: u32 = 8192;
 
+/// The size of homes from older versions of Minux, and of most here.
+const SMALL: u32 = 65536;
+
 /// The disk of the system. It keeps what it's told in its own memory until a flush. Without
 /// power, any part of that can be lost.
 #[derive(Clone, Default)]
@@ -66,6 +69,7 @@ impl System {
             name: "minux",
             id: [7; 16],
             time: 1,
+            inodes: ext2::INODES,
         };
         ext2::format(&mut system.clone(), SYSTEM, &label).unwrap();
         let mut slots = vec![Slot::EMPTY; 96];
@@ -189,16 +193,28 @@ fn random(to: &mut [u8]) -> Result<(), Problem> {
 fn new_home() -> (System, Key) {
     let system = System::new();
     let mut shared = Shared::new(&system);
-    shared.server.resize(0, shared.open, SIZE, 0).unwrap();
-    let key = create(&mut shared, b"secret", Cost::NONE, None, 1, &mut random).unwrap();
+    shared
+        .server
+        .resize(0, shared.open, size(SMALL), 0)
+        .unwrap();
+    let key = create(
+        &mut shared,
+        SMALL,
+        b"secret",
+        Cost::NONE,
+        None,
+        1,
+        &mut random,
+    )
+    .unwrap();
     shared.server.settle(0).unwrap();
     (system, key)
 }
 
 fn open_home(system: &System, key: &Key) -> Ext2<'static, Container<Shared>> {
-    let disk = Container::open(Shared::new(system), SIZE, key).unwrap();
+    let disk = Container::open(Shared::new(system), size(SMALL), key).unwrap();
     let slots = vec![Slot::EMPTY; 256].leak();
-    Ext2::open(disk, BLOCKS, slots).unwrap()
+    Ext2::open(disk, SMALL, slots).unwrap()
 }
 
 /// Has Linux's own tool look for mistakes, if this computer has it.
@@ -214,9 +230,9 @@ fn check(data: &[u8], name: &str, options: &str) {
 }
 
 /// What Linux sees after `cryptsetup open`.
-fn decrypted(system: &System, key: &Key) -> Vec<u8> {
-    let mut disk = Container::open(Shared::new(system), SIZE, key).unwrap();
-    let mut all = vec![0; BLOCKS as usize * BLOCK];
+fn decrypted(system: &System, key: &Key, blocks: u32) -> Vec<u8> {
+    let mut disk = Container::open(Shared::new(system), size(blocks), key).unwrap();
+    let mut all = vec![0; blocks as usize * BLOCK];
     let (blocks, _) = all.as_chunks_mut::<BLOCK>();
     for (i, block) in (0..).zip(blocks) {
         disk.read(i, block).unwrap();
@@ -268,7 +284,7 @@ fn the_disk_gives_nothing_away() {
         assert!(has(&disk.data, b"me.luks"));
         check(&disk.data, "system", "-fn");
     }
-    let inside = decrypted(&system, &key);
+    let inside = decrypted(&system, &key, SMALL);
     assert!(has(&inside, name) && has(&inside, text));
     check(&inside, "inside", "-fn");
     let mut files = open_home(&system, &key);
@@ -323,7 +339,7 @@ fn a_full_disk_harms_nothing() {
     put(&mut files, b"another", &[4; 900_000]).unwrap();
     files.settle(0).unwrap();
     drop(files);
-    check(&decrypted(&system, &key), "full", "-fn");
+    check(&decrypted(&system, &key, SMALL), "full", "-fn");
     let mut files = open_home(&system, &key);
     assert_eq!(get(&mut files, b"first").unwrap(), [3; 10_000]);
     assert_eq!(get(&mut files, b"another").unwrap(), [4; 900_000]);
@@ -389,7 +405,11 @@ fn cut_power(clean: &[u8], key: &Key, seeds: impl Iterator<Item = u64>) {
         // The system repairs itself first, and then the home.
         drop(open_home(&after, key));
         if seed % 5 == 0 {
-            check(&decrypted(&after, key), &format!("cut-{seed}"), "-fp");
+            check(
+                &decrypted(&after, key, SMALL),
+                &format!("cut-{seed}"),
+                "-fp",
+            );
         }
         let mut files = open_home(&after, key);
         for (i, maybe) in maybe.iter().enumerate() {
@@ -404,4 +424,43 @@ fn cut_power(clean: &[u8], key: &Key, seeds: impl Iterator<Item = u64>) {
             assert!(fits, "seed {seed}, file {i}: {:?}", found.map(|d| d.len()));
         }
     }
+}
+
+#[test]
+fn an_old_home_gets_more_room() {
+    const LARGE: u32 = SMALL + 2 * STEP;
+    let (system, key) = new_home();
+    let mut files = open_home(&system, &key);
+    put(&mut files, b"old", &[5; 100_000]).unwrap();
+    files.settle(0).unwrap();
+    drop(files);
+    let open = || {
+        let mut shared = Shared::new(&system);
+        let file = shared.open;
+        shared.server.resize(0, file, size(LARGE), 0).unwrap();
+        let disk = Container::open(shared, size(LARGE), &key).unwrap();
+        Ext2::open(disk, LARGE, vec![Slot::EMPTY; 256].leak()).unwrap()
+    };
+    // The first login has no time for all of it.
+    let mut steps = 0..1;
+    let mut files = open();
+    assert_eq!(
+        grow(&mut files, LARGE, || steps.next().is_some()),
+        Ok(false)
+    );
+    assert_eq!(files.blocks(), SMALL + STEP);
+    drop(files);
+    let mut files = open();
+    assert_eq!(files.blocks(), SMALL + STEP);
+    assert_eq!(grow(&mut files, LARGE, || true), Ok(true));
+    assert_eq!(files.blocks(), LARGE);
+    put(&mut files, b"new", &[6; 5_000_000]).unwrap();
+    files.settle(0).unwrap();
+    drop(files);
+    let mut files = open();
+    assert_eq!(get(&mut files, b"old").unwrap(), [5; 100_000]);
+    assert_eq!(get(&mut files, b"new").unwrap(), [6; 5_000_000]);
+    drop(files);
+    check(&system.0.borrow().data, "grown-system", "-fn");
+    check(&decrypted(&system, &key, LARGE), "grown", "-fn");
 }

@@ -1,7 +1,13 @@
 /target
 /disk.img
+/disk.qcow2
+/disk.qcow2.new
+/disk.check
 /disk.img.new
 /disk.tpm
 /disk-*.img
+/disk-*.qcow2
+/disk-*.qcow2.new
+/disk-*.check
 /disk-*.tpm
 /disk-*.img.new
