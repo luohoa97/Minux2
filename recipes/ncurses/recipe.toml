@@ -1,0 +1,33 @@
+# The library that programs in a terminal draw with. The system gets nothing of it.
+version = "6.6+20260608"
+license = "X11-distribute-modifications-variant"
+license-files = ["COPYING"]
+
+[source]
+urls = ["http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/ncurses_{version}.orig.tar.gz"]
+sha256 = "3b91eb714ba61b9ebfcfe09cf8e7c1c45cf2e8a6282f5887fb942db514ae93bd"
+
+[build]
+with = "configure"
+options = [
+    "--with-build-cc=cc",
+    "--without-ada",
+    "--without-cxx",
+    "--without-cxx-binding",
+    "--without-manpages",
+    "--without-progs",
+    "--without-tests",
+    "--without-debug",
+    "--without-shared",
+    "--without-gpm",
+    "--without-dlsym",
+    "--enable-overwrite",
+    "--enable-widec",
+    # Minux has no list of terminals, so the library has those that matter built in. `tic`
+    # and `infocmp` of this computer say what they can do.
+    "--disable-database",
+    "--disable-home-terminfo",
+    "--disable-db-install",
+    "--with-fallbacks=xterm-256color,xterm,linux,vt100,dumb",
+    "cf_cv_mbstate_t=yes",
+]

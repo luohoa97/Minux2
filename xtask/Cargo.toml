@@ -29,6 +29,7 @@ sha2 = "0.10"
 signed = { path = "../user/signed", features = ["sign"] }
 start-page = { path = "../user/rt/start" }
 store = { path = "../user/store", features = ["make"] }
+toml = "1"
 tar = { version = "0.4", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
