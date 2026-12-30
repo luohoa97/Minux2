@@ -148,6 +148,7 @@ pub struct Inode {
     flags: u32,
     size: u64,
     sectors: u32,
+    modified: u32,
     pointers: [u32; DIRECT + 3],
 }
 
@@ -159,6 +160,7 @@ impl Inode {
             flags: 0,
             size: 0,
             sectors: 0,
+            modified: 0,
             pointers: [0; DIRECT + 3],
         }
     }
@@ -170,6 +172,11 @@ impl Inode {
     /// The permission bits. Nothing here looks at them.
     pub fn permissions(&self) -> u16 {
         self.mode & !TYPE_MASK
+    }
+
+    /// When its contents last changed, in seconds since 1970, as of when this was read.
+    pub fn modified(&self) -> u32 {
+        self.modified
     }
 
     /// How many names it has.
@@ -436,6 +443,7 @@ impl<'a, D: Disk> Ext2<'a, D> {
             flags: get32(raw, 32),
             size: u64::from(get32(raw, 4)) | high << 32,
             sectors: get32(raw, 28),
+            modified: get32(raw, 16),
             pointers: core::array::from_fn(|i| get32(raw, 40 + 4 * i)),
         })
     }

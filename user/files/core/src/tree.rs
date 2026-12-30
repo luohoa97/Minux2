@@ -45,7 +45,10 @@ pub struct Node {
     number: u64,
     /// Orders the entries of a directory. New ones come last.
     place: u64,
+    /// In milliseconds since the start, or 0 if it hasn't changed since then.
     modified: u64,
+    /// When it last changed before the start, in seconds since 1970, or 0 if nobody knows.
+    old_date: u32,
     size: u64,
     /// The permission bits. They decide nothing.
     mode: u16,
@@ -93,6 +96,7 @@ impl Node {
         number: 0,
         place: 0,
         modified: 0,
+        old_date: 0,
         size: 0,
         mode: 0,
         image_start: 0,
@@ -133,6 +137,14 @@ impl Node {
 
     pub fn modified(&self) -> u64 {
         self.modified
+    }
+
+    pub fn old_date(&self) -> u32 {
+        self.old_date
+    }
+
+    pub(crate) fn set_old_date(&mut self, seconds: u32) {
+        self.old_date = seconds;
     }
 
     pub fn mode(&self) -> u16 {

@@ -20,14 +20,15 @@ keep running
 
 service compositor
 program kwin_wayland
-# The panel and KRunner may place themselves at the edge of the screen (1), and the panel may
-# see and control windows (2), and read the clipboard for its history of it (4).
+# The panel may place itself at the edge of the screen (1), and see and control windows (2).
 argument caller ps2
 # In front of everything, and nobody else can answer.
 prompts ask-permission
 allow plasmashell 7
 allow krunner 1
 allow ksplash 1
+# In front of the panel.
+allow logout-prompt 1
 frames 40000
 urgency high
 use files files
@@ -116,6 +117,24 @@ calls updates
 bus own *, talk *
 keep running
 
+service sessiond
+program sessiond
+# This desktop has no lock screen yet. With one, it's 1.
+argument 0
+frames 400
+use bus bus
+use accounts accounts
+use memory memory
+# The first capability, before those that it finds by name.
+log
+space
+memory 64
+pool
+power
+log-out
+bus own org.freedesktop.login1
+keep running
+
 service plasmashell
 program plasmashell
 frames 40000
@@ -126,6 +145,7 @@ use memory memory
 use launcher launcher
 user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
 # Plasma only starts what it finds here, and `hatpak` puts its programs there.
 env PATH /usr/bin:~/.local/hatpak/bin
 env LANG C.UTF-8
@@ -161,11 +181,13 @@ directory /etc/fonts read
 # What `hatpak` installed.
 directory ~/.local/hatpak read
 directory ~/Desktop write
+# The same trash as Dolphin's.
+directory ~/.local/share/Trash write
 directory ~/.config/plasma write
 directory ~/.cache/plasma write
 directory ~/.local/plasma write
 directory /var/tmp write
-bus own org.kde.plasmashell, talk org.kde.KSplash, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel
+bus own org.kde.plasmashell, talk org.kde.KSplash, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel, own org.kde.Shutdown, talk org.kde.LogoutPrompt, talk org.freedesktop.login1
 keep running
 
 # Covers the screen until Plasma says that the desktop is there, or for 30 seconds. Nothing waits
@@ -254,6 +276,48 @@ directory ~/.cache/plasma write
 directory ~/.local/plasma write
 directory /var/tmp write
 bus own org.kde.krunner, talk org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel, talk org.kde.plasmashell
+keep running
+
+# Asks before it logs out, restarts or shuts down. It ends after each question, and waits for
+# the next one when it's started again.
+service logout-prompt
+program logout-prompt
+frames 40000
+use compositor compositor
+use bus bus
+use files files
+use memory memory
+user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env XDG_MENU_PREFIX plasma-
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+env XDG_CONFIG_HOME ~/.config/plasma
+env XDG_CACHE_HOME ~/.cache/plasma
+env QT_LOGGING_RULES kf.svg*.warning=false
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
+env LOG_NAME logout-prompt
+window
+space
+memory 256
+pool
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+directory ~/.config/plasma read
+directory ~/.cache/plasma write
+directory /var/tmp write
+bus own org.kde.LogoutPrompt, talk org.kde.Shutdown, talk org.freedesktop.login1
 keep running
 
 service disk
@@ -450,24 +514,6 @@ endpoint
 sessions
 calls tpm
 keep answering-slowly
-
-service sessiond
-program sessiond
-# This desktop has no lock screen yet. With one, it's 1.
-argument 0
-frames 400
-use bus bus
-use accounts accounts
-use memory memory
-# The first capability, before those that it finds by name.
-log
-space
-memory 64
-pool
-power
-log-out
-bus own org.freedesktop.login1
-keep running
 
 service login
 program login

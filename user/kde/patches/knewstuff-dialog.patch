@@ -60,7 +60,7 @@ index aa0adc1..b698e23 100644
  include(ECMFeatureSummary)
  ecm_feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
 diff --git a/src/tools/knewstuff-dialog/CMakeLists.txt b/src/tools/knewstuff-dialog/CMakeLists.txt
-index 5813e4d..9bbfcd5 100644
+index 5813e4d..d01035d 100644
 --- a/src/tools/knewstuff-dialog/CMakeLists.txt
 +++ b/src/tools/knewstuff-dialog/CMakeLists.txt
 @@ -4,13 +4,14 @@
@@ -79,7 +79,7 @@ index 5813e4d..9bbfcd5 100644
      Qt6::Core
      Qt6::Gui
      Qt6::Widgets
-@@ -21,9 +22,10 @@ target_link_libraries(knewstuff-dialog6
+@@ -21,9 +22,13 @@ target_link_libraries(knewstuff-dialog6
      KF6::NewStuffCore
  )
  
@@ -90,10 +90,13 @@ index 5813e4d..9bbfcd5 100644
 +        PkgConfig::TLS
  )
  
++# The headers of the library, which is another package here.
++target_include_directories(knewstuff-dialog6 PRIVATE ${CMAKE_SOURCE_DIR}/src/core)
++
  install(TARGETS knewstuff-dialog6 ${KF_INSTALL_TARGETS_DEFAULT_ARGS})
 -install(FILES org.kde.knewstuff-dialog6.desktop DESTINATION ${KDE_INSTALL_APPDIR})
 diff --git a/src/tools/knewstuff-dialog/main.cpp b/src/tools/knewstuff-dialog/main.cpp
-index b76492c..b0d3e77 100644
+index b76492c..67a29af 100644
 --- a/src/tools/knewstuff-dialog/main.cpp
 +++ b/src/tools/knewstuff-dialog/main.cpp
 @@ -13,11 +13,23 @@
@@ -125,7 +128,7 @@ index b76492c..b0d3e77 100644
          appengine->load(QStringLiteral("qrc:/qml/dialog.qml"));
      } else {
 -        appengine->load(QStringLiteral("qrc:/qml/main.qml"));
-+        appengine->rootContext()->setContextProperty(QStringLiteral("knsrcfile"), store + QLatin1String(".knsrc"));
++        appengine->rootContext()->setContextProperty(QStringLiteral("knsrcfile"), QString(store + QLatin1String(".knsrc")));
 +        appengine->load(QStringLiteral("qrc:/qml/dialog.qml"));
      }
  
