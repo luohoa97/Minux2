@@ -7,7 +7,7 @@ memory
 # The store sends people to other computers for the pictures.
 network internet
 directory /usr/share read
-directory /usr/lib/qml read
+directory /usr/lib read
 directory /etc/fonts read
 directory /etc/xdg read
 directory /etc/certificates read

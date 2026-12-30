@@ -1,7 +1,7 @@
 window
 memory
 directory /usr/share read
-directory /usr/lib/qml read
+directory /usr/lib read
 directory /etc/fonts read
 directory /etc/xdg read
 # The ones that you picked last.

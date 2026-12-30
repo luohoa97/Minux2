@@ -2,6 +2,7 @@ window
 memory
 directory /usr/share read
 directory /usr/bin read
+directory /usr/lib read
 directory /etc/fonts read
 directory /etc/xdg read
 # What the user changed in Plasma's menu. Plasma reads it, and has its other settings elsewhere.

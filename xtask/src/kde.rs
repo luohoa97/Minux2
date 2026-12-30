@@ -9,7 +9,7 @@ mod packages;
 pub mod programs;
 
 use crate::{
-    Entry, Result, download, entries,
+    Entry, Result, bundle, download, entries,
     lxqt::{Parts, below, replace},
     prebuilt,
     qt::{self, Tools},
@@ -155,6 +155,26 @@ const SHARED: &[&str] = &[
     "systemsettings",
 ];
 
+/// The library that the programs share. Only finished builds have one, if they aren't too old.
+fn library(place: &Path) -> Result<Vec<Entry>> {
+    let library = place.join(bundle::LIBRARY);
+    if !library.exists() {
+        return Ok(Vec::new());
+    }
+    let stripped = library.with_extension("stripped");
+    qt::strip(&library, &stripped)?;
+    Ok(vec![
+        Entry {
+            path: "lib".to_owned(),
+            contents: None,
+        },
+        Entry {
+            path: format!("lib/{}", bundle::NAME),
+            contents: Some(fs::read(stripped)?),
+        },
+    ])
+}
+
 /// Builds the terminal for another desktop. Returns the program, what goes to `/usr`, and what
 /// goes to `/etc`.
 pub fn konsole() -> Result<(PathBuf, Vec<Entry>, Vec<Entry>)> {
@@ -162,7 +182,7 @@ pub fn konsole() -> Result<(PathBuf, Vec<Entry>, Vec<Entry>)> {
     let prefix = place.join("root/usr");
     let program = place.join(KONSOLE).with_extension("stripped");
     qt::strip(&prefix.join("bin").join(KONSOLE), &program)?;
-    let mut usr = Vec::new();
+    let mut usr = library(&place)?;
     for path in [
         "share/applications/org.kde.konsole.desktop",
         "share/knotifications6/konsole.notifyrc",
@@ -247,7 +267,8 @@ pub fn parts() -> Result<Parts> {
         name.is_none_or(|name| icons.get(&format!("{name}.svg")) != Some(&entry.contents))
     });
     let modules = entries(&prefix.join("lib/qml"))?;
-    usr.extend(["lib", "lib/qml"].map(|path| Entry {
+    replace(&mut usr, library(&place)?);
+    usr.extend(["lib/qml"].map(|path| Entry {
         path: path.to_owned(),
         contents: None,
     }));

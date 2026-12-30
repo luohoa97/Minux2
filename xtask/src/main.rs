@@ -1,5 +1,6 @@
 //! Host-side build, image, run and test commands. See the README.
 
+mod bundle;
 mod clang;
 mod cli;
 mod cxx;
