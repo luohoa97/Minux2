@@ -2434,8 +2434,6 @@ const TESTS: &[Test] = &[
             Button(false),
             // The list of files in the new window.
             Pixel(700, 500, 0xff_ff_ff),
-            Keys("ctrl-q"),
-            Pause(1000),
             Point(58, 52),
             Button(true),
             Button(false),
@@ -2453,14 +2451,15 @@ const TESTS: &[Test] = &[
             Point(80, 284),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            // Beside the first window.
+            Terminal(357, 194, "> _"),
             // The next start doesn't bring it back.
             Keys("s e r v i c e spc r e s t a r t spc p c m a n f m minus q t ret"),
             Pause(5000),
             Keys(
                 "l s spc shift-d e s k t o p semicolon spc l s spc dot l o c a l slash s t a t e ret",
             ),
-            Terminal(280, 157, "state\nhome-icon-made"),
+            Terminal(357, 194, "state\nhome-icon-made"),
             Quit,
         ],
         ..Test::AS_RUN

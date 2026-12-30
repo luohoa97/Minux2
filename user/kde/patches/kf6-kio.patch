@@ -47,7 +47,7 @@ index 6b6bf9c..2b14984 100644
  #else
  #define WITH_SHM 0
 diff --git a/src/gui/kprocessrunner.cpp b/src/gui/kprocessrunner.cpp
-index 97b6f0d..93adcbf 100644
+index 97b6f0d..449c77e 100644
 --- a/src/gui/kprocessrunner.cpp
 +++ b/src/gui/kprocessrunner.cpp
 @@ -30,6 +30,9 @@
@@ -100,20 +100,3 @@ index 97b6f0d..93adcbf 100644
      if (m_process->state() == QProcess::NotRunning && m_waitingForXdgToken) {
          QEventLoop loop;
          QObject::connect(m_process.get(), &QProcess::stateChanged, &loop, &QEventLoop::quit);
-diff --git a/src/kioworkers/trash/trashimpl.cpp b/src/kioworkers/trash/trashimpl.cpp
-index 36f91d4..31252b4 100644
---- a/src/kioworkers/trash/trashimpl.cpp
-+++ b/src/kioworkers/trash/trashimpl.cpp
-@@ -931,6 +931,12 @@ void TrashImpl::insertTrashDir(quint64 id, const QString &trashDir, const QStrin
- 
- std::optional<quint64> TrashImpl::findTrashDirectory(const QString &origPath)
- {
-+#ifdef __minux__
-+    // There is no list of mounted disks. The home and its trash are always on the same one.
-+    if (origPath.startsWith(QDir::homePath() + QLatin1Char('/'))) {
-+        return {0};
-+    }
-+#endif
-     const KMountPoint::Ptr mp = KMountPoint::currentMountPointForPath(origPath);
-     if (!mp) {
-         qCWarning(KIO_TRASH) << "KMountPoint found no mountpoint for" << origPath;
