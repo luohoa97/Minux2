@@ -1612,13 +1612,8 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: launcher is ready"),
             Pixel(900, 790, 0xd8_d8_d8),
-            Point(14, 784),
-            Button(true),
-            Button(false),
-            Pixel(470, 284, 0x3c_8c_e6),
-            // The first favorite is chosen once they're there.
-            Pixel(250, 284, 0x3c_8c_e6),
-            Point(80, 284),
+            // The terminal's button in the panel.
+            Point(50, 784),
             Button(true),
             Button(false),
             Terminal(280, 157, "> _"),
