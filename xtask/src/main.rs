@@ -6023,7 +6023,7 @@ fn run_desktop(mode: &Mode, hardware: Hardware) -> Result<()> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
     let (image, name, services, desktop) = match mode {
-        Mode::Kde => ("minux-kde", "KDE", kde::SERVICES, kde::parts()?),
+        Mode::Kde => ("minux-kde", "KDE", kde::SERVICES, kde_parts()?),
         Mode::Gtk => ("minux-gtk", "LXQt and GTK", lxqt::SERVICES, lxqt::parts()?),
         _ => ("minux-lxqt", "LXQt", lxqt::SERVICES, lxqt::parts()?),
     };
@@ -6463,7 +6463,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         let desktop = match test.name.split('-').next() {
             Some("lxqt") => Some(lxqt::parts()?),
-            Some("kde") => Some(kde::parts()?),
+            Some("kde") => Some(kde_parts()?),
             _ => None,
         };
         if test.qt_test {
@@ -7886,6 +7886,15 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
         }
     }
     Ok(all)
+}
+
+/// KDE's desktop. Finished builds don't have the sources of KDE, but `kde.rs` looks for the
+/// pointers in there. They are in `user/kde/files` too, so an empty directory is enough.
+/// Changing `kde.rs` instead means a new build, so that waits for the next one.
+fn kde_parts() -> Result<lxqt::Parts> {
+    let pointers = root().join("target/kde/breeze/cursors/Breeze/Breeze");
+    fs::create_dir_all(pointers)?;
+    kde::parts()
 }
 
 /// Adds a version to the disk of this name, or makes the disk. Returns its path and how
