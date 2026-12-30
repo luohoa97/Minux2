@@ -908,6 +908,7 @@ pub const PACKAGES: &[Package] = &[
              plugins/kf6/packagestructure/*;\
              plugins/org.kde.kdecoration3/*;\
              plugins/styles/*;\
+             plugins/platformthemes/libKDE*;\
              qml/*",
         ],
     },
