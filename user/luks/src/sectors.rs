@@ -15,7 +15,7 @@ const SECTOR: usize = 512;
 /// The cipher with a key, which it wipes at the end.
 pub(crate) enum Cipher {
     /// With the CPU's own instructions, which is about ten times faster.
-    #[cfg(feature = "aesni")]
+    #[cfg(feature = "fast")]
     Fast(Xts128<aesni::Aes256>),
     Slow(Xts128<Aes256>),
 }
@@ -27,7 +27,7 @@ impl Cipher {
             Zeroizing::new(bytes)
         };
         let (first, second) = (half(0), half(1));
-        #[cfg(feature = "aesni")]
+        #[cfg(feature = "fast")]
         if let Some((first, second)) = aesni::Aes256::new(&first).zip(aesni::Aes256::new(&second)) {
             return Self::Fast(Xts128::new(first, second));
         }
@@ -39,7 +39,7 @@ impl Cipher {
     pub fn encrypt(&self, sector: u128, data: &mut [u8]) {
         let tweak = get_tweak_default(sector);
         match self {
-            #[cfg(feature = "aesni")]
+            #[cfg(feature = "fast")]
             Self::Fast(cipher) => cipher.encrypt_sector(data, tweak),
             Self::Slow(cipher) => cipher.encrypt_sector(data, tweak),
         }
@@ -48,7 +48,7 @@ impl Cipher {
     pub fn decrypt(&self, sector: u128, data: &mut [u8]) {
         let tweak = get_tweak_default(sector);
         match self {
-            #[cfg(feature = "aesni")]
+            #[cfg(feature = "fast")]
             Self::Fast(cipher) => cipher.decrypt_sector(data, tweak),
             Self::Slow(cipher) => cipher.decrypt_sector(data, tweak),
         }

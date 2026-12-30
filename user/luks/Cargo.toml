@@ -6,10 +6,9 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["aesni"]
-# The CPU's own instructions for AES. Compiling them needs the Clang that `cargo xtask`
-# downloads, so `cargo xtask` itself goes without.
-aesni = ["dep:aesni"]
+default = ["fast"]
+# Uses the CPU's own instructions, which takes the Clang that `cargo xtask` downloads.
+fast = ["dep:aesni"]
 
 [dependencies]
 aesni = { path = "../aesni", optional = true }
