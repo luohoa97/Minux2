@@ -4,11 +4,15 @@
 #endif
 #include <errno.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#ifndef __linux__
+#include <minux/jit.h>
+#endif
 
 #include "tests.h"
 
@@ -115,6 +119,69 @@ static void compile(void) {
     CHECK(munmap(code, 2 * PAGE) == 0);
 }
 
+#ifndef __linux__
+#define COUNT 50
+
+static unsigned char *code_memory;
+static atomic_int runs;
+
+/* mov eax, i; ret */
+static void write_function(unsigned char *place, int i) {
+    const unsigned char function[] = {0xb8, (unsigned char)i, 0, 0, 0, 0xc3};
+    memcpy(place, function, sizeof function);
+}
+
+static int run(const unsigned char *place) { return ((int (*)(void))(uintptr_t)place)(); }
+
+/* Runs the first function while the other thread writes the next ones. */
+static void *run_first(void *stop) {
+    while (!atomic_load((atomic_int *)stop)) {
+        CHECK(run(code_memory) == 7);
+        atomic_fetch_add(&runs, 1);
+    }
+    return NULL;
+}
+
+/* Writes code while other code from the same memory runs, even the same page. */
+static void compile_together(void) {
+    code_memory = minux_jit_reserve(64 * MB);
+    CHECK(code_memory != NULL);
+    if (!code_memory)
+        return;
+    CHECK(mprotect(code_memory, 32 * MB, RW | PROT_EXEC) == 0);
+    unsigned char *heap = map(NULL, 256 * MB, RW, MAP_NORESERVE);
+    minux_jit_write(1);
+    write_function(code_memory, 7);
+    minux_jit_write(0);
+    CHECK(run(code_memory) == 7);
+    atomic_int stop = 0;
+    pthread_t thread;
+    CHECK(pthread_create(&thread, NULL, run_first, &stop) == 0);
+    for (int i = 0; i < COUNT; i++) {
+        unsigned char *place = code_memory + 64 + (size_t)i * 5 * PAGE / 4;
+        minux_jit_write(1);
+        /* All else is still there, with what it had, and what is new stays. */
+        unsigned char *other = heap + (size_t)i * 5 * MB;
+        CHECK(other[0] == 0);
+        other[0] = (unsigned char)i;
+        write_function(place, i);
+        /* Pages come and go in both views. */
+        CHECK(mprotect(other, PAGE, PROT_READ) == 0 && other[0] == i);
+        minux_jit_write(0);
+        CHECK(run(place) == i && other[0] == i);
+        CHECK(munmap(other, PAGE) == 0);
+    }
+    int before = atomic_load(&runs);
+    while (atomic_load(&runs) == before) usleep(1000);
+    atomic_store(&stop, 1);
+    CHECK(pthread_join(thread, NULL) == 0);
+    for (int i = 0; i < COUNT; i++) CHECK(run(code_memory + 64 + (size_t)i * 5 * PAGE / 4) == i);
+    CHECK(madvise(code_memory, 32 * MB, MADV_DONTNEED) == 0);
+    CHECK(code_memory[0] == 0);
+    CHECK(munmap(heap, 256 * MB) == 0 && munmap(code_memory, 64 * MB) == 0);
+}
+#endif
+
 /* Altogether that's more than the computer has. */
 static void give_back(void) {
     for (int i = 0; i < 5; i++) {
@@ -208,10 +275,29 @@ int test_lazy(void) {
     reserve_much();
     places();
     compile();
+#ifndef __linux__
+    compile_together();
+#endif
     give_back();
     together();
     return failures;
 }
+
+#ifndef __linux__
+/* Ends the program: a thread that runs code can't write to it. */
+int test_code_guard(void) {
+    unsigned char *code = minux_jit_reserve(PAGE);
+    CHECK(mprotect(code, PAGE, RW | PROT_EXEC) == 0);
+    minux_jit_write(1);
+    code[0] = 0xc3;
+    minux_jit_write(0);
+    ((void (*)(void))(uintptr_t)code)();
+    printf("the protected code is next\n");
+    fflush(stdout);
+    code[0] = 0;
+    return 1;
+}
+#endif
 
 /* Ends the program. */
 int test_guard(void) {
