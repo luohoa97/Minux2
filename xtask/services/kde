@@ -328,6 +328,19 @@ log
 pool
 keep answering
 
+# Answers programs that ask for files over D-Bus, as they do on Linux. It has no files itself.
+service portal
+program portal
+frames 400
+use bus bus
+use picker picker
+space
+memory 64
+log
+ask-for-others
+bus own org.freedesktop.portal.Desktop
+keep running
+
 service accounts
 program accounts
 frames 400
@@ -343,6 +356,24 @@ pool
 endpoint
 sessions
 keep answering-slowly
+
+service sessiond
+program sessiond
+# This desktop has no lock screen yet. With one, it's 1.
+argument 0
+frames 400
+use bus bus
+use accounts accounts
+use memory memory
+# The first capability, before those that it finds by name.
+log
+space
+memory 64
+pool
+power
+log-out
+bus own org.freedesktop.login1
+keep running
 
 service login
 program login

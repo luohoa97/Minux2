@@ -157,6 +157,8 @@ fn users_log_in() {
     assert!(read(&list("accounts\n")).is_err());
     assert!(read(&list("confirm\n")).is_err());
     assert!(read(&list("confirm\nuse accounts files\n")).is_ok());
+    assert!(read(&list("log-out\n")).is_err());
+    assert!(read(&list("log-out\nuse accounts files\n")).is_ok());
     // Whoever says that somebody is there can't wait for that.
     assert!(read(&list("sessions\n")).is_err());
     let sessions = |count: usize| {
@@ -279,7 +281,8 @@ fn incomplete_services_are_found_too() {
     // Whoever has to do with the picker must use it.
     fails("log\n", "picker\n", 24);
     fails("log\n", "ask-for-files\n", 24);
-    let uses = "use files files\nuse picker shell\npicker\nask-for-files";
+    fails("log\n", "ask-for-others\n", 24);
+    let uses = "use files files\nuse picker shell\npicker\nask-for-files\nask-for-others";
     assert!(read(&LIST.replace("use files files", uses)).is_ok());
     fails(
         "argument caller ps2 panel",

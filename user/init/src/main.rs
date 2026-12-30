@@ -27,7 +27,9 @@ use rt::{
     pool::{self, Account, Opened},
     reply,
     service::{DRIVER, PING},
-    services::{self as list, Answer, List, POWER_OFF, REBOOT, RESTART, START, STOP, State},
+    services::{
+        self as list, Answer, CAN_POWER_OFF, List, POWER_OFF, REBOOT, RESTART, START, STOP, State,
+    },
     shell,
     start::{Builder, Full},
 };
@@ -467,7 +469,10 @@ impl Init {
                     match services::inside(name) {
                         Some(file) => file,
                         None => {
-                            let file = files.find(name).expect("checked above");
+                            let Some(file) = files.find(name) else {
+                                log!("init: {name} isn't part of init");
+                                return Err(Error::BadArgument);
+                            };
                             // SAFETY: nothing else is there.
                             unsafe {
                                 map_whole_file(file, init::SPACE, memory, place(MAX_FILES + i))
@@ -646,6 +651,10 @@ impl Init {
             }
             (MAY_TURN_OFF, POWER_OFF) => match self.power {
                 Some(_) => (Answer::Done, Some(Asked::PowerOff)),
+                None => (Answer::Impossible, None),
+            },
+            (MAY_TURN_OFF, CAN_POWER_OFF) => match self.power {
+                Some(_) => (Answer::Done, None),
                 None => (Answer::Impossible, None),
             },
             (MAY_TURN_OFF, REBOOT) => (Answer::Done, Some(Asked::Reboot)),
@@ -1171,7 +1180,8 @@ impl Init {
         let name = service.loaded.unwrap_or(service.name);
         let connection = rt::picker::introduce(Endpoint(picker), name, false, region);
         delete(picker)?;
-        Ok(connection.ok())
+        // What init starts asks the picker itself, and not the portal, so nobody needs the number.
+        Ok(connection.ok().map(|(connection, _)| connection))
     }
 
     /// Ends what a service has in the pool, if it has anything, and the programs that it
@@ -1280,18 +1290,20 @@ impl Init {
                 copy(self.calls, rights::ALL, MAY_TURN_OFF)?,
                 rights::SEND | rights::GRANT,
             ),
-            Extra::Sound | Extra::Picker => {
+            Extra::Sound | Extra::Picker | Extra::AskForOthers => {
                 let (role, badge) = match extra {
                     Extra::Sound => (SOUND, rt::sound::MAY_PLAY),
+                    Extra::AskForOthers => (PICKER, rt::picker::MAY_ASK_FOR),
                     _ => (PICKER, rt::picker::MAY_INTRODUCE),
                 };
                 let keep = rights::SEND | rights::GRANT;
                 (copy(self.provider(i, role), keep, badge)?, keep)
             }
-            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::HomeKey => {
+            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::LogOut | Extra::HomeKey => {
                 let badge = match extra {
                     Extra::Accounts => accounts::FOR_USER,
                     Extra::LogIn => accounts::LOGIN_SCREEN,
+                    Extra::LogOut => accounts::SESSION,
                     Extra::HomeKey => accounts::HOME,
                     _ => accounts::PROMPT,
                 };
@@ -1306,7 +1318,7 @@ impl Init {
             Extra::Bus(rules) => {
                 let keep = rights::SEND | rights::GRANT;
                 let bus = copy(self.provider(i, BUS), keep, rt::bus::ROOT)?;
-                let connection = rt::bus::introduce(Endpoint(bus), Some(rules), region);
+                let connection = rt::bus::introduce(Endpoint(bus), Some(rules), None, region);
                 delete(bus)?;
                 match connection {
                     Ok(connection) => {
@@ -1377,11 +1389,11 @@ impl Init {
                 return Ok(page.capability(full_path(self.user, path).as_str(), new));
             }
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
-            Extra::Accounts | Extra::LogIn | Extra::Confirm => shell::ACCOUNTS,
+            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::LogOut => shell::ACCOUNTS,
             Extra::Sessions => shell::SESSIONS,
             Extra::Sound => shell::SOUND,
             Extra::Gpu(_) => shell::GPU,
-            Extra::Picker => shell::PICKER,
+            Extra::Picker | Extra::AskForOthers => shell::PICKER,
             Extra::AskForFiles if introduced => shell::PICKER,
             Extra::Bus(_) if introduced => shell::BUS,
             Extra::Window => shell::COMPOSITOR,

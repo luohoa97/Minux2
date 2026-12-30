@@ -17,6 +17,7 @@ mod login;
 mod rules;
 #[cfg(test)]
 mod tests;
+pub mod value;
 pub mod wire;
 
 use alloc::{
@@ -27,10 +28,13 @@ use alloc::{
 };
 use login::Login;
 use rules::Rule;
-use wire::{Invalid, Kind, MAX_MESSAGE, Message, NO_REPLY, is_well_known, length};
+use wire::{Invalid, Kind, MAX_MESSAGE, Message, NO_REPLY, Value, is_well_known, length};
 
 /// The bus itself.
 pub const BUS: &str = "org.freedesktop.DBus";
+
+/// What `GetConnectionCredentials` calls the number by which the file picker knows a program.
+pub const PICKER: &str = "org.minux.Picker";
 
 /// How many bytes can wait for a program that doesn't read them.
 const MOST_WAITING: usize = 2 * MAX_MESSAGE;
@@ -85,6 +89,11 @@ impl Policy {
         Some(policy)
     }
 
+    /// Whether this allows every name. Only programs that start others have that.
+    pub fn is_unlimited(&self) -> bool {
+        self.everything || self.own.iter().any(|name| name == "*")
+    }
+
     fn may_own(&self, name: &str) -> bool {
         self.everything || self.own.iter().any(|pattern| covers(pattern, name))
     }
@@ -124,6 +133,8 @@ struct Program {
     /// `:1.` and the number, which other programs see.
     unique: String,
     policy: Policy,
+    /// The number by which the file picker knows it, if it may ask for files.
+    picker: Option<u64>,
     login: Login,
     /// Whether it said hello, which has to come first.
     is_known: bool,
@@ -190,12 +201,15 @@ impl Bus {
         Self::default()
     }
 
-    pub fn connect(&mut self, policy: Policy) -> Number {
+    /// `picker` is what [`PICKER`] says about the program. Others can rely on that, so it must
+    /// not come from the program itself.
+    pub fn connect(&mut self, policy: Policy, picker: Option<u64>) -> Number {
         self.last += 1;
         self.programs.push(Program {
             number: self.last,
             unique: format!(":1.{}", self.last),
             policy,
+            picker,
             login: Login::default(),
             is_known: false,
             incoming: Vec::new(),
@@ -622,7 +636,23 @@ impl Bus {
                 names.extend(all.filter(|name| self.may_see(from, name)));
                 done().with_list(&names)
             }
-            ("ListActivatableNames", "") => done().with_list(&[BUS]),
+            // The bus starts nobody. But GTK looks for portals in here, so this has all that a
+            // call would reach.
+            ("ListActivatableNames", "") => {
+                let all = self.names.iter().map(|name| &*name.name);
+                let mut names = Vec::from([BUS]);
+                names.extend(all.filter(|name| self.may_see(from, name)));
+                done().with_list(&names)
+            }
+            ("GetConnectionCredentials", "s") => {
+                let name = argument.unwrap_or_default();
+                let owner = self.owner(name).filter(|_| self.may_see(from, name));
+                let Some(program) = owner.and_then(|owner| self.find(owner)) else {
+                    return nobody(name);
+                };
+                let picker = program.picker.map(|number| (PICKER, Value::Long(number)));
+                done().with_dictionary(picker.as_slice())
+            }
             ("StartServiceByName", "su") => {
                 const ALREADY_RUNS: u32 = 2;
                 let name = argument.unwrap_or_default();
