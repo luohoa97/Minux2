@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+pub mod desktop;
 mod dialog;
 mod entry;
 mod names;

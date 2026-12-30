@@ -404,14 +404,15 @@ A distro with a service list of its own and a desktop needs the service `session
 
 ## The file picker
 
-A program that wants to open or save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That shows a window with your files, you pick one, and the program gets a capability for that one file. It learns its name, but not where it is, and it can't see what else is there.
+A program that wants to open or save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That has a window with your files, you pick one, and the program gets a capability for that one file. It learns its name, but not where it is, and it can't see what else is there.
 
 - A program can only ask if its `.needs` file has a line `picker`. With `picker read`, it can't change what it opens.
 - With `picker paths`, a program in the terminal doesn't need any code for it. When it opens a file of yours that it doesn't have, the C library shows the picker, with the path that you typed filled in, and waits. If you pick another name there, the program still calls the file what you typed. Once picked, the file stays there for the program until it ends, so nothing asks twice. Hidden files, and files outside your own directory, just can't be opened. A program that first looks whether a file is there finds nothing, so it has to call `minux_picker_open_path` for files to read.
 - Every program with Qt uses it for its usual dialogs, without a change in the program. The files show up for it in `/picked`, until it ends. Dialogs that ask for a directory are still Qt's own, and show only what the program may see anyway.
 - The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program. Behind the name of a downloaded one it says "(download)".
+- In KDE, the window is KDE's own, the same one as in KDE's programs. The picker asks for it over D-Bus, through `org.freedesktop.impl.portal.FileChooser`, which GNOME and others have too. KDE's side is the service `file-window`, a part of [xdg-desktop-portal-kde](https://invent.kde.org/plasma/xdg-desktop-portal-kde). It may read your files but not change them, so "New Folder" doesn't work there. It only says which path you picked, and only the picker can ask it. The picker checks that the path is in your own directory and not in a hidden one, and otherwise the window opens again and says why. LXQt, Weston and labwc have the picker's own window.
 - For a new file, the program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
-- It never replaces a file unless you click on "Replace". If a program only adds to a file, that button says "Change", and what is in the file stays. After "Replace", the old one is gone at once, even if the new one never arrives.
+- It never replaces a file unless you click on "Replace", or "Overwrite" in KDE. If a program only adds to a file, that button says "Change" outside of KDE, and what is in the file stays. After "Replace", the old one is gone at once, even if the new one never arrives.
 - It shows one window at a time, and others wait. When the program ends, its window closes.
 - If the picker itself crashes, it starts again, but so do the shells and the browser, as with the network service.
 - In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages.
