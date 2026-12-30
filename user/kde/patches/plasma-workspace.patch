@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 1693761..93300ba 100644
+index 16937612..93300ba8 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -75,7 +75,7 @@ find_package(PlasmaActivitiesStats ${PROJECT_DEP_VERSION} REQUIRED)
@@ -35,7 +35,7 @@ index 1693761..93300ba 100644
      set(HAVE_ICU TRUE)
  endif()
 diff --git a/applets/digital-clock/plugin/CMakeLists.txt b/applets/digital-clock/plugin/CMakeLists.txt
-index a110509..3190aef 100644
+index a110509a..3190aef5 100644
 --- a/applets/digital-clock/plugin/CMakeLists.txt
 +++ b/applets/digital-clock/plugin/CMakeLists.txt
 @@ -34,8 +34,10 @@ target_link_libraries(digitalclockplugin
@@ -52,7 +52,7 @@ index a110509..3190aef 100644
  
  ecm_finalize_qml_module(digitalclockplugin)
 diff --git a/applets/digital-clock/plugin/timezonesi18n.cpp b/applets/digital-clock/plugin/timezonesi18n.cpp
-index 081ec89..8a55cfe 100644
+index 081ec896..8a55cfe0 100644
 --- a/applets/digital-clock/plugin/timezonesi18n.cpp
 +++ b/applets/digital-clock/plugin/timezonesi18n.cpp
 @@ -9,7 +9,9 @@
@@ -98,7 +98,7 @@ index 081ec89..8a55cfe 100644
      m_isInitialized = true;
  }
 diff --git a/applets/digital-clock/plugin/timezonesi18n.h b/applets/digital-clock/plugin/timezonesi18n.h
-index 0663b7e..2d8de8f 100644
+index 0663b7ec..2d8de8f4 100644
 --- a/applets/digital-clock/plugin/timezonesi18n.h
 +++ b/applets/digital-clock/plugin/timezonesi18n.h
 @@ -11,7 +11,9 @@
@@ -120,8 +120,86 @@ index 0663b7e..2d8de8f 100644
 +#endif
      bool m_isInitialized;
  };
+diff --git a/applets/kicker/recentusagemodel.cpp b/applets/kicker/recentusagemodel.cpp
+index e8ca59f9..9dc29a4e 100644
+--- a/applets/kicker/recentusagemodel.cpp
++++ b/applets/kicker/recentusagemodel.cpp
+@@ -9,7 +9,7 @@
+ #include "appentry.h"
+ #include "appsmodel.h"
+ #include "debug.h"
+-#include "kastatsfavoritesmodel.h"
++#include "simplefavoritesmodel.h"
+ #include "rootmodel.h"
+ #include <kio_version.h>
+ 
+@@ -67,9 +67,9 @@ InvalidAppsFilterProxy::~InvalidAppsFilterProxy() = default;
+ 
+ void InvalidAppsFilterProxy::connectNewFavoritesModel()
+ {
+-    auto *favoritesModel = static_cast<KAStatsFavoritesModel *>(m_parentModel->favoritesModel());
++    auto *favoritesModel = qobject_cast<SimpleFavoritesModel *>(m_parentModel->favoritesModel());
+     if (favoritesModel) {
+-        connect(favoritesModel, &KAStatsFavoritesModel::favoritesChanged, this, &QSortFilterProxyModel::invalidate);
++        connect(favoritesModel, &SimpleFavoritesModel::favoritesChanged, this, &QSortFilterProxyModel::invalidate);
+     }
+ 
+     invalidate();
+diff --git a/applets/kicker/rootmodel.cpp b/applets/kicker/rootmodel.cpp
+index 6d33bad3..38251a75 100644
+--- a/applets/kicker/rootmodel.cpp
++++ b/applets/kicker/rootmodel.cpp
+@@ -7,7 +7,7 @@
+ #include "rootmodel.h"
+ #include "actionlist.h"
+ #include "debug.h"
+-#include "kastatsfavoritesmodel.h"
++#include "simplefavoritesmodel.h"
+ #include "recentusagemodel.h"
+ #include "systemmodel.h"
+ 
+@@ -90,7 +90,7 @@ bool AllAppsGroupEntry::isNewlyInstalled() const
+ 
+ RootModel::RootModel(QObject *parent)
+     : AppsModel(QString(), parent)
+-    , m_favorites(new KAStatsFavoritesModel(this))
++    , m_favorites(new SimpleFavoritesModel(this))
+     , m_systemModel(nullptr)
+     , m_showAllApps(false)
+     , m_showAllAppsCategorized(false)
+@@ -390,7 +390,7 @@ void RootModel::refresh()
+         if (!m_showAllAppsCategorized && !m_paginate) { // The app list built above goes into a model.
+             allModel = new AppsModel(apps, false, this);
+         } else if (m_paginate) { // We turn the apps list into a subtree of pages.
+-            m_favorites = new KAStatsFavoritesModel(this);
++            m_favorites = new SimpleFavoritesModel(this);
+             Q_EMIT favoritesModelChanged();
+ 
+             QList<AbstractEntry *> groups;
+diff --git a/applets/kicker/rootmodel.h b/applets/kicker/rootmodel.h
+index 65e4500c..3e18d9a8 100644
+--- a/applets/kicker/rootmodel.h
++++ b/applets/kicker/rootmodel.h
+@@ -8,7 +8,7 @@
+ 
+ #include "appsmodel.h"
+ 
+-class KAStatsFavoritesModel;
++class SimpleFavoritesModel;
+ class RecentUsageModel;
+ class SystemModel;
+ 
+@@ -129,7 +129,7 @@ private:
+     void trackNewlyInstalledApps(const bool track);
+     void refreshNewlyInstalledApps();
+ 
+-    KAStatsFavoritesModel *m_favorites;
++    SimpleFavoritesModel *m_favorites;
+     SystemModel *m_systemModel;
+ 
+     bool m_showAllApps;
 diff --git a/components/dbus/CMakeLists.txt b/components/dbus/CMakeLists.txt
-index ab26eed..dee6a04 100644
+index ab26eed6..dee6a04c 100644
 --- a/components/dbus/CMakeLists.txt
 +++ b/components/dbus/CMakeLists.txt
 @@ -27,8 +27,10 @@ target_link_libraries(dbusplugin
@@ -137,7 +215,7 @@ index ab26eed..dee6a04 100644
  
  if (BUILD_TESTING)
 diff --git a/components/dbus/dbusencoder.cpp b/components/dbus/dbusencoder.cpp
-index 922f547..69f93ad 100644
+index 922f5473..69f93ad2 100644
 --- a/components/dbus/dbusencoder.cpp
 +++ b/components/dbus/dbusencoder.cpp
 @@ -4,7 +4,9 @@
@@ -173,7 +251,7 @@ index 922f547..69f93ad 100644
  }
 +#endif
 diff --git a/libnotificationmanager/CMakeLists.txt b/libnotificationmanager/CMakeLists.txt
-index fa08a7f..3294bb8 100644
+index fa08a7ff..3294bb87 100644
 --- a/libnotificationmanager/CMakeLists.txt
 +++ b/libnotificationmanager/CMakeLists.txt
 @@ -114,7 +114,7 @@ set_target_properties(notificationmanager PROPERTIES
@@ -186,7 +264,7 @@ index fa08a7f..3294bb8 100644
  install(TARGETS notificationmanager EXPORT notificationmanagerLibraryTargets ${KDE_INSTALL_TARGETS_DEFAULT_ARGS} )
  
 diff --git a/libtaskmanager/CMakeLists.txt b/libtaskmanager/CMakeLists.txt
-index bba86df..27168e2 100644
+index bba86dfd..27168e21 100644
 --- a/libtaskmanager/CMakeLists.txt
 +++ b/libtaskmanager/CMakeLists.txt
 @@ -135,7 +135,7 @@ if (HAVE_X11)
@@ -199,7 +277,7 @@ index bba86df..27168e2 100644
  write_basic_config_version_file(${CMAKE_CURRENT_BINARY_DIR}/LibTaskManagerConfigVersion.cmake VERSION "${PROJECT_VERSION}" COMPATIBILITY AnyNewerVersion)
  
 diff --git a/libtaskmanager/virtualdesktopinfo.cpp b/libtaskmanager/virtualdesktopinfo.cpp
-index 2c9800d..9876e6c 100644
+index 2c9800db..9876e6c8 100644
 --- a/libtaskmanager/virtualdesktopinfo.cpp
 +++ b/libtaskmanager/virtualdesktopinfo.cpp
 @@ -28,6 +28,7 @@
@@ -219,7 +297,7 @@ index 2c9800d..9876e6c 100644
  namespace TaskManager
  {
 diff --git a/lookandfeel/components/componentsplugin.cpp b/lookandfeel/components/componentsplugin.cpp
-index 1cf88d3..c339e70 100644
+index 1cf88d3a..c339e703 100644
 --- a/lookandfeel/components/componentsplugin.cpp
 +++ b/lookandfeel/components/componentsplugin.cpp
 @@ -3,7 +3,7 @@
@@ -232,7 +310,7 @@ index 1cf88d3..c339e70 100644
      Q_PLUGIN_METADATA(IID QQmlExtensionInterface_iid)
      Q_OBJECT
 diff --git a/shell/desktopview.cpp b/shell/desktopview.cpp
-index 2a8cef0..fa87c94 100644
+index 2a8cef0f..fa87c946 100644
 --- a/shell/desktopview.cpp
 +++ b/shell/desktopview.cpp
 @@ -22,7 +22,10 @@

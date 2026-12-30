@@ -125,13 +125,7 @@ pub fn parts() -> Result<Parts> {
             usr.extend(below(&format!("share/{name}/"), entries(&directory)?));
         }
     }
-    let paths: BTreeSet<_> = usr.iter().map(|entry| entry.path.clone()).collect();
-    // Without the one for `NAME-symbolic`, KDE takes the one for `NAME`.
-    let has_twin = |path: &str| {
-        let name = path.strip_suffix("-symbolic.svg");
-        name.is_some_and(|name| paths.contains(&format!("{name}.svg")))
-    };
-    usr.retain(|entry| !is_spare(&entry.path) && !has_twin(&entry.path));
+    usr.retain(|entry| !is_spare(&entry.path));
     let modules = entries(&prefix.join("lib/qml"))?;
     usr.extend(["lib", "lib/qml"].map(|path| Entry {
         path: path.to_owned(),

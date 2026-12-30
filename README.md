@@ -278,6 +278,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - KWin draws on the CPU too, into memory that the [screen's driver](#the-screen) shows, so its effects that need OpenGL are missing. Only Plasma may place itself at the edge of the screen, and see and control the windows of others. KWin also shows the permission question, in front of everything.
 - Dolphin can hand a file to the program for it, as LXQt's file manager does. But no program here opens files yet, because KDE's editor and viewers are still missing.
 - When the mouse is on a window's button in the panel, the picture of that window stays empty: KDE sends it through PipeWire, which isn't here.
+- KDE has its own look here: Breeze, and its fonts, Noto Sans and Hack. The menu is see-through without the blur that belongs behind it, because KWin needs a graphics card for that. We only change what doesn't work on Minux.
 - Plasma's scripting console is locked, because scripts in there could change what Plasma runs.
 - Not there yet: the settings, search, notifications, the lock screen, and KDE's other programs.
 
@@ -776,7 +777,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
 - [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.
 - LLVM's C++ library, in `user/cxx/source/`, has the [Apache License 2.0 with exceptions](user/cxx/source/libcxx/LICENSE.TXT) that also allow programs under the GPL 2.
-- JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each.
+- JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each. So does Noto Sans, in `user/kde/files/usr/share/fonts/`. Hack, beside it, is under the MIT license and the one of Bitstream Vera.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses. The [keyboard layouts](user/xkbcommon/data/README.md) from xkeyboard-config have [similar ones](user/xkbcommon/data/COPYING). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
 - [Mesa](user/mesa/source/license.rst) has the MIT license, and some of its files have similar ones, which each file names. [libdrm](user/libdrm/source/xf86drm.c) has the MIT license too.
 - The parts of musl in `user/libc/musl/` have the [MIT license](user/libc/musl/COPYRIGHT), its regular expressions the 2-clause BSD license, and some of its mathematics a similar one from Sun.
