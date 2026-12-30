@@ -100,19 +100,32 @@ pub fn list(entries: &[Entry]) -> Result<String> {
 
 /// Has a file in the user's home on a disk, where older versions of Minux had that.
 pub fn add_old_home(path: &Path) -> Result<()> {
-    let failed = |problem| format!("can't add an old home: {problem:?}");
+    add_file(path, &["users", "me"], "note", b"from before\n")
+}
+
+/// Has the icon on a disk that LXQt's desktop made for the home in older versions of Minux.
+pub fn add_old_icon(path: &Path) -> Result<()> {
+    let icon = b"[Desktop Entry]\nType=Application\nExec=pcmanfm-qt /var/home/me\n\
+        Icon=user-home\nName=me\n";
+    let directories = ["home", "me", "Desktop"];
+    add_file(path, &directories, "user-home.desktop", icon)
+}
+
+/// Adds a file in new directories.
+fn add_file(path: &Path, directories: &[&str], name: &str, text: &[u8]) -> Result<()> {
+    let failed = |problem| format!("can't add {name}: {problem:?}");
     let mut slots = vec![Slot::EMPTY; 256];
     let file = File::options().read(true).write(true).open(path)?;
     let mut disk = Ext2::open(Image::new(file, 0), BLOCKS, &mut slots).map_err(failed)?;
     let mut directory = ROOT;
-    for name in ["users", "me"] {
+    for name in directories {
         let made = disk.create(directory, name.as_bytes(), true, 0);
         directory = made.map_err(failed)?;
     }
-    let note = disk.create(directory, b"note", false, 0).map_err(failed)?;
-    let text = b"from before\n";
+    let file = disk.create(directory, name.as_bytes(), false, 0);
+    let file = file.map_err(failed)?;
     let copy = |at: usize, to: &mut [u8]| to.copy_from_slice(&text[at..][..to.len()]);
-    disk.write(note, 0, text.len(), 0, copy).map_err(failed)?;
+    disk.write(file, 0, text.len(), 0, copy).map_err(failed)?;
     disk.settle(0).map_err(failed)?;
     Ok(())
 }

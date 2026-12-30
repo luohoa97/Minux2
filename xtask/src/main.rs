@@ -247,6 +247,8 @@ struct Test {
     hidden: &'static [&'static str],
     /// Whether that has a home where older versions of Minux had it.
     old_home: bool,
+    /// Whether that has the icon for the home that LXQt's desktop used to make.
+    old_icon: bool,
     /// Whether the test stops something in the middle of a change to the disk.
     crashes_disk: bool,
     network: Wire,
@@ -304,6 +306,7 @@ impl Test {
         disk: false,
         hidden: &[],
         old_home: false,
+        old_icon: false,
         reboots: false,
         crashes_disk: false,
         network: Wire::None,
@@ -2040,6 +2043,70 @@ const TESTS: &[Test] = &[
             Terminal(280, 153, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
             Terminal(280, 153, "\nhi"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // LXQt's icon for the home, from before it was a link, is one that Plasma can open.
+    Test {
+        name: "kde-home",
+        options: WESTON_OPTIONS,
+        old_icon: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(800, 770, 0xe0_df_e0),
+            Pixel(56, 60, 0x3d_ae_e9),
+            Point(56, 45),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            // Nobody asked.
+            Log("launcher: started dolphin"),
+            Pixel(330, 110, 0xe1_de_db),
+            Point(172, 772),
+            Button(true),
+            Button(false),
+            Terminal(280, 153, "> _"),
+            Keys("g r e p spc shift-u shift-r shift-l spc shift-d e s k t o p slash shift-8 ret"),
+            Terminal(280, 153, "\nURL=file:///var/home/me"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // The icon for the home is a link that other desktops can open too.
+    Test {
+        name: "lxqt-home",
+        options: WESTON_OPTIONS,
+        old_icon: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys("g r e p spc shift-u shift-r shift-l spc shift-d e s k t o p slash shift-8 ret"),
+            Terminal(280, 157, "\nURL=file:///var/home/me"),
+            Keys("e x i t ret"),
+            Point(58, 52),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            // The list of files in the new window.
+            Pixel(700, 500, 0xff_ff_ff),
             Quit,
         ],
         ..Test::AS_RUN
@@ -5562,6 +5629,9 @@ fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> R
         disk::create(&disk)?;
         if test.old_home {
             disk::add_old_home(&disk)?;
+        }
+        if test.old_icon {
+            disk::add_old_icon(&disk)?;
         }
         disks.push(Drive::writable(&disk));
     }
