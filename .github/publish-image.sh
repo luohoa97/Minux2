@@ -27,7 +27,8 @@ rm "$work/key"
 
 skopeo login ghcr.io --username "$owner" --password-stdin <<<"$GH_TOKEN"
 # First under the name of its commit. Whoever sees `latest` can count on the rest.
-skopeo copy --retry-times 3 --dest-compress-format gzip "oci-archive:$work/signed.tar" "docker://$image:$COMMIT"
+# Reading it as an `oci-archive` only works for root.
+skopeo copy --retry-times 3 --format oci --dest-compress-format gzip "docker-archive:$work/signed.tar" "docker://$image:$COMMIT"
 skopeo copy --retry-times 3 "docker://$image:$COMMIT" "docker://$image:latest"
 echo "Published $image:$COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
 

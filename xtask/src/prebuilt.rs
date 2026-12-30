@@ -24,11 +24,16 @@ use sha2::{Digest, Sha256};
 use signed::{About, Statement};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// Where the builds are, and the sources that they're made from.
@@ -243,7 +248,40 @@ fn last(group: &Group, sysroot: &Path, all: &Path) -> Result<PathBuf> {
     );
     remember(&place, &near)?;
     link(&place, sysroot)?;
+    if group.name == KDE.name {
+        stand_in(&place)?;
+    }
     Ok(place)
+}
+
+/// The programs that the launcher starts in KDE, but that the last finished build doesn't
+/// have yet.
+static LEFT_OUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Whoever packs KDE takes all of its programs, so another one takes the place of each that
+/// isn't there. [`left_out`] says which ones to throw away again.
+fn stand_in(place: &Path) -> Result<()> {
+    let mut left_out = Vec::new();
+    for entry in fs::read_dir(root().join("user/kde/files/usr/share/needs"))? {
+        let path = entry?.path();
+        let Some(name) = path.file_stem().and_then(OsStr::to_str) else {
+            continue;
+        };
+        if place.join("links").join(name).exists() {
+            continue;
+        }
+        let program = place.join("root/usr/bin").join(name);
+        if !program.exists() {
+            fs::copy(program.with_file_name("dolphin"), program)?;
+        }
+        left_out.push(name.to_owned());
+    }
+    *LEFT_OUT.lock().unwrap() = left_out;
+    Ok(())
+}
+
+pub fn left_out() -> Vec<String> {
+    LEFT_OUT.lock().unwrap().clone()
 }
 
 /// Where a build that was downloaded keeps what [`Near`] says about it.

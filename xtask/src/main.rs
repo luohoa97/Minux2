@@ -2628,6 +2628,37 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // Dolphin's "Open Terminal Here", in a directory other than the one where terminals start.
+    Test {
+        name: "kde-terminal",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(139, 772),
+            Button(true),
+            Button(false),
+            Log("launcher: started dolphin"),
+            Pixel(330, 110, 0xef_f0_f1),
+            Pixel(700, 400, 0xff_ff_ff),
+            // "Desktop" in the places on the left, until it's the current one.
+            Point(315, 249),
+            Button(true),
+            Button(false),
+            Pixel(390, 212, 0xef_f0_f1),
+            Pixel(390, 242, 0xd8_ef_ff),
+            Keys("shift-f4"),
+            Log("launcher: started konsole"),
+            Konsole(133, 137, "> _"),
+            Keys("p w d ret"),
+            Konsole(133, 137, "\n/var/home/me/Desktop\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // Asks sessiond as a program would, and then with the button in the panel's menu, which Qt
     // does.
     Test {
@@ -6197,7 +6228,7 @@ fn desktop(mode: &Mode) -> Result<Distro> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
     let (name, services, desktop) = match mode {
-        Mode::Kde => ("KDE", kde::SERVICES, kde::parts()?),
+        Mode::Kde => ("KDE", kde::SERVICES, kde_parts()?),
         Mode::Gtk => ("LXQt and GTK", lxqt::SERVICES, lxqt::parts()?),
         _ => ("LXQt", lxqt::SERVICES, lxqt::parts()?),
     };
@@ -6641,7 +6672,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         let desktop = match test.name.split('-').next() {
             Some("lxqt") => Some(lxqt::parts()?),
-            Some("kde") => Some(kde::parts()?),
+            Some("kde") => Some(kde_parts()?),
             _ => None,
         };
         if test.qt_test {
@@ -8064,6 +8095,27 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
         }
     }
     Ok(all)
+}
+
+/// KDE's desktop, without the programs that a finished build from before them doesn't have.
+fn kde_parts() -> Result<lxqt::Parts> {
+    let mut parts = kde::parts()?;
+    let left_out = prebuilt::left_out();
+    if !left_out.is_empty() {
+        println!(
+            "Without {}, which that build doesn't have yet.",
+            left_out.join(", ")
+        );
+        parts
+            .others
+            .retain(|(name, _)| !left_out.iter().any(|left_out| left_out == name));
+        parts.usr.retain(|entry| {
+            let name = entry.path.strip_prefix("share/needs/");
+            let name = name.and_then(|name| name.strip_suffix(".needs"));
+            name.is_none_or(|name| !left_out.iter().any(|left_out| left_out == name))
+        });
+    }
+    Ok(parts)
 }
 
 /// Adds a version to the disk of this name, or makes the disk. Returns its path and how
