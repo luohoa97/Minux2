@@ -280,40 +280,143 @@ fn last(group: &Group, sysroot: &Path, all: &Path) -> Result<PathBuf> {
     Ok(place)
 }
 
-/// The programs that the launcher starts in KDE, but that the last finished build doesn't
-/// have yet.
-static LEFT_OUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// What the last finished build of KDE doesn't have yet.
+#[derive(Clone, Default)]
+pub struct Missing {
+    /// The names that the build gives its programs.
+    pub programs: BTreeSet<String>,
+    /// Below `/usr`.
+    pub files: Vec<&'static str>,
+}
 
-/// Whoever packs KDE takes all of its programs, so another one takes the place of each that
-/// isn't there. [`left_out`] says which ones to throw away again.
+static MISSING: Mutex<Option<Missing>> = Mutex::new(None);
+
+/// Services whose program has another name in KDE's build, because files that load with the
+/// kernel have short names.
+const SHORT_NAMES: &[(&str, &str)] = &[
+    ("logout-prompt", "ksmserver-logout-greeter"),
+    ("file-window", "xdg-desktop-portal-kde"),
+];
+
+/// The single files that [`kde::parts`] takes. It leaves out directories that aren't there.
+const FILES: &[&str] = &["share/kglobalaccel/org.kde.krunner.desktop"];
+
+/// Without these, there is no desktop.
+const ALWAYS: &[&str] = &[
+    "links/dolphin",
+    "links/konsole",
+    "links/kwin_wayland",
+    "links/plasmashell",
+    "mime-types.xml",
+    "root/etc/xdg/menus",
+    "root/usr/lib/qml",
+];
+
+/// What KDE's build calls the program that init or the launcher knows by this name.
+fn long_name(name: &str) -> &str {
+    let long = SHORT_NAMES.iter().find(|(short, _)| *short == name);
+    long.map_or(name, |(_, long)| long)
+}
+
+impl Missing {
+    /// Whether the program that init loads or the launcher starts by this name is missing.
+    pub fn has(&self, name: &str) -> bool {
+        self.programs.contains(long_name(name))
+    }
+
+    /// Forgets about programs that aren't KDE's.
+    pub fn keep_only(&mut self, programs: &[&str]) {
+        let programs: BTreeSet<_> = programs.iter().map(|name| long_name(name)).collect();
+        self.programs
+            .retain(|name| programs.contains(name.as_str()));
+    }
+
+    /// A list of services without those whose program is missing.
+    pub fn leave_out(&self, services: &str) -> Result<String> {
+        let mut storage = service_list::Storage::new();
+        let all = service_list::parse(services, &mut storage)
+            .map_err(|problem| format!("the list of services has a mistake in {problem}"))?;
+        let gone: Vec<_> = all
+            .iter()
+            .filter(|service| service.loaded.is_some_and(|program| self.has(program)))
+            .map(|service| service.name)
+            .collect();
+        let mut kept = String::new();
+        let mut is_gone = false;
+        for line in services.lines() {
+            if let Some(name) = line.strip_prefix("service ") {
+                is_gone = gone.contains(&name);
+            }
+            // The rights that others give it.
+            let allowed = line.strip_prefix("allow ");
+            let allowed = allowed.and_then(|rest| rest.split(' ').next());
+            if !is_gone && !allowed.is_some_and(|name| gone.contains(&name)) {
+                kept += line;
+                kept.push('\n');
+            }
+        }
+        service_list::parse(&kept, &mut service_list::Storage::new()).map_err(|problem| {
+            let gone = gone.join(", ");
+            format!("the services don't work without {gone}: {problem}")
+        })?;
+        Ok(kept)
+    }
+}
+
+/// The program that a needs file is for.
+pub fn program_of<'a>(name: &'a str, needs: &'a str) -> &'a str {
+    let mut lines = needs.lines();
+    lines
+        .find_map(|line| line.strip_prefix("program "))
+        .unwrap_or(name)
+}
+
+/// Whoever packs KDE takes everything that a new build has, so something else takes the place
+/// of each thing that isn't there. [`missing`] says what to throw away again.
 fn stand_in(place: &Path) -> Result<()> {
-    let mut left_out = Vec::new();
+    for path in ALWAYS {
+        let path = place.join(path);
+        if !path.exists() {
+            return Err(format!("the finished build of KDE has no {}", path.display()).into());
+        }
+    }
+    let mut programs = BTreeSet::new();
     for entry in fs::read_dir(root().join("user/kde/files/usr/share/needs"))? {
         let path = entry?.path();
-        let Some(name) = path.file_stem().and_then(OsStr::to_str) else {
-            continue;
-        };
-        if place.join("links").join(name).exists() {
-            continue;
+        if let Some(name) = path.file_stem().and_then(OsStr::to_str) {
+            let needs = fs::read_to_string(&path)?;
+            programs.insert(program_of(name, &needs).to_owned());
         }
+    }
+    // Minux's own services are here too, until [`Missing::keep_only`].
+    let services = kde::SERVICES.lines();
+    for name in services.filter_map(|line| line.strip_prefix("program ")) {
+        programs.insert(long_name(name).to_owned());
+    }
+    programs.retain(|name| !place.join("links").join(name).exists());
+    for name in &programs {
         let program = place.join("root/usr/bin").join(name);
-        if !program.exists() {
-            fs::copy(program.with_file_name("dolphin"), program)?;
+        if program.exists() || program.is_symlink() {
+            fs::remove_file(&program)?;
         }
-        left_out.push(name.to_owned());
+        std::os::unix::fs::symlink("dolphin", program)?;
     }
-    // A service, and not from the launcher: until GitHub has built it, one that finds nothing to
-    // do takes its place, and nothing opens windows for files.
-    let window = place.join("root/usr/bin/xdg-desktop-portal-kde");
-    if !window.exists() {
-        fs::copy(window.with_file_name("ksmserver-logout-greeter"), window)?;
+    let mut files = Vec::new();
+    for &file in FILES {
+        let path = place.join("root/usr").join(file);
+        // An empty one is from the last time.
+        if !fs::metadata(&path).is_ok_and(|found| found.len() > 0) {
+            put(&path, Some(&[]))?;
+            files.push(file);
+        }
     }
-    *LEFT_OUT.lock().unwrap() = left_out;
+    *MISSING.lock().unwrap() = Some(Missing { programs, files });
     Ok(())
 }
 
-pub fn left_out() -> Vec<String> {
-    LEFT_OUT.lock().unwrap().clone()
+/// Nothing if this isn't an older build.
+pub fn missing() -> Option<Missing> {
+    MISSING.lock().unwrap().clone()
 }
 
 /// Where a build that was downloaded keeps what [`Near`] says about it.
@@ -904,6 +1007,39 @@ fn sources() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every service with a program of KDE's own may be newer than the last finished build.
+    #[test]
+    fn services_work_without_new_programs() {
+        for name in [
+            "krunner",
+            "ksplashqml",
+            "ksmserver-logout-greeter",
+            "xdg-desktop-portal-kde",
+        ] {
+            let missing = Missing {
+                programs: [name.to_owned()].into(),
+                files: Vec::new(),
+            };
+            let kept = missing.leave_out(kde::SERVICES).unwrap();
+            let count = |text: &str| text.lines().filter(|l| l.starts_with("service ")).count();
+            assert_eq!(count(&kept) + 1, count(kde::SERVICES), "{name}");
+        }
+        let nothing = Missing::default().leave_out(kde::SERVICES).unwrap();
+        assert_eq!(nothing, kde::SERVICES);
+    }
+
+    /// An older build must do without any of them.
+    #[test]
+    fn knows_the_single_files_of_kde() {
+        let code = include_str!("kde.rs");
+        let named = code.lines().filter_map(|line| {
+            let (_, path) = line.split_once(": &str = \"share/")?;
+            path.strip_suffix("\";")
+        });
+        let named: Vec<_> = named.map(|path| format!("share/{path}")).collect();
+        assert_eq!(named, FILES);
+    }
 
     #[test]
     fn arguments_fit_any_place() {
