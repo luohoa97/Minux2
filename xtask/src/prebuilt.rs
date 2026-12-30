@@ -126,6 +126,8 @@ pub const HATPAKS: Group = Group {
         "recipes/mpfr",
         "recipes/mpc",
         "recipes/ffmpeg",
+        "recipes/nasm",
+        "recipes/x264",
     ],
     left_out: &["user/kde/files", ".needs", "/about"],
     code: &[

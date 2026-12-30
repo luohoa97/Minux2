@@ -188,6 +188,69 @@ const LIBRARIES: &[Package] = &[
         sha256: "5e14cd8e395e927042cb3eb7cff47e0effda5e8bf2520cf18d1082a9403b2e62",
         settings: &[],
     },
+    // Kdenlive's video engine, and what that and Kdenlive need.
+    Package {
+        name: "libxml2",
+        path: "pool/main/libx/libxml2/libxml2_2.15.4+dfsg.orig.tar.xz",
+        sha256: "5868d20db42ee21e4881bc53050c7fa226286a277cb3d0543f76b81f7571e934",
+        settings: &[
+            "LIBXML2_WITH_PROGRAMS=OFF",
+            "LIBXML2_WITH_TESTS=OFF",
+            "LIBXML2_WITH_MODULES=OFF",
+            "LIBXML2_WITH_ICONV=OFF",
+            "LIBXML2_WITH_CATALOG=OFF",
+        ],
+    },
+    Package {
+        name: "mlt",
+        path: "pool/universe/m/mlt/mlt_7.42.0.orig.tar.gz",
+        sha256: "8800e343f43aaa885bd5d9d23553030fa220aa3e2f0c94d9fd6a936d41638cdd",
+        settings: &[
+            "CLANG_FORMAT=OFF",
+            "CMAKE_DISABLE_FIND_PACKAGE_FFTW3=ON",
+            "CMAKE_DISABLE_FIND_PACKAGE_SWIG=ON",
+            "MOD_DECKLINK=OFF",
+            "MOD_FREI0R=OFF",
+            "MOD_GDK=OFF",
+            "MOD_JACKRACK=OFF",
+            "MOD_MOVIT=OFF",
+            "MOD_OPENFX=OFF",
+            "MOD_PLACEBO=OFF",
+            "MOD_RESAMPLE=OFF",
+            "MOD_RNNOISE=OFF",
+            "MOD_RTAUDIO=OFF",
+            "MOD_RUBBERBAND=OFF",
+            "MOD_SOX=OFF",
+            "MOD_VIDSTAB=OFF",
+            "MOD_VORBIS=OFF",
+            "MOD_XINE=OFF",
+            "USE_AVDEVICE=OFF",
+            "MINUX_SKIP=src/melt",
+        ],
+    },
+    Package {
+        name: "nlohmann-json3",
+        path: "pool/main/n/nlohmann-json3/nlohmann-json3_3.12.0.orig.tar.gz",
+        sha256: "4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187",
+        settings: &["JSON_BuildTests=OFF"],
+    },
+    Package {
+        name: "kddockwidgets",
+        path: "pool/universe/k/kddockwidgets/kddockwidgets_2.5.1+ds.orig.tar.xz",
+        sha256: "33a1e507f00f87555467232565b4f9c2d76de496f12f2935d76537c6771db1f5",
+        settings: &[
+            "KDDockWidgets_EXAMPLES=OFF",
+            "KDDockWidgets_FRONTENDS=qtwidgets",
+            "KDDockWidgets_NO_SPDLOG=ON",
+            "KDDockWidgets_STATIC=ON",
+        ],
+    },
+    Package {
+        name: "qt6-networkauth",
+        path: "pool/universe/q/qt6-networkauth/qt6-networkauth_6.11.2.orig.tar.xz",
+        sha256: "0c83c23077ab7824393fa15bb0015c3c5acaf5678544aa789e3fcbb4d41fa05b",
+        settings: &[],
+    },
 ];
 
 struct Program {
@@ -199,7 +262,9 @@ struct Program {
     icon: &'static str,
     /// What it would load while it runs, besides [`PLUGINS`]: patterns for `find.cmake`.
     plugins: &'static str,
-    /// Whether some of those are from its own package. Then that gets built twice, because
+    /// What it needs from `share` besides the directory with its own name.
+    share: &'static [&'static str],
+    /// Whether some of those plugins are from its own package. Then that gets built twice, because
     /// the program has to have them inside.
     has_own_plugins: bool,
 }
@@ -228,6 +293,7 @@ const PROGRAMS: &[Program] = &[
         target: "kcalc",
         icon: "icons/128-apps-accessories-calculator.png",
         plugins: "",
+        share: &[],
         has_own_plugins: false,
     },
     Program {
@@ -244,6 +310,7 @@ const PROGRAMS: &[Program] = &[
         target: "ark",
         icon: "app/icons/128-apps-ark.png",
         plugins: "plugins/kerfuffle/*;plugins/kf6/parts/libarkpart",
+        share: &[],
         has_own_plugins: true,
     },
     Program {
@@ -262,6 +329,7 @@ const PROGRAMS: &[Program] = &[
         target: "gwenview",
         icon: "icons/128-apps-gwenview.png",
         plugins: "",
+        share: &[],
         has_own_plugins: false,
     },
     Program {
@@ -279,6 +347,7 @@ const PROGRAMS: &[Program] = &[
         target: "kate-bin",
         icon: "apps/kate/icons/unix/128-apps-kate.png",
         plugins: "plugins/kf6/ktexteditor/*",
+        share: &[],
         has_own_plugins: true,
     },
     Program {
@@ -294,6 +363,7 @@ const PROGRAMS: &[Program] = &[
         target: "okular",
         icon: "icons/128-apps-okular.png",
         plugins: "plugins/okular_generators/*;plugins/kf6/parts/okularpart",
+        share: &[],
         has_own_plugins: true,
     },
     Program {
@@ -332,6 +402,41 @@ const PROGRAMS: &[Program] = &[
             qml/org/kde/kitemmodels/*;\
             qml/org/kde/qqc2desktopstyle/*;\
             qml/org/kde/sonnet/*",
+        share: &[],
+        has_own_plugins: false,
+    },
+    Program {
+        package: Package {
+            name: "kdenlive",
+            path: "pool/universe/k/kdenlive/kdenlive_26.08.3.orig.tar.xz",
+            sha256: "4bfa3dc856ecabd1f1b3283741591350e33fd0141f878bcf6331450ee4adcaee",
+            settings: &[
+                "USE_DBUS=OFF",
+                "BUILD_RUN_QMLLINT=OFF",
+                "MINUX_WITHOUT=Canberra",
+                "MINUX_QML=ON",
+            ],
+        },
+        target: "kdenlive",
+        icon: "data/icons/128-apps-kdenlive.png",
+        plugins: "\
+            plugins/kf6/kirigami/*;\
+            plugins/multimedia/*ffmpeg*;\
+            qml/Qt/labs/folderlistmodel/*;\
+            qml/Qt/labs/platform/*;\
+            qml/Qt/labs/qmlmodels/*;\
+            qml/QtCore/*;\
+            qml/QtMultimedia/*;\
+            qml/QtQml/*;\
+            qml/QtQuick/*;\
+            qml/org/kde/breeze/*;\
+            qml/org/kde/desktop/*;\
+            qml/org/kde/iconthemes/*;\
+            qml/org/kde/ki18n/*;\
+            qml/org/kde/kirigami/*;\
+            qml/org/kde/qqc2desktopstyle/*;\
+            qml/org/kde/sonnet/*",
+        share: &["mlt-7"],
         has_own_plugins: false,
     },
 ];
@@ -513,9 +618,11 @@ impl Build {
         keep.arg(usr.join("bin").join(name)).arg(to.join("bin"));
         crate::check(&mut keep)?;
         // It finds this through `XDG_DATA_DIRS`.
-        let own = usr.join("share").join(name);
-        if own.exists() {
-            copy(&own, &to.join("share").join(name))?;
+        for own in [&name].into_iter().chain(program.share) {
+            let own_files = usr.join("share").join(own);
+            if own_files.exists() {
+                copy(&own_files, &to.join("share").join(own))?;
+            }
         }
         fs::copy(
             self.sources.join(name).join(program.icon),

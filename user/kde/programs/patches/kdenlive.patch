@@ -1,0 +1,2208 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 984418a..bac3ea6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -102,7 +102,6 @@ find_package(KF${KF_MAJOR} ${KF_DEP_VERSION}
+     IconThemes
+     Solid
+     FileMetaData
+-    Purpose
+ 
+     OPTIONAL_COMPONENTS
+     DocTools
+@@ -147,6 +146,9 @@ set_package_properties(Mlt7 PROPERTIES DESCRIPTION "Multimedia framework"
+                 PURPOSE "Required to do video processing")
+ 
+ # LibAV
++# Minux: Qt Multimedia, which is linked in, looked for it in its own way.
++unset(FFMPEG_LIBRARIES)
++unset(FFMPEG_LIBRARIES CACHE)
+ find_package(FFmpeg REQUIRED COMPONENTS
+     AVFORMAT
+     AVCODEC
+@@ -154,23 +156,6 @@ find_package(FFmpeg REQUIRED COMPONENTS
+     AVUTIL
+ )
+ 
+-# OpenTimelineIO
+-
+-# It is highly recommended to use OTIO 0.18.0 or newer!
+-# Unfortunately we can not enforce this at the moment because OTIO does not install
+-# a VersionConfig.cmake file. This should be adjusted once fixed upstream.
+-# See https://github.com/AcademySoftwareFoundation/OpenTimelineIO/pull/1981
+-find_package(OpenTimelineIO REQUIRED)
+-# Work around for header oddity with OTIO and Imath, this is fixed in OTIO 0.18.0
+-find_package(Imath REQUIRED)
+-get_target_property(IMATH_INCLUDE_DIRS Imath::Imath INTERFACE_INCLUDE_DIRECTORIES)
+-include_directories("${IMATH_INCLUDE_DIRS}/Imath")
+-# < workaround end
+-set_package_properties(OpenTimelineIO PROPERTIES
+-    DESCRIPTION "API and interchange format for editorial timeline information"
+-    URL "http://opentimeline.io/"
+-    PURPOSE "Required for OpenTimelineIO import and export, at least version 0.18.0 is highly recommended")
+-
+ # Windows
+ include(CheckIncludeFiles)
+ check_include_files(malloc.h HAVE_MALLOC_H)
+@@ -233,8 +218,6 @@ set(CMAKE_POSITION_INDEPENDENT_CODE TRUE)
+ 
+ # Sources
+ add_subdirectory(src)
+-add_subdirectory(renderer)
+-add_subdirectory(thumbnailer)
+ add_subdirectory(data)
+ 
+ # Install
+diff --git a/data/CMakeLists.txt b/data/CMakeLists.txt
+index a056e68..5663e91 100644
+--- a/data/CMakeLists.txt
++++ b/data/CMakeLists.txt
+@@ -33,7 +33,3 @@ install(FILES profiles.xml DESTINATION ${KDE_INSTALL_DATADIR}${DATA_INSTALL_PREF
+ install(FILES org.kde.kdenlive.appdata.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
+ install(FILES org.kde.kdenlive.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+ 
+-find_package(SharedMimeInfo REQUIRED)
+-install(FILES org.kde.kdenlive.xml westley.xml DESTINATION ${KDE_INSTALL_MIMEDIR})
+-update_xdg_mimetypes(${KDE_INSTALL_MIMEDIR})
+-
+diff --git a/data/org.kde.kdenlive.desktop b/data/org.kde.kdenlive.desktop
+index cbb4304..b32b86e 100644
+--- a/data/org.kde.kdenlive.desktop
++++ b/data/org.kde.kdenlive.desktop
+@@ -146,7 +146,6 @@ Comment[zh_TW]=來自 KDE 的非線性影片編輯器
+ Type=Application
+ Exec=kdenlive %F
+ Icon=kdenlive
+-StartupWMClass=kdenlive
+ X-DocPath=kdenlive/index.html
+ MimeType=application/x-kdenlive;application/vnd.mlt+xml;video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mpeg;video/3gpp;video/3gpp2;audio/mpeg;audio/ogg;audio/flac;audio/wav;audio/mp4;audio/x-matroska;image/gif;image/jpeg;image/png;image/webp;
+ Categories=Qt;KDE;AudioVideo;AudioVideoEditing;
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 31d77ec..4c3b5ed 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -53,7 +53,6 @@ add_subdirectory(library)
+ add_subdirectory(mltcontroller)
+ add_subdirectory(monitor)
+ add_subdirectory(onlineresources)
+-add_subdirectory(otio)
+ add_subdirectory(profiles)
+ add_subdirectory(project)
+ add_subdirectory(pythoninterfaces)
+@@ -270,12 +269,9 @@ target_link_libraries(kdenliveLib PUBLIC
+     KF${KF_MAJOR}::IconThemes
+     KF${KF_MAJOR}::Solid
+     KF${KF_MAJOR}::FileMetaData
+-    KF${KF_MAJOR}::Purpose
+-    KF${KF_MAJOR}::PurposeWidgets
+     ${OPENGL_LIBRARIES}
+     ${OPENGLES_LIBRARIES}
+     Mlt7::mlt++
+-    OTIO::opentimelineio
+     ${CMAKE_DL_LIBS}
+     ${CMAKE_THREAD_LIBS_INIT}
+     kiss_fft
+diff --git a/src/bin/bin.cpp b/src/bin/bin.cpp
+index 2c7a61c..3bf1e32 100644
+--- a/src/bin/bin.cpp
++++ b/src/bin/bin.cpp
+@@ -2034,10 +2034,15 @@ void Bin::slotZoomView(bool zoomIn)
+ }
+ 
+ void Bin::slotAddClip()
++{
++    addClips(false);
++}
++
++void Bin::addClips(bool folder)
+ {
+     // Check if we are in a folder
+     const QString parentFolder = getCurrentFolder();
+-    ClipCreationDialog::createClipsCommand(m_doc, parentFolder, m_itemModel, m_readyCallBack, m_suggestedDuration);
++    ClipCreationDialog::createClipsCommand(m_doc, parentFolder, m_itemModel, m_readyCallBack, m_suggestedDuration, folder);
+     m_readyCallBack = [](const QString &) {};
+     m_suggestedDuration = -1;
+     pCore->window()->raiseBin();
+@@ -4059,12 +4064,15 @@ void Bin::setupMenu()
+     auto *addClipMenu = new QMenu(this);
+ 
+     m_addClip =
+-        addBinAction(QStringLiteral("add_clip"), i18n("Add Clip or Folder…"), QIcon::fromTheme(QStringLiteral("kdenlive-add-clip")), QStringLiteral("addclip"));
++        addBinAction(QStringLiteral("add_clip"), i18n("Add Clip…"), QIcon::fromTheme(QStringLiteral("kdenlive-add-clip")), QStringLiteral("addclip"));
+     m_addClip->setWhatsThis(xi18nc("@info:whatsthis", "Main dialog to add source material to your project bin (videos, images, audio, titles, animations).<nl/>"
+                                                       "Click on the down-arrow icon to get a list of source types to select from.<nl/>"
+                                                       "Click on the media icon to open a window to select source files."));
+     addClipMenu->addAction(m_addClip);
+     connect(m_addClip, &QAction::triggered, this, &Bin::slotAddClip);
++    QAction *addClipFolder = addBinAction(QStringLiteral("add_clip_folder"), i18n("Add Folder…"), QIcon::fromTheme(QStringLiteral("folder-open")));
++    addClipMenu->addAction(addClipFolder);
++    connect(addClipFolder, &QAction::triggered, this, [this]() { addClips(true); });
+ 
+     setupAddClipAction(addClipMenu, ClipType::Color, QStringLiteral("add_color_clip"), i18n("Add Color Clip…"),
+                        QIcon::fromTheme(QStringLiteral("kdenlive-add-color-clip")));
+diff --git a/src/bin/bin.h b/src/bin/bin.h
+index ed89362..6216454 100644
+--- a/src/bin/bin.h
++++ b/src/bin/bin.h
+@@ -421,6 +421,8 @@ public Q_SLOTS:
+ 
+ private Q_SLOTS:
+     void slotAddClip();
++    /** @brief Asks for a clip, or for a folder of them */
++    void addClips(bool folder);
+     /** @brief Reload clip from disk */
+     void slotReloadClip();
+     /** @brief Insert Clip at metadata Timecode */
+diff --git a/src/dialogs/clipcreationdialog.cpp b/src/dialogs/clipcreationdialog.cpp
+index c6e81fc..79d2741 100644
+--- a/src/dialogs/clipcreationdialog.cpp
++++ b/src/dialogs/clipcreationdialog.cpp
+@@ -22,6 +22,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+ #include "titletemplatedialog.h"
+ #include "ui_colorclip_ui.h"
+ #include "ui_qtextclip_ui.h"
++#include "mainwindow.h"
++#include "utils/minuxpicker.h"
+ #include "utils/qcolorutils.h"
+ #include "widgets/timecodedisplay.h"
+ #include "xml/xml.hpp"
+@@ -439,102 +441,16 @@ for (const QUrl & file :  list) {
+ //}
+ 
+ void ClipCreationDialog::createClipsCommand(KdenliveDoc *doc, const QString &parentFolder, const std::shared_ptr<ProjectItemModel> &model,
+-                                            const std::function<void(const QString &)> &readyCallBack, int suggestedDuration)
++                                            const std::function<void(const QString &)> &readyCallBack, int suggestedDuration, bool folder)
+ {
+     qDebug() << "/////////// starting to add bin clips";
+     QList<QUrl> list;
+-    QCheckBox *b = new QCheckBox(i18n("Import image sequence"));
+-    b->setToolTip(i18n("Try to import an image sequence"));
+-    b->setWhatsThis(
+-        xi18nc("@info:whatsthis", "When enabled, Kdenlive will look for other images with the same name pattern and import them as an image sequence."));
+-    b->setChecked(KdenliveSettings::autoimagesequence());
+-    QCheckBox *bf = new QCheckBox(i18n("Ignore subfolder structure"));
+-    bf->setChecked(KdenliveSettings::ignoresubdirstructure());
+-    bf->setToolTip(i18n("Do not create subfolders in Project Bin"));
+-    bf->setWhatsThis(
+-        xi18nc("@info:whatsthis",
+-               "When enabled, Kdenlive will import all clips contained in the folder and its subfolders without creating the subfolders in Project Bin."));
+-    QFrame *f = new QFrame();
+-    f->setFrameShape(QFrame::NoFrame);
+-    auto *l = new QHBoxLayout;
+-    l->addWidget(b);
+-    l->addWidget(bf);
+-    l->addStretch(5);
+-    f->setLayout(l);
+-    QString clipFolder = KRecentDirs::dir(QStringLiteral(":KdenliveClipFolder"));
+-    if (!QFileInfo::exists(clipFolder)) {
+-        clipFolder = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+-    }
+-    QScopedPointer<QDialog> dlg(new QDialog(static_cast<QWidget *>(doc->parent())));
+-    QScopedPointer<KFileWidget> fileWidget(new KFileWidget(QUrl::fromLocalFile(clipFolder), dlg.data()));
+-    auto *layout = new QVBoxLayout;
+-    layout->addWidget(fileWidget.data());
+-    fileWidget->setCustomWidget(f);
+-    fileWidget->okButton()->show();
+-    fileWidget->cancelButton()->show();
+-    QObject::connect(fileWidget->okButton(), &QPushButton::clicked, fileWidget.data(), &KFileWidget::slotOk);
+-    QObject::connect(fileWidget.data(), &KFileWidget::accepted, fileWidget.data(), &KFileWidget::accept);
+-    QObject::connect(fileWidget.data(), &KFileWidget::accepted, dlg.data(), &QDialog::accept);
+-    QObject::connect(fileWidget->cancelButton(), &QPushButton::clicked, dlg.data(), &QDialog::reject);
+-    dlg->setLayout(layout);
+-
+-    auto dialogFilter = FileFilter::Builder().defaultCategories().toKFilter();
+-    fileWidget->setFilters(dialogFilter);
+-    fileWidget->setMode(KFile::Files | KFile::ExistingOnly | KFile::LocalOnly | KFile::Directory);
+-    KSharedConfig::Ptr conf = KSharedConfig::openConfig();
+-    dlg->winId(); // Make sure window gets created before getting the handle
+-    QWindow *handle = dlg->windowHandle();
+-    if ((handle != nullptr) && conf->hasGroup("FileDialogSize")) {
+-        KWindowConfig::restoreWindowSize(handle, conf->group("FileDialogSize"));
+-        dlg->resize(handle->size());
+-    }
+-    int result = dlg->exec();
+-    if (result == QDialog::Accepted) {
+-        KdenliveSettings::setAutoimagesequence(b->isChecked());
+-        KdenliveSettings::setIgnoresubdirstructure(bf->isChecked());
+-        list = fileWidget->selectedUrls();
+-        if (!list.isEmpty()) {
+-            KRecentDirs::add(QStringLiteral(":KdenliveClipFolder"), list.constFirst().adjusted(QUrl::RemoveFilename).toLocalFile());
+-        }
+-        if (KdenliveSettings::autoimagesequence() && list.count() >= 1) {
+-            // Check for image sequence
+-            const QUrl &url = list.at(0);
+-            QString fileName = url.fileName().section(QLatin1Char('.'), 0, -2);
+-            if (!fileName.isEmpty() && fileName.at(fileName.size() - 1).isDigit()) {
+-                KFileItem item(url);
+-                if (item.mimetype().startsWith(QLatin1String("image"))) {
+-                    // import as sequence if we found more than one image in the sequence
+-                    QStringList patternlist;
+-                    QString pattern = SlideshowClip::selectedPath(url, false, QString(), &patternlist);
+-                    qCDebug(KDENLIVE_LOG) << " / // IMPORT PATTERN: " << pattern << " COUNT: " << patternlist.count();
+-                    int count = patternlist.count();
+-                    if (count > 1) {
+-                        // get image sequence base name
+-                        while (fileName.size() > 0 && fileName.at(fileName.size() - 1).isDigit()) {
+-                            fileName.chop(1);
+-                        }
+-
+-                        QString duration = doc->timecode().reformatSeparators(KdenliveSettings::sequence_duration());
+-                        std::unordered_map<QString, QString> properties;
+-                        properties[QStringLiteral("ttl")] = QString::number(doc->getFramePos(duration));
+-                        properties[QStringLiteral("loop")] = QString::number(0);
+-                        properties[QStringLiteral("crop")] = QString::number(0);
+-                        properties[QStringLiteral("fade")] = QString::number(0);
+-                        properties[QStringLiteral("luma_duration")] =
+-                            QString::number(doc->getFramePos(doc->timecode().getTimecodeFromFrames(int(ceil(doc->timecode().fps())))));
+-                        int frame_duration = doc->getFramePos(duration) * count;
+-                        ClipCreator::createSlideshowClip(pattern, frame_duration, fileName, parentFolder, properties, model, readyCallBack);
+-                        return;
+-                    }
+-                }
+-            }
+-        }
+-    }
+-    qDebug() << "/////////// found list" << list;
+-    KConfigGroup group = conf->group("FileDialogSize");
+-    if (handle) {
+-        KWindowConfig::saveWindowSize(handle, group);
++    // Minux's file picker has windows for one file and for one folder.
++    const QString picked = askMinux(pCore->window(), folder ? minux_picker_open_directory : minux_picker_open);
++    if (picked.isEmpty()) {
++        return;
+     }
++    list << QUrl::fromLocalFile(picked);
+     Fun undo = []() { return true; };
+     Fun redo = []() { return true; };
+     const QString id = ClipCreator::createClipsFromList(list, true, parentFolder, model, undo, redo, readyCallBack);
+diff --git a/src/dialogs/clipcreationdialog.h b/src/dialogs/clipcreationdialog.h
+index 6b2b519..6d96f75 100644
+--- a/src/dialogs/clipcreationdialog.h
++++ b/src/dialogs/clipcreationdialog.h
+@@ -40,7 +40,7 @@ void createTitleTemplateClip(
+     const std::function<void(const QString &)> &readyCallBack = [](const QString &) {}, int suggestedDuration = -1);
+ void createClipsCommand(
+     KdenliveDoc *doc, const QString &parentFolder, const std::shared_ptr<ProjectItemModel> &model,
+-    const std::function<void(const QString &)> &readyCallBack = [](const QString &) {}, int suggestedDuration = -1);
++    const std::function<void(const QString &)> &readyCallBack = [](const QString &) {}, int suggestedDuration = -1, bool folder = false);
+ const QString createPlaylistClip(
+     const QString &name, std::pair<int, int> tracks, const QString &parentFolder, std::shared_ptr<ProjectItemModel> model,
+     const std::function<void(const QString &)> &readyCallBack = [](const QString &) {}, int suggestedDuration = -1);
+diff --git a/src/dialogs/renderwidget.cpp b/src/dialogs/renderwidget.cpp
+index 2a8b40a..1966349 100644
+--- a/src/dialogs/renderwidget.cpp
++++ b/src/dialogs/renderwidget.cpp
+@@ -20,6 +20,8 @@
+ #include "profiles/profilerepository.hpp"
+ #include "project/projectmanager.h"
+ #include "render/renderrequest.h"
++#include "render/renderserver.h"
++#include "utils/minuxpicker.h"
+ #include "utils/timecode.h"
+ #include "xml/xml.hpp"
+ 
+@@ -65,8 +67,6 @@
+ #include <QTreeWidgetItem>
+ #include <QtGlobal>
+ 
+-#include <Purpose/AlternativesModel>
+-#include <Purpose/Menu>
+ 
+ // Running job status
+ enum JOBSTATUS { WAITINGJOB = 0, STARTINGJOB, RUNNINGJOB, FINISHEDJOB, FAILEDJOB, ABORTEDJOB };
+@@ -158,7 +158,7 @@ void RenderViewDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
+         int mid = int((r1.height() / 2));
+         r1.setBottom(r1.y() + mid);
+         QRect bounding;
+-        painter->drawText(r1, Qt::AlignLeft | Qt::AlignTop, QDir::toNativeSeparators(index.data(Qt::DisplayRole).toString()), &bounding);
++        painter->drawText(r1, Qt::AlignLeft | Qt::AlignTop, QFileInfo(index.data(Qt::DisplayRole).toString()).fileName(), &bounding);
+         r1.moveTop(r1.bottom() - textMargin);
+         font.setBold(false);
+         painter->setFont(font);
+@@ -483,7 +483,10 @@ RenderWidget::RenderWidget(bool enableProxy, QWidget *parent)
+     connect(m_view.buttonClose2, &QAbstractButton::clicked, this, &QWidget::hide);
+     connect(m_view.buttonClose3, &QAbstractButton::clicked, this, &QWidget::hide);
+ 
+-    m_view.outfileLabel->setBuddy(m_view.out_file);
++    // Minux's file picker asks for that at the start of the export, and this program doesn't see the user's folders.
++    m_view.outfileLabel->hide();
++    m_view.out_file->hide();
++    m_view.buttonGenerateScript->hide();
+ 
+     m_jobsDelegate = new RenderViewDelegate(this);
+     m_view.running_jobs->setHeaderLabels(QStringList() << QString() << i18n("File"));
+@@ -510,23 +513,6 @@ RenderWidget::RenderWidget(bool enableProxy, QWidget *parent)
+     header->setSectionResizeMode(0, QHeaderView::Fixed);
+     header->resizeSection(0, size + 4);
+ 
+-    // Find path for Kdenlive renderer
+-    if (KdenliveSettings::kdenliverendererpath().isEmpty() || !QFileInfo::exists(KdenliveSettings::kdenliverendererpath())) {
+-        KdenliveSettings::setKdenliverendererpath(QString());
+-        Wizard::fixKdenliveRenderPath();
+-    } else {
+-        // Ensure the Kdenlive renderer is in the same folder as the running app
+-        qDebug() << ":::::::::: COMPARING RENDERER PATH: " << QCoreApplication::applicationDirPath()
+-                 << " != " << QFileInfo(KdenliveSettings::kdenliverendererpath()).absolutePath();
+-        if (QCoreApplication::applicationDirPath() != QFileInfo(KdenliveSettings::kdenliverendererpath()).absolutePath()) {
+-            KdenliveSettings::setKdenliverendererpath(QString());
+-            Wizard::fixKdenliveRenderPath();
+-        }
+-    }
+-    if (KdenliveSettings::kdenliverendererpath().isEmpty()) {
+-        KMessageBox::error(this, i18n("Could not find the kdenlive_render application, something is wrong with your installation. Rendering will not work"));
+-    }
+-
+ #ifndef NODBUS
+     QDBusConnectionInterface *interface = QDBusConnection::sessionBus().interface();
+     if ((interface == nullptr) ||
+@@ -537,10 +523,8 @@ RenderWidget::RenderWidget(bool enableProxy, QWidget *parent)
+     m_view.shutdown->setEnabled(false);
+ #endif
+ 
+-    m_shareMenu = new Purpose::Menu();
+-    m_view.shareButton->setMenu(m_shareMenu);
+-    m_view.shareButton->setIcon(QIcon::fromTheme(QStringLiteral("document-share")));
+-    connect(m_shareMenu, &Purpose::Menu::finished, this, &RenderWidget::slotShareActionFinished);
++    // Minux has no KDE Purpose
++    m_view.shareButton->hide();
+ 
+     // Search
+     m_view.searchLine->setClearButtonEnabled(true);
+@@ -582,24 +566,6 @@ RenderWidget::RenderWidget(bool enableProxy, QWidget *parent)
+     checkDriveSpace();
+ }
+ 
+-void RenderWidget::slotShareActionFinished(const QJsonObject &output, int error, const QString &message)
+-{
+-    m_view.jobInfo->hide();
+-    if (error) {
+-        KMessageBox::error(this, i18n("There was a problem sharing the document: %1", message), i18n("Share"));
+-    } else {
+-        const QString url = output["url"].toString();
+-        if (url.isEmpty()) {
+-            m_view.jobInfo->setMessageType(KMessageWidget::Positive);
+-            m_view.jobInfo->setText(i18n("Document shared successfully"));
+-            m_view.jobInfo->show();
+-        } else {
+-            KMessageBox::information(this, i18n("You can find the shared document at: <a href=\"%1\">%1</a>", url), i18n("Share"), QString(),
+-                                     KMessageBox::Notify | KMessageBox::AllowLink);
+-        }
+-    }
+-}
+-
+ QSize RenderWidget::sizeHint() const
+ {
+     // Make sure the widget has minimum size on opening
+@@ -653,7 +619,6 @@ void RenderWidget::updateDocumentPath()
+ void RenderWidget::slotRenderModeChanged()
+ {
+     m_view.guide_zone_box->setVisible(m_view.render_guide->isChecked());
+-    m_view.buttonGenerateScript->setVisible(!m_view.guide_multi_box->isChecked());
+     showRenderDuration();
+ }
+ 
+@@ -914,12 +879,6 @@ void RenderWidget::slotPrepareExport(bool delayedRendering)
+         m_view.infoMessage->animatedShow();
+         return;
+     }
+-    if (!QFile::exists(KdenliveSettings::meltpath())) {
+-        m_view.infoMessage->setMessageType(KMessageWidget::Warning);
+-        m_view.infoMessage->setText(i18n("Cannot find the melt program required for rendering (part of Mlt)"));
+-        m_view.infoMessage->animatedShow();
+-        return;
+-    }
+     if (pCore->bin()->usesVariableFpsClip()) {
+         // Empty project, don't attempt to render
+         m_view.infoMessage->setMessageType(KMessageWidget::Warning);
+@@ -968,25 +927,28 @@ void RenderWidget::slotPrepareExport(bool delayedRendering)
+ 
+ void RenderWidget::slotPrepareExport2(bool delayedRendering)
+ {
+-    QFileInfo info(m_view.out_file->text());
+-    if (info.exists()) {
+-        if (KMessageBox::warningTwoActions(this, i18n("Output file already exists. Do you want to overwrite it?"), {}, KStandardGuiItem::overwrite(),
+-                                           KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
+-            return;
++    // The file picker asks where the video goes. Several files need a folder.
++    const QString name = QFileInfo(m_view.out_file->text()).fileName();
++    const bool severalFiles = m_view.guide_multi_box->isChecked() || (m_view.stemAudioExport->isChecked() && m_view.stemAudioExport->isEnabled()) ||
++                              m_params.isImageSequence();
++    QString output;
++    if (severalFiles) {
++        output = askMinux(this, minux_picker_open_directory);
++        if (!output.isEmpty()) {
++            output = QDir(output).absoluteFilePath(name);
+         }
+     } else {
+-        QDir dir = info.dir();
+-        if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
+-            KMessageBox::error(this, i18n("The directory %1, could not be created.\nPlease make sure you have the required permissions.", dir.absolutePath()));
+-            return;
+-        }
++        output = askMinux(this, [name]() { return minux_picker_save_document(QFile::encodeName(name).constData()); });
++    }
++    if (output.isEmpty()) {
++        return;
+     }
+ 
+     saveRenderProfile();
+ 
+     RenderRequest request;
+ 
+-    request.setOutputFile(QFileInfo(m_view.out_file->text()).absoluteFilePath());
++    request.setOutputFile(output);
+ 
+     request.setPresetParams(m_params);
+     request.setDelayedRendering(delayedRendering);
+@@ -1186,24 +1148,11 @@ void RenderWidget::checkRenderStatus(int lastStatus)
+ 
+ void RenderWidget::startRendering(RenderJobItem *item)
+ {
+-    auto rendererArgs = item->data(1, ParametersRole).toStringList();
+-    qDebug() << "starting kdenlive_render process using: " << KdenliveSettings::kdenliverendererpath();
+-    QProcess proc;
+-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+-    if (!KdenliveSettings::hwDecoding().isEmpty()) {
+-        env.insert(QLatin1String("MLT_AVFORMAT_HWACCEL"), KdenliveSettings::hwDecoding());
+-    }
+-    proc.setProgram(KdenliveSettings::kdenliverendererpath());
+-    proc.setProcessEnvironment(env);
+-    if (KdenliveSettings::keepRenderLogFiles()) {
+-        rendererArgs << QStringLiteral("--debug");
+-    }
+-    proc.setArguments(rendererArgs);
+-    if (!proc.startDetached()) {
++    auto *server = pCore->window()->findChild<RenderServer *>();
++    if (!server || !server->startJob(item->data(1, ParametersRole).toStringList())) {
+         item->setStatus(FAILEDJOB);
+     } else {
+-
+-        KNotification::event(QStringLiteral("RenderStarted"), i18n("Rendering %1 started", item->text(1)), QPixmap());
++        KNotification::event(QStringLiteral("RenderStarted"), i18n("Rendering %1 started", QFileInfo(item->text(1)).fileName()), QPixmap());
+     }
+ }
+ 
+@@ -1354,7 +1303,8 @@ void RenderWidget::loadProfile()
+     m_view.checkTwoPass->setChecked(passes && profile->getParam(QStringLiteral("passes")) == QStringLiteral("2"));
+ 
+     m_view.encoder_threads->setEnabled(!profile->hasParam(QStringLiteral("threads")));
+-    m_view.embed_subtitles->setEnabled(profile->extension() == QLatin1String("mkv") || profile->extension() == QLatin1String("matroska"));
++    // That needs the program ffmpeg
++    m_view.embed_subtitles->setEnabled(false);
+ 
+     m_view.video_box->setChecked(profile->getParam(QStringLiteral("vn")) != QStringLiteral("1"));
+     bool audioAllowed = profile->getParam(QStringLiteral("an")) != QStringLiteral("1");
+@@ -1807,16 +1757,11 @@ void RenderWidget::setRenderStatus(const QString &dest, int status, const QStrin
+         QString t = i18n("Rendering finished in %1", est);
+         item->setData(1, Qt::UserRole, t);
+ 
+-        m_shareMenu->model()->setInputData(
+-            QJsonObject{{QStringLiteral("mimeType"), QMimeDatabase().mimeTypeForFile(item->data(1, Qt::DisplayRole).toString()).name()},
+-                        {QStringLiteral("urls"), QJsonArray({item->data(1, Qt::DisplayRole).toString()})}});
+-        m_shareMenu->model()->setPluginType(QStringLiteral("Export"));
+-        m_shareMenu->reload();
+ 
+         KNotification *notify = new KNotification(QStringLiteral("RenderFinished"));
+         QString notif;
+         if (!firstPassRendering) {
+-            notif = i18n("Rendering of %1 finished in %2", item->text(1), est);
++            notif = i18n("Rendering of %1 finished in %2", QFileInfo(item->text(1)).fileName(), est);
+             notify->setUrls({QUrl::fromLocalFile(dest)});
+         } else {
+             notif = i18n("First pass rendering of %1 finished", item->text(1));
+@@ -1919,11 +1864,6 @@ void RenderWidget::slotCheckJob()
+         }
+         activate = true;
+         if (current->status() == FINISHEDJOB) {
+-            m_shareMenu->model()->setInputData(
+-                QJsonObject{{QStringLiteral("mimeType"), QMimeDatabase().mimeTypeForFile(current->data(1, Qt::DisplayRole).toString()).name()},
+-                            {QStringLiteral("urls"), QJsonArray({current->data(1, Qt::DisplayRole).toString()})}});
+-            m_shareMenu->model()->setPluginType(QStringLiteral("Export"));
+-            m_shareMenu->reload();
+             m_view.shareButton->setEnabled(true);
+         } else {
+             m_view.shareButton->setEnabled(false);
+diff --git a/src/dialogs/renderwidget.h b/src/dialogs/renderwidget.h
+index 0b98ead..7f26792 100644
+--- a/src/dialogs/renderwidget.h
++++ b/src/dialogs/renderwidget.h
+@@ -5,10 +5,6 @@
+ 
+ #pragma once
+ 
+-namespace Purpose {
+-class Menu;
+-}
+-
+ #include "abstractmodel/treeproxymodel.h"
+ #include "bin/model/markerlistmodel.hpp"
+ #include "definitions.h"
+@@ -176,7 +172,6 @@ private Q_SLOTS:
+     void slotPlayRendering(QTreeWidgetItem *item, int);
+     void slotStartCurrentJob();
+     /** @brief User shared a rendered file, give feedback. */
+-    void slotShareActionFinished(const QJsonObject &output, int error, const QString &message);
+     /** @brief running jobs menu. */
+     void prepareJobContextMenu(const QPoint &pos);
+     /** @brief Prepare the render request. */
+@@ -214,7 +209,6 @@ private:
+     DriveSpaceStatus m_freeSpaceStatus{SpaceOk};
+     QTimer m_memCheckTimer;
+ 
+-    Purpose::Menu *m_shareMenu;
+     void parseProfiles(const QString &selectedProfile = QString());
+     QUrl filenameWithExtension(QUrl url, const QString &extension);
+     /** @brief Check if a job needs to be started. */
+diff --git a/src/dialogs/wizard.cpp b/src/dialogs/wizard.cpp
+index 32ffdb3..894df3b 100644
+--- a/src/dialogs/wizard.cpp
++++ b/src/dialogs/wizard.cpp
+@@ -445,29 +445,8 @@ void Wizard::checkMltComponents()
+ // Static
+ const QString Wizard::fixKdenliveRenderPath()
+ {
+-    QString kdenliverenderpath;
+-    QString errorMessage;
+-    // Find path for Kdenlive renderer
+-#ifdef Q_OS_WIN
+-    kdenliverenderpath = QCoreApplication::applicationDirPath() + QStringLiteral("/kdenlive_render.exe");
+-#else
+-    kdenliverenderpath = QCoreApplication::applicationDirPath() + QStringLiteral("/kdenlive_render");
+-#endif
+-    if (!QFile::exists(kdenliverenderpath)) {
+-        const QStringList mltpath({QFileInfo(KdenliveSettings::meltpath()).canonicalPath(), qApp->applicationDirPath()});
+-        kdenliverenderpath = QStandardPaths::findExecutable(QStringLiteral("kdenlive_render"), mltpath);
+-        if (kdenliverenderpath.isEmpty()) {
+-            kdenliverenderpath = QStandardPaths::findExecutable(QStringLiteral("kdenlive_render"));
+-        }
+-        if (kdenliverenderpath.isEmpty()) {
+-            errorMessage = i18n("<li>Missing app: <b>kdenlive_render</b><br/>needed for rendering.</li>");
+-        }
+-    }
+-
+-    if (!kdenliverenderpath.isEmpty()) {
+-        KdenliveSettings::setKdenliverendererpath(kdenliverenderpath);
+-    }
+-    return errorMessage;
++    // On Minux, Kdenlive does that itself, see MinuxRender.
++    return {};
+ }
+ 
+ void Wizard::slotCheckPrograms(QString &infos, QString &warnings, QString &errors)
+@@ -517,13 +496,6 @@ void Wizard::slotCheckPrograms(QString &infos, QString &warnings, QString &error
+             }
+         }
+     }
+-    if (KdenliveSettings::kdenliverendererpath().isEmpty() || !QFileInfo::exists(KdenliveSettings::kdenliverendererpath())) {
+-        const QString renderError = fixKdenliveRenderPath();
+-        if (!renderError.isEmpty()) {
+-            errors.append(renderError);
+-        }
+-    }
+-
+     if (!exepath.isEmpty()) {
+         KdenliveSettings::setFfmpegpath(exepath);
+     }
+diff --git a/src/doc/documentchecker.cpp b/src/doc/documentchecker.cpp
+index f6a6957..a206e55 100644
+--- a/src/doc/documentchecker.cpp
++++ b/src/doc/documentchecker.cpp
+@@ -7,13 +7,17 @@
+ #include "bin/binplaylist.hpp"
+ #include "bin/projectclip.h"
+ #include "dcresolvedialog.h"
++#include "core.h"
+ #include "effects/effectsrepository.hpp"
+ #include "kdenlivesettings.h"
++#include "mainwindow.h"
+ #include "titler/titlewidget.h"
+ #include "transitions/transitionsrepository.hpp"
++#include "utils/minuxpicker.h"
+ #include "xml/xml.hpp"
+ 
+ #include <KLocalizedString>
++#include <KMessageBox>
+ #include <KUrlRequester>
+ #include <KUrlRequesterDialog>
+ 
+@@ -111,6 +115,47 @@ const QMap<QString, QString> DocumentChecker::getAssetPairs() const
+     return assetSearchPairs;
+ }
+ 
++void DocumentChecker::findClipsOnMinux()
++{
++    // The user opened only the project, so this program has none of its clips, and doesn't know where they really are.
++    // With their folder, it finds them by itself.
++    const auto isLost = [](const DocumentResource &item) {
++        return item.type == MissingType::Clip && (item.status == MissingStatus::Missing || item.status == MissingStatus::MissingButProxy);
++    };
++    if (std::none_of(m_items.cbegin(), m_items.cend(), isLost)) {
++        return;
++    }
++    QWidget *window = pCore->window();
++    if (KMessageBox::questionTwoActions(window, i18n("Kdenlive can only see the project itself. Choose the folder with its clips to go on."),
++                                        i18nc("@title:window", "Clips Folder"), KGuiItem(i18n("Choose Folder…"), QStringLiteral("folder-open")),
++                                        KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
++        return;
++    }
++    const QString folder = askMinux(window, minux_picker_open_directory);
++    if (folder.isEmpty()) {
++        return;
++    }
++    for (auto &item : m_items) {
++        if (!isLost(item)) {
++            continue;
++        }
++        QString found;
++        if (item.clipType == ClipType::SlideShow) {
++            found = searchPathRecursively(QDir(folder), item.originalFilePath, item.clipType);
++        } else {
++            found = searchPathRecursively(QDir(folder), QFileInfo(item.originalFilePath).fileName());
++            if (found.isEmpty() && !item.hash.isEmpty()) {
++                // It may have another name now
++                found = searchFileRecursively(QDir(folder), item.fileSize, item.hash, item.originalFilePath);
++            }
++        }
++        if (!found.isEmpty()) {
++            item.newFilePath = found;
++            item.status = MissingStatus::Fixed;
++        }
++    }
++}
++
+ bool DocumentChecker::resolveProblemsWithGUI()
+ {
+     if (m_items.size() == 0) {
+@@ -130,14 +175,17 @@ bool DocumentChecker::resolveProblemsWithGUI()
+         return true;
+     }
+     Q_EMIT pCore->GUISetupDone();
+-    DCResolveDialog *d = new DCResolveDialog(m_items, m_url);
+-    // d->show(getInfoMessages());
+-    if (d->exec() == QDialog::Rejected) {
+-        return false;
++    findClipsOnMinux();
++    QList<DocumentResource> items(m_items.cbegin(), m_items.cend());
++    if (std::any_of(items.cbegin(), items.cend(), [](const DocumentResource &item) { return item.status != MissingStatus::Fixed; })) {
++        DCResolveDialog *d = new DCResolveDialog(m_items, m_url);
++        // d->show(getInfoMessages());
++        if (d->exec() == QDialog::Rejected) {
++            return false;
++        }
++        items = d->getItems();
+     }
+ 
+-    QList<DocumentResource> items = d->getItems();
+-
+     QDomNodeList producers = m_doc.elementsByTagName(QStringLiteral("producer"));
+     QDomNodeList chains = m_doc.elementsByTagName(QStringLiteral("chain"));
+ 
+diff --git a/src/doc/documentchecker.h b/src/doc/documentchecker.h
+index 041ca26..e1e98a8 100644
+--- a/src/doc/documentchecker.h
++++ b/src/doc/documentchecker.h
+@@ -85,6 +85,9 @@ private:
+ 
+     QString ensureAbsolutePath(QString filepath);
+ 
++    /** @brief Asks for the folder with the clips that are missing, and looks for them there */
++    void findClipsOnMinux();
++
+     /** @brief Returns list of transitions ids / tag containing luma files */
+     const QMap<QString, QString> getLumaPairs() const;
+     /** @brief Returns list of filters ids / tag containing asset files */
+diff --git a/src/doc/kdenlivedoc.cpp b/src/doc/kdenlivedoc.cpp
+index 0423376..e9ec1de 100644
+--- a/src/doc/kdenlivedoc.cpp
++++ b/src/doc/kdenlivedoc.cpp
+@@ -52,6 +52,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+ #include <QJsonArray>
+ #include <QJsonObject>
+ #include <QSaveFile>
++#include "utils/minuxpicker.h"
+ #include <QScopeGuard>
+ #include <QStandardPaths>
+ #include <QUndoGroup>
+@@ -742,7 +743,7 @@ bool KdenliveDoc::saveSceneList(const QString &path, const QString &scene, bool
+ 
+     // Backup current version
+     backupLastSavedVersion(path);
+-    if (m_documentOpenStatus != CleanProject && saveOverExistingFile) {
++    if (m_documentOpenStatus != CleanProject && saveOverExistingFile && !isPickedFile(path)) {
+         // create visible backup file and warn user
+         QString baseFile = path.section(QStringLiteral(".kdenlive"), 0, 0);
+         int ct = 0;
+diff --git a/src/glaxnimatelauncher.cpp b/src/glaxnimatelauncher.cpp
+index f495553..2025dc4 100644
+--- a/src/glaxnimatelauncher.cpp
++++ b/src/glaxnimatelauncher.cpp
+@@ -18,9 +18,6 @@
+ #include <KConfigDialog>
+ #include <KMessageBox>
+ #include <KUrlRequesterDialog>
+-#include <QLocalServer>
+-#include <QLocalSocket>
+-#include <QSharedMemory>
+ 
+ bool GlaxnimateLauncher::checkInstalled()
+ {
+@@ -46,15 +43,6 @@ GlaxnimateLauncher &GlaxnimateLauncher::instance()
+     return instance;
+ }
+ 
+-void GlaxnimateLauncher::reset()
+-{
+-    if (m_stream && m_socket && m_stream && QLocalSocket::ConnectedState == m_socket->state()) {
+-        *m_stream << QStringLiteral("clear");
+-        m_socket->flush();
+-    }
+-    m_parent.reset();
+-}
+-
+ void GlaxnimateLauncher::openFile(const QString &filename)
+ {
+     QString error = pCore->openExternalApp(KdenliveSettings::glaxnimatePath(), {filename}, ClipType::Animation);
+@@ -69,191 +57,6 @@ void GlaxnimateLauncher::openClip(int clipId)
+     if (!checkInstalled()) {
+         return;
+     }
+-    if ((m_server && m_socket && m_stream && QLocalSocket::ConnectedState == m_socket->state()) || (m_parent && m_parent->m_clipId != -1)) {
+-        // There is already an open connection, it is only supported to send the background to one Glaxnimate instance at the time
+-        // Open the clip without sending the background
+-        openFile(pCore->projectItemModel()->getClipByBinID(pCore->window()->getCurrentTimeline()->model()->getClipBinId(clipId))->clipUrl());
+-        return;
+-    }
+-    m_parent.reset(new ParentResources);
+-
+-    m_parent->m_binClip = pCore->projectItemModel()->getClipByBinID(pCore->window()->getCurrentTimeline()->model()->getClipBinId(clipId));
+-    if (m_parent->m_binClip->clipType() != ClipType::Animation) {
+-        pCore->displayMessage(i18n("Item is not an animation clip"), ErrorMessage, 500);
+-        return;
+-    }
+-
+-    QString filename = m_parent->m_binClip->clipUrl();
+-    m_parent->m_clipId = clipId;
+-    m_server.reset(new QLocalServer);
+-    connect(m_server.get(), &QLocalServer::newConnection, this, &GlaxnimateLauncher::onConnect);
+-    QString name = QStringLiteral("kdenlive-%1").arg(QCoreApplication::applicationPid());
+-    QStringList args = {"--ipc", name, filename};
+-    /*QProcess childProcess;
+-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+-    env.remove("LC_ALL");
+-    childProcess.setProcessEnvironment(env);*/
+-    QString error;
+-    if (!m_server->listen(name)) {
+-        qDebug() << "failed to start the IPC server:" << m_server->errorString();
+-        m_server.reset();
+-        args.clear();
+-        args << filename;
+-        qDebug() << "Run without --ipc";
+-        error = pCore->openExternalApp(KdenliveSettings::glaxnimatePath(), args, ClipType::Animation);
+-        if (error.isEmpty()) {
+-            m_sharedMemory.reset(new QSharedMemory(name));
+-            return;
+-        }
+-    } else {
+-        if (pCore->openExternalApp(KdenliveSettings::glaxnimatePath(), args, ClipType::Animation).isEmpty()) {
+-            m_sharedMemory.reset(new QSharedMemory(name));
+-            return;
+-        } else {
+-            // This glaxnimate executable may not support --ipc
+-            // XXX startDetached is not failing in this case, need something better
+-            qDebug() << "Failed to start glaxnimate with the --ipc, trying without now";
+-            m_server.reset();
+-            args.clear();
+-            args << filename;
+-            qDebug() << "Run without --ipc";
+-            error = pCore->openExternalApp(KdenliveSettings::glaxnimatePath(), args, ClipType::Animation);
+-        }
+-    }
+-    if (!error.isEmpty()) {
+-        KMessageBox::detailedError(QApplication::activeWindow(), i18n("Failed to launch Glaxnimate application"), error);
+-        return;
+-    }
+-}
+-
+-void GlaxnimateLauncher::onConnect()
+-{
+-    m_socket = m_server->nextPendingConnection();
+-    connect(m_socket, &QLocalSocket::readyRead, this, &GlaxnimateLauncher::onReadyRead);
+-    connect(m_socket, &QLocalSocket::errorOccurred, this, &GlaxnimateLauncher::onSocketError);
+-    connect(m_socket, &QLocalSocket::disconnected, this, &GlaxnimateLauncher::onDisconnect);
+-    m_stream.reset(new QDataStream(m_socket));
+-    m_stream->setVersion(QDataStream::Qt_5_15);
+-    *m_stream << QStringLiteral("hello");
+-    m_socket->flush();
+-    m_server->close();
+-    m_isProtocolValid = false;
+-}
+-
+-void GlaxnimateLauncher::onReadyRead()
+-{
+-    if (!m_isProtocolValid) {
+-        QString message;
+-        *m_stream >> message;
+-        qDebug() << message;
+-        if (message.startsWith("version ") && message != "version 1") {
+-            *m_stream << QStringLiteral("bye");
+-            m_socket->flush();
+-            m_server->close();
+-        } else {
+-            m_isProtocolValid = true;
+-        }
+-    }
+-    if (m_isProtocolValid) {
+-        qreal time = -1.0;
+-        for (int i = 0; i < 1000 && !m_stream->atEnd(); i++) {
+-            *m_stream >> time;
+-        }
+-
+-        // Only if the frame number is different
+-        int frameNum = pCore->window()->getCurrentTimeline()->model()->getClipPosition(m_parent->m_clipId) + time -
+-                       pCore->window()->getCurrentTimeline()->model()->getClipIn(m_parent->m_clipId);
+-        if (frameNum != m_parent->m_frameNum) {
+-            qDebug() << "glaxnimate time =" << time << "=> Kdenlive frameNum =" << frameNum;
+-
+-            // Get the image from MLT
+-            pCore->window()->getCurrentTimeline()->model()->producer().get()->seek(frameNum);
+-            QList<int> clips = m_parent->m_binClip->timelineInstances();
+-            // Temporarily hide this title clip in timeline so that it does not appear when requesting background frame
+-            pCore->temporaryUnplug(clips, true);
+-            std::unique_ptr<Mlt::Frame> frame(pCore->window()->getCurrentTimeline()->model()->producer().get()->get_frame());
+-            QImage temp = KThumb::getFrame(frame.get(), pCore->getCurrentFrameSize().width(), pCore->getCurrentFrameSize().height());
+-            pCore->temporaryUnplug(clips, false);
+-            if (copyToShared(temp)) {
+-                m_parent->m_frameNum = frameNum;
+-            }
+-        }
+-    }
+-}
+-
+-void GlaxnimateLauncher::onSocketError(QLocalSocket::LocalSocketError socketError)
+-{
+-    switch (socketError) {
+-    case QLocalSocket::PeerClosedError:
+-        qDebug() << "Glaxnimate closed the connection";
+-        m_parent->m_clipId = -1;
+-        m_stream.reset();
+-        m_sharedMemory.reset();
+-        break;
+-    default:
+-        qDebug() << "Glaxnimate IPC error:" << m_socket->errorString();
+-    }
+-}
+-
+-void GlaxnimateLauncher::onDisconnect()
+-{
+-    qDebug() << "Glaxnimate disconnected";
+-    m_parent->m_clipId = -1;
+-    m_stream.reset();
+-    m_sharedMemory.reset();
+-}
+-
+-bool GlaxnimateLauncher::copyToShared(const QImage &image)
+-{
+-    if (!m_sharedMemory) {
+-        return false;
+-    }
+-    qint32 sizeInBytes = image.sizeInBytes() + 4 * sizeof(qint32);
+-    if (sizeInBytes > m_sharedMemory->size()) {
+-        if (m_sharedMemory->isAttached()) {
+-            m_sharedMemory->lock();
+-            m_sharedMemory->detach();
+-            m_sharedMemory->unlock();
+-        }
+-        // over-allocate to avoid recreating
+-        if (!m_sharedMemory->create(sizeInBytes)) {
+-            qDebug() << m_sharedMemory->errorString();
+-            return false;
+-        }
+-    }
+-    if (m_sharedMemory->isAttached()) {
+-        m_sharedMemory->lock();
+-
+-        uchar *to = (uchar *)m_sharedMemory->data();
+-        // Write the width of the image and move the pointer forward
+-        qint32 width = image.width();
+-        ::memcpy(to, &width, sizeof(width));
+-        to += sizeof(width);
+-
+-        // Write the height of the image and move the pointer forward
+-        qint32 height = image.height();
+-        ::memcpy(to, &height, sizeof(height));
+-        to += sizeof(height);
+-
+-        // Write the image format of the image and move the pointer forward
+-        qint32 imageFormat = image.format();
+-        ::memcpy(to, &imageFormat, sizeof(imageFormat));
+-        to += sizeof(imageFormat);
+-
+-        // Write the bytes per line of the image and move the pointer forward
+-        qint32 bytesPerLine = image.bytesPerLine();
+-        ::memcpy(to, &bytesPerLine, sizeof(bytesPerLine));
+-        to += sizeof(bytesPerLine);
+-
+-        // Write the raw data of the image and move the pointer forward
+-        ::memcpy(to, image.constBits(), image.sizeInBytes());
+-
+-        m_sharedMemory->unlock();
+-        if (m_stream && m_socket) {
+-            *m_stream << QStringLiteral("redraw");
+-            m_socket->flush();
+-        }
+-        return true;
+-    }
+-    return false;
++    // Glaxnimate gets the picture behind the clip through shared memory, which Qt doesn't have on Minux.
++    openFile(pCore->projectItemModel()->getClipByBinID(pCore->window()->getCurrentTimeline()->model()->getClipBinId(clipId))->clipUrl());
+ }
+diff --git a/src/glaxnimatelauncher.h b/src/glaxnimatelauncher.h
+index 1fdb6aa..d99278c 100644
+--- a/src/glaxnimatelauncher.h
++++ b/src/glaxnimatelauncher.h
+@@ -7,47 +7,15 @@
+ 
+ #pragma once
+ 
+-#include <QLocalServer>
+-#include <QLocalSocket>
+ #include <QObject>
+-#include <QPoint>
+-#include <QSharedMemory>
+-#include <mlt++/MltProducer.h>
+-
+-class ProjectClip;
+ 
+ class GlaxnimateLauncher : public QObject
+ {
+     Q_OBJECT
+ 
+-    class ParentResources
+-    {
+-    public:
+-        std::shared_ptr<ProjectClip> m_binClip;
+-        int m_frameNum = -1;
+-        int m_clipId = -1;
+-    };
+-
+ public:
+     static GlaxnimateLauncher &instance();
+     bool checkInstalled();
+     void openFile(const QString &url);
+     void openClip(int clipId);
+-
+-private:
+-    std::unique_ptr<ParentResources> m_parent;
+-    std::unique_ptr<QDataStream> m_stream;
+-    std::unique_ptr<QLocalServer> m_server;
+-    std::unique_ptr<QSharedMemory> m_sharedMemory;
+-    bool m_isProtocolValid = false;
+-    QLocalSocket *m_socket;
+-
+-    bool copyToShared(const QImage &image);
+-    void reset();
+-
+-private Q_SLOTS:
+-    void onConnect();
+-    void onReadyRead();
+-    void onSocketError(QLocalSocket::LocalSocketError socketError);
+-    void onDisconnect();
+ };
+diff --git a/src/main.cpp b/src/main.cpp
+index 41e98e9..45aa9f0 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -15,6 +15,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+ #include "kdenlivesettings.h"
+ // Required for MacOS definition of MLT_LC_NAME
+ #include "lib/localeHandling.h"
++#include "render/minuxrender.h"
+ #include "render/renderrequest.h"
+ #include <config-kdenlive.h>
+ #include <project/projectmanager.h>
+@@ -234,8 +235,8 @@ int main(int argc, char *argv[])
+ #elif defined(Q_OS_MACOS)
+     QQuickWindow::setGraphicsApi(QSGRendererInterface::Metal);
+ #else
+-    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+-    QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL, true);
++    // Programs on Minux have no graphics card
++    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+ #endif
+ 
+     // Block MLT Qt5 module to prevent crashes
+@@ -245,7 +246,16 @@ int main(int argc, char *argv[])
+     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::RoundPreferFloor);
+ #endif
+     // TODO: is it a good option ?
+-    QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts, true);
++    // QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts, true);
++
++    // Where the hatpak has MLT's profiles, presets and lumas
++    qputenv("MLT_DATA", "/app/share/mlt-7");
++
++    // Files in /tmp can't replace each other on Minux, and are in memory. The home is only this program's.
++    const QString temporary = QDir::homePath() + QStringLiteral("/.cache/kdenlive-temporary");
++    if (QDir().mkpath(temporary)) {
++        qputenv("TMPDIR", QFile::encodeName(temporary));
++    }
+ 
+     // trigger initialisation of proper icon theme
+     KIconTheme::initTheme();
+@@ -323,7 +333,7 @@ int main(int argc, char *argv[])
+     aboutData.addComponent(i18n("FFmpeg"), i18n("A complete, cross-platform solution to record, convert and stream audio and video."),
+                            QString::fromLocal8Bit(av_version_info()), QStringLiteral("https://ffmpeg.org"));
+ 
+-    aboutData.setDesktopFileName(QStringLiteral("org.kde.kdenlive"));
++    aboutData.setDesktopFileName(QStringLiteral("hatpak-kdenlive"));
+ 
+     // Set application data
+     KAboutData::setApplicationData(aboutData);
+@@ -502,20 +512,11 @@ int main(int argc, char *argv[])
+                 argsJob << "--debug";
+             }
+             qDebug() << "* CREATED JOB WITH ARGS: " << argsJob;
+-            qDebug() << "starting kdenlive_render process using: " << KdenliveSettings::kdenliverendererpath();
+-            if (!parser.isSet(exitOption)) {
+-                if (QProcess::execute(KdenliveSettings::kdenliverendererpath(), argsJob) != EXIT_SUCCESS) {
+-                    exitCode = EXIT_FAILURE;
+-                    break;
+-                }
+-            } else {
+-                if (!QProcess::startDetached(KdenliveSettings::kdenliverendererpath(), argsJob)) {
+-                    qCritical() << "Error starting render job" << argsJob;
+-                    exitCode = EXIT_FAILURE;
+-                    break;
+-                } else {
+-                    KNotification::event(QStringLiteral("RenderStarted"), i18n("Rendering %1 started", job.outputPath), QPixmap());
+-                }
++            const std::atomic_bool stop{false};
++            if (MinuxRender::deliver(job.playlistPath, stop, [](int percent, int frame) { qInfo() << "Rendering" << percent << "%, frame" << frame; }) != 0) {
++                qCritical() << "Error rendering" << job.outputPath;
++                exitCode = EXIT_FAILURE;
++                break;
+             }
+         }
+         /*QMapIterator<QString, QString> i(rendermanager->m_renderFiles);
+@@ -536,11 +537,6 @@ int main(int argc, char *argv[])
+     _wputenv_s(L"PATH", path.toStdWString().c_str());
+ #endif
+ 
+-    if (QQuickWindow::graphicsApi() == QSGRendererInterface::Vulkan) {
+-        qWarning() << "::: Detected QML VULKAN backend, switching to OpenGL...";
+-        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+-    }
+-
+ #ifndef NODBUS
+     // Init DBus services
+     KDBusService programDBusService;
+diff --git a/src/mainwindow.cpp b/src/mainwindow.cpp
+index 5c7ac23..34c5076 100644
+--- a/src/mainwindow.cpp
++++ b/src/mainwindow.cpp
+@@ -1704,14 +1704,6 @@ void MainWindow::setupActions()
+     m_loopClip->setEnabled(false);
+ 
+     addAction(QStringLiteral("transcode_clip"), i18n("Transcode Clips…"), this, SLOT(slotTranscodeClip()), QIcon::fromTheme(QStringLiteral("edit-copy")));
+-    QAction *exportAction = new QAction(QIcon::fromTheme(QStringLiteral("document-export")), i18n("OpenTimelineIO E&xport…"), this);
+-    m_otioExport = new OtioExport(this);
+-    connect(exportAction, &QAction::triggered, m_otioExport, &OtioExport::slotExport);
+-    addAction(QStringLiteral("export_project"), exportAction);
+-    QAction *importAction = new QAction(QIcon::fromTheme(QStringLiteral("document-import")), i18n("OpenTimelineIO &Import…"), this);
+-    m_otioImport = new OtioImport(this);
+-    connect(importAction, &QAction::triggered, m_otioImport, &OtioImport::slotImport);
+-    addAction(QStringLiteral("import_project"), importAction);
+ 
+     addAction(QStringLiteral("archive_project"), i18n("Archive Project…"), this, SLOT(slotArchiveProject()),
+               QIcon::fromTheme(QStringLiteral("document-save-all")));
+@@ -2362,29 +2354,12 @@ bool MainWindow::readOptions()
+     }
+     bool firstRun = false;
+     KConfigGroup initialGroup(config, "version");
+-    if (!initialGroup.exists() || KdenliveSettings::sdlAudioBackend().isEmpty() || KdenliveSettings::kdenliverendererpath().isEmpty()) {
++    if (!initialGroup.exists() || KdenliveSettings::sdlAudioBackend().isEmpty()) {
+         // First run, check if user is on a KDE Desktop
+         firstRun = true;
+         // Define default video location for first run
+         KRecentDirs::add(QStringLiteral(":KdenliveClipFolder"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation));
+         KRecentDirs::add(QStringLiteral(":KdenliveProjectsFolder"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation));
+-
+-        // this is our first run, show Wizard
+-        QPointer<Wizard> w = new Wizard(true);
+-        if (w->exec() == QDialog::Accepted && w->isOk()) {
+-            w->adjustSettings();
+-            delete w;
+-        } else {
+-            delete w;
+-            ::exit(1);
+-        }
+-    } else if (!KdenliveSettings::ffmpegpath().isEmpty() && !QFile::exists(KdenliveSettings::ffmpegpath())) {
+-        // Invalid entry for FFmpeg, check system
+-        QPointer<Wizard> w = new Wizard(true);
+-        if (w->exec() == QDialog::Accepted && w->isOk()) {
+-            w->adjustSettings();
+-        }
+-        delete w;
+     }
+     if (firstRun) {
+         if (TransitionsRepository::get()->exists(QStringLiteral("qtblend")) && TransitionsRepository::get()->getVersion(QStringLiteral("qtblend")) > 200) {
+diff --git a/src/mainwindow.h b/src/mainwindow.h
+index 6da9a5a..d181f72 100644
+--- a/src/mainwindow.h
++++ b/src/mainwindow.h
+@@ -37,8 +37,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+ #include "bin/bin.h"
+ #include "definitions.h"
+ #include "jobs/abstracttask.h"
+-#include "otio/otioexport.h"
+-#include "otio/otioimport.h"
+ #include "powermanagementinterface.h"
+ #include "statusbarmessagelabel.h"
+ 
+@@ -245,8 +243,6 @@ private:
+     /** @brief Update the audio thumbnails action icon based on current zoom and toggle state */
+     void updateAudioWaveformActionIcon();
+ 
+-    OtioExport *m_otioExport{nullptr};
+-    OtioImport *m_otioImport{nullptr};
+     KColorSchemeManager *m_colorschemes;
+     ScopeManager *m_scopesManager{nullptr};
+     KDDockWidgets::QtWidgets::MainWindow *mainDockWindow;
+diff --git a/src/mltconnection.cpp b/src/mltconnection.cpp
+index 739ec34..3d558ef 100644
+--- a/src/mltconnection.cpp
++++ b/src/mltconnection.cpp
+@@ -221,115 +221,9 @@ QString MltConnection::locateMltProfilePath(const QString &libName, const QStrin
+ 
+ QString MltConnection::locateMeltExe(const QString &profilePath)
+ {
+-    QString appName;
+-#if (defined(Q_OS_WIN) || defined(Q_OS_MAC))
+-    appName = QStringLiteral("melt");
+-#else
+-    appName = QStringLiteral("melt-7");
+-#endif
+-
+-#ifdef Q_OS_WIN
+-    QString exeSuffix = ".exe";
+-#else
+-    QString exeSuffix = "";
+-#endif
+-
+-    QString meltPath;
+-    if (qEnvironmentVariableIsSet("MLT_PREFIX")) {
+-        meltPath = qgetenv("MLT_PREFIX") + QStringLiteral("/bin/%1").arg(appName) + exeSuffix;
+-        qDebug() << "Checking path constructed from $MLT_PREFIX/bin/:" << meltPath;
+-    } else {
+-        qDebug() << "MLT_PREFIX envvar is not set, continue";
+-    }
+-
+-    if (QFile::exists(meltPath)) {
+-        qDebug() << "Found melt executable" << meltPath;
+-        return meltPath;
+-    }
+-
+-#ifdef Q_OS_MAC
+-    if (qEnvironmentVariableIsSet("MLT_PREFIX")) {
+-        meltPath = qgetenv("MLT_PREFIX") + QStringLiteral("/MacOS/%1").arg(appName);
+-        qDebug() << "Checking path constructed from $MLT_PREFIX/MacOS/:" << meltPath;
+-    } else {
+-        qDebug() << "MLT_PREFIX envvar is not set, continue";
+-    }
+-
+-    if (QFile::exists(meltPath)) {
+-        qDebug() << "Found melt executable" << meltPath;
+-        return meltPath;
+-    }
+-#endif
+-
+-#if (!(defined(Q_OS_WIN) || defined(Q_OS_MAC)))
+-    // stored setting should not be considered on windows as MLT is distributed with each new Kdenlive version
+-    meltPath = KdenliveSettings::meltpath();
+-    qDebug() << "Checking path restored from KdenliveSettings::meltpath():" << meltPath;
+-
+-    if (QFile::exists(meltPath)) {
+-        qDebug() << "Found melt executable" << meltPath;
+-        return meltPath;
+-    }
+-#endif
+-
+-    if (!profilePath.isEmpty()) {
+-        meltPath = QDir::cleanPath(profilePath + QStringLiteral("/../../../bin/%1").arg(appName)) + exeSuffix;
+-        qDebug() << "Checking path relative to profile location (" << profilePath << ") ./../../../bin/: " << meltPath;
+-    }
+-
+-    if (QFile::exists(meltPath)) {
+-        qDebug() << "Found melt executable" << meltPath;
+-        return meltPath;
+-    }
+-
+-#ifdef Q_OS_MAC
+-    if (!profilePath.isEmpty()) {
+-        meltPath = QDir::cleanPath(profilePath + QStringLiteral("/../../../MacOS/%1").arg(appName));
+-        qDebug() << "Checking path relative to profile location (" << profilePath << ") ./../../../MacOS/: " << meltPath;
+-    }
+-#endif
+-
+-    if (QFile::exists(meltPath)) {
+-        qDebug() << "Found melt executable" << meltPath;
+-        return meltPath;
+-    }
+-
+-    meltPath = QStandardPaths::findExecutable(appName);
+-    qDebug() << "Checking path from QStandardPaths::findExecutable" << appName << ": " << meltPath;
+-
+-    if (QFile::exists(meltPath)) {
+-        qDebug() << "Found melt executable" << meltPath;
+-        return meltPath;
+-    }
+-
+-    meltPath = QStandardPaths::findExecutable("mlt-melt");
+-    qDebug() << "Checking path from QStandardPaths::findExecutable \"mlt-melt\": " << meltPath;
+-
+-    if (QFile::exists(meltPath)) {
+-        qDebug() << "Found melt executable" << meltPath;
+-        return meltPath;
+-    }
+-
+-    qWarning() << appName << "executable was not found!";
+-
+-    if (qEnvironmentVariableIsSet("MLT_TESTS")) {
+-        qWarning() << "Stop here, not asking user for melt path, because we are in a test environment";
+-        return meltPath;
+-    }
+-
+-    // Cannot find the MLT melt renderer, ask for location
+-    QScopedPointer<KUrlRequesterDialog> getUrl(
+-        new KUrlRequesterDialog(QUrl(), i18n("Cannot find the melt program required for rendering (part of MLT)"), pCore->window()));
+-    if (getUrl->exec() == QDialog::Rejected) {
+-        ::exit(0);
+-    } else {
+-        meltPath = getUrl->selectedUrl().toLocalFile();
+-        if (meltPath.isEmpty()) {
+-            ::exit(0);
+-        } else {
+-            return meltPath;
+-        }
+-    }
++    Q_UNUSED(profilePath)
++    // On Minux, Kdenlive does that program's work itself, see MinuxRender.
++    return QStringLiteral("melt-7");
+ }
+ 
+ void MltConnection::locateMeltAndProfilesPath(const QString &mltPath)
+diff --git a/src/monitor/CMakeLists.txt b/src/monitor/CMakeLists.txt
+index 3f8e5bd..2341b5a 100644
+--- a/src/monitor/CMakeLists.txt
++++ b/src/monitor/CMakeLists.txt
+@@ -17,7 +17,7 @@ elseif (WIN32)
+ else()
+     list(APPEND kdenlive_SRCS
+         monitor/videowidget.cpp
+-        monitor/openglvideowidget.cpp
++        monitor/softwarevideowidget.cpp
+     )
+ endif()
+ 
+diff --git a/src/monitor/monitor.cpp b/src/monitor/monitor.cpp
+index 50092f9..2992889 100644
+--- a/src/monitor/monitor.cpp
++++ b/src/monitor/monitor.cpp
+@@ -9,6 +9,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+ #include "bin/projectclip.h"
+ #include "capture/mediacapture.h"
+ #include "core.h"
++#include "utils/minuxpicker.h"
+ #include "dialogs/markerdialog.h"
+ #include "dialogs/profilesdialog.h"
+ #include "doc/kdenlivedoc.h"
+@@ -27,7 +28,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+ #include "metalvideowidget.h"
+ #else
+ // Linux
+-#include "openglvideowidget.h"
++#include "softwarevideowidget.h"
+ #endif
+ 
+ #include "bin/model/markersortmodel.h"
+@@ -47,7 +48,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+ #include <KActionMenu>
+ #include <KColorScheme>
+ #include <KDualAction>
+-#include <KFileWidget>
+ #include <KMessageBox>
+ #include <KMessageWidget>
+ #include <KRecentDirs>
+@@ -145,14 +145,13 @@ Monitor::Monitor(Kdenlive::MonitorId id, MonitorManager *manager, QWidget *paren
+ #elif defined(Q_OS_MACOS)
+     m_glMonitor = new MetalVideoWidget(id, this);
+ #else
+-    m_glMonitor = new OpenGLVideoWidget(id, this);
++    m_glMonitor = new SoftwareVideoWidget(id, this);
+ #endif
+     //  The m_glMonitor quickWindow() can be destroyed on undock with some graphics interface (Windows/Mac), so reconnect on destroy
+     auto rebuildViewConnection = [this](bool restoreVars) {
+-        connect(m_glMonitor->quickWindow(), &QQuickWindow::sceneGraphInitialized, m_glMonitor, &VideoWidget::initialize, Qt::DirectConnection);
+         connect(m_glMonitor->quickWindow(), &QQuickWindow::beforeRendering, m_glMonitor, &VideoWidget::beforeRendering, Qt::DirectConnection);
+         connect(m_glMonitor->quickWindow(), &QQuickWindow::beforeRenderPassRecording, m_glMonitor, &VideoWidget::renderVideo, Qt::DirectConnection);
+-        m_glMonitor->setClearColor(KdenliveSettings::window_background());
++        m_glMonitor->setClearColor(Qt::transparent);
+         // Enforce geometry recalculation
+         m_glMonitor->refreshZoom = true;
+         if (restoreVars) {
+@@ -1223,7 +1222,7 @@ void Monitor::createFullscreenMirror()
+ #elif defined(Q_OS_MACOS)
+     m_monitorMirror = new MetalVideoWidget(m_id, m_fullscreenWindow);
+ #else
+-    m_monitorMirror = new OpenGLVideoWidget(m_id, nullptr);
++    m_monitorMirror = new SoftwareVideoWidget(m_id, nullptr);
+ #endif
+ 
+     connect(m_monitorMirror, &VideoWidget::switchFullScreen, this, &Monitor::slotSwitchFullScreen);
+@@ -1240,10 +1239,9 @@ void Monitor::createFullscreenMirror()
+     });
+ 
+     auto rebuildViewConnection = [this]() {
+-        connect(m_monitorMirror->quickWindow(), &QQuickWindow::sceneGraphInitialized, m_monitorMirror, &VideoWidget::initialize, Qt::DirectConnection);
+         connect(m_monitorMirror->quickWindow(), &QQuickWindow::beforeRendering, m_monitorMirror, &VideoWidget::beforeRendering, Qt::DirectConnection);
+         connect(m_monitorMirror->quickWindow(), &QQuickWindow::beforeRenderPassRecording, m_monitorMirror, &VideoWidget::renderVideo, Qt::DirectConnection);
+-        m_monitorMirror->setClearColor(KdenliveSettings::window_background());
++        m_monitorMirror->setClearColor(Qt::transparent);
+         // Enforce geometry recalculation
+         m_monitorMirror->refreshZoom = true;
+         m_monitorMirror->resetAspect();
+@@ -1544,48 +1542,15 @@ void Monitor::slotExtractCurrentFrame(QString frameName, bool addToProject, bool
+     if (framesFolder.isEmpty()) {
+         framesFolder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+     }
+-    QScopedPointer<QDialog> dlg(new QDialog(this));
+-    QScopedPointer<KFileWidget> fileWidget(new KFileWidget(QUrl::fromLocalFile(framesFolder), dlg.data()));
+-    dlg->setWindowTitle(addToProject ? i18nc("@title:window", "Save Image to Project") : i18nc("@title:window", "Save Image"));
+-    auto *layout = new QVBoxLayout;
+-    layout->addWidget(fileWidget.data());
+-    QCheckBox *b = nullptr;
++    // Minux's file picker has no place for this question
++    bool otherSize = false;
+     if (m_id == Kdenlive::ClipMonitor && m_controller && m_controller->clipType() != ClipType::Text) {
+-        QSize fSize = m_controller->getFrameSize();
+-        if (fSize != pCore->getCurrentFrameSize()) {
+-            b = new QCheckBox(i18n("Export image using source resolution"), dlg.data());
+-            b->setChecked(KdenliveSettings::exportframe_usingsourceres());
+-            fileWidget->setCustomWidget(b);
+-        }
+-    }
+-    fileWidget->setConfirmOverwrite(true);
+-    fileWidget->okButton()->show();
+-    fileWidget->cancelButton()->show();
+-    QObject::connect(fileWidget->okButton(), &QPushButton::clicked, fileWidget.data(), &KFileWidget::slotOk);
+-    QObject::connect(fileWidget.data(), &KFileWidget::accepted, fileWidget.data(), &KFileWidget::accept);
+-    QObject::connect(fileWidget.data(), &KFileWidget::accepted, dlg.data(), &QDialog::accept);
+-    QObject::connect(fileWidget->cancelButton(), &QPushButton::clicked, dlg.data(), &QDialog::reject);
+-    dlg->setLayout(layout);
+-    fileWidget->setFilters({KFileFilter::fromMimeType(QStringLiteral("image/png"))});
+-    fileWidget->setMode(KFile::File | KFile::LocalOnly);
+-    fileWidget->setOperationMode(KFileWidget::Saving);
+-    QUrl relativeUrl;
+-    relativeUrl.setPath(frameName);
+-    fileWidget->setSelectedUrl(relativeUrl);
+-    KSharedConfig::Ptr conf = KSharedConfig::openConfig();
+-    dlg->winId(); // Make sure window gets created before getting the handle
+-    QWindow *handle = dlg->windowHandle();
+-    if ((handle != nullptr) && conf->hasGroup("FileDialogSize")) {
+-        KWindowConfig::restoreWindowSize(handle, conf->group("FileDialogSize"));
+-        dlg->resize(handle->size());
+-    }
+-    if (dlg->exec() == QDialog::Accepted) {
+-        QString selectedFile = fileWidget->selectedFile();
+-        bool useSourceResolution = b != nullptr && b->isChecked();
++        otherSize = m_controller->getFrameSize() != pCore->getCurrentFrameSize();
++    }
++    {
++        const QString selectedFile = askMinux(this, [frameName]() { return minux_picker_save_document(QFile::encodeName(frameName).constData()); });
++        bool useSourceResolution = otherSize && KdenliveSettings::exportframe_usingsourceres();
+         if (!selectedFile.isEmpty()) {
+-            if (b != nullptr) {
+-                KdenliveSettings::setExportframe_usingsourceres(useSourceResolution);
+-            }
+             KRecentDirs::add(QStringLiteral(":KdenliveFramesFolder"), QUrl::fromLocalFile(selectedFile).adjusted(QUrl::RemoveFilename).toLocalFile());
+             // check if we are using a proxy
+             if ((m_controller != nullptr) && !m_controller->getProducerProperty(QStringLiteral("kdenlive:proxy")).isEmpty() &&
+@@ -3238,7 +3203,7 @@ void Monitor::purgeCache()
+ 
+ void Monitor::updateBgColor()
+ {
+-    m_glMonitor->setClearColor(KdenliveSettings::window_background());
++    m_glMonitor->update();
+ }
+ 
+ MonitorProxy *Monitor::getControllerProxy()
+diff --git a/src/monitor/softwarevideowidget.cpp b/src/monitor/softwarevideowidget.cpp
+new file mode 100644
+index 0000000..a40206f
+--- /dev/null
++++ b/src/monitor/softwarevideowidget.cpp
+@@ -0,0 +1,53 @@
++/*
++    SPDX-FileCopyrightText: 2026 The Minux contributors
++    SPDX-License-Identifier: GPL-3.0-or-later
++*/
++
++#include "softwarevideowidget.h"
++#include "kdenlivesettings.h"
++
++#include <QPainter>
++#include <mlt++/MltProducer.h>
++
++SoftwareVideoWidget::SoftwareVideoWidget(int id, QObject *parent)
++    : VideoWidget{id, parent}
++{
++    // There is no context of a graphics card to wait for.
++    initialize();
++}
++
++void SoftwareVideoWidget::onFrameDisplayed(const SharedFrame &frame)
++{
++    VideoWidget::onFrameDisplayed(frame);
++    // The scene only updates what changed in it, and it doesn't know about the video.
++    update();
++    if (m_sendFrame && m_analyseSem.tryAcquire(1)) {
++        const uint8_t *image = frame.get_image(mlt_image_rgba);
++        if (image) {
++            Q_EMIT analyseFrame(QImage(image, frame.get_image_width(), frame.get_image_height(), QImage::Format_RGBA8888).copy());
++        } else {
++            m_analyseSem.release();
++        }
++        m_sendFrame = false;
++    }
++}
++
++void SoftwareVideoWidget::paintEvent(QPaintEvent *event)
++{
++    {
++        QPainter painter(this);
++        painter.fillRect(event->rect(), KdenliveSettings::window_background());
++        QMutexLocker lock(&m_mutex);
++        const uint8_t *image = m_sharedFrame.is_valid() ? m_sharedFrame.get_image(mlt_image_rgba) : nullptr;
++        if (image) {
++            const QImage frame(image, m_sharedFrame.get_image_width(), m_sharedFrame.get_image_height(), QImage::Format_RGBX8888);
++            QRectF target(QPointF(), m_rect.size() * zoom());
++            target.moveCenter(QPointF(width() / 2., (height() - m_displayRulerHeight) / 2.) + m_monitorOffset - offset());
++            // Smooth scaling is slow, and nobody sees the difference while the video plays.
++            const bool isPlaying = m_producer && !qFuzzyIsNull(m_producer->get_speed());
++            painter.setRenderHint(QPainter::SmoothPixmapTransform, !isPlaying && !m_nearestNeighborInterpolation);
++            painter.drawImage(target, frame);
++        }
++    }
++    VideoWidget::paintEvent(event);
++}
+diff --git a/src/monitor/softwarevideowidget.h b/src/monitor/softwarevideowidget.h
+new file mode 100644
+index 0000000..ab5b5de
+--- /dev/null
++++ b/src/monitor/softwarevideowidget.h
+@@ -0,0 +1,25 @@
++/*
++    SPDX-FileCopyrightText: 2026 The Minux contributors
++    SPDX-License-Identifier: GPL-3.0-or-later
++*/
++
++#pragma once
++
++#include "videowidget.h"
++
++/** @class SoftwareVideoWidget
++ *  @brief Shows the video without a graphics card: QPainter draws the frame below the QML scene.
++ */
++class SoftwareVideoWidget : public VideoWidget
++{
++    Q_OBJECT
++
++public:
++    explicit SoftwareVideoWidget(int id, QObject *parent = nullptr);
++
++public Q_SLOTS:
++    void onFrameDisplayed(const SharedFrame &frame) override;
++
++protected:
++    void paintEvent(QPaintEvent *event) override;
++};
+diff --git a/src/monitor/videowidget.cpp b/src/monitor/videowidget.cpp
+index bb0904a..0fe81e9 100644
+--- a/src/monitor/videowidget.cpp
++++ b/src/monitor/videowidget.cpp
+@@ -96,7 +96,7 @@ VideoWidget::VideoWidget(int id, QObject *parent)
+     qRegisterMetaType<Mlt::Frame>("Mlt::Frame");
+     qRegisterMetaType<SharedFrame>("SharedFrame");
+     setAcceptDrops(true);
+-    setClearColor(KdenliveSettings::window_background());
++    setClearColor(Qt::transparent);
+ 
+     if (m_id == Kdenlive::ClipMonitor && !(KdenliveSettings::displayClipMonitorInfo() & Monitor::InfoOverlay)) {
+         m_rulerHeight = 0;
+@@ -851,7 +851,7 @@ int VideoWidget::reconfigure()
+             }
+         } else {
+             // A & B
+-            m_consumer->set("mlt_image_format", "yuv422");
++            m_consumer->set("mlt_image_format", "rgba");
+         }
+         m_displayEvent.reset(m_consumer->listen("consumer-frame-show", this, mlt_listener(on_frame_show)));
+ 
+diff --git a/src/render/CMakeLists.txt b/src/render/CMakeLists.txt
+index f95c472..973656c 100644
+--- a/src/render/CMakeLists.txt
++++ b/src/render/CMakeLists.txt
+@@ -3,6 +3,7 @@
+ 
+ #if(NOT USE_DBUS)
+     list(APPEND kdenlive_SRCS
++      render/minuxrender.cpp
+       render/renderserver.cpp)
+ #endif()
+ 
+diff --git a/src/render/minuxrender.cpp b/src/render/minuxrender.cpp
+new file mode 100644
+index 0000000..9d40301
+--- /dev/null
++++ b/src/render/minuxrender.cpp
+@@ -0,0 +1,207 @@
++/*
++    SPDX-FileCopyrightText: 2008 Jean-Baptiste Mardelle <jb@kdenlive.org>
++    SPDX-FileCopyrightText: 2026 The Minux contributors
++    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++*/
++
++#include "minuxrender.h"
++
++#include <QDir>
++#include <QDomDocument>
++#include <QFile>
++#include <mlt++/Mlt.h>
++
++MinuxRender::MinuxRender(QObject *parent)
++    : QObject(parent)
++{
++}
++
++MinuxRender::~MinuxRender()
++{
++    if (m_thread) {
++        m_stop = true;
++        m_thread->wait();
++    }
++}
++
++void MinuxRender::start(const QStringList &arguments)
++{
++    Q_ASSERT(!m_thread);
++    m_stop = false;
++    m_thread.reset(QThread::create([this, arguments]() {
++        if (arguments.value(0) == QLatin1String("delivery")) {
++            m_exitCode = deliver(arguments.value(2), m_stop, [this](int percent, int frame) { Q_EMIT progress(percent, frame); });
++        } else {
++            m_exitCode = renderChunks(arguments);
++        }
++    }));
++    // waitForFinished() may be faster than this signal, and may even be followed by another start().
++    const int run = ++m_run;
++    connect(m_thread.get(), &QThread::finished, this, [this, run]() {
++        if (run == m_run) {
++            waitForFinished();
++        }
++    }, Qt::QueuedConnection);
++    m_thread->start();
++}
++
++void MinuxRender::waitForFinished()
++{
++    if (m_thread) {
++        m_thread->wait();
++        m_thread.reset();
++        Q_EMIT finished(m_exitCode, m_stop ? QProcess::CrashExit : QProcess::NormalExit);
++    }
++}
++
++QByteArray MinuxRender::readAllStandardError()
++{
++    QMutexLocker lock(&m_mutex);
++    return std::exchange(m_output, {});
++}
++
++void MinuxRender::say(const QByteArray &line)
++{
++    {
++        QMutexLocker lock(&m_mutex);
++        m_output += line + '\n';
++    }
++    Q_EMIT readyReadStandardError();
++}
++
++int MinuxRender::renderChunks(QStringList arguments)
++{
++    if (arguments.count() < 8) {
++        return 1;
++    }
++    // mode
++    arguments.removeFirst();
++    // Source playlist path
++    const QString playlist = arguments.takeFirst();
++    // destination - where to save result
++    const QDir baseFolder(arguments.takeFirst());
++    // chunks to render
++    const QStringList chunks = arguments.takeFirst().split(QLatin1Char(','), Qt::SkipEmptyParts);
++    // chunk size in frames
++    const int chunkSize = arguments.takeFirst().toInt();
++    // path to profile
++    Mlt::Profile profile(arguments.takeFirst().toUtf8().constData());
++    // rendered file extension
++    const QString extension = arguments.takeFirst();
++    // avformat consumer params
++    const QStringList consumerParams = arguments.takeFirst().split(QLatin1Char(' '), Qt::SkipEmptyParts);
++
++    profile.set_explicit(1);
++    Mlt::Producer prod(profile, nullptr, playlist.toUtf8().constData());
++    if (!prod.is_valid()) {
++        say("INVALID playlist: " + playlist.toUtf8());
++        return 1;
++    }
++    QList<int> frames;
++    for (const QString &chunk : chunks) {
++        const int first = chunk.section(QLatin1Char('-'), 0, 0).toInt();
++        const int last = chunk.contains(QLatin1Char('-')) ? chunk.section(QLatin1Char('-'), 1, 1).toInt() : first;
++        for (int frame = first; frame <= last; frame += chunkSize + 1) {
++            frames << frame;
++        }
++    }
++    for (int frame : std::as_const(frames)) {
++        if (m_stop) {
++            return 1;
++        }
++        say("START:" + QByteArray::number(frame));
++        const QString fileName = QStringLiteral("%1.%2").arg(frame).arg(extension);
++        // Don't overwrite an existing file
++        if (!baseFolder.exists(fileName)) {
++            std::unique_ptr<Mlt::Producer> cut(prod.cut(frame, frame + chunkSize));
++            Mlt::Consumer consumer(profile, QStringLiteral("avformat:%1").arg(baseFolder.absoluteFilePath(fileName)).toUtf8().constData());
++            if (!consumer.is_valid()) {
++                say("INVALID CONSUMER");
++                return 1;
++            }
++            for (const QString &param : consumerParams) {
++                if (param.contains(QLatin1Char('='))) {
++                    consumer.set(param.section(QLatin1Char('='), 0, 0).toUtf8().constData(), param.section(QLatin1Char('='), 1).toUtf8().constData());
++                }
++            }
++            consumer.set("terminate_on_pause", 1);
++            consumer.connect(*cut);
++            cut.reset();
++            consumer.start();
++            while (!consumer.is_stopped() && !m_stop) {
++                QThread::msleep(5);
++            }
++            consumer.stop();
++            consumer.purge();
++            mlt_consumer_connect(consumer.get_consumer(), nullptr);
++            if (m_stop) {
++                // Only half of it is there
++                QFile::remove(baseFolder.absoluteFilePath(fileName));
++                return 1;
++            }
++        }
++        say("DONE:" + QByteArray::number(frame));
++    }
++    return 0;
++}
++
++QString MinuxRender::target(const QString &playlist)
++{
++    QFile file(playlist);
++    QDomDocument doc;
++    if (!file.open(QIODevice::ReadOnly) || !doc.setContent(&file)) {
++        return {};
++    }
++    return doc.documentElement().firstChildElement(QStringLiteral("consumer")).attribute(QStringLiteral("target"));
++}
++
++static void onFatalError(mlt_properties, std::atomic_bool *failed, mlt_event_data)
++{
++    *failed = true;
++}
++
++int MinuxRender::deliver(const QString &playlist, const std::atomic_bool &stop, const std::function<void(int, int)> &progress)
++{
++    // Like melt. The playlist has the profile and the consumer in it.
++    std::atomic_bool failed{false};
++    Mlt::Profile profile;
++    Mlt::Producer producer(profile, "xml", playlist.toUtf8().constData());
++    if (!producer.is_valid()) {
++        return 1;
++    }
++    auto handle = static_cast<mlt_consumer>(producer.get_data("consumer"));
++    if (!handle) {
++        return 1;
++    }
++    Mlt::Consumer consumer(handle);
++    int in = consumer.get_int("in");
++    int out = consumer.get_int("out");
++    if (in > 0 || out > 0) {
++        if (out == 0) {
++            out = producer.get_length() - 1;
++        }
++        producer.set_in_and_out(in, out);
++        producer.seek(0);
++    }
++    consumer.connect(producer);
++    std::unique_ptr<Mlt::Event> event(consumer.listen("consumer-fatal-error", &failed, mlt_listener(onFatalError)));
++    if (consumer.start() != 0) {
++        failed = true;
++    }
++    const int length = qMax(1, producer.get_playtime());
++    int last = -1;
++    while (!failed && !stop && !consumer.is_stopped()) {
++        const int frame = consumer.position();
++        const int percent = qBound(0, int(100. * frame / length), 100);
++        if (percent > last) {
++            last = percent;
++            progress(percent, frame);
++        }
++        QThread::msleep(40);
++    }
++    consumer.stop();
++    event.reset();
++    // They hold each other otherwise
++    mlt_consumer_connect(consumer.get_consumer(), nullptr);
++    return failed || stop ? 1 : 0;
++}
+diff --git a/src/render/minuxrender.h b/src/render/minuxrender.h
+new file mode 100644
+index 0000000..f88c6e2
+--- /dev/null
++++ b/src/render/minuxrender.h
+@@ -0,0 +1,62 @@
++/*
++    SPDX-FileCopyrightText: 2008 Jean-Baptiste Mardelle <jb@kdenlive.org>
++    SPDX-FileCopyrightText: 2026 The Minux contributors
++    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++*/
++
++#pragma once
++
++#include <QMutex>
++#include <QObject>
++#include <QProcess>
++#include <QThread>
++#include <atomic>
++#include <functional>
++#include <memory>
++
++/** @class MinuxRender
++ *  @brief Does the work of the programs kdenlive_render and melt in a thread.
++ *
++ * On Minux, a program that Kdenlive starts would not get any of the files that the user picked. This takes the arguments of
++ * kdenlive_render, and otherwise looks like the QProcess that ran it.
++ */
++class MinuxRender : public QObject
++{
++    Q_OBJECT
++public:
++    explicit MinuxRender(QObject *parent = nullptr);
++    ~MinuxRender() override;
++
++    QProcess::ProcessState state() const { return m_thread ? QProcess::Running : QProcess::NotRunning; }
++    void start(const QStringList &arguments);
++    void waitForFinished();
++    QByteArray readAllStandardError();
++
++    /** @brief The file that the job writes, from its playlist */
++    static QString target(const QString &playlist);
++    /** @brief Renders a playlist to its target and returns when it's done.
++     *  @param progress is called from time to time, with percents and a frame
++     *  @returns an exit code
++     */
++    static int deliver(const QString &playlist, const std::atomic_bool &stop, const std::function<void(int, int)> &progress);
++
++public Q_SLOTS:
++    /** @brief Stops soon, but not at once. finished() tells when. */
++    void kill() { m_stop = true; }
++
++Q_SIGNALS:
++    void readyReadStandardError();
++    void progress(int percent, int frame);
++    void finished(int exitCode, QProcess::ExitStatus status);
++
++private:
++    int renderChunks(QStringList arguments);
++    void say(const QByteArray &line);
++
++    std::unique_ptr<QThread> m_thread;
++    int m_run{0};
++    std::atomic_bool m_stop{false};
++    std::atomic_int m_exitCode{0};
++    QMutex m_mutex;
++    QByteArray m_output;
++};
+diff --git a/src/render/renderrequest.cpp b/src/render/renderrequest.cpp
+index 71fb9a0..35a3e54 100644
+--- a/src/render/renderrequest.cpp
++++ b/src/render/renderrequest.cpp
+@@ -425,7 +425,7 @@ void RenderRequest::setDocTwoPassParams(int pass, QDomDocument &doc, const QStri
+     QDomNodeList consumers = doc.elementsByTagName(QStringLiteral("consumer"));
+     QDomElement consumer = consumers.at(0).toElement();
+ 
+-    QString logFile = QStringLiteral("%1_2pass.log").arg(outputFile);
++    QString logFile = QDir::temp().absoluteFilePath(QStringLiteral("%1_2pass.log").arg(QFileInfo(outputFile).fileName()));
+ 
+     if (m_presetParams.isX265()) {
+         // The x265 codec is special
+diff --git a/src/render/renderserver.cpp b/src/render/renderserver.cpp
+index 64cf4cd..6a73383 100644
+--- a/src/render/renderserver.cpp
++++ b/src/render/renderserver.cpp
+@@ -6,126 +6,62 @@
+ #include "renderserver.h"
+ #include "core.h"
+ #include "mainwindow.h"
++#include "minuxrender.h"
+ #include <KLocalizedString>
+-#include <QCoreApplication>
+-#include <QJsonArray>
+-#include <QJsonDocument>
++#include <QDir>
++#include <QFile>
+ 
+ RenderServer::RenderServer(QObject *parent)
+     : QObject(parent)
+ {
+-    qWarning() << "Starting render server";
+-    m_server.setSocketOptions(QLocalServer::UserAccessOption);
+-    QString servername = QStringLiteral("org.kde.kdenlive-%1").arg(QCoreApplication::applicationPid());
+-    if (m_server.listen(servername)) {
+-        connect(&m_server, &QLocalServer::newConnection, this, &RenderServer::jobConnected);
+-    } else {
+-        pCore->displayMessage(i18n("Can't open communication with render job %1", servername), ErrorMessage);
+-        qWarning() << "Render server failed to listen on " << servername;
+-    }
+     connect(pCore->window(), &MainWindow::abortRenderJob, this, &RenderServer::abortJob, Qt::QueuedConnection);
+     connect(pCore->window(), &MainWindow::abortAllRenderJobs, this, &RenderServer::abortAllJobs, Qt::DirectConnection);
+     connect(this, &RenderServer::setRenderingProgress, pCore->window(), &MainWindow::setRenderingProgress);
+     connect(this, &RenderServer::setRenderingFinished, pCore->window(), &MainWindow::setRenderingFinished);
+ }
+ 
+-RenderServer::~RenderServer() {}
+-
+-void RenderServer::jobConnected()
+-{
+-    QLocalSocket *socket = m_server.nextPendingConnection();
+-    connect(socket, &QLocalSocket::readyRead, this, &RenderServer::jobSent);
+-    connect(socket, &QLocalSocket::disconnected, this, [this, socket]() {
+-        // Handle what the job sent before it exited
+-        readMessages(socket);
+-        m_buffers.remove(socket);
+-        for (auto it = m_jobSocket.begin(); it != m_jobSocket.end();) {
+-            if (it.value() == socket) {
+-                it = m_jobSocket.erase(it);
+-            } else {
+-                ++it;
+-            }
+-        }
+-        socket->deleteLater();
+-    });
+-}
+-
+-QList<QByteArray> RenderServer::takeMessages(QByteArray &buffer)
+-{
+-    // The jobs send indented JSON objects (QJsonDocument::toJson()), so a message ends with a line containing only "}"
+-    QList<QByteArray> messages;
+-    const QByteArray end("\n}\n");
+-    int ix = buffer.indexOf(end);
+-    while (ix >= 0) {
+-        messages << buffer.left(ix + end.size());
+-        buffer.remove(0, ix + end.size());
+-        ix = buffer.indexOf(end);
+-    }
+-    return messages;
+-}
+-
+-void RenderServer::jobSent()
++RenderServer::~RenderServer()
+ {
+-    readMessages(qobject_cast<QLocalSocket *>(sender()));
++    abortAllJobs();
+ }
+ 
+-void RenderServer::readMessages(QLocalSocket *socket)
++bool RenderServer::startJob(const QStringList &arguments)
+ {
+-    if (!socket || socket->bytesAvailable() <= 0) {
+-        return;
++    const QString playlist = arguments.value(2);
++    const QString url = MinuxRender::target(playlist);
++    if (url.isEmpty() || m_jobs.contains(url)) {
++        return false;
+     }
+-    // A message can be split over several readyRead() signals, e.g. the job's log sent when it is finished
+-    QByteArray &buffer = m_buffers[socket];
+-    buffer.append(socket->readAll());
+-    const QList<QByteArray> messages = takeMessages(buffer);
+-    for (const QByteArray &message : messages) {
+-        QJsonParseError error;
+-        const QJsonObject json = QJsonDocument::fromJson(message, &error).object();
+-        if (error.error != QJsonParseError::NoError) {
+-            pCore->displayMessage(i18n("Communication error with render job"), ErrorMessage);
+-            qWarning() << "RenderServer received error: " << error.errorString() << message;
+-            continue;
++    auto *job = new MinuxRender(this);
++    m_jobs.insert(url, job);
++    connect(job, &MinuxRender::progress, this, [this, url](int percent, int frame) { Q_EMIT setRenderingProgress(url, percent, frame); });
++    connect(job, &MinuxRender::finished, this, [this, job, url, playlist](int exitCode, QProcess::ExitStatus status) {
++        m_jobs.remove(url);
++        job->deleteLater();
++        if (playlist.startsWith(QDir::tempPath())) {
++            QFile::remove(playlist);
+         }
+-        handleJson(json, socket);
+-    }
+-}
+-
+-void RenderServer::handleJson(const QJsonObject &json, QLocalSocket *socket)
+-{
+-    if (json.contains("url")) {
+-        m_jobSocket[json.value("url").toString()] = socket;
+-    }
+-    if (json.contains("setRenderingProgress")) {
+-        const QJsonObject obj = json.value("setRenderingProgress").toObject();
+-        const auto url = obj.value("url").toString();
+-        const auto progress = obj.value("progress").toInt();
+-        const auto frame = obj.value("frame").toInt();
+-        Q_EMIT setRenderingProgress(url, progress, frame);
+-    }
+-    if (json.contains("setRenderingFinished")) {
+-        const QJsonObject obj = json.value("setRenderingFinished").toObject();
+-        const auto url = obj.value("url").toString();
+-        const auto status = obj.value("status").toInt();
+-        const auto error = obj.value("error").toString();
+-        Q_EMIT setRenderingFinished(url, status, error);
+-        m_jobSocket.remove(url);
+-    }
++        if (status == QProcess::CrashExit && url != QLatin1String("/dev/null") && !QFile::remove(url)) {
++            // A file from the file picker can't be removed
++            QFile::resize(url, 0);
++        }
++        const QString error = exitCode == 0 ? QString() : i18n("The video could not be written.");
++        Q_EMIT setRenderingFinished(url, status == QProcess::CrashExit ? -3 : (exitCode == 0 ? -1 : -2), error);
++    });
++    job->start(arguments);
++    return true;
+ }
+ 
+ void RenderServer::abortJob(const QString &job)
+ {
+-    if (m_jobSocket.contains(job)) {
+-        m_jobSocket[job]->write("abort");
+-        m_jobSocket[job]->flush();
+-    } else {
+-        pCore->displayMessage(i18n("Can't open communication with render job %1", job), ErrorMessage);
++    if (m_jobs.contains(job)) {
++        m_jobs[job]->kill();
+     }
+ }
+ 
+ void RenderServer::abortAllJobs()
+ {
+-    for (auto i = m_jobSocket.cbegin(), end = m_jobSocket.cend(); i != end; ++i) {
+-        i.value()->write("abort");
+-        i.value()->flush();
++    for (MinuxRender *job : std::as_const(m_jobs)) {
++        job->kill();
+     }
+ }
+diff --git a/src/render/renderserver.h b/src/render/renderserver.h
+index b956806..430bf1a 100644
+--- a/src/render/renderserver.h
++++ b/src/render/renderserver.h
+@@ -5,21 +5,22 @@
+ 
+ #pragma once
+ 
+-#include <QJsonObject>
+-#include <QLocalServer>
+-#include <QLocalSocket>
+-#include <QPointer>
+-#include <QProcess>
++#include <QHash>
++#include <QObject>
+ 
++class MinuxRender;
++
++/** @class RenderServer
++ *  @brief Runs the render jobs. On Minux they are threads of Kdenlive, see MinuxRender.
++ */
+ class RenderServer : public QObject
+ {
+     Q_OBJECT
+ public:
+     RenderServer(QObject *parent);
+     ~RenderServer() override;
+-    /** @brief Removes the complete JSON messages sent by render jobs from @p buffer and returns them.
+-     *  Incomplete data is kept in the buffer until the rest is received. */
+-    static QList<QByteArray> takeMessages(QByteArray &buffer);
++    /** @brief Starts a job with the arguments of kdenlive_render */
++    bool startJob(const QStringList &arguments);
+ 
+ Q_SIGNALS:
+     void setRenderingProgress(const QString &url, int progress, int frame);
+@@ -29,15 +30,8 @@ public Q_SLOTS:
+     void abortJob(const QString &job);
+ 
+ private Q_SLOTS:
+-    void jobConnected();
+-    void handleJson(const QJsonObject &json, QLocalSocket *socket);
+-    void jobSent();
+     void abortAllJobs();
+ 
+ private:
+-    void readMessages(QLocalSocket *socket);
+-    QLocalServer m_server;
+-    QHash<QString, QLocalSocket*> m_jobSocket;
+-    /** @brief Data received from each job that is not a complete message yet */
+-    QHash<QLocalSocket *, QByteArray> m_buffers;
++    QHash<QString, MinuxRender *> m_jobs;
+ };
+diff --git a/src/timeline2/view/previewmanager.cpp b/src/timeline2/view/previewmanager.cpp
+index d61c054..81440ed 100644
+--- a/src/timeline2/view/previewmanager.cpp
++++ b/src/timeline2/view/previewmanager.cpp
+@@ -36,19 +36,10 @@ PreviewManager::PreviewManager(Mlt::Tractor *tractor, QUuid uuid, QObject *paren
+ {
+     m_previewGatherTimer.setSingleShot(true);
+     m_previewGatherTimer.setInterval(200);
+-    QObject::connect(&m_previewProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, &PreviewManager::processEnded);
++    QObject::connect(&m_previewProcess, &MinuxRender::finished, this, &PreviewManager::processEnded);
+ 
+-    if (KdenliveSettings::kdenliverendererpath().isEmpty() || !QFileInfo::exists(KdenliveSettings::kdenliverendererpath())) {
+-        KdenliveSettings::setKdenliverendererpath(QString());
+-        Wizard::fixKdenliveRenderPath();
+-        if (KdenliveSettings::kdenliverendererpath().isEmpty()) {
+-            KMessageBox::error(QApplication::activeWindow(),
+-                               i18n("Could not find the kdenlive_render application, something is wrong with your installation. Rendering will not work"));
+-        }
+-    }
+-
+-    connect(this, &PreviewManager::abortPreview, &m_previewProcess, &QProcess::kill, Qt::DirectConnection);
+-    connect(&m_previewProcess, &QProcess::readyReadStandardError, this, &PreviewManager::receivedStderr);
++    connect(this, &PreviewManager::abortPreview, &m_previewProcess, &MinuxRender::kill, Qt::DirectConnection);
++    connect(&m_previewProcess, &MinuxRender::readyReadStandardError, this, &PreviewManager::receivedStderr);
+ }
+ 
+ PreviewManager::~PreviewManager()
+@@ -669,15 +660,7 @@ void PreviewManager::doPreviewRender(const QString &scene)
+                      m_extension,
+                      m_consumerParams.join(QLatin1Char(' '))};
+     pCore->currentDoc()->previewProgress(0);
+-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+-    if (!KdenliveSettings::hwDecoding().isEmpty()) {
+-        env.insert(QLatin1String("MLT_AVFORMAT_HWACCEL"), KdenliveSettings::hwDecoding());
+-        m_previewProcess.setProcessEnvironment(env);
+-    }
+-    m_previewProcess.start(KdenliveSettings::kdenliverendererpath(), args);
+-    if (m_previewProcess.waitForStarted()) {
+-        qDebug() << " -  - -STARTING PREVIEW JOBS . . . STARTED: " << args;
+-    }
++    m_previewProcess.start(args);
+ }
+ 
+ void PreviewManager::processEnded(int exitCode, QProcess::ExitStatus status)
+diff --git a/src/timeline2/view/previewmanager.h b/src/timeline2/view/previewmanager.h
+index c3162cf..7f38d3d 100644
+--- a/src/timeline2/view/previewmanager.h
++++ b/src/timeline2/view/previewmanager.h
+@@ -11,6 +11,7 @@
+ #include <QDir>
+ #include <QFuture>
+ #include <QMutex>
++#include "render/minuxrender.h"
+ #include <QProcess>
+ #include <QTimer>
+ #include <QUuid>
+@@ -88,7 +89,7 @@ private:
+     bool m_warnOnCrash;
+     int m_previewTrackIndex;
+     /** @brief: The kdenlive timeline preview process. */
+-    QProcess m_previewProcess;
++    MinuxRender m_previewProcess;
+     /** @brief: The directory used to store the preview files. */
+     QDir m_cacheDir;
+     /** @brief: The directory used to store undo history of preview files (child of m_cacheDir). */
+diff --git a/src/utils/minuxpicker.h b/src/utils/minuxpicker.h
+new file mode 100644
+index 0000000..7dba347
+--- /dev/null
++++ b/src/utils/minuxpicker.h
+@@ -0,0 +1,67 @@
++/*
++    SPDX-FileCopyrightText: 2026 The Minux contributors
++    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++*/
++
++// On Minux, a program doesn't have the user's directories, so KFileWidget has nothing to show.
++// Minux's file picker shows KDE's window, and this program gets what the user picked there.
++
++#pragma once
++
++#include <QEventLoop>
++#include <QPointer>
++#include <QTimer>
++#include <QWidget>
++
++#include <cerrno>
++#include <climits>
++#include <functional>
++
++#include <minux/picker.h>
++
++// `open` is one of the functions of the picker that open a window. Returns the path, or nothing
++// if the user doesn't want to.
++inline QString askMinux(QWidget *window, const std::function<int()> &open)
++{
++    QPointer<QWidget> asking(window);
++    QString picked;
++    bool isOpen = false;
++    QEventLoop loop;
++    QTimer timer;
++    const auto look = [&] {
++        if (!asking) {
++            minux_picker_forget();
++            loop.quit();
++            return;
++        }
++        if (!isOpen) {
++            isOpen = open() == 0;
++            // Another program's window can be open.
++            if (!isOpen && errno != EBUSY) {
++                loop.quit();
++            }
++            return;
++        }
++        char path[PATH_MAX];
++        if (minux_picker_path(path, sizeof path) == 0) {
++            picked = QString::fromUtf8(path);
++        } else if (errno == EAGAIN) {
++            return;
++        }
++        loop.quit();
++    };
++    QObject::connect(&timer, &QTimer::timeout, &loop, look);
++    timer.start(50);
++    window->setEnabled(false);
++    loop.exec();
++    if (asking) {
++        window->setEnabled(true);
++    }
++    return picked;
++}
++
++// Whether the user picked this file alone, so that the program has nothing beside it.
++inline bool isPickedFile(const QString &path)
++{
++    return path.startsWith(QLatin1String("/picked/"));
++}

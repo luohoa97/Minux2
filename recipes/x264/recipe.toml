@@ -1,0 +1,23 @@
+# Writes H.264 video, for KDE's Kdenlive. The system gets nothing of it.
+version = "0.165.3223+git20250910.0480cb0"
+license = "GPL-2.0-or-later"
+license-files = ["COPYING"]
+
+[source]
+urls = ["http://archive.ubuntu.com/ubuntu/pool/universe/x/x264/x264_{version}.orig.tar.xz"]
+sha256 = "de68ca43d0c6e09baeb86a38ed5cde86b0a84a21d6babcc569804201dc9df133"
+
+[build]
+with = "script"
+depends = ["nasm"]
+script = """
+[ -e config.mak ] || AS="$PWD/../system/share/tools/nasm" ./configure --prefix=/usr \\
+    --host=x86_64-linux-musl --enable-static --enable-pic --disable-cli --disable-opencl \\
+    --disable-avs --disable-swscale --disable-lavf --disable-ffms --disable-gpac --disable-lsmash
+make
+make install DESTDIR="$ROOT"
+# FFmpeg would look at this computer's own files otherwise.
+sed -i -e 's,^prefix=.*,prefix=${pcfiledir}/../..,' -e 's,^exec_prefix=.*,exec_prefix=${prefix},' \\
+    -e 's,^libdir=.*,libdir=${prefix}/lib,' -e 's,^includedir=.*,includedir=${prefix}/include,' \\
+    "$ROOT"/usr/lib/pkgconfig/x264.pc
+"""

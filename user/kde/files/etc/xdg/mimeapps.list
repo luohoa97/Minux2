@@ -32,3 +32,4 @@ audio/x-ms-wma=hatpak-elisa.desktop
 audio/x-musepack=hatpak-elisa.desktop
 audio/x-opus+ogg=hatpak-elisa.desktop
 audio/x-vorbis+ogg=hatpak-elisa.desktop
+application/x-kdenlive=hatpak-kdenlive.desktop
