@@ -24,11 +24,12 @@ use crate::{
     news, paths,
     pipes::{End, HANDLES, Pipe, Side},
     posix::{EBADF, EINVAL, ENOSYS, getenv, set_errno},
+    proc::{self, Entry},
     service, signals,
     system::{self, Usage},
     terminal, threads, wants,
 };
-use abi::{Error, FRAME_SIZE, kind, rights};
+use abi::{Error, FRAME_SIZE, NO_CAPABILITY, kind, rights};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{
     ffi::{CStr, c_char},
@@ -36,7 +37,9 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 use rt::{
-    Endpoint, Notification, bus,
+    Endpoint, Notification,
+    accounts::Accounts,
+    bus,
     files::{WITHOUT_PRIVATE, flags},
     launcher::{self, Answer},
     loader::{self, LoadError},
@@ -44,10 +47,11 @@ use rt::{
     network::{self, MAX_RULES, host_in, www_form},
     object::{Status, copy, cpu_time, delete, make, status, watch},
     permissions, picker,
-    pool::{Ender, FOREVER, Supply, USABLE},
+    pool::{Account, Ender, FOREVER, OWN, Supply, USABLE, Viewer},
     shell::{
         self, ACCOUNTS, BUS, CALLS, COMPOSITOR, CONFIRM, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY,
-        NETWORK, PERMISSIONS, PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
+        NETWORK, PERMISSIONS, PICKER, PICKER_FOR_PATHS, POOL, POWER, RESTART, SERVICES, SOUND,
+        SPACE, SYSTEM,
     },
     start::{self, Builder, Directory, Full, Mode, Needs, Network, Want},
 };
@@ -101,6 +105,10 @@ struct Child {
     name: String,
     process: i32,
     group: i32,
+    /// In milliseconds since boot.
+    started: u64,
+    /// What it was started with, each with a zero at the end.
+    arguments: Vec<u8>,
     thread: u64,
     /// The number of its account in the pool.
     account: u64,
@@ -688,7 +696,7 @@ fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Re
         Some(group) => group,
     };
     let mut lists = (&mut ends, &mut names, for_shell);
-    let started = start_in(&supply, file, &needs, command, group, &mut lists);
+    let started = start_in(&supply, file, &needs, command, (process, group), &mut lists);
     drop(supply);
     let _ = delete(opened.account.0);
     match started {
@@ -697,6 +705,8 @@ fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Re
                 name: name_of(command).into(),
                 process,
                 group,
+                started: rt::clock(),
+                arguments: in_one(command.arguments.iter().map(String::as_bytes)),
                 thread,
                 account: opened.number,
                 ends,
@@ -858,8 +868,11 @@ pub fn share_launcher(launcher: Endpoint) {
 
 /// What `pstree` calls a program.
 fn name_of<'a>(command: &'a Command) -> &'a str {
-    let name = command.arguments.first().map_or("", String::as_str);
-    name.rsplit('/').next().unwrap_or(name)
+    base_name(command.arguments.first().map_or("", String::as_str))
+}
+
+fn base_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// A page for [`Programs`](rt::services::Programs), in the memory of the new program. That
@@ -899,7 +912,7 @@ type Lists<'a> = (
 
 /// What a shell gets from the one that starts it, besides all directories. It may hand these
 /// on, as its commands need them.
-const FOR_SHELLS: [&str; 9] = [
+const FOR_SHELLS: [&str; 10] = [
     ACCOUNTS,
     SERVICES,
     RESTART,
@@ -909,6 +922,7 @@ const FOR_SHELLS: [&str; 9] = [
     PICKER,
     GPU,
     PERMISSIONS,
+    SYSTEM,
 ];
 
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
@@ -917,7 +931,7 @@ fn start_in(
     file: &[u8],
     needs: &Needs,
     command: &Command,
-    group: i32,
+    (process, group): (i32, i32),
     (ends, names, own): &mut Lists,
 ) -> Result<(u64, bool), i32> {
     let (space, _) = heap::source();
@@ -1002,17 +1016,35 @@ fn start_in(
         (RESTART, needs.restart, rights::SEND),
         (POWER, needs.power, rights::SEND),
         (ACCOUNTS, needs.accounts, rights::SEND),
+        (SYSTEM, needs.system, rights::SEND),
     ] {
         // Without it, the program can say best what it misses.
         if needed && let Ok(handle) = start::capability(name) {
             give(name, handle, rights)?;
         }
     }
+    if needs.log_out
+        && !needs.accounts
+        && let Ok(accounts) = start::capability(ACCOUNTS)
+        && let Ok(only) = Accounts(Endpoint(accounts)).only_to_log_out()
+    {
+        let result = give(ACCOUNTS, only, rights::SEND);
+        let _ = delete(only);
+        result?;
+    }
     if needs.programs {
         let page = names_of_programs(command, supply).map_err(number_of)?;
         let result = give(shell::PROGRAMS, page, rights::READ);
         let _ = delete(page);
         result?;
+    }
+    if needs.processes {
+        let ends = needs.ends_processes;
+        for page in list_processes(command, (process, group), ends, supply, &child)? {
+            let result = give(shell::PROCESSES, page, rights::READ);
+            let _ = delete(page);
+            result?;
+        }
     }
     if needs.end {
         for (process, group, account) in programs_in(&command.arguments)? {
@@ -1088,7 +1120,11 @@ fn start_in(
             supply,
         )
     {
-        let result = give(PICKER, connection, rights::SEND);
+        let name = match needs.picker_for_paths {
+            true => PICKER_FOR_PATHS,
+            false => PICKER,
+        };
+        let result = give(name, connection, rights::SEND);
         let _ = delete(connection);
         result?;
     }
@@ -1149,6 +1185,13 @@ fn start_in(
             result?;
         }
     }
+    for path in needs.files() {
+        if let Some((path, grant)) = share_own_file(path) {
+            let result = give(&path, grant.0, rights::SEND);
+            let _ = delete(grant.0);
+            result?;
+        }
+    }
     let mut left = &command.files[..];
     while let Some(((number, open), rest)) = left.split_first() {
         let is_same = |(_, other): &(i32, Rc<Open>)| Rc::ptr_eq(open, other);
@@ -1197,6 +1240,91 @@ fn start_in(
     };
     start().map_err(number_of)?;
     Ok((child.thread, has_terminal))
+}
+
+/// Texts one after another, each with a zero at the end.
+fn in_one<'a>(texts: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
+    texts
+        .flat_map(|text| text.iter().copied().chain([0]))
+        .collect()
+}
+
+/// Pages for the private `/proc` of a new program, and capabilities for what they say. In
+/// there are this program, those that it started and that still run, and the new one.
+fn list_processes(
+    command: &Command,
+    (process, group): (i32, i32),
+    ends: bool,
+    supply: &Supply,
+    child: &loader::Child,
+) -> Result<Vec<u64>, i32> {
+    let pool = heap::pool().ok_or(ENOSYS)?;
+    let give = |handle, rights| {
+        let given = child.grant(handle, rights, 0).map_err(number_of);
+        let _ = delete(handle);
+        given
+    };
+    // Without one, the program just doesn't know how much memory that is.
+    let viewer = |pool: Account, number| match pool.viewer_of(number) {
+        Ok(Viewer(viewer)) => give(viewer, rights::SEND),
+        Err(_) => Ok(NO_CAPABILITY),
+    };
+    let own = || start::page().arguments().map(CStr::to_bytes);
+    let own_name = own().next().and_then(|name| str::from_utf8(name).ok());
+    let mut entries = Vec::from([Entry {
+        process: OWN_GROUP,
+        group: OWN_GROUP,
+        started: proc::started(),
+        used: system::own_cpu_time(),
+        thread: NO_CAPABILITY,
+        viewer: viewer(pool, OWN)?,
+        ender: NO_CAPABILITY,
+        name: base_name(own_name.unwrap_or("")).into(),
+        arguments: in_one(own()),
+    }]);
+    let running: Vec<_> = CHILDREN.with(|children| {
+        let running = children.iter().filter(|child| child.result.is_none());
+        let entry = |child: &Child| Entry {
+            process: child.process,
+            group: child.group,
+            started: child.started,
+            used: 0,
+            thread: child.thread,
+            viewer: NO_CAPABILITY,
+            ender: NO_CAPABILITY,
+            name: child.name.clone(),
+            arguments: child.arguments.clone(),
+        };
+        running.map(|child| (entry(child), child.account)).collect()
+    });
+    if running.len() > MAX_GIVEN {
+        return Err(E2BIG);
+    }
+    for (mut entry, account) in running {
+        entry.used = cpu_time(entry.thread).unwrap_or(0);
+        // It could wait for its end with that, but not cause it.
+        entry.thread = child
+            .grant(entry.thread, rights::READ, 0)
+            .map_err(number_of)?;
+        entry.viewer = viewer(pool, account)?;
+        if ends && let Ok(Ender(ender)) = pool.ender_of(account) {
+            entry.ender = give(ender, rights::SEND)?;
+        }
+        entries.push(entry);
+    }
+    entries.push(Entry {
+        process,
+        group,
+        started: rt::clock(),
+        used: 0,
+        // It doesn't need one for itself.
+        thread: NO_CAPABILITY,
+        viewer: viewer(supply.account, OWN)?,
+        ender: NO_CAPABILITY,
+        name: name_of(command).into(),
+        arguments: in_one(command.arguments.iter().map(String::as_bytes)),
+    });
+    proc::write_list(&entries, supply).map_err(number_of)
 }
 
 /// The programs that still run and whose numbers are in the arguments of a command, with
@@ -1367,12 +1495,8 @@ fn share_only(only: Directory) -> Option<(String, Endpoint)> {
     let path = match only.path.strip_prefix("~/") {
         Some(rest) => {
             let path = alloc::format!("{}/{rest}", downloads::home()?.to_str().ok()?);
-            // Some of these may be there already.
-            let above = path.len() - rest.len();
-            let ends = rest.match_indices('/').map(|(end, _)| above + end);
-            for end in ends.chain([path.len()]) {
-                let _ = paths::make_directory(&Name::new(&path.as_bytes()[..end]).ok()?);
-            }
+            make_above(&path, rest)?;
+            let _ = paths::make_directory(&Name::new(path.as_bytes()).ok()?);
             path
         }
         None if only.path == "~" => {
@@ -1383,6 +1507,36 @@ fn share_only(only: Directory) -> Option<(String, Endpoint)> {
     let rights = if only.only_read { rights::READ } else { CHANGE };
     let grant = share_file(&Name::new(path.as_bytes()).ok()?, rights)?;
     Some((path, grant))
+}
+
+/// Makes the directories on the way to `rest`, which is the end of the path.
+fn make_above(path: &str, rest: &str) -> Option<()> {
+    let above = path.len() - rest.len();
+    for (end, _) in rest.match_indices('/') {
+        // It may be there already.
+        let _ = paths::make_directory(&Name::new(&path.as_bytes()[..above + end]).ok()?);
+    }
+    Some(())
+}
+
+/// Shares one file of the user's own by its path in there, and makes it if it's missing.
+/// Nothing beside it comes along.
+fn share_own_file(rest: &str) -> Option<(String, Endpoint)> {
+    let path = alloc::format!("{}/{rest}", downloads::home()?.to_str().ok()?);
+    make_above(&path, rest)?;
+    let name = Name::new(path.as_bytes()).ok()?;
+    if let Ok(Some(Kind::Served(at, inside))) = files::find(&name) {
+        let _ = service::with(|files| {
+            let new = flags::WRITE | flags::CREATE | flags::EXCLUSIVE;
+            let open = files.open(at, inside.get(), new)?;
+            files.close(open)
+        });
+    }
+    // A directory in its place isn't what the program asked for.
+    if crate::status::status_of(&name).ok()?.is_directory() {
+        return None;
+    }
+    Some((path, share_file(&name, CHANGE)?))
 }
 
 /// Shares one of the user's own directories by its path in there, if it's there. All of it is
@@ -1556,16 +1710,19 @@ fn signal_all(signal: i32, is_meant: impl Fn(&Child) -> bool) -> Result<(), i32>
 /// The same for programs that whoever started this one lets it end. This program ends
 /// right after that, or else the other one only notices when it looks for another reason.
 fn end_lent(signal: i32, is_meant: impl Fn(i32, i32) -> bool) -> Result<(), i32> {
+    const EPERM: i32 = 1;
     let mut found = Err(ESRCH);
-    for (name, handle) in start::page().capabilities() {
-        let numbers = name.strip_prefix(END).and_then(|name| name.split_once(':'));
-        let Some((process, group)) = numbers else {
-            continue;
-        };
-        let (Ok(process), Ok(group)) = (process.parse(), group.parse()) else {
-            continue;
-        };
+    let lent = start::page().capabilities().filter_map(|(name, handle)| {
+        let (process, group) = name.strip_prefix(END)?.split_once(':')?;
+        Some((process.parse().ok()?, group.parse().ok()?, handle))
+    });
+    for (process, group, handle) in lent.chain(proc::all()) {
         if !is_meant(process, group) {
+            continue;
+        }
+        if handle == NO_CAPABILITY {
+            // This program sees it, but that's all.
+            found = found.or(Err(EPERM));
             continue;
         }
         if signal != 0 && !signals::is_deadly(signal) {
@@ -1793,7 +1950,7 @@ unsafe extern "C" fn waitid(kind: i32, which: i32, about: *mut [i32; 32], option
 
 #[unsafe(no_mangle)]
 extern "C" fn getpgrp() -> i32 {
-    OWN_GROUP
+    proc::own_numbers().map_or(OWN_GROUP, |(_, group)| group)
 }
 
 #[unsafe(no_mangle)]

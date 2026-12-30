@@ -113,10 +113,12 @@ picker
 gpu gpu
 calls permissions
 accounts
+calls updates
 keep when-asked
 
 service disk
 program disk
+argument caller updates
 frames 128
 virtio 2 0
 dma
@@ -126,6 +128,7 @@ keep answering-slowly
 
 service disk-2
 program disk
+argument caller updates
 frames 128
 virtio 2 1
 dma
@@ -244,6 +247,7 @@ picker
 gpu gpu
 calls permissions
 accounts
+calls updates
 keep when-asked
 
 service terminal-3
@@ -299,6 +303,7 @@ picker
 gpu gpu
 calls permissions
 accounts
+calls updates
 keep when-asked
 
 service terminal-4
@@ -354,6 +359,7 @@ picker
 gpu gpu
 calls permissions
 accounts
+calls updates
 keep when-asked
 
 service picker
@@ -500,7 +506,7 @@ keep running
 service home
 program files
 argument 1
-frames 7300
+frames 9000
 use files files
 use accounts accounts
 user
@@ -511,3 +517,17 @@ endpoint
 directory /var/lib/homes write
 home-key
 keep answering-slowly
+
+# Changes which versions of the system there are, if they're signed. Only it may write to the
+# boot partition, because the drivers of the disks know it as their caller.
+service updates
+program updates
+frames 600
+urgency background
+use disk disk
+use disk-2 disk-2
+log
+space
+memory 64
+file version
+keep running

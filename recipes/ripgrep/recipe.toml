@@ -1,0 +1,11 @@
+version = "16.0.0"
+license = "MIT OR Unlicense"
+license-files = ["LICENSE-MIT", "UNLICENSE"]
+install = ["bin/rg"]
+
+[source]
+urls = ["https://static.crates.io/crates/ripgrep/ripgrep-{version}.crate"]
+sha256 = "bc0622e53bb9c097500ebbd2db7f00e4ec332cd1a2432cad3f127ee21655f41b"
+
+[build]
+with = "cargo"

@@ -27,25 +27,32 @@ pub const INTRODUCE: u64 = 1;
 /// The others are for connections. This adds to the name that the picker suggests. The
 /// text is in the words, and its length in the label's upper half.
 pub const SUGGEST: u64 = 2;
-/// Opens a window that asks where to save something. With [`AND_READ`] in the first word,
-/// the program can also read the file, for as long as it runs.
+/// Opens a window that asks where to save something. The first word has [`AND_READ`],
+/// [`KEEP`] and [`IS_PATH`], or none of them.
 pub const SAVE: u64 = 3;
 /// Returns [`WAITING`] while the window is open, and a grant of the file once the user
 /// picked one. A file to save in is empty, and the grant is only to write there, unless the
-/// program asked for more. The first word is a number for the file. A program gets the same
+/// program asked for something else. The first word is a number for the file. A program gets the same
 /// one when the user picks the same file again.
 pub const ANSWER: u64 = 4;
 /// Closes the window, and forgets what was suggested.
 pub const FORGET: u64 = 5;
 /// Opens a window that asks which file to open. The grant is to read it, and to change it
-/// too, unless the program is one that [only reads](ONLY_READS) or nobody can.
+/// too, unless the program is one that [only reads](ONLY_READS) or nobody can. The first word
+/// has [`IS_PATH`] or not.
 pub const OPEN: u64 = 6;
 /// Returns a part of the last picked file's name, from the byte in the first word on. After
 /// the end there are zeros.
 pub const NAME: u64 = 7;
 
 pub const ONLY_READS: u64 = 1;
+/// The program can also read the file, for as long as it runs.
 pub const AND_READ: u64 = 1;
+/// If the user picks a file that's there, what is in it stays.
+pub const KEEP: u64 = 2;
+/// What was suggested is a path from the user's own directory, because the user typed one.
+/// The window starts in that directory, if it's there. The program doesn't hear whether it is.
+pub const IS_PATH: u64 = 4;
 
 /// Reply labels.
 pub const OK: u64 = 0;
@@ -143,18 +150,30 @@ impl Picker {
     }
 
     /// Asks where to save something. The name is only a suggestion, and can be any bytes.
-    pub fn save(self, name: &[u8], and_read: bool) -> Result<(), Failure> {
+    /// `how` is for [`SAVE`].
+    pub fn save(self, name: &[u8], how: u64) -> Result<(), Failure> {
+        self.suggest(name)?;
+        self.call(SAVE, [how, 0, 0, 0])
+    }
+
+    fn suggest(self, name: &[u8]) -> Result<(), Failure> {
         self.forget()?;
         for part in name[..name.len().min(MAX_SUGGESTION)].chunks(SHORT) {
             self.call(SUGGEST | (part.len() as u64) << 32, words(part))?;
         }
-        self.call(SAVE, [if and_read { AND_READ } else { 0 }, 0, 0, 0])
+        Ok(())
     }
 
     /// Asks which file to open.
     pub fn open(self) -> Result<(), Failure> {
         self.forget()?;
         self.call(OPEN, [0; 4])
+    }
+
+    /// The same, starting with this one. The path goes from the user's own directory.
+    pub fn open_path(self, path: &[u8]) -> Result<(), Failure> {
+        self.suggest(path)?;
+        self.call(OPEN, [IS_PATH, 0, 0, 0])
     }
 
     /// Returns a [grant](crate::files) of the file and its number, or [`Failure::Waiting`].

@@ -1,6 +1,7 @@
 # What opens what, until you choose something else in LXQt's settings.
 [Default Applications]
 application/pdf=qpdfview.desktop
+application/x-hatpak=install-hatpak.desktop
 image/bmp=com.interversehq.qView.desktop
 image/gif=com.interversehq.qView.desktop
 image/jpeg=com.interversehq.qView.desktop

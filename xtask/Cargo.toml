@@ -6,11 +6,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+abi = { path = "../abi" }
 blake2 = "0.10"
 build-c = { path = "../user/build-c" }
 clap = { version = "4.6.10", features = ["derive"] }
 clap_complete = "4.6.12"
 commands = { path = "../user/commands", features = ["completions"] }
+elf = { path = "../elf" }
 ext2 = { path = "../user/ext2" }
 internet = { path = "internet" }
 fatfs = { version = "0.3", default-features = false, features = ["alloc", "std"] }
@@ -20,12 +22,16 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 hatpak-core = { path = "../user/hatpak/core" }
 memchr = "2"
 object = { version = "0.37", default-features = false, features = ["elf", "read_core", "std"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 service-list = { path = "../user/init/list" }
 sha2 = "0.10"
 signed = { path = "../user/signed", features = ["sign"] }
 start-page = { path = "../user/rt/start" }
 store = { path = "../user/store", features = ["make"] }
+system-core = { path = "../user/system/core" }
+system-image = { path = "../user/system/image" }
+toml = "1"
 tar = { version = "0.4", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 

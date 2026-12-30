@@ -33,7 +33,8 @@ use rt::{
 };
 use service_list::{
     ACCOUNTS, BUS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
-    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Storage, When, check, client_badge, in_home,
+    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Storage, UPDATES, When, check, client_badge,
+    in_home,
 };
 use virtio::LOCATION;
 
@@ -45,6 +46,9 @@ const _: () = assert!(MAX_SERVICES == list::MAX && service_list::MAX_NAME == lis
 const _: () = assert!(service_list::MAX_USES == rt::names::MAX);
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
+/// How long the login screen waits between two starts after that, in milliseconds. Init never
+/// gives up on it, because without it nobody could use the computer any more.
+const LOGIN_RETRY_AFTER: u64 = 5000;
 
 /// How often init checks that every service still answers, in milliseconds.
 const CHECK_EVERY: u32 = 1000;
@@ -137,6 +141,9 @@ struct Init {
     list_frame: u64,
     /// All memory for the pool. It stays the same when the service for that restarts.
     pool: [Option<u64>; MAX_POOL_REGIONS],
+    /// Whether the last login ended because the user's encrypted home couldn't be used. The
+    /// login screen says so.
+    lost_home: bool,
     /// Who is logged in. Without a service for accounts, that never changes.
     user: Option<User>,
     /// Where [`zone::find`] puts what it finds.
@@ -226,6 +233,7 @@ fn main(argument: usize) -> u64 {
         44 => services::WITH_BUSY_DISK,
         70 => services::WITH_ENCRYPTED_HOME,
         71 => services::WITH_BUSY_HOME,
+        72 => services::WITH_CRAMPED_HOME,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
         60 => services::C_LAZY,
@@ -484,6 +492,7 @@ impl Init {
             devices,
             list,
             list_frame,
+            lost_home: false,
             user: match services.iter().any(|s| s.extras.contains(&Extra::Sessions)) {
                 true => None,
                 false => Some(User::first()),
@@ -664,6 +673,7 @@ impl Init {
     /// Ends the login screen, and lets the user's services start.
     fn log_in(&mut self, user: User) -> Result<(), Error> {
         self.user = Some(user);
+        self.lost_home = false;
         log!("init: {} is logged in", user.name.as_str());
         self.end_those_that_may_not_run()
     }
@@ -846,12 +856,21 @@ impl Init {
                 || (self.home_service())
                     .is_none_or(|home| self.running(home).state == State::Ready);
             let waits = self.running(i).state == State::Waiting && self.may_run(i);
-            let ready = waits && names_ready && uses_ready && home_ready;
+            let running = self.running(i);
+            let paused = service.when == When::LoggedOut
+                && running.restarts > MAX_RESTARTS
+                && clock() - running.started < LOGIN_RETRY_AFTER;
+            let ready = waits && names_ready && uses_ready && home_ready && !paused;
             if ready && let Err(error) = self.start(i) {
                 // The others may still be of use.
                 log!("init: {} can't start: {error:?}", service.name);
                 reset(self.running(i).region)?;
                 self.end_account(i)?;
+                if self.home_service() == Some(i) {
+                    // Nothing else of the user's could start without it.
+                    self.running(i).state = State::Waiting;
+                    return self.log_in_again();
+                }
                 self.running(i).state = State::Stopped;
                 self.end_partners(i)?;
             }
@@ -887,9 +906,16 @@ impl Init {
         let mut fits = page.argument(service.name);
         fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
-            let full = value.starts_with("~/").then(|| full_path(self.user, value));
-            let value = full.as_ref().map_or(*value, Text::as_str);
-            fits = fits.and(page.variable(name, value));
+            // Only those are short.
+            if value.split(':').any(|part| part.starts_with("~/")) {
+                let value = full_paths(self.user, value).map_err(|_| Full);
+                fits = fits.and(value.and_then(|value| page.variable(name, value.as_str())));
+            } else {
+                fits = fits.and(page.variable(name, value));
+            }
+        }
+        if self.lost_home && service.when == When::LoggedOut {
+            fits = fits.and(page.variable(accounts::LOST_HOME, "1"));
         }
         let user = self.user.filter(|_| service.when == When::LoggedIn);
         if let Some(user) = &user {
@@ -1206,7 +1232,7 @@ impl Init {
                 let all = rights::SEND | rights::GRANT;
                 // A shell hands it to those in the terminals that it opens.
                 let keep = match name {
-                    PERMISSIONS => all,
+                    PERMISSIONS | UPDATES => all,
                     _ => rights::SEND,
                 };
                 (copy(endpoint, all, badge)?, keep)
@@ -1248,6 +1274,7 @@ impl Init {
             Extra::Bus(_) if introduced => shell::BUS,
             Extra::Window => shell::COMPOSITOR,
             Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
+            Extra::Calls(UPDATES) => shell::SYSTEM,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));
@@ -1375,7 +1402,9 @@ impl Init {
             // Someone left the shell or closed the terminal. That's no crash.
             Keep::Running if exited => Next::Restart,
             _ if exited && service.takes_users_along => Next::Restart,
-            _ if running.restarts == MAX_RESTARTS => Next::GiveUp,
+            _ if running.restarts >= MAX_RESTARTS && service.when != When::LoggedOut => {
+                Next::GiveUp
+            }
             _ => {
                 running.restarts += 1;
                 Next::Restart
@@ -1389,7 +1418,13 @@ impl Init {
     /// more, so the user has to log in again.
     fn lose_home(&mut self, i: usize, why: fmt::Arguments) -> Result<(), Error> {
         self.end(i, Next::Wait, why)?;
+        self.log_in_again()
+    }
+
+    /// Goes back to the login screen, which says that the home can't be used.
+    fn log_in_again(&mut self) -> Result<(), Error> {
         self.log_out()?;
+        self.lost_home = true;
         // A new one asks who is there, and hears that it's nobody.
         let mut services = self.services.iter();
         let accounts = services.position(|service| service.extras.contains(&Extra::Sessions));
@@ -1566,6 +1601,18 @@ fn full_path(user: Option<User>, path: &str) -> Text {
         _ => text.write_str(path),
     };
     text
+}
+
+/// The same for several, with a `:` between them.
+fn full_paths(user: Option<User>, paths: &str) -> Result<Text, fmt::Error> {
+    let mut text = Text::EMPTY;
+    for (i, path) in paths.split(':').enumerate() {
+        if i > 0 {
+            text.write_str(":")?;
+        }
+        text.write_str(full_path(user, path).as_str())?;
+    }
+    Ok(text)
 }
 
 /// The files that were loaded with the kernel.

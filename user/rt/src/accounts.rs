@@ -1,9 +1,13 @@
 //! How to talk to the service for accounts, and that one to init.
 
-use crate::{Endpoint, Message};
+use crate::{Endpoint, Extra, Message};
 use abi::Error;
 pub use accounts_protocol::*;
 use core::num::NonZeroU32;
+
+/// The environment variable that a login screen has if the last login ended because the user's
+/// encrypted home couldn't be used.
+pub const LOST_HOME: &str = "LOST_HOME";
 
 /// What [`LIST`] says about one user.
 #[derive(Clone, Copy, Debug)]
@@ -105,6 +109,20 @@ impl Accounts {
 
     pub fn log_out(self) -> Result<Answer, Error> {
         self.ask(LOG_OUT, [0; 4])
+    }
+
+    /// Returns a capability for a program that may only do that. Delete it once it's used.
+    pub fn only_to_log_out(self) -> Result<u64, Error> {
+        let request = Message {
+            label: TO_LOG_OUT,
+            ..Message::default()
+        };
+        let extra = Extra {
+            send: None,
+            accept: true,
+        };
+        let reply = self.0.call_with(request, extra)?;
+        reply.capability.ok_or(Error::MissingRight)
     }
 
     pub fn set_password(self, old: &[u8], new: &[u8]) -> Result<Answer, Error> {

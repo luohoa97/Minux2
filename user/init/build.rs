@@ -26,5 +26,6 @@ fn main() {
         "soundcard",
         "gpu",
         "sound",
+        "updates",
     ]);
 }

@@ -23,7 +23,7 @@ use minux_libc::{compositor::use_compositor, files};
 use pixman as _;
 use rt::{
     Endpoint, Log,
-    accounts::{Accounts, Answer, Listed, flags},
+    accounts::{Accounts, Answer, LOST_HOME, Listed, flags},
     names::look_up,
     service::{self, EXTRAS},
     services::{POWER_OFF, power},
@@ -134,6 +134,11 @@ unsafe extern "C" fn login_check(user: c_int, password: *const c_char) -> c_int 
             _ => 2,
         }
     })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn login_lost_home() -> bool {
+    rt::start::variable(LOST_HOME).is_some()
 }
 
 #[unsafe(no_mangle)]
