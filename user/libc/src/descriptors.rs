@@ -14,6 +14,7 @@ use crate::{
     picker,
     pipes::End,
     posix::{EBADF, EINVAL, output, set_errno},
+    proc::{self, Report},
     processes::take_files,
     pty::Master,
     service,
@@ -83,6 +84,8 @@ pub enum What {
     Picture(Picture),
     /// A program that this one started, by its number.
     Process(i32),
+    /// A file in a private `/proc`.
+    Report(Report),
     /// One end of a pipe that can lead to other programs.
     Pipe(End),
 }
@@ -157,7 +160,7 @@ pub fn special(name: &Name) -> Option<What> {
         b"dev/null" => Some(What::Null),
         b"dev/random" | b"dev/urandom" => Some(What::Random),
         b"dev/tty" if terminal::is_there() => Some(What::Terminal),
-        _ => None,
+        _ => proc::file(name).map(What::Report),
     }
 }
 
@@ -233,6 +236,10 @@ pub fn open_path(name: Name, flags: i32) -> Result<i32, Failure> {
         },
     };
     let what = match found {
+        None if let Some(What::Report(report)) = special => {
+            proc::check_flags(flags)?;
+            What::Report(report)
+        }
         None if let Some(special) = special => special,
         Some(Kind::File(_) | Kind::Directory) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => {
             return Err(Failure::Exists);
@@ -409,6 +416,7 @@ unsafe fn read_at(
         What::File(file) => unsafe { files::read(file.0, from, to, length) },
         What::Served(file) => service::with(|files| files.read(file.0, from as u64, bytes()))?,
         What::Memory(memory) => memory.read(from, bytes()),
+        What::Report(report) => report.read(from, bytes())?,
         _ if at.is_some() => return Err(Failure::NotSeekable),
         What::Pipe(end) => return end.read(&open, bytes()),
         What::Counter(counter) => return counter.read(&open, bytes()),
@@ -605,7 +613,10 @@ unsafe extern "C" fn writev(number: i32, pieces: *const Piece, count: i32) -> is
 
 /// Whether there is a place in it to read or write next, so that [`size`] works.
 fn has_size(open: &Open) -> bool {
-    matches!(open.what, What::File(_) | What::Served(_) | What::Memory(_))
+    matches!(
+        open.what,
+        What::File(_) | What::Served(_) | What::Memory(_) | What::Report(_)
+    )
 }
 
 /// Fails for what has no size.
