@@ -212,6 +212,13 @@ fn one_service_can_have_the_encrypted_home() {
         ..services
     };
     assert!(check(&all(early)).is_err());
+    // The compositor draws the login screen, too.
+    let both = crate::Service {
+        extras: &[Extra::Directory("~/.config", rights::READ)],
+        when: When::WithUser,
+        ..services
+    };
+    assert_eq!(check(&all(both)), Ok(()));
     let [names, files, accounts, home] = all(services);
     let second = crate::Service {
         name: "home-2",

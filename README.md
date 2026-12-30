@@ -341,6 +341,7 @@ The programs of a desktop talk to each other with D-Bus. On other systems, every
 | --- | --- |
 | `bus own NAME` | The program can have this name, so that others find it |
 | `bus talk NAME` | It can call the program with this name, and hear what that one announces |
+| `bus hear NAME` | It only hears what that one announces, and can't call it |
 
 - `.*` at the end of a name stands for all that start like that, and `*` alone for every name.
 - For a program, a name that isn't in its file doesn't exist. It can't find, call or hear it, and a program without such a line has no bus at all.
@@ -715,7 +716,7 @@ Each of our own commands explains itself with `--help`. To add an option to one,
 
 Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
 
-A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. The `frames` of a service have to be enough for the program and its `memory`. `cargo xtask` checks that for our own programs in the lists of this repository, each time it builds them. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
+A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. One with `with-user` always runs, and starts again when someone logs in, because it has something of theirs, such as KWin with its settings. The `frames` of a service have to be enough for the program and its `memory`. `cargo xtask` checks that for our own programs in the lists of this repository, each time it builds them. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
 
 ## The shell and its limits
 

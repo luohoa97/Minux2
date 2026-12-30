@@ -267,6 +267,9 @@ pub enum When {
     /// It works for the user, and ends when they log out. Its environment says who that is.
     LoggedIn,
     LoggedOut,
+    /// It always runs, but when someone logs in, a new one starts that works for them. What it
+    /// has in the user's home is missing before that.
+    WithUser,
 }
 
 /// What init does when a program ends.
