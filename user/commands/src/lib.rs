@@ -140,6 +140,7 @@ pub enum HatpakAction<'a> {
         names: getargs_derive::Values<&'a str, 64>,
     },
     /// Remove programs, after a question whether what they saved should go too.
+    #[command(visible_alias = "uninstall")]
     Remove {
         /// Also delete what they saved for you, and forget what you allowed them. Don't ask.
         #[arg(long)]
@@ -320,7 +321,7 @@ commands! {
             "(__fish_complete_suffix .hatpak)",
         ),
         (
-            "__fish_seen_subcommand_from update remove; and not __fish_seen_subcommand_from remote",
+            "__fish_seen_subcommand_from update remove uninstall; and not __fish_seen_subcommand_from remote",
             r"(command hatpak list | string split -m 1 -f 1 \t)",
         ),
         (

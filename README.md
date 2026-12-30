@@ -123,7 +123,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/bus/` | The [bus](#the-bus), where the programs of a desktop talk to each other with D-Bus. The rules are in `core/`, with unit tests that run on your computer |
 | `user/dbus/` | libdbus 1.16.4, with which C programs and Qt use it |
 | `user/sessiond/` | [Sessiond](#power-buttons-of-desktops), which answers what desktops ask systemd-logind. What it says is in `core/`, with unit tests that run on your computer |
-| `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and can hand over one file with it or say in which directory the program starts. It gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
+| `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and can hand over one file with it, say in which directory the program starts, or say which directory it should show. That last one only works for programs that have the directory anyway, such as Dolphin. It gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
 | `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel, settings, notifications, file manager and runner, and the libraries for them, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
 | `user/kde/` | What changes in [KDE](https://kde.org)'s packages, which get downloaded, and what builds them as programs of one file. `patches/` has our changes, `glue/` what stands in for things that Minux doesn't have, `tools/` the programs that run on your computer during the build, and `files/` our settings. The list of packages is `xtask/src/kde/packages.rs` |
@@ -471,7 +471,9 @@ A program can play sound if it was handed a capability for that. In the shell, t
 `cargo xtask run` tries which way of playing sound works in your QEMU: PipeWire, PulseAudio, ALSA or SDL. If none does, it says so, and Minux is silent. On Fedora, QEMU needs the package `qemu-audio-pipewire` or `qemu-audio-pa` for that.
 
 - Doom's music comes from an imitation of the sound chip on cards from 1994, the way most people heard it then.
-- There is no volume control inside Minux.
+- In KDE, the icon in the panel is KDE's own, with the volume of everything together and of each program that plays. The volume keys work too. Plasma keeps the volume of everything, and the sound service remembers what it was for a program until Minux stops. Changing the volume is a right of its own (`volume SERVICE` in a service list), which only Plasma's shell has: a program can't make another one louder or quieter, and can't see what plays.
+- KDE knows sound from PulseAudio, which isn't here. A small stand-in answers it with our sound service: `user/kde/glue/without/pulse.cpp`. There is one device and no microphone, and no page for sound in System Settings.
+- Weston and LXQt have no control for the volume.
 
 ## Files
 
@@ -702,7 +704,7 @@ A `.hatpak` is a program in one file, with everything that belongs to it. Instal
 hatpak install thing.hatpak                     # or its https:// address
 thing                                           # or from the menu of LXQt
 hatpak update                                   # all, or only the names after it
-hatpak remove thing
+hatpak remove thing                             # or uninstall
 hatpak list
 hatpak show thing.hatpak                        # what is in it, without installing it
 ```
@@ -820,12 +822,12 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - An image can only have files in `/usr`, `/etc` and `/var`. `/usr` is read-only and checked, like in Minux itself. `/etc` has the default settings, and `/var` what an empty disk starts with.
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
 - `fastfetch` shows the logo in `/usr/share/fastfetch/logo.txt`, if `ID` or `ID_LIKE` in `os-release` is `minux`. So a distro brings its own by replacing that file. `$1` in it turns the text cyan, and `$2` blue. Settings for everybody go in `/etc/fastfetch/config.jsonc`.
-- `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. With `weston`, a distro can also bring its own list of services as `/usr/lib/minux/services`, to start more, fewer or others, and to decide what each may use. It replaces the whole list, so start from a copy of `/usr/lib/minux/services.default` in the base image. [Services](#services) has the rest. `image` and `run` refuse a list with a mistake, and say in which line it is. The list only knows programs that are part of init or in `/usr/lib/minux/boot/`.
+- `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. With `weston`, a distro can also bring its own list of services as `/usr/lib/minux/services`, to start more, fewer or others, and to decide what each may use. It replaces the whole list, so start from a copy of `/usr/lib/minux/services.default` in the base image. [Services](#services) has the rest. `image` and `run` refuse a list with a mistake, and say in which line it is. The list knows programs that are part of init, and those in `/usr/libexec/`, `/usr/bin/` and `/usr/lib/minux/boot/`.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
 - Each desktop shows its own default picture behind the windows. To replace it, a distro sets `background-image` in `/etc/xdg/weston/weston.ini` for Weston, or `Wallpaper` in `/etc/xdg/pcmanfm-qt/lxqt/settings.conf` for LXQt.
 - Wallpapers are PNG files in `/usr/share/backgrounds/`, with up to about 2560x1440 pixels. One that is broken or too large leaves a plain color. Weston, its panel and its terminal can read the settings, and only the panel the wallpapers, but nothing else in `/etc` or `/usr`.
 - Fonts are files in `/usr/share/fonts/`: JetBrains Mono for `monospace`, and Inter for everything else. `/etc/fonts/` says which font to use for what, in the format of [fonts.conf(5)](https://man.archlinux.org/man/fonts.conf.5). A distro can add fonts and settings of its own. A program needs both directories to find fonts, only to read, and calls `fontconfig::use_fonts` first. Without them, Cairo has a plain font built in.
-- `/usr/lib/minux/boot/` has the kernel and what the bootloader loads with it. The running system doesn't see `/usr/lib/minux/`.
+- `/usr/lib/minux/boot/` has the kernel and what the bootloader loads with it. That's slow, and init gets programs from `/usr` itself, so nothing else belongs there. The running system doesn't see `/usr/lib/minux/`.
 - Only `FROM` and `COPY` work in the `Containerfile`. `RUN` can't, because the programs in the image are for Minux and not for Linux. The image says that it's for Linux anyway, or the tools would refuse to build on it.
 - Minux has no links. A link to a file becomes a copy, which takes no more space, and a link to a directory is an error. Permissions and owners in the image are ignored.
 - Layers can be compressed with gzip, but not with zstd.

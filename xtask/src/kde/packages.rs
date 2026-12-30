@@ -654,6 +654,26 @@ pub const PACKAGES: &[Package] = &[
              wallpapers/potd",
         ],
     },
+    // The volume in the panel. What it takes for PulseAudio is `without/pulse.cpp`.
+    Package {
+        name: "pulseaudio-qt",
+        path: "pool/universe/p/pulseaudio-qt/pulseaudio-qt_1.9.0.orig.tar.xz",
+        sha256: "c2aace3ac1a9c8c9b9c57ba0ffc99a3d310737cc004db0491802e03536e27c69",
+        settings: &[],
+    },
+    Package {
+        name: "plasma-pa",
+        path: "pool/universe/p/plasma-pa/plasma-pa_6.7.5.orig.tar.xz",
+        sha256: "4fe28579693858cdaf34d5b7e25b441d3e653058ff18579c8596eb8a57221a25",
+        settings: &[
+            "BUILD_DOC=OFF",
+            "MINUX_WITHOUT=Canberra",
+            "MINUX_SKIP=\
+             appiumtests;\
+             src/kcm;\
+             src/kded",
+        ],
+    },
     // From the same sources as the rest, but after what it has inside.
     Package {
         name: "krunner",
@@ -838,6 +858,7 @@ pub const PACKAGES: &[Package] = &[
             "UID_MAX=65000",
             "MINUX_PROGRAMS=sddm-greeter",
             "MINUX_QML=ON",
+            "MINUX_NOT_LINKED=org/kde/plasma/private/volume",
             // What its themes use, but nothing that starts programs or opens files.
             "MINUX_PLUGINS=\
              plugins/platforms/libqwayland;\
@@ -902,6 +923,7 @@ pub const PACKAGES: &[Package] = &[
              kconf_update",
             "MINUX_PROGRAMS=kwin_wayland",
             "MINUX_QML=ON",
+            "MINUX_NOT_LINKED=org/kde/plasma/private/volume",
             "MINUX_PLUGINS=\
              plugins/imageformats/*;\
              plugins/iconengines/*;\
@@ -933,7 +955,10 @@ pub const PACKAGES: &[Package] = &[
             "MINUX_QML=ON",
             // The first has a `KeySequenceHelper` that isn't the one behind the buttons for
             // shortcuts. The other is the page for swipes on a touchscreen.
-            "MINUX_NOT_LINKED=kirigamiaddons/statefulapp|libkcm_kwintouchscreen",
+            "MINUX_NOT_LINKED=\
+             kirigamiaddons/statefulapp|\
+             libkcm_kwintouchscreen|\
+             org/kde/plasma/private/volume",
             "MINUX_PLUGINS=\
              plugins/platforms/libqwayland;\
              plugins/wayland-shell-integration/libxdg-shell;\
