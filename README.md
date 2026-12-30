@@ -2,7 +2,7 @@
 
 [![Desktops](https://github.com/luohoa97/Minux2/actions/workflows/desktops.yml/badge.svg?branch=main)](https://github.com/luohoa97/Minux2/actions/workflows/desktops.yml)
 
-A small x86-64 microkernel in Rust, with windows, [fish](https://fishshell.com) as the shell, Snake and Doom. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse, the disk, the network card and the second serial port, and [Weston](https://gitlab.freedesktop.org/wayland/weston) gives programs windows, which they ask for with the Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
+A small x86-64 microkernel in Rust, with windows, [fish](https://fishshell.com) as the shell, and Snake. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse, the disk, the network card and the second serial port, and [Weston](https://gitlab.freedesktop.org/wayland/weston) gives programs windows, which they ask for with the Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
 
@@ -42,13 +42,13 @@ cargo xtask completions >~/.config/fish/conf.d/minux.fish
 
 To add an option to `cargo xtask`, add a field to the types in `xtask/src/cli.rs`. The help, the errors and the completions come from those.
 
-`run` gives Minux 2 GB of memory and four CPUs, or as many as your computer has if that's fewer, and boots into fish in a window. Type `snake` or `doom` to play, or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Programs get your computer's time zone in the environment variable `TZ`, unless `/etc/localtime` is missing. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
+`run` gives Minux 2 GB of memory and four CPUs, or as many as your computer has if that's fewer, and boots into fish in a window. Type `snake` to play, or [install Doom](#doom), or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Programs get your computer's time zone in the environment variable `TZ`, unless `/etc/localtime` is missing. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
 `run` also connects Minux to the internet, through QEMU. Try `ping example.com`, `curl https://example.com/` or `netsurf example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `curl` and `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but they can't follow a link to any other. The browser, `netsurf`, can reach every public computer, but none in your own network. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it. One test builds a C program, for which it needs `make`. The test of Qt needs a C++ compiler for your own computer, such as `g++`, and `pkgconf` or `pkg-config`, and builds all of Qt the first time, which takes about ten minutes. So `cargo xtask test` leaves it out until Qt was built once, by `cargo xtask test qt` or `cargo xtask run qt`. The second one boots Minux with that window: type `qt-test` in the terminal.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69. GitHub runs it too, for every pull request and every change to `main` that touches `kcore/`, `elf/` or `abi/`.
 
-The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256. `run`, `build` and `test` do the same with fish 4.10.0, about 3 MB, which takes about a minute to compile the first time, and with [Freedoom](https://freedoom.github.io) 0.13.0, about 24 MB, which has the levels, pictures and sounds for Doom. `run blood` and `test` do so with Blood 0.0.26, a download of about 140 MB. Blood keeps its cache in `~/.cache/blood`.
+The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256. `run`, `build` and `test` do the same with fish 4.10.0, about 3 MB, which takes about a minute to compile the first time. `run blood` and `test` do so with Blood 0.0.26, a download of about 140 MB. Blood keeps its cache in `~/.cache/blood`.
 
 ### Finished builds
 
@@ -116,7 +116,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/memory/` | Has all memory that no service has for itself, and gives it to programs while they run. Who has what is in `core/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/`, `user/home-demo/` | A tiny service, a client of all the services, and one for encrypted homes |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
-| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock |
+| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock. It becomes a [hatpak](#our-own-hatpaks), and is in no image |
 | `user/libc/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start other programs with `posix_spawn`, if they were handed the directory `/usr/bin`, and connect them with pipes. A program that starts another one hands it only what its file in `/usr/share/needs` asks for, out of what it has itself, and one without such a file gets only the terminal and some memory. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
@@ -435,12 +435,19 @@ Programs for Linux often ask for files over D-Bus, from `org.freedesktop.portal.
 
 ## Doom
 
+Doom isn't a part of the system. It's one of [our own hatpaks](#our-own-hatpaks), so you install it once and have it on every desktop, also in the menu of LXQt and KDE:
+
+```fish
+hatpak install doom
+```
+
 The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7 change the weapon, Escape opens the menu and F10 quits. The mouse turns, and its left button shoots. The pointer has a position and no more, so at the left and right side of the window Doom keeps turning. In a larger window, the picture grows with it.
 
-- There is no sound.
-- Saved games and settings are in `~/.doom`, on `disk.qcow2`, so they are still there after a restart. `doom -loadgame 0` starts with the first one.
-- Its data is in `/usr/share/doom`, and Doom reads what it needs from the disk while it runs. Those two directories are all that it can reach.
-- Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is beside it in `/usr/share/doom`.
+- Saved games and settings are in its own directory, `~/Programs/doom-…`, and stay there when it gets a new version. `doom -loadgame 0` starts with the first one.
+- Before, Doom was in the system and kept them in `~/.doom`. They are still there, but a hatpak can't see that. To take them along, start the new Doom and quit it once, and then type `cp -r ~/.doom/.savegame ~/Programs/doom-*/`.
+- The levels, pictures and sounds are from [Freedoom](https://freedoom.github.io) 0.13.0, inside the hatpak. It reaches nothing else, and never asks you for anything.
+- `xtask/src/doom.rs` packs it. A changed Doom needs a new version in `user/doom/about`, and then GitHub publishes it.
+- Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is beside it in the hatpak.
 
 ## Sound
 
@@ -781,19 +788,18 @@ Beside each `.hatpak` is a small text file, such as `gottet-1.2.8-source.txt`, w
 
 ## Making a distro
 
-A distro of Minux is a container image, made with Podman or Docker outside of this repository. Two commands here do the rest: one makes the images to start from, the other turns yours into a disk that boots.
+A distro of Minux is a container image, made with Podman or Docker outside of this repository. Two commands here do the rest: one makes the image to start from, the other turns yours into a disk that boots.
 
 ```sh
-cargo xtask base                                # makes target/minux-base.tar and target/minux-doom.tar
+cargo xtask base                                # makes target/minux-base.tar
 podman load -i target/minux-base.tar
-podman load -i target/minux-doom.tar            # only if you want Doom
 podman build -t example examples/distro
 rm -f example.tar                               # podman doesn't replace it
 podman save -o example.tar example
 cargo xtask run example.tar                     # or image, to only make the disk
 ```
 
-[`examples/distro/`](examples/distro/Containerfile) is a small one. It adds Doom, and has its own name, hostname and wallpaper.
+[`examples/distro/`](examples/distro/Containerfile) is a small one. It has its own name, hostname and wallpaper.
 
 - An image can only have files in `/usr`, `/etc` and `/var`. `/usr` is read-only and checked, like in Minux itself. `/etc` has the default settings, and `/var` what an empty disk starts with.
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
@@ -906,7 +912,7 @@ A [distro](#making-a-distro) can bring its own list, which the bootloader loads 
 
 ## The shell and its limits
 
-Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/share/needs` says what it needs, and it gets that and nothing more, out of what fish itself was handed by init. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which is made if it's missing. With `read` at the end, the program can't change anything in there. A program can have eight of those. A program also gets the open files of its redirections and pipes, whatever its needs say, because you typed those. Environment variables are only settings. They never let a program do anything.
+Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/share/needs` says what it needs, and it gets that and nothing more, out of what fish itself was handed by init. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/netsurf` is for only that one, and `directory ~/.netsurf` for one of the user's own, which is made if it's missing. With `read` at the end, the program can't change anything in there. A program can have eight of those. A program also gets the open files of its redirections and pipes, whatever its needs say, because you typed those. Environment variables are only settings. They never let a program do anything.
 
 Commands such as `cat` get only the files in their arguments, so `cat file.txt` can read that file, and can't even find the one beside it. Lines with `arguments` in `user/toybox/toybox.needs` say which arguments are files and what the command does with them, and [`arguments.rs`](user/rt/start/src/arguments.rs) explains how to write those. A command without such a line gets no files. The C library does this when a program starts another one, so it's the same for every shell, and fish knows nothing about it.
 
@@ -1007,4 +1013,4 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [libdbus](user/dbus/LICENSE) has the Academic Free License 2.1 or the GPL, version 2 or later, whichever you choose. What we added to it is under the same.
 - Plasma's wallpaper, [Waterfall](user/kde/files/usr/share/wallpapers/Next/metadata.json) by Krystian Zajdel, scaled down here to 1920x1080, is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 - The [list of trusted certificates](image/usr/share/certificates/README) is Mozilla's, under the Mozilla Public License 2.0.
-- For Doom and its data, see [Doom](#doom).
+- For Doom and its data, which are only in its hatpak, see [Doom](#doom).
