@@ -207,7 +207,13 @@ impl Device {
     /// Makes the device forget everything, and waits until it has let go of all
     /// memory. `wait` runs in between, and says whether to go on. Returns whether it
     /// worked.
+    ///
+    /// Leaves a device alone that nobody used since its last reset. A reset of the graphics
+    /// card can hang QEMU: it waits for QEMU's window, which can wait for this CPU.
     pub fn reset(&self, mut wait: impl FnMut() -> bool) -> bool {
+        if self.read::<u8>(self.common(STATUS)) == 0 {
+            return true;
+        }
         self.write(self.common(STATUS), 0u8);
         while self.read::<u8>(self.common(STATUS)) != 0 {
             if !wait() {

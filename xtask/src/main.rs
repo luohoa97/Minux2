@@ -7085,8 +7085,8 @@ fn shared_window(has_desktop: bool) -> Result<&'static str> {
                 .into(),
         );
     }
-    // It lists one per line. QEMU 8.2 crashes with GTK's window if the driver restarts,
-    // because it draws from the wrong thread then.
+    // It lists one per line. QEMU often crashes with GTK's window if the driver restarts,
+    // because it draws from the wrong thread then. With SDL's, that's rare.
     let windows = [("sdl\n", "sdl,gl=on"), ("gtk\n", "gtk,gl=on")];
     let found = windows.iter().find(|(name, _)| qemu_has("-display", name));
     Ok(found.ok_or("this QEMU can't open windows")?.1)
