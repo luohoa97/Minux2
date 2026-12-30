@@ -21,6 +21,9 @@ pub const GPU: &str = "gpu";
 /// Lets the program ask the user for a file. See [`crate::picker`]. Shells get the one
 /// that introduces programs.
 pub const PICKER: &str = "picker";
+/// The same for a program where people type paths, in place of that one. The C library asks
+/// when the program opens a file that it doesn't have.
+pub const PICKER_FOR_PATHS: &str = "picker-for-paths";
 /// Lets a shell ask the user what a downloaded program may do. See [`crate::permissions`].
 /// Programs that show and forget the answers get one that can only do that.
 pub const PERMISSIONS: &str = "permissions";

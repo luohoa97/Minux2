@@ -178,6 +178,10 @@ fn reads_needs() {
     assert!(!Needs::parse("picker").unwrap().picker_only_reads);
     let reads = Needs::parse("picker read").unwrap();
     assert!(reads.picker && reads.picker_only_reads);
+    assert!(!reads.picker_for_paths);
+    let paths = Needs::parse("picker paths").unwrap();
+    assert!(paths.picker && paths.picker_for_paths && !paths.picker_only_reads);
+    assert!(paths.for_download().picker_for_paths);
     assert_eq!(Needs::parse("picker all"), Err(1));
     assert!(!needs.gpu && Needs::parse("gpu").unwrap().gpu);
     assert_eq!(Needs::parse("gpu all"), Err(1));

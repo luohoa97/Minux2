@@ -49,7 +49,8 @@ use rt::{
     pool::{Ender, FOREVER, Supply, USABLE},
     shell::{
         self, ACCOUNTS, BUS, CALLS, COMPOSITOR, CONFIRM, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY,
-        NETWORK, PERMISSIONS, PICKER, POOL, POWER, RESTART, SERVICES, SOUND, SPACE,
+        NETWORK, PERMISSIONS, PICKER, PICKER_FOR_PATHS, POOL, POWER, RESTART, SERVICES, SOUND,
+        SPACE,
     },
     start::{self, Builder, Directory, Full, Mode, Needs, Network, Want},
 };
@@ -1099,7 +1100,11 @@ fn start_in(
             supply,
         )
     {
-        let result = give(PICKER, connection, rights::SEND);
+        let name = match needs.picker_for_paths {
+            true => PICKER_FOR_PATHS,
+            false => PICKER,
+        };
+        let result = give(name, connection, rights::SEND);
         let _ = delete(connection);
         result?;
     }

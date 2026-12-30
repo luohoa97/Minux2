@@ -124,6 +124,10 @@ pub struct Needs<'a> {
     pub picker: bool,
     /// `picker read`: the same, but it can't change what it opens.
     pub picker_only_reads: bool,
+    /// `picker paths`: the same as `picker`. Also, when the program opens a file of the user's
+    /// that it doesn't have, the C library asks the user for that one. That's for programs
+    /// where people type paths.
+    pub picker_for_paths: bool,
     /// `launcher`: a way to start programs that have a window, by their names. Each gets what
     /// its own needs say, and nothing from the one who asked.
     pub launcher: bool,
@@ -180,6 +184,7 @@ impl<'a> Needs<'a> {
             gpu: false,
             picker: false,
             picker_only_reads: false,
+            picker_for_paths: false,
             launcher: false,
             terminal: false,
             shell: false,
@@ -209,6 +214,10 @@ impl<'a> Needs<'a> {
             ("picker", "read") => {
                 self.picker = true;
                 self.picker_only_reads = true;
+            }
+            ("picker", "paths") => {
+                self.picker = true;
+                self.picker_for_paths = true;
             }
             ("launcher", "") => self.launcher = true,
             ("terminal", "") => self.terminal = true,
@@ -338,6 +347,7 @@ impl<'a> Needs<'a> {
             sound: self.sound,
             picker: self.picker,
             picker_only_reads: self.picker_only_reads,
+            picker_for_paths: self.picker_for_paths,
             launcher: false,
             gpu: false,
             // A shell gets much more than its needs say.

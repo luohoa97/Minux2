@@ -13,4 +13,4 @@ mod tests;
 
 pub use dialog::{Dialog, Item};
 pub use entry::Entry;
-pub use names::{MAX_NAME, check, clean};
+pub use names::{MAX_NAME, check, clean, directory_of};

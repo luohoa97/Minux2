@@ -1,6 +1,6 @@
 extern crate std;
 
-use crate::{Dialog, Entry, Item, MAX_NAME, check, clean};
+use crate::{Dialog, Entry, Item, MAX_NAME, check, clean, directory_of};
 use alloc::{string::String, vec::Vec};
 
 #[test]
@@ -66,6 +66,26 @@ fn checks_names() {
     for name in ["", ".", "..", "a/b", "/", "a\0", &"x".repeat(MAX_NAME + 1)] {
         assert!(check(name).is_err(), "{name:?}");
     }
+}
+
+#[test]
+fn starts_where_a_path_is() {
+    for (path, directory) in [
+        ("a.txt", ""),
+        ("d/a.txt", "d"),
+        ("d/e f/a.txt", "d/e f"),
+        ("", ""),
+        // Those don't come from anything that someone typed.
+        ("/etc/a", ""),
+        ("../you/a", ""),
+        ("d/../../a", ""),
+        ("d//a", ""),
+        (".config/fish/a", ""),
+        ("d/.git/a", ""),
+    ] {
+        assert_eq!(directory_of(path.as_bytes()), directory, "{path:?}");
+    }
+    assert_eq!(directory_of(b"\xff/a"), "");
 }
 
 fn state(entry: &Entry) -> (&str, usize, usize) {
@@ -158,6 +178,23 @@ fn opens_what_is_there() {
     let dialog = Dialog::to_open("editor".into(), "a/b");
     assert_eq!(dialog.directory(), "a/b");
     assert!(!Dialog::new("editor".into(), b"x", "").opens());
+    let mut dialog = Dialog::to_open_named("nano".into(), b"d/a.txt", "d");
+    assert!(dialog.opens());
+    assert_eq!(dialog.file().unwrap(), "d/a.txt");
+    for suggestion in ["", "d/"] {
+        let dialog = Dialog::to_open_named("nano".into(), suggestion.as_bytes(), "d");
+        assert!(dialog.name.text().is_empty() && dialog.directory() == "d");
+    }
+}
+
+#[test]
+fn says_what_happens_to_a_file() {
+    let mut dialog = Dialog::new("nano".into(), b"x", "");
+    dialog.ask_to_replace();
+    assert!(!dialog.keeps() && dialog.message().starts_with("Replace the x "));
+    let mut dialog = dialog.keeping();
+    dialog.ask_to_replace();
+    assert!(dialog.keeps() && dialog.message().starts_with("Change the x "));
 }
 
 #[test]

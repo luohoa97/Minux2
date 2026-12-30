@@ -11,6 +11,7 @@ use crate::{
     heap,
     internet::Stream,
     lock::hold,
+    picker,
     pipes::End,
     posix::{EBADF, EINVAL, output, set_errno},
     processes::take_files,
@@ -215,7 +216,21 @@ pub fn open_path(name: Name, flags: i32) -> Result<i32, Failure> {
     };
     let found = match special {
         Some(_) => None,
-        None => files::find(&name)?,
+        None => match files::find(&name)? {
+            // Nobody typed the name of a file that must be new.
+            None if flags & (O_EXCL | O_DIRECTORY) == 0 => {
+                let how = match flags & (O_CREAT | O_TRUNC) {
+                    _ if flags & O_CREAT == 0 => picker::Use::Open,
+                    O_CREAT => picker::Use::Change,
+                    _ => picker::Use::Replace,
+                };
+                match picker::file(&name, how)? {
+                    true => files::find(&name)?,
+                    false => None,
+                }
+            }
+            found => found,
+        },
     };
     let what = match found {
         None if let Some(special) = special => special,

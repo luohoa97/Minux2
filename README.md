@@ -354,10 +354,11 @@ The programs of a desktop talk to each other with D-Bus. On other systems, every
 A program that wants to open or save something doesn't get your directories. It asks the file picker, `user/picker/`, which is a program of its own. That shows a window with your files, you pick one, and the program gets a capability for that one file. It learns its name, but not where it is, and it can't see what else is there.
 
 - A program can only ask if its `.needs` file has a line `picker`. With `picker read`, it can't change what it opens.
+- With `picker paths`, a program in the terminal doesn't need any code for it. When it opens a file of yours that it doesn't have, the C library shows the picker, with the path that you typed filled in, and waits. If you pick another name there, the program still calls the file what you typed. Once picked, the file stays there for the program until it ends, so nothing asks twice. Hidden files, and files outside your own directory, just can't be opened. A program that first looks whether a file is there finds nothing, so it has to call `minux_picker_open_path` for files to read.
 - Every program with Qt uses it for its usual dialogs, without a change in the program. The files show up for it in `/picked`, until it ends. Dialogs that ask for a directory are still Qt's own, and show only what the program may see anyway.
 - The window says which program asks. That is the name of its file in `/usr/bin`, which the picker hears from whoever started the program, not from the program. Behind the name of a downloaded one it says "(download)".
 - For a new file, the program can suggest a name. The picker takes out whatever would lead to another directory or hide the file.
-- It never replaces a file unless you click on "Replace". Then the old one is gone at once, even if the new one never arrives.
+- It never replaces a file unless you click on "Replace". If a program only adds to a file, that button says "Change", and what is in the file stays. After "Replace", the old one is gone at once, even if the new one never arrives.
 - It shows one window at a time, and others wait. When the program ends, its window closes.
 - If the picker itself crashes, it starts again, but so do the shells and the browser, as with the network service.
 - In C, `<minux/picker.h>` has the functions. [`rt::picker`](user/rt/src/picker.rs) explains the messages.
@@ -741,7 +742,7 @@ The limits of all that:
 - `tar` and `unzip` know gzip, xz and what most zip files use, but not bzip2 or zstd. Links in archives can't be unpacked, and files get the present as their date. If the directory after `-d` isn't there yet, `unzip` can change the one that it will be in. `tar` needs its action as a letter: `x`, not `--extract`.
 - `tree` needs a value right after its letter or as the next argument, so `tree -aL 2` works and `tree -La 2` doesn't. `--gitignore` only sees the `.gitignore` files in the directories that `tree` shows, not those above.
 - `wget` and `curl` get the whole current directory, to save files there.
-- `nano` can only save to the files that you started it with. Another name, inserting another file and browsing for one don't work, and neither does running commands from it. Your own settings go to `~/.config/nano/nanorc`.
+- `nano` has the files that you started it with. When you save under another name, or insert another file with Ctrl-R, the [file picker](#the-file-picker) opens, and nano gets only the file you pick there. Ctrl-T in those questions opens it without a name. Without a desktop there is no picker, so there nano can only use the files that you started it with, and says so. Running commands from it doesn't work. Your own settings go to `~/.config/nano/nanorc`.
 - Ctrl-Z doesn't stop a program. Start it with `&` instead, and `fg` brings it back.
 - `kill` always ends a program at once, whichever signal you name, so that program can't save anything first or refuse. Those that would stop a program or wake it up don't work. There is no `killall`, because no program can see all others.
 - Its manuals and translations aren't built in. In Weston, `help` opens the manual on the web.
