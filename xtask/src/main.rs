@@ -2156,6 +2156,21 @@ const TESTS: &[Test] = &[
                 "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
             ),
             Terminal(280, 157, "Installed jump 1. Type jump to start it"),
+            // People can choose it as their browser, which programs that start after that see.
+            Keys(
+                "p r i n t f spc apostrophe bracket_left shift-d e f a u l t spc shift-a p p l i c a t i o n s bracket_right backslash n x minus s c h e m e minus h a n d l e r slash h t t p equal h a t p a k minus j u m p dot d e s k t o p backslash n apostrophe spc shift-dot spc shift-grave_accent slash dot c o n f i g slash m i m e a p p s dot l i s t semicolon spc e x i t ret",
+            ),
+            Log("launcher: weston-terminal ended"),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys("e c h o spc shift-4 shift-b shift-r shift-o shift-w shift-s shift-e shift-r ret"),
+            Terminal(280, 157, "\njump\n"),
             Keys(
                 "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash h o p minus 1 dot h a t p a k semicolon spc c l e a r ret",
             ),
