@@ -302,7 +302,8 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - Dolphin can hand a file to the program for it, as LXQt's file manager does. But no program here opens files yet, because KDE's editor and viewers are still missing.
 - When the mouse is on a window's button in the panel, the picture of that window stays empty: KDE sends it through PipeWire, which isn't here.
 - Plasma's scripting console is locked, because scripts in there could change what Plasma runs.
-- Not there yet: the settings, search, notifications, the lock screen, and KDE's other programs.
+- System Settings is KDE's, with the pages that have something behind them here: quick settings, global theme, colors, application and Plasma style, icons, fonts, wallpaper, window decorations and behavior, screen edges, virtual desktops, animations, window rules, shortcuts, general behavior, notifications and default programs. Not there yet: screen, keyboard, mouse, pointer, users, and date and time. It is the one program that may change the desktop's settings, in `~/.config/plasma`. KWin and Plasma's shell use them, and KDE's other programs with a line `directory` for them in their needs file only read them. "Get New" and the switch to a dark theme at night are hidden, because nothing here does what they need.
+- Not there yet: search, the lock screen, and KDE's other programs.
 
 ## GTK
 

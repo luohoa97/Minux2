@@ -13,6 +13,7 @@ use crate::{
     qt::{self, Tools},
     root,
 };
+use build_c::clang::tool;
 use packages::{PACKAGES, Package, SHELL, SOURCES};
 use sha2::{Digest, Sha256};
 use std::{
@@ -83,6 +84,7 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("plasmashell", "plasma-workspace"),
     ("dolphin", "dolphin"),
     ("kwin_wayland", "kwin"),
+    ("systemsettings", "systemsettings"),
 ];
 
 /// What init starts, in place of its own list.
@@ -96,12 +98,14 @@ const SHARED: &[&str] = &[
     "desktop-directories",
     "dolphin",
     "icons",
+    "kcmkeys",
     "kf6",
     "kio",
     "kwin",
     "knotifications6",
     "plasma",
     "solid",
+    "systemsettings",
 ];
 
 /// Builds what is missing.
@@ -180,7 +184,7 @@ pub fn parts() -> Result<Parts> {
         usr,
         etc,
         programs: vec![strip("kwin_wayland")?, strip("plasmashell")?],
-        others: vec![strip("dolphin")?],
+        others: vec![strip("dolphin")?, strip("systemsettings")?],
     })
 }
 
@@ -288,7 +292,12 @@ fn build() -> Result<PathBuf> {
             number + 1,
             PACKAGES.len()
         );
-        build.package(package, &[], &find)?;
+        // Which pages there are depends on the others.
+        let key = match package.name {
+            "systemsettings" => [find.as_str(), &all_keys].concat(),
+            _ => find.clone(),
+        };
+        build.package(package, &[], &key)?;
     }
     // This one is in the middle, but its program has to have the parts from all of them.
     println!("Building Plasma's desktop");
@@ -340,7 +349,13 @@ impl Build {
     fn package(&self, package: &Package, more: &[&str], key: &str) -> Result<()> {
         let own = [package.settings, more].concat();
         let own = own.into_iter().map(str::to_owned);
-        let settings: Vec<_> = self.settings.iter().cloned().chain(own).collect();
+        let mut settings: Vec<_> = self.settings.iter().cloned().chain(own).collect();
+        if package.name == "systemsettings" {
+            // For `minux_page` in find.cmake.
+            for (name, program) in [("OBJCOPY", "llvm-objcopy"), ("LINKER", "ld.lld")] {
+                settings.push(format!("MINUX_{name}={}", tool(program).display()));
+            }
+        }
         let key = hash_of([&settings.concat(), key].concat().as_bytes());
         let build = self.place.join(package.name);
         self.start(&build, &[package.name])?;

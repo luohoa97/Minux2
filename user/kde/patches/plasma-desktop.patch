@@ -79,3 +79,61 @@ index 98d6f81..12a93e0 100644
  
      return resolvedUrl;
  }
+diff --git a/kcms/landingpage/landingpage.cpp b/kcms/landingpage/landingpage.cpp
+index 18cc87c..6391033 100644
+--- a/kcms/landingpage/landingpage.cpp
++++ b/kcms/landingpage/landingpage.cpp
+@@ -28,6 +28,7 @@
+ #include <QScreen>
+ #include <QStandardItemModel>
+ 
++#include "klookandfeelmanager.h"
+ #include "landingpage_kdeglobalssettings.h"
+ #include "landingpagedata.h"
+ 
+@@ -211,7 +212,14 @@ void KCMLandingPage::save()
+     QDBusConnection::sessionBus().send(message);
+ 
+     if (applyNewLnf) {
++#ifdef __minux__
++        // What that program does. There are no such programs here.
++        const auto package = KPackage::PackageLoader::self()->loadPackage(QStringLiteral("Plasma/LookAndFeel"), globalsSettings()->lookAndFeelPackage());
++        KLookAndFeelManager manager;
++        manager.save(package, manager.packageContents(package) & KLookAndFeelManager::AppearanceSettings);
++#else
+         QProcess::startDetached(QStringLiteral("plasma-apply-lookandfeel"), QStringList({QStringLiteral("-a"), globalsSettings()->lookAndFeelPackage()}));
++#endif
+     }
+ }
+ 
+@@ -222,7 +230,17 @@ QString KCMLandingPage::defaultLookAndFeelPackage() const
+ 
+ Q_INVOKABLE void KCMLandingPage::openKCM(const QString &kcm)
+ {
++#ifdef __minux__
++    // As a second System Settings would tell this one.
++    QDBusMessage message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.systemsettings"),
++                                                          QStringLiteral("/org/kde/systemsettings"),
++                                                          QStringLiteral("org.kde.KDBusService"),
++                                                          QStringLiteral("CommandLine"));
++    message.setArguments({QStringList{QStringLiteral("systemsettings"), kcm}, QString(), QVariantMap()});
++    QDBusConnection::sessionBus().send(message);
++#else
+     QProcess::startDetached(QStringLiteral("systemsettings"), QStringList({kcm}));
++#endif
+ }
+ 
+ QAction *KCMLandingPage::kcmAction(const QString &storageId)
+diff --git a/kcms/landingpage/ui/main.qml b/kcms/landingpage/ui/main.qml
+index 337519f..8f61c08 100644
+--- a/kcms/landingpage/ui/main.qml
++++ b/kcms/landingpage/ui/main.qml
+@@ -83,6 +83,8 @@ KCMUtils.SimpleKCM {
+ 
+                     LookAndFeelBox {
+                         id: automaticLookAndFeelBox
++                        // Nothing here watches the time of day.
++                        visible: false
+                         popupEnabled: false
+ 
+                         group: themeGroup

@@ -1,0 +1,21 @@
+diff --git a/app/main.cpp b/app/main.cpp
+index 5b1834d..8994b3a 100644
+--- a/app/main.cpp
++++ b/app/main.cpp
+@@ -24,6 +24,16 @@
+ 
+ int main(int argc, char *argv[])
+ {
++#ifdef __minux__
++    // KWin and Plasma's shell have the desktop's settings in here, and not beside those of
++    // other programs. This is the one program that may change them.
++    const QByteArray home = qgetenv("HOME");
++    qputenv("XDG_CONFIG_HOME", home + "/.config/plasma");
++    qputenv("XDG_CONFIG_DIRS", home + "/.config/plasma/kdedefaults:/etc/xdg");
++    qputenv("XDG_CACHE_HOME", home + "/.cache/plasma");
++    qputenv("XDG_DATA_HOME", home + "/.local/plasma/share");
++#endif
++
+     auto format = QSurfaceFormat::defaultFormat();
+     format.setOption(QSurfaceFormat::ResetNotification);
+     QSurfaceFormat::setDefaultFormat(format);

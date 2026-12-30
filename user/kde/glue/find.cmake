@@ -128,6 +128,23 @@ function(minux_symbols pattern result)
     set(${result} "${symbols}" PARENT_SCOPE)
 endfunction()
 
+# The pages of System Settings would be libraries of their own, and several have classes with the
+# same names. In one program, the linker would silently take the first one for all of them. So this
+# makes one object of each page, where only the plugin itself can be seen from outside.
+function(minux_page archive result)
+    get_filename_component(name "${archive}" NAME_WE)
+    set(object "${CMAKE_BINARY_DIR}/pages/${name}.o")
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/pages")
+    add_custom_command(
+        OUTPUT "${object}"
+        COMMAND "${MINUX_LINKER}" -r --force-group-allocation -o "${object}.all" --whole-archive "${archive}"
+        COMMAND "${MINUX_OBJCOPY}" --wildcard "--keep-global-symbol=_Z*qt_static_plugin_*" "${object}.all" "${object}"
+        COMMAND "${CMAKE_COMMAND}" -E rm "${object}.all"
+        DEPENDS "${archive}"
+        VERBATIM)
+    set(${result} "${object}" PARENT_SCOPE)
+endfunction()
+
 function(minux_plugins)
     set(qt "${QT6_INSTALL_PREFIX}")
     # Qt also puts itself into this list.
@@ -139,11 +156,21 @@ function(minux_plugins)
     set(code "#include <QtPlugin>\n#include <QPluginLoader>\nvoid kRegisterStaticPluginFunction(const QString &, const QString &, QStaticPlugin);\n")
     set(body "")
     set(archives "")
+    set(pages "")
     foreach(prefix "${qt}" "${kde}")
         foreach(pattern ${MINUX_PLUGINS})
             file(GLOB_RECURSE found RELATIVE "${prefix}" "${prefix}/${pattern}.a" "${prefix}/lib/${pattern}.a")
+            # Only System Settings asks for its pages by their directory.
+            if(NOT pattern MATCHES "/kcms")
+                list(FILTER found EXCLUDE REGEX "plugins/plasma/kcms/")
+            endif()
             foreach(archive ${found})
-                list(APPEND archives "${prefix}/${archive}")
+                if(archive MATCHES "plugins/plasma/kcms/")
+                    minux_page("${prefix}/${archive}" page)
+                    list(APPEND pages "${page}")
+                else()
+                    list(APPEND archives "${prefix}/${archive}")
+                endif()
                 minux_symbols("_Z[0-9]+qt_static_plugin_[A-Za-z0-9_]+v" names "${prefix}/${archive}")
                 foreach(name ${names})
                     string(REGEX REPLACE "^_Z[0-9]+(.*)v$" "\\1" name "${name}")
@@ -187,7 +214,7 @@ function(minux_plugins)
     set(source "${CMAKE_BINARY_DIR}/minux-plugins.cpp")
     file(CONFIGURE OUTPUT "${source}" CONTENT "${code}static bool registered = [] {\n${body}    return true;\n}();\n" @ONLY)
     foreach(program ${MINUX_PROGRAMS})
-        target_sources(${program} PRIVATE "${source}" "${MINUX_GLUE}/bus.cpp" "${MINUX_GLUE}/../../lxqt/glue/messages.c")
+        target_sources(${program} PRIVATE "${source}" ${pages} "${MINUX_GLUE}/bus.cpp" "${MINUX_GLUE}/../../lxqt/glue/messages.c")
         target_link_libraries(${program} PRIVATE KF6::CoreAddons Qt6::DBus ${objects}
             -Wl,--wrap=_ZNK15QDBusConnection9interfaceEv
             # Two libraries of KDE carry their own copy of the same little helper.

@@ -33,7 +33,8 @@ use bus bus
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env XDG_RUNTIME_DIR /var/run
 env XDG_CURRENT_DESKTOP KDE
-env XDG_CONFIG_DIRS /etc/xdg
+# A theme for everything keeps what it decided in kdedefaults, and your own choices win over it.
+env XDG_CONFIG_DIRS ~/.config/plasma/kdedefaults:/etc/xdg
 # System Settings writes KWin's settings, and KWin itself does too, such as those of a screen.
 env XDG_CONFIG_HOME ~/.config/plasma
 env XDG_DATA_DIRS /usr/share
@@ -87,7 +88,7 @@ env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX plasma-
 # KDE's programs read the desktop's settings, such as its colors, if their needs files say so.
-env XDG_CONFIG_DIRS ~/.config/plasma:/etc/xdg
+env XDG_CONFIG_DIRS ~/.config/plasma:~/.config/plasma/kdedefaults:/etc/xdg
 env XDG_DATA_DIRS /usr/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME kde
@@ -135,7 +136,7 @@ env XDG_MENU_PREFIX plasma-
 env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
-env XDG_CONFIG_DIRS /etc/xdg
+env XDG_CONFIG_DIRS ~/.config/plasma/kdedefaults:/etc/xdg
 # The system's programs come first, so that an installed one only opens what they don't.
 env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 # Its settings are its own, and not beside those of other programs: what fish's say, a shell

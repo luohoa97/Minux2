@@ -1,3 +1,5 @@
 # Nobody can have Plasma run scripts over the bus: they could change any of its settings.
 [KDE Action Restrictions][$i]
 plasma-desktop/scripting_console=false
+# "Get New" would download themes from KDE's store. Nothing here that has them has the internet.
+ghns=false
