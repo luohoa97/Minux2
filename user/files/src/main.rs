@@ -33,7 +33,7 @@ use rt::{
     files::{
         ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, HOMES, LIST, LOCK,
         MAKE, MAKE_DIRECTORY, MAX_GRANT_PATH, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE,
-        ROOT, SAVE, SET_MODE, SHARE, STATUS, SYNC, WRITE, node,
+        ROOM, ROOT, SAVE, SET_MODE, SHARE, STATUS, SYNC, WRITE, node,
     },
     loader::map_whole_file,
     object::{copy, delete},
@@ -291,6 +291,14 @@ impl Service {
         };
         if makes {
             self.server.make_path(path, clock())?;
+            // A login. It has to work on a full disk too.
+            if let Some(rest) = short[..length].strip_prefix(b"~") {
+                let name = rest.iter().position(|byte| *byte == b'/');
+                let name = name.unwrap_or(rest.len());
+                let _ = self
+                    .server
+                    .furnish(&path[..HOMES.len() + 1 + name], clock());
+            }
         }
         send_grant(self.server.grant(path, rights)?)
     }
@@ -439,6 +447,12 @@ impl Service {
             SAVE => {
                 server.save(client, open)?;
                 [0; 2]
+            }
+            ROOM => {
+                return Ok(Answer {
+                    words: server.room(client, open)?,
+                    send: None,
+                });
             }
             SHARE => return send_grant(server.share(client, open, a as u8)?),
             _ => return Err(Failure::BadArgument),

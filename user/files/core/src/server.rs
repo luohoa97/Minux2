@@ -26,10 +26,22 @@ pub struct Grant {
     rights: u8,
 }
 
+/// Says where the usual directories of a home are, for programs. Qt and GLib read it.
+const HOME_LIST: &[u8] = b".config/user-dirs.dirs";
+/// What `HOME_LIST` calls each of them, and their names.
+const HOME_DIRECTORIES: [(&[u8], &[u8]); 6] = [
+    (b"DESKTOP", b"Desktop"),
+    (b"DOCUMENTS", b"Documents"),
+    (b"DOWNLOAD", b"Downloads"),
+    (b"MUSIC", b"Music"),
+    (b"PICTURES", b"Pictures"),
+    (b"VIDEOS", b"Videos"),
+];
+
 const RIGHTS: u8 = READ | WRITE;
 /// Everything that can be in the `rights` of a grant or handle.
 const ALL_BITS: u8 = RIGHTS | WITHOUT_PRIVATE;
-const NODE_BITS: u32 = 14;
+const NODE_BITS: u32 = 15;
 const RIGHTS_BITS: u32 = 3;
 const _: () = assert!(crate::tree::MAX_NODES <= 1 << NODE_BITS);
 const _: () = assert!(ALL_BITS < 1 << RIGHTS_BITS);
@@ -177,6 +189,18 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         }
     }
 
+    /// How much fits on the disk, and how much is free. See [`files_protocol::ROOM`].
+    pub fn room(&mut self, client: usize, open: u64) -> Result<[u64; 4], Failure> {
+        self.handle(client, open)?;
+        let nodes = self.tree.count_free();
+        let Some(disk) = &mut self.tree.disk else {
+            return Ok([0; 4]);
+        };
+        let (blocks, inodes) = disk.count_free().map_err(failure)?;
+        let all = [disk.blocks(), blocks, disk.inodes(), inodes.min(nodes)];
+        Ok(all.map(u64::from))
+    }
+
     /// Finishes everything, and has the disk say that it's in order.
     pub fn settle(&mut self, now: u64) -> Result<(), ext2::Problem> {
         match &mut self.tree.disk {
@@ -195,7 +219,10 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
     /// Makes the directories of an absolute path that are missing.
     pub fn make_path(&mut self, path: &[u8], now: u64) -> Result<(), Failure> {
         let path = path.strip_prefix(b"/").ok_or(Failure::BadArgument)?;
-        let mut at = TOP;
+        self.make_directories(TOP, path, now)
+    }
+
+    fn make_directories(&mut self, mut at: u32, path: &[u8], now: u64) -> Result<(), Failure> {
         for name in path.split(|byte| *byte == b'/').filter(|n| !n.is_empty()) {
             at = match self.tree.walk(at, name) {
                 Err(Failure::NotFound) => {
@@ -205,6 +232,43 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
                 result => result?,
             };
         }
+        Ok(())
+    }
+
+    /// Makes the usual directories in a home, such as `Documents`, and the list of them, like
+    /// `xdg-user-dirs` does. Only once: with the list, a directory that the user deleted
+    /// stays away.
+    pub fn furnish(&mut self, home: &[u8], now: u64) -> Result<(), Failure> {
+        let home = home.strip_prefix(b"/").ok_or(Failure::BadArgument)?;
+        let home = self.tree.walk(TOP, home)?;
+        match self.tree.walk(home, HOME_LIST) {
+            Err(Failure::NotFound) => {}
+            // An empty one is from when the disk was full.
+            Ok(list) if self.tree.node(list).size() == 0 => {}
+            result => return result.map(|_| ()),
+        }
+        for (_, name) in HOME_DIRECTORIES {
+            self.make_directories(home, name, now)?;
+        }
+        let end = HOME_LIST.iter().position(|byte| *byte == b'/');
+        self.make_directories(home, &HOME_LIST[..end.expect("it's in a directory")], now)?;
+        let list = match self.tree.walk(home, HOME_LIST) {
+            Err(Failure::NotFound) => {
+                let last = self.tree.walk_to_last(home, HOME_LIST)?;
+                self.tree.create(last.directory, last.name, false, now)?
+            }
+            result => result?,
+        };
+        let (mut text, mut length) = ([0; 256], 0);
+        for (kind, name) in HOME_DIRECTORIES {
+            for part in [b"XDG_", kind, b"_DIR=\"$HOME/", name, b"\"\n"] {
+                text[length..length + part.len()].copy_from_slice(part);
+                length += part.len();
+            }
+        }
+        self.tree.write(list, 0, length, now, |at, to| {
+            to.copy_from_slice(&text[at..at + to.len()]);
+        })?;
         Ok(())
     }
 

@@ -1408,6 +1408,8 @@ const TESTS: &[Test] = &[
             // Without the colors of the shell's own `ls`, which the test can't read.
             Keys("p w d semicolon spc c o m m a n d spc l s spc dot dot ret"),
             Terminal(489, 159, "\n/var/home/bob\nbob\n"),
+            Keys("c l e a r semicolon c o m m a n d spc l s spc minus 1 ret"),
+            Terminal(489, 159, "Desktop\nDocuments\nDownloads\nMusic\nPictures\n"),
             Keys("u s e r spc a d d spc e v e ret"),
             Terminal(489, 159, "New password (empty for none): _"),
             Keys("ret"),
@@ -2626,6 +2628,84 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // KDE's own window for files, for a program in the terminal. That only gets what is picked.
+    Test {
+        name: "kde-picker",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(800, 770, 0xcf_dd_ea),
+            // Konsole, from the menu, as above.
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pause(3000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pause(500),
+            Button(true),
+            Button(false),
+            Konsole(133, 137, "> _"),
+            Keys("m k d i r spc shift-d semicolon e c h o spc t w o spc shift-dot shift-d slash b"),
+            Keys("semicolon n a n o ret"),
+            Konsole(133, 137, " Write Out"),
+            Keys("o n e ctrl-o shift-d slash c ret"),
+            // The window starts in the directory, and has the name.
+            Pixel(700, 450, 0xff_ff_ff),
+            Pause(1000),
+            Keys("ret"),
+            Pixel(700, 450, 0x23_26_27),
+            // Another file, by its name in the same directory.
+            Keys("ctrl-r shift-d slash x ret"),
+            Pixel(700, 450, 0xff_ff_ff),
+            Pause(1000),
+            Keys("b ret"),
+            Pixel(700, 450, 0x23_26_27),
+            // The letter "t" of "onetwo", which is half from this file.
+            Pixel(163, 167, 0xec_ec_ec),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // Dolphin's "Open Terminal Here", in a directory other than the one where terminals start.
+    Test {
+        name: "kde-terminal",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(139, 772),
+            Button(true),
+            Button(false),
+            Log("launcher: started dolphin"),
+            Pixel(330, 110, 0xef_f0_f1),
+            Pixel(700, 400, 0xff_ff_ff),
+            // "Desktop" in the places on the left, until it's the current one.
+            Point(315, 249),
+            Button(true),
+            Button(false),
+            Pixel(390, 212, 0xef_f0_f1),
+            Pixel(390, 242, 0xd8_ef_ff),
+            Keys("shift-f4"),
+            Log("launcher: started konsole"),
+            Konsole(133, 137, "> _"),
+            Keys("p w d ret"),
+            Konsole(133, 137, "\n/var/home/me/Desktop\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // Asks sessiond as a program would, and then with the button in the panel's menu, which Qt
     // does.
     Test {
@@ -2748,6 +2828,63 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "kde-hatpak",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The terminal, in the start menu below "System".
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xae_d5_eb),
+            Button(true),
+            Button(false),
+            Konsole(133, 137, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Installed jump 1. Type jump to start it"),
+            // Plasma looks for new programs every few seconds.
+            Pause(5000),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xd0_d1_d2),
+            // It's the only game, so without it "Internet" would be here.
+            Point(73, 369),
+            Button(true),
+            Button(false),
+            // What says that it's new.
+            Pixel(640, 285, 0xc7_e3_d4),
+            Pause(1000),
+            Point(320, 280),
+            Pause(200),
+            Point(330, 286),
+            Pause(500),
+            Button(true),
+            Button(false),
+            Log("launcher: started jump"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         // SDDM's login screen, with a wrong password and the right one.
         name: "kde-login",
         options: WESTON_OPTIONS,
@@ -2761,12 +2898,20 @@ const TESTS: &[Test] = &[
         ],
         steps: &[
             Log("init: launcher is ready"),
-            // The terminal, in the start menu below "System".
             Pixel(800, 770, 0xcf_dd_ea),
+            // The start menu lets the colors behind it through, so Dolphin goes there first, as
+            // in the test above.
+            Point(76, 772),
+            Button(true),
+            Button(false),
+            Log("launcher: started dolphin"),
+            Pixel(330, 110, 0xef_f0_f1),
+            Pixel(700, 400, 0xff_ff_ff),
+            // The terminal, below "System".
             Point(31, 772),
             Button(true),
             Button(false),
-            Pixel(600, 606, 0xf2_f2_f3),
+            Pixel(600, 606, 0xdf_e6_ed),
             Point(80, 403),
             Button(true),
             Button(false),
@@ -2775,7 +2920,7 @@ const TESTS: &[Test] = &[
             Point(320, 330),
             Pause(200),
             Point(330, 334),
-            Pixel(640, 335, 0xbb_dd_ef),
+            Pixel(640, 335, 0xae_d5_eb),
             Button(true),
             Button(false),
             Konsole(133, 137, "> _"),
@@ -2784,9 +2929,18 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Konsole(133, 137, "The same again: _"),
             Keys("h i 1 ret"),
-            Konsole(133, 137, "The same again:\n  @minux  > _"),
+            // Its prompt has the only one.
+            Konsole(133, 137, "The same again:\n"),
+            Konsole(133, 137, "> _"),
             Keys("l o g o u t ret"),
             Log("GREETER: Adding view"),
+            Pixel(700, 476, 0xff_ff_ff),
+            // A larger window: the wallpaper has to fill it too.
+            Resize(1920, 1080),
+            Size(1920, 1080),
+            Pixel(1900, 1060, 0x45_6d_8e),
+            Resize(1280, 800),
+            Size(1280, 800),
             // Where the password goes.
             Pixel(700, 476, 0xff_ff_ff),
             Pause(2000),
@@ -5420,6 +5574,21 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // Programs don't even try to write to a disk that says it's full.
+    Test {
+        name: "free-space",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("test (stat -f -c %a .) -gt 1000; and echo (math 40 + 2) is room\r"),
+            Serial("42 is room\r\n"),
+            Type("test (stat -f -c %b /etc) = (stat -f -c %b ~); and echo (math 40 + 3) is it\r"),
+            Serial("43 is it\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // If this fails, change `user/init/weston.services` in the same way as init's list.
     Test {
         name: "default-services",
@@ -6256,7 +6425,7 @@ fn start(
 /// QEMU's name for a window that the GPU of this computer draws to.
 fn shared_window(has_desktop: bool) -> Result<&'static str> {
     if !has_desktop {
-        return Err("--gpu only works with Weston's or labwc's desktop".into());
+        return Err("--gpu only works with the desktops of Weston, labwc and KDE".into());
     }
     if !can_open_windows() {
         return Err("--gpu needs a window, and this terminal can't open any".into());
@@ -7990,13 +8159,25 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
     Ok(all)
 }
 
-/// KDE's desktop. Finished builds don't have the sources of KDE, but `kde.rs` looks for the
-/// pointers in there. They are in `user/kde/files` too, so an empty directory is enough.
-/// Changing `kde.rs` instead means a new build, so that waits for the next one.
+/// KDE's desktop, without the programs that a finished build from before them doesn't have.
 fn kde_parts() -> Result<lxqt::Parts> {
-    let pointers = root().join("target/kde/breeze/cursors/Breeze/Breeze");
-    fs::create_dir_all(pointers)?;
-    kde::parts()
+    let mut parts = kde::parts()?;
+    let left_out = prebuilt::left_out();
+    if !left_out.is_empty() {
+        println!(
+            "Without {}, which that build doesn't have yet.",
+            left_out.join(", ")
+        );
+        parts
+            .others
+            .retain(|(name, _)| !left_out.iter().any(|left_out| left_out == name));
+        parts.usr.retain(|entry| {
+            let name = entry.path.strip_prefix("share/needs/");
+            let name = name.and_then(|name| name.strip_suffix(".needs"));
+            name.is_none_or(|name| !left_out.iter().any(|left_out| left_out == name))
+        });
+    }
+    Ok(parts)
 }
 
 /// Adds a version to the disk of this name, or makes the disk. Returns its path and how

@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index bd3ecd5b..2205ecbd 100644
+index bd3ecd5..2205ecb 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -183,8 +183,8 @@ set_package_properties(SDL2 PROPERTIES
@@ -46,7 +46,7 @@ index bd3ecd5b..2205ecbd 100644
  ecm_find_qmlmodule(org.kde.pipewire 0.1)
  
 diff --git a/ConfigureChecks.cmake b/ConfigureChecks.cmake
-index 568274d3..471e85c5 100644
+index 568274d..471e85c 100644
 --- a/ConfigureChecks.cmake
 +++ b/ConfigureChecks.cmake
 @@ -1,8 +1,9 @@
@@ -61,7 +61,7 @@ index 568274d3..471e85c5 100644
      if (NOT EXISTS "${CMAKE_SYSROOT}/${XKBDIR}")
        message(FATAL_ERROR "Couldn't find XKB location in CMAKE_SYSROOT: \"${CMAKE_SYSROOT}/${XKBDIR}\"")
 diff --git a/applets/kicker/DashboardRepresentation.qml b/applets/kicker/DashboardRepresentation.qml
-index 2785ad07..850c0555 100644
+index 2785ad0..850c055 100644
 --- a/applets/kicker/DashboardRepresentation.qml
 +++ b/applets/kicker/DashboardRepresentation.qml
 @@ -23,7 +23,7 @@ import org.kde.plasma.private.kicker as Kicker
@@ -74,7 +74,7 @@ index 2785ad07..850c0555 100644
      required property Kicker.RootModel rootModel
      required property Kicker.RunnerModel runnerModel
 diff --git a/applets/kicker/MenuRepresentation.qml b/applets/kicker/MenuRepresentation.qml
-index 27410688..0e9ad600 100644
+index 2741068..0e9ad60 100644
 --- a/applets/kicker/MenuRepresentation.qml
 +++ b/applets/kicker/MenuRepresentation.qml
 @@ -19,7 +19,7 @@ import org.kde.plasma.private.kicker as Kicker
@@ -87,7 +87,7 @@ index 27410688..0e9ad600 100644
      required property Kicker.RootModel rootModel
      required property Kicker.RunnerModel runnerModel
 diff --git a/applets/kicker/main.qml b/applets/kicker/main.qml
-index 5669ace4..7ee13b5a 100644
+index 5669ace..7ee13b5 100644
 --- a/applets/kicker/main.qml
 +++ b/applets/kicker/main.qml
 @@ -37,7 +37,7 @@ PlasmoidItem {
@@ -125,7 +125,7 @@ index 5669ace4..7ee13b5a 100644
          runners: {
              const results = ["krunner_services",
 diff --git a/applets/kickoff/FullRepresentation.qml b/applets/kickoff/FullRepresentation.qml
-index aa25d3c6..979c9de9 100644
+index aa25d3c..979c9de 100644
 --- a/applets/kickoff/FullRepresentation.qml
 +++ b/applets/kickoff/FullRepresentation.qml
 @@ -225,7 +225,7 @@ EmptyPage {
@@ -147,7 +147,7 @@ index aa25d3c6..979c9de9 100644
                      event.accept(Qt.MoveAction)
                  } else {
 diff --git a/applets/kickoff/main.qml b/applets/kickoff/main.qml
-index c40a5670..428ed4d7 100644
+index c40a567..428ed4d 100644
 --- a/applets/kickoff/main.qml
 +++ b/applets/kickoff/main.qml
 @@ -70,14 +70,16 @@ PlasmoidItem {
@@ -175,10 +175,45 @@ index c40a5670..428ed4d7 100644
      }
  
 diff --git a/containments/desktop/plugins/folder/foldermodel.cpp b/containments/desktop/plugins/folder/foldermodel.cpp
-index 98d6f815..12a93e0c 100644
+index 98d6f81..9d393f0 100644
 --- a/containments/desktop/plugins/folder/foldermodel.cpp
 +++ b/containments/desktop/plugins/folder/foldermodel.cpp
-@@ -510,6 +510,14 @@ QUrl FolderModel::resolve(const QString &url)
+@@ -501,6 +501,34 @@ QUrl FolderModel::resolvedUrl() const
+     return m_dirModel->dirLister()->url();
+ }
+ 
++#ifdef __minux__
++// LXQt's desktop has an icon for the home. Older versions of Minux made it a program that only
++// LXQt has. As a link, every desktop can open it, and nobody has to be asked.
++static void openHomeAnywhere(const QString &desktop)
++{
++    const QString path = desktop + QLatin1String("/user-home.desktop");
++    if (!QFile::exists(path)) {
++        return;
++    }
++    // Tells LXQt not to make it again if it gets deleted here.
++    const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
++    QDir().mkpath(state);
++    QFile marker(state + QLatin1String("/home-icon-made"));
++    if (!marker.open(QIODevice::WriteOnly)) {
++        qCWarning(FOLDERMODEL) << "can't write" << marker.fileName();
++    }
++    KDesktopFile file(path);
++    KConfigGroup group = file.desktopGroup();
++    // Anything else in there isn't from LXQt.
++    if (file.hasApplicationType() && group.readEntry("Exec") == QLatin1String("pcmanfm-qt ") + QDir::homePath()) {
++        group.writeEntry("Type", "Link");
++        group.writeEntry("URL", QUrl::fromLocalFile(QDir::homePath()).toString());
++        group.deleteEntry("Exec");
++        file.sync();
++    }
++}
++#endif
++
+ QUrl FolderModel::resolve(const QString &url)
+ {
+     QUrl resolvedUrl;
+@@ -510,6 +538,15 @@ QUrl FolderModel::resolve(const QString &url)
      } else {
          resolvedUrl = QUrl::fromUserInput(url);
      }
@@ -187,14 +222,101 @@ index 98d6f815..12a93e0c 100644
 +    if (resolvedUrl.scheme() == QLatin1String("desktop")) {
 +        const QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
 +        QDir().mkpath(desktop);
++        openHomeAnywhere(desktop);
 +        resolvedUrl = QUrl::fromLocalFile(desktop + resolvedUrl.path());
 +    }
 +#endif
  
      return resolvedUrl;
  }
+@@ -1501,6 +1538,21 @@ QVariant FolderModel::data(const QModelIndex &index, int role) const
+         return QVariant();
+     }
+ 
++#ifdef __minux__
++    // The worker for desktop:/ would do this. Only for links: what starts a program keeps the name
++    // of its file, as in the question that comes before it.
++    if ((role == Qt::DisplayRole || role == FileNameWrappedRole) && m_parseDesktopFiles) {
++        const KFileItem item = itemForIndex(index);
++        if (item.isDesktopFile()) {
++            const KDesktopFile file(item.targetUrl().path());
++            const QString name = file.readName();
++            if (file.hasLinkType() && !name.isEmpty()) {
++                return role == Qt::DisplayRole ? name : KStringHandler::preProcessWrap(name);
++            }
++        }
++    }
++#endif
++
+     if (role == BlankRole) {
+         return m_dragIndexes.contains(index);
+     } else if (role == SelectedRole) {
+diff --git a/containments/desktop/plugins/folder/wheelinterceptor.cpp b/containments/desktop/plugins/folder/wheelinterceptor.cpp
+index 4c5ac07..f1f9826 100644
+--- a/containments/desktop/plugins/folder/wheelinterceptor.cpp
++++ b/containments/desktop/plugins/folder/wheelinterceptor.cpp
+@@ -8,21 +8,21 @@
+ 
+ #include <QCoreApplication>
+ 
+-WheelInterceptor::WheelInterceptor(QQuickItem *parent)
++FolderWheelInterceptor::FolderWheelInterceptor(QQuickItem *parent)
+     : QQuickItem(parent)
+ {
+ }
+ 
+-WheelInterceptor::~WheelInterceptor()
++FolderWheelInterceptor::~FolderWheelInterceptor()
+ {
+ }
+ 
+-QObject *WheelInterceptor::destination() const
++QObject *FolderWheelInterceptor::destination() const
+ {
+     return m_destination;
+ }
+ 
+-void WheelInterceptor::setDestination(QObject *destination)
++void FolderWheelInterceptor::setDestination(QObject *destination)
+ {
+     if (m_destination != destination) {
+         m_destination = destination;
+@@ -31,7 +31,7 @@ void WheelInterceptor::setDestination(QObject *destination)
+     }
+ }
+ 
+-void WheelInterceptor::wheelEvent(QWheelEvent *event)
++void FolderWheelInterceptor::wheelEvent(QWheelEvent *event)
+ {
+     if (m_destination) {
+         QCoreApplication::sendEvent(m_destination, event);
+diff --git a/containments/desktop/plugins/folder/wheelinterceptor.h b/containments/desktop/plugins/folder/wheelinterceptor.h
+index c68cdca..fe54ac5 100644
+--- a/containments/desktop/plugins/folder/wheelinterceptor.h
++++ b/containments/desktop/plugins/folder/wheelinterceptor.h
+@@ -10,16 +10,16 @@
+ #include <QQuickItem>
+ #include <qqmlregistration.h>
+ 
+-class WheelInterceptor : public QQuickItem
++class FolderWheelInterceptor : public QQuickItem
+ {
+     Q_OBJECT
+-    QML_ELEMENT
++    QML_NAMED_ELEMENT(WheelInterceptor)
+ 
+     Q_PROPERTY(QObject *destination READ destination WRITE setDestination NOTIFY destinationChanged)
+ 
+ public:
+-    explicit WheelInterceptor(QQuickItem *parent = nullptr);
+-    ~WheelInterceptor() override;
++    explicit FolderWheelInterceptor(QQuickItem *parent = nullptr);
++    ~FolderWheelInterceptor() override;
+ 
+     QObject *destination() const;
+     void setDestination(QObject *destination);
 diff --git a/kcms/keys/CMakeLists.txt b/kcms/keys/CMakeLists.txt
-index 93394754..27345bea 100644
+index 9339475..27345be 100644
 --- a/kcms/keys/CMakeLists.txt
 +++ b/kcms/keys/CMakeLists.txt
 @@ -18,8 +18,9 @@ set_source_files_properties(${kglobalaccel_component_xml} PROPERTIES
@@ -226,7 +348,7 @@ index 93394754..27345bea 100644
  
  target_link_libraries(kcm_keys PRIVATE
 diff --git a/kcms/keys/kcm_keys.cpp b/kcms/keys/kcm_keys.cpp
-index 224437d9..fe825eaa 100644
+index 224437d..fe825ea 100644
 --- a/kcms/keys/kcm_keys.cpp
 +++ b/kcms/keys/kcm_keys.cpp
 @@ -34,7 +34,6 @@
@@ -238,7 +360,7 @@ index 224437d9..fe825eaa 100644
  
  KCMKeys::KCMKeys(QObject *parent, const KPluginMetaData &metaData, const QVariantList &args)
 diff --git a/kcms/landingpage/landingpage.cpp b/kcms/landingpage/landingpage.cpp
-index 18cc87c5..6391033a 100644
+index 18cc87c..6391033 100644
 --- a/kcms/landingpage/landingpage.cpp
 +++ b/kcms/landingpage/landingpage.cpp
 @@ -28,6 +28,7 @@
@@ -283,7 +405,7 @@ index 18cc87c5..6391033a 100644
  
  QAction *KCMLandingPage::kcmAction(const QString &storageId)
 diff --git a/kcms/landingpage/ui/main.qml b/kcms/landingpage/ui/main.qml
-index 337519f3..8f61c081 100644
+index 337519f..8f61c08 100644
 --- a/kcms/landingpage/ui/main.qml
 +++ b/kcms/landingpage/ui/main.qml
 @@ -83,6 +83,8 @@ KCMUtils.SimpleKCM {
@@ -296,7 +418,7 @@ index 337519f3..8f61c081 100644
  
                          group: themeGroup
 diff --git a/kcms/mouse/inputbackend.cpp b/kcms/mouse/inputbackend.cpp
-index 90de4193..8c6557ef 100644
+index 90de419..8c6557e 100644
 --- a/kcms/mouse/inputbackend.cpp
 +++ b/kcms/mouse/inputbackend.cpp
 @@ -57,6 +57,8 @@ void InputBackend::registerImplementationTypes(const char *uri)
@@ -309,7 +431,7 @@ index 90de4193..8c6557ef 100644
  
  #include "moc_inputbackend.cpp"
 diff --git a/sddm-theme/Main.qml b/sddm-theme/Main.qml
-index 210ac016..b0731491 100644
+index 210ac01..b073149 100644
 --- a/sddm-theme/Main.qml
 +++ b/sddm-theme/Main.qml
 @@ -112,16 +112,19 @@ Item {

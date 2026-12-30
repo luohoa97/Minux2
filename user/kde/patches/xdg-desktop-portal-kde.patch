@@ -1,0 +1,856 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index fbd3882..15e63c4 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -34,62 +34,24 @@ include(ECMQmlModule)
+ 
+ find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS
+     Core
+-    Concurrent
+     DBus
+-    PrintSupport
+-    QuickWidgets
+     Widgets
+-    WaylandClient
+     Quick
+     QuickControls2
+     Qml
+-    Test
+ )
+-find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS WaylandClient)
+-
+-if (Qt6_VERSION VERSION_GREATER_EQUAL "6.10.0")
+-    find_package(Qt6GuiPrivate ${REQUIRED_QT_VERSION} REQUIRED NO_MODULE)
+-    find_package(Qt6PrintSupportPrivate ${REQUIRED_QT_VERSION} REQUIRED NO_MODULE)
+-endif()
+-
+ find_package(KF6 ${KF6_MIN_VERSION} REQUIRED
+     CoreAddons
+     Config
+     I18n
+-    GlobalAccel
+     KIO
+     Kirigami
+-    Notifications
+-    Service
+     WidgetsAddons
+     WindowSystem
+     IconThemes
+-    StatusNotifierItem
+     Crash
+ )
+ 
+-find_package(KWayland ${PROJECT_DEP_VERSION} REQUIRED)
+-
+-ecm_find_qmlmodule(org.kde.iconthemes 1.0)
+-find_package(Wayland 1.15 REQUIRED COMPONENTS Client)
+-find_package(PlasmaWaylandProtocols 1.7.0 REQUIRED)
+-
+-find_package(WaylandProtocols 1.25)
+-set_package_properties(WaylandProtocols PROPERTIES
+-    TYPE REQUIRED
+-    PURPOSE "Collection of Wayland protocols that add functionality not available in the Wayland core protocol"
+-    URL "https://gitlab.freedesktop.org/wayland/wayland-protocols/"
+-)
+-
+-find_package(KIOFuse)
+-set_package_properties(KIOFuse PROPERTIES
+-    URL https://commits.kde.org/system/kio-fuse
+-    TYPE RUNTIME
+-    PURPOSE "Automatic mounting of remote URLs")
+-
+-pkg_check_modules(XKB IMPORTED_TARGET xkbcommon REQUIRED)
+-add_feature_info(XKB XKB_FOUND "Required for converting keysyms into keycodes")
+-
+ ecm_setup_version(${PROJECT_VERSION}
+     VARIABLE_PREFIX XDPK
+     VERSION_HEADER ${CMAKE_BINARY_DIR}/version.h)
+@@ -98,7 +60,6 @@ ecm_set_disabled_deprecation_versions(QT 5.15.0
+     KF 6.4.0
+ )
+ 
+-add_subdirectory(data)
+ add_subdirectory(src)
+ add_subdirectory(autotests)
+ 
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 5a455b5..165d098 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -1,8 +1,6 @@
+ 
+ add_definitions(-DTRANSLATION_DOMAIN="xdg-desktop-portal-kde")
+ 
+-add_subdirectory(kirigami-filepicker)
+-
+ add_executable(xdg-desktop-portal-kde)
+ ecm_add_qml_module(xdg-desktop-portal-kde
+     URI org.kde.xdgdesktopportal
+@@ -10,112 +8,26 @@ ecm_add_qml_module(xdg-desktop-portal-kde
+     GENERATE_PLUGIN_SOURCE)
+ ecm_target_qml_sources(xdg-desktop-portal-kde
+     SOURCES
+-        ScreenChooserDialog.qml
+-        UserInfoDialog.qml
+         AccessDialog.qml
+-        AppChooserDialog.qml
+-        RemoteDesktopDialog.qml
+-        ScreenshotDialog.qml
+-        DynamicLauncherDialog.qml
+-        PipeWireDelegate.qml
+-        InputCaptureDialog.qml
+-        GlobalShortcutsDialog.qml
+-        WallpaperDialog.qml
+-        UsbDialog.qml
+-        PortalDialog.qml
+-        PipeWireLayout.qml
+-        ScreenChooserDialogTemplate.qml
+-        region-select/RegionSelectOverlay.qml
+-        region-select/FloatingTextBox.qml
+-        region-select/FloatingBackground.qml)
++        PortalDialog.qml)
+ set(xdg_desktop_portal_kde_SRCS
+     access.cpp
+     accessdialog.cpp
+     accessdialog.h
+     access.h
+-    account.cpp
+-    account.h
+-    appchooser.cpp
+-    appchooserdialog.cpp
+-    appchooserdialog.h
+-    appchooser.h
+-    background.cpp
+-    background.h
+-    clipboard.cpp
+-    clipboard.h
+     dbushelpers.cpp dbushelpers.h
+     desktopportal.cpp
+     desktopportal.h
+-    email.cpp
+-    email.h
+     filechooser.cpp
+     filechooser.h
+-    globalshortcuts.cpp globalshortcuts.h
+-    inhibit.cpp
+-    inhibit.h
+-    inputcapture.cpp
+-    inputcapturebarrier.cpp
+-    inputcapturedialog.cpp
+-    notificationinhibition.cpp
+-    notificationinhibition.h
+-    outputsmodel.cpp outputsmodel.h
+-    print.cpp
+-    print.h
+     quickdialog.cpp quickdialog.h
+-    remotedesktop.cpp
+-    remotedesktopdialog.cpp
+-    remotedesktopdialog.h
+-    remotedesktop.h
+-    restoredata.h
+-    restoredata.cpp
+     request.cpp
+     request.h
+-    screencast.cpp
+-    screencast.h
+-    screencasting.cpp
+-    screencasting.h
+-    screenchooserdialog.cpp
+-    screenchooserdialog.h
+-    screenshot.cpp
+-    screenshotdialog.cpp
+-    screenshotdialog.h
+-    screenshot.h
+-    session.cpp
+-    session.h
+-    settings.cpp
+-    settings.h
+-    userinfodialog.cpp
+-    userinfodialog.h
+-    usb.cpp
+     utils.cpp
+     utils.h
+-    waylandintegration.cpp
+-    waylandintegration.h
+-    waylandintegration_p.h
+     xdg-desktop-portal-kde.cpp
+-    portalicon.cpp portalicon.h
+-    dynamiclauncher.cpp dynamiclauncher.h
+-    dynamiclauncherdialog.cpp dynamiclauncherdialog.h
+-    xdgshortcut.cpp xdgshortcut.h
+-    region-select/SelectionEditor.h
+-    region-select/SelectionEditor.cpp
+-    wallpaper.cpp
+ )
+ 
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeBackground"
+-    CATEGORY_NAME "xdp-kde-background"
+-    HEADER background_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Background"
+-    EXPORT XDPKDE
+-)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeNotificationInhibition"
+-    CATEGORY_NAME "xdp-kde-notificationinhibition"
+-    HEADER notificationinhibition_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Notification Inhibition"
+-    EXPORT XDPKDE
+-)
+ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     IDENTIFIER "XdgDesktopPortalKdeAccess"
+     CATEGORY_NAME "xdp-kde-access"
+@@ -123,24 +35,6 @@ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     DESCRIPTION "XDG Desktop Portal KDE Access"
+     EXPORT XDPKDE
+ )
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeAccount"
+-    CATEGORY_NAME "xdp-kde-account"
+-    HEADER account_debug.h)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeSettings"
+-    CATEGORY_NAME "xdp-kde-settings"
+-    HEADER settings_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Settings"
+-    EXPORT XDPKDE
+-)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeAppChooser"
+-    CATEGORY_NAME "xdp-kde-app-chooser"
+-    HEADER appchooser_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE App Chooser"
+-    EXPORT XDPKDE
+-)
+ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     IDENTIFIER "XdgDesktopPortalKdeDesktopPortal"
+     CATEGORY_NAME "xdp-kde-desktop-portal"
+@@ -148,27 +42,6 @@ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     DESCRIPTION "XDG Desktop Portal KDE Desktop Portal"
+     EXPORT XDPKDE
+ )
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeDynamicLauncher"
+-    CATEGORY_NAME "xdp-kde-dynamic-launcher"
+-    HEADER dynamiclauncher_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Dynamic Launcher"
+-    EXPORT XDPKDE
+-)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeDynamicLauncherDialog"
+-    CATEGORY_NAME "xdp-kde-dynamic-launcher-dialog"
+-    HEADER dynamiclauncherdialog_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Dynamic Launcher Dialog"
+-    EXPORT XDPKDE
+-)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeEmail"
+-    CATEGORY_NAME "xdp-kde-email"
+-    HEADER email_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE e-mail"
+-    EXPORT XDPKDE
+-)
+ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     IDENTIFIER "XdgDesktopPortalKdeFileChooser"
+     CATEGORY_NAME "xdp-kde-file-chooser"
+@@ -176,34 +49,6 @@ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     DESCRIPTION "XDG Desktop Portal KDE File Chooser"
+     EXPORT XDPKDE
+ )
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeInhibit"
+-    CATEGORY_NAME "xdp-kde-inhibit"
+-    HEADER inhibit_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Inhibit"
+-    EXPORT XDPKDE
+-)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdePrint"
+-    CATEGORY_NAME "xdp-kde-print"
+-    HEADER print_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Print"
+-    EXPORT XDPKDE
+-)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeRemoteDesktop"
+-    CATEGORY_NAME "xdp-kde-remotedesktop"
+-    HEADER remotedesktop_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Remote Desktop"
+-    EXPORT XDPKDE
+-)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeRemoteDesktopDialog"
+-    CATEGORY_NAME "xdp-kde-remote-desktop-dialog"
+-    HEADER remotedesktopdialog_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Remote Desktop Dialog"
+-    EXPORT XDPKDE
+-)
+ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     IDENTIFIER "XdgRequestKdeRequest"
+     CATEGORY_NAME "xdp-kde-request"
+@@ -211,31 +56,6 @@ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     DESCRIPTION "XDG Desktop Portal KDE Request"
+     EXPORT XDPKDE
+ )
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeScreenCast"
+-    CATEGORY_NAME "xdp-kde-screencast"
+-    HEADER screencast_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Screencast"
+-    EXPORT XDPKDE
+-)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeScreenshot"
+-    CATEGORY_NAME "xdp-kde-screenshot"
+-    HEADER screenshot_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Screenshot"
+-    EXPORT XDPKDE
+-)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeScreenshotDialog"
+-    CATEGORY_NAME "xdp-kde-screenshot-dialog"
+-    HEADER screenshotdialog_debug.h)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgSessionKdeSession"
+-    CATEGORY_NAME "xdp-kde-session"
+-    HEADER session_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Session"
+-    EXPORT XDPKDE
+-)
+ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     IDENTIFIER "XdgDesktopPortalKde"
+     CATEGORY_NAME "xdp-kde"
+@@ -243,13 +63,6 @@ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     DESCRIPTION "XDG Desktop Portal KDE Generic"
+     EXPORT XDPKDE
+ )
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeWaylandIntegration"
+-    CATEGORY_NAME "xdp-kde-wayland-integration"
+-    HEADER waylandintegration_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Wayland"
+-    EXPORT XDPKDE
+-)
+ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     IDENTIFIER "XdgDesktopPortalKdeAccessDialog"
+     CATEGORY_NAME "xdp-kde-access-dialog"
+@@ -258,62 +71,6 @@ ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+     EXPORT XDPKDE
+ )
+ 
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeInputCapture"
+-    CATEGORY_NAME "xdp-kde-inputcapture"
+-    HEADER inputcapture_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Input Capture"
+-    EXPORT XDPKDE
+-)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeClipboard"
+-    CATEGORY_NAME "xdp-kde-clipboard"
+-    HEADER clipboard_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Clipboard"
+-    EXPORT XDPKDE
+-)
+-ecm_qt_declare_logging_category(xdg_desktop_portal_kde_SRCS
+-    IDENTIFIER "XdgDesktopPortalKdeWallpaper"
+-    CATEGORY_NAME "xdp-kde-wallpaper"
+-    HEADER wallpaper_debug.h
+-    DESCRIPTION "XDG Desktop Portal KDE Wallpaper"
+-    EXPORT XDPKDE
+-)
+-
+-set(kglobalaccel_xml ${KGLOBALACCEL_DBUS_INTERFACES_DIR}/kf6_org.kde.KGlobalAccel.xml)
+-set_source_files_properties(${kglobalaccel_xml} PROPERTIES
+-    INCLUDE "kglobalaccel.h"
+-    NO_NAMESPACE TRUE
+-    CLASSNAME "KGlobalAccelInterface"
+-)
+-qt_add_dbus_interface(xdg_desktop_portal_kde_SRCS ${kglobalaccel_xml} kglobalaccel_interface)
+-
+-set(kglobalaccel_component_xml ${KGLOBALACCEL_DBUS_INTERFACES_DIR}/kf6_org.kde.kglobalaccel.Component.xml)
+-set_source_files_properties(${kglobalaccel_component_xml} PROPERTIES
+-    INCLUDE "kglobalshortcutinfo.h"
+-    NO_NAMESPACE TRUE
+-    CLASSNAME "KGlobalAccelComponentInterface"
+-)
+-qt_add_dbus_interface(xdg_desktop_portal_kde_SRCS ${kglobalaccel_component_xml} kglobalaccel_component_interface)
+-
+-qt_add_dbus_interface(xdg_desktop_portal_kde_SRCS org.kde.KWin.TabletModeManager.xml tabletmodemanager_interface)
+-qt_add_dbus_interface(xdg_desktop_portal_kde_SRCS org.kde.KWin.VirtualKeyboard.xml virtualkeyboard_interface)
+-
+-qt_add_dbus_adaptor(xdg_desktop_portal_kde_SRCS org.freedesktop.impl.portal.Session.xml session.h Session)
+-
+-qt6_generate_wayland_protocol_client_sources(xdg-desktop-portal-kde
+-    PRIVATE_CODE
+-    FILES
+-        ${PLASMA_WAYLAND_PROTOCOLS_DIR}/zkde-screencast-unstable-v1.xml
+-        ${PLASMA_WAYLAND_PROTOCOLS_DIR}/fake-input.xml
+-        ${PLASMA_WAYLAND_PROTOCOLS_DIR}/kde-output-order-v1.xml
+-        ${Wayland_DATADIR}/wayland.xml
+-        ${WaylandProtocols_DATADIR}/staging/ext-data-control/ext-data-control-v1.xml
+-)
+-
+-
+-set_source_files_properties(../data/org.freedesktop.Accounts.User.xml PROPERTIES NO_NAMESPACE TRUE)
+-qt_add_dbus_interface(xdg_desktop_portal_kde_SRCS ../data/org.freedesktop.Accounts.User.xml user_interface)
+ 
+ set_source_files_properties(../data/org.freedesktop.portal.Documents.xml PROPERTIES NO_NAMESPACE TRUE)
+ qt_add_dbus_interface(xdg_desktop_portal_kde_SRCS ../data/org.freedesktop.portal.Documents.xml documents_interface)
+@@ -321,49 +78,25 @@ qt_add_dbus_interface(xdg_desktop_portal_kde_SRCS ../data/org.freedesktop.portal
+ set_source_files_properties(../data/org.kde.KIOFuse.VFS.xml PROPERTIES NO_NAMESPACE TRUE)
+ qt_add_dbus_interface(xdg_desktop_portal_kde_SRCS ../data/org.kde.KIOFuse.VFS.xml fuse_interface)
+ 
+-qt_add_dbus_interface(xdg_desktop_portal_kde_SRCS ../data/org.freedesktop.Application.xml fdo_application_interface)
+-
+-set_source_files_properties(../data/org.freedesktop.impl.portal.PermissionStore.xml PROPERTIES NO_NAMESPACE TRUE INCLUDE "dbushelpers.h")
+-qt_add_dbus_interface(xdg_desktop_portal_kde_SRCS ../data/org.freedesktop.impl.portal.PermissionStore.xml permission_store)
+-
+ target_sources(xdg-desktop-portal-kde PRIVATE ${xdg_desktop_portal_kde_SRCS})
+ 
+ target_link_libraries(xdg-desktop-portal-kde
+ PRIVATE
+     Qt::Core
+-    Qt::GuiPrivate
+     Qt::DBus
+-    Qt::Concurrent
+-    Qt::PrintSupport
+-    Qt::QuickWidgets
++    Qt::Quick
++    Qt::QuickControls2
+     Qt::Widgets
+-    Qt::WaylandClient
+     KF6::CoreAddons
+     KF6::ConfigCore
+     KF6::ConfigGui
+-    KF6::GlobalAccel
+     KF6::I18n
+     KF6::I18nQml
+     KF6::KIOFileWidgets
+-    KF6::Notifications
+-    KF6::Service
+-    Plasma::KWaylandClient
+     KF6::WidgetsAddons
+     KF6::WindowSystem
+     KF6::IconThemes
+-    KF6::StatusNotifierItem
+     KF6::Crash
+-    KirigamiFilepicker
+-    Wayland::Client
+-    PkgConfig::XKB
+ )
+-target_link_libraries(xdg-desktop-portal-kde PRIVATE Qt::PrintSupportPrivate Qt::GuiPrivate)
+-
+-install(TARGETS xdg-desktop-portal-kde DESTINATION ${KDE_INSTALL_LIBEXECDIR})
+-
+-install(FILES
+-    xdg-desktop-portal-kde.notifyrc
+-    DESTINATION ${KDE_INSTALL_KNOTIFYRCDIR})
+-
+-ecm_qt_install_logging_categories(EXPORT XDPKDE FILE xdp-kde.categories DESTINATION ${KDE_INSTALL_LOGGINGCATEGORIESDIR})
+ 
++install(TARGETS xdg-desktop-portal-kde DESTINATION ${KDE_INSTALL_BINDIR})
+diff --git a/src/PortalDialog.qml b/src/PortalDialog.qml
+index a05a893..c3f09e7 100644
+--- a/src/PortalDialog.qml
++++ b/src/PortalDialog.qml
+@@ -11,7 +11,6 @@ import QtQuick.Controls as QQC2
+ import QtQuick.Layouts
+ import QtQuick.Templates as T
+ import org.kde.kirigami as Kirigami
+-import Qt5Compat.GraphicalEffects
+ 
+ Kirigami.AbstractApplicationWindow {
+     id: root
+@@ -163,18 +162,6 @@ Kirigami.AbstractApplicationWindow {
+                 // margins for shadow
+                 implicitWidth: Math.min(Screen.width, control.implicitWidth + 2 * Kirigami.Units.gridUnit)
+                 implicitHeight: Math.min(Screen.height, control.implicitHeight + 2 * Kirigami.Units.gridUnit)
+-
+-                // shadow
+-                RectangularGlow {
+-                    id: glow
+-                    anchors.topMargin: 1
+-                    anchors.fill: parent
+-                    cached: true
+-                    glowRadius: 2
+-                    cornerRadius: Kirigami.Units.gridUnit
+-                    spread: 0.1
+-                    color: Qt.rgba(0, 0, 0, 0.4)
+-                }
+             }
+         }
+ 
+@@ -182,7 +169,7 @@ Kirigami.AbstractApplicationWindow {
+             id: control
+             anchors.fill: Kirigami.Settings.isMobile ? undefined : parent
+             anchors.centerIn: Kirigami.Settings.isMobile ? parent : undefined
+-            anchors.margins: Kirigami.Settings.isMobile ? glow.cornerRadius : 0
++            anchors.margins: Kirigami.Settings.isMobile ? Kirigami.Units.gridUnit : 0
+             topPadding: 0
+             bottomPadding: 0
+             rightPadding: 0
+diff --git a/src/desktopportal.cpp b/src/desktopportal.cpp
+index 3649ec4..98bd3cd 100644
+--- a/src/desktopportal.cpp
++++ b/src/desktopportal.cpp
+@@ -7,68 +7,18 @@
+  */
+ 
+ #include "desktopportal.h"
+-#include "desktopportal_debug.h"
+-#include "session.h"
+-
+-#include <QDBusConnection>
+-#include <QDBusServiceWatcher>
+ 
+ #include "access.h"
+-#include "account.h"
+-#include "appchooser.h"
+-#include "background.h"
+-#include "clipboard.h"
+-#include "dynamiclauncher.h"
+-#include "email.h"
+ #include "filechooser.h"
+-#include "globalshortcuts.h"
+-#include "inhibit.h"
+-#include "inputcapture.h"
+-#include "print.h"
+-#include "remotedesktop.h"
+-#include "screencast.h"
+-#include "screenshot.h"
+-#include "settings.h"
+-#include "usb.h"
+-#include "wallpaper.h"
+-#include "waylandintegration.h"
+-
+-#include <KWindowSystem>
+ 
+-DesktopPortal::DesktopPortal(QObject *parent)
++DesktopPortal::DesktopPortal(bool asks, QObject *parent)
+     : QObject(parent)
+-    , m_access(new AccessPortal(this))
+-    , m_account(new AccountPortal(this))
+-    , m_appChooser(new AppChooserPortal(this))
+-    , m_email(new EmailPortal(this))
+-    , m_fileChooser(new FileChooserPortal(this))
+-    , m_inhibit(new InhibitPortal(this))
+-    , m_print(new PrintPortal(this))
+-    , m_settings(new SettingsPortal(this))
+-    , m_dynamicLauncher(new DynamicLauncherPortal(this))
+-    , m_frontendWatcher(QStringLiteral("org.freedesktop.portal.Desktop"), QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForUnregistration)
+ {
+-    const QByteArray xdgCurrentDesktop = qgetenv("XDG_CURRENT_DESKTOP");
+-    if (xdgCurrentDesktop.compare("KDE", Qt::CaseInsensitive) == 0) {
+-        new GlobalShortcutsPortal(this);
+-
+-        if (!KWindowSystem::isPlatformX11()) {
+-            m_background = new BackgroundPortal(this, this);
+-        }
+-        m_screenCast = new ScreenCastPortal(this);
+-        m_remoteDesktop = new RemoteDesktopPortal(this);
+-        m_screenshot = new ScreenshotPortal(this);
+-        new InputCapturePortal(this);
+-        new ClipboardPortal(this);
+-        new WallpaperPortal(this);
+-        WaylandIntegration::init();
++    if (asks) {
++        new AccessPortal(this);
++    } else {
++        new FileChooserPortal(this);
+     }
+-    new UsbPortal(this);
+-
+-    // Fail-safe: close all sessions if the portal frontend disappears without closing them.
+-    connect(&m_frontendWatcher, &QDBusServiceWatcher::serviceUnregistered, this, [] {
+-        Session::closeAll();
+-    });
+ }
+ 
+ #include "moc_desktopportal.cpp"
+diff --git a/src/desktopportal.h b/src/desktopportal.h
+index 08989eb..b698a37 100644
+--- a/src/desktopportal.h
++++ b/src/desktopportal.h
+@@ -9,45 +9,15 @@
+ #ifndef XDG_DESKTOP_PORTAL_KDE_DESKTOP_PORTAL_H
+ #define XDG_DESKTOP_PORTAL_KDE_DESKTOP_PORTAL_H
+ 
+-#include <QDBusContext>
+-#include <QDBusServiceWatcher>
+ #include <QObject>
+ 
+-class AccessPortal;
+-class AccountPortal;
+-class AppChooserPortal;
+-class BackgroundPortal;
+-class EmailPortal;
+-class FileChooserPortal;
+-class InhibitPortal;
+-class PrintPortal;
+-class ScreenshotPortal;
+-class SettingsPortal;
+-class ScreenCastPortal;
+-class RemoteDesktopPortal;
+-class DynamicLauncherPortal;
+-
+-class DesktopPortal : public QObject, public QDBusContext
++// On Minux, one program shows the window for files, and another one the questions, so that
++// neither has the rights of the other. Whoever starts it says which one this is.
++class DesktopPortal : public QObject
+ {
+     Q_OBJECT
+ public:
+-    explicit DesktopPortal(QObject *parent = nullptr);
+-
+-private:
+-    AccessPortal *const m_access;
+-    AccountPortal *const m_account;
+-    AppChooserPortal *const m_appChooser;
+-    BackgroundPortal *m_background = nullptr;
+-    EmailPortal *const m_email;
+-    FileChooserPortal *const m_fileChooser;
+-    InhibitPortal *const m_inhibit;
+-    PrintPortal *const m_print;
+-    ScreenshotPortal *m_screenshot = nullptr;
+-    SettingsPortal *const m_settings;
+-    ScreenCastPortal *m_screenCast = nullptr;
+-    RemoteDesktopPortal *m_remoteDesktop = nullptr;
+-    DynamicLauncherPortal *const m_dynamicLauncher;
+-    QDBusServiceWatcher m_frontendWatcher;
++    explicit DesktopPortal(bool asks, QObject *parent = nullptr);
+ };
+ 
+ #endif // XDG_DESKTOP_PORTAL_KDE_DESKTOP_PORTAL_H
+diff --git a/src/filechooser.cpp b/src/filechooser.cpp
+index 25d00aa..c521675 100644
+--- a/src/filechooser.cpp
++++ b/src/filechooser.cpp
+@@ -35,7 +35,6 @@
+ #include "documents_interface.h"
+ #include "fuse_interface.h"
+ #include "request.h"
+-#include <mobilefiledialog.h>
+ 
+ // Keep in sync with qflatpakfiledialog from flatpak-platform-plugin
+ Q_DECLARE_METATYPE(FileChooserPortal::Filter)
+@@ -280,7 +279,9 @@ static QUrl kioUrlFromSandboxPath(const QString &path, Entity entity)
+         auto reply = documents_iface.GetMountPoint();
+         reply.waitForFinished();
+         if (reply.isError()) {
+-            qCWarning(XdgDesktopPortalKdeFileChooser) << "Failed to get documents mount point:" << reply.error();
++            // Nobody shares documents that way here, and `Info` below would take the text of
++            // its own error for a path.
++            return QUrl::fromLocalFile(path);
+         } else {
+             mountPoint = QString::fromUtf8(reply);
+             if (!path.startsWith(mountPoint)) {
+@@ -371,48 +372,6 @@ void FileChooserPortal::OpenFile(const QDBusObjectPath &handle,
+ 
+     const auto [filters, currentFilter] = ExtractFilters(options);
+ 
+-    if (isMobile()) {
+-        if (m_mobileFileDialog) {
+-            m_mobileFileDialog->reset(true);
+-        } else {
+-            qCDebug(XdgDesktopPortalKdeFileChooser) << "Creating file dialog";
+-            m_mobileFileDialog = new MobileFileDialog(this);
+-        }
+-
+-        m_mobileFileDialog->setTitle(title);
+-
+-        // Always true when we are opening a file
+-        m_mobileFileDialog->setSelectExisting(true);
+-
+-        m_mobileFileDialog->setSelectFolder(directory);
+-
+-        m_mobileFileDialog->setSelectMultiple(multipleFiles);
+-
+-        // currentName: not implemented
+-
+-        if (!currentFolder.isEmpty()) {
+-            m_mobileFileDialog->setFolder(QUrl::fromLocalFile(currentFolder));
+-        }
+-
+-        if (!acceptLabel.isEmpty()) {
+-            m_mobileFileDialog->setAcceptLabel(acceptLabel);
+-        }
+-
+-        if (!filters.isEmpty() && !filters.first().filePatterns().isEmpty()) {
+-            m_mobileFileDialog->setNameFilters(filters.first().filePatterns());
+-        }
+-
+-        if (!filters.isEmpty() && !filters.first().mimePatterns().isEmpty()) {
+-            m_mobileFileDialog->setMimeTypeFilters(filters.first().mimePatterns());
+-        }
+-
+-        replyResponse = m_mobileFileDialog->exec();
+-
+-        replyResults.insert(QStringLiteral("uris"), fuseRedirect(m_mobileFileDialog->results()));
+-
+-        return;
+-    }
+-
+     const QUrl translatedCurrentFolderUrl = kioUrlFromSandboxPath(currentFolder, Entity::Folder);
+ 
+     // Use QFileDialog for most directory requests to utilize
+@@ -554,49 +513,6 @@ void FileChooserPortal::SaveFile(const QDBusObjectPath &handle,
+ 
+     const auto [filters, currentFilter] = ExtractFilters(options);
+ 
+-    if (isMobile()) {
+-        if (m_mobileFileDialog) {
+-            m_mobileFileDialog->reset(true);
+-        } else {
+-            qCDebug(XdgDesktopPortalKdeFileChooser) << "Creating file dialog";
+-            m_mobileFileDialog = new MobileFileDialog(this);
+-        }
+-
+-        m_mobileFileDialog->setTitle(title);
+-
+-        // Always false when we are saving a file
+-        m_mobileFileDialog->setSelectExisting(false);
+-
+-        if (!currentFolder.isEmpty()) {
+-            // Set correct protocol
+-            m_mobileFileDialog->setFolder(QUrl::fromLocalFile(currentFolder));
+-        }
+-
+-        if (!currentFile.isEmpty()) {
+-            m_mobileFileDialog->setCurrentFile(currentFile);
+-        }
+-
+-        // currentName: not implemented
+-
+-        if (!acceptLabel.isEmpty()) {
+-            m_mobileFileDialog->setAcceptLabel(acceptLabel);
+-        }
+-
+-        if (!filters.isEmpty() && !filters.first().filePatterns().isEmpty()) {
+-            m_mobileFileDialog->setNameFilters(filters.first().filePatterns());
+-        }
+-
+-        if (!filters.isEmpty() && !filters.first().mimePatterns().isEmpty()) {
+-            m_mobileFileDialog->setMimeTypeFilters(filters.first().mimePatterns());
+-        }
+-
+-        replyResponse = m_mobileFileDialog->exec();
+-
+-        replyResults.insert(QStringLiteral("uris"), fuseRedirect(m_mobileFileDialog->results()));
+-
+-        return;
+-    }
+-
+     // for handling of options - choices
+     QWidget *optionsWidget = nullptr;
+     // to store IDs for choices along with corresponding comboboxes/checkboxes
+@@ -616,6 +532,9 @@ void FileChooserPortal::SaveFile(const QDBusObjectPath &handle,
+     fileDialog->setWindowTitle(title);
+     fileDialog->m_fileWidget->setOperationMode(KFileWidget::Saving);
+     fileDialog->m_fileWidget->setConfirmOverwrite(true);
++    if (!isKIOFuseAvailable()) {
++        fileDialog->m_fileWidget->setSupportedSchemes(QStringList{QStringLiteral("file")});
++    }
+ 
+     const QUrl translatedCurrentFolderUrl = kioUrlFromSandboxPath(currentFolder, Entity::Folder);
+     if (!translatedCurrentFolderUrl.isEmpty()) {
+@@ -779,10 +698,4 @@ FileChooserPortal::FilterExtract FileChooserPortal::ExtractFilters(const QVarian
+     return result;
+ }
+ 
+-bool FileChooserPortal::isMobile()
+-{
+-    QByteArray mobile = qgetenv("QT_QUICK_CONTROLS_MOBILE");
+-    return mobile == "true" || mobile == "1";
+-}
+-
+ #include "moc_filechooser.cpp"
+diff --git a/src/filechooser.h b/src/filechooser.h
+index 210768f..3efe386 100644
+--- a/src/filechooser.h
++++ b/src/filechooser.h
+@@ -22,7 +22,6 @@
+ 
+ class KFileWidget;
+ class QDialogButtonBox;
+-class MobileFileDialog;
+ class QDBusMessage;
+ 
+ class FileDialog : public QDialog
+@@ -94,12 +93,10 @@ private:
+ 
+     static FilterExtract ExtractFilters(const QVariantMap &options);
+ 
+-    static bool isMobile();
+ 
+     static FilterList fileFilterToFilterList(const KFileFilter &filter);
+     static KFileFilter filterListToFileFilter(const FilterList &list);
+ 
+-    MobileFileDialog *m_mobileFileDialog = nullptr;
+ };
+ 
+ #endif // XDG_DESKTOP_PORTAL_KDE_FILECHOOSER_H
+diff --git a/src/request.h b/src/request.h
+index b7dfa16..20c919a 100644
+--- a/src/request.h
++++ b/src/request.h
+@@ -10,8 +10,7 @@
+ #ifndef XDG_DESKTOP_PORTAL_KDE_REQUEST_H
+ #define XDG_DESKTOP_PORTAL_KDE_REQUEST_H
+ 
+-#include "session.h"
+-
++#include <QDBusObjectPath>
+ #include <QDBusVirtualObject>
+ #include <QObject>
+ 
+@@ -34,14 +33,6 @@ public:
+         return request;
+     }
+ 
+-    template<class T>
+-    static Request *makeClosableDialogRequestWithSession(const QDBusObjectPath &handle, T *dialogAndParent, Session *session)
+-    {
+-        auto request = makeClosableDialogRequest(handle, dialogAndParent);
+-        connect(session, &Session::closed, dialogAndParent, &T::reject);
+-        return request;
+-    }
+-
+ Q_SIGNALS:
+     void closeRequested();
+ };
+diff --git a/src/utils.cpp b/src/utils.cpp
+index 7ce0ad4..3983bf5 100644
+--- a/src/utils.cpp
++++ b/src/utils.cpp
+@@ -6,11 +6,10 @@
+ 
+ #include "utils.h"
+ 
+-#include "waylandintegration.h"
+-
+ #include <KLocalizedString>
+ #include <KWindowSystem>
+ 
++#include <QGuiApplication>
+ #include <QMessageBox>
+ #include <QSettings>
+ #include <QStandardPaths>
+diff --git a/src/xdg-desktop-portal-kde.cpp b/src/xdg-desktop-portal-kde.cpp
+index d3be514..6148f59 100644
+--- a/src/xdg-desktop-portal-kde.cpp
++++ b/src/xdg-desktop-portal-kde.cpp
+@@ -53,8 +53,11 @@ int main(int argc, char *argv[])
+     const auto dbusQueueOption = parser.isSet(replaceOption) ? QDBusConnectionInterface::ReplaceExistingService : QDBusConnectionInterface::DontQueueService;
+ 
+     QDBusConnection sessionBus = QDBusConnection::sessionBus();
+-    if (sessionBus.interface()->registerService(u"org.freedesktop.impl.portal.desktop.kde"_s, dbusQueueOption, QDBusConnectionInterface::AllowReplacement)) {
+-        DesktopPortal *desktopPortal = new DesktopPortal(&a);
++    // The name of the one that asks questions. Without it, this is the one for files.
++    const QString asking = qEnvironmentVariable("MINUX_ASKS_AS");
++    const QString name = asking.isEmpty() ? u"org.freedesktop.impl.portal.desktop.kde"_s : asking;
++    if (sessionBus.interface()->registerService(name, dbusQueueOption, QDBusConnectionInterface::AllowReplacement)) {
++        DesktopPortal *desktopPortal = new DesktopPortal(!asking.isEmpty(), &a);
+         if (sessionBus.registerObject(QStringLiteral("/org/freedesktop/portal/desktop"), desktopPortal, QDBusConnection::ExportAdaptors)) {
+             qCDebug(XdgDesktopPortalKde) << "Desktop portal registered successfully";
+         } else {

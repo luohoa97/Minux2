@@ -466,6 +466,32 @@ fn makes_paths() {
 }
 
 #[test]
+fn homes_get_the_usual_directories() {
+    let mut s = server();
+    s.make_path(b"/var/home/me/Music/old", 0).unwrap();
+    s.furnish(b"/var/home/me", 0).unwrap();
+    let all = [
+        ".config",
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Music",
+        "Pictures",
+        "Videos",
+    ];
+    assert_eq!(sorted(&mut s, "home/me"), all);
+    assert_eq!(s.ls(0, "home/me/Music"), ["old"]);
+    let list = s.contents(0, "home/me/.config/user-dirs.dirs").unwrap();
+    assert!(list.starts_with("XDG_DESKTOP_DIR=\"$HOME/Desktop\"\nXDG_DOCUMENTS_DIR="));
+    assert_eq!(list.lines().count(), 6);
+    // What the user deletes stays away.
+    s.remove(0, 0, b"home/me/Videos", node::DIRECTORY, 0)
+        .unwrap();
+    s.furnish(b"/var/home/me", 0).unwrap();
+    assert_eq!(sorted(&mut s, "home/me"), all[..6]);
+}
+
+#[test]
 fn open_flags() {
     let mut s = server();
     assert_eq!(s.o(0, "f", RW), Err(NotFound));
@@ -1942,4 +1968,25 @@ fn locks_take_turns() {
     let last = (0..1000).find(|i| s.lock(0, a, (2 * i, 2 * i + 1), SHARED).is_err());
     assert_eq!(last, Some(64));
     assert_eq!(s.lock(0, a, all, NONE), Ok(None));
+}
+
+#[test]
+fn free_room_goes_down_and_comes_back() {
+    let disk = new_disk();
+    let mut s = start(&disk);
+    let [blocks, free, files, free_files] = s.room(0, 0).unwrap();
+    assert_eq!(blocks, u64::from(BLOCKS));
+    assert!(free > 0 && free < blocks && free_files > 0 && free_files < files);
+
+    // It's the same disk for `/etc`.
+    s.make("big", &"x".repeat(3 * BLOCK));
+    let after = s.room(0, 1).unwrap();
+    assert_eq!(after, [blocks, free - 3, files, free_files - 1]);
+    s.rm("big").unwrap();
+    s.save(0, 0).unwrap();
+    assert_eq!(s.room(0, 0).unwrap(), [blocks, free, files, free_files]);
+
+    // Nobody knows without a disk, and only what is open can ask.
+    assert_eq!(server().room(0, 0), Ok([0; 4]));
+    assert_eq!(s.room(0, 99), Err(BadArgument));
 }

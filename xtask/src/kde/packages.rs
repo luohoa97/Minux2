@@ -598,6 +598,34 @@ pub const PACKAGES: &[Package] = &[
              applets/window-list",
         ],
     },
+    // Only its windows for files and for questions.
+    Package {
+        name: "xdg-desktop-portal-kde",
+        path: "pool/universe/x/xdg-desktop-portal-kde/xdg-desktop-portal-kde_6.7.5.orig.tar.xz",
+        sha256: "5ebedc3dcf508e85f2f7bbddffa2cca6805650ffe1dce350c4a1dfc5d2f07c50",
+        settings: &[
+            "MINUX_PROGRAMS=xdg-desktop-portal-kde",
+            "MINUX_QML=ON",
+            "MINUX_PLUGINS=\
+             plugins/platforms/libqwayland;\
+             plugins/wayland-shell-integration/libxdg-shell;\
+             plugins/platforminputcontexts/libcompose*;\
+             plugins/imageformats/*;\
+             plugins/iconengines/*;\
+             plugins/kiconthemes6/*;\
+             plugins/kf6/kio/libkio_file;\
+             plugins/kf6/kirigami/platform/*;\
+             plugins/kf6/kwindowsystem/*;\
+             plugins/styles/*;\
+             plugins/platformthemes/libKDE*;\
+             qml/QtQml/*;\
+             qml/QtQuick/*;\
+             qml/QtCore/*;\
+             qml/org/kde/desktop/*;\
+             qml/org/kde/kirigami/*;\
+             qml/org/kde/qqc2desktopstyle/*",
+        ],
+    },
     Package {
         name: "sddm",
         path: "pool/universe/s/sddm/sddm_0.21.0+git20251101.dfa5315.orig.tar.xz",
@@ -748,6 +776,8 @@ pub const SOURCES: &[Package] = &[
 pub const SHELL: &[&str] = &[
     "MINUX_PROGRAMS=plasmashell;ksmserver-logout-greeter",
     "MINUX_QML=ON",
+    // Its shortcuts would replace those that the panel's settings use.
+    "MINUX_NOT_LINKED=kirigamiaddons/statefulapp",
     "MINUX_PLUGINS=\
      plugins/platforms/libqwayland;\
      plugins/wayland-shell-integration/libxdg-shell;\

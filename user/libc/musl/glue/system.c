@@ -296,24 +296,31 @@ int mknod(const char *path, mode_t mode, dev_t device) {
     return mknodat(AT_FDCWD, path, mode, device);
 }
 
-int fstatfs(int file, struct statfs *result) { return statfs("/", result); }
-
-int statvfs(const char *__restrict path, struct statvfs *__restrict result) {
-    struct statfs from;
-
-    if (statfs(path, &from))
+static int convert(int failed, const struct statfs *from,
+                   struct statvfs *result) {
+    if (failed)
         return -1;
     *result = (struct statvfs){
-        .f_bsize = from.f_bsize,
-        .f_frsize = from.f_bsize,
-        .f_blocks = from.f_blocks,
-        .f_bfree = from.f_bfree,
-        .f_bavail = from.f_bavail,
+        .f_bsize = from->f_bsize,
+        .f_frsize = from->f_bsize,
+        .f_blocks = from->f_blocks,
+        .f_bfree = from->f_bfree,
+        .f_bavail = from->f_bavail,
+        .f_files = from->f_files,
+        .f_ffree = from->f_ffree,
+        .f_favail = from->f_ffree,
         .f_namemax = NAME_MAX,
     };
     return 0;
 }
-int fstatvfs(int file, struct statvfs *result) { return statvfs("/", result); }
+int statvfs(const char *__restrict path, struct statvfs *__restrict result) {
+    struct statfs from;
+    return convert(statfs(path, &from), &from, result);
+}
+int fstatvfs(int file, struct statvfs *result) {
+    struct statfs from;
+    return convert(fstatfs(file, &from), &from, result);
+}
 
 long fpathconf(int file, int name) {
     switch (name) {

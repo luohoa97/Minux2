@@ -88,6 +88,7 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("ksmserver-logout-greeter", "plasma-workspace"),
     ("dolphin", "dolphin"),
     ("sddm-greeter", "sddm"),
+    ("xdg-desktop-portal-kde", "xdg-desktop-portal-kde"),
     ("kwin_wayland", "kwin"),
     ("systemsettings", "systemsettings"),
 ];
@@ -237,30 +238,22 @@ pub fn parts() -> Result<Parts> {
     // Plasma has its own button to log out.
     ours_too.retain(|entry| !entry.path.ends_with("leave.desktop"));
     replace(&mut usr, below("share/applications/", ours_too));
-    // KWin draws the pointer and knows the keyboard's layouts. Others leave both to it.
-    let cursors = root().join("target/kde/breeze/cursors/Breeze/Breeze");
-    for (from, to) in [
-        (cursors, "share/icons/breeze_cursors"),
-        (root().join("user/xkbcommon/data"), "share/xkb"),
-    ] {
-        let mut files = below(&format!("{to}/"), entries(&from)?);
-        // The same as pictures for each size, 15 MB.
-        files.retain(|entry| {
-            !entry
-                .path
-                .starts_with("share/icons/breeze_cursors/cursors/")
-        });
-        usr.push(Entry {
-            path: to.to_owned(),
-            contents: None,
-        });
-        usr.extend(files);
-    }
+    // KWin knows the keyboard's layouts, and others leave that to it. The pointers, which it
+    // draws, are in `files`.
+    usr.push(Entry {
+        path: "share/xkb".to_owned(),
+        contents: None,
+    });
+    usr.extend(below(
+        "share/xkb/",
+        entries(&root().join("user/xkbcommon/data"))?,
+    ));
     // KDE's settings that differ from what its programs do without any.
     replace(&mut usr, entries(&ours.join("files/usr"))?);
     replace(&mut etc, below("etc/", entries(&ours.join("files/etc"))?));
     // Files that load with the kernel have short names.
     let (_, logout_prompt) = strip("ksmserver-logout-greeter")?;
+    let (_, file_window) = strip("xdg-desktop-portal-kde")?;
     Ok(Parts {
         usr,
         etc,
@@ -269,6 +262,7 @@ pub fn parts() -> Result<Parts> {
             strip("plasmashell")?,
             strip("sddm-greeter")?,
             ("logout-prompt", logout_prompt),
+            ("file-window", file_window),
         ],
         others: vec![strip("dolphin")?, strip(KONSOLE)?, strip("systemsettings")?],
     })

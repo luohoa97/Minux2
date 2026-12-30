@@ -37,6 +37,7 @@ fn main() {
         .file("c/layout.c")
         .file("c/library.c")
         .file("c/lazy.c")
+        .file("c/buffers.c")
         .file("c/memory.c")
         .file("c/rights.c")
         .file("c/pictures.c")

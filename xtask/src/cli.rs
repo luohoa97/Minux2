@@ -33,7 +33,7 @@ pub enum Task {
         #[arg(default_value = "weston", value_parser = Names(modes, What::parse))]
         #[arg(value_hint = ValueHint::FilePath)]
         what: What,
-        /// Let programs draw on this computer's GPU, for Weston's and labwc's desktops
+        /// Let programs draw on this computer's GPU, for the desktops of Weston, labwc and KDE
         #[arg(long)]
         gpu: bool,
         /// Don't compile KDE, LXQt or GTK: take the last finished build from GitHub, and
