@@ -26,6 +26,7 @@ pub mod internet;
 mod jump;
 mod lazy;
 mod lock;
+mod login;
 pub mod modules;
 mod news;
 mod paths;

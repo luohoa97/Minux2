@@ -6,6 +6,8 @@ use build_c::clang::tool;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
+    env,
+    ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -143,12 +145,22 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// A command that links programs with our Clang. It looks for the linker in `PATH`, where
+/// not every computer has one, so ours is there too.
+fn linking(program: impl AsRef<OsStr>) -> Result<Command> {
+    let mut path: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
+    path.extend(tool("clang").parent().map(Path::to_path_buf));
+    let mut command = Command::new(program);
+    command.env("PATH", env::join_paths(path)?);
+    Ok(command)
+}
+
 /// Builds the C++ test, and returns where it is.
 pub fn cxx_test() -> Result<PathBuf> {
     let settings = make()?.join("etc/x86_64-unknown-minux.cfg");
     let program = root().join("target/cxx-test");
     check(
-        Command::new(tool("clang++"))
+        linking(tool("clang++"))?
             .arg(format!("--config={}", settings.display()))
             .args(["-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror"])
             .arg(root().join("user/cxx/test/test.cc"))
@@ -166,7 +178,7 @@ pub fn bus_test(source: &str) -> Result<PathBuf> {
     let name = source.file_stem().expect("it's a file");
     let program = root().join("target").join(name);
     check(
-        Command::new(tool("clang"))
+        linking(tool("clang"))?
             .arg(format!(
                 "--config={}",
                 sysroot.join("etc/x86_64-unknown-minux.cfg").display()
@@ -198,7 +210,7 @@ pub fn example() -> Result<PathBuf> {
         settings.display()
     );
     check(
-        Command::new("make")
+        linking("make")?
             .current_dir(&place)
             .args(["--silent", &compiler]),
     )?;
@@ -324,7 +336,7 @@ fn own_names(object: &[u8]) -> Result<Vec<String>> {
                 .iter()
                 .all(|start| !name.starts_with(start))
             // Only these are for other programs.
-            || ["minux_picker_", "minux_screen_", "minux_rights", "minux_may_prompt", "minux_open_input"]
+            || ["minux_login_", "minux_picker_", "minux_screen_", "minux_rights", "minux_may_prompt", "minux_open_input"]
                 .iter()
                 .any(|start| name.starts_with(start));
         if symbol.is_definition() && symbol.is_global() && is_c {

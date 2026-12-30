@@ -498,7 +498,6 @@ pub const PACKAGES: &[Package] = &[
              Canberra",
             "MINUX_SKIP=\
              components/keyboardlayout;\
-             libklookandfeel;\
              appmenu;\
              oom_notifier;\
              login-sessions;\
@@ -506,7 +505,18 @@ pub const PACKAGES: &[Package] = &[
              krunner;\
              ksplash;\
              startkde;\
-             kcms;\
+             kcms/autostart;\
+             kcms/colors/editor;\
+             kcms/cursortheme;\
+             kcms/feedback;\
+             kcms/kfontinst;\
+             kcms/lookandfeel/kded;\
+             kcms/lookandfeel/tool;\
+             kcms/nightlight;\
+             kcms/nighttime;\
+             kcms/region_language;\
+             kcms/soundtheme;\
+             kcms/users;\
              runners;\
              kioworkers;\
              ktimezoned;\
@@ -550,7 +560,6 @@ pub const PACKAGES: &[Package] = &[
             "BUILD_KCM_TOUCHPAD_X11=OFF",
             "BUILD_KCM_MOUSE_X11=OFF",
             "MINUX_WITHOUT=\
-             LibKLookAndFeel;\
              KRunnerAppDBusInterface;\
              KSMServerDBusInterface;\
              KSysGuard;\
@@ -560,7 +569,26 @@ pub const PACKAGES: &[Package] = &[
              Canberra",
             "MINUX_SKIP=\
              runners;\
-             kcms;\
+             kcms/access;\
+             kcms/activities;\
+             kcms/baloo;\
+             kcms/dateandtime;\
+             kcms/desktoppaths;\
+             kcms/gamecontroller;\
+             kcms/kded;\
+             kcms/keyboard;\
+             kcms/ksmserver;\
+             kcms/ksplash;\
+             kcms/libkwindevices;\
+             kcms/mouse;\
+             kcms/qtquicksettings;\
+             kcms/recentFiles;\
+             kcms/runners;\
+             kcms/solid_actions;\
+             kcms/spellchecking;\
+             kcms/tablet;\
+             kcms/touchpad;\
+             kcms/touchscreen;\
              knetattach;\
              attica-kde;\
              solid-device-automounter;\
@@ -573,12 +601,45 @@ pub const PACKAGES: &[Package] = &[
         ],
     },
     Package {
+        name: "sddm",
+        path: "pool/universe/s/sddm/sddm_0.21.0+git20251101.dfa5315.orig.tar.xz",
+        sha256: "1372c95d9c0a918afd26e0173554e5e879931d024aa15c20a44163114ece83d2",
+        settings: &[
+            "NO_SYSTEMD=ON",
+            "UID_MIN=1000",
+            "UID_MAX=65000",
+            "MINUX_PROGRAMS=sddm-greeter",
+            "MINUX_QML=ON",
+            // What its themes use, but nothing that starts programs or opens files.
+            "MINUX_PLUGINS=\
+             plugins/platforms/libqwayland;\
+             plugins/wayland-shell-integration/libxdg-shell;\
+             plugins/platforminputcontexts/libcompose*;\
+             plugins/imageformats/*;\
+             plugins/iconengines/*;\
+             plugins/kiconthemes6/*;\
+             plugins/kf6/kirigami/*;\
+             plugins/kf6/kwindowsystem/*;\
+             plugins/kf6/packagestructure/*;\
+             plugins/platformthemes/libKDE*;\
+             qml/Qt5Compat/*;\
+             qml/QtQml/*;\
+             qml/QtQuick/*;\
+             qml/QtCore/*;\
+             qml/org/kde/breeze/*;\
+             qml/org/kde/config/*;\
+             qml/org/kde/coreaddons/*;\
+             qml/org/kde/kirigami/*;\
+             qml/org/kde/ksvg/*;\
+             qml/org/kde/plasma/*",
+        ],
+    },
+    Package {
         name: "kwin",
         path: "pool/universe/k/kwin/kwin_6.7.5.orig.tar.xz",
         sha256: "6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2",
         settings: &[
             "KWIN_BUILD_X11=OFF",
-            "KWIN_BUILD_KCMS=OFF",
             "KWIN_BUILD_SCREENLOCKER=OFF",
             "KWIN_BUILD_NOTIFICATIONS=OFF",
             "KWIN_BUILD_RUNNERS=OFF",
@@ -605,6 +666,10 @@ pub const PACKAGES: &[Package] = &[
              src/backends/virtual;\
              src/backends/wayland;\
              src/helpers;\
+             src/kcms/effects;\
+             src/kcms/scripts;\
+             src/kcms/virtualkeyboard;\
+             src/kcms/xwayland;\
              src/plugins/buttonrebinds;\
              src/plugins/systembell;\
              kconf_update",
@@ -617,6 +682,41 @@ pub const PACKAGES: &[Package] = &[
              plugins/kf6/packagestructure/*;\
              plugins/org.kde.kdecoration3/*;\
              plugins/styles/*;\
+             qml/*",
+        ],
+    },
+    // Its pages come from Plasma and KWin, so this is last.
+    Package {
+        name: "systemsettings",
+        path: "pool/universe/s/systemsettings/systemsettings_6.7.5.orig.tar.xz",
+        sha256: "317a21165709d61796fba19f5454397577ffd8aa96655b29dd286a1df252cddb",
+        settings: &[
+            "MINUX_SKIP=\
+             runner;\
+             appiumtests",
+            "MINUX_PROGRAMS=systemsettings",
+            "MINUX_QML=ON",
+            // The first has a `KeySequenceHelper` that isn't the one behind the buttons for
+            // shortcuts. The others are pages: for swipes on a touchscreen, and for shortcuts,
+            // which needs kglobalacceld in KWin.
+            "MINUX_NOT_LINKED=kirigamiaddons/statefulapp|libkcm_kwintouchscreen|libkcm_keys",
+            "MINUX_PLUGINS=\
+             plugins/platforms/libqwayland;\
+             plugins/wayland-shell-integration/libxdg-shell;\
+             plugins/platforminputcontexts/libcompose*;\
+             plugins/imageformats/*;\
+             plugins/iconengines/*;\
+             plugins/kiconthemes6/*;\
+             plugins/kf6/kio/libkio_file;\
+             plugins/kf6/kio/libkio_trash;\
+             plugins/kf6/kwindowsystem/*;\
+             plugins/kf6/kirigami/platform/*;\
+             plugins/kf6/packagestructure/*;\
+             plugins/org.kde.kdecoration3/*;\
+             plugins/plasma/kcms/*;\
+             plugins/sqldrivers/*;\
+             plugins/styles/*;\
+             plugins/platformthemes/libKDE*;\
              qml/*",
         ],
     },

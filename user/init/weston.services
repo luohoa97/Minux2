@@ -481,6 +481,8 @@ log
 directory /var/lib/accounts write
 directory /var/home write
 directory /var/lib/homes write
+directory /usr/share/plasma/avatars read
+directory /var/lib/AccountsService/icons write
 space
 memory 64
 pool

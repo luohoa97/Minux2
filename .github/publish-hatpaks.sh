@@ -8,8 +8,11 @@ set -euo pipefail
 prepared=$1
 repository=luohoa97/hatpaks
 
-if [ -z "$KEY" ] || [ -z "$DEPLOY_KEY" ]; then
-    echo "::warning::The environment prebuilt needs the secrets HATPAK_KEY and HATPAKS_DEPLOY_KEY, so no hatpak gets published."
+missing=()
+[ -n "$KEY" ] || missing+=(HATPAK_KEY)
+[ -n "$DEPLOY_KEY" ] || missing+=(HATPAK_DEPLOY_KEY)
+if [ ${#missing[@]} != 0 ]; then
+    echo "::warning::No hatpak gets published, because the environment prebuilt has no secret ${missing[*]}."
     exit
 fi
 

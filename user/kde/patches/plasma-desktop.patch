@@ -193,3 +193,178 @@ index 98d6f815..12a93e0c 100644
  
      return resolvedUrl;
  }
+diff --git a/kcms/keys/CMakeLists.txt b/kcms/keys/CMakeLists.txt
+index 93394754..27345bea 100644
+--- a/kcms/keys/CMakeLists.txt
++++ b/kcms/keys/CMakeLists.txt
+@@ -18,8 +18,9 @@ set_source_files_properties(${kglobalaccel_component_xml} PROPERTIES
+ )
+ qt_add_dbus_interface(kcm_keys_DBUS_SRCS ${kglobalaccel_component_xml} kglobalaccel_component_interface)
+ 
+-# Shared library
+-add_library(kglobalaccelmodel SHARED)
++# Part of the page, and not a library: others have classes with the same names.
++add_library(kglobalaccelmodel OBJECT)
++set_property(TARGET kglobalaccelmodel PROPERTY POSITION_INDEPENDENT_CODE ON)
+ target_sources(kglobalaccelmodel PRIVATE
+     basemodel.cpp
+     filteredmodel.cpp
+@@ -54,15 +55,12 @@ ecm_qt_declare_logging_category(kglobalaccelmodel
+ )
+ ecm_qt_install_logging_categories(EXPORT KCMKEYS DESTINATION ${KDE_INSTALL_LOGGINGCATEGORIESDIR})
+ 
+-install(TARGETS kglobalaccelmodel ${KDE_INSTALL_TARGETS_DEFAULT_ARGS} LIBRARY NAMELINK_SKIP)
+-
+ # KCM
+ kcmutils_add_qml_kcm(kcm_keys)
+ 
+ target_sources(kcm_keys PRIVATE
+     kcm_keys.cpp
+     keysdata.cpp
+-    ${kcm_keys_DBUS_SRCS}
+ )
+ 
+ target_link_libraries(kcm_keys PRIVATE
+diff --git a/kcms/keys/kcm_keys.cpp b/kcms/keys/kcm_keys.cpp
+index 224437d9..fe825eaa 100644
+--- a/kcms/keys/kcm_keys.cpp
++++ b/kcms/keys/kcm_keys.cpp
+@@ -34,7 +34,6 @@
+ #include "standardshortcutsmodel.h"
+ 
+ Q_DECLARE_LOGGING_CATEGORY(KCMKEYS)
+-Q_LOGGING_CATEGORY(KCMKEYS, "org.kde.kcm_keys", QtInfoMsg)
+ K_PLUGIN_FACTORY_WITH_JSON(KCMKeysFactory, "kcm_keys.json", registerPlugin<KCMKeys>(); registerPlugin<KeysData>();)
+ 
+ KCMKeys::KCMKeys(QObject *parent, const KPluginMetaData &metaData, const QVariantList &args)
+diff --git a/kcms/landingpage/landingpage.cpp b/kcms/landingpage/landingpage.cpp
+index 18cc87c5..6391033a 100644
+--- a/kcms/landingpage/landingpage.cpp
++++ b/kcms/landingpage/landingpage.cpp
+@@ -28,6 +28,7 @@
+ #include <QScreen>
+ #include <QStandardItemModel>
+ 
++#include "klookandfeelmanager.h"
+ #include "landingpage_kdeglobalssettings.h"
+ #include "landingpagedata.h"
+ 
+@@ -211,7 +212,14 @@ void KCMLandingPage::save()
+     QDBusConnection::sessionBus().send(message);
+ 
+     if (applyNewLnf) {
++#ifdef __minux__
++        // What that program does. There are no such programs here.
++        const auto package = KPackage::PackageLoader::self()->loadPackage(QStringLiteral("Plasma/LookAndFeel"), globalsSettings()->lookAndFeelPackage());
++        KLookAndFeelManager manager;
++        manager.save(package, manager.packageContents(package) & KLookAndFeelManager::AppearanceSettings);
++#else
+         QProcess::startDetached(QStringLiteral("plasma-apply-lookandfeel"), QStringList({QStringLiteral("-a"), globalsSettings()->lookAndFeelPackage()}));
++#endif
+     }
+ }
+ 
+@@ -222,7 +230,17 @@ QString KCMLandingPage::defaultLookAndFeelPackage() const
+ 
+ Q_INVOKABLE void KCMLandingPage::openKCM(const QString &kcm)
+ {
++#ifdef __minux__
++    // As a second System Settings would tell this one.
++    QDBusMessage message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.systemsettings"),
++                                                          QStringLiteral("/org/kde/systemsettings"),
++                                                          QStringLiteral("org.kde.KDBusService"),
++                                                          QStringLiteral("CommandLine"));
++    message.setArguments({QStringList{QStringLiteral("systemsettings"), kcm}, QString(), QVariantMap()});
++    QDBusConnection::sessionBus().send(message);
++#else
+     QProcess::startDetached(QStringLiteral("systemsettings"), QStringList({kcm}));
++#endif
+ }
+ 
+ QAction *KCMLandingPage::kcmAction(const QString &storageId)
+diff --git a/kcms/landingpage/ui/main.qml b/kcms/landingpage/ui/main.qml
+index 337519f3..8f61c081 100644
+--- a/kcms/landingpage/ui/main.qml
++++ b/kcms/landingpage/ui/main.qml
+@@ -83,6 +83,8 @@ KCMUtils.SimpleKCM {
+ 
+                     LookAndFeelBox {
+                         id: automaticLookAndFeelBox
++                        // Nothing here watches the time of day.
++                        visible: false
+                         popupEnabled: false
+ 
+                         group: themeGroup
+diff --git a/sddm-theme/Main.qml b/sddm-theme/Main.qml
+--- a/sddm-theme/Main.qml
++++ b/sddm-theme/Main.qml
+@@ -112,16 +112,19 @@
+             clock: clock
+         }
+ 
+-        DropShadow {
++        // Making the effect needs a graphics card, even if it stays invisible.
++        Loader {
+             id: clockShadow
+             anchors.fill: clock
+-            source: clock
+-            visible: !softwareRendering && config.showClock === "true"
+-            radius: 7
+-            verticalOffset: 0.8
+-            samples: 15
+-            spread: 0.2
+-            color : Qt.rgba(0, 0, 0, 0.7)
++            active: GraphicsInfo.api !== GraphicsInfo.Unknown && GraphicsInfo.api !== GraphicsInfo.Software && config.showClock === "true"
++            sourceComponent: DropShadow {
++                source: clock
++                radius: 7
++                verticalOffset: 0.8
++                samples: 15
++                spread: 0.2
++                color : Qt.rgba(0, 0, 0, 0.7)
++            }
+             opacity: loginScreenRoot.uiVisible ? 0 : 1
+             Behavior on opacity {
+                 OpacityAnimator {
+@@ -379,17 +382,20 @@
+             }
+         }
+ 
+-        DropShadow {
++        // Making the effect needs a graphics card, even if it stays invisible.
++        Loader {
+             id: logoShadow
+             anchors.fill: logo
+-            source: logo
+-            visible: !softwareRendering && config.showlogo === "shown"
+-            horizontalOffset: 1
+-            verticalOffset: 1
+-            radius: 6
+-            samples: 14
+-            spread: 0.3
+-            color : "black" // shadows should always be black
++            active: GraphicsInfo.api !== GraphicsInfo.Unknown && GraphicsInfo.api !== GraphicsInfo.Software && config.showlogo === "shown"
++            sourceComponent: DropShadow {
++                source: logo
++                horizontalOffset: 1
++                verticalOffset: 1
++                radius: 6
++                samples: 14
++                spread: 0.3
++                color : "black" // shadows should always be black
++            }
+             opacity: loginScreenRoot.uiVisible ? 0 : 1
+             Behavior on opacity {
+                 //OpacityAnimator when starting from 0 is buggy (it shows one frame with opacity 1)"
+@@ -519,6 +525,11 @@
+             userListComponent.userList.opacity = 1
+             rejectPasswordAnimation.start()
+         }
++        // Such as too many wrong passwords. It stays until the next try.
++        function onInformationMessage(message) {
++            notificationMessage = message
++            notificationResetTimer.stop()
++        }
+         function onLoginSucceeded() {
+             //note SDDM will kill the greeter at some random point after this
+             //there is no certainty any transition will finish, it depends on the time it

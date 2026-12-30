@@ -70,7 +70,8 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
                 return Err("a service has a directory, but doesn't use files");
             }
             Extra::Directory(path, _)
-                if in_home(path).is_some() && service.when != When::LoggedIn =>
+                if in_home(path).is_some()
+                    && !matches!(service.when, When::LoggedIn | When::WithUser) =>
             {
                 return Err("a service has files of the user, but doesn't work for them");
             }

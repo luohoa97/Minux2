@@ -1,0 +1,92 @@
+name: Image
+
+# Makes the image of the whole system with KDE, signs it, and pushes it to
+# ghcr.io/luohoa97/minux-kde, where `system update` in Minux gets it. Everything that takes long
+# comes from the finished builds, so this only links.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+  workflow_run:
+    workflows: [Prebuilt]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and then only for the newest commit. Nothing stops one that runs, or none
+# would ever finish on a busy day.
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # A run that a newer merge replaced made no builds.
+    if: github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      commit: ${{ steps.pack.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # What an event names can be older.
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 xorriso
+      - name: Boot and pack
+        id: pack
+        env:
+          MINUX_COMPILE: never
+        run: |
+          set -o pipefail
+          git log -1 --format='%h %s' | tee -a "$GITHUB_STEP_SUMMARY"
+          # Nobody should get one that doesn't start.
+          if ! cargo xtask test =kde 2>&1 | tee "$RUNNER_TEMP/log"; then
+            grep -q "there is no finished build" "$RUNNER_TEMP/log" || exit 1
+            echo "::notice::There is no finished build of KDE yet. This runs again once there is."
+            exit
+          fi
+          cargo xtask pack kde "$RUNNER_TEMP/image.tar"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.pack.outputs.commit
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar
+          compression-level: 1
+          retention-days: 2
+
+  # Apart from the build, so that nothing that gets compiled ever runs beside the key.
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Only `main` gets the key.
+    environment: prebuilt
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # `sign` has to agree with `pack` on what is in an image.
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - name: Sign and publish
+        env:
+          KEY: ${{ secrets.SYSTEM_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: .github/publish-image.sh "$RUNNER_TEMP/image.tar" luohoa97 minux-kde

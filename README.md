@@ -26,6 +26,7 @@ cargo xtask run qt # with a window from Qt to try, see below
 cargo xtask test   # boot once per test and check the output and exit code (needs Blood too)
 cargo xtask verify # run the Kani proofs (takes several minutes)
 cargo xtask build  # only build target/images/minux.img
+cargo xtask run kde --installed # start what is on the disk, without building anything
 cargo xtask base   # make the container images that distros start from, see below
 cargo xtask sysroot # make what compilers need to build C programs for Minux, see below
 cargo xtask toolchain # the same for programs in Rust
@@ -303,7 +304,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## KDE
 
-`cargo xtask run kde` starts Plasma, KDE's desktop, on KWin, its window manager: the wallpaper, the panel with its start menu, tray and clock, [Dolphin](https://apps.kde.org/dolphin/), the file manager, and [Konsole](https://konsole.kde.org), the terminal. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
+`cargo xtask run kde` starts Plasma, KDE's desktop, on KWin, its window manager: the wallpaper, the panel with its start menu, tray and clock, [SDDM's login screen](#users), [Dolphin](https://apps.kde.org/dolphin/), the file manager, and [Konsole](https://konsole.kde.org), the terminal. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
 
 - These are KDE's real programs: Plasma 6.7, Dolphin, Konsole and KDE's libraries, with small patches. All that a program would load while it runs, such as Plasma's widgets, is in its one file, because Minux loads no libraries later. So no other widgets can be added.
 - Plasma's shell draws on the CPU, like everything here without `--gpu`.
@@ -314,8 +315,9 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - When the mouse is on a window's button in the panel, the picture of that window stays empty: KDE sends it through PipeWire, which isn't here.
 - KDE has its own look here: Breeze, and its fonts, Noto Sans and Hack. The menu is see-through without the blur that belongs behind it, because KWin needs a graphics card for that. We only change what doesn't work on Minux.
 - Plasma's scripting console is locked, because scripts in there could change what Plasma runs.
+- System Settings is KDE's, with the pages that have something behind them here: quick settings, global theme, colors, application and Plasma style, icons, fonts, wallpaper, window decorations and behavior, screen edges, virtual desktops, animations, window rules, general behavior, notifications and default programs. Not there yet: shortcuts, screen, keyboard, mouse, pointer, users, and date and time. It changes the desktop's settings in `~/.config/plasma`, which KWin and Plasma's shell have too, and KDE's other programs with a line `directory` for them in their needs file only read them. "Get New" and the switch to a dark theme at night are hidden, because nothing here does what they need.
 - Shut down, restart and log out in the start menu show KDE's own question, which is the service `logout-prompt`. After a yes, KWin closes the windows, and Plasma asks [sessiond](#power-buttons-of-desktops) for the rest. If a program doesn't close its window, for example because it asks about a file that isn't saved, nothing happens to the computer.
-- Not there yet: the settings, search, notifications, the lock screen, and KDE's other programs.
+- Not there yet: search, the lock screen, and KDE's other programs.
 
 ## GTK
 
@@ -369,6 +371,7 @@ The programs of a desktop talk to each other with D-Bus. On other systems, every
 | --- | --- |
 | `bus own NAME` | The program can have this name, so that others find it |
 | `bus talk NAME` | It can call the program with this name, and hear what that one announces |
+| `bus hear NAME` | It only hears what that one announces, and can't call it |
 
 - `.*` at the end of a name stands for all that start like that, and `*` alone for every name.
 - For a program, a name that isn't in its file doesn't exist. It can't find, call or hear it, and a program without such a line has no bus at all.
@@ -476,12 +479,12 @@ A default directory can't be renamed or moved, only copied.
 
 | Command | What it does |
 | --- | --- |
-| `system` | Shows the installed versions, which one runs, and which one starts next |
+| `system status` | Shows the installed versions, which one runs, and which one starts next |
 | `system update` | Gets the newest version of the image that starts next |
 | `system switch IMAGE` | Changes to another image, such as `ghcr.io/someone/example:latest`. Updates come from there afterwards |
 | `system rollback` | Goes back to the version from before |
 
-All of them only change what starts next, so type `reboot` when it suits you. The version that runs stays complete, and in the boot menu, until you've had two newer ones.
+The others only change what starts next, so type `reboot` when it suits you. `system` alone lists the commands. The version that runs stays complete, and in the boot menu, until you've had two newer ones.
 
 - Only [signed](#signed-versions) images get in. The first time, `system switch` shows the key and asks whether you trust it. After that, the disk only takes what that key signed, and nothing older than the newest that it ever had. Nothing inside Minux can change to another key, except a version that the old one signed.
 - `system` has no right to change the system. It downloads and unpacks the image, and hands the files to the service `updates`. That one never sees the internet or an archive. It computes all hashes again from what is on the disk, and checks the signature for exactly that. Only then it writes a new boot menu, as the last step, so a download that stops or a power cut at any moment leaves the old one.
@@ -490,7 +493,28 @@ All of them only change what starts next, so type `reboot` when it suits you. Th
 - Everyone who is logged in can update, go back and switch.
 - Nothing notices yet if a new version doesn't start. Pick the old one in the boot menu then, and type `system update` or `system rollback` there.
 - It only knows public images, on servers with HTTPS that aren't in a private network, with layers that are packed with gzip or not at all.
-- `run console` has no internet, so only `system` and `system rollback` work there. With a plain `cargo xtask run`, Minux isn't signed and doesn't know an image. `system switch` works, but from then on `cargo xtask run` can't add its own versions to that disk, and says which file to delete.
+- `run console` has no internet, so only `system status` and `system rollback` work there.
+
+#### The image of KDE
+
+GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. So there are two ways to use Minux, on the same disk and with the same files:
+
+- **For every day:** `system update` in Minux, and `cargo xtask run kde --installed` to start it. That builds nothing, and starts what is on the disk.
+- **To try a change before it's merged:** `cargo xtask run kde`. That adds a version from the sources here, which starts next. `system update` goes back to the newest one from GitHub.
+
+What `cargo xtask run` builds isn't signed. It can add that to a disk that trusts a key, because whoever runs it has the disk as a file anyway. This changes nothing about the key, and images from elsewhere still need its signature.
+
+The first `system update` asks whether to trust the key. Compare what it shows with the start of the `.pub` file.
+
+The private key is the secret `SYSTEM_KEY` of the environment `prebuilt`, which only gives it to `main`, and nothing that was compiled runs where it is. Without it, the workflow publishes nothing. If the key is lost or replaced, disks that trust the old one refuse everything that comes after. The registry keeps the newest 15 versions, and each also has the name of its commit, so `system switch ghcr.io/luohoa97/minux-kde:COMMIT` gets exactly that one. The disk only takes it if it isn't older than what it had.
+
+The same by hand, for any registry:
+
+```sh
+cargo xtask pack kde kde.tar                    # the whole system as a container image
+cargo xtask sign kde.tar ~/system.key --to signed.tar
+skopeo copy --dest-compress-format gzip oci-archive:signed.tar docker://ghcr.io/you/example
+```
 
 ### Going back to an older version
 
@@ -646,7 +670,7 @@ hatpak list
 hatpak show thing.hatpak                        # what is in it, without installing it
 ```
 
-There is no central repository. Each hatpak can name the one that it gets updates from, and you can add any others:
+Everyone has [our own repository](#our-own-hatpaks) from the start, under the name `hatpak`. Each hatpak can name another one that it gets updates from, and you can add any others:
 
 ```sh
 hatpak remote add games https://example.com/programs   # you choose the name
@@ -655,6 +679,10 @@ hatpak find chess                               # which ones have it
 hatpak remote list
 hatpak remote remove games                      # once nothing from there is installed
 ```
+
+Which ones are there from the start is in `/etc/hatpak/remotes`, with their keys, and a distro can have its own file. `hatpak remote remove` works for those too, only for you, and they stay away after an update of the system.
+
+Tab in fish completes the names of programs too. It uses the lists that `find`, `install` and `update` got last, so it doesn't wait for the internet, except for up to three seconds the first time.
 
 One that came with a program is called like the end of its address. `hatpak remote add` with another name renames it.
 
@@ -704,11 +732,7 @@ If you lose the key, nobody who has your programs can get updates for them.
 
 #### Our own hatpaks
 
-The [everyday programs](#everyday-programs) are in a repository of our own, at `https://luohoa97.github.io/hatpaks`. Add it once, and then `hatpak install featherpad` finds it:
-
-```sh
-hatpak remote add hatpak https://luohoa97.github.io/hatpaks
-```
+The [everyday programs](#everyday-programs) are in a repository of our own, at `https://luohoa97.github.io/hatpaks`. Every user has it from the start, so `hatpak install featherpad` finds it.
 
 GitHub fills it. After each merge into `main`, [a workflow](.github/workflows/hatpaks.yml) builds the ones whose version isn't there yet, signs them and the list, and pushes them. The key that signs them is a secret that only `main` gets, in a job where nothing that was compiled runs.
 
@@ -765,12 +789,11 @@ cargo xtask sign example.tar ~/example.key      # makes example.tar.sig
 cargo xtask run example.tar
 ```
 
-To let others install and update it with [`system`](#updating-from-inside), put the signature into the image and push that. The signature doesn't cover itself, so this changes nothing else:
+To let others install and update it with [`system`](#updating-from-inside), push an image with the signature inside. `--to` makes that, and adds the public key too:
 
 ```sh
-printf 'FROM localhost/example\nCOPY example.tar.sig /usr/lib/minux/signature\n' >Containerfile.signed
-podman build -t ghcr.io/you/example -f Containerfile.signed .
-podman push --compression-format gzip ghcr.io/you/example
+cargo xtask sign example.tar ~/example.key --to signed.tar
+skopeo copy --dest-compress-format gzip oci-archive:signed.tar docker://ghcr.io/you/example
 ```
 
 The image has to be public. Sign each new version before you push it.
@@ -780,7 +803,7 @@ The image has to be public. Sign each new version before you push it.
 - To change the key, put the new public one in the image, and sign that version with the old key.
 - A signature covers everything in the version, and its name and date in the boot menu. Each version keeps its own on the boot partition. `sign` and `run` must be from the same version of this repository, or they may not agree on what's in it.
 - This is about updates. Someone who can write to the disk directly can still change everything, the trusted key too, because nothing checks the bootloader.
-- Minux itself, with a plain `cargo xtask run`, isn't signed.
+- Minux itself, with a plain `cargo xtask run`, isn't signed. [The image of KDE](#the-image-of-kde) on GitHub is.
 
 ## Memory
 
@@ -794,11 +817,15 @@ Services have a fixed amount of memory, which the service list says. Everything 
 - `mmap` only reserves addresses, and memory comes page by page when the program first uses it. So a program can reserve many gigabytes, as browsers do. The kernel sends a page fault back to the thread that caused it, and the C library in the same program gets the page (`user/libc/src/lazy.rs`). Files, `malloc`, stacks and a program's own code still take everything right away.
 - If nothing is left when a program first uses a page, the program ends. `mmap` refuses what is larger than all memory that's left, except with `PROT_NONE` or `MAP_NORESERVE`.
 - `mprotect` works for memory from `mmap`, and for the program's own variables if it has `memory`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
+- `mmap` of a file is a copy of it. So `MAP_SHARED` is refused for a file that the program can also write, and databases such as SQLite's then read it the normal way.
+- Locks on parts of files work with `fcntl`, between programs too (`user/files/core/src/locks.rs`). They only stop others that ask for a lock as well, and end when the program closes the file or ends. `flock` always succeeds.
 - If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
 
 ## Users
 
 A new disk has one user, `me`, without a password. As long as that's the only one, Minux starts straight into the desktop. With a password, or a second user, it shows a login screen first. Pick a user with the mouse or the arrow keys, type the password and press Enter.
+
+In KDE, that screen is the one of [SDDM](https://github.com/sddm/sddm), with the theme that `/etc/sddm.conf` names, which is KDE's Breeze. Of SDDM, Minux has only the program that draws it. Its themes work, but instead of PAM, it asks the accounts service. LXQt and Weston have a small one of our own, because SDDM needs parts of Qt that take long to build.
 
 | Command | What it does |
 | --- | --- |
@@ -814,7 +841,8 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 - Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home that isn't [encrypted](#encrypted-homes), by removing its user and adding the name again `--with-home`.
 - Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds. `logout` and the button in the panel can only log out: their capability is good for nothing else.
 - After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`, and it starts over when the computer does.
-- If an encrypted home can't be opened after the login, or its service ends, you're logged out, and the login screen says so. For the next login screen that someone ports: init tells it with the environment variable `LOST_HOME`.
+- If an encrypted home can't be opened after the login, or its service ends, you're logged out, and the login screen says so. Init tells it with the environment variable `LOST_HOME`.
+- Each user gets one of KDE's pictures for users, as `/var/lib/AccountsService/icons/NAME`. SDDM's login screen and Plasma's start menu show it from there, as they do on Linux. There's nothing yet to choose another one with.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
 - **A user without a password has a home that isn't encrypted**, and so has the first user, `me`. Whoever has `disk.img` can read those. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
@@ -840,7 +868,7 @@ Each of our own commands explains itself with `--help`. To add an option to one,
 
 Restarting services, stopping and starting them, and turning the computer off are three capabilities, and only the user's shells and the launcher that starts them have those. Fish passes one on only to a program whose needs file asks for it with a line `restart`, `stop` or `power`.
 
-A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. The `frames` of a service have to be enough for the program and its `memory`. `cargo xtask` checks that for our own programs in the lists of this repository, each time it builds them. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
+A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. One with `with-user` always runs, and starts again when someone logs in, because it has something of theirs, such as KWin with its settings. The `frames` of a service have to be enough for the program and its `memory`. `cargo xtask` checks that for our own programs in the lists of this repository, each time it builds them. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
 
 ## The shell and its limits
 
@@ -914,6 +942,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
 - LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). The [file manager](user/lxqt/source/pcmanfm-qt/LICENSE) is under the GPL, version 2 or later, and so is the list of file types in `user/lxqt/files/usr/share/mime/`, from shared-mime-info. It's a program of its own. [libexif](user/lxqt/source/libexif/COPYING) has the LGPL 2.1 or later, and [muParser](user/lxqt/source/muparser/LICENSE), which calculates for the runner, the BSD 2-Clause License.
+- [SDDM](https://github.com/sddm/sddm), which gets downloaded too, is under the GPL, version 2 or later, and so is our change to it. Its parts for themes have the MIT license.
 - KDE's packages aren't in this repository. Dolphin and Plasma are under the GPL, mostly version 2 or later, and KDE's libraries mostly under the LGPL 2.1 or later. Each file names its license, and the texts are in the `LICENSES` directory of each package. Our changes in `user/kde/patches/` have the license of the files that they change. The files in `user/kde/glue/interfaces/` and `user/kde/glue/generated/` are from KDE's packages too. KWin, under the GPL, version 2 or later, also has Little CMS and libepoxy inside, both under the MIT license, and is built with Vulkan's headers, under the Apache License 2.0 or the MIT license.
 - Of the [everyday programs](#everyday-programs), FeatherPad and Simsu have the GPL 3 or later, qView the GPL 3, SpeedCrunch and qpdfview the GPL, version 2 or later. Poppler, in qpdfview, has the GPL, version 2 or 3, and Hunspell, in FeatherPad, the MPL 1.1, the GPL 2 or the LGPL 2.1, whichever you choose. What we change in them has the same licenses. Gottet, one of [our own hatpaks](#our-own-hatpaks), has the GPL 3 or later.
 - [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
@@ -921,6 +950,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
 - [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.
 - LLVM's C++ library, in `user/cxx/source/`, has the [Apache License 2.0 with exceptions](user/cxx/source/libcxx/LICENSE.TXT) that also allow programs under the GPL 2.
+- The [pictures for users](image/usr/share/plasma/avatars), from KDE's Plasma, are in the public domain (CC0), here as smaller copies.
 - JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each. So does Noto Sans, in `user/kde/files/usr/share/fonts/`. Hack, beside it, is under the MIT license and the one of Bitstream Vera.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses. The [keyboard layouts](user/xkbcommon/data/README.md) from xkeyboard-config have [similar ones](user/xkbcommon/data/COPYING). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
 - [Mesa](user/mesa/source/license.rst) has the MIT license, and some of its files have similar ones, which each file names. [libdrm](user/libdrm/source/xf86drm.c) has the MIT license too.
