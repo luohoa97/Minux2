@@ -85,6 +85,7 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("knewstuff-dialog6", "knewstuff-dialog"),
     ("krunner", "krunner"),
     ("kwin_wayland", "kwin"),
+    ("plasma-emojier", "plasma-emojier"),
 ];
 
 /// What init starts, in place of its own list.
@@ -189,7 +190,10 @@ pub fn parts() -> Result<Parts> {
             .into_iter()
             .map(strip)
             .collect::<Result<_>>()?,
-        others: vec![strip("dolphin")?, strip("knewstuff-dialog6")?],
+        others: ["dolphin", "knewstuff-dialog6", "plasma-emojier"]
+            .into_iter()
+            .map(strip)
+            .collect::<Result<_>>()?,
     })
 }
 

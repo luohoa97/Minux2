@@ -549,11 +549,41 @@ pub const PACKAGES: &[Package] = &[
              knetattach;\
              attica-kde;\
              solid-device-automounter;\
-             emojier;\
+             emojier/app;\
              kaccess;\
              appiumtests;\
              applets/kimpanel;\
              applets/keyboardlayout",
+        ],
+    },
+    Package {
+        name: "kdeplasma-addons",
+        path: "pool/universe/k/kdeplasma-addons/kdeplasma-addons_6.7.5.orig.tar.xz",
+        sha256: "1bc1c861487733f4944695d509c81f19b90a4d80c5825cc6df633b0313e3e8cc",
+        settings: &[
+            "MINUX_WITHOUT=Corrosion",
+            // Those that want the internet, programs that aren't here, the keyboard's lights or
+            // the colors on the screen. Plasma has none of these.
+            "MINUX_SKIP=\
+             appiumtests;\
+             dict;\
+             kdeds;\
+             kwin/windowswitchers;\
+             profiles;\
+             templates;\
+             applets/colorpicker;\
+             applets/comic;\
+             applets/dict;\
+             applets/diskquota;\
+             applets/katesessions;\
+             applets/konsoleprofiles;\
+             applets/weather;\
+             applets/webbrowser;\
+             runners/dictionary;\
+             runners/katesessions;\
+             runners/konsoleprofiles;\
+             runners/spellchecker;\
+             wallpapers/potd",
         ],
     },
     // From the same sources as the rest, but after what it has inside.
@@ -590,6 +620,36 @@ pub const PACKAGES: &[Package] = &[
              qml/org/kde/plasma/components/*;\
              qml/org/kde/plasma/core/*;\
              qml/org/kde/plasma/extras/*",
+        ],
+    },
+    Package {
+        name: "plasma-emojier",
+        path: "pool/universe/p/plasma-desktop/plasma-desktop_6.7.5.orig.tar.xz",
+        sha256: "079fcf6b87d7bf65e3f2a4670d605fac9469344c279a285a98ad549332d7b53e",
+        settings: &[
+            "MINUX_PROGRAMS=plasma-emojier",
+            "MINUX_QML=ON",
+            "MINUX_PLUGINS=\
+             plugins/platforms/libqwayland;\
+             plugins/wayland-shell-integration/libxdg-shell;\
+             plugins/platforminputcontexts/libcompose*;\
+             plugins/imageformats/*;\
+             plugins/iconengines/*;\
+             plugins/kiconthemes6/*;\
+             plugins/kf6/kirigami/*;\
+             plugins/kf6/kwindowsystem/*;\
+             plugins/styles/*;\
+             plugins/platformthemes/libKDE*;\
+             qml/QtCore/*;\
+             qml/QtQml/*;\
+             qml/QtQuick/*;\
+             qml/org/kde/breeze/*;\
+             qml/org/kde/config/*;\
+             qml/org/kde/desktop/*;\
+             qml/org/kde/kirigami/*;\
+             qml/org/kde/plasma/emoji/*;\
+             qml/org/kde/qqc2desktopstyle/*;\
+             qml/org/kde/sonnet/*",
         ],
     },
     // The window for what people download, such as wallpapers, as a program of its own. Its

@@ -1,0 +1,9 @@
+window
+memory
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/fonts read
+directory /etc/xdg read
+# The ones that you picked last.
+directory ~/.local/emojier
+bus own org.kde.plasma.emojier
