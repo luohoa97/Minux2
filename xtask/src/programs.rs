@@ -6,6 +6,7 @@
 //! may use in `NAME.needs`.
 
 use crate::{Entry, Result, add_missing, download, entries, qt, root};
+use hatpak_core::{About, NEEDS};
 use sha2::{Digest, Sha256};
 use start_page::Needs;
 use std::{
@@ -73,13 +74,6 @@ const PROGRAMS: &[Package] = &[
         settings: &["-DMINUX_FIND=GuiPrivate;Svg", "-DWITHOUT_X11=ON"],
     },
     Package {
-        name: "gottet",
-        sources: &["https://github.com/gottcode/gottet/archive/refs/tags/v1.2.8.tar.gz"],
-        sha256: "8ecdb6d960fcad07d336178bcc493df0028bf94e0258860dc9709eecf243d085",
-        directory: "gottet-1.2.8",
-        settings: &["-DMINUX_FIND=GuiPrivate;Svg"],
-    },
-    Package {
         name: "qpdfview",
         sources: &[
             "http://archive.ubuntu.com/ubuntu/pool/universe/q/qpdfview/qpdfview_0.5.0+ds.orig.tar.xz",
@@ -112,6 +106,68 @@ const PROGRAMS: &[Package] = &[
     },
 ];
 
+/// Those that aren't in any image. Whoever wants one installs its `.hatpak`, and
+/// `user/programs/NAME/about` is what that says about itself.
+const HATPAKS: &[Package] = &[Package {
+    name: "gottet",
+    sources: &["https://github.com/gottcode/gottet/archive/refs/tags/v1.2.8.tar.gz"],
+    sha256: "8ecdb6d960fcad07d336178bcc493df0028bf94e0258860dc9709eecf243d085",
+    directory: "gottet-1.2.8",
+    settings: &["-DMINUX_FIND=GuiPrivate;Svg"],
+}];
+
+/// The name and the version of each program in [`HATPAKS`].
+pub fn hatpaks() -> impl Iterator<Item = Result<(&'static str, String)>> {
+    HATPAKS.iter().map(|package| {
+        let about = fs::read_to_string(ours(package.name).join("about"))?;
+        let about = About::parse(&about).map_err(|why| format!("{}: {why}", package.name))?;
+        Ok((package.name, about.version.to_owned()))
+    })
+}
+
+/// Builds the program `name` of [`HATPAKS`], like [`parts`] does. Returns the files for its
+/// `.hatpak`.
+pub fn hatpak(tools: &qt::Tools, system: &Path, glue: &Path, name: &str) -> Result<Vec<Entry>> {
+    let package = HATPAKS.iter().find(|package| package.name == name);
+    let package = package.ok_or("there is no such program")?;
+    let place = tools.qt.with_file_name("programs");
+    let found = [system.join("usr"), glue.to_owned()];
+    let theme = theme(system);
+    let installed = install(tools, package, &place, &found, glue, Some(&theme))?.join("usr");
+    let stripped = place.join(name).with_extension("stripped");
+    qt::strip(&installed.join("bin").join(name), &stripped)?;
+    let icons = installed.join("share/icons/hicolor/128x128/apps");
+    let files = [
+        ("about".to_owned(), ours(name).join("about")),
+        (format!("bin/{name}"), stripped),
+        (
+            format!("{NEEDS}/{name}.needs"),
+            ours(name).join(format!("{name}.needs")),
+        ),
+        (
+            format!("share/applications/{name}.desktop"),
+            installed.join(format!("share/applications/{name}.desktop")),
+        ),
+        (
+            format!("share/icons/{name}.png"),
+            icons.join(format!("{name}.png")),
+        ),
+    ];
+    let files = files.into_iter().map(|(path, file)| {
+        let contents = fs::read(&file).map_err(|why| format!("{}: {why}", file.display()))?;
+        let contents = Some(contents);
+        Ok(Entry { path, contents })
+    });
+    files.collect()
+}
+
+/// The look from LXQt's settings, and what that uses.
+fn theme(system: &Path) -> String {
+    ["libqtlxqt.a", "libQt6XdgIconLoader.a", "libQt6Svg.a"]
+        .map(|name| system.join("usr/lib").join(name).display().to_string())
+        .join(" ")
+}
+
 /// Builds what is missing. `system` is where the libraries of the desktop are installed,
 /// and `glue` has what CMake needs to know about Minux. Returns the files for `/usr`.
 pub fn parts(tools: &qt::Tools, system: &Path, glue: &Path) -> Result<Vec<Entry>> {
@@ -122,10 +178,7 @@ pub fn parts(tools: &qt::Tools, system: &Path, glue: &Path) -> Result<Vec<Entry>
         let tree = install(tools, library, &place, &found, glue, None)?;
         found.push(tree.join("usr"));
     }
-    // The look from LXQt's settings, and what that uses.
-    let theme = ["libqtlxqt.a", "libQt6XdgIconLoader.a", "libQt6Svg.a"]
-        .map(|name| system.join("usr/lib").join(name).display().to_string())
-        .join(" ");
+    let theme = theme(system);
     let mut usr = Vec::new();
     for program in PROGRAMS {
         let name = program.name;
@@ -251,4 +304,24 @@ fn hash<const N: usize>(parts: [&[u8]; N]) -> String {
         hash.update(part);
     }
     format!("{:x}", hash.finalize())[..8].to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn describes_hatpaks() {
+        for (package, about) in HATPAKS.iter().zip(hatpaks()) {
+            let (name, version) = about.unwrap();
+            assert_eq!(name, package.name);
+            // Ours can have another number behind that of its makers.
+            let theirs = package.directory.rsplit_once('-').unwrap().1;
+            assert!(version.starts_with(theirs), "{name}");
+            let needs = fs::read_to_string(ours(name).join(format!("{name}.needs"))).unwrap();
+            let needs = Needs::parse(&needs).unwrap();
+            // Nothing in the list that nobody can allow.
+            assert_eq!(needs.only().count(), needs.for_download().only().count());
+        }
+    }
 }
