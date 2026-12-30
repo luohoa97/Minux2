@@ -14,6 +14,7 @@ mod libraries;
 mod lxqt;
 mod network;
 mod oci;
+mod prebuilt;
 mod programs;
 mod qt;
 mod recipes;
@@ -24,7 +25,7 @@ mod versions;
 mod zone;
 
 use clap::Parser;
-use cli::{Cli, Mode, Task, What};
+use cli::{Cli, Mode, Prebuilt, Task, What};
 use disk::Entry;
 use distro::Distro;
 use network::Wire;
@@ -2146,6 +2147,21 @@ const TESTS: &[Test] = &[
                 "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
             ),
             Terminal(280, 157, "Installed jump 1. Type jump to start it"),
+            // People can choose it as their browser, which programs that start after that see.
+            Keys(
+                "p r i n t f spc apostrophe bracket_left shift-d e f a u l t spc shift-a p p l i c a t i o n s bracket_right backslash n x minus s c h e m e minus h a n d l e r slash h t t p equal h a t p a k minus j u m p dot d e s k t o p backslash n apostrophe spc shift-dot spc shift-grave_accent slash dot c o n f i g slash m i m e a p p s dot l i s t semicolon spc e x i t ret",
+            ),
+            Log("launcher: weston-terminal ended"),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys("e c h o spc shift-4 shift-b shift-r shift-o shift-w shift-s shift-e shift-r ret"),
+            Terminal(280, 157, "\njump\n"),
             Keys(
                 "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash h o p minus 1 dot h a t p a k semicolon spc c l e a r ret",
             ),
@@ -4972,7 +4988,12 @@ fn main() -> ExitCode {
         Task::Build => {
             normal_image("minux", WESTON_OPTIONS).map(|(disk, _)| println!("{}", disk.display()))
         }
-        Task::Run { what, gpu } => match what {
+        Task::Run {
+            what,
+            gpu,
+            no_build: true,
+        } => run_last(&what, (cores, gpu)),
+        Task::Run { what, gpu, .. } => match what {
             What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
             What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
             What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
@@ -5021,6 +5042,20 @@ fn main() -> ExitCode {
         } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
             .map(|path| println!("{}", path.display())),
         Task::Gtk => gtk::build(),
+        Task::Prebuilt { what } => match what {
+            Prebuilt::Name { group } => prebuilt::group(&group)
+                .and_then(prebuilt::current_name)
+                .map(|name| println!("{name}")),
+            Prebuilt::Pack { group, directory } => prebuilt::group(&group)
+                .and_then(|group| prebuilt::pack(group, &directory))
+                .map(|path| println!("{}", path.display())),
+            Prebuilt::Describe { group, directory } => prebuilt::group(&group)
+                .and_then(|group| prebuilt::describe(group, &directory))
+                .map(|path| println!("{}", path.display())),
+            Prebuilt::Sign { file, key } => {
+                prebuilt::sign(&file, &key).map(|path| println!("{}", path.display()))
+            }
+        },
         Task::Recipes {
             names,
             list,
@@ -5270,6 +5305,30 @@ fn run_distro(file: &Path, hardware: Hardware) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
     let disk = root().join(format!("disk-{}.img", distro_name(file)?));
     start(&system, versions, options, &disk, hardware)
+}
+
+/// Starts what is there from the last time.
+fn run_last(what: &What, hardware: Hardware) -> Result<()> {
+    let What::Mode(mode) = what else {
+        return Err("--no-build is only for what's built here, not for distros".into());
+    };
+    let (name, options) = match mode {
+        Mode::Weston => ("minux", WESTON_OPTIONS),
+        Mode::Labwc => ("minux-labwc", LABWC_OPTIONS),
+        Mode::Easton => ("minux-easton", EASTON_OPTIONS),
+        Mode::Console => ("minux-console", CONSOLE_OPTIONS),
+        Mode::Headless => ("minux-headless", HEADLESS_OPTIONS),
+        Mode::Blood => ("minux-blood", BLOOD_OPTIONS),
+        Mode::Qt => ("minux-qt", WESTON_OPTIONS),
+        Mode::Lxqt => ("minux-lxqt", WESTON_OPTIONS),
+        Mode::Gtk => ("minux-gtk", WESTON_OPTIONS),
+        Mode::Kde => ("minux-kde", WESTON_OPTIONS),
+    };
+    let system = root().join(format!("target/images/{name}.img"));
+    if !system.exists() {
+        return Err("this wasn't built yet, so run it once without --no-build".into());
+    }
+    start(&system, 1, options, &root().join("disk.img"), hardware)
 }
 
 fn start(
@@ -7262,6 +7321,7 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
                 .arg(dir),
         )?;
     }
+    prebuilt::keep(&archive, url, sha256)?;
     fs::remove_file(archive)?;
     fs::write(done, "")?;
     Ok(dir.into())

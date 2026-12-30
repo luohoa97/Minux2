@@ -9,6 +9,7 @@ mod packages;
 use crate::{
     Entry, Result, download, entries,
     lxqt::{Parts, below, replace},
+    prebuilt,
     qt::{self, Tools},
     root,
 };
@@ -101,7 +102,7 @@ const SHARED: &[&str] = &[
 /// Builds what is missing.
 pub fn parts() -> Result<Parts> {
     let ours = root().join("user/kde");
-    let place = build()?;
+    let place = prebuilt::get(&prebuilt::KDE, build)?;
     let tree = place.join("root");
     let prefix = tree.join("usr");
     let strip = |name: &'static str| -> Result<_> {
@@ -138,7 +139,7 @@ pub fn parts() -> Result<Parts> {
     }));
     // For KDE, there is only a type of file if it finds one of these by its name. What it
     // knows about them is in Qt.
-    usr.extend(mime_types()?);
+    usr.extend(mime_types(&place)?);
     let menus = entries(&tree.join("etc/xdg/menus"))?;
     let mut etc = below("etc/xdg/menus/", menus);
     etc.push(Entry {
@@ -156,6 +157,27 @@ pub fn parts() -> Result<Parts> {
         etc,
         programs: vec![strip("plasmashell")?],
         others: vec![strip("dolphin")?],
+    })
+}
+
+/// Qt's list of the types of files.
+const MIME_TYPES: &str = "mime-types.xml";
+
+/// Builds everything here, and says what of it images need.
+pub fn contents() -> Result<prebuilt::Contents> {
+    let place = build()?;
+    let shared = SHARED.iter().map(|name| format!("root/usr/share/{name}"));
+    let mut files: Vec<_> = shared.filter(|path| place.join(path).exists()).collect();
+    files.extend(["root/usr/lib/qml", "root/etc/xdg/menus", MIME_TYPES].map(str::to_owned));
+    let programs = PROGRAMS
+        .iter()
+        .map(|(name, package)| (format!("root/usr/bin/{name}"), place.join(package)))
+        .collect();
+    Ok(prebuilt::Contents {
+        place,
+        files,
+        programs,
+        path: vec![qt::programs()],
     })
 }
 
@@ -217,6 +239,12 @@ fn build() -> Result<PathBuf> {
         }
     }
     let state = hash_of(&parts);
+    fs::create_dir_all(&build.place)?;
+    fs::copy(
+        qt::source(&root().join("target"))?
+            .join("src/corelib/mimetypes/3rdparty/tika-mimetypes.xml"),
+        build.place.join(MIME_TYPES),
+    )?;
     let done = build.place.join("done");
     if fs::read_to_string(&done).is_ok_and(|old| old == state) {
         for (name, package) in PROGRAMS {
@@ -452,10 +480,8 @@ fn forget(file: &Path) -> Result<()> {
 }
 
 /// An empty file for each type of file that Qt knows, in a directory for each kind.
-fn mime_types() -> Result<Vec<Entry>> {
-    let list = qt::source(&root().join("target"))?
-        .join("src/corelib/mimetypes/3rdparty/tika-mimetypes.xml");
-    let list = fs::read_to_string(list)?;
+fn mime_types(place: &Path) -> Result<Vec<Entry>> {
+    let list = fs::read_to_string(place.join(MIME_TYPES))?;
     let types = list.split("<mime-type type=\"").skip(1);
     let types: BTreeSet<_> = types
         .filter_map(|rest| rest.split('"').next())
