@@ -1087,10 +1087,10 @@ index 0000000..49da02f
 +} // namespace KWin
 diff --git a/src/backends/minux/minux_prompt.cpp b/src/backends/minux/minux_prompt.cpp
 new file mode 100644
-index 0000000..0caeb0f
+index 0000000..8a8c9e3
 --- /dev/null
 +++ b/src/backends/minux/minux_prompt.cpp
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,333 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -1271,10 +1271,21 @@ index 0000000..0caeb0f
 +    connect(window, &Window::closed, this, &MinuxPrompt::closed);
 +
 +    const RectF screen = workspace()->activeOutput()->geometryF();
-+    const auto center = [window, screen]() {
++    const QImage frame = s_readFrame ? s_readFrame() : s_lastFrame;
++    if (!frame.isNull() && window->windowItem()) {
++        // KWin expects only windows beside windows, so this goes behind it as a part of it.
++        m_desktop = std::make_unique<ImageItem>(window->windowItem());
++        m_desktop->setImage(dimmed(frame));
++        m_desktop->setSize(screen.size());
++        m_desktop->setZ(-1);
++    }
++    const auto center = [this, window, screen]() {
 +        const QSizeF size = window->frameGeometry().size();
 +        window->move(QPointF(std::round(screen.x() + (screen.width() - size.width()) / 2),
 +                             std::round(screen.y() + (screen.height() - size.height()) / 2)));
++        if (m_desktop) {
++            m_desktop->setPosition(screen.topLeft() - window->pos());
++        }
 +    };
 +    center();
 +    connect(window, &Window::frameGeometryChanged, this, [center](const RectF &old) {
@@ -1282,15 +1293,6 @@ index 0000000..0caeb0f
 +            center();
 +        }
 +    });
-+
-+    const QImage frame = s_readFrame ? s_readFrame() : s_lastFrame;
-+    if (!frame.isNull()) {
-+        m_desktop = std::make_unique<ImageItem>(kwinApp()->scene()->containerItem());
-+        m_desktop->setImage(dimmed(frame));
-+        m_desktop->setPosition(screen.topLeft());
-+        m_desktop->setSize(screen.size());
-+        m_desktop->setZ(-1);
-+    }
 +    shown();
 +    workspace()->activateWindow(window, true);
 +}
