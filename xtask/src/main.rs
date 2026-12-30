@@ -16,6 +16,7 @@ mod network;
 mod oci;
 mod prebuilt;
 mod programs;
+mod qcow2;
 mod qt;
 mod recipes;
 mod sound;
@@ -6312,7 +6313,7 @@ fn run(mode: &Mode, hardware: Hardware) -> Result<()> {
         &system,
         versions,
         options,
-        &root().join("disk.img"),
+        &root().join("disk.qcow2"),
         hardware,
     )
 }
@@ -6334,7 +6335,7 @@ fn run_qt(hardware: Hardware) -> Result<()> {
         &system,
         versions,
         options,
-        &root().join("disk.img"),
+        &root().join("disk.qcow2"),
         hardware,
     )
 }
@@ -6350,7 +6351,7 @@ fn run_desktop(mode: &Mode, with: &[PathBuf], hardware: Hardware) -> Result<()> 
         &system,
         versions,
         options,
-        &root().join("disk.img"),
+        &root().join("disk.qcow2"),
         hardware,
     )
 }
@@ -6384,7 +6385,7 @@ fn run_installed(what: &What, hardware: Hardware) -> Result<()> {
         return Err("nothing is installed yet. Run this once without --installed".into());
     }
     let versions = versions::count(&system)?;
-    let disk = root().join("disk.img");
+    let disk = root().join("disk.qcow2");
     start(&system, versions, options, &disk, hardware)
 }
 
@@ -6462,7 +6463,7 @@ fn add_directory(usr: &mut Vec<Entry>, directory: &Path) -> Result<()> {
 /// Each distro has its own disk, because the settings on it are for that one.
 fn run_distro(file: &Path, hardware: Hardware) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
-    let disk = root().join(format!("disk-{}.img", distro_name(file)?));
+    let disk = root().join(format!("disk-{}.qcow2", distro_name(file)?));
     start(&system, versions, options, &disk, hardware)
 }
 
@@ -6479,10 +6480,7 @@ fn start(
         .iter()
         .any(|name| DESKTOPS.contains(name));
     let window = gpu.then(|| shared_window(has_desktop)).transpose()?;
-    if !disk.exists() {
-        disk::create(disk)?;
-        println!("Made an empty disk for Minux: {}", disk.display());
-    }
+    prepare_disk(disk)?;
     let mut qemu = qemu(
         None,
         &format!("{memory}G"),
@@ -6555,6 +6553,32 @@ fn start(
             .args(["-serial", "chardev:terminal", "-serial", "chardev:terminal"])
             .args(["-monitor", "chardev:terminal"]),
     )
+}
+
+/// Makes the user's disk if there is none, with everything from one that an older version of this
+/// made, if there is that.
+fn prepare_disk(disk: &Path) -> Result<()> {
+    if disk.exists() {
+        return Ok(());
+    }
+    let old = disk.with_extension("img");
+    if !old.exists() {
+        disk::create(disk)?;
+        println!("Made an empty disk for Minux: {}", disk.display());
+        return Ok(());
+    }
+    println!("Moving your files to a larger disk ...");
+    disk::move_old(&old, disk).map_err(|why| {
+        let old = old.display();
+        format!("can't move {old} to a larger disk, so it stays as it is: {why}")
+    })?;
+    println!("Everything is in {} now.", disk.display());
+    println!(
+        "{} is still as it was, and Minux doesn't use it any more. Delete it once you have seen \
+         that all your files are there.",
+        old.display()
+    );
+    Ok(())
 }
 
 /// QEMU's name for a window that the GPU of this computer draws to.
@@ -7000,15 +7024,20 @@ fn example_distro(name: &str) -> Result<PathBuf> {
 }
 
 fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> Result<()> {
-    let disk = iso.with_extension("disk");
+    let mut disk = iso.with_extension("disk");
     let _ = fs::remove_file(&disk);
     tpm::remove(&disk)?;
     let damaged = iso.with_extension("system");
     let mut disks = Vec::new();
     if test.disk {
-        disk::create(&disk)?;
+        disk::create_old(&disk)?;
         if test.old_home {
             disk::add_old_home(&disk)?;
+            // As `run` does it with a disk from before.
+            let new = iso.with_extension("qcow2");
+            disk::move_old(&disk, &new)?;
+            fs::remove_file(&disk)?;
+            disk = new;
         }
         if test.old_icon {
             disk::add_old_icon(&disk)?;
@@ -7468,13 +7497,14 @@ fn qemu(
             boots,
         } = drive;
         // A comma in the path would end it otherwise.
-        let path = path.display().to_string().replace(',', ",,");
+        let name = path.display().to_string().replace(',', ",,");
+        let format = if qcow2::is_name(path) { "qcow2" } else { "raw" };
         let read_only = if *read_only { "on" } else { "off" };
         let boots = if *boots { ",bootindex=0" } else { "" };
         command
             .arg("-drive")
             .arg(format!(
-                "file={path},if=none,id=disk{i},format=raw,readonly={read_only}"
+                "file={name},if=none,id=disk{i},format={format},readonly={read_only}"
             ))
             .arg("-device")
             .arg(format!(

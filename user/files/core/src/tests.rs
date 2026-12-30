@@ -104,6 +104,7 @@ fn new_disk_with(blocks: u32) -> Fake {
         name: "test",
         id: [7; 16],
         time: 0,
+        inodes: ext2::INODES,
     };
     ext2::format(&mut disk, blocks, &label).unwrap();
     disk

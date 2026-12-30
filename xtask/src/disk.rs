@@ -1,7 +1,11 @@
 //! Disks for the virtual machine.
 
-use crate::Result;
+use crate::{
+    Result,
+    qcow2::{self, Blocks},
+};
 use ext2::{BLOCK, Block, Broken, Disk, Ext2, Label, ROOT, Slot};
+use rustix::fs::FlockOperation;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -13,8 +17,12 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// 256 MB. It only takes up what Minux writes.
-const BLOCKS: u32 = 65536;
+/// 6 GB for the user's disk, which only takes up what Minux writes. That's as much as every version
+/// of Minux can use, so the older ones in the boot menu still work.
+const BLOCKS: u32 = 48 << 15;
+
+/// 256 MB, as disks had before. Those of tests still do, because that's faster.
+const OLD_BLOCKS: u32 = 65536;
 
 /// 4 GB for `/usr`, where several versions of a desktop have to fit: KDE takes 600 MB, and most
 /// of that is new in each version. It only takes up what is in use. Older ones had 1 GB.
@@ -53,13 +61,62 @@ impl Disk for Image {
     }
 }
 
-/// Makes a disk with an empty ext2 file system. There must be none yet.
+/// Makes a disk with an empty ext2 file system, for QEMU's format. There must be none yet.
 pub fn create(path: &Path) -> Result<()> {
-    // Only a finished one gets the name.
-    let new = path.with_extension("img.new");
-    format(&mut make_file(&new, BLOCKS)?, BLOCKS, "minux")?;
+    let mut disk = Blocks::new(BLOCKS);
+    format(&mut &mut disk, BLOCKS, "minux")?;
+    save(&disk, path)
+}
+
+/// Makes one like older versions of Minux had.
+pub fn create_old(path: &Path) -> Result<()> {
+    format(&mut make_file(path, OLD_BLOCKS)?, OLD_BLOCKS, "minux")
+}
+
+/// Writes an image, and looks whether everything is in there. Only a finished one gets the name.
+fn save(disk: &Blocks, path: &Path) -> Result<()> {
+    let new = path.with_extension("qcow2.new");
+    let write = || -> Result<()> {
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&new)?;
+        disk.write(&file)?;
+        file.sync_all()?;
+        match Blocks::read(&file)? == *disk {
+            true => Ok(()),
+            false => Err("the new disk isn't what was written to it".into()),
+        }
+    };
+    write().inspect_err(|_| {
+        let _ = fs::remove_file(&new);
+    })?;
     fs::rename(new, path)?;
     Ok(())
+}
+
+/// Makes a larger disk with everything from an old one, and leaves that as it is.
+pub fn move_old(old: &Path, new: &Path) -> Result<()> {
+    let file = File::options().read(true).write(true).open(old)?;
+    // QEMU has a lock on a part of it for as long as it runs. This one ends with the file.
+    rustix::fs::fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive)
+        .map_err(|_| "Minux is still running with it. Turn that off first")?;
+    let mut disk = Blocks::read_raw(&file)?;
+    let failed = |problem| format!("its file system can't grow: {problem:?}");
+    let mut slots = vec![Slot::EMPTY; 256];
+    disk.count = disk.count.max(BLOCKS);
+    let count = disk.count;
+    // This also finishes what is in its journal.
+    let mut files = Ext2::open(&mut disk, count, &mut slots).map_err(failed)?;
+    if files.blocks() < BLOCKS {
+        files.grow(BLOCKS).map_err(failed)?;
+    }
+    files.settle(0).map_err(failed)?;
+    let raw = new.with_extension("check");
+    check_blocks(&disk, &raw, false)?;
+    save(&disk, new)
 }
 
 pub type Entry = system_image::distro::Entry<Vec<u8>>;
@@ -103,7 +160,7 @@ fn add_file(path: &Path, directories: &[&str], name: &str, text: &[u8]) -> Resul
     let failed = |problem| format!("can't add {name}: {problem:?}");
     let mut slots = vec![Slot::EMPTY; 256];
     let file = File::options().read(true).write(true).open(path)?;
-    let mut disk = Ext2::open(Image::new(file, 0), BLOCKS, &mut slots).map_err(failed)?;
+    let mut disk = Ext2::open(Image::new(file, 0), OLD_BLOCKS, &mut slots).map_err(failed)?;
     let mut directory = ROOT;
     for name in directories {
         let made = disk.create(directory, name.as_bytes(), true, 0);
@@ -179,7 +236,7 @@ fn make_file(path: &Path, blocks: u32) -> Result<Image> {
     Ok(Image::new(file, 0))
 }
 
-fn format(image: &mut Image, blocks: u32, name: &str) -> Result<()> {
+fn format(image: &mut impl Disk, blocks: u32, name: &str) -> Result<()> {
     let mut id = [0; 16];
     File::open("/dev/urandom")?.read_exact(&mut id)?;
     // Marks it as a random UUID.
@@ -190,6 +247,7 @@ fn format(image: &mut Image, blocks: u32, name: &str) -> Result<()> {
         name,
         id,
         time: u32::try_from(time)?,
+        inodes: ext2::INODES,
     };
     ext2::format(image, blocks, &label).map_err(|Broken| "can't write to the disk".into())
 }
@@ -198,9 +256,28 @@ fn format(image: &mut Image, blocks: u32, name: &str) -> Result<()> {
 /// use until the end, that first does what the journal says, in a copy.
 pub fn check(path: &Path, was_in_use: bool) -> Result<()> {
     let copy = path.with_extension("check");
+    if qcow2::is_name(path) {
+        return check_blocks(&Blocks::read(&File::open(path)?)?, &copy, was_in_use);
+    }
     fs::copy(path, &copy)?;
+    check_copy(&copy, was_in_use)
+}
+
+fn check_blocks(disk: &Blocks, copy: &Path, was_in_use: bool) -> Result<()> {
+    let written = File::create(copy)
+        .map_err(Box::from)
+        .and_then(|file| disk.write_raw(&file));
+    if let Err(why) = written {
+        let _ = fs::remove_file(copy);
+        return Err(why);
+    }
+    check_copy(copy, was_in_use)
+}
+
+/// Checks a file, and removes it.
+fn check_copy(copy: &Path, was_in_use: bool) -> Result<()> {
     let (options, allowed) = if was_in_use { ("-fp", 1) } else { ("-fn", 0) };
-    let run = Command::new("e2fsck").arg(options).arg(&copy).output();
+    let run = Command::new("e2fsck").arg(options).arg(copy).output();
     fs::remove_file(copy)?;
     let Ok(run) = run else {
         return Ok(());
@@ -264,7 +341,7 @@ pub fn home_key(path: &Path, user: &str, password: &str) -> Result<homes::Key> {
     let file = File::options().read(true).write(true).open(&copy)?;
     fs::remove_file(copy)?;
     let mut slots = vec![Slot::EMPTY; 256];
-    let mut disk = Ext2::open(Image::new(file, 0), BLOCKS, &mut slots).map_err(failed)?;
+    let mut disk = Ext2::open(Image::new(file, 0), OLD_BLOCKS, &mut slots).map_err(failed)?;
     let mut place = ROOT;
     for name in ["lib", "homes", &format!("{user}{}", homes::ENDING)] {
         let found = disk.find(place, name.as_bytes()).map_err(failed)?;

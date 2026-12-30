@@ -434,7 +434,7 @@ Programs for Linux often ask for files over D-Bus, from `org.freedesktop.portal.
 The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7 change the weapon, Escape opens the menu and F10 quits. The mouse turns, and its left button shoots. The pointer has a position and no more, so at the left and right side of the window Doom keeps turning. In a larger window, the picture grows with it.
 
 - There is no sound.
-- Saved games and settings are in `~/.doom`, on `disk.img`, so they are still there after a restart. `doom -loadgame 0` starts with the first one.
+- Saved games and settings are in `~/.doom`, on `disk.qcow2`, so they are still there after a restart. `doom -loadgame 0` starts with the first one.
 - Its data is in `/usr/share/doom`, and Doom reads what it needs from the disk while it runs. Those two directories are all that it can reach.
 - Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is beside it in `/usr/share/doom`.
 
@@ -449,7 +449,7 @@ A program can play sound if it was handed a capability for that. In the shell, t
 
 ## Files
 
-`/var` is on a disk. `cargo xtask run` makes that once, as `disk.img` in this directory (256 MB, but it only takes up what is used), and never empties it. `/usr` is on another one that nobody can write to, and `/etc` comes from the image, with changes to it on `disk.img`. The shell starts in `/var/home/me`, and has `cd`, `pwd` and commands like `ls` and `cp`. At the top there are only three directories:
+`/var` is on a disk. `cargo xtask run` makes that once, as `disk.qcow2` in this directory (6 GB, but it only takes up what is used), and never empties it. `/usr` is on another one that nobody can write to, and `/etc` comes from the image, with changes to it on `disk.qcow2`. The shell starts in `/var/home/me`, and has `cd`, `pwd` and commands like `ls` and `cp`. At the top there are only three directories:
 
 | Path | Contents |
 | --- | --- |
@@ -459,7 +459,7 @@ A program can play sound if it was handed a capability for that. In the shell, t
 
 Each [user](#users) has a home in `/var/home`. Programs get the name and the home from `USER` and `HOME` in their environment. The first login makes `Desktop`, `Documents`, `Downloads`, `Music`, `Pictures` and `Videos` in it, and `~/.config/user-dirs.dirs`, which tells programs where they are. If you delete one, it stays away.
 
-No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. In `/etc` and `/usr`, a program that only has parts of them can't add anything beside those, not even files that are only in its own memory. `statvfs` says how much is free on `disk.img`, and fails without a disk. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
+No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. In `/etc` and `/usr`, a program that only has parts of them can't add anything beside those, not even files that are only in its own memory. `statvfs` says how much is free on `disk.qcow2`, and fails without a disk. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
 
 The first files of `/etc` and `/var` come from `boot/files.tar` in the image, which the build makes from `image/`. Any other archive with those works too, for example from `tar --format=ustar -cf files.tar etc var`. Whatever doesn't fit in is left out, and the log says so. An empty disk gets a copy of the image's `/var`. After that only directories that are missing come from the image.
 
@@ -467,12 +467,14 @@ What is in `image/usr/` goes to the disk that Minux starts from, `target/images/
 
 ### Changing settings
 
-Changes to `/etc` are kept as whole files on `disk.img`, in a directory called `.etc` that programs can't see. A changed file hides the default with the same name, and one that was removed stays away, also when another version of Minux has a new default. Files that nobody changed always come from the version that's running. To go back to all defaults, delete that directory from Linux:
+Changes to `/etc` are kept as whole files on `disk.qcow2`, in a directory called `.etc` that programs can't see. A changed file hides the default with the same name, and one that was removed stays away, also when another version of Minux has a new default. Files that nobody changed always come from the version that's running. To go back to all defaults, delete that directory from Linux:
 
 ```sh
-sudo mount -o loop disk.img /mnt
+qemu-img convert -O raw disk.qcow2 disk.raw
+sudo mount -o loop disk.raw /mnt
 sudo rm -r /mnt/.etc
 sudo umount /mnt
+qemu-img convert -O qcow2 disk.raw disk.qcow2
 ```
 
 A default directory can't be renamed or moved, only copied.
@@ -526,18 +528,21 @@ When something changed since the last `cargo xtask run`, the new version goes fi
 
 Homes were in `/var/users` in older versions, and the first start of a newer one moves them to `/var/home`. If you then start an old version, it makes a new, empty home. Your files are still on the disk, and are back with the newer version. What you save in that empty home ends up in `~/old-home`.
 
-`run weston`, `run console`, `run headless` and `run blood` each have their own disk with their own versions. `run headless` has no screen to show the menu on, so it always starts the newest. `cargo clean` deletes all of these disks, but not `disk.img`.
+`run weston`, `run console`, `run headless` and `run blood` each have their own disk with their own versions. `run headless` has no screen to show the menu on, so it always starts the newest. `cargo clean` deletes all of these disks, but not `disk.qcow2`.
 
-`disk.img` has an ext3 file system, so Linux can open it while Minux isn't running:
+`disk.qcow2` has an ext3 file system, so Linux can open it while Minux isn't running:
 
 ```sh
-debugfs -R 'ls -l /home' disk.img       # look inside
-sudo mount -o loop disk.img /mnt        # or mount it
+qemu-img convert -O raw disk.qcow2 disk.raw           # a copy that Linux knows
+debugfs -R 'ls -l /home' disk.raw                     # look inside
+sudo mount -o loop disk.raw /mnt                      # or mount it
 ```
 
-To start over, delete `disk.img`. Changes collect in memory for half a second, or up to five if the disk is slow, or until a program calls `fsync`. Then they all go to the journal on the disk first, and to their places after that. If Minux or your computer stops at any moment, the next start finishes or drops the last changes as a whole, so files and directories stay in order. You only lose those last moments.
+To start over, delete `disk.qcow2`. Changes collect in memory for half a second, or up to five if the disk is slow, or until a program calls `fsync`. Then they all go to the journal on the disk first, and to their places after that. If Minux or your computer stops at any moment, the next start finishes or drops the last changes as a whole, so files and directories stay in order. You only lose those last moments.
 
-An older `disk.img` without a journal gets one the next time Minux starts, and keeps all its files. If the disk is too full for the 4 MB, it works as before, and Minux says so.
+Before 2026-12-30, the disk was `disk.img`, with 256 MB. If there is one and no `disk.qcow2`, the next `cargo xtask run` makes the new disk with everything from it, checks that, and leaves `disk.img` as it was. Nothing uses that one any more, so delete it once you have seen that all your files are there. The same goes for the disks of distros. Older versions of Minux in the boot menu can use the new disk too: 6 GB is the most that those know. An encrypted home from before has room for 256 MB, and gets the rest at its next login. That takes about 90 MB of the disk, and a few seconds.
+
+An old disk without a journal gets one the next time Minux starts, and keeps all its files. If the disk is too full for the 4 MB, it works as before, and Minux says so.
 
 ### Encrypted homes
 
@@ -553,7 +558,7 @@ After a login, one more file service starts. It has only this user's home, and i
 
 What this protects from:
 
-- Someone with `disk.img`, or the computer while nobody is logged in, can't read files, their names, their sizes or their dates.
+- Someone with `disk.qcow2`, or the computer while nobody is logged in, can't read files, their names, their sizes or their dates.
 - Programs of another user can't get to the home. The key isn't in the computer's memory unless its user is logged in. The test `home-encrypted` looks for it there.
 
 And what it doesn't:
@@ -579,7 +584,7 @@ If the computer has a TPM 2.0, a new encrypted home needs it. The TPM keeps a ra
 
 A home that was encrypted before stays as it is, and gets both at the next `user password`. Without a TPM, everything works as before.
 
-`cargo xtask run` emulates a TPM if your computer has `swtpm` (package `swtpm` in Fedora, Debian and Ubuntu). What that keeps is in `disk.tpm/`, next to `disk.img`. **The two belong together: without `disk.tpm/`, only the recovery keys open the homes on that disk.** The emulated one is for trying this out and protects from nothing, because anyone who can copy the disk can copy that directory too.
+`cargo xtask run` emulates a TPM if your computer has `swtpm` (package `swtpm` in Fedora, Debian and Ubuntu). What that keeps is in `disk.tpm/`, next to `disk.qcow2`. **The two belong together: without `disk.tpm/`, only the recovery keys open the homes on that disk.** The emulated one is for trying this out and protects from nothing, because anyone who can copy the disk can copy that directory too.
 
 What it doesn't do yet: it doesn't check which system asks, so another system on the same computer can ask the TPM too, with the password. The way to the chip isn't encrypted, so someone with wires on a real one can see what it hands over, but still needs the password. And only TPMs with the interface CRB at the usual address work. With another one, everything is as without a TPM. This was only tried with the emulated one.
 
@@ -590,7 +595,8 @@ What it doesn't do yet: it doesn't check which system asks, so another system on
 To open one while Minux isn't running, with the recovery key if the home has one:
 
 ```sh
-sudo mount -o loop disk.img /mnt
+qemu-img convert -O raw disk.qcow2 disk.raw
+sudo mount -o loop disk.raw /mnt
 sudo cryptsetup open /mnt/lib/homes/NAME.luks home
 sudo mount /dev/mapper/home /media
 ```
@@ -603,7 +609,7 @@ The driver in `user/disk/` only moves blocks, and runs once per disk. A disk rea
 - About 16 MB for changes in memory, 4096 files and directories, and 32 programs at a time. One program can use all of that up.
 - Nothing can move between `/var` and `/etc`, only be copied.
 - No links or owners. Files that came with the image have no dates.
-- `chmod` keeps the permission bits, on the disk too, and `ls -l` shows them. They are only there for programs that expect them, and nothing in Minux ever looks at them to decide something: a file with mode 000 opens and starts like any other. What a program may do depends on what it was handed. The bits that let a program run as someone else (setuid and setgid) aren't kept, because they would mean something once Linux opens `disk.img`. New files have 644 and directories 755, whatever a program asks for, and `/usr` has fixed ones.
+- `chmod` keeps the permission bits, on the disk too, and `ls -l` shows them. They are only there for programs that expect them, and nothing in Minux ever looks at them to decide something: a file with mode 000 opens and starts like any other. What a program may do depends on what it was handed. The bits that let a program run as someone else (setuid and setgid) aren't kept, because they would mean something once Linux opens `disk.qcow2`. New files have 644 and directories 755, whatever a program asks for, and `/usr` has fixed ones.
 
 ## Programs in C
 
@@ -848,8 +854,8 @@ In KDE, that screen is the one of [SDDM](https://github.com/sddm/sddm), with the
 - If an encrypted home can't be opened after the login, or its service ends, you're logged out, and the login screen says so. Init tells it with the environment variable `LOST_HOME`.
 - Each user gets one of KDE's pictures for users, as `/var/lib/AccountsService/icons/NAME`. SDDM's login screen and Plasma's start menu show it from there, as they do on Linux. There's nothing yet to choose another one with.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
-- If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
-- **A user without a password has a home that isn't encrypted**, and so has the first user, `me`. Whoever has `disk.img` can read those. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
+- If the list of users can't be read, nobody can log in, and `disk.qcow2` keeps everything.
+- **A user without a password has a home that isn't encrypted**, and so has the first user, `me`. Whoever has `disk.qcow2` can read those. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
 
 ## Services
 
