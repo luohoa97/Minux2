@@ -53,7 +53,7 @@ pub enum Task {
             value_parser = clap::value_parser!(u32).range(1..=64))]
         memory: u32,
     },
-    /// Make the container images that distros start from
+    /// Make the container image that distros start from
     Base,
     /// Make a container image of a whole desktop, for `system update`. GitHub does this
     Pack {

@@ -14,17 +14,15 @@ use core::num::NonZeroU32;
 use rt::{
     Endpoint, Event, Extra, Message, Notification,
     netcard::{
-        CONNECT, CRASH, EXCHANGE, FRAME, FRAMES, MAX_PACKET, OK, PACKETS, PRESENT, ROOM, describe,
-        parse,
+        ALL_FRAMES, CONNECT, CRASH, EXCHANGE, FRAME, Lists, MAX_PACKET, OK, PACKETS, PLACE,
+        PRESENT, ROOM, START, from_words, to_words,
     },
     object::{acknowledge, bind, copy, delete, make},
     reply,
     service::{self, CALLS, EXTRAS},
     start,
 };
-use virtio::{
-    Device, LOCATION, Location, Part, Problem, RING_ROOM, Ring, share_with_device, slots,
-};
+use virtio::{Device, LOCATION, Location, Part, Problem, Ring, share_with_device};
 
 rt::entry!(main);
 
@@ -53,10 +51,9 @@ const HAS_ADDRESS: u64 = 1 << 5;
 const ARRIVING: u16 = 0;
 const LEAVING: u16 = 1;
 
-/// Comes before every packet. It asks for nothing special, so it's all zeros.
+/// Comes right before every packet. It asks for nothing special, so it's all zeros.
 const HEADER: usize = 12;
-const _: () = assert!(RING_ROOM + PACKETS * HEADER <= FRAME_SIZE as usize);
-const _: () = assert!(PACKETS == slots(2));
+const _: () = assert!(HEADER <= START);
 
 /// How often to look for packets if there is no interrupt, in milliseconds. Otherwise
 /// only in case one got lost.
@@ -65,13 +62,15 @@ const LOOK_ANYWAY_EVERY: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
 struct Card {
     device: Device,
-    arriving: Ring<2>,
-    leaving: Ring<2>,
+    /// The header and the packet are one part.
+    arriving: Ring<1, PACKETS>,
+    leaving: Ring<1, PACKETS>,
     address: u64,
     /// The physical addresses of the shared frames.
-    frames: [u64; 2 * FRAMES as usize],
+    frames: [u64; ALL_FRAMES],
+    lists: Lists,
     /// Packets that the network service has, as bits.
-    lent: u32,
+    lent: u128,
     crashes: bool,
 }
 
@@ -155,8 +154,8 @@ fn tell_service(label: u64, words: [u64; 4], send: Option<(u64, u8)>) -> Result<
 }
 
 /// Maps the frames that the service shares, and returns their physical addresses.
-fn take_frames() -> Result<[u64; 2 * FRAMES as usize], Error> {
-    let mut frames = [0; 2 * FRAMES as usize];
+fn take_frames() -> Result<[u64; ALL_FRAMES], Error> {
+    let mut frames = [0; ALL_FRAMES];
     for (i, physical) in (0..).zip(&mut frames) {
         let request = Message {
             label: FRAME,
@@ -180,7 +179,7 @@ fn take_frames() -> Result<[u64; 2 * FRAMES as usize], Error> {
 impl Card {
     fn set_up(
         location: Location,
-        frames: [u64; 2 * FRAMES as usize],
+        frames: [u64; ALL_FRAMES],
         crashes: bool,
     ) -> Result<Self, Problem> {
         // SAFETY: nothing else uses these addresses. Init resets the device before this
@@ -202,6 +201,8 @@ impl Card {
             leaving,
             address: high << 32 | low,
             frames,
+            // SAFETY: `take_frames` mapped them there, and they stay.
+            lists: unsafe { Lists::new(PACKETS_START) },
             lent: 0,
             crashes,
         };
@@ -213,63 +214,63 @@ impl Card {
         Ok(card)
     }
 
-    /// Where a packet is. Those to send come after those that arrive.
-    fn physical(&self, place: usize) -> u64 {
-        let place = place * ROOM;
-        self.frames[place / FRAME_SIZE as usize] + place as u64 % FRAME_SIZE
+    /// A packet with its header. Those to send come after those that arrive.
+    fn part(&self, place: usize, length: usize, device_writes: bool) -> Part {
+        let place = place * PLACE + START - HEADER;
+        Part {
+            address: self.frames[place / FRAME_SIZE as usize] + place as u64 % FRAME_SIZE,
+            length: (HEADER + length) as u32,
+            device_writes,
+        }
     }
 
     /// Lets the card fill a packet.
     fn expect(&mut self, number: usize) {
-        let header = Part {
-            address: self.arriving.physical(RING_ROOM + number * HEADER),
-            length: HEADER as u32,
-            device_writes: true,
-        };
-        let data = Part {
-            address: self.physical(number),
-            length: ROOM as u32,
-            device_writes: true,
-        };
-        // SAFETY: the header is in the ring's page, and the data in frames from
-        // `share_with_device`.
-        unsafe { self.arriving.send(number, [header, data]) };
+        let part = self.part(number, ROOM, true);
+        // SAFETY: it's in frames from `share_with_device`.
+        unsafe { self.arriving.send(number, [part]) };
     }
 
     /// Passes packets on in both directions until there are no more. Without any that
     /// arrived, it only calls the service if that `is_wanted`.
     fn exchange(&mut self, mut is_wanted: bool) -> Result<(), Error> {
+        // It looks by itself until there is nothing left.
+        self.arriving.set_interrupts(false);
         loop {
-            let mut words = [0; 4];
-            let mut is_full = true;
-            for word in &mut words[..3] {
-                let Some((number, written)) = self.arriving.take_done() else {
-                    is_full = false;
-                    break;
-                };
+            let mut arrived = 0;
+            // Each packet can only come once, so they fit.
+            while let Some((number, written)) = self.arriving.take_done() {
                 self.lent |= 1 << number;
-                *word = describe(number, written.saturating_sub(HEADER).min(ROOM));
+                let length = written.saturating_sub(HEADER).min(ROOM);
+                self.lists.put(false, arrived, number, length);
+                arrived += 1;
             }
-            if words == [0; 4] && !is_wanted {
-                return Ok(());
+            if arrived == 0 && !is_wanted {
+                self.arriving.set_interrupts(true);
+                if !self.arriving.has_done() {
+                    return Ok(());
+                }
+                self.arriving.set_interrupts(false);
+                continue;
             }
+            is_wanted = false;
             while self.leaving.take_done().is_some() {}
-            words[3] = self.leaving.busy().into();
-            let [a, b, c, finished] = tell_service(EXCHANGE, words, None)?;
-            self.take_back(finished as u32);
-            for (number, length) in [a, b, c].into_iter().filter_map(parse) {
+            let [low, high] = to_words(self.leaving.busy());
+            let words = [arrived as u64, low, high, 0];
+            let [count, low, high, _] = tell_service(EXCHANGE, words, None)?;
+            self.take_back(from_words([low, high]));
+            for i in 0..(count as usize).min(PACKETS) {
+                let (number, length) = self.lists.get(true, i).ok_or(Error::BadArgument)?;
                 self.send(number, length)?;
             }
-            if a != 0 {
+            if count != 0 {
                 self.leaving.notify();
             }
-            // There may be more than fits into one call.
-            is_wanted = is_full || c != 0;
         }
     }
 
     /// Lets the card use packets again that the service is done with.
-    fn take_back(&mut self, finished: u32) {
+    fn take_back(&mut self, finished: u128) {
         let mut left = finished & self.lent;
         if left != 0 {
             self.lent &= !left;
@@ -288,18 +289,9 @@ impl Card {
         if self.crashes && self.ends_with_crash(number, length) {
             rt::exit(666);
         }
-        let header = Part {
-            address: self.leaving.physical(RING_ROOM + number * HEADER),
-            length: HEADER as u32,
-            device_writes: false,
-        };
-        let data = Part {
-            address: self.physical(PACKETS + number),
-            length: length as u32,
-            device_writes: false,
-        };
-        // SAFETY: as in `expect`.
-        unsafe { self.leaving.send(number, [header, data]) };
+        let part = self.part(PACKETS + number, length, false);
+        // SAFETY: as in `expect`. The service leaves the header as it was, all zeros.
+        unsafe { self.leaving.send(number, [part]) };
         Ok(())
     }
 
@@ -307,7 +299,7 @@ impl Card {
         let Some(start) = length.checked_sub(CRASH.len()) else {
             return false;
         };
-        let place = PACKETS_START + ((PACKETS + number) * ROOM + start) as u64;
+        let place = PACKETS_START + ((PACKETS + number) * PLACE + START + start) as u64;
         // SAFETY: it's mapped and inside the packet, and bytes can have any value.
         unsafe { (place as *const [u8; CRASH.len()]).read_volatile() == *CRASH }
     }
