@@ -66,6 +66,11 @@ pub const CLOSE: u64 = 10;
 /// the next requests like a pool, in the same order.
 pub const PICTURE: u64 = 11;
 
+/// Asks whether the compositor still uses any of these frames. As for [`POOL`]. Only if the
+/// first word of the reply is 0 can they become part of something else. A program can be
+/// done with a picture that is still on the screen.
+pub const IN_USE: u64 = 12;
+
 pub const OK: u64 = 0;
 pub const REFUSED: u64 = 1;
 

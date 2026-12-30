@@ -60,6 +60,7 @@ unsafe extern "C" {
     safe fn test_programs() -> i32;
     safe fn test_desktop() -> i32;
     safe fn test_rights(rights: u32, hidden: u32) -> i32;
+    safe fn test_buffers() -> i32;
 }
 
 fn main(argument: usize) -> u64 {
@@ -103,7 +104,7 @@ fn main(argument: usize) -> u64 {
             use_compositor(compositor);
             match rights {
                 28 => test_rights(0, 1),
-                _ => test_rights(rights - 20, 5),
+                _ => test_rights(rights - 20, 5) + test_buffers(),
             }
         }
         // The same with threads.
