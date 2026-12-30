@@ -126,6 +126,16 @@ pub fn parts() -> Result<Parts> {
         }
     }
     usr.retain(|entry| !is_spare(&entry.path));
+    // Without `NAME-symbolic`, KDE takes `NAME`, and most of these are the same picture.
+    let icons: BTreeMap<_, _> = usr
+        .iter()
+        .filter(|entry| entry.path.starts_with("share/icons/"))
+        .map(|entry| (entry.path.clone(), entry.contents.clone()))
+        .collect();
+    usr.retain(|entry| {
+        let name = entry.path.strip_suffix("-symbolic.svg");
+        name.is_none_or(|name| icons.get(&format!("{name}.svg")) != Some(&entry.contents))
+    });
     let modules = entries(&prefix.join("lib/qml"))?;
     usr.extend(["lib", "lib/qml"].map(|path| Entry {
         path: path.to_owned(),

@@ -2072,15 +2072,15 @@ const TESTS: &[Test] = &[
         steps: &[
             Log("init: launcher is ready"),
             // The panel, and the start menu, which KWin puts above its button.
-            Pixel(800, 770, 0xe0_df_e0),
+            Pixel(800, 770, 0xcf_dd_ea),
             Point(31, 772),
             Button(true),
             Button(false),
-            Pixel(600, 606, 0xde_dd_dd),
+            Pixel(600, 606, 0xdf_e6_ed),
             Button(true),
             Button(false),
             // The wallpaper again.
-            Pixel(600, 606, 0x7c_75_72),
+            Pixel(600, 606, 0x84_b0_da),
             // Dolphin's title bar, which KWin draws, and its list of files.
             Point(76, 772),
             Button(true),
@@ -2088,12 +2088,21 @@ const TESTS: &[Test] = &[
             Log("launcher: started dolphin"),
             Pixel(330, 110, 0xef_f0_f1),
             Pixel(700, 400, 0xff_ff_ff),
-            Point(172, 772),
+            // The terminal is in the menu, below "System".
+            Point(31, 772),
             Button(true),
             Button(false),
-            Terminal(280, 159, "> _"),
+            Pixel(600, 606, 0xf2_f2_f3),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pixel(640, 284, 0xd2_e6_f1),
+            Point(320, 370),
+            Button(true),
+            Button(false),
+            Terminal(280, 155, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
-            Terminal(280, 159, "\nhi"),
+            Terminal(280, 155, "\nhi"),
             // A question covers everything, and takes the keys. Escape is no answer.
             Keys(
                 "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s ret",
@@ -2101,11 +2110,11 @@ const TESTS: &[Test] = &[
             Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l ret"),
             Pixel(678, 458, 0x1a_1a_1a),
             Keys("esc"),
-            Terminal(280, 159, "cat: D/l: Permission denied\n"),
+            Terminal(280, 155, "cat: D/l: Permission denied\n"),
             Keys("up ret"),
             Pixel(678, 458, 0x1a_1a_1a),
             Keys("tab ret"),
-            Terminal(280, 159, "yes\n"),
+            Terminal(280, 155, "yes\n"),
             Quit,
         ],
         ..Test::AS_RUN
