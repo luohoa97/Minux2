@@ -30,6 +30,9 @@ pub const PROMPT: u64 = 1 << 62 | 2;
 pub const HOME: u64 = 1 << 62 | 3;
 /// That of a program that may only [`LOG_OUT`], see [`TO_LOG_OUT`].
 pub const LOGS_OUT: u64 = 1 << 62 | 4;
+/// That of the service that desktops ask to log out. It can do that and ask [`HERE`], and
+/// nothing else.
+pub const SESSION: u64 = 1 << 62 | 5;
 
 /// Adds to a password. The words are up to 32 bytes, the label's upper half says how many,
 /// and [`NEW`] may be set too.
@@ -61,6 +64,10 @@ pub const KEY: usize = 64;
 /// Returns a capability that can only [`LOG_OUT`], for a program that needs no more. Only who
 /// has one [`FOR_USER`] can ask for that.
 pub const TO_LOG_OUT: u64 = 8;
+
+/// Only for [`SESSION`]: returns the [`User`] who is logged in, with a number in the last word
+/// that is another one after each login. The answer is [`Answer::Unknown`] if nobody is.
+pub const HERE: u64 = 9;
 
 /// The others are for the user who is logged in. This ends their programs.
 pub const LOG_OUT: u64 = 16;

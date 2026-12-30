@@ -27,7 +27,9 @@ use rt::{
     pool::{self, Account, Opened},
     reply,
     service::{DRIVER, PING},
-    services::{self as list, Answer, List, POWER_OFF, REBOOT, RESTART, START, STOP, State},
+    services::{
+        self as list, Answer, CAN_POWER_OFF, List, POWER_OFF, REBOOT, RESTART, START, STOP, State,
+    },
     shell,
     start::{Builder, Full},
 };
@@ -649,6 +651,10 @@ impl Init {
             }
             (MAY_TURN_OFF, POWER_OFF) => match self.power {
                 Some(_) => (Answer::Done, Some(Asked::PowerOff)),
+                None => (Answer::Impossible, None),
+            },
+            (MAY_TURN_OFF, CAN_POWER_OFF) => match self.power {
+                Some(_) => (Answer::Done, None),
                 None => (Answer::Impossible, None),
             },
             (MAY_TURN_OFF, REBOOT) => (Answer::Done, Some(Asked::Reboot)),
@@ -1293,10 +1299,11 @@ impl Init {
                 let keep = rights::SEND | rights::GRANT;
                 (copy(self.provider(i, role), keep, badge)?, keep)
             }
-            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::HomeKey => {
+            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::LogOut | Extra::HomeKey => {
                 let badge = match extra {
                     Extra::Accounts => accounts::FOR_USER,
                     Extra::LogIn => accounts::LOGIN_SCREEN,
+                    Extra::LogOut => accounts::SESSION,
                     Extra::HomeKey => accounts::HOME,
                     _ => accounts::PROMPT,
                 };
@@ -1381,7 +1388,7 @@ impl Init {
                 return Ok(page.capability(full_path(self.user, path).as_str(), new));
             }
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
-            Extra::Accounts | Extra::LogIn | Extra::Confirm => shell::ACCOUNTS,
+            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::LogOut => shell::ACCOUNTS,
             Extra::Sessions => shell::SESSIONS,
             Extra::Sound => shell::SOUND,
             Extra::Gpu(_) => shell::GPU,

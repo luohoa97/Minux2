@@ -178,7 +178,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn alignment(kind: u8) -> usize {
+pub(crate) fn alignment(kind: u8) -> usize {
     match kind {
         b'n' | b'q' => 2,
         b'i' | b'u' | b'b' | b's' | b'o' | b'a' => 4,
@@ -543,7 +543,7 @@ impl Message {
         self
     }
 
-    fn writer(&mut self) -> Writer {
+    pub(crate) fn writer(&mut self) -> Writer {
         Writer {
             bytes: core::mem::take(&mut self.body),
             is_big: self.is_big,
@@ -551,13 +551,13 @@ impl Message {
     }
 }
 
-struct Writer {
-    bytes: Vec<u8>,
+pub(crate) struct Writer {
+    pub(crate) bytes: Vec<u8>,
     is_big: bool,
 }
 
 impl Writer {
-    fn align(&mut self, to: usize) {
+    pub(crate) fn align(&mut self, to: usize) {
         self.bytes.resize(self.bytes.len().next_multiple_of(to), 0);
     }
 
@@ -568,27 +568,41 @@ impl Writer {
         }
     }
 
-    fn u32(&mut self, number: u32) {
+    pub(crate) fn u32(&mut self, number: u32) {
         self.align(4);
         self.bytes.extend(self.number(number));
     }
 
-    fn string(&mut self, text: &str) {
-        self.u32(text.len() as u32);
-        self.bytes.extend(text.bytes());
+    pub(crate) fn u64(&mut self, number: u64) {
+        self.align(8);
+        self.bytes.extend(match self.is_big {
+            true => number.to_be_bytes(),
+            false => number.to_le_bytes(),
+        });
+    }
+
+    pub(crate) fn signature(&mut self, signature: &str) {
+        self.bytes.push(signature.len() as u8);
+        self.bytes.extend(signature.bytes());
         self.bytes.push(0);
     }
 
-    /// Writes an array with what `f` writes in it. The gap before the first item doesn't count
-    /// for the length.
-    fn array(&mut self, alignment: usize, f: impl FnOnce(&mut Self)) {
+    /// Writes how long the values are that `fill` writes. The gap before the first one
+    /// doesn't count.
+    pub(crate) fn array(&mut self, alignment: usize, fill: impl FnOnce(&mut Self)) {
         self.u32(0);
-        let place = self.bytes.len();
+        let place = self.bytes.len() - 4;
         self.align(alignment);
         let start = self.bytes.len();
-        f(self);
+        fill(self);
         let length = self.number((self.bytes.len() - start) as u32);
-        self.bytes[place - 4..place].copy_from_slice(&length);
+        self.bytes[place..place + 4].copy_from_slice(&length);
+    }
+
+    pub(crate) fn string(&mut self, text: &str) {
+        self.u32(text.len() as u32);
+        self.bytes.extend(text.bytes());
+        self.bytes.push(0);
     }
 
     fn list(&mut self, strings: &[&str]) {
@@ -601,19 +615,10 @@ impl Writer {
             Value::Long(_) => "t",
             Value::Strings(_) => "as",
         };
-        self.bytes.push(kind.len() as u8);
-        self.bytes.extend(kind.bytes());
-        self.bytes.push(0);
+        self.signature(kind);
         match value {
             Value::Number(number) => self.u32(number),
-            Value::Long(number) => {
-                self.align(8);
-                let bytes = match self.is_big {
-                    true => number.to_be_bytes(),
-                    false => number.to_le_bytes(),
-                };
-                self.bytes.extend(bytes);
-            }
+            Value::Long(number) => self.u64(number),
             Value::Strings(strings) => self.list(strings),
         }
     }

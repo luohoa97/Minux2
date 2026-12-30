@@ -2505,6 +2505,80 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // Asks sessiond as a program would, and then with the button in the panel's menu, which Qt
+    // does.
+    Test {
+        name: "lxqt-sessiond",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        bus_test: true,
+        services: Some(lxqt::SERVICES),
+        output: &[
+            "sessiond: a program logs the user out",
+            "sessiond: a program restarts the computer",
+            "sessiond: a program turns the computer off",
+            "init: disk finished: the computer turns off",
+        ],
+        reboots: true,
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Konsole(133, 139, "> _"),
+            Keys("s e s s i o n minus t e s t ret"),
+            Konsole(133, 139, "all as expected"),
+            // The menu of the button is above it, with room for "Logout" at its end.
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(471, 731),
+            Button(true),
+            Button(false),
+            Pixel(540, 700, 0xef_ef_ef),
+            Point(505, 695),
+            Button(true),
+            Button(false),
+            Log("init: me logs out"),
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("ret"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            // The first is "Reboot".
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(471, 731),
+            Button(true),
+            Button(false),
+            Pixel(540, 700, 0xef_ef_ef),
+            Point(505, 643),
+            Button(true),
+            Button(false),
+            Log("init: restarting the computer\r\nMinux "),
+            Pixel(900, 790, 0xd8_d8_d8),
+            // And then "Shutdown". QEMU ends with that.
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(471, 731),
+            Button(true),
+            Button(false),
+            Pixel(540, 700, 0xef_ef_ef),
+            Point(505, 669),
+            Button(true),
+            Button(false),
+        ],
+        ..Test::AS_RUN
+    },
     Test {
         name: "lxqt-bus",
         options: WESTON_OPTIONS,
@@ -6017,6 +6091,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "bus-core",
         "--package",
+        "sessiond-core",
+        "--package",
         "memory-core",
         "--package",
         "sound-core",
@@ -6166,7 +6242,10 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
             )?;
         }
         if test.bus_test {
-            let program = sysroot::bus_test()?;
+            let program = sysroot::bus_test("user/sessiond/test/session-test.c")?;
+            let needs = "user/sessiond/test/session-test.needs";
+            add_program("session-test", program, needs)?;
+            let program = sysroot::bus_test("user/dbus/test/bus-test.c")?;
             for name in ["bus-server", "bus-client", "bus-spy"] {
                 let needs = format!("user/dbus/test/{name}.needs");
                 add_program(name, program.clone(), &needs)?;
@@ -6806,6 +6885,7 @@ const LXQT: &[&str] = &[
     "labwc",
     "launcher",
     "bus",
+    "sessiond",
     "picker",
     "portal",
     "ask-permission",
