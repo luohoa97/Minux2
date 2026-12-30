@@ -93,6 +93,13 @@ pub struct Needs<'a> {
     /// `programs`: the names of the programs that whoever starts it has started and that
     /// still run. It can't do anything to them.
     pub programs: bool,
+    /// `processes`: what a private `/proc` shows, which is only the programs that whoever starts
+    /// it has started and that still run, that one, and itself. It sees what they were started
+    /// with and how much time and memory they take, and can't do anything to them.
+    pub processes: bool,
+    /// `processes end`: the same, and it can end those that it sees, except the one that starts
+    /// it.
+    pub ends_processes: bool,
     /// `end`: ending those programs whose numbers are in its arguments, if whoever starts
     /// it has started them. It can't reach any other.
     pub end: bool,
@@ -165,6 +172,8 @@ impl<'a> Needs<'a> {
             console: false,
             services: false,
             programs: false,
+            processes: false,
+            ends_processes: false,
             end: false,
             restart: false,
             power: false,
@@ -212,6 +221,11 @@ impl<'a> Needs<'a> {
             ("shell", "") => self.shell = true,
             ("services", "") => self.services = true,
             ("programs", "") => self.programs = true,
+            ("processes", "") => self.processes = true,
+            ("processes", "end") => {
+                self.processes = true;
+                self.ends_processes = true;
+            }
             ("end", "") => self.end = true,
             ("restart", "") => self.restart = true,
             ("power", "") => self.power = true,
@@ -312,6 +326,8 @@ impl<'a> Needs<'a> {
             console: true,
             services: false,
             programs: false,
+            processes: false,
+            ends_processes: false,
             end: false,
             restart: false,
             power: false,

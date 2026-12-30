@@ -56,5 +56,7 @@ pub const CALLS: &str = "calls";
 pub const BUS: &str = "bus";
 /// The list of [`crate::services`]. Programs can get it from a shell, too.
 pub const SERVICES: &str = "services";
+/// Pages with what a shell started, for a private `/proc`. Only the C library uses them.
+pub const PROCESSES: &str = "processes";
 /// The names of the programs that a shell started. See [`crate::services::Programs`].
 pub const PROGRAMS: &str = "programs";
