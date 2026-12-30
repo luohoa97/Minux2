@@ -2,7 +2,7 @@ diff --git a/src/lib/activitiescache_p.cpp b/src/lib/activitiescache_p.cpp
 index b11e2dc..424f713 100644
 --- a/src/lib/activitiescache_p.cpp
 +++ b/src/lib/activitiescache_p.cpp
-@@ -71,7 +71,12 @@ void ActivitiesCache::setServiceStatus(Manager::ServiceStatus status)
+@@ -71,7 +71,13 @@ void ActivitiesCache::setServiceStatus(Manager::ServiceStatus status)
      auto oldStatus = m_status;
      switch (status) {
      case Manager::NotRunning:
@@ -13,6 +13,7 @@ index b11e2dc..424f713 100644
 +        m_activities << ActivityInfo(m_currentActivity, QStringLiteral("Default"), QString(), QString());
 +        m_status = Consumer::Running;
 +        Q_EMIT activityListChanged();
++        Q_EMIT currentActivityChanged(m_currentActivity);
          break;
      case Manager::Starting:
          m_status = Consumer::Unknown;

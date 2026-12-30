@@ -15,6 +15,7 @@ use crate::{
     qt::{self, Tools},
     root,
 };
+use build_c::clang::tool;
 use packages::{PACKAGES, Package, SHELL, SOURCES};
 use sha2::{Digest, Sha256};
 use std::{
@@ -89,6 +90,7 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("dolphin", "dolphin"),
     ("sddm-greeter", "sddm"),
     ("kwin_wayland", "kwin"),
+    ("systemsettings", "systemsettings"),
 ];
 
 /// The terminal, which LXQt has too. That only needs the packages up to this one.
@@ -118,6 +120,7 @@ const SHARED: &[&str] = &[
     "desktop-directories",
     "dolphin",
     "icons",
+    "kcmkeys",
     "kf6",
     "kio",
     "kwin",
@@ -126,6 +129,7 @@ const SHARED: &[&str] = &[
     "plasma",
     "sddm",
     "solid",
+    "systemsettings",
 ];
 
 /// Builds the terminal for another desktop. Returns the program, what goes to `/usr`, and what
@@ -267,7 +271,7 @@ pub fn parts() -> Result<Parts> {
             strip("sddm-greeter")?,
             ("logout-prompt", logout_prompt),
         ],
-        others: vec![strip("dolphin")?, strip(KONSOLE)?],
+        others: vec![strip("dolphin")?, strip(KONSOLE)?, strip("systemsettings")?],
     })
 }
 
@@ -402,7 +406,12 @@ fn build(last: Option<&str>) -> Result<Build> {
             number + 1,
             packages.len()
         );
-        build.package(package, &[], &find)?;
+        // Which pages there are depends on the others.
+        let key = match package.name {
+            "systemsettings" => [find.as_str(), &all_keys].concat(),
+            _ => find.clone(),
+        };
+        build.package(package, &[], &key)?;
     }
     if last.is_none() {
         println!("Building Plasma's desktop");
@@ -457,7 +466,13 @@ impl Build {
     fn package(&self, package: &Package, more: &[&str], key: &str) -> Result<()> {
         let own = [package.settings, more].concat();
         let own = own.into_iter().map(str::to_owned);
-        let settings: Vec<_> = self.settings.iter().cloned().chain(own).collect();
+        let mut settings: Vec<_> = self.settings.iter().cloned().chain(own).collect();
+        if package.name == "systemsettings" {
+            // For `minux_page` in find.cmake.
+            for (name, program) in [("OBJCOPY", "llvm-objcopy"), ("LINKER", "ld.lld")] {
+                settings.push(format!("MINUX_{name}={}", tool(program).display()));
+            }
+        }
         let key = hash_of([&settings.concat(), key].concat().as_bytes());
         let build = self.place.join(package.name);
         self.start(&build, &[package.name])?;
@@ -697,7 +712,8 @@ fn is_spare(path: &str) -> bool {
     let Some(path) = path.strip_prefix("share/icons/") else {
         return false;
     };
-    // The dark ones are for a dark theme. The others are for screens with more pixels per
+    // The dark theme has the same pictures, which get their colors when they're drawn, and it takes
+    // what it doesn't have from the light one. The others are for screens with more pixels per
     // inch, or for sizes that are drawn from the next one.
     const SPARE: &[&str] = &[
         "breeze/actions/12",
@@ -706,12 +722,17 @@ fn is_spare(path: &str) -> bool {
         "breeze/places/96",
         "breeze/status/64",
     ];
+    // KDE wants one directory with icons there, even if it's empty.
+    const DARK: &[&str] = &[
+        "breeze-dark",
+        "breeze-dark/index.theme",
+        "breeze-dark/actions",
+        "breeze-dark/actions/22",
+    ];
     let is_below = |start: &&str| {
         path.strip_prefix(*start)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     };
-    path.starts_with("breeze-dark")
-        || path.contains("@2x")
-        || path.contains("@3x")
-        || SPARE.iter().any(is_below)
+    let is_dark = path.starts_with("breeze-dark") && !DARK.contains(&path);
+    is_dark || path.contains("@2x") || path.contains("@3x") || SPARE.iter().any(is_below)
 }

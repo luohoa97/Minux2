@@ -35,7 +35,10 @@ use bus bus
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env XDG_RUNTIME_DIR /var/run
 env XDG_CURRENT_DESKTOP KDE
-env XDG_CONFIG_DIRS /etc/xdg
+# A theme for everything keeps what it decided in kdedefaults, and your own choices win over it.
+env XDG_CONFIG_DIRS ~/.config/plasma/kdedefaults:/etc/xdg
+# System Settings writes KWin's settings, and KWin itself does too, such as those of a screen.
+env XDG_CONFIG_HOME ~/.config/plasma
 env XDG_DATA_DIRS /usr/share
 env LANG C.UTF-8
 env KWIN_COMPOSE Q
@@ -54,7 +57,10 @@ directory /usr/share read
 directory /usr/lib/qml read
 directory /etc/xdg read
 directory /etc/fonts read
-bus own org.kde.KWin, own org.kde.KWin.*, own org.kde.kglobalaccel, talk org.kde.plasmashell
+# Nobody's files until someone is logged in.
+with-user
+directory ~/.config/plasma write
+bus own org.kde.KWin, own org.kde.KWin.*, own org.kde.kglobalaccel, talk org.kde.plasmashell, hear org.kde.systemsettings
 forgets
 # A busy computer can hold it up, and with a new one all windows are gone.
 keep answering-slowly
@@ -84,7 +90,8 @@ env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX plasma-
-env XDG_CONFIG_DIRS /etc/xdg
+# KDE's programs read the desktop's settings, such as its colors, if their needs files say so.
+env XDG_CONFIG_DIRS ~/.config/plasma:~/.config/plasma/kdedefaults:/etc/xdg
 env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME kde
@@ -152,7 +159,7 @@ env XDG_MENU_PREFIX plasma-
 env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
-env XDG_CONFIG_DIRS /etc/xdg
+env XDG_CONFIG_DIRS ~/.config/plasma/kdedefaults:/etc/xdg
 # The system's programs come first, so that an installed one only opens what they don't.
 env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 # Its settings are its own, and not beside those of other programs: what fish's say, a shell
@@ -186,7 +193,7 @@ directory ~/.config/plasma write
 directory ~/.cache/plasma write
 directory ~/.local/plasma write
 directory /var/tmp write
-bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel, own org.kde.Shutdown, talk org.kde.LogoutPrompt, talk org.freedesktop.login1
+bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel, own org.kde.Shutdown, talk org.kde.LogoutPrompt, talk org.freedesktop.login1, hear org.kde.systemsettings
 keep running
 
 # Asks before it logs out, restarts or shuts down. It ends after each question, and waits for
@@ -207,7 +214,7 @@ env XDG_MENU_PREFIX plasma-
 env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
-env XDG_CONFIG_DIRS /etc/xdg
+env XDG_CONFIG_DIRS ~/.config/plasma/kdedefaults:/etc/xdg
 env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 env XDG_CONFIG_HOME ~/.config/plasma
 env XDG_CACHE_HOME ~/.cache/plasma

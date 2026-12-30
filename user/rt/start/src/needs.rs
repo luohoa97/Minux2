@@ -283,7 +283,7 @@ impl<'a> Needs<'a> {
             }
             ("bus", rule) => {
                 let (what, name) = rule.split_once(' ')?;
-                if !matches!(what, "own" | "talk")
+                if !matches!(what, "own" | "talk" | "hear")
                     || !(name.contains('.') || name == "*")
                     || name.contains(' ')
                 {

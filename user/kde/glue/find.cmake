@@ -118,6 +118,8 @@ endif()
 # MINUX_PROGRAMS: targets that are programs.
 # MINUX_PLUGINS: patterns for the plugins of Qt and of the packages before this one, such as
 # `plugins/kf6/kio/*`.
+# MINUX_NOT_LINKED: what to leave out of those, as a regular expression, because it has a class
+# with the same name as another one that the program needs.
 # MINUX_QML: whether a program shows windows written in QML.
 function(minux_symbols pattern result)
     execute_process(
@@ -126,6 +128,23 @@ function(minux_symbols pattern result)
     string(REGEX MATCHALL "${pattern}" symbols "${symbols}")
     list(REMOVE_DUPLICATES symbols)
     set(${result} "${symbols}" PARENT_SCOPE)
+endfunction()
+
+# The pages of System Settings would be libraries of their own, and several have classes with the
+# same names. In one program, the linker would silently take the first one for all of them. So this
+# makes one object of each page, where only the plugin itself can be seen from outside.
+function(minux_page archive result)
+    get_filename_component(name "${archive}" NAME_WE)
+    set(object "${CMAKE_BINARY_DIR}/pages/${name}.o")
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/pages")
+    add_custom_command(
+        OUTPUT "${object}"
+        COMMAND "${MINUX_LINKER}" -r --force-group-allocation -o "${object}.all" --whole-archive "${archive}"
+        COMMAND "${MINUX_OBJCOPY}" --wildcard "--keep-global-symbol=_Z*qt_static_plugin_*" "${object}.all" "${object}"
+        COMMAND "${CMAKE_COMMAND}" -E rm "${object}.all"
+        DEPENDS "${archive}"
+        VERBATIM)
+    set(${result} "${object}" PARENT_SCOPE)
 endfunction()
 
 function(minux_plugins)
@@ -144,11 +163,24 @@ function(minux_plugins)
     set(code "#include <QtPlugin>\n#include <QPluginLoader>\nvoid kRegisterStaticPluginFunction(const QString &, const QString &, QStaticPlugin);\n")
     set(body "")
     set(archives "")
+    set(pages "")
     foreach(prefix "${qt}" "${kde}")
         foreach(pattern ${MINUX_PLUGINS})
             file(GLOB_RECURSE found RELATIVE "${prefix}" "${prefix}/${pattern}.a" "${prefix}/lib/${pattern}.a")
+            # Only System Settings asks for its pages by their directory.
+            if(NOT pattern MATCHES "/kcms")
+                list(FILTER found EXCLUDE REGEX "plugins/plasma/kcms/")
+            endif()
+            if(MINUX_NOT_LINKED)
+                list(FILTER found EXCLUDE REGEX "${MINUX_NOT_LINKED}")
+            endif()
             foreach(archive ${found})
-                list(APPEND archives "${prefix}/${archive}")
+                if(archive MATCHES "plugins/plasma/kcms/")
+                    minux_page("${prefix}/${archive}" page)
+                    list(APPEND pages "${page}")
+                else()
+                    list(APPEND archives "${prefix}/${archive}")
+                endif()
                 minux_symbols("_Z[0-9]+qt_static_plugin_[A-Za-z0-9_]+v" names "${prefix}/${archive}")
                 foreach(name ${names})
                     string(REGEX REPLACE "^_Z[0-9]+(.*)v$" "\\1" name "${name}")
@@ -191,11 +223,18 @@ function(minux_plugins)
 
     set(source "${CMAKE_BINARY_DIR}/minux-plugins.cpp")
     file(CONFIGURE OUTPUT "${source}" CONTENT "${code}static bool registered = [] {\n${body}    return true;\n}();\n" @ONLY)
+    # The program may be in another directory, which doesn't know how these get made.
+    if(pages)
+        add_custom_target(minux-pages DEPENDS ${pages})
+    endif()
     foreach(program ${MINUX_PROGRAMS})
+        if(pages)
+            add_dependencies(${program} minux-pages)
+        endif()
         target_sources(${program} PRIVATE "${source}" "${MINUX_GLUE}/bus.cpp" "${MINUX_GLUE}/../../lxqt/glue/messages.c")
         # `target_link_libraries` would have to be written the way each program writes it.
         set_property(TARGET ${program} APPEND PROPERTY LINK_LIBRARIES
-            ${core} Qt6::DBus ${objects}
+            ${core} Qt6::DBus ${objects} ${pages}
             -Wl,--wrap=_ZNK15QDBusConnection9interfaceEv
             # Two libraries of KDE carry their own copy of the same little helper.
             -Wl,-z,muldefs

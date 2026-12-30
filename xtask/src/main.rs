@@ -2568,7 +2568,7 @@ const TESTS: &[Test] = &[
             // The wallpaper again.
             Pixel(600, 606, 0x84_b0_da),
             // Dolphin's title bar, which KWin draws, and its list of files.
-            Point(76, 772),
+            Point(139, 772),
             Button(true),
             Button(false),
             Log("launcher: started dolphin"),
@@ -2576,6 +2576,8 @@ const TESTS: &[Test] = &[
             Pixel(700, 400, 0xff_ff_ff),
             // The terminal is in the menu, below "System".
             Point(31, 772),
+            // The mouse comes from Dolphin's button, whose preview may be about to open.
+            Pause(1000),
             Button(true),
             Button(false),
             Pixel(600, 606, 0xf2_f2_f3),
@@ -2614,6 +2616,12 @@ const TESTS: &[Test] = &[
             Pixel(678, 458, 0x1a_1a_1a),
             Keys("tab ret"),
             Konsole(133, 137, "yes\n"),
+            // System Settings, which opens with its first page.
+            Point(85, 772),
+            Button(true),
+            Button(false),
+            Log("launcher: started systemsettings"),
+            Pixel(420, 130, 0x3d_ae_e9),
             Quit,
         ],
         ..Test::AS_RUN
