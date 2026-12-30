@@ -33,7 +33,7 @@ pub enum Task {
         #[arg(default_value = "weston", value_parser = Names(modes, What::parse))]
         #[arg(value_hint = ValueHint::FilePath)]
         what: What,
-        /// Let programs draw on this computer's GPU, for Weston's and labwc's desktops
+        /// Let programs draw on this computer's GPU, for the desktops of Weston, labwc and KDE
         #[arg(long)]
         gpu: bool,
         /// Don't compile KDE, LXQt or GTK: take the last finished build from GitHub, and
@@ -175,12 +175,12 @@ pub enum Task {
 pub enum Prebuilt {
     /// Print the name of the build that fits the sources here
     Name {
-        /// `kde`, `lxqt` or `gtk`
+        /// `kde`, `hatpaks`, `lxqt` or `gtk`
         group: String,
     },
     /// Build all programs of a group, and pack them for others
     Pack {
-        /// `kde`, `lxqt` or `gtk`
+        /// `kde`, `hatpaks`, `lxqt` or `gtk`
         group: String,
         /// Where the archive goes
         #[arg(value_hint = ValueHint::DirPath)]
@@ -189,7 +189,7 @@ pub enum Prebuilt {
     /// Write down which headers a group is built with. With that, a build can be used for
     /// newer ones too
     Describe {
-        /// `kde`, `lxqt` or `gtk`
+        /// `kde`, `hatpaks`, `lxqt` or `gtk`
         group: String,
         /// Where the file goes
         #[arg(value_hint = ValueHint::DirPath)]

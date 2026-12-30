@@ -87,7 +87,7 @@ const QT: &[&str] = &[
     "user/expat",
 ];
 
-pub const ALL: &[&Group] = &[&KDE, &LXQT, &GTK];
+pub const ALL: &[&Group] = &[&KDE, &HATPAKS, &LXQT, &GTK];
 
 pub const KDE: Group = Group {
     name: "kde",
@@ -101,13 +101,39 @@ pub const KDE: Group = Group {
         "user/lxqt/source/wayland-protocols",
         "user/wlroots/other",
     ],
-    left_out: &["user/kde/files"],
+    left_out: &["user/kde/files", "user/kde/programs"],
     code: &[
         include_str!("qt.rs"),
         include_str!("kde.rs"),
         include_str!("kde/packages.rs"),
     ],
     contents: kde::contents,
+};
+
+/// Programs for hatpaks. Its name can't start like that of another group with a `-`.
+pub const HATPAKS: Group = Group {
+    name: "hatpaks",
+    title: "KDE's programs for hatpaks",
+    inputs: &[
+        QT[0],
+        QT[1],
+        QT[2],
+        "user/kde",
+        "user/lxqt/glue/messages.c",
+        "user/lxqt/source/wayland-protocols",
+        "user/wlroots/other",
+        "recipes/gmp",
+        "recipes/mpfr",
+        "recipes/mpc",
+    ],
+    left_out: &["user/kde/files", ".needs", "/about"],
+    code: &[
+        include_str!("qt.rs"),
+        include_str!("kde.rs"),
+        include_str!("kde/packages.rs"),
+        include_str!("kde/programs.rs"),
+    ],
+    contents: kde::programs::contents,
 };
 
 pub const LXQT: Group = Group {
@@ -275,6 +301,12 @@ fn stand_in(place: &Path) -> Result<()> {
             fs::copy(program.with_file_name("dolphin"), program)?;
         }
         left_out.push(name.to_owned());
+    }
+    // A service, and not from the launcher: until GitHub has built it, one that finds nothing to
+    // do takes its place, and nothing opens windows for files.
+    let window = place.join("root/usr/bin/xdg-desktop-portal-kde");
+    if !window.exists() {
+        fs::copy(window.with_file_name("ksmserver-logout-greeter"), window)?;
     }
     *LEFT_OUT.lock().unwrap() = left_out;
     Ok(())

@@ -1474,3 +1474,202 @@ diff --git a/wallpapers/image/plugin/model/imageproxymodel.cpp b/wallpapers/imag
          m_customPaths += QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, QStringLiteral("wallpapers/"), QStandardPaths::LocateDirectory);
      }
  
+diff --git a/applets/notifications/draghelper.cpp b/applets/notifications/draghelper.cpp
+index 99564ad..4bd16dc 100644
+--- a/applets/notifications/draghelper.cpp
++++ b/applets/notifications/draghelper.cpp
+@@ -14,24 +14,24 @@
+ #include <QMimeData>
+ #include <QQuickWindow>
+ 
+-DragHelper::DragHelper(QObject *parent)
++NotificationDragHelper::NotificationDragHelper(QObject *parent)
+     : QObject(parent)
+ {
+ }
+ 
+-DragHelper::~DragHelper() = default;
++NotificationDragHelper::~NotificationDragHelper() = default;
+ 
+-bool DragHelper::dragActive() const
++bool NotificationDragHelper::dragActive() const
+ {
+     return m_dragActive;
+ }
+ 
+-int DragHelper::dragPixmapSize() const
++int NotificationDragHelper::dragPixmapSize() const
+ {
+     return m_dragPixmapSize;
+ }
+ 
+-void DragHelper::setDragPixmapSize(int dragPixmapSize)
++void NotificationDragHelper::setDragPixmapSize(int dragPixmapSize)
+ {
+     if (m_dragPixmapSize != dragPixmapSize) {
+         m_dragPixmapSize = dragPixmapSize;
+@@ -39,12 +39,12 @@ void DragHelper::setDragPixmapSize(int dragPixmapSize)
+     }
+ }
+ 
+-void DragHelper::startDrag(QQuickItem *item, const QUrl &url, const QString &iconName)
++void NotificationDragHelper::startDrag(QQuickItem *item, const QUrl &url, const QString &iconName)
+ {
+     startDrag(item, url, QIcon::fromTheme(iconName).pixmap(m_dragPixmapSize, m_dragPixmapSize));
+ }
+ 
+-void DragHelper::startDrag(QQuickItem *item, const QUrl &url, const QPixmap &pixmap)
++void NotificationDragHelper::startDrag(QQuickItem *item, const QUrl &url, const QPixmap &pixmap)
+ {
+     // This allows the caller to return, making sure we don't crash if
+     // the caller is destroyed mid-drag.
+diff --git a/applets/notifications/draghelper.h b/applets/notifications/draghelper.h
+index a8af1f4..ab061d0 100644
+--- a/applets/notifications/draghelper.h
++++ b/applets/notifications/draghelper.h
+@@ -14,18 +14,18 @@
+ #include <QWindow>
+ #include <qqmlregistration.h>
+ 
+-class DragHelper : public QObject
++class NotificationDragHelper : public QObject
+ {
+     Q_OBJECT
+-    QML_ELEMENT
++    QML_NAMED_ELEMENT(DragHelper)
+     QML_SINGLETON
+ 
+     Q_PROPERTY(bool dragActive READ dragActive NOTIFY dragActiveChanged)
+     Q_PROPERTY(int dragPixmapSize READ dragPixmapSize WRITE setDragPixmapSize NOTIFY dragPixmapSizeChanged)
+ 
+ public:
+-    explicit DragHelper(QObject *parent = nullptr);
+-    ~DragHelper() override;
++    explicit NotificationDragHelper(QObject *parent = nullptr);
++    ~NotificationDragHelper() override;
+ 
+     bool dragActive() const;
+ 
+diff --git a/components/timezoneselector/timezoneutils.cpp b/components/timezoneselector/timezoneutils.cpp
+index 7369de3..2c23ea2 100644
+--- a/components/timezoneselector/timezoneutils.cpp
++++ b/components/timezoneselector/timezoneutils.cpp
+@@ -6,7 +6,7 @@
+ 
+ #include "timezoneutils.h"
+ 
+-QList<QByteArray> TimeZoneUtils::availableTimeZoneIds() const
++QList<QByteArray> TimeZoneSelectorUtils::availableTimeZoneIds() const
+ {
+     return QTimeZone::availableTimeZoneIds();
+ }
+diff --git a/components/timezoneselector/timezoneutils.h b/components/timezoneselector/timezoneutils.h
+index 7b04eb0..f08a40f 100644
+--- a/components/timezoneselector/timezoneutils.h
++++ b/components/timezoneselector/timezoneutils.h
+@@ -8,10 +8,10 @@
+ #include <QVariant>
+ #include <qqmlregistration.h>
+ 
+-class TimeZoneUtils : public QObject
++class TimeZoneSelectorUtils : public QObject
+ {
+     Q_OBJECT
+-    QML_ELEMENT
++    QML_NAMED_ELEMENT(TimeZoneUtils)
+     QML_SINGLETON
+ 
+ public:
+diff --git a/containmentactions/applauncher/launch.cpp b/containmentactions/applauncher/launch.cpp
+index fdef2d9..8a4e6c5 100644
+--- a/containmentactions/applauncher/launch.cpp
++++ b/containmentactions/applauncher/launch.cpp
+@@ -15,19 +15,19 @@
+ 
+ using namespace Qt::StringLiterals;
+ 
+-AppLauncher::AppLauncher(QObject *parent, const QVariantList &args)
++AppLauncherActions::AppLauncherActions(QObject *parent, const QVariantList &args)
+     : Plasma::ContainmentActions(parent, args)
+     , m_group(new KServiceGroup(QStringLiteral("/")))
+ {
+ }
+ 
+-AppLauncher::~AppLauncher() = default;
++AppLauncherActions::~AppLauncherActions() = default;
+ 
+-void AppLauncher::init(const KConfigGroup &)
++void AppLauncherActions::init(const KConfigGroup &)
+ {
+ }
+ 
+-QList<QAction *> AppLauncher::contextualActions()
++QList<QAction *> AppLauncherActions::contextualActions()
+ {
+     qDeleteAll(m_actions);
+     m_actions.clear();
+@@ -36,7 +36,7 @@ QList<QAction *> AppLauncher::contextualActions()
+     return m_actions;
+ }
+ 
+-void AppLauncher::makeMenu(QMenu *menu, const KServiceGroup::Ptr &group)
++void AppLauncherActions::makeMenu(QMenu *menu, const KServiceGroup::Ptr &group)
+ {
+     const auto entries = group->entries(true, true, true);
+     for (const KSycocaEntry::Ptr &p : entries) {
+@@ -83,7 +83,7 @@ void AppLauncher::makeMenu(QMenu *menu, const KServiceGroup::Ptr &group)
+     }
+ }
+ 
+-QWidget *AppLauncher::createConfigurationInterface(QWidget *parent)
++QWidget *AppLauncherActions::createConfigurationInterface(QWidget *parent)
+ {
+     auto *widget = new QWidget(parent);
+     m_ui.setupUi(widget);
+@@ -94,22 +94,22 @@ QWidget *AppLauncher::createConfigurationInterface(QWidget *parent)
+     return widget;
+ }
+ 
+-void AppLauncher::configurationAccepted()
++void AppLauncherActions::configurationAccepted()
+ {
+     m_showAppsByName = m_ui.showAppsByName->isChecked();
+ }
+ 
+-void AppLauncher::restore(const KConfigGroup &config)
++void AppLauncherActions::restore(const KConfigGroup &config)
+ {
+     m_showAppsByName = config.readEntry(QStringLiteral("showAppsByName"), true);
+ }
+ 
+-void AppLauncher::save(KConfigGroup &config)
++void AppLauncherActions::save(KConfigGroup &config)
+ {
+     config.writeEntry(QStringLiteral("showAppsByName"), m_showAppsByName);
+ }
+ 
+-K_PLUGIN_CLASS_WITH_JSON(AppLauncher, "plasma-containmentactions-applauncher.json")
++K_PLUGIN_CLASS_WITH_JSON(AppLauncherActions, "plasma-containmentactions-applauncher.json")
+ 
+ #include "launch.moc"
+ 
+diff --git a/containmentactions/applauncher/launch.h b/containmentactions/applauncher/launch.h
+index c6f4dbf..7d05726 100644
+--- a/containmentactions/applauncher/launch.h
++++ b/containmentactions/applauncher/launch.h
+@@ -16,12 +16,12 @@
+ 
+ class QAction;
+ 
+-class AppLauncher : public Plasma::ContainmentActions
++class AppLauncherActions : public Plasma::ContainmentActions
+ {
+     Q_OBJECT
+ public:
+-    AppLauncher(QObject *parent, const QVariantList &args);
+-    ~AppLauncher() override;
++    AppLauncherActions(QObject *parent, const QVariantList &args);
++    ~AppLauncherActions() override;
+ 
+     void init(const KConfigGroup &config);
+ 

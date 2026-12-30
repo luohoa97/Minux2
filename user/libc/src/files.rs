@@ -410,15 +410,24 @@ pub fn keep_none() {
     KEEPS_NONE.with(|none| *none = true);
 }
 
-/// Whether C code can make files that are only in memory.
-pub(crate) fn keeps_new() -> bool {
-    KEEPS_NONE.with(|none| !*none)
+/// Whether C code can make files in a directory that are only in memory.
+pub(crate) fn keeps_new(directory: &Name) -> bool {
+    KEEPS_NONE.with(|none| !*none) && !is_real(directory)
+}
+
+/// Whether a directory is one of the system, of which this program only has parts. A file that
+/// is only in memory would look saved there. The top doesn't count, because programs without
+/// any files start there.
+pub(crate) fn is_real(directory: &Name) -> bool {
+    let first = directory.get().split(|b| *b == b'/').next();
+    directory.length > 0
+        && (matches!(first, Some(b"etc" | b"usr")) || !mounts_in(directory).is_empty())
 }
 
 /// Makes an empty file. There must not be one.
 pub(crate) fn create(name: Name) -> Result<usize, Failure> {
     // Beside a file that the user picked, it would look saved.
-    if !keeps_new() || name.get().starts_with(b"picked/") {
+    if !keeps_new(&name.parent()) || name.get().starts_with(b"picked/") {
         return Err(Failure::NotAllowed);
     }
     new(Entry::File(File {

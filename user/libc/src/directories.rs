@@ -20,11 +20,14 @@ pub struct Entry {
     name: [u8; 256],
 }
 
+/// The entries that every directory has, before all others.
+const FIXED: [&[u8]; 2] = [b".", b".."];
+
 /// What a `DIR *` points to.
 pub struct Listing {
     /// The open directory.
     number: i32,
-    /// Where the next entry is.
+    /// Where the next entry is. After those in [`FIXED`], it counts on from there.
     place: u64,
     entry: Entry,
 }
@@ -106,7 +109,8 @@ impl Entry {
     }
 }
 
-/// Leaves out `.` and `..`, which it may.
+/// Starts with `.` and `..`, as on Linux. KDE only learns from `.` whether it may write to an
+/// empty directory.
 ///
 /// # Safety
 /// It must come from [`opendir`] or [`fdopendir`].
@@ -130,25 +134,34 @@ impl Listing {
     fn next(&mut self) -> Result<bool, Failure> {
         let open = get(self.number)?;
         let entry = &mut self.entry;
+        let fixed = FIXED.len() as u64;
+        let Some(place) = self.place.checked_sub(fixed) else {
+            entry.set(FIXED[self.place as usize], true);
+            // Only `stat` knows the real one, and with 0 it would count as removed.
+            entry.number = 1;
+            self.place += 1;
+            entry.next = self.place as i64;
+            return Ok(true);
+        };
         if let What::Served(file) = &open.what {
             // Room for one at a time.
             let mut space = [0; entry::size(MAX_NAME)];
-            let mut found = service::with(|files| files.list(file.0, self.place, &mut space))?;
+            let mut found = service::with(|files| files.list(file.0, place, &mut space))?;
             let Some(found) = found.next() else {
                 return Ok(false);
             };
             entry.set(found.name, found.is_directory);
             entry.number = found.number;
-            self.place = found.place;
+            self.place = fixed + found.place;
         } else {
             let name = open.name.ok_or(Failure::NotDirectory)?;
-            let mut next = self.place as usize;
+            let mut next = place as usize;
             let set = |name: &[u8], is_directory| entry.set(name, is_directory);
             if !files::list(&name, &mut next, set) {
                 return Ok(false);
             }
             entry.number = next as u64;
-            self.place = next as u64;
+            self.place = fixed + next as u64;
         }
         entry.next = self.place as i64;
         Ok(true)

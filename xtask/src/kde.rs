@@ -6,6 +6,7 @@
 //! like the root of a system, where the next one finds it.
 
 mod packages;
+pub mod programs;
 
 use crate::{
     Entry, Result, download, entries,
@@ -91,6 +92,7 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("ksplashqml", "ksplash"),
     ("dolphin", "dolphin"),
     ("sddm-greeter", "sddm"),
+    ("xdg-desktop-portal-kde", "xdg-desktop-portal-kde"),
     ("kwin_wayland", "kwin"),
     ("plasma-emojier", "plasma-emojier"),
     ("kmenuedit", "kmenuedit"),
@@ -151,7 +153,7 @@ const SHARED: &[&str] = &[
 /// Builds the terminal for another desktop. Returns the program, what goes to `/usr`, and what
 /// goes to `/etc`.
 pub fn konsole() -> Result<(PathBuf, Vec<Entry>, Vec<Entry>)> {
-    let place = prebuilt::get(&prebuilt::KDE, || build(Some(KONSOLE)))?;
+    let place = prebuilt::get(&prebuilt::KDE, || Ok(build(Some(KONSOLE))?.place))?;
     let prefix = place.join("root/usr");
     let program = place.join(KONSOLE).with_extension("stripped");
     qt::strip(&prefix.join("bin").join(KONSOLE), &program)?;
@@ -201,7 +203,7 @@ pub fn konsole() -> Result<(PathBuf, Vec<Entry>, Vec<Entry>)> {
 /// Builds what is missing.
 pub fn parts() -> Result<Parts> {
     let ours = root().join("user/kde");
-    let place = prebuilt::get(&prebuilt::KDE, || build(None))?;
+    let place = prebuilt::get(&prebuilt::KDE, || Ok(build(None)?.place))?;
     let tree = place.join("root");
     let prefix = tree.join("usr");
     let strip = |name: &'static str| -> Result<_> {
@@ -262,25 +264,16 @@ pub fn parts() -> Result<Parts> {
     // Plasma has its own button to log out.
     ours_too.retain(|entry| !entry.path.ends_with("leave.desktop"));
     replace(&mut usr, below("share/applications/", ours_too));
-    // KWin draws the pointer and knows the keyboard's layouts. Others leave both to it.
-    let cursors = root().join("target/kde/breeze/cursors/Breeze/Breeze");
-    for (from, to) in [
-        (cursors, "share/icons/breeze_cursors"),
-        (root().join("user/xkbcommon/data"), "share/xkb"),
-    ] {
-        let mut files = below(&format!("{to}/"), entries(&from)?);
-        // The same as pictures for each size, 15 MB.
-        files.retain(|entry| {
-            !entry
-                .path
-                .starts_with("share/icons/breeze_cursors/cursors/")
-        });
-        usr.push(Entry {
-            path: to.to_owned(),
-            contents: None,
-        });
-        usr.extend(files);
-    }
+    // KWin knows the keyboard's layouts, and others leave that to it. The pointers, which it
+    // draws, are in `files`.
+    usr.push(Entry {
+        path: "share/xkb".to_owned(),
+        contents: None,
+    });
+    usr.extend(below(
+        "share/xkb/",
+        entries(&root().join("user/xkbcommon/data"))?,
+    ));
     // KDE's settings that differ from what its programs do without any.
     replace(&mut usr, entries(&ours.join("files/usr"))?);
     let emoji = crate::download(&root().join("target/noto-emoji-2.051"), EMOJI, EMOJI_SHA256)?;
@@ -291,6 +284,7 @@ pub fn parts() -> Result<Parts> {
     replace(&mut etc, below("etc/", entries(&ours.join("files/etc"))?));
     // Files that load with the kernel have short names.
     let (_, logout_prompt) = strip("ksmserver-logout-greeter")?;
+    let (_, file_window) = strip("xdg-desktop-portal-kde")?;
     Ok(Parts {
         usr,
         etc,
@@ -301,6 +295,7 @@ pub fn parts() -> Result<Parts> {
             strip("ksplashqml")?,
             strip("sddm-greeter")?,
             ("logout-prompt", logout_prompt),
+            ("file-window", file_window),
         ],
         others: [
             "dolphin",
@@ -321,7 +316,7 @@ const MIME_TYPES: &str = "mime-types.xml";
 
 /// Builds everything here, and says what of it images need.
 pub fn contents() -> Result<prebuilt::Contents> {
-    let place = build(None)?;
+    let place = build(None)?.place;
     let shared = SHARED.iter().map(|name| format!("root/usr/share/{name}"));
     let mut files: Vec<_> = shared.filter(|path| place.join(path).exists()).collect();
     files.push(format!("root/usr/{KEYS}"));
@@ -352,9 +347,8 @@ struct Build {
     keys: BTreeMap<&'static str, String>,
 }
 
-/// Builds and installs all packages, or those up to `last`. Returns the directory with
-/// everything.
-fn build(last: Option<&str>) -> Result<PathBuf> {
+/// Builds and installs all packages of the desktop, or those up to `last`.
+fn build(last: Option<&str>) -> Result<Build> {
     let end = PACKAGES
         .iter()
         .position(|package| Some(package.name) == last);
@@ -365,16 +359,17 @@ fn build(last: Option<&str>) -> Result<PathBuf> {
     // Beside the Qt that it was built with.
     let place = tools.qt.with_file_name("kde");
     let tree = place.join("root");
+    let patches = root().join("user/kde/patches");
     let mut keys = BTreeMap::new();
     // The tools for this computer have one of KWin's, so its sources are always needed.
     let kwin = PACKAGES[packages.len()..]
         .iter()
         .filter(|package| package.name == "kwin");
     for package in packages.iter().chain(kwin).chain(SOURCES) {
-        keys.insert(package.name, source(&sources, package)?);
+        keys.insert(package.name, source(&sources, &patches, package)?);
     }
     let all_keys: String = keys.values().map(String::as_str).collect();
-    let settings = settings(&tools, &place, &glue);
+    let settings = settings(&tools, &place, &tree, &glue);
     let mut build = Build {
         tools,
         sources,
@@ -436,7 +431,7 @@ fn build(last: Option<&str>) -> Result<PathBuf> {
                 .tools
                 .install(&build.place.join(package), &build.tree)?;
         }
-        return Ok(build.place);
+        return Ok(build);
     }
 
     build.host_tools()?;
@@ -466,13 +461,14 @@ fn build(last: Option<&str>) -> Result<PathBuf> {
         build.package(package, SHELL, &[find.as_str(), &all_keys].concat())?;
     }
     fs::write(done, state)?;
-    Ok(build.place)
+    Ok(build)
 }
 
-/// What CMake has to know for every package, without the `-D`.
-fn settings(tools: &Tools, place: &Path, glue: &Path) -> Vec<String> {
+/// What CMake has to know for every package, without the `-D`. `place` has the programs for
+/// this computer.
+fn settings(tools: &Tools, place: &Path, tree: &Path, glue: &Path) -> Vec<String> {
     let mut settings: Vec<_> = SETTINGS.iter().map(|&setting| setting.to_owned()).collect();
-    let prefixes = format!("{};{}", place.join("root/usr").display(), glue.display());
+    let prefixes = format!("{};{}", tree.join("usr").display(), glue.display());
     for name in [
         "CMAKE_PREFIX_PATH",
         "CMAKE_FIND_ROOT_PATH",
@@ -628,12 +624,9 @@ fn describe_wayland(tools: &Tools, directory: &Path) -> Result<()> {
 /// Downloads a package and changes what its patch says, unless that's done. Returns what
 /// tells this version of it from others. Another patch only gives the files that it
 /// changes a new time.
-fn source(sources: &Path, package: &Package) -> Result<String> {
+fn source(sources: &Path, patches: &Path, package: &Package) -> Result<String> {
     let name = package.name;
-    let patch = root()
-        .join("user/kde/patches")
-        .join(name)
-        .with_extension("patch");
+    let patch = patches.join(name).with_extension("patch");
     let key = package.sha256.to_owned();
     let directory = sources.join(name);
     let done = sources.join(format!("{name}.done"));

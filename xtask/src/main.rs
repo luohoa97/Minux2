@@ -2593,7 +2593,7 @@ const TESTS: &[Test] = &[
             Point(320, 330),
             Pause(200),
             Point(330, 334),
-            Pixel(640, 335, 0xbb_dd_ef),
+            Pixel(600, 335, 0xbb_dd_ef),
             Button(true),
             Button(false),
             Konsole(133, 137, "> _"),
@@ -2624,6 +2624,53 @@ const TESTS: &[Test] = &[
             Button(false),
             Log("launcher: started systemsettings"),
             Pixel(420, 130, 0x3d_ae_e9),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // KDE's own window for files, for a program in the terminal. That only gets what is picked.
+    Test {
+        name: "kde-picker",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(800, 770, 0xcf_dd_ea),
+            // Konsole, from the menu, as above.
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pause(3000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pause(500),
+            Button(true),
+            Button(false),
+            Konsole(133, 137, "> _"),
+            Keys("m k d i r spc shift-d semicolon e c h o spc t w o spc shift-dot shift-d slash b"),
+            Keys("semicolon n a n o ret"),
+            Konsole(133, 137, " Write Out"),
+            Keys("o n e ctrl-o shift-d slash c ret"),
+            // The window starts in the directory, and has the name.
+            Pixel(700, 450, 0xff_ff_ff),
+            Pause(1000),
+            Keys("ret"),
+            Pixel(700, 450, 0x23_26_27),
+            // Another file, by its name in the same directory.
+            Keys("ctrl-r shift-d slash x ret"),
+            Pixel(700, 450, 0xff_ff_ff),
+            Pause(1000),
+            Keys("b ret"),
+            Pixel(700, 450, 0x23_26_27),
+            // The letter "t" of "onetwo", which is half from this file.
+            Pixel(163, 167, 0xec_ec_ec),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2776,6 +2823,114 @@ const TESTS: &[Test] = &[
             Konsole(133, 139, "\n0\n"),
             Keys("l s spc dot l o c a l slash s t a t e ret"),
             Konsole(133, 139, "\nhome-icon-made\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // KDE's own programs from their hatpaks. A double click hands them that one file, and for one
+    // that nothing opens, KDE asks.
+    Test {
+        name: "kde-programs",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["kcalc", "kate", "gwenview"],
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The terminal, in the start menu below "System".
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xae_d5_eb),
+            Button(true),
+            Button(false),
+            Konsole(133, 137, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash k c a l c dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Type kcalc to start it"),
+            Keys(
+                "c l e a r semicolon spc h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash k a t e dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Type kate to start it"),
+            Keys(
+                "c l e a r semicolon spc h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash g w e n v i e w dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Type gwenview to start it"),
+            Keys("c l e a r semicolon spc k c a l c ret"),
+            Pixel(400, 624, 0xef_f0_f1),
+            Keys("6 asterisk 7 ret"),
+            Pause(1000),
+            Keys("ctrl-q"),
+            Konsole(133, 137, "> _"),
+            Keys(
+                "c l e a r semicolon spc e c h o spc h i spc shift-dot spc shift-d e s k t o p slash 6 7 dot t x t semicolon spc c p spc slash u s r slash s h a r e slash n e t s u r f slash n e t s u r f dot p n g spc shift-d e s k t o p slash p dot p n g ret",
+            ),
+            // Plasma looks for new files about once a second.
+            Pause(4000),
+            // The new text, on the desktop beside the terminal.
+            Point(57, 40),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started kate"),
+            Pixel(640, 500, 0xff_ff_ff),
+            Pause(1000),
+            Keys("o h spc ctrl-s"),
+            Pause(2000),
+            Keys("ctrl-q"),
+            Log("launcher: kate ended"),
+            Point(640, 600),
+            Button(true),
+            Button(false),
+            Keys(
+                "c l e a r semicolon spc c a t spc shift-d e s k t o p slash 6 7 dot t x t semicolon spc r m spc shift-d e s k t o p slash 6 7 dot t x t semicolon spc p r i n t f spc apostrophe backslash 0 apostrophe spc shift-dot spc shift-d e s k t o p slash a dot z z z ret",
+            ),
+            Konsole(133, 137, "oh hi\n"),
+            Pause(4000),
+            // KDE's own question for what nobody opens.
+            Point(57, 40),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Pixel(640, 400, 0xff_ff_ff),
+            Keys("esc"),
+            Pixel(640, 400, 0x23_26_27),
+            // Dolphin, and in there the desktop with the picture, which comes second.
+            Point(139, 769),
+            Button(true),
+            Button(false),
+            Log("launcher: started dolphin"),
+            Pixel(700, 400, 0xff_ff_ff),
+            Pause(3000),
+            Point(315, 249),
+            Button(true),
+            Button(false),
+            Pause(4000),
+            Point(628, 220),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started gwenview"),
+            // NetSurf's logo.
+            Pixel(500, 360, 0x3f_6e_ff),
             Quit,
         ],
         ..Test::AS_RUN
@@ -5578,6 +5733,21 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // Programs don't even try to write to a disk that says it's full.
+    Test {
+        name: "free-space",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("test (stat -f -c %a .) -gt 1000; and echo (math 40 + 2) is room\r"),
+            Serial("42 is room\r\n"),
+            Type("test (stat -f -c %b /etc) = (stat -f -c %b ~); and echo (math 40 + 3) is it\r"),
+            Serial("43 is it\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // If this fails, change `user/init/weston.services` in the same way as init's list.
     Test {
         name: "default-services",
@@ -6414,7 +6584,7 @@ fn start(
 /// QEMU's name for a window that the GPU of this computer draws to.
 fn shared_window(has_desktop: bool) -> Result<&'static str> {
     if !has_desktop {
-        return Err("--gpu only works with Weston's or labwc's desktop".into());
+        return Err("--gpu only works with the desktops of Weston, labwc and KDE".into());
     }
     if !can_open_windows() {
         return Err("--gpu needs a window, and this terminal can't open any".into());
@@ -8148,12 +8318,8 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
     Ok(all)
 }
 
-/// KDE's desktop. Finished builds don't have the sources of KDE, but `kde.rs` looks for the
-/// pointers in there. They are in `user/kde/files` too, so an empty directory is enough.
-/// Changing `kde.rs` instead means a new build, so that waits for the next one.
+/// KDE's desktop, without the programs that a finished build from before them doesn't have.
 fn kde_parts() -> Result<lxqt::Parts> {
-    let pointers = root().join("target/kde/breeze/cursors/Breeze/Breeze");
-    fs::create_dir_all(pointers)?;
     let mut parts = kde::parts()?;
     let left_out = prebuilt::left_out();
     if !left_out.is_empty() {

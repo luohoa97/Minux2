@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Portal
+Exec=xdg-desktop-portal-kde
+NoDisplay=true
+Icon=kde

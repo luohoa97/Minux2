@@ -1,0 +1,12 @@
+--- a/src/view/kateviewaccessible.h
++++ b/src/view/kateviewaccessible.h
+@@ -378,7 +378,8 @@
+  * Factory-function used to create \a KateViewAccessible instances for KateViewInternal
+  * to make the KateViewInternal accessible.
+  */
+-QAccessibleInterface *accessibleInterfaceFactory(const QString &key, QObject *object)
++// KIO has a function of the same name.
++static QAccessibleInterface *accessibleInterfaceFactory(const QString &key, QObject *object)
+ {
+     Q_UNUSED(key)
+     // if (key == QLatin1String("KateViewInternal"))

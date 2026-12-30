@@ -1,0 +1,12 @@
+# Colors as each camera, screen and printer means them, for KDE's Gwenview.
+version = "2.19.1"
+license = "MIT"
+license-files = ["LICENSE"]
+
+[source]
+urls = ["http://archive.ubuntu.com/ubuntu/pool/main/l/lcms2/lcms2_{version}.orig.tar.gz"]
+sha256 = "bfc54f7bab59fbc921012014a8032e4cba4abd46db47d46b76416a8c0b2815c8"
+
+[build]
+with = "configure"
+options = ["--disable-shared", "--without-jpeg", "--without-tiff"]

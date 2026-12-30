@@ -1615,6 +1615,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "build-c",
+ "bus-core",
  "cairo",
  "fontconfig",
  "libwayland",
@@ -1629,6 +1630,9 @@ dependencies = [
 [[package]]
 name = "picker-core"
 version = "0.1.0"
+dependencies = [
+ "bus-core",
+]
 
 [[package]]
 name = "pin-project-lite"

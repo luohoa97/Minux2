@@ -43,7 +43,6 @@ env XDG_CONFIG_DIRS ~/.config/plasma/kdedefaults:/etc/xdg
 env XDG_CONFIG_HOME ~/.config/plasma
 env XDG_DATA_DIRS /usr/share
 env LANG C.UTF-8
-env KWIN_COMPOSE Q
 # It asks for this name, and here it is called after the service.
 env KWIN_FORCE_OWN_QPA 1
 env XCURSOR_THEME breeze_cursors
@@ -55,6 +54,7 @@ endpoint
 log
 pool
 calls gpu
+gpu gpu
 directory /usr/share read
 # KDE looks whether KRunner is there before it calls it. KWin can start nothing.
 directory /usr/bin read
@@ -354,7 +354,7 @@ keep answering-slowly
 
 service files
 program files
-frames 9000
+frames 11000
 use disk disk
 use disk-2 disk-2
 log
@@ -435,23 +435,67 @@ endpoint
 pool
 keep answering
 
+# Gives programs the files that the user picks. KDE draws the window, see `file-window`.
 service picker
 program picker
 frames 1600
-use compositor compositor
+use bus bus
 use files files
 use memory memory
-env XDG_RUNTIME_DIR /var/run
 user
 space
 memory 64
 endpoint
 log
 directory ~ write
-directory /usr/share/fonts read
-directory /etc/fonts read
 pool
+bus talk org.freedesktop.impl.portal.desktop.kde
 keep answering-slowly
+
+# KDE's own window for files. It sees all of them, but can't change any, and it only tells the
+# picker which one it is.
+service file-window
+program file-window
+frames 40000
+use compositor compositor
+use bus bus
+use files files
+use memory memory
+user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+# What it remembers, such as the size of the window, is its own.
+env XDG_CONFIG_HOME ~/.config/file-window
+env XDG_CACHE_HOME ~/.cache/file-window
+env XDG_DATA_HOME ~/.local/file-window/share
+env XDG_STATE_HOME ~/.local/file-window/state
+env QT_LOGGING_RULES kf.svg*.warning=false
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
+env LOG_NAME file-window
+window
+space
+memory 256
+pool
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+directory ~ read
+directory ~/.config/file-window write
+directory ~/.cache/file-window write
+directory ~/.local/file-window write
+directory /var/tmp write
+bus own org.freedesktop.impl.portal.desktop.kde
+keep running
 
 service permissions
 program give-permission
@@ -566,7 +610,7 @@ keep running
 service home
 program files
 argument 1
-frames 9000
+frames 11000
 use files files
 use accounts accounts
 user

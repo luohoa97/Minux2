@@ -82,6 +82,8 @@ const MAX_ASKED: usize = 4096;
 /// Tells such a program where the directories of the user's are that it got. Its own is
 /// `HOME`.
 const USER_HOME: &str = "USER_HOME";
+/// Where Qt, GTK and others look for icons and such. An installed program has its own.
+const DATA: &str = "XDG_DATA_DIRS";
 
 /// How many frames such a program can take in all: a quarter of what there is.
 fn limit_of_unknown() -> Result<u64, i32> {
@@ -1004,13 +1006,25 @@ fn start_in(
         }
         None => None,
     };
-    let is_other =
-        |name: &str| name == "PWD" || name == USER_HOME || name == "HOME" && home.is_some();
+    let hatpak = command
+        .unknown
+        .as_ref()
+        .and_then(|unknown| unknown.hatpak.as_ref());
+    let is_other = |name: &str| {
+        name == "PWD"
+            || name == USER_HOME
+            || name == "HOME" && home.is_some()
+            || name == DATA && hatpak.is_some()
+    };
     for (name, value) in variables.filter(|(name, _)| !is_other(name)) {
         fits = fits.and(page.variable(name, value));
     }
     if let Some(home) = &home {
         fits = fits.and(page.variable("HOME", home));
+    }
+    if hatpak.is_some() {
+        let own = [Hatpak::APP, "/share:/usr/share"].concat();
+        fits = fits.and(page.variable(DATA, &own));
     }
     fits = fits.and(page.variable("PWD", current));
     if command.unknown.is_some()
