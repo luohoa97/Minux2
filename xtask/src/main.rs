@@ -274,6 +274,8 @@ struct Test {
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
     cxx_test: bool,
+    /// Adds a program that uses shared libraries, and those.
+    library_test: bool,
     /// Adds the programs that test the bus.
     bus_test: bool,
     /// Adds the programs that try what Plasma could do on the bus.
@@ -333,6 +335,7 @@ impl Test {
         own_hatpaks: &[],
         services: None,
         cxx_test: false,
+        library_test: false,
         bus_test: false,
         plasma_bus: false,
         qt_test: false,
@@ -3354,6 +3357,19 @@ const TESTS: &[Test] = &[
             Serial("~\x1b[m\x1b[m> "),
             Type("cxx-test\r"),
             Serial("the end\r\n-global\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "libraries",
+        options: HEADLESS_OPTIONS,
+        library_test: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("library-test\r"),
+            Serial("the end\r\n-first\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -7292,6 +7308,18 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
                 sysroot::cxx_test()?,
                 "user/cxx/test/cxx-test.needs",
             )?;
+        }
+        if test.library_test {
+            let (program, libraries) = sysroot::library_test()?;
+            let needs = "user/libc/test/libraries/library-test.needs";
+            add_program("library-test", program, needs)?;
+            for library in libraries {
+                let name = library.file_name().expect("it's a file");
+                usr.push(Entry {
+                    path: format!("lib/{}", name.to_string_lossy()),
+                    contents: Some(fs::read(&library)?),
+                });
+            }
         }
         if let Some(desktop) = &desktop {
             desktop.add_to_usr(&mut usr)?;
