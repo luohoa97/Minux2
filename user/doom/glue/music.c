@@ -84,7 +84,7 @@ void minux_music_update(void) {
     if (!plays()) {
         return;
     }
-    int room = minux_sound_room(MINUX_MUSIC), count = 0;
+    int room = doom_sound_room(MINUX_MUSIC), count = 0;
     while (count < room && plays()) {
         /* Until the next note, or as much as there is room for. */
         uint64_t next = OPL_Queue_Peek(queue);
@@ -108,13 +108,13 @@ void minux_music_update(void) {
             callback(data);
         }
     }
-    minux_sound_play(MINUX_MUSIC, samples, count);
+    doom_sound_play(MINUX_MUSIC, samples, count);
 }
 
 /* Doom looks for the module under this name. */
 static boolean start(void) {
     /* Without sound there is no need to read any songs. */
-    if (!minux_sound_start()) {
+    if (!doom_sound_start()) {
         return false;
     }
     DG_music_module = minux_opl_music;

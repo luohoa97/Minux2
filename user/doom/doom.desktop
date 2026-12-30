@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Doom
+GenericName=Game
+Comment=Hell, but in 1993
+Exec=doom
+Categories=Game;ActionGame;
