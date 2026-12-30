@@ -87,10 +87,15 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("plasmashell", "plasma-workspace"),
     ("konsole", KONSOLE),
     ("ksmserver-logout-greeter", "plasma-workspace"),
+    ("knewstuff-dialog6", "knewstuff-dialog"),
+    ("krunner", "krunner"),
+    ("ksplashqml", "ksplash"),
     ("dolphin", "dolphin"),
     ("sddm-greeter", "sddm"),
     ("xdg-desktop-portal-kde", "xdg-desktop-portal-kde"),
     ("kwin_wayland", "kwin"),
+    ("plasma-emojier", "plasma-emojier"),
+    ("kmenuedit", "kmenuedit"),
     ("systemsettings", "systemsettings"),
 ];
 
@@ -113,6 +118,16 @@ pub fn bus_lines(service: &str) -> Result<String> {
     Ok(all.map(|line| format!("bus {line}\n")).collect())
 }
 
+/// The emoji for the emoji picker, and for names and messages with some. Its license is in
+/// `share/fonts/noto/OFL.txt`.
+const EMOJI: &str =
+    "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/NotoColorEmoji.ttf";
+const EMOJI_SHA256: &str = "72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b";
+
+/// The keys for KRunner. Those of other programs aren't here, because KWin can't start any: the
+/// launcher waits for it. KRunner always runs.
+const KEYS: &str = "share/kglobalaccel/org.kde.krunner.desktop";
+
 /// What programs read from `/usr/share`. The rest is for building other programs.
 const SHARED: &[&str] = &[
     "applications",
@@ -126,6 +141,8 @@ const SHARED: &[&str] = &[
     "kio",
     "kwin",
     "knotifications6",
+    // What there is to download, and where from.
+    "knsrcfiles",
     "konsole",
     "plasma",
     "sddm",
@@ -195,6 +212,14 @@ pub fn parts() -> Result<Parts> {
         Ok((name, stripped))
     };
     let mut usr = Vec::new();
+    usr.push(Entry {
+        path: "share/kglobalaccel".to_owned(),
+        contents: None,
+    });
+    usr.push(Entry {
+        path: KEYS.to_owned(),
+        contents: Some(fs::read(prefix.join(KEYS))?),
+    });
     for &name in SHARED {
         let directory = prefix.join("share").join(name);
         if directory.exists() {
@@ -251,6 +276,11 @@ pub fn parts() -> Result<Parts> {
     ));
     // KDE's settings that differ from what its programs do without any.
     replace(&mut usr, entries(&ours.join("files/usr"))?);
+    let emoji = crate::download(&root().join("target/noto-emoji-2.051"), EMOJI, EMOJI_SHA256)?;
+    usr.push(Entry {
+        path: "share/fonts/noto/NotoColorEmoji.ttf".to_owned(),
+        contents: Some(fs::read(emoji.join("font.ttf"))?),
+    });
     replace(&mut etc, below("etc/", entries(&ours.join("files/etc"))?));
     // Files that load with the kernel have short names.
     let (_, logout_prompt) = strip("ksmserver-logout-greeter")?;
@@ -261,11 +291,23 @@ pub fn parts() -> Result<Parts> {
         programs: vec![
             strip("kwin_wayland")?,
             strip("plasmashell")?,
+            strip("krunner")?,
+            strip("ksplashqml")?,
             strip("sddm-greeter")?,
             ("logout-prompt", logout_prompt),
             ("file-window", file_window),
         ],
-        others: vec![strip("dolphin")?, strip(KONSOLE)?, strip("systemsettings")?],
+        others: [
+            "dolphin",
+            KONSOLE,
+            "knewstuff-dialog6",
+            "plasma-emojier",
+            "kmenuedit",
+            "systemsettings",
+        ]
+        .into_iter()
+        .map(strip)
+        .collect::<Result<_>>()?,
     })
 }
 
@@ -277,6 +319,7 @@ pub fn contents() -> Result<prebuilt::Contents> {
     let place = build(None)?.place;
     let shared = SHARED.iter().map(|name| format!("root/usr/share/{name}"));
     let mut files: Vec<_> = shared.filter(|path| place.join(path).exists()).collect();
+    files.push(format!("root/usr/{KEYS}"));
     files.extend(["root/usr/lib/qml", "root/etc/xdg/menus", MIME_TYPES].map(str::to_owned));
     let programs = PROGRAMS
         .iter()

@@ -93,8 +93,10 @@ const TWO_FISHES: &str = "exit argument=14";
 /// At the serial port, with internet.
 const ONE_SERIAL: &str = "exit argument=38";
 
-/// How much memory people get.
-const MEMORY: &str = "2G";
+/// How much memory people get, if they don't say.
+const MEMORY: &str = "4G";
+/// The same for tests of smaller systems.
+const SMALLER_MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
 const TEST_MEMORY: &str = "136M";
 /// The time zone in tests, whatever this computer has. It's Sydney's.
@@ -3061,6 +3063,57 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Log("init: bob is logged in"),
             Pixel(800, 770, 0xcf_dd_ea),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // The parts of Plasma that search, and what comes before the desktop.
+    Test {
+        name: "kde-parts",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        network: Wire::Fake,
+        trusts_fake: true,
+        services: Some(kde::SERVICES),
+        hatpaks: true,
+        steps: &[
+            // KDE's own splash screen, until the desktop is there.
+            Pixel(680, 371, 0xef_f0_f1),
+            Pixel(640, 460, 0xa8_cb_da),
+            Pixel(800, 770, 0xcf_dd_ea),
+            // The start menu finds programs, and starts them.
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Keys("k o n s o l e"),
+            Pause(6000),
+            Keys("ret"),
+            Log("launcher: started konsole"),
+            Konsole(133, 137, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Installed jump 1. Type jump to start it"),
+            Keys("e x i t ret"),
+            Log("launcher: konsole ended"),
+            // One that the user installed, too.
+            Pause(5000),
+            Button(true),
+            Button(false),
+            Pause(4000),
+            Keys("j u m p"),
+            Pause(6000),
+            Keys("ret"),
+            Log("launcher: started jump"),
+            // KRunner.
+            Keys("alt-spc"),
+            Pause(4000),
+            Keys("d o l p h i n"),
+            Pause(6000),
+            Keys("ret"),
+            Log("launcher: started dolphin"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -7120,7 +7173,8 @@ fn boot_test(
     }
     let socket = control_socket(iso);
     let memory = match test.own_programs() {
-        _ if test.as_run => MEMORY,
+        _ if test.services == Some(kde::SERVICES) => MEMORY,
+        _ if test.as_run => SMALLER_MEMORY,
         // A program outside `/usr/bin` gets only a quarter of it.
         _ if test.hatpaks => WESTON_MEMORY,
         _ if [ONE_DESKTOP, FRAGILE_DESKTOP, TWO_FISHES].contains(&test.options) => WESTON_MEMORY,
@@ -8614,6 +8668,8 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
     // Python packages are those too.
     if url.ends_with(".zip") || url.ends_with(".whl") {
         ZipArchive::new(fs::File::open(&archive)?)?.extract(dir)?;
+    } else if url.ends_with(".ttf") {
+        fs::copy(&archive, dir.join("font.ttf"))?;
     } else {
         check(
             Command::new("tar")

@@ -16,7 +16,7 @@ cargo xtask run --gpu # programs can draw on your GPU, see below
 cargo xtask run lxqt # with LXQt instead of Weston, see below
 cargo xtask run kde # with KDE's Plasma and Dolphin, see below
 cargo xtask run kde --no-build # never compiles KDE: with the last finished build of it, and everything else from here
-cargo xtask run kde --with ~/Downloads/program --memory 4 # adds a finished program, from a directory with `bin` and `share` as in a hatpak, and gives Minux 4 GB instead of 2
+cargo xtask run kde --with ~/Downloads/program --memory 8 # adds a finished program, from a directory with `bin` and `share` as in a hatpak, and gives Minux 8 GB instead of 4
 cargo xtask run gtk  # LXQt with programs from GNOME, see below
 cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston

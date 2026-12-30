@@ -35,5 +35,19 @@ int tls_connect_socket(struct tls *tls, int socket, const char *name);
 ssize_t tls_read(struct tls *tls, void *to, size_t size);
 ssize_t tls_write(struct tls *tls, const void *from, size_t size);
 int tls_close(struct tls *tls);
+
+/* For a program that moves the encrypted bytes itself and can't wait for them, such as Qt. The
+   two functions return how many bytes they moved, 0 at the end, -1 if the connection broke, or
+   one of these if it has to try again later. After this, `tls_handshake`, `tls_read` and
+   `tls_write` return them too, instead of waiting. Then call them again with the same
+   arguments. */
+#define TLS_WANT_POLLIN -2
+#define TLS_WANT_POLLOUT -3
+typedef ssize_t (*tls_read_cb)(struct tls *tls, void *to, size_t size, void *argument);
+typedef ssize_t (*tls_write_cb)(struct tls *tls, const void *from, size_t size, void *argument);
+int tls_connect_cbs(struct tls *tls, tls_read_cb read, tls_write_cb write, void *argument,
+                    const char *name);
+/* Has to return 0 before anything else is sent or read. */
+int tls_handshake(struct tls *tls);
 void tls_free(struct tls *tls);
 const char *tls_error(struct tls *tls);

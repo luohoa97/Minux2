@@ -6,6 +6,7 @@
 
 pub mod registry;
 mod secure;
+mod store;
 
 use secure::Secure;
 pub use secure::authority;
@@ -502,6 +503,13 @@ impl Visitor {
             let length = body.len() + if is_cut { 100 } else { 0 };
             let head = format!(
                 "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+            );
+            return [head.into_bytes(), body].concat();
+        }
+        if let Some((kind, body)) = store::answer(host, path) {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
             );
             return [head.into_bytes(), body].concat();
         }
