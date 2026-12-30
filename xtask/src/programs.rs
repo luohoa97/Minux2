@@ -1,5 +1,5 @@
 //! Builds the everyday programs of the desktop: real ones that others wrote, with the Qt
-//! from [`qt`].
+//! from [`qt`], and our window that installs more of them.
 //!
 //! All of them take the same steps. Whatever is different about one is in its line of the
 //! tables here, and in `user/programs/NAME`: what we change in `minux.patch`, and what it
@@ -15,7 +15,8 @@ use std::{
 
 struct Package {
     name: &'static str,
-    /// Where its release is. All of them have the same file.
+    /// Where its release is. All of them have the same file. Ours has none, because its source
+    /// is in `user/programs/NAME`.
     sources: &'static [&'static str],
     sha256: &'static str,
     /// The directory in the archive that has its `CMakeLists.txt`.
@@ -65,6 +66,13 @@ const LIBRARIES: &[Package] = &[
 
 /// Each has the name of its command.
 const PROGRAMS: &[Package] = &[
+    Package {
+        name: "install-hatpak",
+        sources: &[],
+        sha256: "",
+        directory: "",
+        settings: &["-DMINUX_FIND=GuiPrivate;Svg"],
+    },
     Package {
         name: "featherpad",
         sources: &["https://github.com/tsujan/FeatherPad/archive/refs/tags/V1.6.4.tar.gz"],
@@ -214,6 +222,9 @@ fn install(
 
 /// Downloads a release once, and changes what our patch says.
 fn source(package: &Package) -> Result<PathBuf> {
+    if package.sources.is_empty() {
+        return Ok(ours(package.name));
+    }
     let patch = ours(package.name).join("minux.patch");
     // Some need no changes.
     let changes = match patch.exists() {

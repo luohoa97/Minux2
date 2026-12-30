@@ -1896,6 +1896,64 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // A double click on a `.hatpak` shows what it is, and Enter installs and opens it. One that
+    // is damaged gets no further.
+    Test {
+        name: "lxqt-install",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "c d spc shift-d e s k t o p semicolon spc c u r l spc minus s spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash d a m a g e d dot h a t p a k spc shift-dot spc a dot h a t p a k semicolon spc c u r l spc minus s spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k spc shift-dot spc b dot h a t p a k ret",
+            ),
+            // The home folder comes after both.
+            Pixel(58, 270, 0x3d_ae_e9),
+            Point(69, 45),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started install-hatpak"),
+            // The window, and then what it says.
+            Pixel(600, 480, 0xef_ef_ef),
+            Pixel(508, 303, 0x00_00_00),
+            Keys("esc"),
+            Log("launcher: install-hatpak ended"),
+            Point(69, 155),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started install-hatpak"),
+            // The border of the button.
+            Pixel(813, 489, 0x5a_9e_e6),
+            Keys("ret"),
+            // It says that it's done, and the button is now for opening it.
+            Pixel(507, 447, 0x00_00_00),
+            Pixel(813, 489, 0x5a_9e_e6),
+            Keys("ret"),
+            Log("launcher: started jump"),
+            Log("launcher: install-hatpak ended"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     Test {
         name: "lxqt-hatpak",
         options: WESTON_OPTIONS,
@@ -2437,7 +2495,11 @@ const TESTS: &[Test] = &[
             Type("\r"),
             Serial("Installed nothing\r\n"),
             // The other way, from a file.
-            Type("curl -sO https://example.com/hop-1.hatpak; hatpak install hop-1.hatpak\r"),
+            Type("curl -sO https://example.com/hop-1.hatpak; hatpak show hop-1.hatpak\r"),
+            Serial("name\thop\r\ntitle\thop\r\nversion\t1\r\nsummary\tHops around\r\nkey\t"),
+            Serial("claims\thttps://example.com/programs\r\nstate\tnew\r\n"),
+            Serial("opens\tin a terminal\r\n"),
+            Type("hatpak install hop-1.hatpak\r"),
             Serial("From hop-1.hatpak\r\n"),
             Type("y\r"),
             Serial("Installed hop 1. Type hop to start it\r\n"),
