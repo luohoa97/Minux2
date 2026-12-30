@@ -40,9 +40,21 @@ pub enum Task {
         /// everything else from here
         #[arg(long)]
         no_build: bool,
+        /// Build nothing at all: start what is on the disk from the last time, or what
+        /// `system update` put there
+        #[arg(long, conflicts_with = "no_build")]
+        installed: bool,
     },
     /// Make the container images that distros start from
     Base,
+    /// Make a container image of a whole desktop, for `system update`. GitHub does this
+    Pack {
+        #[arg(value_enum)]
+        desktop: Desktop,
+        /// Where it goes
+        #[arg(value_name = "FILE.tar", value_hint = ValueHint::FilePath)]
+        file: PathBuf,
+    },
     /// Make the disk of a distro, and print where it is
     Image {
         /// The file that `podman save` wrote
@@ -63,6 +75,9 @@ pub enum Task {
         /// The private key
         #[arg(value_hint = ValueHint::FilePath)]
         key: PathBuf,
+        /// Write an image for a registry, with the signature and the public key inside
+        #[arg(long, value_name = "FILE.tar", value_hint = ValueHint::FilePath)]
+        to: Option<PathBuf>,
     },
     /// Build GTK 4 and the programs that use it, and print where they are
     Gtk,
@@ -222,6 +237,12 @@ pub enum Mode {
     Qt,
 }
 
+/// Those that can be whole images.
+#[derive(Clone, Copy, Debug, PartialEq, ValueEnum)]
+pub enum Desktop {
+    Kde,
+}
+
 impl What {
     fn parse(text: &str) -> Option<Self> {
         match Mode::from_str(text, false) {
@@ -345,6 +366,7 @@ mod tests {
             what: What::Mode(mode),
             gpu: false,
             no_build: false,
+            installed: false,
         };
         let test = |name: &str| Task::Test { name: name.into() };
         for (line, task, cores) in [
@@ -367,12 +389,14 @@ mod tests {
             what: image,
             gpu: true,
             no_build: false,
+            installed: false,
         };
         assert_eq!(read("run a/b.tar --gpu").unwrap().task, task);
         let task = Task::Run {
             what: What::Mode(Mode::Kde),
             gpu: false,
             no_build: true,
+            installed: false,
         };
         assert_eq!(read("run kde --no-build").unwrap().task, task);
     }
