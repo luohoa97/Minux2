@@ -20,9 +20,15 @@ static PROMPT: AtomicU64 = AtomicU64::new(0);
 /// Lets programs connect, with the rights from the argument. `endpoint` is this program's own.
 pub fn allow(endpoint: u64, argument: u64) -> Result<(), Error> {
     connections::allow(endpoint, argument & 0xffff, [0; 2])?;
-    PROMPT.store(argument >> 16 & 0xffff, Relaxed);
+    let_ask(argument >> 16 & 0xffff);
     RIGHTS.store((argument >> 32) as u32, Relaxed);
     Ok(())
+}
+
+/// Says which program asks the user about permissions, by its badge. For compositors whose
+/// argument says something else about the other programs, as Weston's does.
+pub fn let_ask(badge: u64) {
+    PROMPT.store(badge, Relaxed);
 }
 
 /// The rights of the program at the other end of a socket.
