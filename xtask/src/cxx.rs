@@ -44,7 +44,7 @@ pub fn add(sysroot: &Path) -> Result<()> {
     let built = root().join("target/cxx");
     let stable = built.join("sysroot");
     for name in ["etc", "include"] {
-        qt::update(&sysroot.join(name), &stable.join(name))?;
+        qt::update_sysroot(&sysroot.join(name), &stable.join(name))?;
     }
     let archive = built.join("libc++.a");
     build(&source, &stable.join("etc"), &built, &archive)?;

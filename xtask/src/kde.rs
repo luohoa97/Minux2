@@ -230,8 +230,8 @@ fn build() -> Result<PathBuf> {
     ]
     .concat()
     .into_bytes();
-    for directory in [&glue, &root().join("user/kde/tools")] {
-        for entry in entries(directory)? {
+    for directory in ["glue", "patches", "tools"] {
+        for entry in entries(&root().join("user/kde").join(directory))? {
             parts.extend(entry.path.into_bytes());
             parts.extend(entry.contents.unwrap_or_default());
         }
@@ -434,24 +434,24 @@ fn describe_wayland(tools: &Tools, directory: &Path) -> Result<()> {
 }
 
 /// Downloads a package and changes what its patch says, unless that's done. Returns what
-/// tells this version of it from others.
+/// tells this version of it from others. Another patch only gives the files that it
+/// changes a new time.
 fn source(sources: &Path, package: &Package) -> Result<String> {
     let name = package.name;
     let patch = root()
         .join("user/kde/patches")
         .join(name)
         .with_extension("patch");
-    let change = if patch.exists() {
-        fs::read(&patch)?
-    } else {
-        Vec::new()
-    };
-    let key = hash_of(&[package.sha256.as_bytes(), &change].concat());
+    let key = package.sha256.to_owned();
     let directory = sources.join(name);
     let done = sources.join(format!("{name}.done"));
-    if fs::read_to_string(&done).is_ok_and(|old| old == key) {
+    let applied = sources.join(format!("{name}.applied"));
+    if fs::read_to_string(&done).is_ok_and(|old| old == key)
+        && qt::update_patch(&applied, &patch, &directory)?
+    {
         return Ok(key);
     }
+    forget(&applied)?;
     println!("Downloading {name}");
     let new = sources.join("new");
     for old in [&directory, &new] {
@@ -473,6 +473,9 @@ fn source(sources: &Path, package: &Package) -> Result<String> {
     }
     if patch.exists() {
         qt::apply(&patch, &directory)?;
+        fs::copy(&patch, &applied)?;
+    } else {
+        fs::write(&applied, "")?;
     }
     fs::write(done, &key)?;
     Ok(key)

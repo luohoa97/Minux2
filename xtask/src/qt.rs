@@ -234,7 +234,7 @@ pub fn sysroot() -> Result<PathBuf> {
     let sysroot = directory().join("sysroot");
     let new = sysroot::make()?;
     libraries::add(&new)?;
-    update(&new, &sysroot)?;
+    update_sysroot(&new, &sysroot)?;
     Ok(sysroot)
 }
 
@@ -256,13 +256,18 @@ pub fn tools() -> Result<Tools> {
     tools.qt = place.join("minux");
     tools.host = place.join("host");
 
-    if !tools.host.join("built").exists() {
+    // Our changes are in these too.
+    let patch = fs::read(root().join("user/qt/minux.patch"))?;
+    let built = tools.host.join("built");
+    if !fs::read(&built).is_ok_and(|old| old == patch) {
         println!("Building Qt's own tools, which takes a few minutes the first time");
-        let mut command = tools.cmake(&source, &tools.host);
-        command.args(SETTINGS).args(HOST_SETTINGS);
-        quietly(&mut command, &tools.host.join("configure.log"))?;
+        if !built.exists() {
+            let mut command = tools.cmake(&source, &tools.host);
+            command.args(SETTINGS).args(HOST_SETTINGS);
+            quietly(&mut command, &tools.host.join("configure.log"))?;
+        }
         tools.build(&tools.host, &["host_tools", "src/gui/all", "src/xml/all"])?;
-        fs::write(tools.host.join("built"), "")?;
+        fs::write(built, patch)?;
     }
     if !tools.qt.join("configured").exists() {
         println!("Building Qt for Minux, which takes some more");
@@ -509,11 +514,9 @@ fn build_scanner(programs: &Path) -> Result<()> {
 /// Downloads the pinned release once, and changes what `minux.patch` says.
 pub fn source(target: &Path) -> Result<PathBuf> {
     let patch = root().join("user/qt/minux.patch");
-    let hash = format!("{:x}", Sha256::digest(fs::read(&patch)?));
-    let dir = target.join(format!("qtbase-{VERSION}-{}", &hash[..8]));
+    let dir = target.join(format!("qtbase-{VERSION}"));
     let source = dir.join(format!("qtbase-{VERSION}"));
-    let done = dir.join("patched");
-    if done.exists() {
+    if update_patch(&dir.join("applied.patch"), &patch, &source)? {
         return Ok(source);
     }
     println!("Downloading Qt {VERSION}, about 65 MB");
@@ -523,16 +526,86 @@ pub fn source(target: &Path) -> Result<PathBuf> {
         SHA256,
     )?;
     apply(&patch, &source)?;
-    fs::write(done, "")?;
+    fs::copy(patch, dir.join("applied.patch"))?;
     Ok(source)
+}
+
+/// Changes files that were changed by an older version of a patch, of which `applied` is a
+/// copy, to what the one of today says. `patch` may be missing if there is none. Only what
+/// is another file afterwards gets a new time, so that Ninja compiles only what needs it.
+///
+/// Returns false if the sources have to be unpacked again, and then removes them.
+pub fn update_patch(applied: &Path, patch: &Path, directory: &Path) -> Result<bool> {
+    let read = |path: &Path| match path.exists() {
+        true => fs::read(path),
+        false => Ok(Vec::new()),
+    };
+    if !applied.exists() || !directory.exists() {
+        for old in [directory, applied.with_file_name("verified").as_path()] {
+            if old.is_dir() {
+                fs::remove_dir_all(old)?;
+            } else if old.exists() {
+                fs::remove_file(old)?;
+            }
+        }
+        return Ok(false);
+    }
+    let (old, new) = (read(applied)?, read(patch)?);
+    if old == new {
+        return Ok(true);
+    }
+    let mut before = Vec::new();
+    for name in changed_by(&old).union(&changed_by(&new)) {
+        let path = directory.join(name);
+        if path.exists() {
+            let time = fs::metadata(&path)?.modified()?;
+            before.push((fs::read(&path)?, time, path));
+        }
+    }
+    // Without this one, the next time starts from the beginning if this stops halfway.
+    let undo = applied.with_extension("undo");
+    fs::rename(applied, &undo)?;
+    if !old.is_empty() {
+        run_patch(&undo, directory, &["--reverse"])?;
+    }
+    if !new.is_empty() {
+        run_patch(patch, directory, &[])?;
+    }
+    for (contents, time, path) in before {
+        if path.exists() && fs::read(&path)? == contents {
+            let file = fs::File::options().write(true).open(path)?;
+            file.set_modified(time)?;
+        }
+    }
+    fs::remove_file(undo)?;
+    fs::write(applied, new)?;
+    Ok(true)
+}
+
+/// The files that a patch changes, makes or removes.
+fn changed_by(patch: &[u8]) -> BTreeSet<String> {
+    let text = String::from_utf8_lossy(patch);
+    let name = |line: &str| {
+        let name = line
+            .strip_prefix("--- a/")
+            .or_else(|| line.strip_prefix("+++ b/"))?;
+        // Behind a tab, there can be a time.
+        name.split('\t').next().map(str::to_owned)
+    };
+    text.lines().filter_map(name).collect()
 }
 
 /// Changes the files in a directory as the patch says.
 pub fn apply(patch: &Path, directory: &Path) -> Result<()> {
+    run_patch(patch, directory, &[])
+}
+
+fn run_patch(patch: &Path, directory: &Path, options: &[&str]) -> Result<()> {
     let mut command = Command::new("git");
     command
         .current_dir(directory)
         .args(["apply", "--whitespace=nowarn"])
+        .args(options)
         .arg(patch);
     if let Some(above) = directory.parent() {
         // It would take the paths as those of our repository.
@@ -542,9 +615,17 @@ pub fn apply(patch: &Path, directory: &Path) -> Result<()> {
 }
 
 /// Makes a directory the same as another one, without touching files that already are.
-/// A header in C that only got more in it keeps its old time, so what was compiled with
-/// it stays.
 pub fn update(from: &Path, to: &Path) -> Result<()> {
+    update_files(from, to, false)
+}
+
+/// The same for a sysroot. A header in C that only got more in it keeps its old time, so
+/// what was compiled with it stays.
+pub fn update_sysroot(from: &Path, to: &Path) -> Result<()> {
+    update_files(from, to, true)
+}
+
+fn update_files(from: &Path, to: &Path, headers_may_grow: bool) -> Result<()> {
     fs::create_dir_all(to)?;
     let mut names = BTreeSet::new();
     for entry in fs::read_dir(from)? {
@@ -552,7 +633,7 @@ pub fn update(from: &Path, to: &Path) -> Result<()> {
         let target = to.join(entry.file_name());
         names.insert(entry.file_name());
         if entry.file_type()?.is_dir() {
-            update(&entry.path(), &target)?;
+            update_files(&entry.path(), &target, headers_may_grow)?;
             continue;
         }
         let new = fs::read(entry.path())?;
@@ -560,7 +641,7 @@ pub fn update(from: &Path, to: &Path) -> Result<()> {
         if old.as_ref() == Some(&new) {
             continue;
         }
-        let only_grew = target.extension().is_some_and(|end| end == "h")
+        let only_grew = headers_may_grow && target.extension().is_some_and(|end| end == "h")
             // In C++, one more function can change which one gets called.
             && !target.iter().any(|part| part == "c++")
             && old.is_some_and(|old| {
@@ -623,15 +704,60 @@ mod tests {
             ("c++/grew.h", "int a(void);\nint b(void);\n", false),
         ] {
             fs::write(from.join(name), "int a(void);\n")?;
-            update(&from, &to)?;
+            update_sysroot(&from, &to)?;
             let file = fs::File::options().write(true).open(to.join(name))?;
             file.set_modified(old)?;
             fs::write(from.join(name), text)?;
-            update(&from, &to)?;
+            update_sysroot(&from, &to)?;
             assert_eq!(fs::read_to_string(to.join(name))?, text);
             let time = fs::metadata(to.join(name))?.modified()?;
             assert_eq!(time == old, keeps, "{name}");
         }
+        fs::remove_dir_all(place)?;
+        Ok(())
+    }
+
+    #[test]
+    fn another_patch_changes_only_what_differs() -> Result<()> {
+        let place = std::env::temp_dir().join(format!("patch-{}", std::process::id()));
+        let source = place.join("source");
+        fs::create_dir_all(&source)?;
+        let change = |name: &str, to: &str| {
+            format!(
+                "diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n\
+                 @@ -1 +1 @@\n-old\n+{to}\n"
+            )
+        };
+        let new_file = "diff --git a/d b/d\nnew file mode 100644\n--- /dev/null\n+++ b/d\n\
+             @@ -0,0 +1 @@\n+d\n";
+        for name in ["a", "b", "c"] {
+            fs::write(source.join(name), "old\n")?;
+        }
+        let (patch, applied) = (place.join("patch"), place.join("applied.patch"));
+        fs::write(&patch, change("a", "1") + &change("b", "1") + new_file)?;
+        apply(&patch, &source)?;
+        fs::copy(&patch, &applied)?;
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for name in ["a", "b", "c"] {
+            let file = fs::File::options().write(true).open(source.join(name))?;
+            file.set_modified(old)?;
+        }
+        fs::write(&patch, change("a", "1") + &change("b", "2"))?;
+        assert!(update_patch(&applied, &patch, &source)?);
+        let is_old = |name: &str| {
+            Ok::<_, std::io::Error>(fs::metadata(source.join(name))?.modified()? == old)
+        };
+        assert!(is_old("a")? && !is_old("b")? && is_old("c")?);
+        assert_eq!(fs::read_to_string(source.join("b"))?, "2\n");
+        assert!(!source.join("d").exists());
+        // No patch any more.
+        fs::remove_file(&patch)?;
+        assert!(update_patch(&applied, &patch, &source)?);
+        assert_eq!(fs::read_to_string(source.join("a"))?, "old\n");
+        // It stopped halfway.
+        fs::remove_file(&applied)?;
+        assert!(!update_patch(&applied, &patch, &source)?);
+        assert!(!source.exists());
         fs::remove_dir_all(place)?;
         Ok(())
     }
