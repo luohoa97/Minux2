@@ -2545,6 +2545,16 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "kde-disk",
+        options: WESTON_OPTIONS,
+        old_icon: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[Quit],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "kde",
         options: WESTON_OPTIONS,
         absolute_mouse: true,
