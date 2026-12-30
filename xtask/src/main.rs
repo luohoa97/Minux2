@@ -7985,6 +7985,8 @@ const IMAGE: Test = Test {
     options: WESTON_OPTIONS,
     gpu: Gpu::Flat,
     services: Some(kde::SERVICES),
+    // QEMU's emulated CPU crashes programs that a real one doesn't, see `check_image`.
+    fast: true,
     steps: &[
         Log("init: launcher is ready"),
         Log("init: started plasmashell"),
@@ -8029,7 +8031,15 @@ fn speed() -> Result<()> {
 }
 
 /// Boots the image of a whole desktop once. It has to draw its desktop, and nothing may crash.
+///
+/// Without KVM, KWin sometimes crashes although nothing is wrong with it. The instruction
+/// `cvtdq2pd` reads 8 bytes, but QEMU reads 16, up to version 11 at least. That's a page fault if
+/// those 8 are the last of a page and nothing comes after it, as with a list of rectangles at the
+/// end of the heap.
 fn check_image(file: &Path) -> Result<()> {
+    if !can_use_kvm() {
+        println!("This computer's KVM isn't available, so a crash can be QEMU's fault.");
+    }
     let name = "check-image";
     let _ = fs::remove_file(root().join(format!("target/images/{name}.img")));
     let (disk, ..) = install_distro(file, name, "")?;

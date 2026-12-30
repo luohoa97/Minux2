@@ -41,6 +41,8 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 xorriso
+          # For `check`. QEMU's emulated CPU has a bug that crashes KWin now and then.
+          sudo chmod 666 /dev/kvm || echo "::warning::This runner has no KVM."
       - name: Find the newest commit with a finished build of KDE
         id: find
         env:
