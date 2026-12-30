@@ -2,7 +2,8 @@
 resolver = "3"
 members = ["abi", "elf", "kcore", "kernel", "user/*", "user/accounts/core", "user/accounts/protocol", "user/bus/core", "user/easton/core", "user/files/core", "user/files/protocol", "user/hatpak/core", "user/init/acpi", "user/init/list", "user/memory/core", "user/net/core", "user/net/protocol", "user/give-permission/core", "user/picker/core", "user/snake/game", "user/sound/core", "user/rt/start", "user/rt/vt", "wayland", "xtask", "xtask/internet"]
 # Not crates: the C++ library, and what fish, Qt and the programs of others need to run here.
-exclude = ["user/cxx", "user/fish", "user/gtk", "user/kde", "user/lxqt", "user/programs", "user/qt"]
+# The sources that recipes download are no part of this either.
+exclude = ["user/cxx", "user/fish", "user/gtk", "user/kde", "user/lxqt", "user/programs", "user/qt", "target/recipes"]
 # The kernel and programs only build for x86_64-unknown-none, so plain `cargo build` skips them.
 default-members = ["abi", "elf", "kcore", "wayland", "xtask"]
 

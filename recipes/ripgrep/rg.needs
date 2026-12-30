@@ -1,0 +1,5 @@
+console
+memory
+commands rg
+# Which arguments are files, see user/rt/start/src/arguments.rs in Minux.
+arguments rg: -ABCEgMmdrjtT --color --colors --context-separator --dfa-size-limit --engine --field-context-separator --field-match-separator --hyperlink-format --iglob --max-filesize --path-separator --pre-glob --regex-size-limit --sort --sortr --type-add --type-clear -e -f=read --ignore-file=read text-ef read:.
