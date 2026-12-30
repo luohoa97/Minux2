@@ -33,11 +33,10 @@
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
 //! `ask-for-files`, `ask-for-others`, `bus RULES`, `restart`, `stop`, `power`, `accounts`,
-//! `log-in`, `confirm`,
-//! `sessions`, `home-key`, `file NAME`,
+//! `log-in`, `confirm`, `log-out`, `sessions`, `home-key`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading; in a service with `user`, a path
 //! can be `~` or start with `~/`, for the user's home), `network RULES`,
-//! `virtio KIND SKIP`, `virtio-interrupt`, `dma`, `calls SERVICE`, `gpu SERVICE`,
+//! `virtio KIND SKIP`, `virtio-interrupt`, `tpm`, `dma`, `calls SERVICE`, `gpu SERVICE`,
 //! `drives ROLE`, `endpoint` and `opener NAME...`.
 //!
 //! # Users
@@ -62,7 +61,7 @@ pub use parse::{MAX_NAME, Problem, Storage, parse};
 pub use stop::{Set, are_partners, can_start_again, needing};
 
 /// The programs that are part of init, so an image always has them.
-pub const INSIDE: [&str; 19] = [
+pub const INSIDE: [&str; 20] = [
     "names",
     "memory",
     "serial",
@@ -82,6 +81,7 @@ pub const INSIDE: [&str; 19] = [
     "gpu",
     "sound",
     "updates",
+    "tpm",
 ];
 
 pub const MAX_SERVICES: usize = 30;
@@ -115,6 +115,9 @@ pub const ACCOUNTS: &str = "accounts";
 pub const PERMISSIONS: &str = "permissions";
 /// The service that changes which versions of the system there are.
 pub const UPDATES: &str = "updates";
+/// The driver of the TPM. The service for accounts [calls](Extra::Calls) it, and finds it on its
+/// start page.
+pub const TPM: &str = "tpm";
 /// The role of the one that has the memory for programs.
 pub const MEMORY: &str = "memory";
 
@@ -167,13 +170,16 @@ pub enum Extra<'a> {
     /// directory gets made.
     Directory(&'a str, u8),
     /// Lets the program ask the service for accounts to change something for the user who is
-    /// logged in. It must use the role "accounts", and so must the next two.
+    /// logged in. It must use the role "accounts", and so must the next three.
     Accounts,
     /// Lets the program log someone in who knows the password.
     LogIn,
     /// Lets the program tell the service for accounts that the user confirmed something. That
     /// one still checks that it was them.
     Confirm,
+    /// Lets the program log the user out, and ask who that is. Unlike with [`Self::Accounts`],
+    /// that's all.
+    LogOut,
     /// Lets the program tell init who is logged in. Only one may have it.
     Sessions,
     /// Lets the program ask the service for accounts for the key of the user's encrypted home.
@@ -195,6 +201,9 @@ pub enum Extra<'a> {
     /// The interrupt line of that device. If there is none, or another service's device
     /// shares it, this is like a missing [`Self::File`].
     VirtioInterrupt,
+    /// The registers of the computer's TPM 2.0. The start page says where they are. Without one,
+    /// this is like a missing [`Self::File`]. Only one program may have it.
+    Tpm,
     /// Some of the internet, by the rules of `rt::network` for that. The program
     /// must use the role "network".
     Network(&'a str),

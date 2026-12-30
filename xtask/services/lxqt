@@ -63,6 +63,8 @@ use accounts accounts
 shares
 user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
+env XDG_SESSION_ID 1
 env PATH /usr/bin
 env SHELL /usr/bin/fish
 env TERM xterm-256color
@@ -72,7 +74,8 @@ env XDG_CURRENT_DESKTOP LXQt:labwc
 env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX lxqt-
 env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS /usr/share
+# The page for default programs shows installed ones too.
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME lxqt
 log
@@ -110,6 +113,8 @@ use memory memory
 use launcher launcher
 user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
+env XDG_SESSION_ID 1
 env PATH /usr/bin
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP LXQt:labwc
@@ -132,7 +137,7 @@ directory /etc/fonts read
 directory ~/.local/hatpak read
 directory ~/.config/lxqt write
 directory ~/.cache write
-bus own org.lxqt.lxqt-panel, own org.kde.StatusNotifierWatcher, talk org.lxqt.*, talk org.freedesktop.Notifications, talk org.kde.*
+bus own org.lxqt.lxqt-panel, own org.kde.StatusNotifierWatcher, talk org.lxqt.*, talk org.freedesktop.Notifications, talk org.kde.*, talk org.freedesktop.login1
 keep running
 
 # The wallpaper, the icons on it, and the windows of the file manager. So it sees all files
@@ -148,7 +153,8 @@ use launcher launcher
 user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env DESKTOP_PROFILE lxqt
-env PATH /usr/bin
+# It only offers programs that it finds.
+env PATH /usr/bin:~/.local/hatpak/bin
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP LXQt:labwc
 env XDG_SESSION_TYPE wayland
@@ -389,7 +395,26 @@ memory 64
 pool
 endpoint
 sessions
+calls tpm
 keep answering-slowly
+
+service sessiond
+program sessiond
+# This desktop has no lock screen yet. With one, it's 1.
+argument 0
+frames 400
+use bus bus
+use accounts accounts
+use memory memory
+# The first capability, before those that it finds by name.
+log
+space
+memory 64
+pool
+power
+log-out
+bus own org.freedesktop.login1
+keep running
 
 service login
 program login
@@ -438,3 +463,13 @@ space
 memory 64
 file version
 keep running
+
+# Keeps a part of the keys of encrypted homes, if the computer has a TPM.
+service tpm
+program tpm
+frames 96
+log
+tpm
+space
+memory 8
+keep answering-slowly

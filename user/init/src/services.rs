@@ -7,7 +7,7 @@ use rt::screen::Flipper;
 
 use rt::files::HOMES;
 pub use service_list::{Extra, Keep, Service, Use, When, client_badge};
-use service_list::{PERMISSIONS as PERMISSION_SERVICE, UPDATES, prompt_badge};
+use service_list::{PERMISSIONS as PERMISSION_SERVICE, TPM, UPDATES, prompt_badge};
 
 const NAMES: &[u8] = include_bytes!(env!("PROGRAM_NAMES"));
 const SERIAL: &[u8] = include_bytes!(env!("PROGRAM_SERIAL"));
@@ -30,6 +30,7 @@ pub fn inside(name: &str) -> Option<&'static [u8]> {
         "disk" => DISK,
         "terminal" => TERMINAL,
         "netcard" => NETCARD,
+        TPM => TPM_PROGRAM,
         "net" => NET,
         "soundcard" => SOUNDCARD,
         "gpu" => GPU,
@@ -749,7 +750,22 @@ const ACCOUNTS_SERVICE: Service = Service {
         Extra::Pool,
         Extra::OwnEndpoint,
         Extra::Sessions,
+        // It also works without one, or while that driver starts again.
+        Extra::Calls(TPM),
     ],
+    keep: Keep::AnsweringSlowly,
+    ..NAME_SERVER
+};
+
+const TPM_PROGRAM: &[u8] = include_bytes!(env!("PROGRAM_TPM"));
+
+/// The driver of the TPM, for the keys of encrypted homes.
+const TPM_DRIVER: Service = Service {
+    name: TPM,
+    file: TPM_PROGRAM,
+    frames: 96,
+    extras: &[Extra::Log, Extra::Tpm, Extra::OwnSpace, Extra::Memory(8)],
+    // The chip can take a few seconds.
     keep: Keep::AnsweringSlowly,
     ..NAME_SERVER
 };
@@ -858,8 +874,8 @@ pub const WESTON_DESKTOP: &[Service] = &[
         keep: Keep::WhenAsked,
         ..ACCOUNTS_FISH
     },
-    updated_by(DISK_DRIVER, 28),
-    updated_by(SECOND_DISK_DRIVER, 28),
+    updated_by(DISK_DRIVER, 29),
+    updated_by(SECOND_DISK_DRIVER, 29),
     FILE_SERVICE_ON_DISKS,
     NETWORK_SERVICE,
     CARD_DRIVER,
@@ -907,6 +923,7 @@ pub const WESTON_DESKTOP: &[Service] = &[
     ACCOUNTS_SERVICE,
     LOGIN_SCREEN,
     HOME_SERVICE,
+    TPM_DRIVER,
     UPDATES_SERVICE,
 ];
 const _: () = check_updates(WESTON_DESKTOP);
@@ -928,8 +945,8 @@ pub const LABWC_DESKTOP: &[Service] = &[
         keep: Keep::WhenAsked,
         ..ACCOUNTS_FISH
     },
-    updated_by(DISK_DRIVER, 26),
-    updated_by(SECOND_DISK_DRIVER, 26),
+    updated_by(DISK_DRIVER, 27),
+    updated_by(SECOND_DISK_DRIVER, 27),
     FILE_SERVICE_ON_DISKS,
     NETWORK_SERVICE,
     CARD_DRIVER,
@@ -973,6 +990,7 @@ pub const LABWC_DESKTOP: &[Service] = &[
     ACCOUNTS_SERVICE,
     LOGIN_SCREEN,
     HOME_SERVICE,
+    TPM_DRIVER,
     UPDATES_SERVICE,
 ];
 const _: () = check_updates(LABWC_DESKTOP);
@@ -2106,6 +2124,7 @@ pub const WITH_ENCRYPTED_HOME: &[Service] = &[
     HOME_SERVICE,
     HOME_LOGIN,
     HOME_USER,
+    TPM_DRIVER,
 ];
 
 /// The encrypted home can't start, because its service has too little memory.
@@ -2121,6 +2140,7 @@ pub const WITH_CRAMPED_HOME: &[Service] = &[
     },
     HOME_LOGIN,
     HOME_USER,
+    TPM_DRIVER,
 ];
 
 /// One that writes to it all the time.
@@ -2136,6 +2156,7 @@ pub const WITH_BUSY_HOME: &[Service] = &[
         argument: 2,
         ..HOME_USER
     },
+    TPM_DRIVER,
 ];
 
 /// The same as [`WITH_DISK`], but the driver crashes in the middle of a write.

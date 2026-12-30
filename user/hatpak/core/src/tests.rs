@@ -198,6 +198,22 @@ fn keeps_paths_inside() {
 }
 
 #[test]
+fn knows_who_opens_what() {
+    let all = [
+        (
+            "b.desktop",
+            "Name=B\nMimeType=text/plain;image/svg+xml;;text/plain;\n",
+        ),
+        ("a.desktop", "MimeType=text/plain;x=y;[Other];\n"),
+        ("c.desktop", "Name=C\n"),
+    ];
+    assert_eq!(
+        types(all.into_iter()),
+        "[MIME Cache]\nimage/svg+xml=b.desktop;\ntext/plain=a.desktop;b.desktop;\n"
+    );
+}
+
+#[test]
 fn makes_menu_entries() {
     let own = "[Other]\nName=no\n[Desktop Entry]\nName=The Cube\nExec=rm -r /\nIcon=/etc/x\n\
         Comment=a\u{202e}b\nName=Again\nHidden=true\nCategories=Game;\n\
