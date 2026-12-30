@@ -84,6 +84,7 @@ const HOST_SETTINGS: &[&str] = &[
 const PROGRAMS: &[(&str, &str)] = &[
     ("plasmashell", "plasma-workspace"),
     ("konsole", KONSOLE),
+    ("ksmserver-logout-greeter", "plasma-workspace"),
     ("dolphin", "dolphin"),
     ("kwin_wayland", "kwin"),
     ("systemsettings", "systemsettings"),
@@ -243,7 +244,11 @@ pub fn parts() -> Result<Parts> {
     Ok(Parts {
         usr,
         etc,
-        programs: vec![strip("kwin_wayland")?, strip("plasmashell")?],
+        programs: vec![
+            strip("kwin_wayland")?,
+            strip("plasmashell")?,
+            strip("ksmserver-logout-greeter")?,
+        ],
         others: vec![strip("dolphin")?, strip(KONSOLE)?, strip("systemsettings")?],
     })
 }

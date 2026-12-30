@@ -665,6 +665,99 @@ index 2c9800db..9876e6c8 100644
  
  namespace TaskManager
  {
+diff --git a/logout-greeter/CMakeLists.txt b/logout-greeter/CMakeLists.txt
+index 00ac1632..7a8d37d0 100644
+--- a/logout-greeter/CMakeLists.txt
++++ b/logout-greeter/CMakeLists.txt
+@@ -10,6 +10,7 @@ ecm_qt_declare_logging_category(LOGOUT_GREETER_SRCS HEADER debug.h
+ 
+ qt_add_dbus_adaptor( LOGOUT_GREETER_SRCS ../ksmserver/org.kde.LogoutPrompt.xml greeter.h Greeter)
+ add_executable(ksmserver-logout-greeter ${LOGOUT_GREETER_SRCS})
++target_include_directories(ksmserver-logout-greeter PRIVATE ${CMAKE_BINARY_DIR})
+ target_link_libraries(ksmserver-logout-greeter
+     PW::KWorkspace
+     Qt::Widgets
+@@ -20,7 +21,6 @@ target_link_libraries(ksmserver-logout-greeter
+     KF6::Package
+     KF6::WindowSystem
+     KF6::ConfigCore
+-    X11::X11
+     LayerShellQt::Interface
+ )
+ 
+@@ -29,7 +29,7 @@ if(PACKAGEKIT_OFFLINE_UPDATES)
+     target_compile_definitions(ksmserver-logout-greeter PRIVATE PACKAGEKIT_OFFLINE_UPDATES)
+ endif()
+ 
+-install(TARGETS ksmserver-logout-greeter DESTINATION ${KDE_INSTALL_LIBEXECDIR})
++install(TARGETS ksmserver-logout-greeter DESTINATION ${KDE_INSTALL_BINDIR})
+ kdbusaddons_generate_dbus_service_file(ksmserver-logout-greeter org.kde.LogoutPrompt ${KDE_INSTALL_FULL_LIBEXECDIR})
+ 
+ if(BUILD_TESTING)
+diff --git a/logout-greeter/greeter.cpp b/logout-greeter/greeter.cpp
+index 766661a5..e25eddd0 100644
+--- a/logout-greeter/greeter.cpp
++++ b/logout-greeter/greeter.cpp
+@@ -38,6 +38,7 @@ Greeter::~Greeter()
+ 
+ void Greeter::init()
+ {
++#ifndef Q_OS_MINUX // Plasma's shell has that service, so it's always there.
+     // If we're already shutting down we don't need another prompt,
+     // just reply to the dbus message and exit
+     if (QDBusConnection::sessionBus().interface()->isServiceRegistered(u"org.kde.Shutdown"_s)) {
+@@ -45,6 +46,7 @@ void Greeter::init()
+         QApplication::quit();
+         return;
+     }
++#endif
+ 
+     if (!m_windowed) {
+         // Quit if we lost focus or failed to gain it after 3 seconds
+diff --git a/logout-greeter/shutdowndlg.cpp b/logout-greeter/shutdowndlg.cpp
+index 7b113bbf..637e02a2 100644
+--- a/logout-greeter/shutdowndlg.cpp
++++ b/logout-greeter/shutdowndlg.cpp
+@@ -32,17 +32,22 @@
+ #include <KUser>
+ #include <KWindowEffects>
+ #include <KWindowSystem>
+-#include <KX11Extras>
+ #include <LayerShellQt/Window>
++#include <config-X11.h>
++#if HAVE_X11
++#include <KX11Extras>
++#endif
+ 
+ #include <Plasma/Plasma>
+ 
+ #include <cstdio>
++#if HAVE_X11
+ #include <netwm.h>
+ 
+ #include <X11/Xatom.h>
+ #include <X11/Xutil.h>
+ #include <fixx11h.h>
++#endif
+ 
+ #include <debug.h>
+ 
+@@ -94,6 +99,7 @@ KSMShutdownDlg::KSMShutdownDlg(QWindow *parent, KWorkSpace::ShutdownType sdtype,
+ 
+     setResizeMode(PlasmaQuick::QuickViewSharedEngine::SizeRootObjectToView);
+ 
++#if HAVE_X11
+     // Qt doesn't set this on unmanaged windows
+     // FIXME: or does it?
+     if (KWindowSystem::isPlatformX11()) {
+@@ -116,6 +122,7 @@ KSMShutdownDlg::KSMShutdownDlg(QWindow *parent, KWorkSpace::ShutdownType sdtype,
+         XSetClassHint(x11App->display(), winId(), &classHint);
+         KX11Extras::setState(winId(), NET::SkipTaskbar | NET::SkipPager | NET::SkipSwitcher);
+     }
++#endif
+ 
+     // QQuickView *windowContainer = QQuickView::createWindowContainer(m_view, this);
+     // windowContainer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
 diff --git a/lookandfeel/components/componentsplugin.cpp b/lookandfeel/components/componentsplugin.cpp
 index 1cf88d3a..c339e703 100644
 --- a/lookandfeel/components/componentsplugin.cpp
@@ -678,6 +771,22 @@ index 1cf88d3a..c339e703 100644
  {
      Q_PLUGIN_METADATA(IID QQmlExtensionInterface_iid)
      Q_OBJECT
+diff --git a/shell/CMakeLists.txt b/shell/CMakeLists.txt
+index 8042178a..35ba153d 100644
+--- a/shell/CMakeLists.txt
++++ b/shell/CMakeLists.txt
+@@ -110,6 +110,11 @@ qt6_generate_wayland_protocol_client_sources(plasmashell_osd
+ 
+ target_sources(plasmashell PRIVATE ${plasma_shell_SRCS})
+ 
++# On Minux, the shell also ends the session.
++add_subdirectory(${CMAKE_SOURCE_DIR}/startkde/plasma-shutdown ${CMAKE_BINARY_DIR}/plasma-shutdown)
++target_include_directories(plasmashell PRIVATE ${CMAKE_SOURCE_DIR}/startkde/plasma-shutdown)
++target_link_libraries(plasmashell PRIVATE plasma-shutdown)
++
+ target_link_libraries(plasmashell PRIVATE
+  KF6::ConfigCore # Activate KRunner on the desktop
+  KF6::ConfigGui
 diff --git a/shell/desktopview.cpp b/shell/desktopview.cpp
 index 2a8cef0f..fa87c946 100644
 --- a/shell/desktopview.cpp
@@ -717,3 +826,232 @@ index 2a8cef0f..fa87c946 100644
      m_configView->requestActivate();
  }
  
+diff --git a/shell/main.cpp b/shell/main.cpp
+index 7f55101a..ec5f7686 100644
+--- a/shell/main.cpp
++++ b/shell/main.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include "debug.h"
+ #include "shellcorona.h"
++#include "shutdown.h"
+ #include "softwarerendernotifier.h"
+ #ifdef WITH_KUSERFEEDBACKCORE
+ #include "userfeedback.h"
+@@ -199,6 +200,7 @@ int main(int argc, char *argv[])
+     KDBusService service(KDBusService::Unique | KDBusService::StartupOption(replace ? KDBusService::Replace : 0));
+ 
+     corona.init();
++    new Shutdown(&app);
+     SoftwareRendererNotifier::notifyIfRelevant();
+ 
+     return app.exec();
+diff --git a/startkde/plasma-shutdown/CMakeLists.txt b/startkde/plasma-shutdown/CMakeLists.txt
+index 49c8a61d..8e10c448 100644
+--- a/startkde/plasma-shutdown/CMakeLists.txt
++++ b/startkde/plasma-shutdown/CMakeLists.txt
+@@ -1,9 +1,6 @@
+ set(plasma_shutdown_SRCS
+-    main.cpp
+     shutdown.cpp
+ )
+-configure_file(config.h.cmake ${CMAKE_CURRENT_BINARY_DIR}/config.h)
+-
+ ecm_qt_declare_logging_category(plasma_shutdown_SRCS  HEADER debug.h IDENTIFIER PLASMA_SESSION CATEGORY_NAME org.kde.plasma.shutdown
+     DESCRIPTION "plasma shutdown"
+     EXPORT PLASMAWORKSPACE
+@@ -14,7 +11,8 @@ qt_add_dbus_interface(plasma_shutdown_SRCS org.kde.Shutdown.xml shutdown_interfa
+ qt_add_dbus_interface( plasma_shutdown_SRCS ../../ksmserver/org.kde.KSMServerInterface.xml ksmserver_interface )
+ qt_add_dbus_interface( plasma_shutdown_SRCS ../../ksmserver/org.kde.KWin.Session.xml kwin_interface )
+ 
+-add_executable(plasma-shutdown ${plasma_shutdown_SRCS})
++# On Minux, this is a part of plasmashell: the bus starts no programs when someone calls them.
++add_library(plasma-shutdown STATIC ${plasma_shutdown_SRCS})
+ 
+ target_link_libraries(plasma-shutdown
+     Qt::Core
+@@ -23,6 +21,3 @@ target_link_libraries(plasma-shutdown
+     PW::KWorkspace
+ )
+ 
+-kdbusaddons_generate_dbus_service_file(plasma-shutdown org.kde.Shutdown ${KDE_INSTALL_FULL_BINDIR})
+-install(TARGETS plasma-shutdown ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+-
+diff --git a/startkde/plasma-shutdown/shutdown.cpp b/startkde/plasma-shutdown/shutdown.cpp
+index 1e1a8a37..afbc5a74 100644
+--- a/startkde/plasma-shutdown/shutdown.cpp
++++ b/startkde/plasma-shutdown/shutdown.cpp
+@@ -3,17 +3,12 @@
+ 
+ #include <QCoreApplication>
+ #include <QDBusConnection>
+-#include <QDir>
+-#include <QProcess>
+-#include <QStandardPaths>
+ 
+ #include "debug.h"
+ #include "ksmserver_interface.h"
+ #include "kwin_interface.h"
+ #include "sessionmanagementbackend.h"
+ 
+-#include "config.h"
+-
+ Shutdown::Shutdown(QObject *parent)
+     : QObject(parent)
+ {
+@@ -39,6 +34,11 @@ void Shutdown::logoutAndReboot()
+ 
+ void Shutdown::startLogout(KWorkSpace::ShutdownType shutdownType)
+ {
++    // The shell stays when the user changes their mind, so this can run again, but only one at a time.
++    if (m_isRunning) {
++        return;
++    }
++    m_isRunning = true;
+     m_shutdownType = shutdownType;
+ 
+     OrgKdeKSMServerInterfaceInterface ksmserverIface(QStringLiteral("org.kde.ksmserver"), QStringLiteral("/KSMServer"), QDBusConnection::sessionBus());
+@@ -64,35 +64,11 @@ void Shutdown::startLogout(KWorkSpace::ShutdownType shutdownType)
+ 
+ void Shutdown::saveSession()
+ {
+-    const KConfigGroup c(KSharedConfig::openConfig(QStringLiteral("ksmserverrc")), QStringLiteral("General"));
+-
+-    if (c.readEntry("loginMode", "restorePreviousLogout") != QLatin1String("restoreSavedSession")) {
+-        qCWarning(PLASMA_SESSION) << "Manual save requested, but this does not match ksmserverrc settings. Ignoring";
+-        return;
+-    }
+-
+-    OrgKdeKSMServerInterfaceInterface ksmserver(QStringLiteral("org.kde.ksmserver"), QStringLiteral("/KSMServer"), QDBusConnection::sessionBus());
+-    ksmserver.saveCurrentSession(); // note this is an async call, we just don't need to keep in sync or handle the result
+-
+-    int ret = QProcess::execute(QStringLiteral(PLASMA_FALLBACK_SESSION_SAVE_BIN));
+-    if (ret) {
+-        qCWarning(PLASMA_SESSION) << "plasma-fallback-session-save failed with return code" << ret;
+-    }
+-    qApp->quit();
++    qCWarning(PLASMA_SESSION) << "Nothing here can save the session";
+ }
+ 
+ void Shutdown::ksmServerComplete()
+ {
+-    const KConfigGroup c(KSharedConfig::openConfig(QStringLiteral("ksmserverrc")), QStringLiteral("General"));
+-
+-    if (c.readEntry("loginMode", "restorePreviousLogout") == QLatin1String("restorePreviousLogout")) {
+-        // Now record windows that are not session managed
+-        int ret = QProcess::execute(QStringLiteral(PLASMA_FALLBACK_SESSION_SAVE_BIN));
+-        if (ret) {
+-            qCWarning(PLASMA_SESSION) << "plasma-fallback-session-save failed with return code" << ret;
+-        }
+-    }
+-
+     OrgKdeKWinSessionInterface kwinInterface(QStringLiteral("org.kde.KWin"), QStringLiteral("/Session"), QDBusConnection::sessionBus());
+     kwinInterface.setTimeout(INT32_MAX);
+     auto reply = kwinInterface.closeWaylandWindows();
+@@ -119,83 +95,26 @@ void Shutdown::ksmServerComplete()
+ void Shutdown::logoutCancelled()
+ {
+     m_shutdownType = KWorkSpace::ShutdownTypeNone;
+-    qApp->quit();
+-}
+-
+-bool Shutdown::usingSystemdManagedSession()
+-{
+-    auto msg = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.systemd1"),
+-                                              QStringLiteral("/org/freedesktop/systemd1"),
+-                                              QStringLiteral("org.freedesktop.systemd1.Manager"),
+-                                              QStringLiteral("GetUnit"));
+-    msg << QStringLiteral("plasma-workspace.target");
+-
+-    QDBusReply<QDBusObjectPath> reply = QDBusConnection::sessionBus().call(msg);
+-    if (!reply.isValid()) {
+-        return false;
+-    } else {
+-        msg = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.systemd1"),
+-                                             reply.value().path(),
+-                                             QStringLiteral("org.freedesktop.DBus.Properties"),
+-                                             QStringLiteral("Get"));
+-        msg << QStringLiteral("org.freedesktop.systemd1.Unit") << QStringLiteral("ActiveState");
+-
+-        QDBusReply<QVariant> reply = QDBusConnection::sessionBus().call(msg);
+-        return reply.isValid() && reply.value().toString() == QLatin1String("active");
+-    }
++    m_isRunning = false;
+ }
+ 
++// Minux ends all programs of the session by itself, KWin and this one too.
+ void Shutdown::logoutComplete()
+ {
+-    runShutdownScripts();
+-
+-    if (usingSystemdManagedSession()) {
+-        auto msg = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.systemd1"),
+-                                                  QStringLiteral("/org/freedesktop/systemd1"),
+-                                                  QStringLiteral("org.freedesktop.systemd1.Manager"),
+-                                                  QStringLiteral("StopUnit"));
+-        msg << QStringLiteral("graphical-session.target") << QStringLiteral("fail");
+-        QDBusConnection::sessionBus().call(msg);
+-    } else {
+-        auto msg = QDBusMessage::createMethodCall(QStringLiteral("org.kde.ksmserver"),
+-                                                  QStringLiteral("/MainApplication"),
+-                                                  QStringLiteral("org.qtproject.Qt.QCoreApplication"),
+-                                                  QStringLiteral("quit"));
+-        QDBusConnection::sessionBus().call(msg);
+-
+-        OrgKdeKWinSessionInterface kwinInterface(QStringLiteral("org.kde.KWin"), QStringLiteral("/Session"), QDBusConnection::sessionBus());
+-        QDBusPendingReply<> reply = kwinInterface.quit();
+-        reply.waitForFinished();
+-    }
+-
+     if (m_shutdownType == KWorkSpace::ShutdownTypeHalt) {
+         SessionBackend::self()->shutdown();
+     } else if (m_shutdownType == KWorkSpace::ShutdownTypeReboot) {
+         SessionBackend::self()->reboot();
+     } else { // logout
+-        qApp->quit();
+-    }
+-}
+-
+-void Shutdown::runShutdownScripts()
+-{
+-    const QStringList shutdownFolders =
+-        QStandardPaths::locateAll(QStandardPaths::GenericConfigLocation, QStringLiteral("plasma-workspace/shutdown"), QStandardPaths::LocateDirectory);
+-    for (const QString &shutDownFolder : shutdownFolders) {
+-        QDir dir(shutDownFolder);
+-
+-        const QStringList entries = dir.entryList(QDir::Files);
+-        for (const QString &file : entries) {
+-            // Don't execute backup files
+-            if (!file.endsWith(QLatin1Char('~')) && !file.endsWith(QLatin1String(".bak")) && (file[0] != QLatin1Char('%') || !file.endsWith(QLatin1Char('%')))
+-                && (file[0] != QLatin1Char('#') || !file.endsWith(QLatin1Char('#')))) {
+-                const QString fullPath = dir.absolutePath() + QLatin1Char('/') + file;
+-
+-                qCDebug(PLASMA_SESSION) << "running shutdown script" << fullPath;
+-                QProcess::execute(fullPath, QStringList());
+-            }
+-        }
++        auto msg = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.login1"),
++                                                  QStringLiteral("/org/freedesktop/login1"),
++                                                  QStringLiteral("org.freedesktop.login1.Manager"),
++                                                  QStringLiteral("TerminateSession"));
++        msg << QString();
++        QDBusConnection::systemBus().call(msg);
+     }
++    // Still here, so that was refused.
++    logoutCancelled();
+ }
+ 
+ #include "moc_shutdown.cpp"
+diff --git a/startkde/plasma-shutdown/shutdown.h b/startkde/plasma-shutdown/shutdown.h
+index f59d1639..4ac63ff7 100644
+--- a/startkde/plasma-shutdown/shutdown.h
++++ b/startkde/plasma-shutdown/shutdown.h
+@@ -27,7 +27,6 @@ private Q_SLOTS:
+ 
+ private:
+     void startLogout(KWorkSpace::ShutdownType shutdownType);
+-    void runShutdownScripts();
+-    bool usingSystemdManagedSession();
+     KWorkSpace::ShutdownType m_shutdownType;
++    bool m_isRunning = false;
+ };

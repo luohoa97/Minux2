@@ -501,7 +501,6 @@ pub const PACKAGES: &[Package] = &[
              login-sessions;\
              freespacenotifier;\
              krunner;\
-             logout-greeter;\
              ksplash;\
              startkde;\
              kcms/autostart;\
@@ -708,7 +707,7 @@ pub const SOURCES: &[Package] = &[
 
 /// For the second build of `plasma-workspace`, when everything that Plasma loads is there.
 pub const SHELL: &[&str] = &[
-    "MINUX_PROGRAMS=plasmashell",
+    "MINUX_PROGRAMS=plasmashell;ksmserver-logout-greeter",
     "MINUX_QML=ON",
     "MINUX_PLUGINS=\
      plugins/platforms/libqwayland;\

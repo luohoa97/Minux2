@@ -2569,7 +2569,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(640, 284, 0xd2_e6_f1),
-            Point(320, 370),
+            Point(320, 330),
             Button(true),
             Button(false),
             Konsole(133, 139, "> _"),

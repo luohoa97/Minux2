@@ -314,6 +314,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - KDE has its own look here: Breeze, and its fonts, Noto Sans and Hack. The menu is see-through without the blur that belongs behind it, because KWin needs a graphics card for that. We only change what doesn't work on Minux.
 - Plasma's scripting console is locked, because scripts in there could change what Plasma runs.
 - System Settings is KDE's, with the pages that have something behind them here: quick settings, global theme, colors, application and Plasma style, icons, fonts, wallpaper, window decorations and behavior, screen edges, virtual desktops, animations, window rules, shortcuts, general behavior, notifications and default programs. Not there yet: screen, keyboard, mouse, pointer, users, and date and time. It is the one program that may change the desktop's settings, in `~/.config/plasma`. KWin and Plasma's shell use them, and KDE's other programs with a line `directory` for them in their needs file only read them. "Get New" and the switch to a dark theme at night are hidden, because nothing here does what they need.
+- Shut down, restart and log out in the start menu show KDE's own question, which is the service `logout-prompt`. After a yes, KWin closes the windows, and Plasma asks [sessiond](#power-buttons-of-desktops) for the rest. If a program doesn't close its window, for example because it asks about a file that isn't saved, nothing happens to the computer.
 - Not there yet: search, the lock screen, and KDE's other programs.
 
 ## GTK
