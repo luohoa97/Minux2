@@ -363,13 +363,14 @@ fn finds_directories_for_tree() {
 
 #[test]
 fn limits_downloads() {
-    let all = "window\nservices\nprograms\nprocesses end\nend\nrestart\npower\naccounts\nlog-out\nsystem\npermissions\nlauncher\ngpu\nsound\n\
+    let all = "window\nservices\nprograms\nprocesses end\nend\nrestart\nstop\npower\naccounts\nlog-out\nsystem\npermissions\nlauncher\ngpu\nsound\n\
         terminal\nshell\nbus own org.minux.A\npicker\nnetwork internet\ndirectory\narguments cat: read\ndirectory ~/Documents\n\
         file ~/.config/list\ndirectory /etc\ndirectory ~/Pictures/Two words\ndirectory /usr/share/fonts\n\
         directory /usr/share/../../var\ndirectory /usr/shared";
     let needs = Needs::parse(all).unwrap().for_download();
     assert!(needs.window && needs.console && needs.sound && needs.picker);
     assert!(!needs.services && !needs.programs && !needs.end && !needs.restart);
+    assert!(!needs.stop);
     assert!(!needs.processes && !needs.ends_processes);
     assert!(
         !needs.power
