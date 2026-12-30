@@ -291,7 +291,10 @@ pub fn parts() -> Result<Parts> {
         replace(&mut usr, below(&format!("share/xkb/{directory}/"), all));
     }
     // Its own build only copies these.
-    for (from, to) in [("base.xml", "evdev.xml"), ("base.extras.xml", "evdev.extras.xml")] {
+    for (from, to) in [
+        ("base.xml", "evdev.xml"),
+        ("base.extras.xml", "evdev.extras.xml"),
+    ] {
         usr.push(Entry {
             path: format!("share/xkb/rules/{to}"),
             contents: Some(fs::read(layouts.join("rules").join(from))?),

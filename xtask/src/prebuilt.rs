@@ -377,8 +377,10 @@ impl Missing {
             if is_too_new {
                 continue;
             }
-            // The rights that others give it.
-            let allowed = line.strip_prefix("allow ");
+            // The rights that others give it, and who draws KWin's questions.
+            let allowed = line
+                .strip_prefix("allow ")
+                .or(line.strip_prefix("prompts "));
             let allowed = allowed.and_then(|rest| rest.split(' ').next());
             if !is_gone && !allowed.is_some_and(|name| gone.contains(&name)) {
                 kept += line;
