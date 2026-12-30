@@ -6672,7 +6672,7 @@ fn desktop(mode: &Mode, with: &[PathBuf]) -> Result<Distro> {
         text.extend(format!("PRETTY_NAME=\"Minux with {name}\"\n").as_bytes());
     }
     let mut system = system(LXQT, usr, None)?;
-    desktop.add_to_system(&mut system)?;
+    desktop.add_to_system(&mut system);
     system.boot.push((SERVICES.to_owned(), services.into()));
     if matches!(mode, Mode::Kde) {
         system.image = Some(KDE_IMAGE.to_owned());
@@ -7208,7 +7208,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         let trusted = test.trusts_fake.then(internet::authority);
         let mut system = system(test.own_programs(), usr, trusted)?;
         if let Some(desktop) = &desktop {
-            desktop.add_to_system(&mut system)?;
+            desktop.add_to_system(&mut system);
         }
         if let Some(services) = test.services {
             system.boot.push((SERVICES.to_owned(), services.into()));
@@ -8749,12 +8749,24 @@ fn add_missing(all: &mut Vec<Entry>, more: &[Entry]) {
     }
 }
 
-/// Everything that is part of Minux itself.
-fn system(own: &[&str], usr: Vec<Entry>, trusted: Option<&str>) -> Result<Distro> {
+/// Everything that is part of Minux itself. The bootloader is slow, so it only loads what works
+/// without files, and fish for when they don't. Init gets the other programs from `/usr`.
+fn system(own: &[&str], mut usr: Vec<Entry>, trusted: Option<&str>) -> Result<Distro> {
+    let (early, services): (Vec<_>, Vec<_>) = own.iter().partition(|name| **name == "fish");
+    usr.push(Entry {
+        path: "libexec".to_owned(),
+        contents: None,
+    });
+    for (name, path) in loaded(&services) {
+        usr.push(Entry {
+            path: format!("libexec/{name}"),
+            contents: Some(fs::read(path)?),
+        });
+    }
     let mut boot = Vec::new();
     let first = iter::once(&"kernel").chain(FIRST_PROGRAMS);
     let first = first.map(|name| (name.to_string(), built(name)));
-    for (name, path) in first.chain(loaded(own)) {
+    for (name, path) in first.chain(loaded(&early)) {
         boot.push((name, fs::read(path)?));
     }
     Ok(Distro {
@@ -8774,7 +8786,7 @@ fn built(name: &str) -> PathBuf {
     target.join("release").join(name)
 }
 
-/// The names and paths of the large programs that the bootloader loads for init.
+/// The names and paths of the large programs that init starts.
 fn loaded(own: &[&str]) -> Vec<(String, PathBuf)> {
     let all = own.iter();
     all.map(|name| ((*name).to_owned(), built(name))).collect()

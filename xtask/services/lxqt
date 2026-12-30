@@ -180,7 +180,7 @@ keep running
 
 service lxqt-notificationd
 # The kernel has room for 16 letters.
-program notificationd
+program lxqt-notificationd
 frames 9000
 use compositor compositor
 use bus bus

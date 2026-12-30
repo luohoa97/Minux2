@@ -467,9 +467,10 @@ fn none(rest: &str) -> Result<(), &'static str> {
 }
 
 impl Service<'_> {
-    /// Whether an image has its program, if this says what was loaded with the kernel.
-    pub fn has_program(&self, loaded: impl Fn(&str) -> bool) -> bool {
+    /// Whether an image has its program, if this says what it has beside those that are part of
+    /// init.
+    pub fn has_program(&self, has: impl Fn(&str) -> bool) -> bool {
         self.loaded
-            .is_none_or(|name| INSIDE.contains(&name) || loaded(name))
+            .is_none_or(|name| INSIDE.contains(&name) || has(name))
     }
 }
