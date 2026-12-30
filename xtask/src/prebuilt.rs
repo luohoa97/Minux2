@@ -38,7 +38,8 @@ const TAG: &str = "prebuilt";
 /// gives it to the workflow on `main`.
 const KEY: &str = include_str!("../prebuilt.pub");
 
-/// Set this to build everything here.
+/// Set this to build everything here, or to `never` for an error if there is no finished
+/// build.
 const COMPILE: &str = "MINUX_COMPILE";
 
 /// Set this to a directory that gets a copy of every download.
@@ -151,7 +152,8 @@ pub fn group(name: &str) -> Result<&'static Group> {
 pub fn get(group: &Group, build: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
     // Another compiler makes something else.
     let is_set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
-    if is_set(COMPILE) || is_set(VARIABLE) || KEY.trim().is_empty() {
+    let never = env::var_os(COMPILE).is_some_and(|value| value == "never");
+    if (is_set(COMPILE) && !never) || is_set(VARIABLE) || KEY.trim().is_empty() {
         return build();
     }
     let sysroot = qt::sysroot()?;
@@ -174,6 +176,9 @@ pub fn get(group: &Group, build: impl FnOnce() -> Result<PathBuf>) -> Result<Pat
             link(&place, &sysroot)?;
             return Ok(place);
         }
+    }
+    if never {
+        return Err(format!("there is no finished build of {}", group.title).into());
     }
     println!(
         "There is no finished build of {} for these sources yet, so it gets compiled here, \
