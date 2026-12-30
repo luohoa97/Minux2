@@ -1087,10 +1087,10 @@ index 0000000..49da02f
 +} // namespace KWin
 diff --git a/src/backends/minux/minux_prompt.cpp b/src/backends/minux/minux_prompt.cpp
 new file mode 100644
-index 0000000..8a8c9e3
+index 0000000..05849c9
 --- /dev/null
 +++ b/src/backends/minux/minux_prompt.cpp
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,337 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -1269,6 +1269,10 @@ index 0000000..8a8c9e3
 +    }
 +    m_dialog = window;
 +    connect(window, &Window::closed, this, &MinuxPrompt::closed);
++    // It may open right under the mouse, which then didn't move to it.
++    connect(window, &Window::readyForPaintingChanged, this, []() {
++        input()->pointer()->update();
++    }, Qt::QueuedConnection);
 +
 +    const RectF screen = workspace()->activeOutput()->geometryF();
 +    const QImage frame = s_readFrame ? s_readFrame() : s_lastFrame;
