@@ -48,7 +48,7 @@ static boolean use_prefix;
 
 static boolean start(boolean use_sfx_prefix) {
     use_prefix = use_sfx_prefix;
-    return minux_sound_start() != 0;
+    return doom_sound_start() != 0;
 }
 
 static void stop(void) {}
@@ -157,7 +157,7 @@ static void update_effects(void) {
     static int32_t sums[MINUX_SOUND_AHEAD][2];
     static int16_t samples[MINUX_SOUND_AHEAD][2];
     if (changed) {
-        made -= minux_sound_take_back(MINUX_EFFECTS, KEEP);
+        made -= doom_sound_take_back(MINUX_EFFECTS, KEEP);
         changed = false;
     }
     int any = 0;
@@ -170,7 +170,7 @@ static void update_effects(void) {
     if (!any) {
         return;
     }
-    int count = minux_sound_room(MINUX_EFFECTS);
+    int count = doom_sound_room(MINUX_EFFECTS);
     for (int i = 0; i < count; i++) {
         sums[i][0] = sums[i][1] = 0;
     }
@@ -189,7 +189,7 @@ static void update_effects(void) {
         samples[i][0] = limit(sums[i][0]);
         samples[i][1] = limit(sums[i][1]);
     }
-    minux_sound_play(MINUX_EFFECTS, samples, count);
+    doom_sound_play(MINUX_EFFECTS, samples, count);
     made += count;
 }
 
