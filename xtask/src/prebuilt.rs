@@ -289,6 +289,8 @@ pub struct Missing {
     pub files: Vec<&'static str>,
     /// Settings that a program can't take yet, with the program.
     settings: Vec<(&'static str, &'static str)>,
+    /// KDE's own window that asks whether a program may do something.
+    question: bool,
 }
 
 static MISSING: Mutex<Option<Missing>> = Mutex::new(None);
@@ -317,6 +319,51 @@ const NEED_LIBRARY: &[(&str, &str, &str)] = &[
         "KDE_SESSION_VERSION",
     ),
 ];
+
+/// The property that its question has since KWin keeps that in front, in our patch.
+const CAREFUL: &str = "careful";
+
+/// What the service `ask-permission` has in the list of KDE and not elsewhere, and the other way
+/// round. With the second, it draws the question itself.
+const DESKTOP_ASKS: &[&str] = &[
+    "use bus bus",
+    "bus talk org.freedesktop.impl.portal.desktop.kde.questions",
+];
+/// Behind which line each of these goes. It knows its directories by their place.
+const ASKS_ITSELF: &[(&str, &str)] = &[
+    (
+        "program ask-permission",
+        "use compositor compositor\nenv XDG_RUNTIME_DIR /var/run\n",
+    ),
+    (
+        "log",
+        "directory /usr/share/fonts read\ndirectory /etc/fonts read\n",
+    ),
+];
+
+/// The same services, where the question whether a program may do something doesn't need KDE.
+fn without_question(services: &str) -> String {
+    let mut kept = String::new();
+    let mut service = "";
+    for line in services.lines() {
+        service = line.strip_prefix("service ").unwrap_or(service);
+        if service == "ask-window" || service == "ask-permission" && DESKTOP_ASKS.contains(&line) {
+            continue;
+        }
+        kept += match line {
+            "prompts ask-window" => "prompts ask-permission",
+            _ => line,
+        };
+        kept.push('\n');
+        let more = ASKS_ITSELF.iter().find(|(after, _)| *after == line);
+        if let Some((_, more)) = more
+            && service == "ask-permission"
+        {
+            kept += more;
+        }
+    }
+    kept
+}
 
 /// Without these, there is no desktop.
 const ALWAYS: &[&str] = &[
@@ -351,6 +398,13 @@ impl Missing {
     /// A list of services without those whose program is missing, and without settings that
     /// the others can't take yet.
     pub fn leave_out(&self, services: &str) -> Result<String> {
+        let ours;
+        let services = if self.question || self.has("file-window") {
+            ours = without_question(services);
+            &ours
+        } else {
+            services
+        };
         let mut storage = service_list::Storage::new();
         let all = service_list::parse(services, &mut storage)
             .map_err(|problem| format!("the list of services has a mistake in {problem}"))?;
@@ -377,10 +431,8 @@ impl Missing {
             if is_too_new {
                 continue;
             }
-            // The rights that others give it, and who draws KWin's questions.
-            let allowed = line
-                .strip_prefix("allow ")
-                .or(line.strip_prefix("prompts "));
+            // The rights that others give it.
+            let allowed = line.strip_prefix("allow ");
             let allowed = allowed.and_then(|rest| rest.split(' ').next());
             if !is_gone && !allowed.is_some_and(|name| gone.contains(&name)) {
                 kept += line;
@@ -449,10 +501,15 @@ fn stand_in(place: &Path) -> Result<()> {
             settings.push((program, setting));
         }
     }
+    let window = fs::read(place.join("root/usr/bin").join(long_name("file-window")))?;
+    // Qt's strings have two bytes for each of these letters.
+    let careful: Vec<u8> = CAREFUL.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let question = !window.windows(careful.len()).any(|part| part == careful);
     *MISSING.lock().unwrap() = Some(Missing {
         programs,
         files,
         settings,
+        question,
     });
     Ok(())
 }
@@ -1054,11 +1111,11 @@ mod tests {
     /// Every service with a program of KDE's own may be newer than the last finished build.
     #[test]
     fn services_work_without_new_programs() {
-        for name in [
-            "krunner",
-            "ksplashqml",
-            "ksmserver-logout-greeter",
-            "xdg-desktop-portal-kde",
+        for (name, services) in [
+            ("krunner", 1),
+            ("ksplashqml", 1),
+            ("ksmserver-logout-greeter", 1),
+            ("xdg-desktop-portal-kde", 2),
         ] {
             let missing = Missing {
                 programs: [name.to_owned()].into(),
@@ -1066,16 +1123,20 @@ mod tests {
             };
             let kept = missing.leave_out(kde::SERVICES).unwrap();
             let count = |text: &str| text.lines().filter(|l| l.starts_with("service ")).count();
-            // One program can be several services.
-            let programs = kde::SERVICES
-                .lines()
-                .filter_map(|l| l.strip_prefix("program "));
-            let gone = programs
-                .filter(|program| long_name(program) == name)
-                .count();
-            assert_ne!(gone, 0, "{name}");
-            assert_eq!(count(&kept) + gone, count(kde::SERVICES), "{name}");
+            assert_eq!(count(&kept) + services, count(kde::SERVICES), "{name}");
         }
+        let patch = include_str!("../../user/kde/patches/xdg-desktop-portal-kde.patch");
+        assert!(patch.contains(&format!("u\"{CAREFUL}\"_s")));
+        // With an older one, the question is ours.
+        let missing = Missing {
+            question: true,
+            ..Missing::default()
+        };
+        let kept = missing.leave_out(kde::SERVICES).unwrap();
+        assert!(
+            kept.contains("\nprompts ask-permission\n") && !kept.contains("service ask-window")
+        );
+        assert!(kept.contains("\nservice file-window\n") && !kept.contains("kde.questions"));
         // An older KWin crashes with these.
         let settings = NEED_LIBRARY.iter().map(|&(of, _, setting)| (of, setting));
         let missing = Missing {
