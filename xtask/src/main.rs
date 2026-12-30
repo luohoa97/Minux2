@@ -806,6 +806,16 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "c-trap",
+        options: "exit argument=65",
+        output: &[
+            "the trap is next",
+            "stopped by CPU exception 6, at 0x",
+            "init: ctests finished: Exited(",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "c-own-guard",
         options: "exit argument=62",
         output: &[

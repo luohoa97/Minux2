@@ -625,13 +625,16 @@ pub fn fill_view(fault: Fault) -> bool {
     kernel::with(|kernel| kernel.fill_view(space, address, was_missing))
 }
 
-/// Sends the current thread to where it handles page faults, if it does that for this one.
+/// Sends the current thread to where it handles page faults and other exceptions, if it does
+/// that.
 pub fn handle_fault(frame: &mut TrapFrame, fault: Fault) -> bool {
     let thread = &mut threads()[current()];
-    let (Some(address), Some((entry, stack)), None) =
-        (fault.address, thread.on_fault, &thread.fault)
-    else {
+    let (Some((entry, stack)), None) = (thread.on_fault, &thread.fault) else {
         return false;
+    };
+    let (address, error) = match fault.address {
+        Some(address) => (address, fault.error),
+        None => (0, fault.error | fault.vector << 32),
     };
     thread.fault = Some((fault, *frame));
     // Whoever writes the handler expects normal flags, whatever they were.
@@ -641,7 +644,7 @@ pub fn handle_fault(frame: &mut TrapFrame, fault: Fault) -> bool {
         .fault
         .as_ref()
         .map_or((0, 0), |(_, f)| (f.rip, f.rsp));
-    (frame.rdi, frame.rsi, frame.rdx, frame.r10) = (address, fault.error, rip, rsp);
+    (frame.rdi, frame.rsi, frame.rdx, frame.r10) = (address, error, rip, rsp);
     true
 }
 
