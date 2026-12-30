@@ -1,0 +1,19 @@
+[package]
+name = "shani"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish.workspace = true
+
+[dependencies]
+sha2 = { version = "0.10", default-features = false }
+
+# On such a target it would find no better code by itself, but still look for it.
+[target.'cfg(target_os = "none")'.dependencies]
+sha2 = { version = "0.10", default-features = false, features = ["force-soft"] }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

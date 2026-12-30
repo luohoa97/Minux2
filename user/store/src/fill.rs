@@ -2,7 +2,7 @@
 
 use crate::{FILES, File, HASHES, Hash, TREES, digits};
 use ext2::{BLOCK, Block, Disk, Ext2, Problem, ROOT};
-use sha2::{Digest, Sha256};
+use shani::sha256;
 
 /// How many levels of hashes the largest file has.
 const LEVELS: usize = 4;
@@ -43,9 +43,13 @@ impl Measure {
         block: &[u8],
         mut tree: impl FnMut(u64, &Block) -> Result<(), E>,
     ) -> Result<(), E> {
-        let hash = Sha256::new().chain_update(block);
-        let zeros = [0; BLOCK];
-        let mut hash: Hash = hash.chain_update(&zeros[block.len()..]).finalize().into();
+        let mut hash: Hash = if block.len() == BLOCK {
+            sha256(block)
+        } else {
+            let mut filled = [0; BLOCK];
+            filled[..block.len()].copy_from_slice(block);
+            sha256(&filled)
+        };
         self.count += 1;
         let is_last = self.count == self.file.count(0);
         for level in 1..=self.file.top() {
@@ -57,7 +61,7 @@ impl Measure {
                 return Ok(());
             }
             tree(self.file.start(level) + (*count - 1) / HASHES, block)?;
-            hash = Sha256::digest(&block[..]).into();
+            hash = sha256(&block[..]);
             block.fill(0);
         }
         // Only the last block gets here, or the only one.
