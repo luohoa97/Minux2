@@ -554,7 +554,7 @@ pub fn grant(
         length += part.len();
     }
     let (words, _) = bytes.as_chunks::<8>();
-    let makes = rights & rights::WRITE != 0 || path.starts_with(HOMES);
+    let makes = rights & rights::WRITE != 0 || path.starts_with(HOMES) || path.starts_with(STATE);
     let missing = if makes { MAKE } else { 0 };
     let request = Message {
         label: GRANT | u64::from(rights) << 32 | missing,
@@ -567,6 +567,10 @@ pub fn grant(
     let reply = root.call_with_for(request, extra, limit)?;
     Ok(reply.capability.filter(|_| reply.message.label == OK))
 }
+
+/// Where services keep what they know. Like a home, a directory in there gets made for whoever
+/// is there first, also if they may only read it.
+const STATE: &str = "/var/lib/";
 
 /// Makes sure that everything written so far stays on the disk, with the [`ROOT`]
 /// capability. Nobody can change anything afterwards, so it's for the very end. Returns
@@ -609,7 +613,8 @@ impl Buffer {
 }
 
 /// Copies memory in a way that the compiler knows nothing about, because another
-/// program may change it meanwhile.
+/// program may change it meanwhile. Eight bytes at once, because an emulated CPU takes as long
+/// for each as for one.
 ///
 /// # Safety
 /// Both must be valid for that many bytes, and not overlap.
@@ -618,8 +623,11 @@ pub unsafe fn copy(from: *const u8, to: *mut u8, length: usize) {
     // clear, as it always is between instructions of Rust code.
     unsafe {
         asm!(
+            "rep movsq",
+            "mov ecx, {rest:e}",
             "rep movsb",
-            inout("rcx") length => _,
+            rest = in(reg) length % 8,
+            inout("rcx") length / 8 => _,
             inout("rsi") from => _,
             inout("rdi") to => _,
             options(nostack, preserves_flags),

@@ -7,7 +7,7 @@ use rt::{
     Endpoint, Notification, clock,
     loader::{WINDOW, add_tables},
     names::look_up,
-    network::{self, BUFFER_SIZE, Failure, Network, Stream, flags},
+    network::{self, Failure, Network, Stream, flags},
     object::{delete, make, make_region, reset, unmap},
     service::EXTRAS,
 };
@@ -17,7 +17,7 @@ const GRANT: Endpoint = Endpoint(EXTRAS + 3);
 
 /// Where buffers go. Nothing else here uses addresses like these.
 const FIRST: u64 = 0x10_0000_0000;
-const SECOND: u64 = FIRST + BUFFER_SIZE as u64;
+const SECOND: u64 = FIRST + network::ALL_FRAMES * abi::FRAME_SIZE;
 
 /// The fake internet of the tests, which `xtask/internet` describes.
 const ROUTER: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
@@ -180,7 +180,7 @@ fn share(client: &mut Client) -> Option<()> {
     expect("the end", result == Err(Failure::Unreachable))?;
     let result = Client::connect(Endpoint(grant), MEMORY, SECOND);
     expect("no way back", result.is_err())?;
-    for page in 0..network::BUFFER_FRAMES {
+    for page in 0..network::ALL_FRAMES {
         // SAFETY: nothing uses it any more.
         unsafe { unmap(SPACE, SECOND + page * abi::FRAME_SIZE) }.ok()?;
     }
@@ -197,7 +197,7 @@ fn come_and_go() -> Option<()> {
         let mut network = network.ok()?;
         // One stream that nobody closes.
         network.open(EXAMPLE, 80).ok()?;
-        for page in 0..network::BUFFER_FRAMES {
+        for page in 0..network::ALL_FRAMES {
             // SAFETY: nothing uses it any more.
             unsafe { unmap(SPACE, SECOND + page * abi::FRAME_SIZE) }.ok()?;
         }

@@ -12,10 +12,13 @@ use crate::{
     lazy::{self, Place},
     lock::hold,
     posix::{EACCES, EINVAL, ENOMEM, output, set_errno},
-    shared,
+    shared, threads,
 };
 use abi::{Error, FRAME_SIZE, access, kind};
-use core::ptr::{self, null_mut};
+use core::{
+    cell::Cell,
+    ptr::{self, null_mut},
+};
 use rt::{
     line,
     loader::add_tables,
@@ -467,6 +470,10 @@ extern "C" fn munlock(_start: *const u8, _length: usize) -> i32 {
 /// All other memory stays readable and writable, so guard pages don't work there.
 #[unsafe(no_mangle)]
 extern "C" fn mprotect(start: *mut u8, length: usize, protection: i32) -> i32 {
+    let protection = match lazy::is_for_code(start as usize, length) {
+        true if protection == PROT_ALL => PROT_ALL & !PROT_WRITE,
+        _ => protection,
+    };
     let result = access_for(protection).and_then(|access| {
         if lazy::is_here(start as usize) {
             return lazy::change(start as usize, length, access);
@@ -522,17 +529,123 @@ struct Header {
 }
 
 const HEADER: usize = size_of::<Header>();
-/// Smaller memory comes in powers of two from here on, and larger as pages.
+/// Smaller memory comes in powers of two from here on, and in one and a half times those.
+/// Larger comes as pages.
 const SMALLEST: usize = 32;
-const CLASSES: usize = 7;
-const LARGEST: usize = SMALLEST << (CLASSES - 1);
-const _: () = assert!(LARGEST == PAGE / 2);
+const CLASSES: usize = 23;
+const LARGEST: usize = length_of(CLASSES - 1);
+const _: () = assert!(LARGEST == 16 * PAGE);
 
 /// Free memory of each size, as linked lists.
 static SMALL: Local<[*mut u8; CLASSES]> = Local::new([null_mut(); CLASSES]);
 
+const fn length_of(class: usize) -> usize {
+    let whole = SMALLEST << (class / 2);
+    whole + whole / 2 * (class % 2)
+}
+
+/// The smallest that has room for this. It must be at most [`LARGEST`].
 fn class_of(length: usize) -> usize {
-    (length.trailing_zeros() - SMALLEST.trailing_zeros()) as usize
+    let length = length.max(SMALLEST);
+    // The largest power of two that isn't larger.
+    let power = length.ilog2();
+    let class = (power - SMALLEST.ilog2()) as usize * 2;
+    let rest = length - (1 << power);
+    class + usize::from(rest > 0) + usize::from(rest > 1 << (power - 1))
+}
+
+/// How much memory gets divided into blocks of this length at once: whole pages, and not
+/// much is left over.
+fn divided_at_once(length: usize) -> usize {
+    match length {
+        ..=1024 => PAGE,
+        // One and a half times a power of two fits into three times that.
+        _ if length.is_power_of_two() => length.max(PAGE),
+        _ => (length * 2).max(3 * PAGE),
+    }
+}
+
+/// How many free blocks of a length a thread keeps for itself at most.
+fn most_kept(length: usize) -> u32 {
+    const BYTES: usize = 64 << 10;
+    (BYTES / length).clamp(2, 128) as u32
+}
+
+/// Free memory that one thread keeps for itself. So most calls need no lock, which all
+/// threads of a program would wait for.
+pub struct Cache {
+    lists: [Cell<*mut u8>; CLASSES],
+    counts: [Cell<u32>; CLASSES],
+}
+
+impl Cache {
+    pub const fn new() -> Self {
+        Self {
+            lists: [const { Cell::new(null_mut()) }; CLASSES],
+            counts: [const { Cell::new(0) }; CLASSES],
+        }
+    }
+
+    fn take(&self, class: usize) -> Option<*mut u8> {
+        let first = self.lists[class].get();
+        if first.is_null() {
+            return None;
+        }
+        // SAFETY: free memory starts with a pointer to the next.
+        self.lists[class].set(unsafe { first.cast::<*mut u8>().read() });
+        self.counts[class].set(self.counts[class].get() - 1);
+        Some(first)
+    }
+
+    fn put(&self, start: *mut u8, class: usize) {
+        // SAFETY: nothing uses the memory, and it's large enough.
+        unsafe { start.cast::<*mut u8>().write(self.lists[class].get()) };
+        self.lists[class].set(start);
+        self.counts[class].set(self.counts[class].get() + 1);
+    }
+
+    /// Lets others have what is more than this.
+    fn shrink(&self, class: usize, to: u32) {
+        let _lock = hold();
+        while self.counts[class].get() > to
+            && let Some(start) = self.take(class)
+        {
+            free_small(start, class);
+        }
+    }
+
+    /// Lets others have everything.
+    pub fn empty(&self) {
+        (0..CLASSES).for_each(|class| self.shrink(class, 0));
+    }
+
+    /// Gets some more memory. Returns false if there is none.
+    #[cold]
+    fn fill(&self, class: usize) -> bool {
+        let length = length_of(class);
+        let _lock = hold();
+        for _ in 0..most_kept(length) / 2 {
+            let first = SMALL.with(|lists| lists[class]);
+            if first.is_null() {
+                break;
+            }
+            // SAFETY: free memory starts with a pointer to the next.
+            SMALL.with(|lists| lists[class] = unsafe { first.cast::<*mut u8>().read() });
+            self.put(first, class);
+        }
+        if self.counts[class].get() > 0 {
+            return true;
+        }
+        let all = divided_at_once(length);
+        let start = pages(all);
+        if start.is_null() {
+            return false;
+        }
+        for offset in (0..=all - length).step_by(length) {
+            self.put(start.wrapping_add(offset), class);
+        }
+        true
+    }
 }
 
 pub fn allocate(size: usize, alignment: usize) -> *mut u8 {
@@ -542,8 +655,8 @@ pub fn allocate(size: usize, alignment: usize) -> *mut u8 {
         return null_mut();
     };
     let (start, length) = if needed <= LARGEST {
-        let length = needed.next_power_of_two().max(SMALLEST);
-        (small(length), length)
+        let class = class_of(needed);
+        (small(class), length_of(class))
     } else {
         let Some(length) = needed.checked_next_multiple_of(PAGE) else {
             return null_mut();
@@ -565,25 +678,18 @@ pub fn allocate(size: usize, alignment: usize) -> *mut u8 {
     block
 }
 
-fn small(length: usize) -> *mut u8 {
-    let class = class_of(length);
-    let _lock = hold();
-    let first = SMALL.with(|lists| lists[class]);
-    if !first.is_null() {
-        // SAFETY: free memory starts with a pointer to the next.
-        SMALL.with(|lists| lists[class] = unsafe { first.cast::<*mut u8>().read() });
-        return first;
+fn small(class: usize) -> *mut u8 {
+    let cache = &threads::current().cache;
+    if let Some(start) = cache.take(class) {
+        return start;
     }
-    let page = pages(PAGE);
-    if page.is_null() {
-        return page;
+    match cache.fill(class) {
+        true => cache.take(class).unwrap_or(null_mut()),
+        false => null_mut(),
     }
-    for offset in (length..PAGE).step_by(length) {
-        free_small(page.wrapping_add(offset), class);
-    }
-    page
 }
 
+/// Lets any thread have the memory.
 fn free_small(start: *mut u8, class: usize) {
     SMALL.with(|lists| {
         // SAFETY: nothing uses the memory, and it's large enough.
@@ -633,7 +739,13 @@ pub unsafe extern "C" fn free(block: *mut u8) {
     // SAFETY: the caller guarantees it.
     let Header { start, length } = unsafe { header(block) };
     if length <= LARGEST {
-        free_small(start, class_of(length));
+        let class = class_of(length);
+        let cache = &threads::current().cache;
+        cache.put(start, class);
+        let most = most_kept(length);
+        if cache.counts[class].get() > most {
+            cache.shrink(class, most / 2);
+        }
     } else {
         PAGES.with(|pages| pages.release(start as usize, length));
     }

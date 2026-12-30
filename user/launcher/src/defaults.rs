@@ -1,7 +1,7 @@
-//! The programs that people chose for something, such as the browser, from the usual files for
-//! that: `mimeapps.list` and the `.desktop` files.
+//! What people chose for the whole desktop, from the usual files for that: the programs for
+//! something, such as the browser, and whether it's dark.
 
-use alloc::{string::String, vec};
+use alloc::{string::String, vec, vec::Vec};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
 unsafe extern "C" {
@@ -17,9 +17,10 @@ const LISTS: [(&CStr, &str); 2] = [
     (c"XDG_CONFIG_DIRS", "/mimeapps.list"),
 ];
 /// The system's programs come before those that people installed.
-const PROGRAMS: [(Option<&CStr>, &str); 2] = [
+const PROGRAMS: [(Option<&CStr>, &str); 3] = [
     (None, "/usr/share/applications/"),
     (Some(c"HOME"), "/.local/hatpak/share/applications/"),
+    (None, "/var/lib/hatpak/share/applications/"),
 ];
 /// No such file is larger, unless something is wrong with it.
 const MOST: usize = 64 << 10;
@@ -28,7 +29,8 @@ const MOST: usize = 64 << 10;
 pub fn program_for(kind: &str) -> Option<String> {
     let mut lists = LISTS
         .iter()
-        .filter_map(|(start, rest)| contents(&[self::variable(start)?, rest].concat()));
+        .flat_map(|(start, rest)| paths(start, rest))
+        .filter_map(|path| contents(&path));
     lists.find_map(|list| {
         let chosen = value(&list, "[Default Applications]", kind)?;
         // The first one that is there.
@@ -43,6 +45,42 @@ pub fn program_for(kind: &str) -> Option<String> {
             program.rsplit('/').next().map(String::from)
         })
     })
+}
+
+/// Whether KDE's colors are dark, if the user has KDE. Only a few programs may read its
+/// settings, but all may know this.
+pub fn is_dark() -> Option<bool> {
+    let mut settings = paths(c"XDG_CONFIG_DIRS", "/kdeglobals")
+        .into_iter()
+        .filter_map(|path| contents(&path));
+    settings.find_map(|settings| {
+        window_is_dark(&settings).or_else(|| {
+            let name = value(&settings, "[General]", "ColorScheme")?;
+            if name.contains('/') {
+                return None;
+            }
+            let path = ["/usr/share/color-schemes/", name, ".colors"].concat();
+            window_is_dark(&contents(&path)?)
+        })
+    })
+}
+
+fn window_is_dark(colors: &str) -> Option<bool> {
+    let color = value(colors, "[Colors:Window]", "BackgroundNormal")?;
+    let mut parts = color.split(',').map(|part| part.trim().parse::<u8>());
+    let mut next = || Some(u32::from(parts.next()?.ok()?));
+    let (red, green, blue) = (next()?, next()?, next()?);
+    // How bright they look to people, of 1000 times 255.
+    Some(299 * red + 587 * green + 114 * blue < 127_500)
+}
+
+/// The files with this name in all directories that a variable lists.
+fn paths(directories: &CStr, name: &str) -> Vec<String> {
+    let directories = variable(directories).unwrap_or("").split(':');
+    let directories = directories.filter(|directory| !directory.is_empty());
+    directories
+        .map(|directory| [directory, name].concat())
+        .collect()
 }
 
 /// A variable from the environment.

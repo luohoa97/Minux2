@@ -45,9 +45,31 @@ pub unsafe fn init() {
     }
 }
 
+/// What [`cycles`] said at the last tick, and at the last one that starts a second.
+static CYCLES_AT_TICK: AtomicU64 = AtomicU64::new(0);
+static CYCLES_AT_SECOND: AtomicU64 = AtomicU64::new(0);
+/// How many there are in a tick, going by the last second. Zero in the first one.
+static CYCLES_PER_TICK: AtomicU64 = AtomicU64::new(0);
+
+/// The caller must have the kernel's lock.
 pub fn on_interrupt() {
-    TICKS.fetch_add(1, Ordering::Relaxed);
+    let now = cycles();
+    let ticks = TICKS.fetch_add(1, Ordering::Relaxed) + 1;
+    CYCLES_AT_TICK.store(now, Ordering::Relaxed);
+    if ticks.is_multiple_of(TICKS_PER_SECOND) {
+        // Only the last second, because the counter can jump when the computer sleeps.
+        let before = CYCLES_AT_SECOND.swap(now, Ordering::Relaxed);
+        if before != 0 {
+            CYCLES_PER_TICK.store((now - before) / TICKS_PER_SECOND, Ordering::Relaxed);
+        }
+    }
     interrupts::end(TIMER_LINE);
+}
+
+/// What [`cycles`] said when the current tick started, and how many there are in one, or 0
+/// if that isn't known yet. The caller must have the kernel's lock.
+pub fn step() -> [u64; 2] {
+    [&CYCLES_AT_TICK, &CYCLES_PER_TICK].map(|value| value.load(Ordering::Relaxed))
 }
 
 /// A counter that goes up at a steady rate. Only two values from the same CPU can be

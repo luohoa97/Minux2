@@ -26,6 +26,7 @@ extern crate alloc;
 mod about;
 mod archive;
 mod desktop;
+pub mod everyone;
 mod installed;
 mod list;
 #[cfg(test)]
@@ -34,12 +35,14 @@ mod tests;
 pub use about::{About, MAX_NAME, is_name, is_text, repository_url};
 pub use archive::{BLOCK, CONTENTS, SIGNATURE, clean_path, header};
 pub use desktop::{entry, types};
-pub use installed::{Installed, NEEDS, Remote, defaults, name_for};
+pub use installed::{Installed, NEEDS, Remote, defaults, first, name_for};
 pub use list::{Item, List};
 
 /// Where all of this is in the user's own directory. Init can hand that over to a menu, and
 /// its paths have to be short.
 pub const DIRECTORY: &str = ".local/hatpak";
+/// The same for programs that everyone has. Only the service [`everyone`] writes there.
+pub const FOR_EVERYONE: &str = "/var/lib/hatpak";
 /// In there, with an [`Installed`] for each program. The shell finds programs by these names.
 pub const PROGRAMS: &str = "bin";
 /// In there, with the contents of each version. See [`Installed::files`].
@@ -58,6 +61,12 @@ pub const UNFINISHED: &str = "new";
 
 /// The repositories that everyone has from the start, for [`defaults`].
 pub const DEFAULTS: &str = "/etc/hatpak/remotes";
+
+/// The programs that come by themselves when someone logs in, for [`first`].
+pub const FIRST: &str = "/etc/hatpak/first";
+/// In [`FOR_EVERYONE`], with an empty file for each of those that was there once. So one that
+/// somebody removed stays away.
+pub const HAD: &str = "had";
 
 /// Where a program finds what was in its file.
 pub const APP: &str = "/app";

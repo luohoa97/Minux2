@@ -587,11 +587,20 @@ fn reads_and_writes() {
 #[test]
 fn a_home_hides_what_is_private() {
     let mut server = server();
-    for path in ["me", "me/.ssh", "me/Programs", "me/Docs", "me/Docs/.git"] {
+    for path in [
+        "me",
+        "me/.ssh",
+        "me/.local",
+        "me/.local/programs",
+        "me/Programs",
+        "me/Docs",
+        "me/Docs/.git",
+    ] {
         server.dir(path).unwrap();
     }
     server.make("me/.ssh/key", "secret");
     server.make("me/Programs/save", "secret");
+    server.make("me/.local/programs/save", "secret");
     server.make("me/Docs/.git/config", "fine");
     server.make("me/letter", "fine");
     let home = server.o(0, "me", RW | flags::DIRECTORY).unwrap();
@@ -615,6 +624,7 @@ fn a_home_hides_what_is_private() {
             "./.ssh/key",
             "Docs/../.ssh",
             "Programs/save",
+            ".local/programs/save",
             "//Programs/",
         ] {
             let path = path.as_bytes();
@@ -1582,13 +1592,16 @@ fn start_downloads(disk: &Fake, nodes: usize) -> (TestServer, u64) {
     let (mut s, _) = start_with(image_with_var(), nodes, disk);
     for path in [
         "home/me",
-        "home/me/Programs",
-        "home/me/Programs/a",
-        "home/me/Programs/b",
+        "home/me/.local",
+        "home/me/.local/programs",
+        "home/me/.local/programs/a",
+        "home/me/.local/programs/b",
     ] {
         assert!(matches!(s.dir(path), Ok(()) | Err(Exists)));
     }
-    let a = s.o(0, "home/me/Programs/a", RW | flags::DIRECTORY).unwrap();
+    let a = s
+        .o(0, "home/me/.local/programs/a", RW | flags::DIRECTORY)
+        .unwrap();
     (s, a)
 }
 
@@ -1631,8 +1644,8 @@ fn programs_cannot_fill_the_disk() {
     s.make_directory(0, a, b"d", 0).unwrap();
 
     // Nobody else notices.
-    assert_eq!(fill(&mut s, 0, "home/me/Programs/b/big"), OWN_LIMIT);
-    s.rm("home/me/Programs/b/big").unwrap();
+    assert_eq!(fill(&mut s, 0, "home/me/.local/programs/b/big"), OWN_LIMIT);
+    s.rm("home/me/.local/programs/b/big").unwrap();
     assert!(fill(&mut s, 0, "home/me/big") > OWN_LIMIT);
     s.rm("home/me/big").unwrap();
 
@@ -1657,7 +1670,7 @@ fn programs_cannot_have_all_files() {
     assert_eq!(s.make_directory(0, a, b"d", 0), Err(NoSpace));
     s.remove(0, a, b"7", node::FILE, 0).unwrap();
     make(&mut s, downloads::MAX_FILES).unwrap();
-    s.make("home/me/Programs/b/one", "1");
+    s.make("home/me/.local/programs/b/one", "1");
 }
 
 #[test]
@@ -1668,31 +1681,35 @@ fn moved_files_count_where_they_are() {
     let big = s.o(0, "home/me/saves/big", NEW).unwrap();
     s.resize(0, big, OWN_LIMIT as u64 + 1, 0).unwrap();
     // The user may do that, and the program can't add to it.
-    s.mv("home/me/saves", "home/me/Programs/a/saves").unwrap();
+    s.mv("home/me/saves", "home/me/.local/programs/a/saves")
+        .unwrap();
     assert_eq!(s.make_directory(0, a, b"d", 0), Err(NoSpace));
     assert_eq!(s.resize(0, big, 2 << 40, 0), Err(NoSpace));
     s.resize(0, big, OWN_LIMIT as u64, 0).unwrap();
-    s.mv("home/me/Programs/a/saves", "home/me/Programs/b/saves")
-        .unwrap();
+    s.mv(
+        "home/me/.local/programs/a/saves",
+        "home/me/.local/programs/b/saves",
+    )
+    .unwrap();
     s.make_directory(0, a, b"d", 0).unwrap();
-    assert_eq!(s.dir("home/me/Programs/b/d"), Err(NoSpace));
+    assert_eq!(s.dir("home/me/.local/programs/b/d"), Err(NoSpace));
 
     // Other directories with that name are like any other.
-    s.mv("home/me/Programs", "home/Programs").unwrap();
-    s.dir("home/Programs/b/d").unwrap();
-    s.mv("home/Programs", "home/me/Programs").unwrap();
-    assert_eq!(s.dir("home/me/Programs/b/e"), Err(NoSpace));
+    s.mv("home/me/.local/programs", "home/me/programs").unwrap();
+    s.dir("home/me/programs/b/d").unwrap();
+    s.mv("home/me/programs", "home/me/.local/programs").unwrap();
+    assert_eq!(s.dir("home/me/.local/programs/b/e"), Err(NoSpace));
 
     // Removed while something in it is open, which then has nowhere to count.
     let file = s.o(a, "f", NEW).unwrap();
-    s.rm("home/me/Programs/a/f").unwrap();
-    s.rmdir("home/me/Programs/a/d").unwrap();
-    s.rmdir("home/me/Programs/a").unwrap();
+    s.rm("home/me/.local/programs/a/f").unwrap();
+    s.rmdir("home/me/.local/programs/a/d").unwrap();
+    s.rmdir("home/me/.local/programs/a").unwrap();
     s.close(0, a).unwrap();
-    s.dir("home/me/Programs/c").unwrap();
+    s.dir("home/me/.local/programs/c").unwrap();
     s.put(file, 0, b"still here").unwrap();
     s.close(0, file).unwrap();
-    assert_eq!(fill(&mut s, 0, "home/me/Programs/c/big"), OWN_LIMIT);
+    assert_eq!(fill(&mut s, 0, "home/me/.local/programs/c/big"), OWN_LIMIT);
 }
 
 #[test]
@@ -1732,10 +1749,18 @@ fn add_old_homes(disk: &Fake, files: &[(&str, &str)]) {
     fs.settle(0).unwrap();
 }
 
+/// What the C library calls the directories of three programs.
+const GAME: &str = "game-0123456789abcdef0123456789abcdef";
+const EDITOR: &str = "editor-00000000000000000000000000000001";
+const BROWSER: &str = "browser-00000000000000000000000000000002";
+
 const OLD_HOME: &[(&str, &str)] = &[
     ("users/me/note", "still here"),
     ("users/me/.config/fish/history", "ls"),
-    ("users/me/Programs/a/save", "level 3"),
+    (
+        "users/me/Programs/game-0123456789abcdef0123456789abcdef/save",
+        "level 3",
+    ),
 ];
 
 fn sorted(s: &mut TestServer, path: &str) -> Vec<String> {
@@ -1756,13 +1781,15 @@ fn old_homes_move() {
     let history = s.contents(0, "home/me/.config/fish/history");
     assert_eq!(history, Ok("ls".into()));
     // The limit for programs also counts what was there before.
-    let a = s.o(0, "home/me/Programs/a", RW | flags::DIRECTORY).unwrap();
-    assert_eq!(fill(&mut s, a, "big"), OWN_LIMIT - BLOCK);
+    let game = format!("home/me/.local/programs/{GAME}");
+    let game = s.o(0, &game, RW | flags::DIRECTORY).unwrap();
+    assert_eq!(s.contents(game, "save"), Ok("level 3".into()));
+    assert_eq!(fill(&mut s, game, "big"), OWN_LIMIT - BLOCK);
     s.settle(5000).unwrap();
     // It happens once.
     let mut s = start(&disk);
     assert_eq!(sorted(&mut s, ""), ["home", "log", "lost+found"]);
-    assert_eq!(sorted(&mut s, "home/me"), [".config", "Programs", "note"]);
+    assert_eq!(sorted(&mut s, "home/me"), [".config", ".local", "note"]);
 }
 
 #[test]
@@ -1796,7 +1823,7 @@ fn homes_of_an_older_version_stay_apart() {
     }
     let mut s = start(&disk);
     assert_eq!(sorted(&mut s, ""), ["home", "log", "lost+found"]);
-    let names = [".config", "Programs", "note", "old-home", "old-home-2"];
+    let names = [".config", ".local", "note", "old-home", "old-home-2"];
     assert_eq!(sorted(&mut s, "home/me"), names);
 }
 
@@ -1848,7 +1875,10 @@ fn a_power_cut_harms_no_homes() {
                     false => "home/me",
                 };
                 for (path, contents) in OLD_HOME {
-                    let path = path.replace("users/me", home);
+                    let mut path = path.replace("users/me", home);
+                    if !has_new_home {
+                        path = path.replace("Programs", ".local/programs");
+                    }
                     let found = s.contents(0, &path);
                     assert_eq!(found, Ok((*contents).into()), "{what}: {path}");
                 }
@@ -1868,6 +1898,130 @@ fn a_power_cut_harms_no_homes() {
             }
         }
     }
+}
+
+#[test]
+fn what_programs_saved_moves() {
+    let disk = new_disk();
+    drop(start(&disk));
+    let old = |program: &str, text: &str| {
+        let path = format!("home/me/Programs/{program}/.config/save");
+        add_old_homes(&disk, &[(&path, text)]);
+    };
+    let new = |program: &str| format!("home/me/.local/programs/{program}/.config/save");
+    old(GAME, "1");
+    old(EDITOR, "text");
+    add_old_homes(&disk, &[("home/you/Programs/note", "mine")]);
+    let mut s = start(&disk);
+    assert_eq!(s.contents(0, &new(GAME)), Ok("1".into()));
+    assert_eq!(s.contents(0, &new(EDITOR)), Ok("text".into()));
+    assert_eq!(s.ls(0, "home/me"), [".local"]);
+    // That's only a directory with the same name.
+    assert_eq!(s.contents(0, "home/you/Programs/note"), Ok("mine".into()));
+    assert_eq!(s.ls(0, "home/you"), ["Programs"]);
+    s.settle(5000).unwrap();
+    drop(s);
+
+    // An older version starts, and the programs have nothing there and begin anew. One of them
+    // was renamed since then.
+    let renamed = GAME.replace("game", "fun");
+    for number in ["2", "3"] {
+        old(&renamed, number);
+    }
+    old(BROWSER, "tabs");
+    let mut s = start(&disk);
+    assert_eq!(s.contents(0, &new(GAME)), Ok("1".into()));
+    assert_eq!(s.contents(0, &new(BROWSER)), Ok("tabs".into()));
+    let kept = s.contents(0, &new(&format!("{renamed}-old")));
+    assert_eq!(kept, Ok("2".into()));
+    s.settle(5000).unwrap();
+    drop(s);
+    old(&renamed, "4");
+    let mut s = start(&disk);
+    let kept = s.contents(0, &new(&format!("{renamed}-old-2")));
+    assert_eq!(kept, Ok("4".into()));
+    assert_eq!(s.ls(0, "home/me"), [".local"]);
+}
+
+#[test]
+fn what_programs_saved_stays_if_something_is_in_the_way() {
+    let disk = new_disk();
+    drop(start(&disk));
+    let save = format!("home/me/Programs/{GAME}/save");
+    add_old_homes(&disk, &[(&save, "1"), ("home/me/.local", "a file")]);
+    let (mut s, left_out) = start_with(image_with_var(), 64, &disk);
+    assert_eq!(left_out, [("Programs".into(), LeftOut::InTheWay)]);
+    assert_eq!(s.contents(0, &save), Ok("1".into()));
+}
+
+#[test]
+fn a_power_cut_harms_nothing_that_programs_saved() {
+    for has_journal in [true, false] {
+        let before = new_disk_with(if has_journal { 2 * BLOCKS } else { BLOCKS });
+        if has_journal {
+            let mut fs = open(&before);
+            fs.add_journal().unwrap();
+            fs.settle(0).unwrap();
+        }
+        start(&before).settle(9).unwrap();
+        // The first is in both places.
+        let all = [
+            (format!("home/me/.local/programs/{GAME}/save"), "new"),
+            (format!("home/me/Programs/{GAME}/save"), "old"),
+            (format!("home/me/Programs/{EDITOR}/save"), "text"),
+            (format!("home/me/Programs/{BROWSER}/save"), "tabs"),
+        ];
+        add_old_homes(
+            &before,
+            &all.each_ref().map(|(path, text)| (&**path, *text)),
+        );
+        for writes in 0.. {
+            let disk = Fake {
+                data: Rc::new(RefCell::new(before.data.borrow().clone())),
+                left: Rc::new(Cell::new(writes)),
+                ..before.clone()
+            };
+            start_with(image_with_var(), 64, &disk).0.settle(9).unwrap();
+            let finished = disk.left.get() > 0;
+            disk.left.set(usize::MAX);
+
+            let (mut s, left_out) = start_with(image_with_var(), 64, &disk);
+            let what = format!("journal {has_journal}, {writes}");
+            assert_eq!(left_out, [], "{what}");
+            for (program, text) in [
+                (GAME, "new"),
+                (&format!("{GAME}-old"), "old"),
+                (EDITOR, "text"),
+                (BROWSER, "tabs"),
+            ] {
+                let path = format!("home/me/.local/programs/{program}/save");
+                assert_eq!(s.contents(0, &path), Ok(text.into()), "{what}: {path}");
+            }
+            assert_eq!(s.ls(0, "home/me"), [".local"], "{what}");
+            assert_eq!(s.ls(0, "home/me/.local/programs").len(), 4, "{what}");
+            if finished {
+                assert!(writes > 3, "{what}");
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn directories_say_whose_they_are() {
+    let ending = downloads::ending(GAME.as_bytes()).unwrap();
+    assert_eq!(ending, b"-0123456789abcdef0123456789abcdef");
+    for name in ["", "game", &GAME[4..], &GAME[..36], &GAME.to_uppercase()] {
+        assert_eq!(downloads::ending(name.as_bytes()), None, "{name}");
+    }
+    let is_by = |name: &str| downloads::is_by(name.as_bytes(), ending);
+    for end in ["", "-old", "-old-2", "-old-13"] {
+        assert!(is_by(&format!("{GAME}{end}")), "{end}");
+    }
+    for end in ["x", "-new", "-old2", "-old-2x", "-older"] {
+        assert!(!is_by(&format!("{GAME}{end}")), "{end}");
+    }
+    assert!(!is_by(EDITOR) && !is_by("") && !is_by(&GAME[4..]));
 }
 
 /// The home of one user on a disk of its own, which is all that the service has then.
@@ -1910,9 +2064,15 @@ fn a_home_of_its_own() {
     s.settle(0).unwrap();
     drop(s);
 
+    // At the top of this disk is the home itself.
+    let old = format!("Programs/{GAME}/save");
+    add_old_homes(&disk, &[(&old, "level 3")]);
     let mut s = start();
     let home = s.grant(b"/var/home/alice", BOTH).unwrap();
     let home = s.adopt(0, home).unwrap();
+    let save = format!(".local/programs/{GAME}/save");
+    assert_eq!(s.contents(home, &save), Ok("level 3".into()));
+    assert_eq!(s.status(0, home, b"Programs"), Err(NotFound));
     assert_eq!(s.status(0, home, b"a/.etc").unwrap().size, 3);
     assert_eq!(s.status(0, home, b".etc").unwrap().size, 0);
     assert!(s.status(0, home, b"a/b").is_ok());

@@ -54,6 +54,7 @@ fn only_asks_what_makes_sense() {
         "directory ~/",
         "directory ~/.ssh",
         "directory ~/Programs",
+        "directory ~/.local/programs",
     ] {
         let text = format!("id {ID}\nname game\npath /x\n{wants}");
         assert_eq!(parse(&text), None, "{wants}");
@@ -152,7 +153,7 @@ fn lists_answers() {
 
 #[test]
 fn asks_about_actions() {
-    let action = |what, flags| Action {
+    let action = |what, flags| Action::User {
         name: Name::new("bob"),
         what,
         flags,

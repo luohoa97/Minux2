@@ -143,7 +143,8 @@ impl Accounts {
         }
     }
 
-    fn manages(&self, who: &str) -> bool {
+    /// Whether this user may add and remove others, and change the programs for everyone.
+    pub fn manages(&self, who: &str) -> bool {
         self.find(who).is_some_and(|account| account.manages)
     }
 

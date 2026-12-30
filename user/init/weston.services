@@ -120,21 +120,21 @@ keep when-asked
 service disk
 program disk
 argument caller updates
-frames 128
+frames 640
 virtio 2 0
 dma
 space
-memory 48
+memory 400
 keep answering-slowly
 
 service disk-2
 program disk
 argument caller updates
-frames 128
+frames 640
 virtio 2 1
 dma
 space
-memory 48
+memory 400
 keep answering-slowly
 
 service files
@@ -152,11 +152,13 @@ keep answering-slowly
 
 service net
 program net
-frames 2340
+frames 640
+use memory memory
 log
 space
-memory 240
+memory 420
 endpoint
+pool
 keep answering
 
 service netcard

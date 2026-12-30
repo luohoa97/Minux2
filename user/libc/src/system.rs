@@ -424,7 +424,7 @@ extern "C" fn sysconf(name: i32) -> i64 {
         // _SC_GETPW_R_SIZE_MAX
         70 => 64,
         // _SC_NPROCESSORS_CONF, _SC_NPROCESSORS_ONLN
-        83 | 84 => 1,
+        83 | 84 => rt::cpus() as i64,
         // _SC_PHYS_PAGES: what this program could have at most.
         85 => heap::most_pages() as i64,
         // _SC_AVPHYS_PAGES

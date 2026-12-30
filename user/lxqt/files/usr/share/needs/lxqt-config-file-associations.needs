@@ -6,6 +6,7 @@ directory /etc/xdg
 directory /etc/fonts
 # What `hatpak` installed, which can open files too.
 directory ~/.local/hatpak read
+directory /var/lib/hatpak read
 # The list of default programs, and nothing else in that directory.
 file ~/.config/mimeapps.list
 directory ~/.config/lxqt

@@ -4,7 +4,7 @@ use crate::{
     interrupts, ipc,
     kernel::{self, Kernel},
     port::{inb, inl, inw, outb, outl, outw},
-    serial,
+    serial, smp,
     thread::{self, ExitStatus, Program, Progress},
     timer,
     trap::TrapFrame,
@@ -95,9 +95,16 @@ pub fn handle(frame: *mut TrapFrame) {
             unsafe {
                 (*frame).rdi = timer::clock();
                 (*frame).rsi = timer::date_at_boot();
+                [(*frame).rdx, (*frame).r10] = timer::step();
             }
             Ok(())
         }
+        abi::CPUS => {
+            // SAFETY: as above.
+            unsafe { (*frame).rdi = smp::count() as u64 };
+            Ok(())
+        }
+        abi::SET_VIEW => thread::set_view(a),
         abi::SLEEP => {
             thread::sleep(a);
             Ok(())
@@ -125,42 +132,51 @@ pub fn handle(frame: *mut TrapFrame) {
                 .map_err(kernel::lookup_error),
             abi::MAP => map(kernel, a, b, c, d).map(|()| None),
             abi::UNMAP => {
-                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let space = kernel.find_space(a)?;
                 kernel.unmap(space, b, c).map(|()| None)
             }
             abi::PROTECT => {
-                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let space = kernel.find_space(a)?;
                 let access = changed_access(d)?;
                 kernel.protect(space, b, c, access).map(|()| None)
             }
             abi::MOVE => {
-                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let space = kernel.find_space(a)?;
                 let access = changed_access(e)?;
                 kernel.move_pages(space, b, c, d, access).map(|()| None)
             }
+            abi::SECOND_VIEW => {
+                let of = kernel.find_space(a)?;
+                let memory = kernel.find(c, Kind::Untyped, Rights::WRITE)?;
+                let result = match b {
+                    abi::NO_CAPABILITY => kernel.add_to_view(of, memory),
+                    _ => kernel.add_view(of, kernel.find_space(b)?, memory, d, e),
+                };
+                result.map(|()| None)
+            }
             abi::MAP_TABLE => {
-                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let space = kernel.find_space(a)?;
                 let table = kernel.find(b, Kind::PageTable, Rights::WRITE)?;
                 let result = kernel.map_table(space, table, c);
                 result.map(|()| None).map_err(kernel::map_error)
             }
             abi::MAP_SCREEN => {
-                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let space = kernel.find_space(a)?;
                 let screen = kernel.screen(b, Rights::READ.union(Rights::WRITE))?;
                 kernel.map_screen(space, screen, c, d).map(|()| None)
             }
             abi::MAP_FILE => {
-                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let space = kernel.find_space(a)?;
                 let (_, file) = kernel.file(b)?;
                 kernel.map_file(space, file, c, d).map(|()| None)
             }
             abi::MAP_REGISTERS => {
-                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let space = kernel.find_space(a)?;
                 kernel.map_registers(space, b, c, d).map(|()| None)
             }
             abi::FIRMWARE_TABLES => kernel.firmware_tables(a).map(Some),
             abi::MAP_FIRMWARE => {
-                let space = kernel.find(a, Kind::Space, Rights::WRITE)?;
+                let space = kernel.find_space(a)?;
                 kernel.map_firmware(space, b, c, d).map(|()| None)
             }
             abi::FRAME_ADDRESS => {
@@ -172,7 +188,7 @@ pub fn handle(frame: *mut TrapFrame) {
             abi::START => {
                 let thread = kernel.find(a, Kind::Thread, Rights::WRITE)?;
                 let program = Program {
-                    space: kernel.find(b, Kind::Space, Rights::WRITE)?,
+                    space: kernel.find_space(b)?,
                     capabilities: match c {
                         // The caller can already use everything in it.
                         abi::OWN_TABLE => thread::program().capabilities,
@@ -286,7 +302,7 @@ fn map(kernel: &mut Kernel, space: u64, handle: u64, page: u64, access: u64) -> 
         abi::access::EXECUTE => Access::Execute,
         _ => return Err(Error::BadArgument),
     };
-    let space = kernel.find(space, Kind::Space, Rights::WRITE)?;
+    let space = kernel.find_space(space)?;
     let what = kernel.look_up(|objects, table| objects.mappable(table, handle, access))?;
     kernel.map(space, page, what).map_err(kernel::map_error)
 }

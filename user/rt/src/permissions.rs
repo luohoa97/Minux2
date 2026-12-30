@@ -53,7 +53,8 @@ pub const ANSWER: u64 = 4;
 /// Returns a part of the list of answers from the byte in the first word on, with a label
 /// like for [`TEXT`]. With 0, the list gets made again.
 pub const LIST: u64 = 5;
-/// Forgets the answers for programs with the name in the text. Returns how many.
+/// Forgets the answers for programs with the name in the text. Returns how many. With 1 in the
+/// first word, the text is the id of one program instead.
 pub const FORGET: u64 = 6;
 /// Takes what the program gets after a yes, for the number in the first word.
 pub const GIVE: u64 = 7;
@@ -293,8 +294,17 @@ impl Manager {
     /// The programs with this name ask again when they start next. Returns how many
     /// there were.
     pub fn forget(&self, name: &str) -> Result<u64, Error> {
-        send_text(self.0, name)?;
-        let reply = call(self.0, FORGET, [0; 4])?;
+        self.forget_all(name, 0)
+    }
+
+    /// The same for the one program with this id, whatever others are called.
+    pub fn forget_program(&self, id: &str) -> Result<u64, Error> {
+        self.forget_all(id, 1)
+    }
+
+    fn forget_all(&self, text: &str, is_id: u64) -> Result<u64, Error> {
+        send_text(self.0, text)?;
+        let reply = call(self.0, FORGET, [is_id, 0, 0, 0])?;
         match reply.label {
             OK => Ok(reply.words[0]),
             _ => Err(Error::Disconnected),

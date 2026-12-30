@@ -11,8 +11,10 @@ use store::{LABEL, Store, find_partition};
 const ROLES: [&str; 2] = ["disk", "disk-2"];
 
 /// Where the pages shared with the drivers go. Nothing else in this program uses
-/// addresses like that.
+/// addresses like that. Each has room for 2 MB.
 const BUFFERS: u64 = 0x50_0000_0000;
+
+const _: () = assert!(disk::PAGES * BLOCK <= 1 << 21);
 
 /// How many blocks of the disk with `/var` or a home to keep in memory. That's 1 MB.
 const SLOTS: usize = 256;
@@ -48,6 +50,23 @@ impl Disk for DiskDriver {
         self.disk.write(place, data).map_err(|_| Broken)
     }
 
+    fn write_many(
+        &mut self,
+        blocks: &mut dyn Iterator<Item = (u32, &Block)>,
+    ) -> Result<(), Broken> {
+        let (start, count) = (u64::from(self.start), self.count);
+        let mut is_outside = false;
+        let blocks = blocks.map_while(|(block, data)| {
+            is_outside |= block >= count;
+            (!is_outside).then_some((start + u64::from(block), data))
+        });
+        let result = self.disk.write_many(blocks);
+        match is_outside {
+            true => Err(Broken),
+            false => result.map_err(|_| Broken),
+        }
+    }
+
     fn flush(&mut self) -> Result<(), Broken> {
         self.disk.flush().map_err(|_| Broken)
     }
@@ -71,6 +90,16 @@ impl Disk for AnyDisk {
         match self {
             Self::Driver(disk) => disk.write(block, data),
             Self::Home(disk) => disk.write(block, data),
+        }
+    }
+
+    fn write_many(
+        &mut self,
+        blocks: &mut dyn Iterator<Item = (u32, &Block)>,
+    ) -> Result<(), Broken> {
+        match self {
+            Self::Driver(disk) => disk.write_many(blocks),
+            Self::Home(disk) => disk.write_many(blocks),
         }
     }
 

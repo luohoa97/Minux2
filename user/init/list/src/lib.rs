@@ -33,7 +33,7 @@
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
 //! `ask-for-files`, `ask-for-others`, `bus RULES`, `restart`, `stop`, `power`, `accounts`,
-//! `log-in`, `confirm`, `log-out`, `sessions`, `home-key`, `file NAME`,
+//! `log-in`, `confirm`, `approvals`, `log-out`, `sessions`, `home-key`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading; in a service with `user`, a path
 //! can be `~` or start with `~/`, for the user's home), `network RULES`,
 //! `virtio KIND SKIP`, `virtio-interrupt`, `tpm`, `dma`, `calls SERVICE`, `gpu SERVICE`,
@@ -115,6 +115,8 @@ pub const ACCOUNTS: &str = "accounts";
 pub const PERMISSIONS: &str = "permissions";
 /// The service that changes which versions of the system there are.
 pub const UPDATES: &str = "updates";
+/// The service that installs programs for everyone.
+pub const HATPAKS: &str = "hatpaks";
 /// The driver of the TPM. The service for accounts [calls](Extra::Calls) it, and finds it on its
 /// start page.
 pub const TPM: &str = "tpm";
@@ -170,13 +172,16 @@ pub enum Extra<'a> {
     /// directory gets made.
     Directory(&'a str, u8),
     /// Lets the program ask the service for accounts to change something for the user who is
-    /// logged in. It must use the role "accounts", and so must the next three.
+    /// logged in. It must use the role "accounts", and so must the next four.
     Accounts,
     /// Lets the program log someone in who knows the password.
     LogIn,
     /// Lets the program tell the service for accounts that the user confirmed something. That
     /// one still checks that it was them.
     Confirm,
+    /// Lets the program ask the service for accounts whether the user may change the programs
+    /// for everyone, and said yes to that.
+    Approvals,
     /// Lets the program log the user out, and ask who that is. Unlike with [`Self::Accounts`],
     /// that's all.
     LogOut,
@@ -231,7 +236,8 @@ pub enum Extra<'a> {
     /// Lets the program call another service without depending on it. The program starts
     /// without waiting for that one, goes on when it crashes, and can call it again
     /// once it's back. With [`PERMISSIONS`], it can ask the user what a program may do, and with
-    /// [`UPDATES`] for another version of the system.
+    /// [`UPDATES`] for another version of the system. With [`HATPAKS`], it can ask for programs
+    /// for everyone.
     Calls(&'a str),
     /// Lets the program use the 3D commands of the graphics card that this service drives,
     /// and hand that on. As with [`Self::Calls`], it doesn't depend on that service.

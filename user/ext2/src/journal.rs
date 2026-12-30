@@ -451,10 +451,7 @@ impl<'a, D: Disk> Ext2<'a, D> {
         disk.write(journal.place(end), &commit)?;
         self.cache.flush()?;
 
-        let (disk, blocks) = self.cache.for_journal();
-        for (place, block) in blocks {
-            disk.write(place, block)?;
-        }
+        self.cache.write_back()?;
         self.cache.flush()?;
 
         self.cache.forget_changes();
@@ -558,23 +555,17 @@ fn write_start<D: Disk>(cache: &mut Cache<D>, journal: &Journal, start: u32) -> 
 }
 
 fn write_copies<D: Disk>(cache: &mut Cache<D>, journal: &Journal) -> Result<(), Broken> {
-    let (disk, blocks) = cache.for_journal();
     let mut list = [0; BLOCK];
     header(&mut list, LIST, journal.number);
     let mut at = HEADER;
     let mut last = 0;
-    for (i, (place, block)) in blocks.enumerate() {
-        let is_escaped = get_big(block, 0) == MAGIC;
+    for (i, (place, block)) in cache.for_journal().1.enumerate() {
         let mut flags = if i == 0 { 0 } else { SAME_ID };
-        if is_escaped {
+        if get_big(block, 0) == MAGIC {
             flags |= ESCAPED;
+            // Only until it's written.
             put_big(block, 0, 0);
         }
-        let written = disk.write(journal.place(journal.start() + 1 + i as u32), block);
-        if is_escaped {
-            put_big(block, 0, MAGIC);
-        }
-        written?;
         put_big(&mut list, at, place);
         put16(&mut list, at + 6, flags.swap_bytes());
         last = at + 6;
@@ -586,5 +577,17 @@ fn write_copies<D: Disk>(cache: &mut Cache<D>, journal: &Journal) -> Result<(), 
     }
     let flags = get16(&list, last) | LAST.swap_bytes();
     put16(&mut list, last, flags);
-    disk.write(journal.place(journal.start()), &list)
+
+    let written = {
+        let (disk, blocks) = cache.for_journal();
+        let blocks = blocks.map(|(_, block)| &*block);
+        let all = core::iter::once(&list).chain(blocks);
+        disk.write_many(&mut (journal.start()..).map(|i| journal.place(i)).zip(all))
+    };
+    for (copy, (_, block)) in copies(&list).zip(cache.for_journal().1) {
+        if copy.escaped {
+            put_big(block, 0, MAGIC);
+        }
+    }
+    written
 }

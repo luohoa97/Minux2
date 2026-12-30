@@ -128,6 +128,15 @@ impl Open {
 /// Other threads look again at what they wait for when this is gone.
 struct Changed;
 
+impl Changed {
+    /// Only if using this number can change something for them. The kinds that belong to this
+    /// program alone say so themselves.
+    fn with(number: i32) -> Option<Self> {
+        let open = get(number).ok()?;
+        (crate::events::bits(&open) & threads::OUTSIDE != 0).then_some(Self)
+    }
+}
+
 impl Drop for Changed {
     fn drop(&mut self) {
         threads::changed();
@@ -383,7 +392,7 @@ unsafe extern "C" fn mkstemp(name: *mut c_char) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn close(number: i32) -> i32 {
     let _lock = hold();
-    let _changed = Changed;
+    let _changed = Changed::with(number);
     let old = TABLE.with(|table| table.get_mut(number as usize).and_then(Option::take));
     // What it stood for may close here, outside of the table.
     old.map_or_else(|| fail(Failure::NotOpen), |_| 0)
@@ -456,7 +465,7 @@ unsafe fn read_at(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn read(number: i32, to: *mut u8, length: usize) -> isize {
     let _lock = hold();
-    let _changed = Changed;
+    let _changed = Changed::with(number);
     // SAFETY: the caller guarantees it.
     let result = unsafe { read_at(number, to, length, None) };
     result.map_or_else(|why| fail(why) as isize, |count| count as isize)
@@ -525,7 +534,7 @@ fn write_some(number: i32, bytes: &[u8]) -> Result<usize, Failure> {
 /// Writes everything, for Rust code.
 pub fn print(number: i32, mut bytes: &[u8]) -> Result<(), Failure> {
     let _lock = hold();
-    let _changed = Changed;
+    let _changed = Changed::with(number);
     while !bytes.is_empty() {
         bytes = &bytes[write_some(number, bytes)?..];
     }
@@ -579,7 +588,7 @@ pub fn write_to(open: &Open, bytes: &[u8]) -> Result<usize, Failure> {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn write(number: i32, from: *const u8, length: usize) -> isize {
     let _lock = hold();
-    let _changed = Changed;
+    let _changed = Changed::with(number);
     let bytes = match length {
         0 => &[],
         // SAFETY: the caller guarantees it.

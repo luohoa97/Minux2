@@ -102,9 +102,15 @@ pub struct Hatpak<'a> {
 pub enum HatpakAction<'a> {
     /// Install a program, after a question.
     Install {
-        /// Don't ask.
+        /// Don't ask. That's only for yourself, unless --system is there too.
         #[arg(short, long)]
         yes: bool,
+        /// Only for yourself.
+        #[arg(long)]
+        user: bool,
+        /// For everyone who uses this computer. The system asks you first.
+        #[arg(long)]
+        system: bool,
         /// A .hatpak file, its https:// address, a program from your repositories, or one of
         /// those repositories.
         #[arg(value_name = "FILE|ADDRESS|PROGRAM|REPOSITORY")]
@@ -122,12 +128,31 @@ pub enum HatpakAction<'a> {
     },
     /// Get newer versions of what you installed.
     Update {
+        /// Only your own.
+        #[arg(long)]
+        user: bool,
+        /// Also remove old versions, which running programs may still need. The desktop does
+        /// that right after a login.
+        #[arg(long, requires = "user")]
+        tidy: bool,
         /// Only these.
         #[arg(value_name = "NAME")]
         names: getargs_derive::Values<&'a str, 64>,
     },
-    /// Remove programs. What they saved in ~/Programs stays.
+    /// Remove programs, after a question whether what they saved should go too.
     Remove {
+        /// Also delete what they saved for you, and forget what you allowed them. Don't ask.
+        #[arg(long)]
+        delete_data: bool,
+        /// Keep all that. Don't ask.
+        #[arg(long)]
+        keep_data: bool,
+        /// Only your own.
+        #[arg(long)]
+        user: bool,
+        /// Only those for everyone. The system asks you first.
+        #[arg(long)]
+        system: bool,
         /// Which ones.
         #[arg(value_name = "NAME", num_args = 1..)]
         names: getargs_derive::Values<&'a str, 64>,

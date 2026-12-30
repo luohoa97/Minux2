@@ -34,9 +34,9 @@ use rt::{
     start::{Builder, Full},
 };
 use service_list::{
-    ACCOUNTS, BUS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
-    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Set, Storage, TPM, UPDATES, When, are_partners,
-    can_start_again, check, client_badge, in_home, needing,
+    ACCOUNTS, BUS, COMPOSITOR, Extra, FILES, HATPAKS, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES,
+    MEMORY, NETWORK, PERMISSIONS, PICKER, SOUND, Service, Set, Storage, TPM, UPDATES, When,
+    are_partners, can_start_again, check, client_badge, in_home, needing,
 };
 use virtio::LOCATION;
 
@@ -246,6 +246,7 @@ fn main(argument: usize) -> u64 {
         52 => services::WITH_FRAGILE_SOUND,
         54 => services::WITH_SOUND_AND_NO_TIME,
         44 => services::WITH_BUSY_DISK,
+        73 => services::WITH_SPEED,
         70 => services::WITH_ENCRYPTED_HOME,
         71 => services::WITH_BUSY_HOME,
         72 => services::WITH_CRAMPED_HOME,
@@ -254,6 +255,7 @@ fn main(argument: usize) -> u64 {
         60 => services::C_LAZY,
         61 => services::C_GUARD,
         62 => services::C_OWN_GUARD,
+        63 => services::C_CODE_GUARD,
         _ => services::CIRCLE,
     };
     if list == 45 {
@@ -1334,11 +1336,17 @@ impl Init {
                 let keep = rights::SEND | rights::GRANT;
                 (copy(self.provider(i, role), keep, badge)?, keep)
             }
-            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::LogOut | Extra::HomeKey => {
+            Extra::Accounts
+            | Extra::LogIn
+            | Extra::Confirm
+            | Extra::Approvals
+            | Extra::LogOut
+            | Extra::HomeKey => {
                 let badge = match extra {
                     Extra::Accounts => accounts::FOR_USER,
                     Extra::LogIn => accounts::LOGIN_SCREEN,
                     Extra::LogOut => accounts::SESSION,
+                    Extra::Approvals => accounts::PROGRAMS,
                     Extra::HomeKey => accounts::HOME,
                     _ => accounts::PROMPT,
                 };
@@ -1389,7 +1397,7 @@ impl Init {
                 let all = rights::SEND | rights::GRANT;
                 // A shell hands it to those in the terminals that it opens.
                 let keep = match name {
-                    PERMISSIONS | UPDATES => all,
+                    PERMISSIONS | UPDATES | HATPAKS => all,
                     _ => rights::SEND,
                 };
                 (copy(endpoint, all, badge)?, keep)
@@ -1429,7 +1437,9 @@ impl Init {
                 return Ok(page.capability(full_path(self.user, path).as_str(), new));
             }
             Extra::Network(_) if granted.is_some() => shell::NETWORK,
-            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::LogOut => shell::ACCOUNTS,
+            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::Approvals | Extra::LogOut => {
+                shell::ACCOUNTS
+            }
             Extra::Sessions => shell::SESSIONS,
             Extra::Sound => shell::SOUND,
             Extra::Gpu(_) => shell::GPU,
@@ -1441,6 +1451,7 @@ impl Init {
             Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
             Extra::Calls(name) if name == services::SCREEN_DRIVER.name => shell::SCREEN,
             Extra::Calls(UPDATES) => shell::SYSTEM,
+            Extra::Calls(HATPAKS) => shell::HATPAKS,
             Extra::Calls(TPM) => shell::TPM,
             Extra::Tpm => {
                 let Some(number) = self.tpm else {

@@ -1,7 +1,7 @@
 //! Loads other programs, with memory and capabilities that this one holds.
 
 use crate::{
-    object::{self, Source, copy_to, delete, make, map, map_table, unmap},
+    object::{self, Source, copy_to, delete, make, map, map_table, unmap, unmap_pages},
     syscall,
 };
 use abi::{Error, FRAME_SIZE, access, kind, rights};
@@ -20,7 +20,10 @@ pub(crate) const STACK_START: u64 = STACK_TOP - STACK_PAGES * FRAME_SIZE;
 /// this to every program, so that one page here always works.
 pub const WINDOW: u64 = 0x7fff_ff00_0000;
 
-/// The page tables for the window are enough for this too.
+/// How many pages of a program it fills at once there.
+const AT_ONCE: usize = 16;
+const _: () = assert!(WINDOW + AT_ONCE as u64 * FRAME_SIZE <= abi::START_PAGE);
+// The page tables for the window are enough for all of these.
 const _: () = assert!(WINDOW >> 21 == abi::START_PAGE >> 21 && WINDOW != abi::START_PAGE);
 
 const _: () = assert!(WINDOW > elf::LOAD_RANGE.end);
@@ -29,6 +32,8 @@ const _: () = assert!(WINDOW < STACK_TOP - (STACK_PAGES + 1) * FRAME_SIZE);
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {
     BadProgram,
+    /// Its file can't be read.
+    Unreadable,
     Kernel(Error),
 }
 
@@ -50,13 +55,12 @@ pub struct Child {
 }
 
 /// How much memory [`Child::load`] takes at most, in frames.
-pub fn frames_for(file: &[u8]) -> Result<u64, LoadError> {
+pub fn frames_for(elf: &Elf) -> u64 {
     const REGISTERS_AND_TABLES: u64 = 23 + abi::TABLE_FRAMES;
-    let elf = Elf::parse(file).map_err(|_| LoadError::BadProgram)?;
     let pages = |range: core::ops::Range<u64>| (range.end - range.start).div_ceil(FRAME_SIZE);
     let pages: u64 = elf.segments().map(|segment| pages(segment.pages())).sum();
     // Each page table is for 512 pages.
-    Ok(pages + pages / 512 + STACK_PAGES + REGISTERS_AND_TABLES)
+    pages + pages / 512 + STACK_PAGES + REGISTERS_AND_TABLES
 }
 
 impl Child {
@@ -66,6 +70,21 @@ impl Child {
     /// [`WINDOW`]. After an error, free the memory.
     pub fn load(own_space: u64, region: impl Source, file: &[u8]) -> Result<Self, LoadError> {
         let elf = Elf::parse(file).map_err(|_| LoadError::BadProgram)?;
+        Self::load_from(own_space, region, &elf, |offset, to| {
+            let part = &file[offset as usize..][..to.len()];
+            to.copy_from_slice(part);
+            Ok(())
+        })
+    }
+
+    /// The same for a program that isn't in memory. `read` fills a buffer with what is in the
+    /// file from an offset on, and may not use [`WINDOW`].
+    pub fn load_from(
+        own_space: u64,
+        region: impl Source,
+        elf: &Elf,
+        mut read: impl FnMut(u64, &mut [u8]) -> Result<(), LoadError>,
+    ) -> Result<Self, LoadError> {
         let space = make(region, kind::SPACE)?;
         for segment in elf.segments() {
             let access = match segment.access {
@@ -73,12 +92,27 @@ impl Child {
                 elf::Access::ReadWrite => access::READ_WRITE,
                 elf::Access::Execute => access::EXECUTE,
             };
-            for page in segment.pages().step_by(FRAME_SIZE as usize) {
-                let frame = make(region, kind::FRAME)?;
-                let (offset, data) = segment.data_in(page);
-                fill(own_space, frame, offset, data)?;
-                map_with_tables(region, space, frame, page, access)?;
-                delete(frame)?;
+            let mut pages = segment.pages();
+            while !pages.is_empty() {
+                let mut frames = [0; AT_ONCE];
+                let count = ((pages.end - pages.start) / FRAME_SIZE).min(AT_ONCE as u64);
+                let frames = &mut frames[..count as usize];
+                for frame in frames.iter_mut() {
+                    *frame = make(region, kind::FRAME)?;
+                }
+                let end = pages.start + count * FRAME_SIZE;
+                let (at, data) = segment.data_in(pages.start..end);
+                if !data.is_empty() {
+                    let length = (data.end - data.start) as usize;
+                    fill_many(own_space, frames, at as usize, length, |to| {
+                        read(data.start, to)
+                    })?;
+                }
+                for (page, frame) in (pages.start..end).step_by(FRAME_SIZE as usize).zip(frames) {
+                    map_with_tables(region, space, *frame, page, access)?;
+                    delete(*frame)?;
+                }
+                pages.start = end;
             }
         }
         for page in 1..=STACK_PAGES {
@@ -189,6 +223,38 @@ pub fn fill(own_space: u64, frame: u64, offset: usize, data: &[u8]) -> Result<()
         let page = slice::from_raw_parts_mut(WINDOW as *mut u8, FRAME_SIZE as usize);
         page[offset..offset + data.len()].copy_from_slice(data);
         unmap(own_space, WINDOW)
+    }
+}
+
+/// Lets `write` fill a part of new frames, through the window and the pages after it.
+fn fill_many(
+    own_space: u64,
+    frames: &[u64],
+    offset: usize,
+    length: usize,
+    write: impl FnOnce(&mut [u8]) -> Result<(), LoadError>,
+) -> Result<(), LoadError> {
+    assert!(frames.len() <= AT_ONCE && offset + length <= frames.len() * FRAME_SIZE as usize);
+    // SAFETY: as in `fill`. All of these pages have the page tables of the window, and only
+    // this uses those after the first. They're unmapped again whatever happens.
+    unsafe {
+        let mut mapped = 0;
+        let mut result = Ok(());
+        for frame in frames {
+            let address = WINDOW + mapped * FRAME_SIZE;
+            result = map(own_space, *frame, address, access::READ_WRITE);
+            if result.is_err() {
+                break;
+            }
+            mapped += 1;
+        }
+        let mut result = result.map_err(LoadError::from);
+        if result.is_ok() {
+            let start = (WINDOW as *mut u8).add(offset);
+            result = write(slice::from_raw_parts_mut(start, length));
+        }
+        unmap_pages(own_space, WINDOW, mapped)?;
+        result
     }
 }
 

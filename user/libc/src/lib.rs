@@ -42,6 +42,7 @@ mod service;
 mod shared;
 mod signals;
 mod sockets;
+mod sound;
 pub mod stack;
 mod status;
 mod stdio;
@@ -56,6 +57,8 @@ mod tls;
 pub mod vfork;
 mod volume;
 mod wants;
+
+pub use downloads::Identity;
 
 use abi::Error;
 

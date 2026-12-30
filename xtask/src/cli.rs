@@ -53,7 +53,7 @@ pub enum Task {
             value_parser = clap::value_parser!(u32).range(1..=64))]
         memory: u32,
     },
-    /// Make the container images that distros start from
+    /// Make the container image that distros start from
     Base,
     /// Make a container image of a whole desktop, for `system update`. GitHub does this
     Pack {
@@ -182,6 +182,8 @@ pub enum Task {
         #[arg(value_parser = Names(tests, |name| Some(name.to_owned())))]
         name: String,
     },
+    /// Measure how fast Minux reads and writes files on this computer
+    Speed,
     /// Run the Kani proofs, which takes several minutes
     Verify,
     /// Print completions for fish

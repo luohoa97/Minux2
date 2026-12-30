@@ -1,5 +1,5 @@
 //! What is installed, and the repositories that are known. All of it is in the user's own
-//! directory, so the system stays as it is.
+//! directory, or in the one for everyone. The system stays as it is.
 
 use crate::files::{
     File, Result, exists, hash, is_recent, list, make_directory, move_to, new_name, read_text,
@@ -8,9 +8,9 @@ use crate::files::{
 use crate::web::MAX_LIST;
 use alloc::{format, string::String, vec::Vec};
 use hatpak_core::{
-    About, BLOCK, CONTENTS, DEFAULTS, DIRECTORY, Installed, LISTS, List, NEEDS, PROGRAMS, REMOTES,
-    REMOVED, Remote, SHARE, SIGNATURE, Signed, UNFINISHED, VERSIONS, defaults, entry, header,
-    is_name, to_hex, types,
+    About, BLOCK, CONTENTS, DEFAULTS, DIRECTORY, FOR_EVERYONE, HAD, Installed, LISTS, List, NEEDS,
+    PROGRAMS, REMOTES, REMOVED, Remote, SHARE, SIGNATURE, Signed, UNFINISHED, VERSIONS, defaults,
+    entry, header, is_name, to_hex, types,
 };
 use rt::start::Needs;
 use signed::Statement;
@@ -156,15 +156,39 @@ impl Unpacked {
 }
 
 impl Store {
-    pub fn new(home: &str) -> Result<Self> {
-        let store = Self {
-            root: format!("{home}/{DIRECTORY}"),
+    /// The user's own.
+    pub fn own(home: &str) -> Result<Self> {
+        Self::make(format!("{home}/{DIRECTORY}"))
+    }
+
+    /// The same, only to read. It can be missing.
+    pub fn look_at_own(home: &str) -> Self {
+        Self::at(format!("{home}/{DIRECTORY}"))
+    }
+
+    /// The one for everyone, for the service that may write there.
+    pub fn for_everyone() -> Result<Self> {
+        Self::make(FOR_EVERYONE.into())
+    }
+
+    /// The same, only to read. It can be missing, and then there are no programs in it.
+    pub fn look_at_everyones() -> Self {
+        Self::at(FOR_EVERYONE.into())
+    }
+
+    fn at(root: String) -> Self {
+        Self {
+            root,
             // A system doesn't need to have any.
             defaults: read_text(DEFAULTS, MAX_ENTRY)
                 .ok()
                 .flatten()
                 .unwrap_or_default(),
-        };
+        }
+    }
+
+    fn make(root: String) -> Result<Self> {
+        let store = Self::at(root);
         for name in [
             PROGRAMS, VERSIONS, REMOTES, REMOVED, LISTS, UNFINISHED, SHARE,
         ] {
@@ -196,6 +220,43 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// Only for the service when it starts, because nobody else writes there.
+    pub fn start(&self) -> Result<()> {
+        make_directory(&format!("{}/{HAD}", self.root))?;
+        remove_all(&format!("{}/{UNFINISHED}", self.root))?;
+        make_directory(&format!("{}/{UNFINISHED}", self.root))?;
+        self.tidy()
+    }
+
+    /// Removes versions that nobody needs any more, except for the one before the newest. Only for
+    /// the start of a session, because a program can run for days, and go on reading its files.
+    pub fn tidy(&self) -> Result<()> {
+        let versions = list(&format!("{}/{VERSIONS}", self.root))?;
+        for (files, _) in &versions {
+            let Some((name, number)) = number_of(files) else {
+                continue;
+            };
+            let newer = versions.iter().filter_map(|(files, _)| number_of(files));
+            let newer = newer.filter(|(other, newer)| *other == name && *newer > number);
+            let path = format!("{}/{VERSIONS}/{files}", self.root);
+            // Another command may be about to install a recent one.
+            if (newer.count() > 1 || !exists(&self.program(name))) && !is_recent(&path) {
+                remove_all(&path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether this one came by itself once, see [`hatpak_core::first`].
+    pub fn had(&self, name: &str) -> bool {
+        exists(&format!("{}/{HAD}/{name}", self.root))
+    }
+
+    pub fn remember(&self, name: &str) -> Result<()> {
+        let path = format!("{}/{HAD}/{name}", self.root);
+        replace(&path, b"", &self.unfinished()?)
     }
 
     fn program(&self, name: &str) -> String {
@@ -258,7 +319,7 @@ impl Store {
     }
 
     /// Puts it in its place. From one moment to the next, the new version is there, or the old
-    /// one still is.
+    /// one still is. Old versions stay for programs that run, until [`tidy`](Self::tidy).
     pub fn install(&self, package: &Package, unpacked: &Unpacked) -> Result<()> {
         let about = unpacked.about();
         let name = about.name;
@@ -269,12 +330,17 @@ impl Store {
             key: package.key,
             repository: about.repository,
         };
-        let old = self.read(name)?;
-        let old = old.as_deref().and_then(|text| Installed::parse(name, text));
-        // The old one can still run, and may want to read more. So it stays until the next
-        // update.
-        self.remove_versions(name, old.map(|old| old.files()).as_deref())?;
         let files = format!("{}/{VERSIONS}/{}", self.root, new.files());
+        if exists(&files) {
+            let now = self.read(name)?;
+            let now = now.as_deref().and_then(|text| Installed::parse(name, text));
+            if now.is_some_and(|now| now.key == new.key && now.number >= new.number) {
+                // Another command did the same in the meantime.
+                return self.forget(unpacked);
+            }
+            // From one that was stopped right before its last step.
+            remove_all(&files)?;
+        }
         move_to(&unpacked.directory, &files)?;
         replace(
             &self.program(name),
@@ -289,16 +355,15 @@ impl Store {
         remove(&self.menu_entry(name))?;
         remove(&self.icon(name))?;
         self.list_types()?;
-        self.remove_versions(name, None)
+        self.remove_versions(name)
     }
 
-    /// Removes all versions of a program except for one.
-    fn remove_versions(&self, name: &str, except: Option<&str>) -> Result<()> {
+    fn remove_versions(&self, name: &str) -> Result<()> {
         let place = format!("{}/{VERSIONS}", self.root);
         for (files, _) in list(&place)? {
             // A name can have dashes too, but the number has none.
             let is_own = files.rsplit_once('-').is_some_and(|(own, _)| own == name);
-            if is_own && Some(&*files) != except {
+            if is_own {
                 remove_all(&format!("{place}/{files}"))?;
             }
         }
@@ -457,4 +522,11 @@ impl Store {
         let path = self.about_remote(LISTS, url);
         replace(&path, text.as_bytes(), &self.unfinished()?)
     }
+}
+
+/// The name of a program and the number of its version, from the name of the directory with its
+/// files.
+fn number_of(files: &str) -> Option<(&str, u64)> {
+    let (name, number) = files.rsplit_once('-')?;
+    Some((name, number.parse().ok()?))
 }

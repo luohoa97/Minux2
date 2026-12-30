@@ -371,7 +371,7 @@ fn finds_directories_for_tree() {
 
 #[test]
 fn limits_downloads() {
-    let all = "window\nservices\nprograms\nprocesses end\nend\nrestart\nstop\npower\naccounts\nlog-out\nsystem\npermissions\nlauncher\ngpu\nsound\n\
+    let all = "window\nservices\nprograms\nprocesses end\nend\nrestart\nstop\npower\naccounts\nlog-out\nsystem\nhatpaks\npermissions\nlauncher\ngpu\nsound\n\
         terminal\nshell\nbus own org.minux.A\npicker\nnetwork internet\ndirectory\narguments cat: read\ndirectory ~/Documents\n\
         file ~/.config/list\ndirectory /etc\ndirectory ~/Pictures/Two words\ndirectory /usr/share/fonts\n\
         directory /usr/share/../../var\ndirectory /usr/shared";
@@ -384,6 +384,7 @@ fn limits_downloads() {
         !needs.power
             && !needs.accounts
             && !needs.system
+            && !needs.hatpaks
             && !needs.log_out
             && !needs.permissions
             && !needs.confirm
@@ -450,6 +451,8 @@ fn hides_no_directory() {
         "a/",
         "Programs",
         "Programs/other-1234",
+        ".local/programs",
+        ".local/programs/other-1234",
         "a\u{202e}b",
         "a\tb",
         "Documents                 (only to look)",

@@ -10,7 +10,7 @@ use net_core::stack::{MAX_CLIENTS, MAX_GRANTS, Stack};
 use rt::{
     Notification,
     loader::add_tables,
-    network::{BUFFER_FRAMES, BUFFER_SIZE, Failure},
+    network::{ALL_FRAMES, BUFFER_FRAMES, BUFFER_SIZE, Failure, MAX_STATES},
     object::{copy, delete, make, make_region, map, reset, unmap},
 };
 
@@ -58,7 +58,7 @@ impl Programs {
         let mut regions = [0; MAX_CLIENTS];
         for (client, region) in regions.iter_mut().enumerate() {
             // It can't use one of its frames itself.
-            *region = make_region(MEMORY, BUFFER_FRAMES + 1)?;
+            *region = make_region(MEMORY, ALL_FRAMES + 1)?;
             // The page tables stay when the frames go.
             add_tables(MEMORY, SPACE, address(client, 0))?;
         }
@@ -134,7 +134,7 @@ impl Programs {
     /// Makes one more frame of a program's buffer, and returns its handle.
     pub fn add_frame(&mut self, client: usize) -> Result<u64, Failure> {
         let program = &mut self.programs[client];
-        if program.frames == BUFFER_FRAMES {
+        if program.frames == ALL_FRAMES {
             return Err(Failure::BadArgument);
         }
         let frame = make(program.region, kind::FRAME)?;
@@ -149,14 +149,38 @@ impl Programs {
         Ok(frame)
     }
 
+    /// What it may do with the last frame that it got.
+    pub fn access(&self, client: usize) -> u8 {
+        match self.programs[client].frames {
+            ..=BUFFER_FRAMES => rights::READ | rights::WRITE,
+            _ => rights::READ,
+        }
+    }
+
+    /// Shows a program the state of a stream, or 0 so that it asks.
+    pub fn show(&self, client: usize, stream: usize, state: u8) {
+        // Older programs don't ask for that page.
+        if stream < MAX_STATES && self.programs[client].frames == ALL_FRAMES {
+            let place = address(client, BUFFER_FRAMES) + stream as u64;
+            // SAFETY: it's mapped, and there are no references to it.
+            unsafe { (place as *mut u8).write_volatile(state) };
+        }
+    }
+
+    /// Shows all states that changed.
+    pub fn show_changes(&self, stack: &mut Stack) {
+        stack.take_states(|client, stream, state| self.show(client, stream, state));
+    }
+
     /// There is none until the program has all of it.
     pub fn buffer(&self, client: usize) -> Option<Buffer> {
         let program = &self.programs[client];
-        (program.frames == BUFFER_FRAMES).then(|| Buffer(address(client, 0)))
+        (program.frames >= BUFFER_FRAMES).then(|| Buffer(address(client, 0)))
     }
 
     /// Tells programs that something happened.
     pub fn pass_on_news(&self, stack: &mut Stack) {
+        self.show_changes(stack);
         for (client, program) in self.programs.iter().enumerate() {
             if stack.take_news(client) && program.state == State::Connected {
                 // It may be gone, which `free_dead` finds out.
@@ -196,6 +220,7 @@ impl Programs {
                 && (!stack.is_connected(client) || program.notification.notify().is_err())
             {
                 stack.disconnect(client);
+                program.hide_states(client);
                 program.state = State::Leaving;
             }
             if program.state == State::Leaving {
@@ -207,6 +232,15 @@ impl Programs {
 }
 
 impl Program {
+    /// The program has to ask from now on, and hears that it's over.
+    fn hide_states(&self, client: usize) {
+        if self.frames == ALL_FRAMES {
+            let place = address(client, BUFFER_FRAMES) as *mut u8;
+            // SAFETY: it's mapped, and there are no references to it.
+            unsafe { place.write_bytes(0, MAX_STATES) };
+        }
+    }
+
     /// Frees its buffer, as soon as it isn't mapped anywhere.
     fn leave(&mut self, client: usize) -> Result<(), Error> {
         for page in 0..self.frames {
@@ -238,7 +272,7 @@ fn is_there(frame: u64) -> bool {
 
 /// Where a part of a program's buffer is mapped.
 fn address(client: usize, page: u64) -> u64 {
-    START + client as u64 * BUFFER_SIZE as u64 + page * FRAME_SIZE
+    START + (client as u64 * ALL_FRAMES + page) * FRAME_SIZE
 }
 
 /// What a program shares, for one request. The program can change it at any time, so
@@ -252,9 +286,10 @@ impl Buffer {
         unsafe { rt::files::copy(self.0 as *const u8, data.as_mut_ptr(), data.len()) };
     }
 
-    pub fn write(&mut self, data: &[u8]) {
-        assert!(data.len() <= BUFFER_SIZE);
+    /// Writes to the bytes from `at` on.
+    pub fn write(&mut self, at: usize, data: &[u8]) {
+        assert!(at <= BUFFER_SIZE && data.len() <= BUFFER_SIZE - at);
         // SAFETY: as above.
-        unsafe { rt::files::copy(data.as_ptr(), self.0 as *mut u8, data.len()) };
+        unsafe { rt::files::copy(data.as_ptr(), (self.0 as *mut u8).add(at), data.len()) };
     }
 }

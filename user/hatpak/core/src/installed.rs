@@ -158,3 +158,15 @@ pub fn defaults(text: &str) -> Vec<Remote<'_>> {
     };
     text.lines().filter_map(read).collect()
 }
+
+/// The programs that come by themselves. Each line of the text has the name of a repository that
+/// came with the system, and of a program from there. The rest is as in [`defaults`].
+pub fn first(text: &str) -> Vec<(&str, &str)> {
+    let read = |line| {
+        let mut words = str::split_ascii_whitespace(line);
+        let both = (words.next()?, words.next()?);
+        let fits = words.next().is_none() && is_name(both.0) && is_name(both.1);
+        fits.then_some(both)
+    };
+    text.lines().filter_map(read).collect()
+}

@@ -75,7 +75,7 @@ env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX lxqt-
 env XDG_CONFIG_DIRS /etc/xdg
 # The page for default programs shows installed ones too.
-env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share:/var/lib/hatpak/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME lxqt
 log
@@ -91,6 +91,7 @@ power
 directory /usr read
 directory /etc read
 directory ~ write
+directory /var/lib/hatpak read
 directory /var/tmp write
 network *
 sound
@@ -99,6 +100,7 @@ gpu gpu
 calls permissions
 accounts
 calls updates
+calls hatpaks
 # The programs that it starts get what their needs files say.
 bus own *, talk *
 keep running
@@ -122,7 +124,7 @@ env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX lxqt-
 env XDG_CONFIG_DIRS /etc/xdg
 # The system's programs come first, so that an installed one only opens what they don't.
-env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share:/var/lib/hatpak/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME lxqt
 window
@@ -135,6 +137,7 @@ directory /etc/xdg read
 directory /etc/fonts read
 # What `hatpak` installed.
 directory ~/.local/hatpak read
+directory /var/lib/hatpak read
 directory ~/.config/lxqt write
 directory ~/.cache write
 bus own org.lxqt.lxqt-panel, own org.kde.StatusNotifierWatcher, talk org.lxqt.*, talk org.freedesktop.Notifications, talk org.kde.*, talk org.freedesktop.login1
@@ -154,14 +157,14 @@ user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env DESKTOP_PROFILE lxqt
 # It only offers programs that it finds.
-env PATH /usr/bin:~/.local/hatpak/bin
+env PATH /usr/bin:~/.local/hatpak/bin:/var/lib/hatpak/bin
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP LXQt:labwc
 env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX lxqt-
 env XDG_CONFIG_DIRS /etc/xdg
 # The system's programs come first, so that an installed one only opens what they don't.
-env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share:/var/lib/hatpak/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME lxqt
 window
@@ -170,6 +173,7 @@ memory 128
 pool
 directory /usr read
 directory /etc read
+directory /var/lib/hatpak read
 directory ~ write
 bus own org.pcmanfm.PCManFM, own org.freedesktop.FileManager1, talk org.lxqt.*, talk org.freedesktop.Notifications
 keep running
@@ -206,21 +210,21 @@ keep running
 service disk
 program disk
 argument caller updates
-frames 128
+frames 640
 virtio 2 0
 dma
 space
-memory 48
+memory 400
 keep answering-slowly
 
 service disk-2
 program disk
 argument caller updates
-frames 128
+frames 640
 virtio 2 1
 dma
 space
-memory 48
+memory 400
 keep answering-slowly
 
 service files
@@ -238,11 +242,13 @@ keep answering-slowly
 
 service net
 program net
-frames 2340
+frames 640
+use memory memory
 log
 space
-memory 240
+memory 420
 endpoint
+pool
 keep answering
 
 service netcard
@@ -477,3 +483,31 @@ tpm
 space
 memory 8
 keep answering-slowly
+
+# Installs and updates programs for everyone. It's the command `hatpak`, and only it may write
+# there. It works while someone is logged in.
+service hatpaks
+program hatpak
+argument 1
+frames 2000
+urgency background
+use files files
+use memory memory
+use network net
+use accounts accounts
+user
+log
+space
+memory 64
+pool
+endpoint
+approvals
+network internet
+directory /var/lib/hatpak write
+# What the user has for themselves already, so that it doesn't come twice.
+directory ~/.local/hatpak read
+directory /etc/hatpak read
+directory /etc/certificates read
+directory /usr/share/certificates read
+directory /usr/bin read
+keep running

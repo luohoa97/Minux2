@@ -373,7 +373,7 @@ fn handle_locked(frame: *mut TrapFrame) {
                 error: frame.error,
                 address,
             };
-            if !thread::handle_fault(frame, fault) {
+            if !thread::fill_view(fault) && !thread::handle_fault(frame, fault) {
                 thread::exit(thread::ExitStatus::Killed(fault));
             }
         }

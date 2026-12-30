@@ -2,7 +2,7 @@
 
 [![Desktops](https://github.com/luohoa97/Minux2/actions/workflows/desktops.yml/badge.svg?branch=main)](https://github.com/luohoa97/Minux2/actions/workflows/desktops.yml)
 
-A small x86-64 microkernel in Rust, with windows, [fish](https://fishshell.com) as the shell, Snake and Doom. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse, the disk, the network card and the second serial port, and [Weston](https://gitlab.freedesktop.org/wayland/weston) gives programs windows, which they ask for with the Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
+A small x86-64 microkernel in Rust, with windows, [fish](https://fishshell.com) as the shell, and Snake. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse, the disk, the network card and the second serial port, and [Weston](https://gitlab.freedesktop.org/wayland/weston) gives programs windows, which they ask for with the Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
 
@@ -42,13 +42,13 @@ cargo xtask completions >~/.config/fish/conf.d/minux.fish
 
 To add an option to `cargo xtask`, add a field to the types in `xtask/src/cli.rs`. The help, the errors and the completions come from those.
 
-`run` gives Minux 2 GB of memory and four CPUs, or as many as your computer has if that's fewer, and boots into fish in a window. Type `snake` or `doom` to play, or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Programs get your computer's time zone in the environment variable `TZ`, unless `/etc/localtime` is missing. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
+`run` gives Minux 2 GB of memory and four CPUs, or as many as your computer has if that's fewer, and boots into fish in a window. Type `snake` to play, or [install Doom](#doom), or `ls /usr/bin` for what else there is. Drag windows by their title bars, click on one or press Alt-Tab to bring it to the front, and close it with the x. The pointer in Minux follows yours, so QEMU doesn't need to capture the mouse. Programs get your computer's time zone in the environment variable `TZ`, unless `/etc/localtime` is missing. Without a graphical session there is no window, only the log, so use `run headless` there. It's the same shell on the second serial port, and Snake works in it too. To quit QEMU, press Ctrl-A and then X. If your user can open `/dev/kvm`, Minux runs directly on your CPU. Otherwise QEMU emulates one, which is slower.
 
 `run` also connects Minux to the internet, through QEMU. Try `ping example.com`, `curl https://example.com/` or `netsurf example.com` in the shell. A program can only reach the hosts that you type after its name, because the shell hands it nothing else. `curl` and `wget` can also reach the same host with or without `www.` in front, because many web sites send it there, but they can't follow a link to any other. The browser, `netsurf`, can reach every public computer, but none in your own network. Each program's file of needs says whether it gets that. With `https://`, the server must prove that it's the right one. Minux trusts the certificates that Mozilla trusts, in `/usr/share/certificates/`, and those that a system adds in `/etc/certificates/`. The date for that comes from the computer's own clock, and the random numbers from the CPU: on one without `rdrand`, `https://` fails. Tests use a tiny fake internet from `xtask/internet/` instead, and need QEMU 7.2 or newer for it. One test builds a C program, for which it needs `make`. The test of Qt needs a C++ compiler for your own computer, such as `g++`, and `pkgconf` or `pkg-config`, and builds all of Qt the first time, which takes about ten minutes. So `cargo xtask test` leaves it out until Qt was built once, by `cargo xtask test qt` or `cargo xtask run qt`. The second one boots Minux with that window: type `qt-test` in the terminal.
 
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69. GitHub runs it too, for every pull request and every change to `main` that touches `kcore/`, `elf/` or `abi/`.
 
-The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256. `run`, `build` and `test` do the same with fish 4.10.0, about 3 MB, which takes about a minute to compile the first time, and with [Freedoom](https://freedoom.github.io) 0.13.0, about 24 MB, which has the levels, pictures and sounds for Doom. `run blood` and `test` do so with Blood 0.0.26, a download of about 140 MB. Blood keeps its cache in `~/.cache/blood`.
+The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256. `run`, `build` and `test` do the same with fish 4.10.0, about 3 MB, which takes about a minute to compile the first time. `run blood` and `test` do so with Blood 0.0.26, a download of about 140 MB. Blood keeps its cache in `~/.cache/blood`.
 
 ### Finished builds
 
@@ -83,10 +83,11 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/system/` | The command [`system`](#updating-from-inside), which gets new versions of the whole system. What is on the disk that Minux starts from is in `core/`, and what is in a container image in `image/`, both with unit tests that run on your computer. The build uses them too |
 | `user/updates/` | The service that checks those versions and puts them on the disk. Nothing else may change the boot menu |
 | `user/hatpak/` | The command [`hatpak`](#hatpaks), which installs programs. What the files and repositories look like is in `core/`, with unit tests that run on your computer |
+| `user/shani/` | SHA-256 with the CPU's own instructions, for the checks of `/usr` |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/tpm/` | The driver for the TPM, which keeps secrets for encrypted homes. What it says to the chip is in `core/`, with unit tests that run on your computer against `swtpm` |
 | `user/netcard/` | The driver for the network card, which only moves packets |
-| `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
+| `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send. All programs together can have 252 connections, one program 200. Their memory comes from the shared pool, three connections at a time, and goes back when nobody needs it, so a system with its own list of services needs the lines for `net` from `xtask/services/kde` |
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
 | `user/sound/` | The sound service, which adds up what several programs play. That part is in `core/`, with unit tests that run on your computer |
 | `user/accounts/` | The service that knows the users and checks their passwords. Its rules and its file are in `core/`, with unit tests that run on your computer, and `protocol/` has the numbers that programs send |
@@ -115,7 +116,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/memory/` | Has all memory that no service has for itself, and gives it to programs while they run. Who has what is in `core/`, with unit tests that run on your computer |
 | `user/adder/`, `user/demo/`, `user/home-demo/` | A tiny service, a client of all the services, and one for encrypted homes |
 | `user/greeter/` | A service whose logic is in Blood (`blood/main.blood`), with a Rust half that receives the calls |
-| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock |
+| `user/doom/` | Doom, from [doomgeneric](https://github.com/ozkl/doomgeneric). The game in `source/` is unchanged, `music/` is from [Chocolate Doom](https://www.chocolate-doom.org), and `src/` gives it a window, keys, sound and a clock. It becomes a [hatpak](#our-own-hatpaks), and is in no image |
 | `user/libc/` | The C library, on top of Minux. It has most of what C11 and POSIX ask for, except what Minux has nothing for, such as `fork`, users and links. Programs can read what someone types in a terminal, a line at a time or each key as it comes. They can start other programs with `posix_spawn`, if they were handed the directory `/usr/bin`, and connect them with pipes. A program that starts another one hands it only what its file in `/usr/share/needs` asks for, out of what it has itself, and one without such a file gets only the terminal and some memory. A program can have several threads if it starts with a first thread that looks after them, as `src/threads.rs` explains. What doesn't touch the system, such as `math.h`, `printf`, `scanf`, regular expressions, UTF-8 and dates, comes from musl. A compositor in C can listen for other programs, if init gave it an endpoint, and programs in C can connect to the compositor they were given. Programs with a network grant can open TCP streams to other computers and look up names. Other sockets only connect a program to itself. Paths lead to the directories that the program was handed, and everything else is only in its own memory. |
 | `user/libc-archive/` | The same library as `libc.a`, for programs that aren't built here, with what runs before `main` |
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
@@ -136,6 +137,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/nano/`, `user/ncurses/` | [nano](https://www.nano-editor.org) 9.4, the editor, and [ncurses](https://invisible-island.net/ncurses/) 6.6, which it draws with. What is in `source/` is unchanged, `generated/` has what their own scripts find out about Minux, and `import.sh` brings a newer version. The colors for languages are in `image/usr/share/nano/` |
 | `user/procps/` | [procps](https://gitlab.com/procps-ng/procps) 4.0.8: `ps`, `top`, `pgrep`, `pkill`, `free` and `uptime`. What is in `source/` is unchanged, `generated/` has what its own script finds out about Minux, and `import.sh` brings a newer version. The [`/proc`](#the-shell-and-its-limits) that it reads is made in `user/libc/src/proc.rs` |
 | `user/tree/` | [tree](https://github.com/Old-Man-Programmer/tree) 2.3.2, which prints directories as a tree. What is in `source/` is unchanged, and `import.sh` brings a newer version |
+| `user/fastfetch/` | [fastfetch](https://github.com/fastfetch-cli/fastfetch) 2.73.1, which shows a logo and what there is to know about the computer. What is in `source/` is unchanged, `generated/` has what its own build makes, and `import.sh` brings a newer version. `glue/` has Minux's answers |
 | `user/netsurf/` | [NetSurf](https://www.netsurf-browser.org), the browser, with the libraries it comes with. What is in `source/` is unchanged, `generated/` has what their build makes, and `import.sh` brings a newer version. `glue/` gives it a window |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
@@ -347,10 +349,15 @@ None of them is in an image. They are [hatpaks](#our-own-hatpaks), so you have t
 | [qpdfview](https://launchpad.net/qpdfview) 0.5.0 | PDFs, with [Poppler](https://poppler.freedesktop.org) 26.11.0 | `hatpak install qpdfview` |
 | [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `hatpak install simsu` |
 | [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks | `hatpak install gottet` |
+| [Kate](https://apps.kde.org/kate/) 26.08 | Text files and code | `hatpak install kate` |
+| [Okular](https://apps.kde.org/okular/) 26.08 | PDFs and other documents | `hatpak install okular` |
+| [Gwenview](https://apps.kde.org/gwenview/) 26.08 | Pictures | `hatpak install gwenview` |
+| [Ark](https://apps.kde.org/ark/) 26.08 | Archives such as `.zip` and `.tar.gz` | `hatpak install ark` |
+| [KCalc](https://apps.kde.org/kcalc/) 26.08 | Calculating | `hatpak install kcalc` |
 
-- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the one file that you open with them by a double click. A path in a shell, as in `featherpad notes.txt`, doesn't work, as for any downloaded program. None has the internet, and none asks you for anything.
-- They keep Qt's own look, because a downloaded program can't read the settings of the desktop. Their own settings are in their own directory below `~/Programs`.
-- They are in LXQt's [finished build](#finished-builds). Without one, their sources get downloaded, about 14 MB, checked, and compiled in a few minutes. Each has its own copy of Qt inside, about 25 MB.
+- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the one file that you open with them by a double click. A path in a shell, as in `featherpad notes.txt`, doesn't work, as for any downloaded program. None has the internet, and only Ark asks you for something: all your files, because it unpacks into any directory. It shows an archive without them too.
+- They keep Qt's own look, because a downloaded program can't read the settings of the desktop. Their own settings are in their own directory below `~/.local/programs`.
+- KDE's five are in a [finished build](#finished-builds) of their own, `hatpaks`. The others are in LXQt's. Without one, their sources get downloaded, about 14 MB, checked, and compiled in a few minutes. Each has its own copy of Qt inside, about 25 MB.
 - SpeedCrunch comes without its manual, which would need another part of Qt. FeatherPad can check spelling with [Hunspell](https://hunspell.github.io) 1.7.6, but there are no dictionaries yet. PDFs with pictures in JPEG 2000 show without those.
 - qView shows one picture at a time. It can't go on to the next one in the directory, because it only gets the one that you opened.
 
@@ -433,12 +440,19 @@ Programs for Linux often ask for files over D-Bus, from `org.freedesktop.portal.
 
 ## Doom
 
+Doom isn't a part of the system. It's one of [our own hatpaks](#our-own-hatpaks), so you install it once and have it on every desktop, also in the menu of LXQt and KDE:
+
+```fish
+hatpak install doom
+```
+
 The arrows move, Ctrl shoots, Space opens doors, Shift runs, Alt strafes, 1 to 7 change the weapon, Escape opens the menu and F10 quits. The mouse turns, and its left button shoots. The pointer has a position and no more, so at the left and right side of the window Doom keeps turning. In a larger window, the picture grows with it.
 
-- There is no sound.
-- Saved games and settings are in `~/.doom`, on `disk.qcow2`, so they are still there after a restart. `doom -loadgame 0` starts with the first one.
-- Its data is in `/usr/share/doom`, and Doom reads what it needs from the disk while it runs. Those two directories are all that it can reach.
-- Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is beside it in `/usr/share/doom`.
+- Saved games and settings are in its own directory, `~/.local/programs/doom-…`, and stay there when it gets a new version. `doom -loadgame 0` starts with the first one.
+- Before, Doom was in the system and kept them in `~/.doom`. They are still there, but a hatpak can't see that. To take them along, start the new Doom and quit it once, and then type `cp -r ~/.doom/.savegame ~/.local/programs/doom-*/`.
+- The levels, pictures and sounds are from [Freedoom](https://freedoom.github.io) 0.13.0, inside the hatpak. It reaches nothing else, and never asks you for anything.
+- `xtask/src/doom.rs` packs it. A changed Doom needs a new version in `user/doom/about`, and then GitHub publishes it.
+- Doom's source is under the GPL, version 2 or later (one file needs 3), and Freedoom's data under a BSD license, which is beside it in the hatpak.
 
 ## Sound
 
@@ -607,7 +621,7 @@ sudo mount /dev/mapper/home /media
 
 It takes more work than a plain home. On an emulated CPU, which has to do the encryption step by step, writing and saving 4 MB takes about four times as long, and 50 small files about three times. A real CPU has instructions for it: there, the encryption alone does about 350 MB in a second. `cargo xtask test home-encrypted` measures it, in its log in `target/images/`.
 
-The driver in `user/disk/` only moves blocks, and runs once per disk. A disk reads and writes memory by itself, and there is no IOMMU to limit it, so that driver is as trusted as the kernel. Init resets the disk before it frees the memory of a driver that crashed.
+The driver in `user/disk/` only moves blocks, and runs once per disk. The disk can have up to 21 requests at the same time, in any order, but never two about the same blocks if one of them writes. A flush first waits for all of them. The file service uses that through `user/rt/src/disk.rs`: it reads 128 KB around each block that it wants, further ahead when someone reads on, and writes up to 128 KB with one request. Nothing in there is about virtio, so a driver for another kind of disk can answer the same calls. `cargo xtask speed` measures how fast files are. A disk reads and writes memory by itself, and there is no IOMMU to limit it, so that driver is as trusted as the kernel. Init resets the disk before it frees the memory of a driver that crashed.
 
 
 - About 16 MB for changes in memory, 4096 files and directories, and 32 programs at a time. One program can use all of that up.
@@ -654,11 +668,11 @@ A downloaded program starts with next to nothing, and Minux asks you when it fir
 | --- | --- |
 | `window`, `sound`, `picker` | It gets them without a question. A window sees only its own keys, sound can't listen, and with the [picker](#the-file-picker) you choose each file yourself |
 | `network internet`, `network`, `gpu`, `directory ~/Documents`, `directory ~` | Minux asks you when the program first uses that |
-| Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, `~/Programs`, and anything that isn't yours |
+| Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, which have [other programs' data](#downloaded-programs), and anything that isn't yours |
 
 Nothing asks when it starts. Once it opens a file in such a directory or connects to something, the question covers the whole screen, with your blurred or dimmed desktop behind it, and the program waits. "Allow" gives it that one thing, and "Don't Allow" is an ordinary error for it, like a file that it may not open. Minux remembers both. Escape is "not now": it gets the error too, but asks again after the next start.
 
-- A yes to a directory is one to everything in it. `directory ~` is all of your home, except hidden files and directories and `~/Programs`, which have other programs' private data.
+- A yes to a directory is one to everything in it. `directory ~` is all of your home, except hidden files and directories, which have your settings and other programs' private data.
 - An answer is for that exact file, so a new version asks again. For a [hatpak](#hatpaks), it's for all versions with the same signature, and an update that wants something new makes Minux ask about that.
 - Each [user](#users) has their own answers.
 - What isn't in the list fails without a question. The same goes for a directory that doesn't exist when the program starts.
@@ -695,6 +709,19 @@ hatpak remote list
 hatpak remote remove games                      # once nothing from there is installed
 ```
 
+If more than one repository has a program, `install` asks which one you mean. Then it asks who should have it:
+
+```
+Who should have chess?
+
+   1) just you
+   2) everyone
+
+Which one (0 to abort)? [0-2] [1]:
+```
+
+`--user` and `--system` answer that in advance, also for `remove`. Only someone who [manages the computer](#users) can choose everyone, and the system asks them once more, as for removing a user. Others aren't asked, and get it for themselves.
+
 Which ones are there from the start is in `/etc/hatpak/remotes`, with their keys, and a distro can have its own file. `hatpak remote remove` works for those too, only for you, and they stay away after an update of the system.
 
 Tab in fish completes the names of programs too. It uses the lists that `find`, `install` and `update` got last, so it doesn't wait for the internet, except for up to three seconds the first time.
@@ -703,13 +730,17 @@ One that came with a program is called like the end of its address. `hatpak remo
 
 - In LXQt, a double click on a `.hatpak` does the same. A small window shows the program's icon, who signed it and where it says it's from, and installs it after one more click. It only draws: `hatpak show` reads the file and `hatpak install` does the rest, so both ways check the same things. The window can read that one file of yours, and nothing else.
 - `install` shows which program it is and where it and its updates come from, and asks if you want that. It doesn't ask about permissions. The [permission prompt](#permissions) does that when the program first reaches for something, as for any downloaded program.
-- An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, with `/app/share` first in `XDG_DATA_DIRS`, and saves things in its own directory below `~/Programs`, which stays the same after an update. `remove` leaves that directory alone.
+- An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, with `/app/share` first in `XDG_DATA_DIRS`, and saves things in [its own directory](#downloaded-programs), which stays the same after an update.
+- `remove` asks whether that directory should go too, and Enter leaves it there. `--delete-data` and `--keep-data` answer in advance. Deleting it also forgets what you allowed the program. It only ever deletes your own: other users keep theirs when a program for everyone goes. Nothing asks while another copy of the program still uses it.
 - Every hatpak is signed. The first install remembers the key, and after that only the same key can update the program. An older version than the installed one is refused.
 - The first key is taken on trust, like the first time with SSH: `install` can't know if the address you were given is the right one.
 - A repository only updates programs with its own key, and it can't go back to an older list than you have seen.
 - A program can't have the name of one in `/usr/bin`, and fish looks there first.
-- Everything is in `~/.local/hatpak`, only for you. No downloaded program can get at that, not even by asking.
-- `hatpak update` only runs when you type it. The menu entry only has a name, a comment, categories, the types of files that it opens and a PNG icon from the hatpak. What it starts is always that program.
+- Your own are in `~/.local/hatpak`. No downloaded program can get at that, not even by asking.
+- Those for everyone are in `/var/lib/hatpak`, once for all users. Only the service `hatpaks` can write there, and it only takes programs from the repositories in `/etc/hatpak/remotes`. Such a program gets no more than your own: it asks each user, and keeps what it saves with each of them. If you have your own copy too, yours starts.
+- What is in `/etc/hatpak/first` installs itself for everyone, once someone is logged in and there is internet. Each line has a repository and a program. Nothing waits for that. If that user has the program for themselves already, nothing gets downloaded. If you remove one, it stays away. A distro can have its own file, also an empty one.
+- The service also updates what everyone has, soon after a login and then every six hours. The version before stays until the next login, so a running program keeps its files. Your own update by themselves too, a minute after a login and then every six hours, on every desktop with a launcher. `hatpak update` does both at once, for who can't wait.
+- The menu entry only has a name, a comment, categories, the types of files that it opens and a PNG icon from the hatpak. What it starts is always that program.
 - You can open a file with an installed program by a double click. It gets that one file, to change it only if its needs have an `arguments` line that says so. It opens the types that nothing else does, until you choose it for more in *File Associations*. Paths that you type after its name in a shell are only text to it.
 
 To make one, build the program [for Minux](#programs-in-c) and put it into a directory:
@@ -765,22 +796,22 @@ Beside each `.hatpak` is a small text file, such as `gottet-1.2.8-source.txt`, w
 
 ## Making a distro
 
-A distro of Minux is a container image, made with Podman or Docker outside of this repository. Two commands here do the rest: one makes the images to start from, the other turns yours into a disk that boots.
+A distro of Minux is a container image, made with Podman or Docker outside of this repository. Two commands here do the rest: one makes the image to start from, the other turns yours into a disk that boots.
 
 ```sh
-cargo xtask base                                # makes target/minux-base.tar and target/minux-doom.tar
+cargo xtask base                                # makes target/minux-base.tar
 podman load -i target/minux-base.tar
-podman load -i target/minux-doom.tar            # only if you want Doom
 podman build -t example examples/distro
 rm -f example.tar                               # podman doesn't replace it
 podman save -o example.tar example
 cargo xtask run example.tar                     # or image, to only make the disk
 ```
 
-[`examples/distro/`](examples/distro/Containerfile) is a small one. It adds Doom, and has its own name, hostname and wallpaper.
+[`examples/distro/`](examples/distro/Containerfile) is a small one. It has its own name, hostname and wallpaper.
 
 - An image can only have files in `/usr`, `/etc` and `/var`. `/usr` is read-only and checked, like in Minux itself. `/etc` has the default settings, and `/var` what an empty disk starts with.
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
+- `fastfetch` shows the logo in `/usr/share/fastfetch/logo.txt`, if `ID` or `ID_LIKE` in `os-release` is `minux`. So a distro brings its own by replacing that file. `$1` in it turns the text cyan, and `$2` blue. Settings for everybody go in `/etc/fastfetch/config.jsonc`.
 - `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. With `weston`, a distro can also bring its own list of services as `/usr/lib/minux/services`, to start more, fewer or others, and to decide what each may use. It replaces the whole list, so start from a copy of `/usr/lib/minux/services.default` in the base image. [Services](#services) has the rest. `image` and `run` refuse a list with a mistake, and say in which line it is. The list only knows programs that are part of init or in `/usr/lib/minux/boot/`.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
 - Each desktop shows its own default picture behind the windows. To replace it, a distro sets `background-image` in `/etc/xdg/weston/weston.ini` for Weston, or `Wallpaper` in `/etc/xdg/pcmanfm-qt/lxqt/settings.conf` for LXQt.
@@ -833,7 +864,7 @@ Services have a fixed amount of memory, which the service list says. Everything 
 - `free` and `munmap` give blocks of 1 MB or more back at once. Smaller ones stay with the program, which uses them again.
 - `mmap` only reserves addresses, and memory comes page by page when the program first uses it. So a program can reserve many gigabytes, as browsers do. The kernel sends a page fault back to the thread that caused it, and the C library in the same program gets the page (`user/libc/src/lazy.rs`). Files, `malloc`, stacks and a program's own code still take everything right away.
 - If nothing is left when a program first uses a page, the program ends. `mmap` refuses what is larger than all memory that's left, except with `PROT_NONE` or `MAP_NORESERVE`.
-- `mprotect` works for memory from `mmap`, and for the program's own variables if it has `memory`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
+- `mprotect` works for memory from `mmap`, and for the program's own variables if it has `memory`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two. With `<minux/jit.h>`, each thread does that for itself: it either writes code or runs it, while the others go on.
 - `mmap` of a file is a copy of it. So `MAP_SHARED` is refused for a file that the program can also write, and databases such as SQLite's then read it the normal way.
 - Locks on parts of files work with `fcntl`, between programs too (`user/files/core/src/locks.rs`). They only stop others that ask for a lock as well, and end when the program closes the file or ends. `flock` always succeeds.
 - If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
@@ -889,7 +920,7 @@ A [distro](#making-a-distro) can bring its own list, which the bootloader loads 
 
 ## The shell and its limits
 
-Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/share/needs` says what it needs, and it gets that and nothing more, out of what fish itself was handed by init. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/doom` is for only that one, and `directory ~/.doom` for one of the user's own, which is made if it's missing. With `read` at the end, the program can't change anything in there. A program can have eight of those. A program also gets the open files of its redirections and pipes, whatever its needs say, because you typed those. Environment variables are only settings. They never let a program do anything.
+Fish finds programs in `/usr/bin`, like anywhere else. A file for each in `/usr/share/needs` says what it needs, and it gets that and nothing more, out of what fish itself was handed by init. With `directory`, it's only the one where the shell is, and what is in it. `directory /usr/share/netsurf` is for only that one, and `directory ~/.netsurf` for one of the user's own, which is made if it's missing. With `read` at the end, the program can't change anything in there. A program can have eight of those. A program also gets the open files of its redirections and pipes, whatever its needs say, because you typed those. Environment variables are only settings. They never let a program do anything.
 
 Commands such as `cat` get only the files in their arguments, so `cat file.txt` can read that file, and can't even find the one beside it. Lines with `arguments` in `user/toybox/toybox.needs` say which arguments are files and what the command does with them, and [`arguments.rs`](user/rt/start/src/arguments.rs) explains how to write those. A command without such a line gets no files. The C library does this when a program starts another one, so it's the same for every shell, and fish knows nothing about it.
 
@@ -921,6 +952,7 @@ The limits of all that:
 - `ps` and `top` show the programs that were there when they started: later ones don't appear, and ended ones go away. `top` can't end a program or change how urgent it is. A program counts as running (`R`) if a CPU worked for it since the last look, and as asleep (`S`) otherwise.
 - `uptime` and `top` say `nan` for the load average, because nobody counts how many programs wait for a CPU. In `top`, the load of the CPUs is only that of the programs it shows. `free` and `top` count the memory for programs, without the kernel's and the services' own.
 - From procps, `vmstat`, `slabtop`, `pmap`, `pwdx`, `sysctl`, `tload`, `hugetop`, `w` and `pidwait` are left out, because Minux has no answers for them, and `watch`, because it needs `fork` and `sh`. `kill` is still the one from toybox.
+- `fastfetch` leaves out what it can't know. Nobody tells it the number of CPUs, the screen's size, the graphics card or the network's addresses, and it can't use the network. Its memory is what there is for programs, without the kernel's, and its disk is the one with your home. Your settings go to `~/.config/fastfetch/config.jsonc`.
 - Fish's manuals and translations aren't built in. In Weston, `help` opens the manual on the web.
 - `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it. For the same reason, it waits until the server hangs up, which can take seconds after the last byte. `curl` does neither.
 - Our own terminal, in Easton and without windows, shows only ASCII and can't scroll back. Weston's can, with the wheel.
@@ -929,14 +961,16 @@ The limits of all that:
 
 ### Downloaded programs
 
-A program outside `/usr/bin` can save things in one directory, such as `~/Programs/thing-33d18558…` for `./thing`. It has no other, and it finds this one as its home, in `HOME`. The [C library](user/libc/src/downloads.rs) makes it when the program starts, and removes it when the program ends without having saved anything. To see them all, use `ls ~/Programs`, and `rm -r` to delete one.
+A program outside `/usr/bin` can save things in one directory, such as `~/.local/programs/thing-33d18558…` for `./thing`. It has no other, and it finds this one as its home, in `HOME`. The [C library](user/libc/src/downloads.rs) makes it when the program starts, and removes it when the program ends without having saved anything. To see them all, use `ls ~/.local/programs`, and `rm -r` to delete one.
 
 - The directory belongs to that exact file, by its SHA-256 hash. The name in front is only for you. So another program that is also called `thing` gets another directory, and you can rename or move the program and it still finds its own.
 - A program from a [hatpak](#hatpaks) keeps its directory after an update, because the same key signed it.
 - Any other new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
 - For a script, the hash is of the script and of the program after `#!`, if that is a download too.
 - The file service limits each directory to a quarter of the disk and 2048 files and directories. What you put there counts too. Several programs together can still fill the disk.
-- This only works in `/var/home/NAME/Programs`. With another `HOME` in the shell, a download gets no directory.
+- Its `HOME` is the only place it knows, so its `~/.config`, `~/.cache` and `~/.local/share` are in there. The `XDG_…_HOME` variables of your shell or desktop aren't passed on, because they name your own directories.
+- Older versions of Minux had these directories in `~/Programs`. The file service moves them when it starts, or at the login for an encrypted home, by giving them a new name, so nothing gets copied. Anything else in `~/Programs` is yours and stays. If you go back to an older version, programs start with nothing there, and what they had waits in the new place. What they save in the meantime is kept beside it afterwards, as `thing-33d18558…-old`.
+- This only works in `/var/home/NAME/.local/programs`. With another `HOME` in the shell, a download gets no directory.
 - If the shell ends before the program does, an empty directory can stay.
 
 ## Limits of the Blood service
@@ -979,6 +1013,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [ncurses](user/ncurses/source/COPYING) has a license like the MIT one, which also asks not to use the authors' names in advertising.
 - [libarchive](user/libarchive/source/COPYING) has the BSD 2-Clause license, and a few of its files have similar ones or are in the public domain.
 - [procps](user/procps/source/COPYING) has the GPL, version 2 or later, and its library in `user/procps/source/library/` the [LGPL](user/procps/source/COPYING.LIB), version 2.1 or later.
+- [fastfetch](user/fastfetch/source/LICENSE) has the MIT license, and so do [yyjson](https://github.com/ibireme/yyjson), which comes with it, and what we added.
 - [tree](user/tree/source/LICENSE) has the GPL, version 2 or later.
 - [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.
 - [Chromium](https://source.chromium.org/chromium/chromium/src/+/main:LICENSE) has the 3-clause BSD license, and so do our changes in `user/chromium/`. The page `chrome://credits` in it has the licenses of the many projects inside.
@@ -988,4 +1023,4 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [libdbus](user/dbus/LICENSE) has the Academic Free License 2.1 or the GPL, version 2 or later, whichever you choose. What we added to it is under the same.
 - Plasma's wallpaper, [Waterfall](user/kde/files/usr/share/wallpapers/Next/metadata.json) by Krystian Zajdel, scaled down here to 1920x1080, is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 - The [list of trusted certificates](image/usr/share/certificates/README) is Mozilla's, under the Mozilla Public License 2.0.
-- For Doom and its data, see [Doom](#doom).
+- For Doom and its data, which are only in its hatpak, see [Doom](#doom).

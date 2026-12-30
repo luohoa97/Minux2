@@ -25,10 +25,16 @@ use smoltcp::{
 pub const MAX_CLIENTS: usize = 16;
 /// How many grants there can be.
 pub const MAX_GRANTS: usize = 32;
-/// How many streams there can be, and how many of one program. A browser wants 30, and
-/// gives up on pictures when it can't have them.
-pub const MAX_STREAMS: usize = 48;
-pub const MAX_STREAMS_EACH: usize = 32;
+/// How many streams share a [`Room`], and how many of those there can be.
+pub const STREAMS_IN_ROOM: usize = 3;
+pub const MAX_ROOMS: usize = 84;
+/// How many streams there can be, and how many of one program. A browser opens up to six to
+/// each host, keeps many for later, and gives up on pictures when it can't have more.
+pub const MAX_STREAMS: usize = STREAMS_IN_ROOM * MAX_ROOMS;
+pub const MAX_STREAMS_EACH: usize = 200;
+const _: () = assert!(MAX_STREAMS <= net_protocol::MAX_STATES);
+/// How many names a program can ask about at once.
+const MAX_QUESTIONS: usize = 8;
 /// How many pings can wait for an answer.
 const MAX_PINGS: usize = 16;
 /// How many addresses a program can use because of their names.
@@ -38,7 +44,7 @@ const MAX_KNOWN: usize = 16;
 /// as there is room for, and then waits for an answer. That can take a third of a second
 /// from the other end of the world.
 const RECEIVE_ROOM: usize = 128 << 10;
-const SEND_ROOM: usize = 16 << 10;
+const SEND_ROOM: usize = 32 << 10;
 const PING_PACKETS: usize = 4;
 /// Every packet has 8 bytes before the data.
 const PING_ROOM: usize = PING_PACKETS * (MAX_PING + 8);
@@ -60,6 +66,9 @@ const PING_TIMEOUT: u64 = 30_000;
 /// fails sooner.
 const NAME_TIMEOUT: u64 = 10_000;
 
+/// After an answer, how long a program can take to ask for it. Later it could be wrong.
+const ANSWER_FOR: u64 = 60_000;
+
 /// How many packets to handle before looking at calls again.
 const PACKETS_AT_ONCE: usize = 64;
 
@@ -69,8 +78,9 @@ const FIRST_PORT: u16 = 49152;
 /// The memory for everything, which is too large for a stack.
 pub struct Storage<'a> {
     sockets: [SocketStorage<'a>; MAX_STREAMS + 3],
-    queries: [Option<DnsQuery>; MAX_CLIENTS],
+    queries: [Option<DnsQuery>; MAX_CLIENTS * MAX_QUESTIONS],
     ping: [([icmp::PacketMetadata; PING_PACKETS], [u8; PING_ROOM]); 2],
+    streams: [Option<Stream>; MAX_STREAMS],
     clients: [Client; MAX_CLIENTS],
     grants: [Grant; MAX_GRANTS],
 }
@@ -78,16 +88,17 @@ pub struct Storage<'a> {
 impl Storage<'_> {
     pub const NEW: Self = Self {
         sockets: [SocketStorage::EMPTY; MAX_STREAMS + 3],
-        queries: [const { None }; MAX_CLIENTS],
+        queries: [const { None }; MAX_CLIENTS * MAX_QUESTIONS],
         ping: [([icmp::PacketMetadata::EMPTY; PING_PACKETS], [0; PING_ROOM]); 2],
+        streams: [const { None }; MAX_STREAMS],
         clients: [const { Client::NEW }; MAX_CLIENTS],
         grants: [Grant::FREE; MAX_GRANTS],
     };
 }
 
-/// More memory, for the data of streams. It's all zeros, so it takes up no room in a
-/// program's file.
-pub type Buffers = [StreamBuffers; MAX_STREAMS];
+/// Memory for the data of some streams. It's only there while there are that many. See
+/// [`Stack::needs_room`].
+pub type Room = [StreamBuffers; STREAMS_IN_ROOM];
 
 #[derive(Clone, Copy)]
 pub struct StreamBuffers {
@@ -161,7 +172,7 @@ impl Addresses {
 struct Client {
     /// 0 if nobody is connected.
     grant: u64,
-    question: Option<Question>,
+    questions: [Option<Question>; MAX_QUESTIONS],
     /// Addresses that a rule for a name led to, with the port of the rule.
     known: [Option<(Ipv4Addr, Option<u16>)>; MAX_KNOWN],
     next_known: usize,
@@ -173,7 +184,7 @@ struct Client {
 impl Client {
     const NEW: Self = Self {
         grant: 0,
-        question: None,
+        questions: [const { None }; MAX_QUESTIONS],
         known: [None; MAX_KNOWN],
         next_known: 0,
         pong: None,
@@ -212,6 +223,8 @@ struct Stream {
     answered: bool,
     /// How it was when its owner last heard of it.
     seen: Seen,
+    /// What [`Stack::take_states`] last said.
+    shown: u8,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -244,7 +257,8 @@ pub struct Stack<'a> {
     dhcp: SocketHandle,
     dns: SocketHandle,
     icmp: SocketHandle,
-    streams: [Stream; MAX_STREAMS],
+    /// Those of a room are next to each other. Without memory, there are none.
+    streams: &'a mut [Option<Stream>; MAX_STREAMS],
     clients: &'a mut [Client; MAX_CLIENTS],
     grants: &'a mut [Grant; MAX_GRANTS],
     pings: [Option<Ping>; MAX_PINGS],
@@ -271,7 +285,6 @@ impl<'a> Stack<'a> {
     /// on.
     pub fn new(
         storage: &'a mut Storage<'a>,
-        buffers: &'a mut Buffers,
         device: &mut impl Device,
         seed: u64,
         first_grant: u64,
@@ -293,29 +306,13 @@ impl<'a> Stack<'a> {
         icmp.bind(icmp::Endpoint::Ident(ping_id))
             .expect("it's a new socket");
         let icmp = sockets.add(icmp);
-        let mut buffers = buffers.iter_mut();
-        let streams = core::array::from_fn(|_| {
-            let StreamBuffers { receive, send } = buffers.next().expect("there are as many");
-            let receive = tcp::SocketBuffer::new(&mut receive[..]);
-            let mut socket = tcp::Socket::new(receive, tcp::SocketBuffer::new(&mut send[..]));
-            socket.set_timeout(Some(Duration::from_millis(STREAM_TIMEOUT)));
-            socket.set_congestion_control(tcp::CongestionControl::Reno);
-            let seen = Seen::now(&socket);
-            Stream {
-                socket: sockets.add(socket),
-                owner: None,
-                since: 0,
-                answered: false,
-                seen,
-            }
-        });
         Self {
             interface,
             sockets,
             dhcp,
             dns,
             icmp,
-            streams,
+            streams: &mut storage.streams,
             clients: &mut storage.clients,
             grants: &mut storage.grants,
             pings: [None; MAX_PINGS],
@@ -433,10 +430,15 @@ impl<'a> Stack<'a> {
     }
 
     pub fn disconnect(&mut self, client: usize) {
-        self.forget_question(client);
+        for i in 0..MAX_QUESTIONS {
+            self.forget_question(client, i);
+        }
         self.clients[client] = Client::NEW;
         for stream in 0..MAX_STREAMS {
-            if self.streams[stream].owner == Some(client) {
+            if self.streams[stream]
+                .as_ref()
+                .is_some_and(|s| s.owner == Some(client))
+            {
                 self.let_go(stream);
             }
         }
@@ -486,29 +488,18 @@ impl<'a> Stack<'a> {
         if !self.rules(client).allow_name(name) {
             return Err(Failure::NotAllowed);
         }
-        let question = self.clients[client].question.as_ref();
-        if question.is_none_or(|question| !is_same_name(question.name(), name)) {
-            self.forget_question(client);
-            let mut question = Question {
-                name: [0; MAX_NAME],
-                length: name.len(),
-                since: self.now,
-                state: Answer::Unasked,
-            };
-            question.name[..name.len()].copy_from_slice(name.as_bytes());
-            self.clients[client].question = Some(question);
-        }
-        let question = self.clients[client].question.as_ref();
-        match question.map(|question| &question.state) {
+        let place = self.find_question(client, name);
+        let state = self.clients[client].questions[place].as_ref();
+        match state.map(|question| &question.state) {
             Some(Answer::Here(result)) => {
                 let result = *result;
-                self.clients[client].question = None;
+                self.clients[client].questions[place] = None;
                 return self.use_addresses(client, name, result?);
             }
             Some(Answer::Unasked) => {
                 if let Err(failure) = self.check_online() {
                     if failure != Failure::NotYet {
-                        self.clients[client].question = None;
+                        self.clients[client].questions[place] = None;
                     }
                     return Err(failure);
                 }
@@ -516,10 +507,10 @@ impl<'a> Stack<'a> {
                 let dns = self.sockets.get_mut::<dns::Socket>(self.dns);
                 let query = dns.start_query(self.interface.context(), name, DnsQueryType::A);
                 let Ok(query) = query else {
-                    self.clients[client].question = None;
+                    self.clients[client].questions[place] = None;
                     return Err(Failure::BadArgument);
                 };
-                if let Some(question) = &mut self.clients[client].question {
+                if let Some(question) = &mut self.clients[client].questions[place] {
                     question.state = Answer::Asked(query);
                     question.since = self.now;
                 }
@@ -527,6 +518,33 @@ impl<'a> Stack<'a> {
             _ => {}
         }
         Err(Failure::NotYet)
+    }
+
+    /// Where the question about a name is. If it's a new one, it can take the place of the
+    /// oldest. Several threads of a program can look up names at the same time.
+    fn find_question(&mut self, client: usize, name: &str) -> usize {
+        let questions = &self.clients[client].questions;
+        let is_it = |question: &Question| {
+            let is_old = matches!(question.state, Answer::Here(_))
+                && self.now >= question.since + ANSWER_FOR;
+            is_same_name(question.name(), name) && !is_old
+        };
+        let mut places = questions.iter();
+        if let Some(place) = places.position(|q| q.as_ref().is_some_and(is_it)) {
+            return place;
+        }
+        let since = |place: &usize| questions[*place].as_ref().map_or(0, |q| q.since + 1);
+        let place = (0..MAX_QUESTIONS).min_by_key(since).unwrap_or(0);
+        self.forget_question(client, place);
+        let mut question = Question {
+            name: [0; MAX_NAME],
+            length: name.len(),
+            since: self.now,
+            state: Answer::Unasked,
+        };
+        question.name[..name.len()].copy_from_slice(name.as_bytes());
+        self.clients[client].questions[place] = Some(question);
+        place
     }
 
     /// Leaves out what the program may not reach, and remembers the rest.
@@ -563,8 +581,8 @@ impl<'a> Stack<'a> {
         Ok(usable)
     }
 
-    fn forget_question(&mut self, client: usize) {
-        if let Some(question) = self.clients[client].question.take()
+    fn forget_question(&mut self, client: usize, place: usize) {
+        if let Some(question) = self.clients[client].questions[place].take()
             && let Answer::Asked(query) = question.state
         {
             self.sockets
@@ -576,33 +594,32 @@ impl<'a> Stack<'a> {
     fn look_for_answers(&mut self) {
         let dns = self.sockets.get_mut::<dns::Socket>(self.dns);
         for client in self.clients.iter_mut() {
-            let Some(question) = &mut client.question else {
-                continue;
-            };
-            let Answer::Asked(query) = question.state else {
-                continue;
-            };
-            let result = match dns.get_query_result(query) {
-                Err(GetQueryResultError::Pending) => continue,
-                Err(GetQueryResultError::Failed) => {
-                    let late = self.now >= question.since + NAME_TIMEOUT;
-                    Err(if late {
-                        Failure::TimedOut
-                    } else {
-                        Failure::NotFound
-                    })
-                }
-                Ok(found) => {
-                    let mut addresses = Addresses::default();
-                    for address in found {
-                        let IpAddress::Ipv4(address) = address;
-                        addresses.add(address);
+            for question in client.questions.iter_mut().flatten() {
+                let Answer::Asked(query) = question.state else {
+                    continue;
+                };
+                let result = match dns.get_query_result(query) {
+                    Err(GetQueryResultError::Pending) => continue,
+                    Err(GetQueryResultError::Failed) => {
+                        let late = self.now >= question.since + NAME_TIMEOUT;
+                        Err(if late {
+                            Failure::TimedOut
+                        } else {
+                            Failure::NotFound
+                        })
                     }
-                    Ok(addresses)
-                }
-            };
-            question.state = Answer::Here(result);
-            client.news = true;
+                    Ok(found) => {
+                        let mut addresses = Addresses::default();
+                        for address in found {
+                            let IpAddress::Ipv4(address) = address;
+                            addresses.add(address);
+                        }
+                        Ok(addresses)
+                    }
+                };
+                question.state = Answer::Here(result);
+                client.news = true;
+            }
         }
     }
 
@@ -618,20 +635,21 @@ impl<'a> Stack<'a> {
         }
         self.check_online()?;
         self.needs_neighbors = true;
-        let own = self.streams.iter().filter(|s| s.owner == Some(client));
+        let own = self.streams.iter().flatten();
+        let own = own.filter(|s| s.owner == Some(client));
         if own.count() >= MAX_STREAMS_EACH {
             return Err(Failure::TooManyOpen);
         }
+        let local = self.new_port();
         // One that is done, or the one that has been delivering the rest for longest.
-        let all = self.streams.iter().enumerate();
+        let all = self.streams.iter_mut().enumerate();
+        let all = all.filter_map(|(i, stream)| Some((i, stream.as_mut()?)));
         let free = all.filter(|(_, stream)| stream.owner.is_none());
         let best = free.min_by_key(|(_, stream)| {
             let socket = self.sockets.get::<tcp::Socket>(stream.socket);
             (socket.is_open(), stream.since)
         });
-        let number = best.ok_or(Failure::TooManyOpen)?.0;
-        let local = self.new_port();
-        let stream = &mut self.streams[number];
+        let (number, stream) = best.ok_or(Failure::TooManyOpen)?;
         let socket = self.sockets.get_mut::<tcp::Socket>(stream.socket);
         socket.abort();
         socket
@@ -641,6 +659,7 @@ impl<'a> Stack<'a> {
         stream.since = self.now;
         stream.answered = false;
         stream.seen = Seen::now(socket);
+        stream.shown = 0;
         Ok(number)
     }
 
@@ -649,7 +668,7 @@ impl<'a> Stack<'a> {
         loop {
             let port = self.next_port;
             self.next_port = port.checked_add(1).unwrap_or(FIRST_PORT);
-            let mut streams = self.streams.iter();
+            let mut streams = self.streams.iter().flatten();
             let used = streams.any(|stream| {
                 let socket = self.sockets.get::<tcp::Socket>(stream.socket);
                 socket.local_endpoint().is_some_and(|e| e.port == port)
@@ -667,9 +686,10 @@ impl<'a> Stack<'a> {
         number: u64,
         f: impl FnOnce(&mut tcp::Socket, &mut Stream) -> R,
     ) -> Result<R, Failure> {
-        let mut streams = self.streams.iter_mut().zip(0..);
-        let stream = streams.find(|(stream, n)| *n == number && stream.owner == Some(client));
-        let (stream, _) = stream.ok_or(Failure::BadArgument)?;
+        let place = usize::try_from(number).ok();
+        let stream = place.and_then(|i| self.streams.get_mut(i)?.as_mut());
+        let stream = stream.filter(|stream| stream.owner == Some(client));
+        let stream = stream.ok_or(Failure::BadArgument)?;
         let socket = self.sockets.get_mut::<tcp::Socket>(stream.socket);
         let result = f(socket, stream);
         stream.seen = Seen::now(socket);
@@ -683,11 +703,7 @@ impl<'a> Stack<'a> {
             if !stream.answered {
                 return Err(why(socket, stream, now));
             }
-            let can_receive = socket.can_recv() || !socket.may_recv();
-            let can_send = socket.can_send() || !socket.may_send();
-            Ok(flags::OPEN
-                | if can_receive { flags::CAN_RECEIVE } else { 0 }
-                | if can_send { flags::CAN_SEND } else { 0 })
+            Ok(open_flags(socket))
         })?
         .or_else(|failure| match failure {
             Failure::NotYet => Ok(0),
@@ -706,23 +722,38 @@ impl<'a> Stack<'a> {
         })?
     }
 
-    /// Returns 0 at the end.
+    /// Passes up to `room` bytes to `put`, in one or two parts, each with where it goes.
+    /// Returns how many, which is 0 at the end.
     pub fn receive(
         &mut self,
         client: usize,
         number: u64,
-        data: &mut [u8],
+        room: usize,
+        mut put: impl FnMut(usize, &[u8]),
     ) -> Result<usize, Failure> {
-        if data.is_empty() {
+        if room == 0 {
             return Err(Failure::BadArgument);
         }
         let now = self.now;
         self.with(client, number, |socket, stream| {
-            match socket.recv_slice(data) {
-                Ok(0) => Err(Failure::NotYet),
-                Ok(count) => Ok(count),
-                Err(tcp::RecvError::Finished) => Ok(0),
-                Err(tcp::RecvError::InvalidState) => Err(why(socket, stream, now)),
+            let mut count = 0;
+            // What waits can go on at the start of the buffer.
+            for _ in 0..2 {
+                let result = socket.recv(|data| {
+                    let data = &data[..data.len().min(room - count)];
+                    put(count, data);
+                    (data.len(), data.len())
+                });
+                count += match result {
+                    Ok(more) => more,
+                    Err(_) if count > 0 => 0,
+                    Err(tcp::RecvError::Finished) => return Ok(0),
+                    Err(tcp::RecvError::InvalidState) => return Err(why(socket, stream, now)),
+                };
+            }
+            match count {
+                0 => Err(Failure::NotYet),
+                count => Ok(count),
             }
         })?
     }
@@ -746,7 +777,9 @@ impl<'a> Stack<'a> {
 
     /// Delivers the rest, but for nobody.
     fn let_go(&mut self, number: usize) {
-        let stream = &mut self.streams[number];
+        let Some(stream) = &mut self.streams[number] else {
+            return;
+        };
         let socket = self.sockets.get_mut::<tcp::Socket>(stream.socket);
         if socket.can_recv() {
             // The other side should learn that nobody read all of it.
@@ -756,10 +789,94 @@ impl<'a> Stack<'a> {
         }
         stream.owner = None;
         stream.since = self.now;
+        stream.shown = 0;
+    }
+
+    // Memory for them.
+
+    /// Which room to add with [`Self::add_room`] before the next [`Self::open`], if all
+    /// streams are in use. Without it, that has to end one that only delivers the rest.
+    pub fn needs_room(&self) -> Option<usize> {
+        let mut streams = self.streams.iter().flatten();
+        if streams.any(|stream| self.is_unused(stream)) {
+            return None;
+        }
+        (0..MAX_ROOMS).find(|room| self.streams[room * STREAMS_IN_ROOM].is_none())
+    }
+
+    fn is_unused(&self, stream: &Stream) -> bool {
+        let socket = self.sockets.get::<tcp::Socket>(stream.socket);
+        // After the end, it still has an address until the other side knows.
+        stream.owner.is_none() && !socket.is_open() && socket.local_endpoint().is_none()
+    }
+
+    /// Adds streams with this memory. The room must be new, or one that
+    /// [`Self::take_room`] returned.
+    pub fn add_room(&mut self, room: usize, buffers: &'a mut Room) {
+        let places = self.streams[room * STREAMS_IN_ROOM..].iter_mut();
+        for (place, StreamBuffers { receive, send }) in places.zip(buffers) {
+            assert!(place.is_none());
+            let receive = tcp::SocketBuffer::new(&mut receive[..]);
+            let mut socket = tcp::Socket::new(receive, tcp::SocketBuffer::new(&mut send[..]));
+            socket.set_timeout(Some(Duration::from_millis(STREAM_TIMEOUT)));
+            socket.set_congestion_control(tcp::CongestionControl::Reno);
+            // Programs that send a little at a time, such as browsers, turn this off anyway.
+            // It would hold back the second half of a question until the first one arrived.
+            socket.set_nagle_enabled(false);
+            let seen = Seen::now(&socket);
+            *place = Some(Stream {
+                socket: self.sockets.add(socket),
+                owner: None,
+                since: self.now,
+                answered: false,
+                seen,
+                shown: 0,
+            });
+        }
+    }
+
+    /// Takes away a room that nobody used for a while. Nothing uses its memory any more.
+    /// The first one stays.
+    pub fn take_room(&mut self) -> Option<usize> {
+        let is_idle = |stream: &Stream| self.is_unused(stream) && self.now >= stream.since + LINGER;
+        let room = (1..MAX_ROOMS).find(|room| {
+            let streams = &self.streams[room * STREAMS_IN_ROOM..][..STREAMS_IN_ROOM];
+            streams.iter().all(|s| s.as_ref().is_some_and(is_idle))
+        })?;
+        for place in &mut self.streams[room * STREAMS_IN_ROOM..][..STREAMS_IN_ROOM] {
+            if let Some(stream) = place.take() {
+                self.sockets.remove(stream.socket);
+            }
+        }
+        Some(room)
+    }
+
+    /// Calls `f` with the program, the number and the new state of each stream that
+    /// changed. That's for [`net_protocol::MAX_STATES`].
+    pub fn take_states(&mut self, mut f: impl FnMut(usize, usize, u8)) {
+        for (number, stream) in self.streams.iter_mut().enumerate() {
+            let Some(stream) = stream else {
+                continue;
+            };
+            let Some(owner) = stream.owner else {
+                continue;
+            };
+            let socket = self.sockets.get::<tcp::Socket>(stream.socket);
+            let state = match socket.state() {
+                _ if stream.answered => (flags::KNOWN | open_flags(socket)) as u8,
+                tcp::State::SynSent => flags::KNOWN as u8,
+                // The program has to ask why.
+                _ => 0,
+            };
+            if state != stream.shown {
+                stream.shown = state;
+                f(owner, number, state);
+            }
+        }
     }
 
     fn look_at_streams(&mut self) {
-        for stream in &mut self.streams {
+        for stream in self.streams.iter_mut().flatten() {
             let socket = self.sockets.get_mut::<tcp::Socket>(stream.socket);
             let Some(owner) = stream.owner else {
                 if socket.is_open() && self.now >= stream.since + LINGER {
@@ -1021,6 +1138,14 @@ impl Seen {
             can_send: socket.can_send(),
         }
     }
+}
+
+fn open_flags(socket: &tcp::Socket) -> u64 {
+    let can_receive = socket.can_recv() || !socket.may_recv();
+    let can_send = socket.can_send() || !socket.may_send();
+    flags::OPEN
+        | if can_receive { flags::CAN_RECEIVE } else { 0 }
+        | if can_send { flags::CAN_SEND } else { 0 }
 }
 
 /// Why a stream can't go on.

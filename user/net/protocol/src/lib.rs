@@ -20,7 +20,8 @@ pub const SHARE: u64 = 2;
 pub const GRANT: u64 = 3;
 
 /// On a connection, like everything from here on: returns one more frame of the
-/// buffer, up to [`BUFFER_FRAMES`]. The other calls need all of them.
+/// buffer, up to [`BUFFER_FRAMES`]. The other calls need all of them. After those comes one
+/// that the program can only read, with [`MAX_STATES`] bytes.
 pub const FRAME: u64 = 16;
 /// The word is the length of a name. Returns how many addresses it has, and then those,
 /// two in each word. Repeat the call until it returns something else than
@@ -52,6 +53,12 @@ pub const ADDRESS: u64 = 26;
 pub const ROOT: u64 = u64::MAX;
 
 pub const BUFFER_FRAMES: u64 = 8;
+/// With the one for states.
+pub const ALL_FRAMES: u64 = BUFFER_FRAMES + 1;
+/// How many streams have a byte with their [`flags`], so that a program can look without a
+/// call. The service changes it before it sends the notification for that. Those of other
+/// programs are 0.
+pub const MAX_STATES: usize = 256;
 pub const BUFFER_SIZE: usize = (BUFFER_FRAMES * FRAME_SIZE) as usize;
 pub const MAX_NAME: usize = 253;
 /// How long the rules of a grant can be.
@@ -70,6 +77,9 @@ pub mod flags {
     /// [`super::RECEIVE`] returns something, or the end.
     pub const CAN_RECEIVE: u64 = 1 << 1;
     pub const CAN_SEND: u64 = 1 << 2;
+    /// Only in the byte that programs can look at, where 0 means to ask with
+    /// [`super::STATE`]. That also says why a stream failed.
+    pub const KNOWN: u64 = 1 << 3;
 }
 
 /// Why something failed. These are the labels of replies, and 0 means that it worked.

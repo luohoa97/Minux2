@@ -14,12 +14,14 @@
 
 mod link;
 mod programs;
+mod rooms;
 
 use abi::{Error, FRAME_SIZE, rights};
 use core::num::NonZeroU32;
 use link::Link;
-use net_core::stack::{Buffers, MAX_STREAMS, Stack, Storage, StreamBuffers};
+use net_core::stack::{Stack, Storage};
 use programs::{Programs, is_connection};
+use rooms::Rooms;
 use rt::{
     Extra, Log, Message, Notification, Received, clock,
     loader::{WINDOW, add_tables, read_shared},
@@ -29,6 +31,7 @@ use rt::{
         PING, PONG, RECEIVE, RESOLVE, ROOT, SEND, SHARE, STATE,
     },
     object::{copy, delete},
+    pool::Account,
     random, reply_with,
     service::{self, CALLS, DRIVER, EXTRAS},
 };
@@ -41,6 +44,8 @@ const SPACE: u64 = EXTRAS + 1;
 const MEMORY: u64 = EXTRAS + 2;
 /// This program's own endpoint, to make grants and connections from.
 const ENDPOINT: u64 = EXTRAS + 3;
+/// Memory for streams, while there are any.
+const POOL: Account = Account(EXTRAS + 4);
 
 /// Where the packets that the driver gets to see go. Nothing else uses addresses like that.
 const PACKETS_START: u64 = 0x20_0000_0000;
@@ -94,6 +99,9 @@ struct Service {
     /// Whether a driver ever said what card there is.
     had_driver: bool,
     programs: Programs,
+    rooms: Rooms,
+    /// When the stack has something to do again.
+    due: u64,
     /// Copies of what programs share.
     data: &'static mut [u8; BUFFER_SIZE],
 }
@@ -120,11 +128,10 @@ fn seed() -> u64 {
 fn run() -> Result<(), Error> {
     // Too large for the stack.
     static mut STORAGE: Storage = Storage::NEW;
-    static mut BUFFERS: Buffers = [StreamBuffers::NEW; MAX_STREAMS];
     static mut DATA: [u8; BUFFER_SIZE] = [0; BUFFER_SIZE];
-    let (storage, buffers, data) = (&raw mut STORAGE, &raw mut BUFFERS, &raw mut DATA);
+    let (storage, data) = (&raw mut STORAGE, &raw mut DATA);
     // SAFETY: this function runs once, and nothing else uses them.
-    let (storage, buffers, data) = unsafe { (&mut *storage, &mut *buffers, &mut *data) };
+    let (storage, data) = unsafe { (&mut *storage, &mut *data) };
 
     // For `read_shared`.
     add_tables(MEMORY, SPACE, WINDOW)?;
@@ -135,10 +142,12 @@ fn run() -> Result<(), Error> {
     // Numbers from before a crash must not come back, because grants outlive it.
     let first_grant = now * NUMBERS_PER_MILLISECOND;
     let mut service = Service {
-        stack: Stack::new(storage, buffers, &mut link, seed(), first_grant, now),
+        stack: Stack::new(storage, &mut link, seed(), first_grant, now),
         link,
         had_driver: false,
         programs: Programs::new()?,
+        rooms: Rooms::new()?,
+        due: 0,
         data,
     };
     service::ready()?;
@@ -148,14 +157,11 @@ fn run() -> Result<(), Error> {
     loop {
         if clock() >= next_check {
             service.programs.free_dead(&mut service.stack)?;
+            service.rooms.free(&mut service.stack)?;
             next_check = clock() + CHECK_EVERY;
         }
-        let mut delay = None;
-        for _ in 0..ROUNDS {
-            delay = service.stack.poll(&mut service.link, clock());
-            if delay != Some(0) {
-                break;
-            }
+        if clock() >= service.due {
+            service.poll();
         }
         service.link.card.wake_driver()?;
         service.programs.pass_on_news(&mut service.stack);
@@ -166,8 +172,7 @@ fn run() -> Result<(), Error> {
                 None => LOG.line(format_args!("net: lost the address")),
             };
         }
-        let left = next_check.saturating_sub(clock());
-        let limit = delay.map_or(left, |delay| delay.min(left)) as u32;
+        let limit = next_check.min(service.due).saturating_sub(clock()) as u32;
         let limit = NonZeroU32::new(limit).unwrap_or(NonZeroU32::MIN);
         match CALLS.recv_for(true, limit) {
             Ok(request) => service.answer(&request)?,
@@ -178,6 +183,18 @@ fn run() -> Result<(), Error> {
 }
 
 impl Service {
+    /// Handles packets, and finds out when to do that again.
+    fn poll(&mut self) {
+        let mut delay = None;
+        for _ in 0..ROUNDS {
+            delay = self.stack.poll(&mut self.link, clock());
+            if delay != Some(0) {
+                break;
+            }
+        }
+        self.due = delay.map_or(u64::MAX, |delay| clock() + delay);
+    }
+
     fn answer(&mut self, request: &Received) -> Result<(), Error> {
         let Received {
             badge,
@@ -203,6 +220,8 @@ impl Service {
             Ok(answer) => (OK, answer),
             Err(failure) => (failure as u64, Answer::default()),
         };
+        // After the call, the program may look.
+        self.programs.show_changes(&mut self.stack);
         let extra = Extra {
             send,
             accept: false,
@@ -234,6 +253,7 @@ impl Service {
                 let address = is_there.then_some([a, b, c, d, e, f]);
                 let driver = capability.take_if(|_| is_there).map(Notification);
                 self.link.card.connect(driver)?;
+                self.due = 0;
                 self.stack.set_card(address, clock());
                 let _ = match address {
                     None => LOG.line(format_args!("net: there is no network card")),
@@ -246,7 +266,7 @@ impl Service {
             netcard::EXCHANGE => {
                 self.link.card.take(words);
                 // This often makes answers, which the driver can have at once.
-                self.stack.poll(&mut self.link, clock());
+                self.poll();
                 Ok(self.link.card.give().into())
             }
             _ => Err(Failure::BadArgument),
@@ -317,16 +337,22 @@ impl Service {
         if label == FRAME {
             let frame = self.programs.add_frame(client)?;
             return Ok(Answer {
-                send: Some((frame, rights::READ | rights::WRITE)),
+                send: Some((frame, self.programs.access(client))),
                 ..Answer::default()
             });
         }
         let Self {
             stack,
             programs,
+            rooms,
+            due,
             data,
             ..
         } = self;
+        // The others only look at something.
+        if !matches!(label, STATE | PONG | ADDRESS) {
+            *due = 0;
+        }
         let mut buffer = programs.buffer(client).ok_or(Failure::BadArgument)?;
         // How much of the buffer to use.
         let size = |length: u64| {
@@ -348,7 +374,10 @@ impl Service {
                 }
                 words.into()
             }
-            OPEN => stack.open(client, address(a), port(b)?)?.into(),
+            OPEN => {
+                rooms.add(stack);
+                stack.open(client, address(a), port(b)?)?.into()
+            }
             STATE => [stack.state(client, a)?, 0, 0, 0].into(),
             SEND => {
                 let data = &mut data[..size(b)?];
@@ -356,12 +385,15 @@ impl Service {
                 stack.send(client, a, data)?.into()
             }
             RECEIVE => {
-                let count = stack.receive(client, a, &mut data[..size(b)?])?;
-                buffer.write(&data[..count]);
-                count.into()
+                let put = |at, data: &[u8]| buffer.write(at, data);
+                stack.receive(client, a, size(b)?, put)?.into()
             }
             FINISH => stack.finish(client, a)?.into(),
-            CLOSE => stack.close(client, a)?.into(),
+            CLOSE => {
+                stack.close(client, a)?;
+                programs.show(client, a as usize, 0);
+                ().into()
+            }
             PING => {
                 let data = &mut data[..size(c)?];
                 buffer.read(data);

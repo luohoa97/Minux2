@@ -427,6 +427,7 @@ fn read_line<'a>(
                 "accounts" => Extra::Accounts,
                 "log-in" => Extra::LogIn,
                 "confirm" => Extra::Confirm,
+                "approvals" => Extra::Approvals,
                 "log-out" => Extra::LogOut,
                 "sessions" => Extra::Sessions,
                 "home-key" => Extra::HomeKey,

@@ -13,7 +13,7 @@ use crate::{
     pipes::LOOK_EVERY,
     posix::{EINVAL, Time, has_date, set_errno},
     processes, terminal,
-    threads::{self, changed},
+    threads::{self, OUTSIDE, bit_for, changed_for},
 };
 use alloc::{
     rc::{Rc, Weak},
@@ -100,9 +100,38 @@ fn next(open: &Open) -> Option<u64> {
     }
 }
 
+/// Which [`changed_for`] is about this.
+pub fn bits(open: &Open) -> u64 {
+    match &open.what {
+        What::Counter(_) | What::Timer(_) => bit_for(open),
+        What::Poller(poller) => {
+            let watched = poller.watched.borrow();
+            let open_ones = watched.iter().filter_map(|w| w.open.upgrade());
+            open_ones.fold(bit_for(open), |all, open| all | bits(&open))
+        }
+        What::File(_)
+        | What::Served(_)
+        | What::Directory
+        | What::Memory(_)
+        | What::Null
+        | What::Random => 0,
+        _ => OUTSIDE,
+    }
+}
+
 /// Runs `look` until it finds something, or it's too late. `next` says when to look
 /// again.
 pub fn wait<R>(
+    end: Option<u64>,
+    look: impl FnMut() -> Option<R>,
+    next: impl Fn() -> Option<u64>,
+) -> Option<R> {
+    wait_for(|| OUTSIDE, end, look, next)
+}
+
+/// The same for things with these [`bits`].
+fn wait_for<R>(
+    bits: impl Fn() -> u64,
     end: Option<u64>,
     mut look: impl FnMut() -> Option<R>,
     next: impl Fn() -> Option<u64>,
@@ -118,7 +147,13 @@ pub fn wait<R>(
         let until = [end, next()].into_iter().flatten().min();
         let limit = until.map(|until| until.saturating_sub(now));
         if lock::is_on() {
-            threads::wait_for_change(compositor::tidy(limit));
+            // Whoever only waits for other threads leaves the windows to those that don't.
+            let bits = bits();
+            let limit = match bits & OUTSIDE {
+                0 => limit,
+                _ => compositor::tidy(limit),
+            };
+            threads::wait_for_change(bits, limit);
         } else {
             connections::wait_for_others(limit);
         }
@@ -130,7 +165,7 @@ pub fn wait<R>(
 pub fn wait_until_ready(open: &Open, events: u32) -> Result<(), Failure> {
     let look = || (ready(open) & (events | ALWAYS) != 0).then_some(());
     let end = open.is_impatient.get().then_some(0);
-    wait(end, look, || next(open)).ok_or(Failure::TryAgain)
+    wait_for(|| bits(open), end, look, || next(open)).ok_or(Failure::TryAgain)
 }
 
 /// From a timeout as C has it, where -1 is forever.
@@ -160,7 +195,11 @@ impl Counter {
         } else {
             self.count.get()
         };
+        let was_full = self.ready() & OUT == 0;
         self.count.set(self.count.get() - count);
+        if was_full {
+            changed_for(bit_for(open));
+        }
         *to = count.to_le_bytes();
         Ok(8)
     }
@@ -170,14 +209,17 @@ impl Counter {
         let count = self.count.get().checked_add(more);
         match count.filter(|count| *count < u64::MAX) {
             Some(count) => {
+                let was_ready = self.ready() & IN != 0;
                 self.count.set(count);
-                changed();
+                // Otherwise, everyone knows already.
+                if !was_ready {
+                    changed_for(bit_for(open));
+                }
             }
             None if more == u64::MAX => return Err(Failure::BadArgument),
             // Only this thread could make room.
             None => return Err(Failure::TryAgain),
         }
-        let _ = open;
         Ok(8)
     }
 }
@@ -284,7 +326,7 @@ unsafe extern "C" fn timerfd_settime(
     };
     timer.next.set((next > 0).then_some(due));
     timer.interval.set(interval);
-    changed();
+    changed_for(bits(&open));
     0
 }
 
@@ -426,7 +468,8 @@ unsafe extern "C" fn epoll_ctl(
         (CHANGE, Some(place)) => watched[place].event = unsafe { event.read() },
         _ => return set_errno(EINVAL),
     }
-    changed();
+    drop(watched);
+    changed_for(bit_for(&raw const *poller));
     0
 }
 
@@ -446,7 +489,7 @@ unsafe extern "C" fn epoll_wait(poller: i32, events: *mut Event, room: i32, time
     let events = unsafe { slice::from_raw_parts_mut(events, room as usize) };
     connections::look_at_others();
     let look = || Some(this.look(events)).filter(|count| *count > 0);
-    wait(end(timeout), look, || next(&open)).unwrap_or(0) as i32
+    wait_for(|| bits(&open), end(timeout), look, || next(&open)).unwrap_or(0) as i32
 }
 
 /// `struct pollfd`.
@@ -482,7 +525,8 @@ unsafe extern "C" fn poll(polled: *mut Polled, count: u64, timeout: i32) -> i32 
         (count > 0).then_some(count)
     };
     let next = || open.iter().flatten().filter_map(|open| next(open)).min();
-    wait(end(timeout), look, next).unwrap_or(0) as i32
+    let bits = || open.iter().flatten().fold(0, |all, open| all | bits(open));
+    wait_for(bits, end(timeout), look, next).unwrap_or(0) as i32
 }
 
 /// There are no signals that a mask could hold back.
@@ -542,7 +586,8 @@ pub unsafe fn select(count: i32, sets: [*mut u64; 3], limit: Option<u64>) -> i32
             clock().saturating_add(limit)
         }
     });
-    wait(end, look, next);
+    let bits = || all.iter().fold(0, |sum, (_, _, _, open)| sum | bits(open));
+    wait_for(bits, end, look, next);
     let mut found = 0;
     for (kind, word, bit, open) in &all {
         if is_ready(*kind, open) {

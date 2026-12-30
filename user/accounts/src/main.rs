@@ -26,8 +26,9 @@ use rt::{
     Endpoint, Extra, Log, Message, Received,
     accounts::{
         ADD, Action, Answer, CHECK, CONFIRM, ENTER, FOR_USER, FORGET, HERE, HOME, HOME_KEY, LIST,
-        LOG_OUT, LOGIN_SCREEN, LOGS_OUT, Listed, MAX_PASSWORD, NEW, Name, PART, PIECE, PROMPT,
-        REMOVE, Recovery, SESSION, SET_PASSWORD, Sessions, TO_LOG_OUT, User, flags, piece,
+        LOG_OUT, LOGIN_SCREEN, LOGS_OUT, Listed, MAX_PASSWORD, MAY_CHANGE_PROGRAMS, NEW, Name,
+        PART, PIECE, PROGRAMS, PROMPT, REMOVE, Recovery, SAID_YES, SESSION, SET_PASSWORD, Sessions,
+        TO_LOG_OUT, User, flags, piece,
     },
     clock,
     object::{copy, delete},
@@ -231,6 +232,14 @@ impl Service {
         if matches!(from, LOGS_OUT | SESSION) && message.label == LOG_OUT {
             return only(self.log_out().err().unwrap_or(Answer::Done));
         }
+        if from == PROGRAMS {
+            let answer = match message.label {
+                MAY_CHANGE_PROGRAMS => self.manages(),
+                SAID_YES => self.changes_programs(message.words),
+                _ => Err(Answer::NotAllowed),
+            };
+            return only(answer.err().unwrap_or(Answer::Done));
+        }
         if !matches!(from, LOGIN_SCREEN | FOR_USER | PROMPT) {
             return only(Answer::NotAllowed);
         }
@@ -424,6 +433,22 @@ impl Service {
         }
     }
 
+    fn manages(&self) -> Result<(), Answer> {
+        let accounts = self.accounts.as_ref().ok_or(Answer::NotAllowed)?;
+        match accounts.manages(&self.caller()?) {
+            true => Ok(()),
+            false => Err(Answer::NotAllowed),
+        }
+    }
+
+    fn changes_programs(&mut self, words: [u64; 4]) -> Result<(), Answer> {
+        self.manages()?;
+        match Action::from_words(words) {
+            Some(action @ Action::Program { .. }) => self.needs_yes(action),
+            _ => Err(Answer::BadName),
+        }
+    }
+
     fn enter(&mut self) -> Result<(), Answer> {
         if self.here.is_some() {
             return Err(Answer::NotAllowed);
@@ -505,7 +530,7 @@ impl Service {
         if has_home && flags & flags::WITH_HOME == 0 {
             return Err(Answer::HomeExists);
         }
-        self.needs_yes(Action {
+        self.needs_yes(Action::User {
             name: Name::new(name),
             what: ADD,
             flags,
@@ -564,14 +589,15 @@ impl Service {
         // Nobody gets asked about something that can't work.
         let mut accounts = self.accounts.clone().ok_or(Answer::NotSaved)?;
         let home = accounts.remove(&who, name)?.home;
-        let action = Action {
-            name: Name::new(name),
+        let who_goes = Name::new(name);
+        let action = Action::User {
+            name: who_goes,
             what: REMOVE,
             flags,
         };
         self.needs_yes(action)?;
         self.change(|accounts| accounts.remove(&who, name).map(|_| ()))?;
-        self.attempts.forget(action.name);
+        self.attempts.forget(who_goes);
         self.disk.remove_picture(name);
         match flags & flags::WITH_HOME {
             0 => Ok(()),

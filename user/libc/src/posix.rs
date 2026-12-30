@@ -6,9 +6,9 @@ use alloc::rc::Rc;
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
-    sync::atomic::{AtomicPtr, AtomicU64, Ordering},
+    sync::atomic::{AtomicPtr, Ordering},
 };
-use rt::{now, random, sleep};
+use rt::{random, sleep};
 
 const ENOENT: i32 = 2;
 const EIO: i32 = 5;
@@ -424,6 +424,13 @@ impl Time {
         }
     }
 
+    fn from_nanoseconds(all: u64) -> Self {
+        Self {
+            seconds: (all / 1_000_000_000) as i64,
+            nanoseconds: (all % 1_000_000_000) as i64,
+        }
+    }
+
     fn from_microseconds(all: u64) -> Self {
         Self {
             seconds: (all / 1_000_000) as i64,
@@ -447,6 +454,10 @@ const CLOCK_PROCESS_CPUTIME_ID: i32 = 2;
 const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
 const CLOCK_REALTIME_COARSE: i32 = 5;
 
+fn date_in_nanoseconds() -> u64 {
+    rt::date_at_boot() * 1_000_000_000
+}
+
 /// Whether this clock knows the date. The others start at boot.
 pub fn has_date(clock: i32) -> bool {
     matches!(clock, CLOCK_REALTIME | CLOCK_REALTIME_COARSE)
@@ -461,32 +472,19 @@ unsafe extern "C" fn clock_gettime(clock: i32, result: *mut Time) -> i32 {
         CLOCK_PROCESS_CPUTIME_ID | CLOCK_THREAD_CPUTIME_ID => {
             Time::from_microseconds(crate::system::own_cpu_time())
         }
-        _ if has_date(clock) => Time::from_milliseconds(now()),
-        _ => Time::from_milliseconds(rt::clock()),
+        _ if has_date(clock) => Time::from_nanoseconds(rt::nanoseconds() + date_in_nanoseconds()),
+        _ => Time::from_nanoseconds(rt::nanoseconds()),
     };
     // SAFETY: the caller guarantees it.
     unsafe { result.write(time) };
     0
 }
 
-/// The date in microseconds, which is always later than the last one. The kernel's clock
-/// stands still for [`abi::CLOCK_STEP`], and a program that does things in parts, each
-/// later than the one before, must not wait that long for every part. NetSurf does that
-/// for every ten elements of a page.
-fn precise_now() -> u64 {
-    static LAST: AtomicU64 = AtomicU64::new(0);
-    let start = now() * 1000;
-    let end = start + abi::CLOCK_STEP * 1000 - 1;
-    let next = |last: u64| (last + 1).clamp(start, end);
-    let last = LAST.update(Ordering::Relaxed, Ordering::Relaxed, next);
-    next(last)
-}
-
 /// # Safety
 /// `result` must be valid for a write.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gettimeofday(result: *mut [i64; 2], _zone: *mut c_void) -> i32 {
-    let now = precise_now() as i64;
+    let now = ((rt::nanoseconds() + date_in_nanoseconds()) / 1000) as i64;
     // SAFETY: the caller guarantees it.
     unsafe { result.write([now / 1_000_000, now % 1_000_000]) };
     0
@@ -515,7 +513,7 @@ unsafe extern "C" fn getentropy(to: *mut u8, size: usize) -> i32 {
 unsafe extern "C" fn clock_getres(_clock: i32, result: *mut Time) -> i32 {
     if !result.is_null() {
         // SAFETY: the caller guarantees it.
-        unsafe { result.write(Time::from_milliseconds(1)) };
+        unsafe { result.write(Time::from_microseconds(1)) };
     }
     0
 }

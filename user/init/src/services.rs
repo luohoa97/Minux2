@@ -94,7 +94,7 @@ const DEMO_CLIENT: Service = Service {
     file: DEMO,
     loaded: None,
     argument: 0,
-    frames: 96,
+    frames: 160,
     urgency: urgency::NORMAL,
     uses: &[
         Use {
@@ -1652,12 +1652,12 @@ const DISK: &[u8] = include_bytes!(env!("PROGRAM_DISK"));
 const DISK_DRIVER: Service = Service {
     name: "disk",
     file: DISK,
-    frames: 128,
+    frames: 640,
     extras: &[
         Extra::Virtio(virtio::kind::DISK, 0),
         Extra::Dma,
         Extra::OwnSpace,
-        Extra::Memory(48),
+        Extra::Memory(400),
     ],
     keep: Keep::AnsweringSlowly,
     ..NAME_SERVER
@@ -1670,7 +1670,7 @@ const SECOND_DISK_DRIVER: Service = Service {
         Extra::Virtio(virtio::kind::DISK, 1),
         Extra::Dma,
         Extra::OwnSpace,
-        Extra::Memory(48),
+        Extra::Memory(400),
     ],
     ..DISK_DRIVER
 };
@@ -1774,13 +1774,16 @@ const NET: &[u8] = include_bytes!(env!("PROGRAM_NET"));
 const NETWORK_SERVICE: Service = Service {
     name: "net",
     file: NET,
-    // Mostly for what waits to be sent or read.
-    frames: 2340,
+    frames: 640,
+    uses: &[FROM_POOL],
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(240),
+        // Mostly for packets, and what it shares with programs.
+        Extra::Memory(420),
         Extra::OwnEndpoint,
+        // For what waits to be sent or read.
+        Extra::Pool,
     ],
     ..NAME_SERVER
 };
@@ -1792,7 +1795,7 @@ const USES_NETWORK: &[Use] = &[Use {
 
 const NETWORK_USER: Service = Service {
     argument: 12,
-    frames: 160,
+    frames: 200,
     uses: USES_NETWORK,
     extras: &[
         Extra::Log,
@@ -1820,6 +1823,7 @@ pub const WITH_NETWORK: &[Service] = &[
         ],
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 /// The driver crashes when asked to.
@@ -1834,6 +1838,7 @@ pub const WITH_FRAGILE_NETWORK: &[Service] = &[
         argument: 14,
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 /// Pings the router, whatever that is.
@@ -1851,6 +1856,7 @@ pub const WITH_REAL_NETWORK: &[Service] = &[
         ],
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 const SOUNDCARD: &[u8] = include_bytes!(env!("PROGRAM_SOUNDCARD"));
@@ -2032,7 +2038,7 @@ pub const WITH_FILES: &[Service] = &[
     Service {
         name: "reader",
         argument: 8,
-        frames: 128,
+        frames: 160,
         uses: USES_FILES,
         extras: &[
             Extra::Log,
@@ -2344,6 +2350,20 @@ pub const C_OWN_GUARD: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
+pub const C_CODE_GUARD: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 33,
+        frames: 2800,
+        uses: &[FROM_POOL],
+        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],
+        ..DEMO_CLIENT
+    },
+    MEMORY_SERVICE,
+];
+
 /// The C library's tests, with the internet.
 pub const C_NETWORK: &[Service] = &[
     NAME_SERVER,
@@ -2366,6 +2386,7 @@ pub const C_NETWORK: &[Service] = &[
         ],
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 /// Says which version of `/usr` this is.
@@ -2383,6 +2404,27 @@ pub const WITH_VERSIONS: &[Service] = &[
             Extra::OwnSpace,
             Extra::Memory(64),
             Extra::Directory("/usr", rights::READ),
+        ],
+        ..DEMO_CLIENT
+    },
+];
+
+/// Measures how fast both disks are.
+pub const WITH_SPEED: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    Service {
+        argument: 24,
+        frames: 320,
+        uses: USES_FILES,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(64),
+            Extra::Directory("/usr", rights::READ),
+            Extra::Directory("/var/tmp", READ_WRITE),
         ],
         ..DEMO_CLIENT
     },

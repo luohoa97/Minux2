@@ -3,8 +3,8 @@ extern crate std;
 use crate::{
     rules::{Rules, is_public},
     stack::{
-        Buffers, MAX_CLIENTS, MAX_GRANTS, MAX_STREAMS, MAX_STREAMS_EACH, Settings, Stack, Storage,
-        StreamBuffers,
+        MAX_CLIENTS, MAX_GRANTS, MAX_ROOMS, MAX_STREAMS, MAX_STREAMS_EACH, STREAMS_IN_ROOM,
+        Settings, Stack, Storage, StreamBuffers,
     },
 };
 use core::net::Ipv4Addr;
@@ -226,6 +226,21 @@ impl phy::TxToken for Outgoing<'_> {
     }
 }
 
+/// Opens a stream like the service does, with memory if that's needed.
+fn open(stack: &mut Stack, client: usize, to: Ipv4Addr, port: u16) -> Result<usize, Failure> {
+    if let Some(room) = stack.needs_room() {
+        let buffers = vec![StreamBuffers::NEW; STREAMS_IN_ROOM].leak();
+        stack.add_room(room, buffers.try_into().expect("there are as many"));
+    }
+    stack.open(client, to, port)
+}
+
+fn receive(stack: &mut Stack, stream: u64, data: &mut [u8]) -> Result<usize, Failure> {
+    stack.receive(0, stream, data.len(), |at, part| {
+        data[at..][..part.len()].copy_from_slice(part)
+    })
+}
+
 struct World {
     stack: Stack<'static>,
     cable: Cable,
@@ -246,11 +261,8 @@ impl World {
             sent: VecDeque::new(),
         };
         let storage = Box::leak(Box::new(Storage::NEW));
-        // All of them at once are too much for a test's stack.
-        let buffers = vec![StreamBuffers::NEW; MAX_STREAMS].leak();
-        let buffers: &mut Buffers = buffers.try_into().expect("there are as many");
         let seed = 0x1234_5678_9abc_def0;
-        let mut stack = Stack::new(storage, buffers, &mut cable, seed, 100, 0);
+        let mut stack = Stack::new(storage, &mut cable, seed, 100, 0);
         stack.set_card(card, 0);
         Self {
             stack,
@@ -305,7 +317,7 @@ impl World {
     }
 
     fn open(&mut self, to: Ipv4Addr, port: u16) -> Result<u64, Failure> {
-        let stream = self.wait(|stack| stack.open(0, to, port))? as u64;
+        let stream = self.wait(|stack| open(stack, 0, to, port))? as u64;
         self.wait(|stack| match stack.state(0, stream)? {
             0 => Err(NOT_YET),
             _ => Ok(stream),
@@ -320,7 +332,7 @@ impl World {
         let mut all = Vec::new();
         let mut part = vec![0; 10_000];
         loop {
-            let count = self.wait(|stack| stack.receive(0, stream, &mut part))?;
+            let count = self.wait(|stack| receive(stack, stream, &mut part))?;
             if count == 0 {
                 break;
             }
@@ -399,7 +411,7 @@ fn only_reaches_what_it_may() {
     // What one program knows is no use to another.
     let grant = world.stack.grant(b"two.example.com").unwrap();
     world.stack.connect(1, grant).unwrap();
-    let open = world.stack.open(1, EXAMPLE, 80);
+    let open = open(&mut world.stack, 1, EXAMPLE, 80);
     assert_eq!(open, Err(Failure::NotAllowed));
 }
 
@@ -449,7 +461,7 @@ fn waits_when_the_other_side_does() {
         world.stack.state(0, stream),
         Ok(flags::OPEN | flags::CAN_SEND)
     );
-    assert_eq!(world.stack.receive(0, stream, &mut [0; 9]), Err(NOT_YET));
+    assert_eq!(receive(&mut world.stack, stream, &mut [0; 9]), Err(NOT_YET));
     // The rest stays with the program.
     let sent = world.stack.send(0, stream, &[b'x'; 40_000]).unwrap();
     assert!(sent < 40_000);
@@ -582,7 +594,7 @@ fn goes_on_after_the_driver_restarts() {
     let sent = world.wait(|stack| stack.send(0, stream, request));
     assert_eq!(sent, Ok(request.len()));
     let mut data = [0; 1000];
-    let count = world.wait(|stack| stack.receive(0, stream, &mut data));
+    let count = world.wait(|stack| receive(stack, stream, &mut data));
     assert!(count.is_ok_and(|count| count > 0));
 }
 
@@ -606,7 +618,7 @@ fn grants_end_with_what_they_came_from() {
         stack.share(child, b"example.com"),
         Err(Failure::Unreachable)
     );
-    let send = stack.open(1, EXAMPLE, 80);
+    let send = open(stack, 1, EXAMPLE, 80);
     assert_eq!(send, Err(Failure::NotAllowed));
     // They don't run out.
     for _ in 0..3 * MAX_GRANTS {
@@ -622,13 +634,119 @@ fn one_program_cannot_take_all_streams() {
     let mut world = World::new(Trouble::default());
     world.connect(0, "*");
     assert_eq!(world.resolve("example.com"), Ok(vec![EXAMPLE]));
-    let opened = (0..MAX_STREAMS).map_while(|_| world.stack.open(0, EXAMPLE, 80).ok());
+    let opened = (0..MAX_STREAMS).map_while(|_| open(&mut world.stack, 0, EXAMPLE, 80).ok());
     assert_eq!(opened.count(), MAX_STREAMS_EACH);
     // They are free again at the end.
     world.stack.disconnect(0);
     for client in 0..MAX_CLIENTS {
         world.connect(client, "*");
     }
-    assert!(world.stack.open(0, EXAMPLE, 80).is_ok());
-    assert!(world.stack.open(1, EXAMPLE, 80).is_ok());
+    assert!(open(&mut world.stack, 0, EXAMPLE, 80).is_ok());
+    assert!(open(&mut world.stack, 1, EXAMPLE, 80).is_ok());
+}
+
+/// As threads of a browser do.
+#[test]
+fn looks_up_many_names_at_once() {
+    let mut world = World::new(Trouble {
+        delay: 200,
+        ..Trouble::default()
+    });
+    world.connect(0, "internet");
+    let names = [
+        "example.com",
+        "two.example.com",
+        "www.example.com",
+        "private.example.com",
+        "nothing.example.com",
+    ];
+    let mut found = names.map(|_| Err(NOT_YET));
+    while world.now < 5_000 && found.contains(&Err(NOT_YET)) {
+        for (name, found) in names.iter().zip(&mut found) {
+            if *found == Err(NOT_YET) {
+                *found = world
+                    .stack
+                    .resolve(0, name.as_bytes())
+                    .map(|all| all.iter().count());
+            }
+        }
+        world.step();
+    }
+    let expected = [
+        Ok(1),
+        Ok(2),
+        Ok(1),
+        Err(Failure::Private),
+        Err(Failure::NotFound),
+    ];
+    assert_eq!(found, expected);
+    // Nobody asked twice.
+    assert_eq!(world.internet.questions, names.len());
+}
+
+#[test]
+fn memory_for_streams_comes_and_goes() {
+    let mut world = World::new(Trouble::default());
+    world.connect(0, "*");
+    let streams: Vec<_> = (0..MAX_STREAMS_EACH)
+        .map(|_| world.wait(|stack| open(stack, 0, EXAMPLE, 81)).unwrap())
+        .collect();
+    assert_eq!(world.stack.take_room(), None);
+    for stream in streams {
+        world.stack.close(0, stream as u64).unwrap();
+    }
+    let end = world.now + 40_000;
+    while world.now < end {
+        world.step();
+    }
+    let mut rooms = 0;
+    while world.stack.take_room().is_some() {
+        rooms += 1;
+    }
+    assert_eq!(rooms, MAX_STREAMS_EACH.div_ceil(STREAMS_IN_ROOM) - 1);
+    // One is left, and more can come again.
+    assert_eq!(world.stack.needs_room(), None);
+    assert!(world.get(EXAMPLE, "/").is_ok());
+    const { assert!(MAX_ROOMS * STREAMS_IN_ROOM == MAX_STREAMS) };
+}
+
+/// What programs see without asking is what they would hear.
+#[test]
+fn shows_how_streams_are() {
+    let mut world = World::new(Trouble::default());
+    world.connect(0, "*");
+    let mut shown = [0; MAX_STREAMS];
+    let good = world.wait(|stack| open(stack, 0, EXAMPLE, 80)).unwrap();
+    let bad = open(&mut world.stack, 0, EXAMPLE, 81).unwrap();
+    let mut seen = Vec::new();
+    for i in 0..200 {
+        if i == 50 {
+            world
+                .stack
+                .send(0, good as u64, b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+                .unwrap();
+        }
+        world.stack.take_states(|client, stream, state| {
+            assert_eq!(client, 0);
+            shown[stream] = state;
+        });
+        for stream in [good, bad] {
+            let state = u64::from(shown[stream]);
+            if state & flags::KNOWN != 0 {
+                let said = world.stack.state(0, stream as u64);
+                assert_eq!(said, Ok(state & !flags::KNOWN));
+            }
+        }
+        seen.push(shown[good]);
+        world.step();
+    }
+    assert_eq!(shown[bad], 0);
+    assert_eq!(world.stack.state(0, bad as u64), Err(Failure::Refused));
+    seen.dedup();
+    let known = |flags: u64| (flags::KNOWN | flags) as u8;
+    let open = flags::OPEN | flags::CAN_SEND;
+    assert_eq!(
+        seen,
+        [known(0), known(open), known(open | flags::CAN_RECEIVE)]
+    );
 }
