@@ -10,4 +10,6 @@ pub mod capability;
 pub mod frame;
 pub mod ipc;
 pub mod object;
+pub mod paging;
 pub mod schedule;
+pub mod space;

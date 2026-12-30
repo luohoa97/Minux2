@@ -359,9 +359,9 @@ fn finds_directories_for_tree() {
 
 #[test]
 fn limits_downloads() {
-    let all = "window\nservices\nprograms\nprocesses end\nend\nrestart\npower\naccounts\npermissions\nlauncher\ngpu\nsound\n\
+    let all = "window\nservices\nprograms\nprocesses end\nend\nrestart\npower\naccounts\nlog-out\npermissions\nlauncher\ngpu\nsound\n\
         terminal\nshell\nbus own org.minux.A\npicker\nnetwork internet\ndirectory\narguments cat: read\ndirectory ~/Documents\n\
-        directory /etc\ndirectory ~/Pictures/Two words\ndirectory /usr/share/fonts\n\
+        file ~/.config/list\ndirectory /etc\ndirectory ~/Pictures/Two words\ndirectory /usr/share/fonts\n\
         directory /usr/share/../../var\ndirectory /usr/shared";
     let needs = Needs::parse(all).unwrap().for_download();
     assert!(needs.window && needs.console && needs.sound && needs.picker);
@@ -370,6 +370,7 @@ fn limits_downloads() {
     assert!(
         !needs.power
             && !needs.accounts
+            && !needs.log_out
             && !needs.permissions
             && !needs.confirm
             && !needs.launcher
@@ -378,6 +379,7 @@ fn limits_downloads() {
     );
     assert!(!needs.terminal && !needs.shell && !needs.bus);
     assert_eq!(needs.names_on_bus().count(), 0);
+    assert_eq!(needs.files().count(), 0);
     let wants: Vec<_> = needs.wants().map(|want| want.to_string()).collect();
     let expected = [
         "network internet",
@@ -396,6 +398,29 @@ fn limits_downloads() {
     let again = wants.join("\n");
     let again = Needs::parse(&again).unwrap().for_download();
     assert!(again.wants().eq(needs.wants()));
+}
+
+#[test]
+fn names_single_files() {
+    let needs = Needs::parse("window\nfile ~/.config/list\n  file ~/a b").unwrap();
+    assert!(needs.files().eq([".config/list", "a b"]));
+    assert_eq!(needs.only().count(), 0);
+    for path in [
+        "",
+        "/etc/list",
+        "~",
+        "~/",
+        "~/a/../b",
+        "~/a//b",
+        "~/a/",
+        "list",
+    ] {
+        assert_eq!(
+            Needs::parse(&format!("file {path}")).err(),
+            Some(1),
+            "{path:?}"
+        );
+    }
 }
 
 #[test]

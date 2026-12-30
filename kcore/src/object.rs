@@ -102,12 +102,21 @@ impl Record {
         users: 0,
     };
 
-    fn kind(&self) -> Option<Kind> {
+    pub(crate) fn kind(&self) -> Option<Kind> {
         match self.what {
             Use::Reserved | Use::Unused | Use::Rest => None,
             Use::Untyped { .. } => Some(Kind::Untyped),
             Use::Object { kind, .. } => Some(kind),
         }
+    }
+
+    pub(crate) fn is_reserved(&self) -> bool {
+        self.what == Use::Reserved
+    }
+
+    #[cfg(kani)]
+    pub(crate) fn users(&self) -> u32 {
+        self.users
     }
 }
 
@@ -345,6 +354,17 @@ impl<'a> Objects<'a> {
         self.is_live(id) && self.records[id.frame as usize].users > 0
     }
 
+    /// Whether this is a live object of that kind.
+    pub(crate) fn is(&self, id: ObjectId, kind: Kind) -> bool {
+        self.kind(id) == Some(kind)
+    }
+
+    /// Whether objects are or can be made of this frame.
+    pub(crate) fn manages(&self, frame: Frame) -> bool {
+        let record = self.records.get(frame.index());
+        record.is_some_and(|record| !record.is_reserved())
+    }
+
     fn id(&self, frame: u32) -> ObjectId {
         ObjectId {
             frame,
@@ -476,10 +496,10 @@ mod tests {
 /// right thing and leaves a valid state. So it holds for any number of
 /// operations, on a table of `FRAMES`.
 #[cfg(kani)]
-mod proofs {
+pub(crate) mod proofs {
     use super::*;
 
-    const FRAMES: usize = 8;
+    pub(crate) const FRAMES: usize = 8;
 
     /// How many frames the object that starts here covers.
     fn extent(record: &Record) -> usize {
@@ -532,13 +552,13 @@ mod proofs {
         valid
     }
 
-    fn any_records() -> [Record; FRAMES] {
+    pub(crate) fn any_records() -> [Record; FRAMES] {
         let records = kani::any();
         kani::assume(valid(&records));
         records
     }
 
-    fn any_region(objects: &Objects) -> ObjectId {
+    pub(crate) fn any_region(objects: &Objects) -> ObjectId {
         let frame = kani::any_where(|&f: &u32| (f as usize) < FRAMES);
         let id = objects.id(frame);
         kani::assume(objects.kind(id) == Some(Kind::Untyped));
@@ -685,7 +705,7 @@ mod proofs {
     }
 
     impl<'a> Objects<'a> {
-        fn new_for_proof(records: &'a mut [Record]) -> Self {
+        pub(crate) fn new_for_proof(records: &'a mut [Record]) -> Self {
             Self { records }
         }
     }
