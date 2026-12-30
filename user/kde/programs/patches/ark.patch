@@ -397,7 +397,7 @@
      bool requiresExecutable = false;
      const auto threads = std::to_string(std::max(1u, static_cast<unsigned>(std::thread::hardware_concurrency() * 0.8)));
      const bool is7zFile = filename().endsWith(QLatin1String("7z"), Qt::CaseInsensitive);
-@@ -361,7 +357,7 @@
+@@ -361,19 +357,20 @@
      // Libarchive emits a warning for lrzip due to using external executable.
      if ((requiresExecutable && ret != ARCHIVE_WARN) || (!requiresExecutable && ret != ARCHIVE_OK)) {
          qCWarning(ARK_LOG) << "Failed to set compression method:" << archive_error_string(m_archiveWriter.data());
@@ -406,7 +406,13 @@
          return false;
      }
  
-@@ -373,7 +369,7 @@
+     // If the format supports multiple compression methods (e.g. 7zip does), set the configured method.
+-    if (!options.compressionMethod().isEmpty()) {
++    // Ark still has that of a 7z archive if it made one before this.
++    if (is7zFile && !options.compressionMethod().isEmpty()) {
+         QString compressionMethod = options.compressionMethod().toLower();
+         qCDebug(ARK_LOG) << "Using compression method:" << compressionMethod;
+         ret = archive_write_set_format_option(m_archiveWriter.data(), nullptr, "compression", compressionMethod.toUtf8().constData());
  
          if (ret != ARCHIVE_OK) {
              qCWarning(ARK_LOG) << "Failed to set compression method" << archive_error_string(m_archiveWriter.data());
@@ -415,7 +421,7 @@
              return false;
          }
      }
-@@ -404,18 +400,28 @@
+@@ -404,18 +401,28 @@
      return true;
  }
  
@@ -447,7 +453,7 @@
      }
  }
  
-@@ -556,7 +562,7 @@
+@@ -556,7 +563,7 @@
          qCCritical(ARK_LOG) << "Error while writing..." << archive_error_string(m_archiveWriter.data())
                              << "(error no =" << archive_errno(m_archiveWriter.data()) << ')';
  
