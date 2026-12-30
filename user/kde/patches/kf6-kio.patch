@@ -50,17 +50,18 @@ diff --git a/src/gui/kprocessrunner.cpp b/src/gui/kprocessrunner.cpp
 index 97b6f0d..67ec65d 100644
 --- a/src/gui/kprocessrunner.cpp
 +++ b/src/gui/kprocessrunner.cpp
-@@ -30,6 +30,9 @@
+@@ -30,6 +30,10 @@
  #endif
  
  #ifdef WITH_QTDBUS
 +#ifdef __minux__
++#include <cerrno>
 +#include <minux/launcher.h>
 +#endif
  #include <QDBusConnection>
  #include <QDBusInterface>
  #include <QDBusReply>
-@@ -342,6 +345,38 @@ void KProcessRunner::init(const KService::Ptr &service, const QString &serviceEn
+@@ -342,6 +346,38 @@ void KProcessRunner::init(const KService::Ptr &service, const QString &serviceEn
  
  void ForkingProcessRunner::startProcess()
  {
@@ -99,7 +100,7 @@ index 97b6f0d..67ec65d 100644
      connect(m_process.get(), &QProcess::finished, this, &ForkingProcessRunner::slotProcessExited);
      connect(m_process.get(), &QProcess::started, this, &ForkingProcessRunner::slotProcessStarted, Qt::QueuedConnection);
      connect(m_process.get(), &QProcess::errorOccurred, this, &ForkingProcessRunner::slotProcessError);
-@@ -350,6 +385,9 @@ void ForkingProcessRunner::startProcess()
+@@ -350,6 +386,9 @@ void ForkingProcessRunner::startProcess()
  
  bool ForkingProcessRunner::waitForStarted(int timeout)
  {

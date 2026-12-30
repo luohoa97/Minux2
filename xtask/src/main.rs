@@ -2570,6 +2570,32 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // Dolphin's "Open Terminal Here", in a directory other than the one where terminals start.
+    Test {
+        name: "kde-terminal",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(76, 772),
+            Button(true),
+            Button(false),
+            Log("launcher: started dolphin"),
+            Pixel(330, 110, 0xe1_de_db),
+            Pixel(700, 400, 0xff_ff_ff),
+            Keys("d e s k t o p ret"),
+            Keys("shift-f4"),
+            Log("launcher: started konsole"),
+            Konsole(133, 135, "> _"),
+            Keys("p w d ret"),
+            Konsole(133, 135, "\n/var/home/me/Desktop\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // Asks sessiond as a program would, and then with the button in the panel's menu, which Qt
     // does.
     Test {
