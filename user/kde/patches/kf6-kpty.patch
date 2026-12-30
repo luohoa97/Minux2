@@ -1,5 +1,5 @@
 diff --git a/src/kpty.cpp b/src/kpty.cpp
-index c0d3905..8643496 100644
+index c0d3905..937e285 100644
 --- a/src/kpty.cpp
 +++ b/src/kpty.cpp
 @@ -72,7 +72,7 @@ public:
@@ -11,7 +11,23 @@ index c0d3905..8643496 100644
  #include <utmp.h>
  #if HAVE_UTMPX
  #include <utmpx.h>
-@@ -464,6 +464,10 @@ void KPty::login(const char *user, const char *remotehost)
+@@ -432,6 +432,7 @@ void KPty::setCTty()
+         return;
+     }
+ 
++#ifndef Q_OS_MINUX // The terminal belongs to what starts with it as its input.
+     // Setup job control //////////////////////////////////
+ 
+     // Become session leader, process group leader,
+@@ -444,6 +445,7 @@ void KPty::setCTty()
+     // make our new process group the foreground group on the pty
+     int pgrp = getpid();
+     tcsetpgrp(d->slaveFd, pgrp);
++#endif
+ }
+ 
+ void KPty::login(const char *user, const char *remotehost)
+@@ -464,6 +466,10 @@ void KPty::login(const char *user, const char *remotehost)
          utemptProcess.waitForFinished();
      }
  
@@ -22,7 +38,7 @@ index c0d3905..8643496 100644
  #else
  #if HAVE_UTMPX
      struct utmpx l_struct;
-@@ -551,7 +555,7 @@ void KPty::logout()
+@@ -551,7 +557,7 @@ void KPty::logout()
          utemptProcess.waitForFinished();
      }
  
@@ -32,7 +48,7 @@ index c0d3905..8643496 100644
  
      const char *str_ptr = d->ttyName.data();
 diff --git a/src/kptyprocess.cpp b/src/kptyprocess.cpp
-index 42452d6..bc53510 100644
+index 42452d6..1a3bd96 100644
 --- a/src/kptyprocess.cpp
 +++ b/src/kptyprocess.cpp
 @@ -40,6 +40,7 @@ KPtyProcess::KPtyProcess(int ptyMasterFd, QObject *parent)
@@ -51,7 +67,7 @@ index 42452d6..bc53510 100644
  
      d->pty = std::make_unique<KPtyDevice>(this);
  
-@@ -91,6 +93,15 @@ void KPtyProcess::setPtyChannels(PtyChannels channels)
+@@ -91,6 +93,19 @@ void KPtyProcess::setPtyChannels(PtyChannels channels)
      Q_D(KPtyProcess);
  
      d->ptyChannels = channels;
@@ -63,6 +79,10 @@ index 42452d6..bc53510 100644
 +    setStandardInputFile(channels & StdinChannel ? name : QString());
 +    setStandardOutputFile(channels & StdoutChannel ? name : QString());
 +    setStandardErrorFile(channels & StderrChannel ? name : QString());
++    // By default, it would use this program's own files instead.
++    if (channels & (StdoutChannel | StderrChannel)) {
++        setOutputChannelMode(SeparateChannels);
++    }
 +#endif
  }
  

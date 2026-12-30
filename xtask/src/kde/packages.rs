@@ -318,7 +318,7 @@ pub const PACKAGES: &[Package] = &[
         name: "kf6-knotifyconfig",
         path: "pool/universe/k/kf6-knotifyconfig/kf6-knotifyconfig_6.30.0.orig.tar.xz",
         sha256: "4a133decdb0d3731dbaa1d3625b30f057089e5c59c8326ff88a047cef35b2efb",
-        settings: &["CMAKE_DISABLE_FIND_PACKAGE_Canberra=ON"],
+        settings: &["MINUX_WITHOUT=Canberra"],
     },
     Package {
         name: "konsole",
@@ -328,7 +328,7 @@ pub const PACKAGES: &[Package] = &[
             "ENABLE_PLUGIN_QUICKCOMMANDS=OFF",
             "ENABLE_PLUGIN_SSHMANAGER=OFF",
             "WITH_LIBSSH=OFF",
-            "MINUX_WITHOUT=ICU;Qt6Multimedia",
+            "MINUX_WITHOUT=Canberra;ICU;Qt6Multimedia",
             "MINUX_PROGRAMS=konsole",
             "MINUX_PLUGINS=\
              plugins/platforms/libqwayland;\

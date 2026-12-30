@@ -1,3 +1,16 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 311e638..de1ccb1 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -378,7 +378,7 @@ set(konsole_SRCS
+ ecm_add_app_icon(ICONS_SOURCES ICONS ${ICONS_SRCS})
+ 
+ add_executable(konsole ${konsole_SRCS} ${ICONS_SOURCES})
+-target_link_libraries(konsole
++target_link_libraries(konsole PRIVATE
+   konsoleprivate
+   konsoleapp
+   KF6::XmlGui
 diff --git a/src/Pty.cpp b/src/Pty.cpp
 index a5d494c..e86bf77 100644
 --- a/src/Pty.cpp
@@ -108,3 +121,18 @@ index 9f99d5e..9ffc05b 100644
  };
  
  }
+diff --git a/src/main.cpp b/src/main.cpp
+index 8727109..233dda5 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -137,6 +137,10 @@ static void migrateRenamedConfigKeys()
+ // ***
+ int main(int argc, char *argv[])
+ {
++    // A library that is a part of the program doesn't add these itself.
++    Q_INIT_RESOURCE(data);
++    Q_INIT_RESOURCE(konsole);
++
+ #ifdef PROFILE_STARTUP
+     QElapsedTimer timer;
+     timer.start();

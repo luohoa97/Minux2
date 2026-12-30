@@ -137,6 +137,7 @@ pub fn konsole() -> Result<(PathBuf, Vec<Entry>, Vec<Entry>)> {
         path: "share/knotifications6".to_owned(),
         contents: None,
     });
+    usr.extend(icons_in(&fs::read(&program)?, &prefix)?);
     let ours = root().join("user/kde/files");
     let settings = |place: &str, path: &str| -> Result<Entry> {
         Ok(Entry {
@@ -546,6 +547,41 @@ fn mime_types() -> Result<Vec<Entry>> {
         })
         .chain(files)
         .collect())
+}
+
+/// The icons that a program has the names of. Another desktop has a few of the same set, and
+/// lists the sizes that it has.
+fn icons_in(program: &[u8], prefix: &Path) -> Result<Vec<Entry>> {
+    let is_part = |byte: &u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-');
+    let mut names: BTreeSet<Vec<u8>> = program
+        .split(|byte| !is_part(byte))
+        .map(<[u8]>::to_vec)
+        .collect();
+    // Qt's own strings have two bytes for each letter.
+    for start in 0..2 {
+        let mut name = Vec::new();
+        for pair in program[start..].as_chunks::<2>().0 {
+            if pair[1] == 0 && is_part(&pair[0]) {
+                name.push(pair[0]);
+            } else {
+                names.insert(std::mem::take(&mut name));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for directory in ["actions/16", "actions/22", "preferences/22", "status/22"] {
+        let place = format!("share/icons/breeze/{directory}");
+        for entry in entries(&prefix.join(&place))? {
+            let name = entry.path.strip_suffix(".svg").unwrap_or_default();
+            if entry.contents.is_some() && names.contains(name.as_bytes()) {
+                found.push(Entry {
+                    path: format!("{place}/{}", entry.path),
+                    contents: entry.contents,
+                });
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Whether this is an icon that nothing here needs. The file service has a limit, and
