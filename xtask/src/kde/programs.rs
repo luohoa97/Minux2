@@ -141,12 +141,6 @@ const LIBRARIES: &[Package] = &[
         settings: &[],
     },
     Package {
-        name: "kf6-kpty",
-        path: "pool/universe/k/kf6-kpty/kf6-kpty_6.30.0.orig.tar.xz",
-        sha256: "ad66149c20470de29d483f0ccdcb057d42ccf778f3f8cc8e68aefca5380bace7",
-        settings: &["CMAKE_DISABLE_FIND_PACKAGE_UTEMPTER=ON"],
-    },
-    Package {
         name: "kf6-threadweaver",
         path: "pool/universe/k/kf6-threadweaver/kf6-threadweaver_6.30.0.orig.tar.xz",
         sha256: "e5400968a41820393e76190ab5dbb276c09513263d1b185d64b40f82dcd9b457",
@@ -339,7 +333,7 @@ fn ours(name: &str) -> PathBuf {
 
 /// Builds what is missing.
 fn build() -> Result<Build> {
-    let desktop = super::build()?;
+    let desktop = super::build(None)?;
     let place = desktop.place.with_file_name("kde-programs");
     let tree = place.join("root");
     let patches = root().join("user/kde/programs/patches");
