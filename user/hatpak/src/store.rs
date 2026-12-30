@@ -161,6 +161,11 @@ impl Store {
         Self::make(format!("{home}/{DIRECTORY}"))
     }
 
+    /// The same, only to read. It can be missing.
+    pub fn look_at_own(home: &str) -> Self {
+        Self::at(format!("{home}/{DIRECTORY}"))
+    }
+
     /// The one for everyone, for the service that may write there.
     pub fn for_everyone() -> Result<Self> {
         Self::make(FOR_EVERYONE.into())

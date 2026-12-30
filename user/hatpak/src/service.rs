@@ -10,7 +10,7 @@ use crate::{
     store::Store,
 };
 use abi::Error;
-use alloc::string::String;
+use alloc::{format, string::String};
 use core::{cell::RefCell, convert::Infallible, num::NonZeroU32};
 use hatpak_core::{
     FIRST,
@@ -72,6 +72,7 @@ fn run() -> core::result::Result<Infallible, Error> {
             asks: false,
         },
         accounts,
+        own: Store::look_at_own(&crate::home()),
         text: String::new(),
         number: 0,
     };
@@ -103,6 +104,8 @@ fn run() -> core::result::Result<Infallible, Error> {
 struct Service {
     command: Command,
     accounts: Accounts,
+    /// What the user who is logged in has for themselves. This can only read it.
+    own: Store,
     /// What the last one who asked should read, and its number.
     text: String,
     number: u64,
@@ -138,6 +141,23 @@ impl Service {
         for (repository, program) in first(&text.unwrap_or_default()) {
             if self.command.store.had(program) {
                 continue;
+            }
+            // Theirs would start anyway. If they remove it, they don't want this one either.
+            match self.own.read(program) {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    worked &= self.run_alone(|command| {
+                        command.store.remember(program)?;
+                        command.say(&format!("the user has {program} already\n"));
+                        Ok(true)
+                    });
+                    continue;
+                }
+                Err(why) => {
+                    let _ = LOG.line(format_args!("hatpaks: {why}"));
+                    worked = false;
+                    continue;
+                }
             }
             worked &= self.run_alone(|command| {
                 let installed = command.install_from(repository, program, For::Everyone)?;
