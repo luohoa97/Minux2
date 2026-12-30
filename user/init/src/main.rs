@@ -48,6 +48,8 @@ const _: () = assert!(MAX_SERVICES == list::MAX && service_list::MAX_NAME == lis
 const _: () = assert!(service_list::MAX_USES == rt::names::MAX);
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
+/// If it ran for this long, in milliseconds, those before don't count any more.
+const FORGIVEN_AFTER: u64 = 60_000;
 /// How long the login screen waits between two starts after that, in milliseconds. Init never
 /// gives up on it, because without it nobody could use the computer any more.
 const LOGIN_RETRY_AFTER: u64 = 5000;
@@ -1540,6 +1542,9 @@ impl Init {
         let service = &self.services[i];
         let keep = service.keep;
         let running = self.running(i);
+        if clock() - running.started >= FORGIVEN_AFTER {
+            running.restarts = 0;
+        }
         let next = match keep {
             Keep::Once | Keep::WhenAsked => Next::Stop,
             // Someone left the shell or closed the terminal. That's no crash.
