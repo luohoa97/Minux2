@@ -295,10 +295,24 @@ index 337519f3..8f61c081 100644
                          popupEnabled: false
  
                          group: themeGroup
+diff --git a/kcms/mouse/inputbackend.cpp b/kcms/mouse/inputbackend.cpp
+index 90de4193..8c6557ef 100644
+--- a/kcms/mouse/inputbackend.cpp
++++ b/kcms/mouse/inputbackend.cpp
+@@ -57,6 +57,8 @@ void InputBackend::registerImplementationTypes(const char *uri)
+ #endif
+ }
+ 
++#if BUILD_KCM_MOUSE_X11
+ #include <fixx11h.h>
++#endif
+ 
+ #include "moc_inputbackend.cpp"
 diff --git a/sddm-theme/Main.qml b/sddm-theme/Main.qml
+index 210ac016..b0731491 100644
 --- a/sddm-theme/Main.qml
 +++ b/sddm-theme/Main.qml
-@@ -112,16 +112,19 @@
+@@ -112,16 +112,19 @@ Item {
              clock: clock
          }
  
@@ -326,7 +340,7 @@ diff --git a/sddm-theme/Main.qml b/sddm-theme/Main.qml
              opacity: loginScreenRoot.uiVisible ? 0 : 1
              Behavior on opacity {
                  OpacityAnimator {
-@@ -379,17 +382,20 @@
+@@ -379,17 +382,20 @@ Item {
              }
          }
  
@@ -356,7 +370,7 @@ diff --git a/sddm-theme/Main.qml b/sddm-theme/Main.qml
              opacity: loginScreenRoot.uiVisible ? 0 : 1
              Behavior on opacity {
                  //OpacityAnimator when starting from 0 is buggy (it shows one frame with opacity 1)"
-@@ -519,6 +525,11 @@
+@@ -519,6 +525,11 @@ Item {
              userListComponent.userList.opacity = 1
              rejectPasswordAnimation.start()
          }
