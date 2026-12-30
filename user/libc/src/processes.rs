@@ -699,7 +699,7 @@ fn offer_wants(
                 let grant = own.and_then(|own| gpu3d::for_download(Endpoint(own)).ok());
                 (wants::GPU.into(), grant)
             }
-            Want::Directory(path) => match share_own(path, false) {
+            Want::Directory { path, only_read } => match share_own(path, only_read) {
                 Some((path, grant)) => (path, Some(grant.0)),
                 None => continue,
             },

@@ -14,7 +14,7 @@ use std::{
 };
 
 /// Libraries without CMake, which have recipes. Those after others may need them.
-const FROM_RECIPES: &[&str] = &["gmp", "mpfr", "mpc", "bzip2", "lcms2"];
+const FROM_RECIPES: &[&str] = &["gmp", "mpfr", "mpc", "bzip2", "lcms2", "ffmpeg"];
 
 /// In this order.
 const LIBRARIES: &[Package] = &[
@@ -132,7 +132,7 @@ const LIBRARIES: &[Package] = &[
         path: "pool/universe/q/qt6-multimedia/qt6-multimedia_6.11.2.orig.tar.xz",
         sha256: "967b5e02ec6b793cdb360622cd6e703132836af983208d678dae4b50f109cd9f",
         settings: &[
-            "FEATURE_ffmpeg=OFF",
+            "FEATURE_ffmpeg=ON",
             "FEATURE_gstreamer=OFF",
             "FEATURE_pipewire=OFF",
             "FEATURE_pulseaudio=OFF",
@@ -167,6 +167,25 @@ const LIBRARIES: &[Package] = &[
         name: "kdegraphics-mobipocket",
         path: "pool/universe/k/kdegraphics-mobipocket/kdegraphics-mobipocket_26.08.3.orig.tar.xz",
         sha256: "ea5d978c66332fd377f97d683b4c3902133f22b7aec586fcc9e810307f2f1f38",
+        settings: &[],
+    },
+    Package {
+        name: "utfcpp",
+        path: "pool/universe/u/utfcpp/utfcpp_5.0.1.orig.tar.gz",
+        sha256: "88580ac24e3a589572cb6b2ba90d81334498e7582ee832bd7e418437ecf1bf9f",
+        settings: &[],
+    },
+    Package {
+        name: "taglib",
+        path: "pool/main/t/taglib/taglib_2.3.2.orig.tar.gz",
+        sha256: "11cdff78882d714c175c08442e8c746eef4b0d58eca37eec865495d7cf7e8ee9",
+        settings: &["BUILD_BINDINGS=OFF"],
+    },
+    // The desktop has `kf6-kfilemetadata` too, but without what reads the names of songs.
+    Package {
+        name: "kfilemetadata-music",
+        path: "pool/universe/k/kf6-kfilemetadata/kf6-kfilemetadata_6.30.0.orig.tar.xz",
+        sha256: "5e14cd8e395e927042cb3eb7cff47e0effda5e8bf2520cf18d1082a9403b2e62",
         settings: &[],
     },
 ];
@@ -277,6 +296,44 @@ const PROGRAMS: &[Program] = &[
         plugins: "plugins/okular_generators/*;plugins/kf6/parts/okularpart",
         has_own_plugins: true,
     },
+    Program {
+        package: Package {
+            name: "elisa",
+            path: "pool/universe/e/elisa-player/elisa-player_26.08.3.orig.tar.xz",
+            sha256: "1f1ad0cffcf3a11643b9f07d6ec4f1faa0067045252a75a544116b74eb8d5804",
+            settings: &["MINUX_QML=ON"],
+        },
+        target: "elisa",
+        icon: "icons/128-apps-elisa.png",
+        plugins: "\
+            plugins/kf6/kfilemetadata/*taglib*;\
+            plugins/kf6/kirigami/*;\
+            plugins/multimedia/*ffmpeg*;\
+            plugins/sqldrivers/*;\
+            qml/Qt/labs/folderlistmodel/*;\
+            qml/Qt/labs/platform/*;\
+            qml/Qt/labs/qmlmodels/*;\
+            qml/QtCore/*;\
+            qml/QtQml/*;\
+            qml/QtQuick/*;\
+            qml/org/kde/breeze/*;\
+            qml/org/kde/config/*;\
+            qml/org/kde/coreaddons/*;\
+            qml/org/kde/desktop/*;\
+            qml/org/kde/iconthemes/*;\
+            qml/org/kde/ki18n/*;\
+            qml/org/kde/kirigami/*;\
+            qml/org/kde/kirigamiaddons/components/*;\
+            qml/org/kde/kirigamiaddons/dateandtime/*;\
+            qml/org/kde/kirigamiaddons/delegates/*;\
+            qml/org/kde/kirigamiaddons/formcard/*;\
+            qml/org/kde/kirigamiaddons/private/*;\
+            qml/org/kde/kirigamiaddons/treeview/*;\
+            qml/org/kde/kitemmodels/*;\
+            qml/org/kde/qqc2desktopstyle/*;\
+            qml/org/kde/sonnet/*",
+        has_own_plugins: false,
+    },
 ];
 
 /// Where each program has a directory with what goes into its `.hatpak`.
@@ -375,6 +432,10 @@ fn build() -> Result<Build> {
     parts += include_str!("programs.rs");
     for name in FROM_RECIPES {
         parts += &fs::read_to_string(root().join("recipes").join(name).join("recipe.toml"))?;
+    }
+    for package in LIBRARIES {
+        parts += &fs::read_to_string(patches.join(package.name).with_extension("patch"))
+            .unwrap_or_default();
     }
     let state = hash_of(parts.as_bytes());
     let mut build = Build {

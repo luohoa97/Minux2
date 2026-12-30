@@ -1,0 +1,349 @@
+diff --git a/org.kde.elisa.desktop.cmake b/org.kde.elisa.desktop.cmake
+index fdf9470..8525103 100644
+--- a/org.kde.elisa.desktop.cmake
++++ b/org.kde.elisa.desktop.cmake
+@@ -1,6 +1,6 @@
+ [Desktop Entry]
+ Categories=Qt;KDE;Audio;AudioVideo
+-Comment=Play local music and listen to online radio
++Comment=Play local music
+ Comment[ar]=شغل الصوتيات المحلية واستمع لمحطات الإذاعة على الإنترنت
+ Comment[bg]=Възпроизвеждане на локални музикални файлове и слушане на онлайн радиостанции
+ Comment[ca]=Reproduïu música local i escolteu ràdio en línia
+@@ -151,6 +151,5 @@ Name[zh_TW]=Elisa
+ StartupWMClass=elisa
+ Type=Application
+ # Keep these in sync with filename extensions listed in ElisaMainWindow.qml
+-MimeType=audio/aac;audio/mp4;audio/mpeg;audio/mpegurl;audio/vnd.rn-realaudio;audio/vorbis;audio/x-flac;audio/x-mp3;audio/x-mpegurl;audio/x-ms-wma;audio/x-musepack;audio/x-flac+ogg;audio/x-pn-realaudio;audio/x-scpls;audio/x-speex+ogg;audio/x-vorbis;audio/x-wav;application/x-ogm-audio;audio/x-opus+ogg;audio/x-vorbis+ogg;audio/ogg;
++MimeType=audio/aac;audio/flac;audio/vnd.wave;audio/x-m4a;audio/x-aiff;audio/webm;audio/mp4;audio/mpeg;audio/mpegurl;audio/vnd.rn-realaudio;audio/vorbis;audio/x-flac;audio/x-mp3;audio/x-mpegurl;audio/x-ms-wma;audio/x-musepack;audio/x-flac+ogg;audio/x-pn-realaudio;audio/x-scpls;audio/x-speex+ogg;audio/x-vorbis;audio/x-wav;application/x-ogm-audio;audio/x-opus+ogg;audio/x-vorbis+ogg;audio/ogg;
+ SingleMainWindow=true
+-@ELISA_DBUSACTIVATABLE@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 852d57b..3371d36 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -425,6 +425,11 @@ if (Qt6Quick_FOUND AND Qt6Widgets_FOUND)
+         KF6::IconThemes
+         )
+ 
++    # With a static library, nothing else tells QML about its types.
++    if (NOT BUILD_SHARED_LIBS)
++        target_link_libraries(elisa LINK_PRIVATE elisaLibplugin)
++    endif()
++
+     if (ANDROID)
+         target_link_libraries(elisa
+             PRIVATE
+@@ -448,26 +453,6 @@ if (Qt6Quick_FOUND AND Qt6Widgets_FOUND)
+     install(TARGETS elisa ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+ endif()
+ 
+-set(elisaImport_SOURCES
+-    elisaimport.cpp
+-    elisaimportapplication.cpp
+-    )
+-
+-add_executable(elisaImport ${elisaImport_SOURCES})
+-
+-target_link_libraries(elisaImport
+-    LINK_PRIVATE
+-    KF6::ConfigCore KF6::ConfigGui
+-    elisaLib
+-    )
+-
+-if (KF6FileMetaData_FOUND)
+-    target_link_libraries(elisaImport
+-        LINK_PRIVATE
+-        KF6::FileMetaData
+-        )
+-endif()
+-
+ set(QML_IMPORT_PATH ${CMAKE_BINARY_DIR}/bin CACHE INTERNAL "qml import path" FORCE)
+ 
+ if (ANDROID)
+diff --git a/src/elisa_core.kcfg b/src/elisa_core.kcfg
+index 48009e0..656cf09 100644
+--- a/src/elisa_core.kcfg
++++ b/src/elisa_core.kcfg
+@@ -75,13 +75,7 @@
+   </entry>
+   <entry key="InitialFilesViewPath" type="String">
+     <default code="true">
+-      !QStandardPaths::writableLocation(QStandardPaths::MusicLocation).isEmpty()?
+-          (
+-              QDir(QStandardPaths::writableLocation(QStandardPaths::MusicLocation)).exists() ?
+-              QStandardPaths::writableLocation(QStandardPaths::MusicLocation) :
+-              QDir::rootPath()
+-          ) :
+-          QDir::rootPath()
++      QStandardPaths::writableLocation(QStandardPaths::MusicLocation)
+     </default>
+   </entry>
+   <entry key="SortRolePreferences" type="StringList">
+diff --git a/src/elisautils.cpp b/src/elisautils.cpp
+index f3fcdb1..b87008d 100644
+--- a/src/elisautils.cpp
++++ b/src/elisautils.cpp
+@@ -9,6 +9,8 @@
+ namespace ElisaUtils
+ {
+ 
++std::atomic<bool> onlyOpenedFiles = false;
++
+ bool isPlayList(const QMimeType& mimeType)
+ {
+     return mimeType.inherits(QStringLiteral("audio/x-ms-wax")) || mimeType.inherits(QStringLiteral("audio/x-scpls"))
+diff --git a/src/elisautils.h b/src/elisautils.h
+index 036d769..d3f4468 100644
+--- a/src/elisautils.h
++++ b/src/elisautils.h
+@@ -16,6 +16,8 @@
+ #include <QMimeType>
+ #include <QQmlEngine>
+ 
++#include <atomic>
++
+ namespace ElisaUtils {
+ 
+ Q_NAMESPACE
+@@ -77,6 +79,10 @@ Q_ENUM_NS(FilterType)
+ 
+ bool isPlayList(const QMimeType& mimeType);
+ 
++// Whoever opens a song with Elisa gives it only that one. While this is set, nothing looks at
++// what is beside it, because Minux would ask the user for the whole directory then.
++extern ELISALIB_EXPORT std::atomic<bool> onlyOpenedFiles;
++
+ }
+ 
+ #endif // ELISAUTILS_H
+diff --git a/src/filescanner.cpp b/src/filescanner.cpp
+index 44f2614..ce18c25 100644
+--- a/src/filescanner.cpp
++++ b/src/filescanner.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "filescanner.h"
++#include "elisautils.h"
+ 
+ #include "config-upnp-qt.h"
+ 
+@@ -255,6 +256,10 @@ void FileScanner::scanProperties(const QString &localFileName, DataTypes::TrackD
+ 
+ QUrl FileScanner::searchForCoverFile(const QString &localFileName)
+ {
++    if (ElisaUtils::onlyOpenedFiles) {
++        return {};
++    }
++
+     const QFileInfo trackFilePath(localFileName);
+     QDir trackFileDir = trackFilePath.absoluteDir();
+ 
+diff --git a/src/main.cpp b/src/main.cpp
+index 4af1257..978d280 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include "colorschemepreviewimageprovider.h"
+ #include "elisaapplication.h"
++#include "elisautils.h"
+ #include "elisa_settings.h"
+ 
+ #include "localFileConfiguration/elisaconfigurationdialog.h"
+@@ -42,8 +43,10 @@
+ #include <QStandardPaths>
+ #include <QSurfaceFormat>
+ #include <QDir>
++#include <QFile>
+ 
+ #include <QQmlApplicationEngine>
++#include <QQmlExtensionPlugin>
+ #include <QQmlFileSelector>
+ #include <QQuickStyle>
+ 
+@@ -62,6 +65,10 @@
+ #include <Windows.h>
+ #endif
+ 
++#ifdef QT_STATIC
++Q_IMPORT_QML_PLUGIN(org_kde_elisaPlugin)
++#endif
++
+ #ifdef Q_OS_ANDROID
+ int __attribute__((visibility("default"))) main(int argc, char *argv[])
+ #else
+@@ -97,6 +104,20 @@ int main(int argc, char *argv[])
+     }
+ #endif
+ 
++#ifdef Q_OS_MINUX
++    // The home of this program is only its own. That's where Qt looks for what tells it that
++    // the user's music is somewhere else.
++    const auto userHome = qEnvironmentVariable("USER_HOME");
++    if (!userHome.isEmpty()) {
++        const auto config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
++        QDir().mkpath(config);
++        QFile directories(config + QStringLiteral("/user-dirs.dirs"));
++        if (directories.open(QIODevice::WriteOnly)) {
++            directories.write(QStringLiteral("XDG_MUSIC_DIR=\"%1/Music\"\n").arg(userHome).toUtf8());
++        }
++    }
++#endif
++
+     qputenv("QT_GSTREAMER_USE_PLAYBIN_VOLUME", "true");
+ 
+     QApplication app(argc, argv);
+@@ -183,6 +204,7 @@ int main(int argc, char *argv[])
+         urls.push_back(QUrl::fromUserInput(oneArgument, QDir::currentPath()));
+     }
+ 
++    ElisaUtils::onlyOpenedFiles = !urls.isEmpty();
+     engine.rootContext()->setContextProperty(QStringLiteral("elisaStartupArguments"), QVariant::fromValue(urls));
+ 
+     engine.loadFromModule(qmlUri, "ElisaMainWindow");
+diff --git a/src/models/trackmetadatamodel.cpp b/src/models/trackmetadatamodel.cpp
+index 24ca471..c1799e4 100644
+--- a/src/models/trackmetadatamodel.cpp
++++ b/src/models/trackmetadatamodel.cpp
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include "trackmetadatamodel.h"
++#include "elisautils.h"
+ 
+ #include "musiclistenersmanager.h"
+ 
+@@ -627,7 +628,7 @@ void TrackMetadataModel::fetchLyrics()
+     auto fileUrl = mFullData[DataTypes::ResourceRole].toUrl();
+     auto lyricsValue = QtConcurrent::run(QThreadPool::globalInstance(), [fileUrl, this]() {
+         auto locker = QMutexLocker(&mFileScannerMutex);
+-        if (fileUrl.isLocalFile()) {
++        if (fileUrl.isLocalFile() && !ElisaUtils::onlyOpenedFiles) {
+             QFileInfo fileInfo(fileUrl.toLocalFile());
+             QDir lyricsDir(fileInfo.dir());
+             const QStringList lyricsFileExtensions = {u".lrc"_s, u".LRC"_s, u".txt"_s, u".TXT"_s};
+diff --git a/src/mpris2/mpris2.cpp b/src/mpris2/mpris2.cpp
+index a939da2..177b051 100644
+--- a/src/mpris2/mpris2.cpp
++++ b/src/mpris2/mpris2.cpp
+@@ -192,7 +192,10 @@ void Mpris2::setAudioPlayer(AudioWrapper *audioPlayer)
+ 
+ void Mpris2::setShowProgressOnTaskBar(bool value)
+ {
+-    m_mp2p->setShowProgressOnTaskBar(value);
++    // It isn't there without a bus.
++    if (m_mp2p) {
++        m_mp2p->setShowProgressOnTaskBar(value);
++    }
+     mShowProgressOnTaskBar = value;
+     Q_EMIT showProgressOnTaskBarChanged();
+ }
+diff --git a/src/musiclistenersmanager.cpp b/src/musiclistenersmanager.cpp
+index 1983e37..a77de7e 100644
+--- a/src/musiclistenersmanager.cpp
++++ b/src/musiclistenersmanager.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "musiclistenersmanager.h"
++#include "elisautils.h"
+ 
+ #include "config-upnp-qt.h"
+ 
+@@ -203,6 +204,12 @@ void MusicListenersManager::databaseReady()
+ 
+     d->mConfigFileWatcher.addPath(Elisa::ElisaConfiguration::self()->config()->name());
+ 
++    if (ElisaUtils::onlyOpenedFiles) {
++        // Until somebody chooses other directories or scans them.
++        d->mPreviousRootPathValue = Elisa::ElisaConfiguration::rootPath();
++        return;
++    }
++
+     configChanged();
+ }
+ 
+@@ -273,6 +280,11 @@ void MusicListenersManager::connectModel(ModelDataLoader *dataLoader)
+ 
+ void MusicListenersManager::scanCollection(CollectionScan scantype)
+ {
++    if (!d->mFileSystemIndexerActive) {
++        d->mPreviousRootPathValue.clear();
++        configChanged();
++        return;
++    }
+     switch (scantype)
+     {
+     case CollectionScan::Hard:
+@@ -304,6 +316,8 @@ void MusicListenersManager::configChanged()
+         return;
+     }
+ 
++    ElisaUtils::onlyOpenedFiles = false;
++
+     //resolve symlinks
+     QStringList allRootPaths;
+     for (const auto &onePath : std::as_const(inputRootPath)) {
+diff --git a/src/qml/ElisaMainWindow.qml b/src/qml/ElisaMainWindow.qml
+index 2291353..c0761d3 100644
+--- a/src/qml/ElisaMainWindow.qml
++++ b/src/qml/ElisaMainWindow.qml
+@@ -350,8 +350,11 @@ Kirigami.ApplicationWindow {
+     Connections {
+         target: Application
+         function onAboutToQuit() {
+-            persistentSettings.playListState = ElisaApplication.mediaPlayListProxyModel.persistentState;
+-            persistentSettings.audioPlayerState = ElisaApplication.audioControl.persistentState
++            // Somebody who only opens a song keeps the playlist from before.
++            if (elisaStartupArguments.length === 0) {
++                persistentSettings.playListState = ElisaApplication.mediaPlayListProxyModel.persistentState;
++                persistentSettings.audioPlayerState = ElisaApplication.audioControl.persistentState
++            }
+             persistentSettings.contentViewState = contentView.saveState();
+             persistentSettings.playListPreferredWidth = contentView.playListPreferredWidth;
+ 
+@@ -597,16 +600,16 @@ Kirigami.ApplicationWindow {
+             showMaximized();
+         }
+ 
+-        if (persistentSettings.playListState) {
++        if (persistentSettings.playListState && elisaStartupArguments.length === 0) {
+             ElisaApplication.mediaPlayListProxyModel.persistentState = persistentSettings.playListState
+         }
+ 
+-        if (persistentSettings.audioPlayerState) {
++        if (persistentSettings.audioPlayerState && elisaStartupArguments.length === 0) {
+             ElisaApplication.audioControl.persistentState = persistentSettings.audioPlayerState
+         }
+ 
+         contentView.playListHiddenCachedWidth = persistentSettings.playListPreferredWidth;
+-        if (persistentSettings.contentViewState) {
++        if (persistentSettings.contentViewState && elisaStartupArguments.length === 0) {
+             contentView.restoreState(persistentSettings.contentViewState);
+         }
+ 
+diff --git a/src/viewslistdata.cpp b/src/viewslistdata.cpp
+index fd8cd9e..f39b18f 100644
+--- a/src/viewslistdata.cpp
++++ b/src/viewslistdata.cpp
+@@ -123,6 +123,7 @@ public:
+                                                ViewManager::ViewHideRating,
+                                                QUrl::fromLocalFile(QDir::rootPath())
+                                               },
++#ifndef Q_OS_MINUX // It may not use the network.
+                                               {{i18nc("@title:window Title of the file radios browser view", "Radio Stations")},
+                                                QUrl{QStringLiteral("image://icon/radio")},
+                                                ViewManager::TrackView,
+@@ -135,7 +136,9 @@ public:
+                                                Qt::AscendingOrder,
+                                                {i18nc("@item:inmenu", "A–Z"), i18nc("@item:inmenu", "Z–A")},
+                                                ViewManager::MultipleAlbum,
+-                                               ViewManager::NoDiscHeaders}};
++                                               ViewManager::NoDiscHeaders}
++#endif
++                                              };
+ 
+     const int mNumOfBaseViews = mViewsParameters.count();
+ 

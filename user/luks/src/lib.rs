@@ -214,6 +214,12 @@ pub fn unlock(
     Ok(find_key(storage, &header, password, keeper)?.1)
 }
 
+/// Whether a keeper has a part of the key. Then the password alone doesn't open the container.
+pub fn has_keeper(storage: &mut impl Storage) -> Result<bool, Problem> {
+    let (header, _) = Header::read(storage)?;
+    Ok(header.kept()?.is_some())
+}
+
 fn find_key(
     storage: &mut impl Storage,
     header: &Header,
