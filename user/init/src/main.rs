@@ -902,9 +902,13 @@ impl Init {
         let mut fits = page.argument(service.name);
         fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
-            let full = value.starts_with("~/").then(|| full_path(self.user, value));
-            let value = full.as_ref().map_or(*value, Text::as_str);
-            fits = fits.and(page.variable(name, value));
+            // Only those are short.
+            if value.split(':').any(|part| part.starts_with("~/")) {
+                let value = full_paths(self.user, value).map_err(|_| Full);
+                fits = fits.and(value.and_then(|value| page.variable(name, value.as_str())));
+            } else {
+                fits = fits.and(page.variable(name, value));
+            }
         }
         if self.lost_home && service.when == When::LoggedOut {
             fits = fits.and(page.variable(accounts::LOST_HOME, "1"));
@@ -1592,6 +1596,18 @@ fn full_path(user: Option<User>, path: &str) -> Text {
         _ => text.write_str(path),
     };
     text
+}
+
+/// The same for several, with a `:` between them.
+fn full_paths(user: Option<User>, paths: &str) -> Result<Text, fmt::Error> {
+    let mut text = Text::EMPTY;
+    for (i, path) in paths.split(':').enumerate() {
+        if i > 0 {
+            text.write_str(":")?;
+        }
+        text.write_str(full_path(user, path).as_str())?;
+    }
+    Ok(text)
 }
 
 /// The files that were loaded with the kernel.
