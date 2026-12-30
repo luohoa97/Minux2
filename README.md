@@ -163,6 +163,10 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 
 Programs run on all CPUs at once, but the kernel runs on one at a time. A CPU takes the kernel's only lock when a program makes a syscall or an interrupt arrives, and gives it back when it returns to a program or has nothing to do. When memory is taken from a program, the kernel first makes every CPU that runs the program forget it, and when a program is killed while it runs, its CPU drops it before its memory is used again.
 
+How long a message takes doesn't depend on how many threads there are: every endpoint and notification has its own queue of those that wait there, and the first in it is served first. There can be 2048 threads in the whole system.
+
+To see how much time goes into the kernel's lock, start Minux with `MINUX_OPTIONS=lock-times cargo xtask run kde`. Every ten seconds, the kernel then prints how busy the CPUs were, for how much of the time one of them had the lock, and how much of their work was waiting for it.
+
 The first CPU handles the interrupts of all devices. A program with a single thread doesn't get faster with more CPUs.
 
 If more threads want a CPU than there are, the one that got the least time so far is next. So programs that use all they can get end up with the same share, as a thread that starts others passes on the time it used. A thread that wakes up takes the CPU of one that has worked for longer, right away. That's what keeps the mouse, typing and windows quick while other programs are busy, and the kernel doesn't need to know which programs those are. If a thread sleeps for long, that doesn't earn it more than about 20 ms of this.
@@ -194,7 +198,8 @@ Each proof starts from any valid state and shows that one operation is correct a
 | The kernel reads a program's memory only where the program could read it itself | The same |
 | What the kernel maps for itself stays out of every program's reach | The same |
 | Emptying an address space removes every page and table in it, and lets go of each exactly once | Tables with 2 entries |
-| A call only reaches a thread receiving on that endpoint, with the badge from the caller's capability | 3 threads |
+| A call only reaches a thread receiving on that endpoint, with the badge from the caller's capability | 3 threads, 2 endpoints, 2 notifications |
+| Whoever waited first at an endpoint or notification is served first, and nobody who stops waiting changes the order of the others | The same |
 | A reply only reaches the thread that called this server, and only once | 3 threads |
 | Notification bits only reach a thread waiting for that notification, and none are lost | 3 threads |
 | A thread that waits for calls and a notification at once gets one or the other, and only what was there for it | 3 threads |
@@ -684,7 +689,8 @@ clang --config=$etc/x86_64-unknown-minux.cfg main.c -o main -Wl,-Bdynamic -L. -l
 - Libraries are in `/usr/lib`, and the program's needs file says `directory /usr/lib read`. One from a hatpak looks in its own `/app/lib` first, and can also load what is in its own home. Nothing else counts: no `LD_LIBRARY_PATH`, no path in the file, and no library from anywhere else, so nobody can slip code into a system program.
 - Code and what gets filled in at the start are read-only once a library runs. C++ exceptions, thread-local variables and classes work across libraries.
 - A library stays until the program ends, also after `dlclose`. Not there: symbol versions, `IFUNC`, and `LD_PRELOAD`.
-- Each program still has its own copy of a library in memory. What boots with the kernel, and all desktops for now, have everything built in. CMake and Meson don't build shared libraries for Minux yet.
+- The code of a library in `/usr` is in memory once, however many programs use it. The file service has it, and programs can only read and run it. What a library changes, each program has for itself. A distro with its own service list needs `use memory memory` and, as the last extra, `pool` for the service `files`. Otherwise, and for libraries outside `/usr`, each program has its own copy.
+- What boots with the kernel, and all desktops for now, have everything built in. CMake and Meson don't build shared libraries for Minux yet.
 
 `cargo xtask test libraries` builds and runs the two in `user/libc/test/libraries`.
 

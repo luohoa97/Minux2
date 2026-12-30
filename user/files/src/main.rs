@@ -18,6 +18,7 @@ mod disk;
 mod home;
 mod memory;
 mod programs;
+mod shared;
 
 use abi::{Error, rights};
 use core::{num::NonZeroU32, ops::RangeInclusive};
@@ -32,14 +33,16 @@ use rt::{
     Extra, Log, Message, Received, clock, date_at_boot,
     files::{
         ADOPT, ADOPTED, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, HOMES,
-        LIST, LOCK, MAKE, MAKE_DIRECTORY, MAX_GRANT_PATH, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME,
-        RESIZE, ROOM, ROOT, SAVE, SET_MODE, SHARE, STATUS, SYNC, WRITE, node,
+        LIST, LOCK, MAKE, MAKE_DIRECTORY, MAX_GRANT_PATH, MAX_PATH, OK, OPEN, PAGES, READ, REMOVE,
+        RENAME, RESIZE, ROOM, ROOT, SAVE, SET_MODE, SHARE, STATUS, SYNC, WRITE, node,
     },
     loader::map_whole_file,
     object::{copy, delete},
+    pool::Account,
     reply_with,
     service::{self, CALLS, EXTRAS},
 };
+use shared::Shared;
 
 rt::entry!(main);
 
@@ -52,6 +55,8 @@ const ENDPOINT: u64 = EXTRAS + 3;
 const IMAGE: u64 = EXTRAS + 4;
 /// The list of what is in `/usr`.
 const USR_LIST: u64 = EXTRAS + 5;
+/// Where the memory for [`Shared`] comes from.
+const POOL: Account = Account(EXTRAS + 6);
 
 /// Where the image's files go. Nothing else here uses addresses like that.
 const IMAGE_START: u64 = 0x40_0000_0000;
@@ -102,6 +107,7 @@ impl From<[u64; 2]> for Answer {
 struct Service {
     server: Server<'static, Heap, AnyDisk>,
     programs: Programs,
+    shared: &'static mut Shared,
     /// Copies of paths, because programs can change what they share at any time.
     paths: &'static mut [u8; 2 * MAX_PATH],
     /// Whether the computer is about to turn off.
@@ -113,9 +119,13 @@ fn run(is_home: bool) -> Result<(), Error> {
     static mut NODES: [Node; MAX_NODES] = [Node::FREE; MAX_NODES];
     static mut CLIENTS: [Client; MAX_PROGRAMS] = [Client::NEW; MAX_PROGRAMS];
     static mut PATHS: [u8; 2 * MAX_PATH] = [0; 2 * MAX_PATH];
+    static mut SHARED: Shared = Shared::new(POOL);
     let (nodes, clients, paths) = (&raw mut NODES, &raw mut CLIENTS, &raw mut PATHS);
     // SAFETY: this function runs once, and nothing else uses them.
     let (nodes, clients, paths) = unsafe { (&mut *nodes, &mut *clients, &mut *paths) };
+    let shared = &raw mut SHARED;
+    // SAFETY: as above.
+    let shared = unsafe { &mut *shared };
 
     // Those that `Heap` leaves are for files.
     let programs = Programs::new(if is_home { home::number()? } else { 0 })?;
@@ -128,6 +138,7 @@ fn run(is_home: bool) -> Result<(), Error> {
     let mut service = Service {
         server,
         programs,
+        shared,
         paths,
         closed: false,
     };
@@ -351,6 +362,7 @@ impl Service {
         let Self {
             server,
             programs,
+            shared,
             paths,
             ..
         } = self;
@@ -382,6 +394,13 @@ impl Service {
                 let length = size(b)?;
                 let copy = |at, from: &[u8]| buffer.write(at, from);
                 [server.read(client, open, a, length, copy)? as u64, 0]
+            }
+            PAGES => {
+                let (region, count) = shared.get(server, client, open, a)?;
+                return Ok(Answer {
+                    words: [count, 0, 0, 0],
+                    send: Some((region, rights::READ)),
+                });
             }
             WRITE => {
                 let offset = (a != END).then_some(a);

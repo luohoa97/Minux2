@@ -160,6 +160,11 @@ impl Node {
         self.is_directory
     }
 
+    /// Whether it comes from the disk with `/usr`, so that it never changes.
+    pub fn is_in_store(&self) -> bool {
+        self.in_store
+    }
+
     pub fn is_fixed(&self) -> bool {
         self.fixed
     }

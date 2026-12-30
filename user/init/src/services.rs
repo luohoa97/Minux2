@@ -1684,7 +1684,7 @@ const UPDATES_SERVICE: Service = Service {
     file: UPDATES_PROGRAM,
     frames: 600,
     urgency: urgency::BACKGROUND,
-    uses: FILE_SERVICE_ON_DISKS.uses,
+    uses: FILE_SERVICE_WITHOUT_POOL.uses,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
@@ -1724,6 +1724,26 @@ const fn check_updates(services: &[Service]) {
 /// The file service with `/var` on one disk and `/usr` on the other, as far as there are
 /// any. It finds out by itself which is which.
 const FILE_SERVICE_ON_DISKS: Service = Service {
+    uses: &[
+        FILE_SERVICE_WITHOUT_POOL.uses[0],
+        FILE_SERVICE_WITHOUT_POOL.uses[1],
+        FROM_POOL,
+    ],
+    extras: &[
+        FILE_SERVICE.extras[0],
+        FILE_SERVICE.extras[1],
+        FILE_SERVICE.extras[2],
+        FILE_SERVICE.extras[3],
+        FILE_SERVICE.extras[4],
+        FILE_SERVICE.extras[5],
+        // For shared libraries, which are in memory only once.
+        Extra::Pool,
+    ],
+    ..FILE_SERVICE_WITHOUT_POOL
+};
+
+/// For lists without [`MEMORY_SERVICE`]. Each program has its own copy of a library there.
+const FILE_SERVICE_WITHOUT_POOL: Service = Service {
     uses: &[
         Use {
             role: "disk",
@@ -2427,7 +2447,7 @@ pub const WITH_VERSIONS: &[Service] = &[
     NAME_SERVER,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
-    FILE_SERVICE_ON_DISKS,
+    FILE_SERVICE_WITHOUT_POOL,
     Service {
         argument: 16,
         frames: 240,
@@ -2447,7 +2467,7 @@ pub const WITH_SPEED: &[Service] = &[
     NAME_SERVER,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
-    FILE_SERVICE_ON_DISKS,
+    FILE_SERVICE_WITHOUT_POOL,
     Service {
         argument: 24,
         frames: 320,
@@ -2468,7 +2488,7 @@ pub const WITH_DAMAGE: &[Service] = &[
     NAME_SERVER,
     DISK_DRIVER,
     SECOND_DISK_DRIVER,
-    FILE_SERVICE_ON_DISKS,
+    FILE_SERVICE_WITHOUT_POOL,
     Service {
         argument: 11,
         frames: 240,

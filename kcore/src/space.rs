@@ -60,6 +60,21 @@ impl Objects<'_> {
         })
     }
 
+    /// The right to map a frame that was made from a region or something in it, but never to write to it.
+    /// `offset` is how many frames after the start of the region it is. The caller has checked
+    /// that the program may read what is in the region.
+    pub fn mappable_in(&self, region: ObjectId, offset: usize, access: Access) -> Option<Mappable> {
+        if access == Access::ReadWrite {
+            return None;
+        }
+        let frame = self.frame_in(region, offset)?;
+        Some(Mappable {
+            frame,
+            access,
+            may_write: false,
+        })
+    }
+
     /// A program's address space, to look at.
     pub fn space<M: Entries>(&self, memory: M, id: ObjectId) -> AddressSpace<M> {
         assert!(self.is(id, Kind::Space), "not an address space");
@@ -726,6 +741,26 @@ mod proofs {
             assert!(what.access == access);
             assert!(!what.may_write || held.rights.contains(Rights::WRITE));
             assert!(what.may_write || access != Access::ReadWrite);
+        }
+    }
+
+    /// Through a region, a program only gets frames that are in there, and never to write.
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn mapping_from_a_region_stays_in_it() {
+        // Other than in [`State::any`], the regions make sense here.
+        let mut records = any_records();
+        let objects = Objects::new_for_proof(&mut records);
+        let region = any_region(&objects);
+        let (offset, access) = (kani::any(), kani::any());
+        let result = objects.mappable_in(region, offset, access);
+        kani::cover!(result.is_some());
+        if let Some(what) = result {
+            let frame = what.frame.frame().index();
+            assert!(objects.contents(region).contains(&frame));
+            assert!(objects.is(what.frame, Kind::Frame));
+            assert!(what.access == access);
+            assert!(!what.may_write && access != Access::ReadWrite);
         }
     }
 

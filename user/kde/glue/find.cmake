@@ -3,6 +3,10 @@
 # The numbers of keys and buttons.
 include_directories(SYSTEM ${MINUX_GLUE}/include ${MINUX_GLUE}/../../wlroots/other)
 
+# So that the linker can put all of it into shared libraries. CMake's own setting for this could
+# also make the programs movable, which Minux doesn't load.
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fPIC>")
+
 # KWin installs these too, but only what our KWin has. Without this, a second build would take
 # that one, because it's there by then.
 set(KWinDBusInterface_DIR "${MINUX_GLUE}/lib/cmake/KWinDBusInterface" CACHE PATH "" FORCE)

@@ -5,6 +5,7 @@
 use crate::{
     apic, interrupts, limine,
     port::{inb, outb},
+    smp,
     trap::IRQ_BASE,
 };
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -64,6 +65,9 @@ pub fn on_interrupt() {
         }
     }
     interrupts::end(TIMER_LINE);
+    if ticks.is_multiple_of(10 * TICKS_PER_SECOND) {
+        smp::print_times();
+    }
 }
 
 /// What [`cycles`] said when the current tick started, and how many there are in one, or 0

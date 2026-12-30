@@ -80,6 +80,10 @@ pub struct TrapFrame {
 // The CPU aligns the stack to 16 bytes and pushes 5 words, 6 with an error
 // code. The stub evens that out to 7, and 15 registers make 22 words, so the
 // stack is aligned again at the call.
+//
+// A program can set the AC flag, which lets the kernel touch user pages in spite of SMAP.
+// `syscall` clears that flag, but interrupts and faults don't. `clac` would, but only on
+// CPUs with SMAP.
 global_asm!(
     // Vectors where the CPU pushes an error code.
     ".set ERROR_CODES, (1<<8)|(1<<10)|(1<<11)|(1<<12)|(1<<13)|(1<<14)|(1<<17)|(1<<21)|(1<<29)|(1<<30)",
@@ -93,7 +97,7 @@ global_asm!(
     "        push 0",
     "    .endif",
     "    .byte 0x6a, vector", // push imm8
-    "    jmp trap_entry",
+    "    jmp interrupt_entry",
     "    .set vector, vector + 1",
     ".endr",
     // `syscall` leaves the stack pointer alone, the return address in rcx and
@@ -115,6 +119,11 @@ global_asm!(
     "push rcx",
     "push 0", // no error code
     "push {syscall}",
+    "jmp trap_entry",
+    "interrupt_entry:",
+    "pushfq",
+    "and qword ptr [rsp], {without_ac}",
+    "popfq",
     "trap_entry:",
     "push rax",
     "push rbx",
@@ -160,6 +169,7 @@ global_asm!(
     user_data = const gdt::USER_DATA,
     user_code = const gdt::USER_CODE,
     syscall = const SYSCALL,
+    without_ac = const !cpu::ALIGNMENT_CHECK as i32,
 );
 
 /// What the syscall entry needs, for each CPU.

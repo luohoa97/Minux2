@@ -457,6 +457,16 @@ impl<'a, M: Memory, D: Disk> Server<'a, M, D> {
         Ok(handle.node)
     }
 
+    /// The number and size of an open file, if a program may read it and it never changes.
+    pub fn unchanging(&self, client: usize, open: u64) -> Result<(u32, u64), Failure> {
+        let file = self.file(client, open, READ)?;
+        let node = self.tree.node(file);
+        match node.is_in_store() {
+            true => Ok((file, node.size())),
+            false => Err(Failure::NotAllowed),
+        }
+    }
+
     /// Gives a part of a file to `out`, in parts with where they start. Returns how
     /// many bytes there were.
     pub fn read(

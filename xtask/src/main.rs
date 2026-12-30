@@ -3547,6 +3547,7 @@ const TESTS: &[Test] = &[
             Serial("~\x1b[m\x1b[m> "),
             Type("library-test\r"),
             Serial("the end\r\n-first\r\n"),
+            Log("files: programs share libraries"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -9115,6 +9116,10 @@ fn install(name: &str, version: versions::Offer, more_settings: &str) -> Result<
 }
 
 fn new_version(options: &str, distro: Distro, title: &str) -> Result<versions::Offer> {
+    // More options for the kernel, such as `lock-times`.
+    let more = env::var("MINUX_OPTIONS").unwrap_or_default();
+    let options = format!("{options} {more}");
+    let options = options.trim();
     let files = system_image::distro::version_files(
         distro.boot,
         files_archive(&distro.rest)?,
