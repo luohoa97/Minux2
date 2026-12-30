@@ -245,8 +245,12 @@ impl Service {
                 label_for(OK, part.len(), 0)
             }
             (TO_MANAGE, _, FORGET) => {
-                let name = String::from_utf8_lossy(&asker.text);
-                match self.answers.forget(&name) {
+                let text = String::from_utf8_lossy(&asker.text);
+                let forgotten = self.answers.forget(|program| match input[0] {
+                    1 => program.id == *text,
+                    _ => program.name == *text,
+                });
+                match forgotten {
                     Ok(count) => {
                         result[0] = count;
                         OK

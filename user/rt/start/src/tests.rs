@@ -451,6 +451,8 @@ fn hides_no_directory() {
         "a/",
         "Programs",
         "Programs/other-1234",
+        ".local/programs",
+        ".local/programs/other-1234",
         "a\u{202e}b",
         "a\tb",
         "Documents                 (only to look)",
