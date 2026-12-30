@@ -1796,7 +1796,7 @@ const TESTS: &[Test] = &[
             Point(50, 784),
             Button(true),
             Button(false),
-            Terminal(280, 157, "> _"),
+            Konsole(133, 139, "> _"),
             Keys("e c h o spc d i s k shift-dot a dot t x t ret"),
             Keys("g n o m e minus t e x t minus e d i t o r ret"),
             Pixel(800, 400, 0xff_ff_ff),
@@ -1819,9 +1819,10 @@ const TESTS: &[Test] = &[
             Keys("esc"),
             Pixel(825, 575, 0xff_ff_ff),
             Keys("ctrl-q"),
-            Pixel(800, 400, 0x00_00_00),
+            // The shell asks again once it ended.
+            Konsole(133, 139, "> _"),
             Keys("c a t spc a dot t x t spc b dot t x t ret"),
-            Terminal(280, 157, "\nold disk\nold new disk\n"),
+            Konsole(133, 139, "\nold disk\nold new disk\n"),
             Quit,
         ],
         ..Test::AS_RUN
