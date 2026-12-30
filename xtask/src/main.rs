@@ -5671,8 +5671,18 @@ fn main() -> ExitCode {
             directory,
             key,
             elsewhere,
-        } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
-            .map(|path| println!("{}", path.display())),
+            prepared,
+        } => hatpak::publish(
+            &directory,
+            &key,
+            hatpak::elsewhere(&elsewhere).as_ref(),
+            prepared.as_deref(),
+        )
+        .map(|path| println!("{}", path.display())),
+        Task::Prepare {
+            directory,
+            prepared,
+        } => hatpak::prepare(&directory, &prepared),
         Task::Gtk => gtk::build(),
         Task::Prebuilt { what } => match what {
             Prebuilt::Name { group } => prebuilt::group(&group)
