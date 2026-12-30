@@ -30,12 +30,20 @@ fn check_services(distro: &Distro) -> Result<()> {
     let list = str::from_utf8(list)?;
     let services = service_list::parse(list, &mut storage)
         .map_err(|problem| format!("{PATH} has a mistake in {problem}"))?;
-    let has = |name: &str| find(name).is_some();
+    let in_usr = |name: &str| {
+        let mut files = distro.usr.iter().filter(|entry| entry.contents.is_some());
+        files.any(|entry| {
+            entry.path.strip_prefix("bin/") == Some(name)
+                || entry.path.strip_prefix("libexec/") == Some(name)
+        })
+    };
+    let has = |name: &str| find(name).is_some() || in_usr(name);
     match services.iter().find(|service| !service.has_program(has)) {
         None => Ok(()),
         Some(service) => {
             let (name, program) = (service.name, service.loaded.unwrap_or_default());
-            let why = format!("{PATH}: {name} needs {program}, which isn't in /usr/lib/minux/boot");
+            let why =
+                format!("{PATH}: {name} needs {program}, which isn't in /usr/bin or /usr/libexec");
             Err(why.into())
         }
     }
@@ -71,7 +79,14 @@ mod tests {
 
         let error = |list: &str| with(SERVICES, list).err().unwrap().to_string();
         assert!(error(&list.replace("keep once", "keep twice")).contains("line 8"));
-        assert!(error(&list.replace("program a", "program b")).contains("x needs b"));
+        let other = list.replace("program a", "program b");
+        assert!(error(&other).contains("x needs b"));
+        for directory in ["bin", "libexec"] {
+            let mut tree = base.clone();
+            tree.insert(format!("usr/{directory}/b"), Node::File("b".into()));
+            tree.insert(SERVICES.into(), Node::File(other.clone().into()));
+            assert!(from_tree(&tree).is_ok());
+        }
         let mut console = tree.clone();
         console.insert("usr/lib/minux/mode".into(), Node::File("console".into()));
         assert!(from_tree(&console).is_err());

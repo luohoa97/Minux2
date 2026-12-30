@@ -5,7 +5,8 @@
 //! path, so nobody can have a program open what they can't open themselves.
 //!
 //! It can also say in which directory a program starts, for a terminal. That's only a path: the
-//! program can do there what it can do anyway.
+//! program can do there what it can do anyway. The same goes for a directory that a file manager
+//! should show.
 
 use crate::{Endpoint, Extra, Message};
 use abi::{Error, rights};
@@ -21,6 +22,8 @@ const OPEN_FILE: u64 = 2;
 const NAME: u64 = 3;
 /// The same as [`OPEN_FILE`] with the directory that the program starts in, and without a grant.
 const OPEN_IN: u64 = 4;
+/// The same as [`OPEN_IN`] with a directory that the program shows, as its argument.
+const SHOW: u64 = 5;
 
 /// The longest name of a file, in bytes.
 pub const MAX_FILE_NAME: usize = 255;
@@ -37,7 +40,7 @@ pub enum Answer {
     /// It can't start now, for example because there isn't enough memory.
     Failed,
     /// Its file of needs doesn't say that it opens files, or it would get files of the
-    /// directory that it should start in.
+    /// directory that it should start in. For a directory to show, it doesn't have that itself.
     TakesNoFile,
 }
 
@@ -106,14 +109,23 @@ pub fn open_file(
 
 /// Starts this program in a directory, which is a path from the top.
 pub fn open_in(launcher: Endpoint, name: &str, directory: &[u8]) -> Result<Answer, Error> {
+    with_path(launcher, OPEN_IN, name, directory)
+}
+
+/// Starts this program to show a directory, which is a path from the top. It gets no right to it.
+pub fn show(launcher: Endpoint, name: &str, directory: &[u8]) -> Result<Answer, Error> {
+    with_path(launcher, SHOW, name, directory)
+}
+
+fn with_path(launcher: Endpoint, label: u64, name: &str, path: &[u8]) -> Result<Answer, Error> {
     if name.len() > MAX_NAME {
         return Ok(Answer::Unknown);
     }
     let answer = launcher.call(Message {
-        label: OPEN_IN,
+        label,
         words: words_of(name.as_bytes()),
     })?;
-    say_rest(launcher, answer, directory)
+    say_rest(launcher, answer, path)
 }
 
 /// Says the name that the launcher waits for since this answer.
@@ -142,6 +154,8 @@ pub enum Request {
     OpenFile(Asked),
     /// The path of the directory comes next.
     OpenIn(Asked),
+    /// The same.
+    Show(Asked),
     /// More of a file's name, or of a path.
     Name {
         number: u32,
@@ -157,6 +171,7 @@ impl Request {
             OPEN => Some(Self::Open(Asked(text))),
             OPEN_FILE => Some(Self::OpenFile(Asked(text))),
             OPEN_IN => Some(Self::OpenIn(Asked(text))),
+            SHOW => Some(Self::Show(Asked(text))),
             label if label & u64::from(u32::MAX) == NAME => Some(Self::Name {
                 number: (label >> 32) as u32,
                 text,
