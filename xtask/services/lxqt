@@ -147,7 +147,8 @@ use launcher launcher
 user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env DESKTOP_PROFILE lxqt
-env PATH /usr/bin
+# It only offers programs that it finds.
+env PATH /usr/bin:~/.local/hatpak/bin
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP LXQt:labwc
 env XDG_SESSION_TYPE wayland
