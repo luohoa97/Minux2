@@ -55,7 +55,10 @@ pub mod text;
 pub mod threads;
 mod tls;
 pub mod vfork;
+mod volume;
 mod wants;
+
+pub use downloads::Identity;
 
 use abi::Error;
 

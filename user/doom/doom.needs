@@ -2,6 +2,3 @@ window
 sound
 # About 16 MB for the game, and some for its window and the C library.
 memory
-# Its levels, pictures and sounds, and where it keeps saved games and settings.
-directory /usr/share/doom
-directory ~/.doom

@@ -1,6 +1,4 @@
 # A distro of Minux. See "Making a distro" in the README.
 FROM localhost/minux-base
-# Doom is an image of its own, so that this is all it takes to have it.
-COPY --from=localhost/minux-doom / /
 COPY usr /usr
 COPY etc /etc

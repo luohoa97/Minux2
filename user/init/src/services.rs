@@ -94,7 +94,7 @@ const DEMO_CLIENT: Service = Service {
     file: DEMO,
     loaded: None,
     argument: 0,
-    frames: 96,
+    frames: 160,
     urgency: urgency::NORMAL,
     uses: &[
         Use {
@@ -1774,13 +1774,16 @@ const NET: &[u8] = include_bytes!(env!("PROGRAM_NET"));
 const NETWORK_SERVICE: Service = Service {
     name: "net",
     file: NET,
-    // Mostly for what waits to be sent or read.
-    frames: 2340,
+    frames: 640,
+    uses: &[FROM_POOL],
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(240),
+        // Mostly for packets, and what it shares with programs.
+        Extra::Memory(420),
         Extra::OwnEndpoint,
+        // For what waits to be sent or read.
+        Extra::Pool,
     ],
     ..NAME_SERVER
 };
@@ -1792,12 +1795,12 @@ const USES_NETWORK: &[Use] = &[Use {
 
 const NETWORK_USER: Service = Service {
     argument: 12,
-    frames: 160,
+    frames: 200,
     uses: USES_NETWORK,
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(400),
+        Extra::Memory(48),
         Extra::Network("internet"),
     ],
     ..DEMO_CLIENT
@@ -1815,11 +1818,12 @@ pub const WITH_NETWORK: &[Service] = &[
         extras: &[
             Extra::Log,
             Extra::OwnSpace,
-            Extra::Memory(400),
+            Extra::Memory(48),
             Extra::Network("example.com:80"),
         ],
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 /// The driver crashes when asked to.
@@ -1834,6 +1838,7 @@ pub const WITH_FRAGILE_NETWORK: &[Service] = &[
         argument: 14,
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 /// Pings the router, whatever that is.
@@ -1846,11 +1851,12 @@ pub const WITH_REAL_NETWORK: &[Service] = &[
         extras: &[
             Extra::Log,
             Extra::OwnSpace,
-            Extra::Memory(400),
+            Extra::Memory(48),
             Extra::Network("*"),
         ],
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 const SOUNDCARD: &[u8] = include_bytes!(env!("PROGRAM_SOUNDCARD"));
@@ -2344,6 +2350,20 @@ pub const C_OWN_GUARD: &[Service] = &[
     MEMORY_SERVICE,
 ];
 
+pub const C_CODE_GUARD: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 33,
+        frames: 2800,
+        uses: &[FROM_POOL],
+        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],
+        ..DEMO_CLIENT
+    },
+    MEMORY_SERVICE,
+];
+
 /// The C library's tests, with the internet.
 pub const C_NETWORK: &[Service] = &[
     NAME_SERVER,
@@ -2366,6 +2386,7 @@ pub const C_NETWORK: &[Service] = &[
         ],
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 /// Says which version of `/usr` this is.

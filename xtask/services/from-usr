@@ -1,0 +1,51 @@
+# One program that is in /usr, and one that isn't.
+service names
+program names
+frames 64
+keep answering
+
+service gone
+program gone
+frames 64
+keep running
+
+service printenv
+program printenv
+frames 400
+use files files
+log
+space
+memory 64
+keep once
+
+service disk
+program disk
+frames 640
+virtio 2 0
+dma
+space
+memory 400
+keep answering-slowly
+
+service disk-2
+program disk
+frames 640
+virtio 2 1
+dma
+space
+memory 400
+keep answering-slowly
+
+service files
+program files
+frames 11000
+use disk disk
+use disk-2 disk-2
+log
+space
+memory 6000
+endpoint
+file files.tar
+file usr.list
+keep answering-slowly
+

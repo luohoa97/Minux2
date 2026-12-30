@@ -37,7 +37,7 @@
 //! `directory PATH read` or `write` (which includes reading; in a service with `user`, a path
 //! can be `~` or start with `~/`, for the user's home), `network RULES`,
 //! `virtio KIND SKIP`, `virtio-interrupt`, `tpm`, `dma`, `calls SERVICE`, `gpu SERVICE`,
-//! `drives ROLE`, `endpoint` and `opener NAME...`.
+//! `volume SERVICE`, `drives ROLE`, `endpoint` and `opener NAME...`.
 //!
 //! # Users
 //!
@@ -242,6 +242,9 @@ pub enum Extra<'a> {
     /// Lets the program use the 3D commands of the graphics card that this service drives,
     /// and hand that on. As with [`Self::Calls`], it doesn't depend on that service.
     Gpu(&'a str),
+    /// Lets the program see which programs play sound, and change how loud they and everything
+    /// together are. This is the sound service. As with [`Self::Calls`], it doesn't depend on it.
+    Volume(&'a str),
     /// Lets the program call the service with this role as the driver of its device. The
     /// program must use that role. So the driver depends on the service, and the service goes
     /// on when the driver crashes.

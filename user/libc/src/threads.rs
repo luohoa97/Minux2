@@ -79,6 +79,8 @@ pub struct Thread {
     stack: usize,
     /// Memory that it can use without the lock.
     pub cache: heap::Cache,
+    /// Whether it writes code now instead of running it, see `minux/jit.h`.
+    pub writes_code: Cell<bool>,
 }
 
 // SAFETY: threads of the program only use each other's parts with the lock.
@@ -104,6 +106,7 @@ impl Thread {
             slot: usize::MAX,
             stack: 0,
             cache: heap::Cache::new(),
+            writes_code: Cell::new(false),
         }
     }
 }

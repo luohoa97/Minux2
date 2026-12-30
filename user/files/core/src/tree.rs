@@ -494,23 +494,25 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
 
     /// The directory of a program that something is in, or that it is itself.
     fn find_owner(&self, i: u32) -> u32 {
-        let mut path = [NONE; 5];
+        let mut path = [NONE; 6];
         // From the bottom up, so the last ones are those at the top.
         let mut depth = 0;
         let mut here = i;
         while here != TOP {
-            path[depth % 5] = here;
+            path[depth % 6] = here;
             depth += 1;
             here = self.node(here).parent;
         }
-        let at = |level: usize| path[(depth - level) % 5];
+        let at = |level: usize| path[(depth - level) % 6];
         let mut homes = HOMES.as_bytes().split(|byte| *byte == b'/').skip(1);
-        let is_owner = depth >= 5
-            && self.node(at(5)).is_directory
-            && self.node(at(4)).name() == downloads::NAME
+        let [above, all] = downloads::PLACE.map(str::as_bytes);
+        let is_owner = depth >= 6
+            && self.node(at(6)).is_directory
+            && self.node(at(5)).name() == all
+            && self.node(at(4)).name() == above
             && homes.next() == Some(self.node(at(1)).name())
             && homes.next() == Some(self.node(at(2)).name());
-        if is_owner { at(5) } else { NONE }
+        if is_owner { at(6) } else { NONE }
     }
 
     fn count_for_owner(&mut self, i: u32) {

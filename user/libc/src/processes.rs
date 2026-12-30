@@ -37,6 +37,7 @@ use core::{
     ptr::null_mut,
     sync::atomic::{AtomicU64, Ordering},
 };
+use elf::Elf;
 use rt::{
     Endpoint, Notification,
     accounts::Accounts,
@@ -85,6 +86,14 @@ const MAX_ASKED: usize = 4096;
 const USER_HOME: &str = "USER_HOME";
 /// Where Qt, GTK and others look for icons and such. An installed program has its own.
 const DATA: &str = "XDG_DATA_DIRS";
+/// Where the one who starts a program keeps things, if it isn't at the usual places in `HOME`. A
+/// program with a home of its own has the usual places in there.
+const PLACES: [&str; 4] = [
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+];
 
 /// How many frames such a program can take in all: a quarter of what there is, or half if the
 /// user installed it. A browser needs that.
@@ -473,11 +482,96 @@ fn shared_program(name: &Name) -> Option<Rc<Vec<u8>>> {
         .map(|(_, file)| file)
 }
 
-fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
+/// The file of a program.
+enum Program {
+    Read(Rc<Vec<u8>>),
+    /// Only its start, and the rest goes straight to where the program runs. For large ones that
+    /// nobody starts often enough to keep them in memory.
+    Open {
+        file: rt::files::Open,
+        start: Vec<u8>,
+        size: u64,
+    },
+}
+
+impl Program {
+    /// How much of a file to read for its headers.
+    const START: u64 = 4096;
+
+    fn open(name: &Name) -> Result<Self, i32> {
+        let fail = |why: Failure| why as i32;
+        let Some(Kind::Served(at, rest)) = files::find(name).map_err(fail)? else {
+            return Err(Failure::NotFound as i32);
+        };
+        let file = service::with(|files| files.open(at, rest.get(), flags::READ)).map_err(fail)?;
+        // From here on, dropping this closes the file.
+        let mut program = Self::Open {
+            file,
+            start: Vec::new(),
+            size: 0,
+        };
+        if let Self::Open { start, size, .. } = &mut program {
+            let status = service::with(|files| files.status(file, b"")).map_err(fail)?;
+            if status.is_directory {
+                return Err(EACCES);
+            }
+            *size = status.size;
+            start.resize(status.size.min(Self::START) as usize, 0);
+            let count = service::with(|files| files.read(file, 0, start)).map_err(fail)?;
+            start.truncate(count);
+        }
+        Ok(program)
+    }
+
+    fn elf(&self) -> Result<Elf<'_>, i32> {
+        match self {
+            Self::Read(file) => Elf::parse(file),
+            Self::Open { start, size, .. } => Elf::parse_start(start, *size),
+        }
+        .map_err(|_| ENOEXEC)
+    }
+
+    fn load(&self, supply: &Supply) -> Result<loader::Child, i32> {
+        let (space, _) = heap::source();
+        let mut problem = ENOEXEC;
+        let loaded = loader::Child::load_from(space, supply, &self.elf()?, |offset, to| {
+            match self {
+                Self::Read(file) => to.copy_from_slice(&file[offset as usize..][..to.len()]),
+                Self::Open { file, .. } => {
+                    match service::with(|files| files.read(*file, offset, to)) {
+                        Ok(count) if count == to.len() => {}
+                        // Someone made it shorter.
+                        Ok(_) => return Err(LoadError::Unreadable),
+                        Err(why) => {
+                            problem = why as i32;
+                            return Err(LoadError::Unreadable);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        });
+        loaded.map_err(|error| match error {
+            LoadError::BadProgram => ENOEXEC,
+            LoadError::Unreadable => problem,
+            LoadError::Kernel(error) => number_of(error),
+        })
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        if let Self::Open { file, .. } = self {
+            service::close(*file);
+        }
+    }
+}
+
+fn find_program(command: &mut Command) -> Result<Program, i32> {
     const MARK: &[u8] = b"#!";
     let first = command.name;
     if let Some(hatpak) = Hatpak::find(&first, || Ok(read_all(&first)?.1))? {
-        let file = read_all(&hatpak.program)?.1;
+        let file = Program::open(&hatpak.program)?;
         command.name = hatpak.program;
         command.unknown = Some(Unknown {
             first,
@@ -527,7 +621,7 @@ fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
         directory: downloads::directory_for(&first, identity),
         hatpak: None,
     });
-    Ok(file)
+    Ok(Program::Read(file))
 }
 
 /// What a program asks for that didn't come with the system, in the file beside it. That is
@@ -692,7 +786,7 @@ fn start_shell(terminal: &Command, endpoint: u64, process: i32) -> Result<(), i3
 }
 
 /// If the program is a terminal, `for_shell` gets the endpoint for its shell.
-fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Result<i32, i32> {
+fn spawn_file(command: &Command, file: &Program, for_shell: &mut Option<u64>) -> Result<i32, i32> {
     let text = match &command.unknown {
         None => needs_of(&command.name)?,
         Some(unknown) => asked_by(command, unknown),
@@ -701,7 +795,7 @@ fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Re
         .ok()
         .and_then(|text| Needs::parse(text).ok());
     let mut needs = needs.ok_or(ENOEXEC)?;
-    let own = loader::frames_for(file).map_err(|_| ENOEXEC)?;
+    let own = loader::frames_for(&file.elf()?);
     // Some more is for the grant of the network, and for the piece that comes with it.
     let own = own + 8 + USABLE;
     let pool = heap::pool().ok_or(ENOSYS)?;
@@ -769,13 +863,17 @@ pub enum With<'a> {
     File(&'a str, Endpoint),
     /// The path where it starts. It gets no right to that.
     Directory(&'a str),
+    /// The path of a directory as its only argument. It gets no right to that either, so its needs
+    /// must have it.
+    Shown(&'a str),
 }
 
 /// Why [`start_program`] started nothing.
 pub enum NotStarted {
     /// No installed program with a window has this name.
     Unknown,
-    /// Its needs don't say that it opens files, or give it files of the directory it starts in.
+    /// Its needs don't say that it opens files, or give it files of the directory it starts in, or
+    /// don't have the directory that it should show.
     TakesNoFile,
     /// The number is an error of C.
     Failed(i32),
@@ -806,6 +904,14 @@ pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotS
             return Err(NotStarted::TakesNoFile);
         }
     }
+    if let With::Shown(path) = with {
+        // Arguments can give a program more, and whoever asked may not have this directory.
+        let mut takes = false;
+        needs.files_in(&[name, path], |_, _| takes = true);
+        if takes || !has_directory(&needs, path) {
+            return Err(NotStarted::TakesNoFile);
+        }
+    }
     // The same place as for files from the picker.
     let file = match with {
         With::File(name, grant) => Some((alloc::format!("/picked/given/{name}"), grant)),
@@ -813,6 +919,9 @@ pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotS
     };
     let mut arguments = Vec::from([String::from(name)]);
     arguments.extend(file.iter().map(|(path, _)| path.clone()));
+    if let With::Shown(path) = with {
+        arguments.push(path.into());
+    }
     let mut opened = None;
     if file.is_some() {
         let words: Vec<_> = arguments.iter().map(String::as_str).collect();
@@ -853,6 +962,29 @@ pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotS
         files::unmount(path);
     }
     result.map(|_| ()).map_err(NotStarted::Failed)
+}
+
+/// Whether a line of these needs has this directory. A line for the user's own doesn't have the
+/// hidden ones in there.
+fn has_directory(needs: &Needs, path: &str) -> bool {
+    let Ok(wanted) = Name::new(path.as_bytes()) else {
+        return false;
+    };
+    let home = downloads::home().and_then(|home| Name::new(home.to_bytes()).ok());
+    needs.only().any(|only| {
+        let place = match only.path.strip_prefix('~') {
+            Some(rest) => home.and_then(|home| {
+                let path = [b"/", home.get(), rest.as_bytes()].concat();
+                Name::new(&path).ok()
+            }),
+            None => Name::new(only.path.as_bytes()).ok(),
+        };
+        place.is_some_and(|place| {
+            let rest = wanted.inside(&place);
+            wanted.get() == place.get()
+                || rest.is_some_and(|rest| only.path != "~" || !rest.starts_with(b"."))
+        })
+    })
 }
 
 /// Starts a command of the system that works in the background, where nobody reads what it says.
@@ -1011,17 +1143,14 @@ const FOR_SHELLS: [&str; 12] = [
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
 fn start_in(
     supply: &Supply,
-    file: &[u8],
+    file: &Program,
     needs: &Needs,
     command: &Command,
     (process, group): (i32, i32),
     (ends, names, own): &mut Lists,
 ) -> Result<(u64, bool), i32> {
     let (space, _) = heap::source();
-    let child = loader::Child::load(space, supply, file).map_err(|error| match error {
-        LoadError::BadProgram => ENOEXEC,
-        LoadError::Kernel(error) => number_of(error),
-    })?;
+    let child = file.load(supply)?;
     let mut page = Builder::new();
     let mut fits = Ok(());
     for argument in &command.arguments {
@@ -1047,7 +1176,7 @@ fn start_in(
     let is_other = |name: &str| {
         name == "PWD"
             || name == USER_HOME
-            || name == "HOME" && home.is_some()
+            || (name == "HOME" || PLACES.contains(&name)) && home.is_some()
             || name == DATA && hatpak.is_some()
     };
     for (name, value) in variables.filter(|(name, _)| !is_other(name)) {
@@ -1955,6 +2084,16 @@ fn launcher() -> Option<Endpoint> {
     own.or_else(|_| look_up(LAUNCHER)).ok()
 }
 
+/// What C gets for the launcher's answer.
+fn started(answer: Result<Answer, Error>) -> i32 {
+    match answer {
+        Ok(Answer::Started) => 0,
+        Ok(Answer::Unknown) => set_errno(Failure::NotFound as i32),
+        Ok(Answer::TakesNoFile) => set_errno(ENOTSUP),
+        _ => set_errno(Failure::TryAgain as i32),
+    }
+}
+
 /// # Safety
 /// `name` and `path` must be C strings.
 #[unsafe(no_mangle)]
@@ -1972,6 +2111,11 @@ unsafe extern "C" fn launch_with_file(name: *const c_char, path: *const c_char) 
         Ok(path) => path,
         Err(why) => return set_errno(why as i32),
     };
+    // Only a path, for programs that have this directory themselves, such as a file manager.
+    if crate::status::status_of(&path).is_ok_and(|status| status.is_directory()) {
+        let path = [b"/", path.get()].concat();
+        return started(launcher::show(launcher, name, &path));
+    }
     // The launcher leaves out what the program doesn't need.
     let Some(grant) = share_file(&path, CHANGE) else {
         return set_errno(Failure::NotFound as i32);
@@ -1979,12 +2123,7 @@ unsafe extern "C" fn launch_with_file(name: *const c_char, path: *const c_char) 
     let file = path.get().rsplit(|&byte| byte == b'/').next();
     let result = launcher::open_file(launcher, name, grant, file.unwrap_or_default());
     let _ = delete(grant.0);
-    match result {
-        Ok(Answer::Started) => 0,
-        Ok(Answer::Unknown) => set_errno(Failure::NotFound as i32),
-        Ok(Answer::TakesNoFile) => set_errno(ENOTSUP),
-        _ => set_errno(Failure::TryAgain as i32),
-    }
+    started(result)
 }
 
 /// # Safety
@@ -2011,12 +2150,7 @@ unsafe extern "C" fn launch_in_directory(name: *const c_char, path: *const c_cha
         Err(why) => return set_errno(why as i32),
     }
     let path = [b"/", path.get()].concat();
-    match launcher::open_in(launcher, name, &path) {
-        Ok(Answer::Started) => 0,
-        Ok(Answer::Unknown) => set_errno(Failure::NotFound as i32),
-        Ok(Answer::TakesNoFile) => set_errno(ENOTSUP),
-        _ => set_errno(Failure::TryAgain as i32),
-    }
+    started(launcher::open_in(launcher, name, &path))
 }
 
 /// # Safety

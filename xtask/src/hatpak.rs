@@ -1,6 +1,6 @@
 //! Makes `.hatpak` files, and repositories with them. `user/hatpak/core` says what is in both.
 
-use crate::{Entry, Result, entries, kde, keys, lxqt, now_number, programs, root};
+use crate::{Entry, Result, doom, entries, kde, keys, lxqt, now_number, programs, root};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use hatpak_core::{
     About, BLOCK, CONTENTS, Item, LIST, List, NEEDS, SIGNATURE, Signed, header, to_hex,
@@ -394,6 +394,7 @@ const TITLE: &str = "Programs for Minux";
 /// one needs a new version.
 fn missing(directory: &Path) -> Result<Vec<(&'static str, String)>> {
     let all = programs::hatpaks().chain(kde::programs::hatpaks());
+    let all = all.chain([doom::about()]);
     let mut all = all.collect::<Result<Vec<_>>>()?;
     all.retain(|(name, version)| !directory.join(format!("{name}-{version}.hatpak")).exists());
     Ok(all)
@@ -485,6 +486,9 @@ pub fn publish(
 
 /// What goes into the `.hatpak` of one of our own programs.
 fn built(name: &str) -> Result<Vec<Entry>> {
+    if name == "doom" {
+        return doom::hatpak();
+    }
     match kde::programs::hatpak(name)? {
         Some(files) => Ok(files),
         None => lxqt::hatpak(name),

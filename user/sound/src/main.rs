@@ -2,7 +2,8 @@
 //! the driver of the sound card. The driver calls this service and never the other way
 //! round, so this goes on while init restarts it.
 //!
-//! Init and the shell decide who may play. There is no way to listen to anything. A
+//! It also decides how loud everything and each program is. Init and the shell decide who may
+//! play, and init who may change the volume. There is no way to listen to anything. A
 //! program can't hold up the others: one that is too slow is silent for a moment.
 
 #![no_std]
@@ -19,11 +20,12 @@ use rt::{
     reply_with,
     service::{self, CALLS, DRIVER, EXTRAS},
     sound::{
-        AT_ONCE, BUFFER, BUSY, CONNECT, MAY_PLAY, NO_CARD, NOT_YET, OK, PLAY, REFUSED, TAKE_BACK,
+        AT_ONCE, BUFFER, BUSY, CHANGE, CONNECT, EVERYTHING, LOOK, MAY_CHANGE, MAY_PLAY, NAME,
+        NO_CARD, NOT_YET, OK, PLAY, REFUSED, TAKE_BACK,
     },
     soundcard::{self, Card, PERIOD},
 };
-use sound_core::Mixer;
+use sound_core::{LOUDEST, Mixer, Volume};
 
 rt::entry!(main);
 
@@ -59,6 +61,9 @@ fn main(_: usize) -> u64 {
     }
 }
 
+// Otherwise, whoever may do one of these could do another one too.
+const _: () = assert!(DRIVER != MAY_PLAY && DRIVER != MAY_CHANGE && MAY_PLAY != MAY_CHANGE);
+
 /// Whether there is something to play sound with.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -76,6 +81,8 @@ enum State {
 
 struct Service {
     mixer: &'static mut Mixer<MAX_PROGRAMS>,
+    /// How loud everything is.
+    volume: Volume,
     programs: Programs,
     card: Card,
     state: State,
@@ -92,6 +99,7 @@ fn run() -> Result<(), Error> {
 
     let mut service = Service {
         mixer,
+        volume: Volume::DEFAULT,
         programs: Programs::new()?,
         // SAFETY: nothing else uses these addresses.
         card: unsafe { Card::new(SPACE, MEMORY, CARD_START) }?,
@@ -211,6 +219,47 @@ impl Service {
         Ok(Some((answer, send)))
     }
 
+    /// For whoever may change how loud everything is. Returns nothing if there is no such thing.
+    fn on_control(&mut self, Message { label, words }: Message) -> Option<Message> {
+        let mut answer = Message {
+            label: OK,
+            ..Message::default()
+        };
+        match label {
+            LOOK if self.state == State::Missing => answer.label = NO_CARD,
+            LOOK => {
+                let found = match words[0].checked_sub(1) {
+                    None => Some((EVERYTHING, self.volume)),
+                    Some(place) => self.programs.look(usize::try_from(place).ok()?)?,
+                };
+                if let Some((number, volume)) = found {
+                    answer.words[..3].copy_from_slice(&[
+                        number,
+                        volume.level.into(),
+                        volume.muted.into(),
+                    ]);
+                }
+                answer.words[3] = self.programs.changes;
+            }
+            NAME => answer.words = self.programs.name(words[0])?,
+            CHANGE => {
+                let volume = Volume {
+                    level: words[1].min(LOUDEST.into()) as u32,
+                    muted: words[2] != 0,
+                };
+                if words[0] == EVERYTHING {
+                    self.volume = volume;
+                    self.mixer.set_volume(volume);
+                    self.programs.changes += 1;
+                } else {
+                    self.programs.set_volume(self.mixer, words[0], volume)?;
+                }
+            }
+            _ => return None,
+        }
+        Some(answer)
+    }
+
     fn answer(&mut self, request: &Received) -> Result<(), Error> {
         let Received {
             badge,
@@ -234,7 +283,7 @@ impl Service {
                 answer.label = NOT_YET;
             } else if let Some(notification) = unused.take() {
                 let notification = Notification(notification);
-                match self.programs.connect(self.mixer, notification)? {
+                match self.programs.connect(self.mixer, notification, words)? {
                     Some(connection) => {
                         answer.label = OK;
                         send = Some((connection, rights::SEND));
@@ -242,6 +291,10 @@ impl Service {
                     }
                     None => answer.label = BUSY,
                 }
+            }
+        } else if badge == MAY_CHANGE {
+            if let Some(result) = self.on_control(request.message) {
+                answer = result;
             }
         } else if is_connection(badge)
             && let Some(program) = self.programs.find(badge)

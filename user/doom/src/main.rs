@@ -1,8 +1,8 @@
 //! Doom, in a window. The game itself is C code in `source/`, unchanged. This
 //! gives it a screen, a keyboard and a clock.
 //!
-//! `doom.needs` says what it gets from the shell. That includes the directory
-//! with the levels, pictures and so on, and one for saved games.
+//! It's a `.hatpak`, so it finds the levels, pictures and so on in `/app`, and has a directory
+//! of its own for saved games. `doom.needs` says what else it gets.
 
 #![no_std]
 #![no_main]
@@ -29,12 +29,11 @@ rt::entry!(main);
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 400;
 
-/// More can follow. How much memory Doom manages itself, in megabytes, is one of
-/// them.
+/// How much memory Doom manages itself, in megabytes, is one of them. More can follow.
 const ARGUMENTS: [&CStr; 6] = [
     c"doom",
     c"-iwad",
-    c"/usr/share/doom/freedoom1.wad",
+    c"/app/share/doom/freedoom1.wad",
     c"-mb",
     c"16",
     c"-nogui",
@@ -163,10 +162,9 @@ fn start() -> Result<(), Error> {
     unsafe { *GAME.0.get() = Some(new) };
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(space, memory, print) }?;
-    // Doom keeps saved games and settings where it starts. The other directory that it
-    // has is only to read.
-    let mut own = start::page().capabilities().map(|(name, _)| name);
-    if let Some(own) = own.find(|name| name.ends_with("/.doom")) {
+    // Doom keeps saved games and settings where it starts. A `.hatpak` has a directory for
+    // that as its home.
+    if let Some(own) = start::variable("HOME") {
         let mut path = [0; 256];
         let place = path.get_mut(..own.len()).filter(|_| own.len() < 256);
         place.ok_or(Error::TooLong)?.copy_from_slice(own.as_bytes());
