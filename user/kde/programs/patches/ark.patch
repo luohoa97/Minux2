@@ -1,0 +1,330 @@
+--- a/kerfuffle/createdialog.cpp
++++ b/kerfuffle/createdialog.cpp
+@@ -10,6 +10,7 @@
+ #include "createdialog.h"
+ #include "archiveformat.h"
+ #include "ark_debug.h"
++#include "minuxpicker.h"
+ #include "mimetypes.h"
+ #include "ui_createdialog.h"
+ 
+@@ -61,7 +62,16 @@
+     }
+ 
+     connect(m_ui->filenameLineEdit, &QLineEdit::textChanged, this, &CreateDialog::slotFileNameEdited);
+-    connect(m_ui->buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
++    // The user picks the folder after this window.
++    m_ui->label->hide();
++    m_ui->destFolderUrlRequester->hide();
++    connect(m_ui->buttonBox, &QDialogButtonBox::accepted, this, [this] {
++        const QString folder = askMinux(this, minux_picker_open_directory);
++        if (!folder.isEmpty()) {
++            m_ui->destFolderUrlRequester->setUrl(QUrl::fromLocalFile(folder + QLatin1Char('/')));
++            accept();
++        }
++    });
+     connect(m_ui->buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
+     connect(this, &QDialog::accepted, this, &CreateDialog::slotUpdateDefaultMimeType);
+     connect(m_ui->mimeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &CreateDialog::slotUpdateWidgets);
+--- a/kerfuffle/extractiondialog.cpp
++++ b/kerfuffle/extractiondialog.cpp
+@@ -6,12 +6,11 @@
+ 
+ #include "extractiondialog.h"
+ #include "ark_debug.h"
++#include "minuxpicker.h"
+ #include "settings.h"
+ 
+-#include <KDirOperator>
+ #include <KLocalizedString>
+ #include <KMessageBox>
+-#include <KUrlComboBox>
+ #include <KWindowConfig>
+ 
+ #include <QDir>
+@@ -39,34 +38,20 @@
+ {
+     setWindowTitle(i18nc("@title:window", "Extract"));
+ 
+-    QHBoxLayout *hlayout = new QHBoxLayout();
+-    hlayout->setContentsMargins({});
+-    hlayout->setSpacing(0);
+-    setLayout(hlayout);
+-
+-    fileWidget = new KFileWidget(QUrl::fromLocalFile(QDir::homePath()), this);
+-    hlayout->addWidget(fileWidget);
+-
+-    fileWidget->setMode(KFile::Directory | KFile::LocalOnly | KFile::ExistingOnly);
+-    fileWidget->setOperationMode(KFileWidget::Saving);
+-
+-    // This signal is emitted e.g. when the user presses Return while in the location bar.
+-    connect(fileWidget, &KFileWidget::accepted, this, &ExtractionDialog::slotAccepted);
+-    connect(fileWidget->okButton(), &QPushButton::clicked, fileWidget, &KFileWidget::slotOk);
+-
+-    fileWidget->okButton()->setText(i18n("Extract"));
+-    fileWidget->okButton()->show();
+-
+-    fileWidget->cancelButton()->show();
+-    connect(fileWidget->cancelButton(), &QPushButton::clicked, this, &QDialog::reject);
+-
+-    auto horizontalSeparator = new QFrame(this);
+-    horizontalSeparator->setFrameStyle(QFrame::VLine);
+-    horizontalSeparator->setMaximumWidth(1);
+-    hlayout->addWidget(horizontalSeparator);
++    auto layout = new QVBoxLayout(this);
+ 
+     m_ui = new ExtractionDialogUI(this);
+-    hlayout->addWidget(m_ui);
++    layout->addWidget(m_ui);
++
++    // The user picks the folder after this window, see slotAccepted.
++    m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
++    m_buttons->button(QDialogButtonBox::Ok)->setText(i18n("Extract"));
++    connect(m_buttons, &QDialogButtonBox::accepted, this, &ExtractionDialog::slotAccepted);
++    connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
++    layout->addWidget(m_buttons);
++
++    // Dolphin can't find the folder at the path that it has here.
++    m_ui->openFolderCheckBox->hide();
+ 
+     m_ui->iconLabel->setPixmap(QIcon::fromTheme(QStringLiteral("archive-extract")).pixmap(48));
+ 
+@@ -93,9 +78,11 @@
+         }
+     }
+ 
+-    fileWidget->accept();
+-    // We extract to selectedUrl().
+-    const auto destinationPath = fileWidget->selectedUrl().toLocalFile();
++    const QString destinationPath = askMinux(this, minux_picker_open_directory);
++    if (destinationPath.isEmpty()) {
++        return;
++    }
++    m_folder = QUrl::fromLocalFile(destinationPath);
+     if (extract || m_extractSingleFolder) {
+         // Handle existing subfolder for both cases:
+         // 1. extracting to subfolder (when archive has many top-level-entries)
+@@ -186,7 +173,7 @@
+ void ExtractionDialog::setBusyGui()
+ {
+     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
+-    fileWidget->setEnabled(false);
++    m_buttons->setEnabled(false);
+     m_ui->setEnabled(false);
+     // TODO: tell the user why the dialog is busy (e.g. "archive is being loaded").
+ }
+@@ -194,7 +181,7 @@
+ void ExtractionDialog::setReadyGui()
+ {
+     QApplication::restoreOverrideCursor();
+-    fileWidget->setEnabled(true);
++    m_buttons->setEnabled(true);
+     m_ui->setEnabled(true);
+ }
+ 
+@@ -262,7 +249,7 @@
+ 
+ bool ExtractionDialog::openDestinationAfterExtraction() const
+ {
+-    return m_ui->openFolderCheckBox->isChecked();
++    return false;
+ }
+ 
+ bool ExtractionDialog::closeAfterExtraction() const
+@@ -272,7 +259,7 @@
+ 
+ QUrl ExtractionDialog::destinationDirectory() const
+ {
+-    QUrl finalDestination = fileWidget->selectedUrl();
++    QUrl finalDestination = m_folder;
+     if (extractToSubfolder()) {
+         finalDestination.setPath(QDir(finalDestination.path()).filePath(subfolder()));
+     }
+@@ -291,9 +278,9 @@
+     KWindowConfig::saveWindowSize(windowHandle(), group, KConfigBase::Persistent);
+ }
+ 
+-void ExtractionDialog::setCurrentUrl(const QUrl &url)
++void ExtractionDialog::setCurrentUrl(const QUrl &)
+ {
+-    fileWidget->setUrl(url);
++    // The picker starts where the user was last.
+ }
+ 
+ void ExtractionDialog::restoreWindowSize()
+--- a/kerfuffle/extractiondialog.h
++++ b/kerfuffle/extractiondialog.h
+@@ -13,7 +13,7 @@
+ #include <QDialog>
+ #include <QUrl>
+ 
+-#include <KFileWidget>
++#include <QDialogButtonBox>
+ 
+ namespace Kerfuffle
+ {
+@@ -57,7 +57,9 @@
+     void loadSettings();
+ 
+     class ExtractionDialogUI *m_ui;
+-    KFileWidget *fileWidget = nullptr;
++    QDialogButtonBox *m_buttons = nullptr;
++    // What the user picked in Minux's file picker.
++    QUrl m_folder;
+ 
+     // we need user confirmation before extracting (if target folder exists)
+     // so keep safely this flag 'true' by default (will be cleared when not needed)
+--- /dev/null
++++ b/kerfuffle/minuxpicker.h
+@@ -0,0 +1,58 @@
++// On Minux, a program doesn't have the user's directories, so KFileWidget has nothing to show.
++// Minux's file picker shows KDE's window, and this program gets what the user picked there.
++
++#pragma once
++
++#include <QEventLoop>
++#include <QPointer>
++#include <QTimer>
++#include <QWidget>
++
++#include <cerrno>
++#include <climits>
++
++#include <minux/picker.h>
++
++namespace Kerfuffle
++{
++// `open` is minux_picker_open or minux_picker_open_directory. Returns the path, or nothing if the
++// user doesn't want to.
++inline QString askMinux(QWidget *window, int (*open)())
++{
++    QPointer<QWidget> asking(window);
++    QString picked;
++    bool isOpen = false;
++    QEventLoop loop;
++    QTimer timer;
++    const auto look = [&] {
++        if (!asking) {
++            minux_picker_forget();
++            loop.quit();
++            return;
++        }
++        if (!isOpen) {
++            isOpen = open() == 0;
++            // Another program's window can be open.
++            if (!isOpen && errno != EBUSY) {
++                loop.quit();
++            }
++            return;
++        }
++        char path[PATH_MAX];
++        if (minux_picker_path(path, sizeof path) == 0) {
++            picked = QString::fromUtf8(path);
++        } else if (errno == EAGAIN) {
++            return;
++        }
++        loop.quit();
++    };
++    QObject::connect(&timer, &QTimer::timeout, &loop, look);
++    timer.start(50);
++    window->setEnabled(false);
++    loop.exec();
++    if (asking) {
++        window->setEnabled(true);
++    }
++    return picked;
++}
++}
+--- a/part/ark_part.rc
++++ b/part/ark_part.rc
+@@ -1,10 +1,11 @@
+ <!DOCTYPE gui SYSTEM "kpartgui.dtd">
+-<gui name="ark_part" version="25" translationDomain="ark">
++<gui name="ark_part" version="26" translationDomain="ark">
+ <MenuBar>
+ 	<Menu name="archive">
+ 		<text>&amp;Archive</text>
+ 		<Action name="ark_file_save_as" group="file_save"/>
+ 		<Action name="add" group="archive_edit"/>
++		<Action name="add_folder" group="archive_edit"/>
+ 		<Action name="edit_comment" group="archive_edit"/>
+ 		<Action name="extract_all" group="archive_extract"/>
+ 		<Action name="edit_find" group="archive_props"/>
+@@ -56,6 +57,7 @@
+ 	<Action name="edit_paste"/>
+ 	<Separator/>
+ 	<Action name="add"/>
++	<Action name="add_folder"/>
+ </Menu>
+ <ActionProperties scheme="Default">
+ 	<Action priority="0" name="show-infopanel"/>
+--- a/part/part.cpp
++++ b/part/part.cpp
+@@ -8,7 +8,7 @@
+ */
+ 
+ #include "part.h"
+-#include "adddialog.h"
++#include "minuxpicker.h"
+ #include "archiveformat.h"
+ #include "archivemodel.h"
+ #include "archivesortfiltermodel.h"
+@@ -406,6 +406,13 @@
+     actionCollection()->setDefaultShortcut(m_addFilesAction, Qt::ALT | Qt::Key_A);
+     connect(m_addFilesAction, &QAction::triggered, this, QOverload<>::of(&Part::slotAddFiles));
+ 
++    // The file picker shows either files or folders.
++    QAction *addFolder = actionCollection()->addAction(QStringLiteral("add_folder"));
++    addFolder->setIcon(QIcon::fromTheme(QStringLiteral("archive-insert-directory")));
++    addFolder->setText(i18n("Add F&older…"));
++    connect(addFolder, &QAction::triggered, this, QOverload<>::of(&Part::slotAddFiles));
++    connect(m_addFilesAction, &QAction::enabledChanged, addFolder, &QAction::setEnabled);
++
+     m_renameFileAction = KStandardAction::renameFile(m_view, &ArchiveView::renameSelectedEntry, actionCollection());
+ 
+     m_deleteFilesAction = KStandardAction::deleteFile(this, &Part::slotDeleteFiles, actionCollection());
+@@ -1368,38 +1375,20 @@
+ {
+     readCompressionOptions();
+ 
+-    QString dialogTitle = i18nc("@title:window", "Add Files");
+     const Archive::Entry *destination = nullptr;
+     if (m_view->selectionModel()->selectedRows().count() == 1) {
+         destination = m_model->entryForIndex(m_filterModel->mapToSource(m_view->selectionModel()->currentIndex()));
+-        if (destination->isDir()) {
+-            dialogTitle = i18nc("@title:window", "Add Files to %1", destination->fullPath());
+-        } else {
++        if (!destination->isDir()) {
+             destination = nullptr;
+         }
+     }
+ 
+-    qCDebug(ARK_LOG) << "Opening AddDialog with opts:" << m_compressionOptions;
+-
+-    // #264819: passing widget() as the parent will not work as expected.
+-    //          KFileDialog will create a KFileWidget, which runs an internal
+-    //          event loop to stat the given directory. This, in turn, leads to
+-    //          events being delivered to widget(), which is a QSplitter, which
+-    //          in turn reimplements childEvent() and will end up calling
+-    //          QWidget::show() on the KFileDialog (thus showing it in a
+-    //          non-modal state).
+-    //          When KFileDialog::exec() is called, the widget is already shown
+-    //          and nothing happens.
+-
+-    QPointer<AddDialog> dlg = new AddDialog(widget(), dialogTitle, m_lastUsedAddPath, m_model->archive()->mimeType(), m_compressionOptions);
+-
+-    if (dlg->exec() == QDialog::Accepted) {
+-        qCDebug(ARK_LOG) << "Selected files:" << dlg->selectedFiles();
+-        qCDebug(ARK_LOG) << "Options:" << dlg->compressionOptions();
+-        m_compressionOptions = dlg->compressionOptions();
+-        slotAddFiles(dlg->selectedFiles(), destination, QString());
++    // One at a time, from Minux's file picker.
++    const bool isFolder = sender() && sender()->objectName() == QLatin1String("add_folder");
++    const QString picked = askMinux(widget(), isFolder ? minux_picker_open_directory : minux_picker_open);
++    if (!picked.isEmpty()) {
++        slotAddFiles({picked}, destination, QString());
+     }
+-    delete dlg;
+ }
+ 
+ void Part::slotCutFiles()

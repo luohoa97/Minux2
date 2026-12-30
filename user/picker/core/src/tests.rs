@@ -217,6 +217,21 @@ fn asks_again_for_another_file() {
     assert!(!dialog.asks_to_replace() && !dialog.message().is_empty());
 }
 
+#[test]
+fn picks_a_directory() {
+    let mut dialog = Dialog::to_open_directory("ark".into(), "");
+    let item = |name: &str, is_directory| Item {
+        name: name.into(),
+        is_directory,
+    };
+    dialog.show([item("a.txt", false), item("Photos", true)].into());
+    assert_eq!(dialog.file(), None, "not all of the user's own one");
+    assert!(!dialog.choose(1));
+    assert_eq!(dialog.name.text(), "", "a file is nothing to pick");
+    assert!(dialog.choose(0));
+    assert_eq!(dialog.file().as_deref(), Some("Photos"));
+}
+
 mod desktop {
     use super::*;
     use crate::desktop::{NAME, Outcome, read, show};
@@ -237,6 +252,13 @@ mod desktop {
             .dictionary(|key, kind, mut value| {
                 let value = match kind {
                     "s" => value.string().unwrap(),
+                    "b" => {
+                        if value.u32().unwrap() == 1 {
+                            "yes"
+                        } else {
+                            "no"
+                        }
+                    }
                     "ay" => str::from_utf8(value.bytes().unwrap()).unwrap(),
                     other => panic!("{other}"),
                 };
@@ -278,6 +300,10 @@ mod desktop {
     }
 
     fn answer(code: u32, uris: &[&str]) -> Outcome {
+        answer_for(code, uris, false)
+    }
+
+    fn answer_for(code: u32, uris: &[&str], is_directory: bool) -> Outcome {
         let uris = uris.iter().map(|uri| Value::text(uri)).collect();
         let results = [
             ("writable", Value::Bool(true)),
@@ -287,7 +313,7 @@ mod desktop {
         let answer = Message::new(Kind::Return)
             .with_number(code)
             .with(&Value::List("{sv}", results.into()));
-        read(&answer, HOME)
+        read(&answer, HOME, is_directory)
     }
 
     #[test]
@@ -322,18 +348,47 @@ mod desktop {
     }
 
     #[test]
+    fn asks_for_a_directory() {
+        let dialog = Dialog::to_open_directory("ark".into(), "Documents");
+        let call = show(&dialog, HOME, 1);
+        let call = Message::read(&call.write()).unwrap();
+        assert_eq!(call.member.as_deref(), Some("OpenFile"));
+        assert_eq!(call.text(3), Some(("ark wants to use a folder", false)));
+        let folder = option("current_folder", "/var/home/me/Documents\0");
+        assert_eq!(options(&call), [folder, option("directory", "yes")]);
+
+        for uri in ["file:///var/home/me/D/two", "file:///var/home/me/D/two/"] {
+            assert_eq!(answer_for(0, &[uri], true), Outcome::Picked("D/two".into()));
+        }
+        for uri in [
+            "file:///var/home/me",
+            "file:///var/home/me/",
+            "file:///var/home/me/.config",
+            "file:///var/home/me/.config/fish/",
+            "file:///var/home/me/D//",
+            "file:///var/home/me/..",
+            "file:///usr",
+        ] {
+            assert_eq!(answer_for(0, &[uri], true), Outcome::Elsewhere, "{uri}");
+        }
+    }
+
+    #[test]
     fn hears_a_no() {
         assert_eq!(answer(1, &[]), Outcome::Cancelled);
         assert_eq!(answer(2, &["file:///var/home/me/a"]), Outcome::Failed);
         assert_eq!(answer(0, &[]), Outcome::Failed);
-        assert_eq!(read(&Message::new(Kind::Return), HOME), Outcome::Failed);
+        assert_eq!(
+            read(&Message::new(Kind::Return), HOME, false),
+            Outcome::Failed
+        );
         for (name, outcome) in [
             ("ServiceUnknown", Outcome::NotThere),
             ("NoReply", Outcome::Failed),
         ] {
             let mut error = Message::new(Kind::Error);
             error.error = Some(["org.freedesktop.DBus.Error.", name].concat());
-            assert_eq!(read(&error, HOME), outcome);
+            assert_eq!(read(&error, HOME, false), outcome);
         }
     }
 }

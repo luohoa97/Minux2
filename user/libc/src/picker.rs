@@ -91,6 +91,16 @@ extern "C" fn minux_picker_open() -> i32 {
 
 /// See `minux/picker.h`.
 #[unsafe(no_mangle)]
+extern "C" fn minux_picker_open_directory() -> i32 {
+    let _lock = hold();
+    match get().and_then(|picker| Ok(picker.open_directory()?)) {
+        Ok(()) => 0,
+        Err(why) => fail(why),
+    }
+}
+
+/// See `minux/picker.h`.
+#[unsafe(no_mangle)]
 extern "C" fn minux_picker_answer() -> i32 {
     let _lock = hold();
     open_answer().unwrap_or_else(fail)

@@ -1,5 +1,5 @@
 //! The user's own directory. Nothing here goes to other programs but grants of single
-//! files.
+//! files, or of a directory that the user picked for one.
 
 use abi::rights;
 use alloc::{vec, vec::Vec};
@@ -97,13 +97,23 @@ impl Home {
     /// Returns a grant of a file that is there, to read it, and to write if that's possible
     /// and wanted.
     pub fn open_file(&mut self, path: &str, only_read: bool) -> Result<Endpoint, Failure> {
+        self.open(path, only_read, 0)
+    }
+
+    /// The same for a directory and everything in it.
+    pub fn open_directory(&mut self, path: &str, only_read: bool) -> Result<Endpoint, Failure> {
+        self.open(path, only_read, flags::DIRECTORY)
+    }
+
+    fn open(&mut self, path: &str, only_read: bool, kind: u32) -> Result<Endpoint, Failure> {
         let both = (flags::READ | flags::WRITE, rights::READ | rights::WRITE);
         let read = (flags::READ, rights::READ);
         let (how, rights) = if only_read { read } else { both };
-        let (open, rights) = match self.files.open(self.top, path.as_bytes(), how) {
-            Err(Failure::NotAllowed) if !only_read => {
-                (self.files.open(self.top, path.as_bytes(), read.0)?, read.1)
-            }
+        let (open, rights) = match self.files.open(self.top, path.as_bytes(), how | kind) {
+            Err(Failure::NotAllowed) if !only_read => (
+                self.files.open(self.top, path.as_bytes(), read.0 | kind)?,
+                read.1,
+            ),
             other => (other?, rights),
         };
         let grant = self.files.share(open, rights);
