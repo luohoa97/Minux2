@@ -692,7 +692,8 @@ clang --config=$etc/x86_64-unknown-minux.cfg main.c -o main -Wl,-Bdynamic -L. -l
 - Code and what gets filled in at the start are read-only once a library runs. C++ exceptions, thread-local variables and classes work across libraries.
 - A library stays until the program ends, also after `dlclose`. Not there: symbol versions, `IFUNC`, and `LD_PRELOAD`.
 - The code of a library in `/usr` is in memory once, however many programs use it. The file service has it, and programs can only read and run it. What a library changes, each program has for itself. A distro with its own service list needs `use memory memory` and, as the last extra, `pool` for the service `files`. Otherwise, and for libraries outside `/usr`, each program has its own copy.
-- What boots with the kernel, and all desktops for now, have everything built in. CMake and Meson don't build shared libraries for Minux yet.
+- KDE's programs share one, `/usr/lib/libkde.so`, with the parts of Qt and of KDE's libraries that they use. CMake still builds all of it as static libraries, and `cargo xtask` puts them together when it links a [finished build](#finished-builds), see `xtask/src/bundle.rs`. So it only fits the programs beside it. If you compile KDE yourself, each program has its own copy.
+- What boots with the kernel, and the other desktops, have everything built in. CMake and Meson don't build shared libraries for Minux yet.
 
 `cargo xtask test libraries` builds and runs the two in `user/libc/test/libraries`.
 

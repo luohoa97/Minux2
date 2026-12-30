@@ -5,6 +5,7 @@ picker
 launcher
 directory /usr/share
 directory /usr/bin
+directory /usr/lib read
 directory /etc/xdg
 directory /etc/fonts
 # It's the file manager. That doesn't cover hidden files, so there are lines for what it needs

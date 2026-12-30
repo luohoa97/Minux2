@@ -14,7 +14,7 @@
 //!
 //! Tools for this computer aren't in there: only building needs them.
 
-use crate::{Result, check, clang, entries, fish::output, gtk, kde, keys, lxqt, qt, root};
+use crate::{Result, bundle, check, clang, entries, fish::output, gtk, kde, keys, lxqt, qt, root};
 use build_c::{
     clang::{LLVM_VERSION, RELEASE, VARIABLE, tool},
     headers,
@@ -199,7 +199,7 @@ pub fn get(group: &Group, build: impl FnOnce() -> Result<PathBuf>) -> Result<Pat
     if place.exists() || download(group, &name, &all)? {
         let headers = libc_headers(&sysroot)?;
         remember(&place, &Near { name, headers })?;
-        link(&place, &sysroot)?;
+        link(group, &place, &sysroot)?;
         return Ok(place);
     }
     if let Some(near) = near(group, &sysroot, &all)? {
@@ -211,7 +211,7 @@ pub fn get(group: &Group, build: impl FnOnce() -> Result<PathBuf>) -> Result<Pat
                 group.title
             );
             remember(&place, &near)?;
-            link(&place, &sysroot)?;
+            link(group, &place, &sysroot)?;
             return Ok(place);
         }
     }
@@ -276,7 +276,7 @@ fn last(group: &Group, sysroot: &Path, all: &Path) -> Result<PathBuf> {
          Everything else is from here."
     );
     remember(&place, &near)?;
-    link(&place, sysroot)?;
+    link(group, &place, sysroot)?;
     if group.name == KDE.name {
         stand_in(&place)?;
     }
@@ -822,7 +822,7 @@ fn hash_file(path: &Path) -> Result<[u8; 32]> {
 const LIST: &str = "links/list";
 
 /// Links the programs with Minux's own libraries, unless that's done.
-fn link(place: &Path, sysroot: &Path) -> Result<()> {
+fn link(group: &Group, place: &Path, sysroot: &Path) -> Result<()> {
     // The arguments call it that.
     let here = place.join("sysroot");
     if fs::read_link(&here).ok().as_deref() != Some(sysroot) {
@@ -836,10 +836,19 @@ fn link(place: &Path, sysroot: &Path) -> Result<()> {
         newest = newest.max(entry?.metadata()?.modified()?);
     }
     let list = fs::read_to_string(place.join(LIST))?;
-    for line in list.lines() {
-        let (name, path) = line
-            .split_once(' ')
-            .ok_or("the list of programs is wrong")?;
+    let programs: Vec<_> = list
+        .lines()
+        .map(|line| line.split_once(' ').ok_or("the list of programs is wrong"))
+        .collect::<std::result::Result<_, _>>()?;
+    let links: Vec<_> = programs
+        .iter()
+        .map(|(name, _)| place.join("links").join(name))
+        .collect();
+    let has_library = group.name == KDE.name && bundle::link(place, &links)?;
+    if has_library {
+        newest = newest.max(fs::metadata(place.join(bundle::LIBRARY))?.modified()?);
+    }
+    for (name, path) in programs {
         let program = place.join(path);
         let is_new =
             |path: &Path| Ok::<_, std::io::Error>(fs::metadata(path)?.modified()? > newest);
@@ -855,7 +864,11 @@ fn link(place: &Path, sysroot: &Path) -> Result<()> {
         check(
             Command::new(tool("ld.lld"))
                 .current_dir(place)
-                .arg(format!("@links/{name}"))
+                .arg(if has_library {
+                    format!("@{}", bundle::arguments(name))
+                } else {
+                    format!("@links/{name}")
+                })
                 .arg("-o")
                 .arg(&new),
         )?;
@@ -909,7 +922,7 @@ pub fn pack(group: &Group, directory: &Path) -> Result<PathBuf> {
     fs::write(place.join("SOURCES"), sources()?)?;
 
     // Others must get the same programs as this computer.
-    link(&place, &sysroot)?;
+    link(group, &place, &sysroot)?;
     for (path, _) in &contents.programs {
         let (ours, theirs) = (contents.place.join(path), place.join(path));
         if hash_file(&ours)? != hash_file(&theirs)? {
