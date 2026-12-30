@@ -57,6 +57,29 @@ pub const TAKE: u64 = 8;
 /// that until the program [takes](TAKE) it.
 pub const ASK_FOR: u64 = 9;
 
+// For what people drag from one window to another. The program that they drag from gives the
+// picker its own grants of the files after they let go, and gets a key. That goes to the other
+// program with the rest of what is dragged, and there it's good for the files, once.
+
+/// Adds to the path of the next file to [give](GIVE). Like [`SUGGEST`].
+pub const GIVE_PATH: u64 = 10;
+/// Takes a grant of the file or directory whose path was said, if it's really that one and in
+/// the user's own directory. The path can also be one that this program got for a picked file.
+pub const GIVE: u64 = 11;
+/// Returns the key for everything that this program gave since the last one.
+pub const FINISH: u64 = 12;
+/// The words are the key. Returns how many files there are.
+pub const RECEIVE: u64 = 13;
+/// Returns a part of the next received file's path, from the byte in the first word on. After
+/// the end there are zeros.
+pub const NEXT_PATH: u64 = 14;
+/// Returns the grant of the next received file, with at most the rights of the program that gave
+/// it.
+pub const NEXT: u64 = 15;
+
+/// How many files go into one drag. A program can't have many more open.
+pub const MAX_GIVEN: usize = 64;
+
 pub const ONLY_READS: u64 = 1;
 /// The program can also read the file, for as long as it runs.
 pub const AND_READ: u64 = 1;
@@ -192,10 +215,57 @@ impl Picker {
 
     fn suggest(self, name: &[u8]) -> Result<(), Failure> {
         self.forget()?;
-        for part in name[..name.len().min(MAX_SUGGESTION)].chunks(SHORT) {
-            self.call(SUGGEST | (part.len() as u64) << 32, words(part))?;
+        self.say(SUGGEST, &name[..name.len().min(MAX_SUGGESTION)])
+    }
+
+    fn say(self, label: u64, text: &[u8]) -> Result<(), Failure> {
+        for part in text.chunks(SHORT) {
+            self.call(label | (part.len() as u64) << 32, words(part))?;
         }
         Ok(())
+    }
+
+    /// Gives a file for another program, see [`GIVE`]. The grant needs the right to be handed on,
+    /// and stays with the caller.
+    pub fn give(self, path: &[u8], grant: Endpoint) -> Result<(), Failure> {
+        self.say(GIVE_PATH, path)?;
+        let request = Message {
+            label: GIVE,
+            words: [0; 4],
+        };
+        let extra = Extra {
+            send: Some((grant.0, rights::SEND)),
+            accept: false,
+        };
+        check(self.0.call_with(request, extra)?.message)
+    }
+
+    /// Returns the key for what this program gave.
+    pub fn finish(self) -> Result<[u64; 4], Failure> {
+        let reply = self.0.call(Message {
+            label: FINISH,
+            words: [0; 4],
+        })?;
+        check(reply)?;
+        Ok(reply.words)
+    }
+
+    /// Trades a key for the files. Returns how many there are to [take](Self::next).
+    pub fn receive(self, key: [u64; 4]) -> Result<u64, Failure> {
+        let reply = self.0.call(Message {
+            label: RECEIVE,
+            words: key,
+        })?;
+        check(reply)?;
+        Ok(reply.words[0])
+    }
+
+    /// Writes the next received file's path to the start of `to`, and returns its length and the
+    /// grant.
+    pub fn next(self, to: &mut [u8]) -> Result<(usize, Endpoint), Failure> {
+        let length = self.text(NEXT_PATH, 0, to)?;
+        let (grant, _) = self.call_for_grant(NEXT, 0)?;
+        Ok((length, grant.ok_or(Failure::Refused)?))
     }
 
     /// Asks which file to open.
@@ -255,10 +325,14 @@ impl Picker {
 
     /// The same for the file with this number.
     pub fn name_of(self, number: u64, to: &mut [u8]) -> Result<usize, Failure> {
+        self.text(NAME, number, to)
+    }
+
+    fn text(self, label: u64, number: u64, to: &mut [u8]) -> Result<usize, Failure> {
         let mut length = 0;
         for part in to.chunks_mut(SHORT) {
             let reply = self.0.call(Message {
-                label: NAME,
+                label,
                 words: [length as u64, number, 0, 0],
             })?;
             check(reply)?;

@@ -800,6 +800,7 @@ const TESTS: &[Test] = &[
         options: "exit argument=61",
         output: &[
             "the guard page is next",
+            "segmentation fault: can't write",
             "init: ctests finished: Exited(139)",
         ],
         ..Test::DEFAULT
@@ -2617,7 +2618,9 @@ const TESTS: &[Test] = &[
             Log("init: launcher is ready"),
             // The panel, and the start menu, which KWin puts above its button.
             Pixel(800, 770, 0xcf_dd_ea),
-            Point(31, 772),
+            // QEMU can also say how far the mouse moved, while it still has the absolute one.
+            Point(31, 700),
+            Move(0, 72),
             Button(true),
             Button(false),
             Pixel(600, 606, 0xdf_e6_ed),
@@ -2733,7 +2736,8 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
-    // Dolphin's "Open Terminal Here", in a directory other than the one where terminals start.
+    // Dolphin's "Open Terminal Here", in a directory other than the one where terminals start, and
+    // folders on the desktop.
     Test {
         name: "kde-terminal",
         options: WESTON_OPTIONS,
@@ -2760,6 +2764,25 @@ const TESTS: &[Test] = &[
             Konsole(133, 133, "> _"),
             Keys("p w d ret"),
             Konsole(133, 133, "\n/var/home/me/Desktop\n"),
+            // A double click on a folder on the desktop shows that one, and not the home.
+            Keys("m k d i r spc a semicolon spc e x i t ret"),
+            Log("launcher: konsole ended"),
+            Keys("ctrl-q"),
+            Log("launcher: dolphin ended"),
+            // Plasma looks for new files about once a second.
+            Pause(4000),
+            Point(57, 40),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Pixel(330, 110, 0xef_f0_f1),
+            Pixel(700, 400, 0xff_ff_ff),
+            Pause(3000),
+            Keys("shift-f4"),
+            Konsole(133, 133, "> _"),
+            Keys("p w d ret"),
+            Konsole(133, 133, "\n/var/home/me/Desktop/a\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2881,6 +2904,76 @@ const TESTS: &[Test] = &[
             Konsole(133, 139, "\n0\n"),
             Keys("l s spc dot l o c a l slash s t a t e ret"),
             Konsole(133, 139, "\nhome-icon-made\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // Dragging a file to a window gives that program this one file, and only once people let go
+    // there. Kate has no files of the user otherwise.
+    Test {
+        name: "kde-drop",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["kate"],
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The terminal, in the start menu below "System".
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xae_d5_eb),
+            Button(true),
+            Button(false),
+            Konsole(133, 133, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash k a t e dot h a t p a k ret",
+            ),
+            Konsole(133, 133, "Type kate to start it"),
+            Keys(
+                "e c h o spc t w o spc shift-dot spc shift-d e s k t o p slash 2 dot t x t semicolon spc c l e a r semicolon spc k a t e semicolon spc c a t spc shift-d e s k t o p slash 2 dot t x t ret",
+            ),
+            // The file on the desktop, and Kate's window in front of the terminal.
+            Pixel(57, 20, 0xf1_f1_f1),
+            Pixel(700, 137, 0xef_f0_f1),
+            Pause(3000),
+            // Straight to Kate: a window that the mouse rests on during a drag comes to the front.
+            Point(53, 40),
+            Pause(300),
+            Point(57, 40),
+            Pause(500),
+            Button(true),
+            Pause(400),
+            Point(65, 60),
+            Pause(200),
+            Point(80, 90),
+            Pause(200),
+            Point(590, 440),
+            Pause(500),
+            Point(600, 450),
+            Pause(1500),
+            Button(false),
+            // Its tab. Kate can change the file as well.
+            Pixel(450, 228, 0x3d_ae_e9),
+            Pause(1000),
+            Keys("o h spc ctrl-s"),
+            Pause(2000),
+            Keys("ctrl-q"),
+            Konsole(133, 133, "oh two"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -3839,7 +3932,7 @@ const TESTS: &[Test] = &[
             ),
             Serial("left 0\r\n"),
             Serial("\nnow\r\n"),
-            Type("hatpak remove --keep-data --delete-data hop; hatpak remove --keep-data hop\r"),
+            Type("hatpak remove --keep-data --delete-data hop; hatpak uninstall --keep-data hop\r"),
             Serial("choose one of --delete-data and --keep-data\r\n"),
             Serial("Removed hop\r\n"),
             Type("exit\r"),
@@ -4633,6 +4726,23 @@ const TESTS: &[Test] = &[
             Quit,
         ],
         ..Test::AS_RUN
+    },
+    // Init gets what the bootloader didn't load from `/usr`, and the others don't wait for what
+    // is missing there.
+    Test {
+        name: "programs-from-usr",
+        exit: 0,
+        services: Some(include_str!("../services/from-usr")),
+        output: &[
+            "init: files is ready",
+            "init: there is no gone in /usr/libexec or /usr/bin",
+            "init: gone can't start: Unreadable",
+            "init: started printenv",
+        ],
+        steps: &[Log("init: printenv finished"), Quit],
+        system: true,
+        disk: true,
+        ..Test::DEFAULT
     },
     Test {
         name: "missing-program",
@@ -5956,6 +6066,7 @@ const TESTS: &[Test] = &[
             Serial("CPU\x1b[m: "),
             Serial("Memory\x1b[m: "),
             Serial("Disk (/var/home/me)\x1b[m: "),
+            Serial(" - ext3"),
             Serial("\x1b]133;D;0"),
             // Without a terminal, it's plain text, and what it can't know isn't there.
             Type(
@@ -6614,7 +6725,7 @@ fn desktop(mode: &Mode, with: &[PathBuf]) -> Result<Distro> {
         text.extend(format!("PRETTY_NAME=\"Minux with {name}\"\n").as_bytes());
     }
     let mut system = system(LXQT, usr, None)?;
-    desktop.add_to_system(&mut system)?;
+    desktop.add_to_system(&mut system);
     system.boot.push((SERVICES.to_owned(), services.into()));
     if matches!(mode, Mode::Kde) {
         system.image = Some(KDE_IMAGE.to_owned());
@@ -7149,7 +7260,7 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         let trusted = test.trusts_fake.then(internet::authority);
         let mut system = system(test.own_programs(), usr, trusted)?;
         if let Some(desktop) = &desktop {
-            desktop.add_to_system(&mut system)?;
+            desktop.add_to_system(&mut system);
         }
         if let Some(services) = test.services {
             system.boot.push((SERVICES.to_owned(), services.into()));
@@ -8687,12 +8798,24 @@ fn add_missing(all: &mut Vec<Entry>, more: &[Entry]) {
     }
 }
 
-/// Everything that is part of Minux itself.
-fn system(own: &[&str], usr: Vec<Entry>, trusted: Option<&str>) -> Result<Distro> {
+/// Everything that is part of Minux itself. The bootloader is slow, so it only loads what works
+/// without files, and fish for when they don't. Init gets the other programs from `/usr`.
+fn system(own: &[&str], mut usr: Vec<Entry>, trusted: Option<&str>) -> Result<Distro> {
+    let (early, services): (Vec<_>, Vec<_>) = own.iter().partition(|name| **name == "fish");
+    usr.push(Entry {
+        path: "libexec".to_owned(),
+        contents: None,
+    });
+    for (name, path) in loaded(&services) {
+        usr.push(Entry {
+            path: format!("libexec/{name}"),
+            contents: Some(fs::read(path)?),
+        });
+    }
     let mut boot = Vec::new();
     let first = iter::once(&"kernel").chain(FIRST_PROGRAMS);
     let first = first.map(|name| (name.to_string(), built(name)));
-    for (name, path) in first.chain(loaded(own)) {
+    for (name, path) in first.chain(loaded(&early)) {
         boot.push((name, fs::read(path)?));
     }
     Ok(Distro {
@@ -8712,7 +8835,7 @@ fn built(name: &str) -> PathBuf {
     target.join("release").join(name)
 }
 
-/// The names and paths of the large programs that the bootloader loads for init.
+/// The names and paths of the large programs that init starts.
 fn loaded(own: &[&str]) -> Vec<(String, PathBuf)> {
     let all = own.iter();
     all.map(|name| ((*name).to_owned(), built(name))).collect()

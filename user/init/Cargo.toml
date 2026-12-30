@@ -12,6 +12,7 @@ bench = false
 
 [dependencies]
 abi = { path = "../../abi" }
+elf = { path = "../../elf" }
 rt = { path = "../rt" }
 acpi = { path = "acpi" }
 service-list = { path = "list" }

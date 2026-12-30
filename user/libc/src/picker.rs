@@ -36,7 +36,7 @@ impl From<picker::Failure> for Failure {
     }
 }
 
-fn get() -> Result<Picker, Failure> {
+pub(crate) fn get() -> Result<Picker, Failure> {
     // A terminal like Konsole has two. The first one is what its shells introduce others with,
     // and the last one is its own.
     let last = |wanted: &str| {

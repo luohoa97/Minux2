@@ -17,6 +17,7 @@ pub mod connections;
 mod descriptors;
 mod directories;
 mod downloads;
+mod drops;
 mod events;
 mod ffi;
 pub mod files;
@@ -55,7 +56,7 @@ pub mod text;
 pub mod threads;
 mod tls;
 pub mod vfork;
-
+mod volume;
 mod wants;
 
 pub use downloads::Identity;

@@ -13,14 +13,21 @@
 //! cause another one. So it has tables of its own.
 
 use crate::{
-    Local,
+    Local, descriptors,
     heap::{Memory, PAGE},
     lock::hold,
     posix::{EACCES, EEXIST, EINVAL, ENOMEM, ENOSYS, output, set_errno},
     threads,
 };
 use abi::{Error, FRAME_SIZE, access, kind};
-use core::{arch::naked_asm, cell::UnsafeCell, marker::PhantomData, ops::Range, ptr::null_mut};
+use core::{
+    arch::naked_asm,
+    cell::UnsafeCell,
+    fmt::{self, Write},
+    marker::PhantomData,
+    ops::Range,
+    ptr::null_mut,
+};
 use rt::{
     object::{delete, make, make_region, map, map_table, move_pages, protect, unmap_pages},
     pool::{Account, USABLE},
@@ -685,6 +692,7 @@ extern "C" fn on_fault() -> ! {
     naked_asm!(
         "sub rsp, 512",
         "fxsave64 [rsp]",
+        "mov rcx, rbp",
         "call {handle}",
         "fxrstor64 [rsp]",
         "mov rdi, rax",
@@ -696,20 +704,94 @@ extern "C" fn on_fault() -> ! {
     )
 }
 
-/// Returns what [`abi::FAULT_DONE`] wants.
-extern "C" fn handle(address: usize, error: u64) -> u64 {
-    if !is_here(address) {
-        return 1;
+/// Returns what [`abi::FAULT_DONE`] wants. The thread was at the instruction `at`, and
+/// `frame` is what it had in `rbp`.
+extern "C" fn handle(address: usize, error: u64, at: usize, frame: usize) -> u64 {
+    if is_here(address) && fill(address, error) {
+        return 0;
     }
+    report(address, error, at, frame);
+    1
+}
+
+/// Says where the program dies, so that someone can find the function. The program's file
+/// has the same addresses, since nothing moves it.
+fn report(address: usize, error: u64, at: usize, frame: usize) {
+    const MOST_CALLERS: usize = 24;
+    let what = match error {
+        error if error & 1 << 4 != 0 => "run",
+        error if error & 1 << 1 != 0 => "write",
+        _ => "read",
+    };
+    let mut line = Line::new();
+    let _ = writeln!(
+        line,
+        "segmentation fault: can't {what} {address:#x}, at {at:#x}"
+    );
+    line.print();
+    // This is a guess, because programs may use `rbp` for something else. A wrong one is
+    // another fault, which ends the thread right here, as this one would have.
+    let mut frame = frame;
+    for number in 0..MOST_CALLERS {
+        if frame < FRAME_SIZE as usize || !frame.is_multiple_of(align_of::<usize>()) {
+            break;
+        }
+        // SAFETY: only reads, and see above for what happens if nothing is there.
+        let [next, caller] = unsafe { (frame as *const [usize; 2]).read() };
+        let start = if number == 0 { "called from:" } else { "" };
+        let _ = write!(line, "{start} {caller:#x}");
+        if next <= frame {
+            break;
+        }
+        frame = next;
+    }
+    if line.length > 0 {
+        let _ = writeln!(line);
+        line.print();
+    }
+}
+
+/// Text for standard error. A program that dies may have a broken heap, so it's here.
+struct Line {
+    text: [u8; 512],
+    length: usize,
+}
+
+impl Line {
+    fn new() -> Self {
+        Self {
+            text: [0; 512],
+            length: 0,
+        }
+    }
+
+    fn print(&mut self) {
+        // SAFETY: the bytes are there.
+        unsafe { descriptors::write(2, self.text.as_ptr(), self.length) };
+        self.length = 0;
+    }
+}
+
+impl Write for Line {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let left = &mut self.text[self.length..];
+        let count = text.len().min(left.len());
+        left[..count].copy_from_slice(&text.as_bytes()[..count]);
+        self.length += count;
+        Ok(())
+    }
+}
+
+/// Returns whether the thread can go on.
+fn fill(address: usize, error: u64) -> bool {
     // The thread may have the lock already. That's fine, since whatever it does with it
     // here has nothing to do with this memory.
     let _lock = hold();
     match with(|lazy| lazy.fault(address, error)) {
-        Ok(true) => 0,
-        Ok(false) => 1,
+        Ok(done) => done,
         Err(_) => {
             output(b"out of memory: a page that it was promised isn't there\n");
-            1
+            false
         }
     }
 }

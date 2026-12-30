@@ -586,7 +586,7 @@ pub fn write_to(open: &Open, bytes: &[u8]) -> Result<usize, Failure> {
 /// # Safety
 /// `from` must have `length` bytes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn write(number: i32, from: *const u8, length: usize) -> isize {
+pub unsafe extern "C" fn write(number: i32, from: *const u8, length: usize) -> isize {
     let _lock = hold();
     let _changed = Changed::with(number);
     let bytes = match length {
@@ -962,6 +962,11 @@ unsafe extern "C" fn ioctl(number: i32, request: u64, argument: *mut c_void) -> 
             What::Pipe(end) if request == FIONREAD => {
                 // SAFETY: as above.
                 unsafe { argument.cast::<i32>().write(end.waiting() as i32) };
+                0
+            }
+            What::Socket(socket) if request == FIONREAD => {
+                // SAFETY: as above.
+                unsafe { argument.cast::<i32>().write(socket.waiting() as i32) };
                 0
             }
             // SAFETY: as above.

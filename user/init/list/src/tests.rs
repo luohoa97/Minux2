@@ -282,6 +282,8 @@ fn incomplete_services_are_found_too() {
     assert!(read(&LIST.replace("use files files", "use files files\ncalls files")).is_ok());
     fails("log\n", "gpu nobody\n", 24);
     assert!(read(&LIST.replace("use files files", "use files files\ngpu files")).is_ok());
+    fails("log\n", "volume nobody\n", 24);
+    assert!(read(&LIST.replace("use files files", "use files files\nvolume files")).is_ok());
     // So must a driver use its service.
     fails("log\n", "drives sound\n", 24);
     assert!(read(&LIST.replace("use files files", "use files files\ndrives files")).is_ok());

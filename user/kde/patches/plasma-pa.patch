@@ -1,0 +1,472 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 84d972b..2aee625 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -56,16 +56,12 @@ find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS
+     DBusAddons
+ )
+ 
++find_package(PlasmaActivities ${PROJECT_DEP_VERSION} REQUIRED)
+ find_package(Plasma ${PROJECT_DEP_VERSION} REQUIRED)
+ 
+ find_package(Canberra REQUIRED)
+ find_package(KF6PulseAudioQt 1.6.0 REQUIRED)
+ 
+-pkg_check_modules(LIBPULSE libpulse REQUIRED IMPORTED_TARGET)
+-pkg_check_modules(LIBPULSE_MAINLOOP libpulse-mainloop-glib REQUIRED IMPORTED_TARGET)
+-
+-pkg_check_modules(GIO gio-2.0 REQUIRED IMPORTED_TARGET)
+-
+ find_package(CanberraPulse)
+ set_package_properties(CanberraPulse PROPERTIES
+     DESCRIPTION "Pulseaudio backend for libcanberra"
+diff --git a/applet/KDEDProxy.qml b/applet/KDEDProxy.qml
+index 619f2d1..f61a250 100644
+--- a/applet/KDEDProxy.qml
++++ b/applet/KDEDProxy.qml
+@@ -7,17 +7,11 @@ import org.kde.plasma.private.volume
+ QtObject {
+     id: kded
+ 
+-    readonly property DBusInterface iface: DBusInterface {
+-        name: "org.kde.kded6"
+-        path: "/modules/audioshortcutsservice"
+-        iface: "org.kde.plasma.audioshortcuts"
+-        proxy: kded
+-    }
+-
+-    property bool contextConnected
+-    property bool contextAutoConnecting
++    // What would be in kded is in Plasma here, so both have the same connection.
++    readonly property bool contextConnected: Context.state === Context.State.Ready
++    readonly property bool contextAutoConnecting: Context.autoConnecting
+ 
+     function reconnectContextAsync() {
+-        return new Promise((resolve, reject) => { iface.asyncCall("reconnectContext", {}, resolve, reject) })
++        return Promise.resolve()
+     }
+ }
+diff --git a/applet/main.qml b/applet/main.qml
+index a67de1b..3a9c53d 100644
+--- a/applet/main.qml
++++ b/applet/main.qml
+@@ -784,12 +784,14 @@ PlasmoidItem {
+         id: configureAction
+         text: i18n("&Configure Audio Devices…")
+         icon.name: "configure"
+-        visible: KConfig.KAuthorized.authorizeControlModule("kcm_pulseaudio")
++        // System Settings may not change the volume, so it has no page for this.
++        visible: false
+         onTriggered: KCMUtils.KCMLauncher.openSystemSettings("kcm_pulseaudio")
+     }
+ 
+     Component.onCompleted: {
+         MicrophoneIndicator.init();
++        GlobalService.init();
+         Plasmoid.setInternalAction("configure", configureAction);
+ 
+         // migrate settings if they aren't default
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index a92f3e9..ddad018 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -25,15 +25,6 @@ set(plasma-volume_SRCS
+ ecm_qt_declare_logging_category(plasma-volume_SRCS HEADER debug.h IDENTIFIER PLASMAPA
+ 	CATEGORY_NAME log_plasmapa DESCRIPTION "Plasma pa" EXPORT PLASMAPA)
+ 
+-add_library(plasma-volume
+-    ${plasma-volume_SRCS}
+-)
+-
+-set_target_properties(plasma-volume PROPERTIES
+-                      VERSION ${PROJECT_VERSION}
+-                      SOVERSION ${PROJECT_VERSION_MAJOR}
+-                      EXPORT_NAME LibPlasmaVolume)
+-
+ qt_add_dbus_interface(plasma-volume_SRCS qml/org.freedesktop.DBus.Properties.xml org.freedesktop.DBus.Properties)
+ target_sources(plasma-volume-declarative PRIVATE
+     ${plasma-volume_SRCS}
+@@ -42,8 +33,11 @@ target_sources(plasma-volume-declarative PRIVATE
+     qml/microphoneindicator.cpp qml/microphoneindicator.h
+     qml/globalservice.cpp qml/globalservice.h
+     qml/dbusinterface.cpp
++    kded/audioshortcutsservice.cpp kded/audioshortcutsservice.h
++    kded/mutedmicrophonereminder.cpp kded/mutedmicrophonereminder.h
++    kded/KDBusPropertiesChangedAdaptor.cpp
+ )
+-target_include_directories(plasma-volume-declarative PRIVATE qml/)
++target_include_directories(plasma-volume-declarative PRIVATE qml/ kded/ ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+ 
+ ecm_target_qml_sources(plasma-volume-declarative VERSION 0.1 SOURCES
+     qml/PulseObjectFilterModel.qml
+@@ -59,10 +53,8 @@ ecm_generate_export_header(plasma-volume-declarative
+ )
+ 
+ target_sources(plasma-volume-declarative PRIVATE ${dbus_SRCS})
+-target_sources(plasma-volume PRIVATE ${dbus_SRCS})
+ 
+ kconfig_add_kcfg_files(plasma-volume-declarative GENERATE_MOC globalconfig.kcfgc)
+-kconfig_add_kcfg_files(plasma-volume GENERATE_MOC globalconfig.kcfgc)
+ 
+ target_link_libraries(plasma-volume-declarative PRIVATE
+     Qt::Core
+@@ -78,32 +70,9 @@ target_link_libraries(plasma-volume-declarative PRIVATE
+     KF6::CoreAddons
+     KF6::PulseAudioQt
+     Canberra::Canberra
+-    PkgConfig::LIBPULSE
+-    PkgConfig::LIBPULSE_MAINLOOP
+-    PkgConfig::GIO
+-)
+-
+-target_link_libraries(plasma-volume PRIVATE
+-    Qt::Core
+-    Qt::Gui
+-    Qt::DBus
+-    Qt::Quick
+-    Qt::Widgets
+-    KF6::GlobalAccel
+-    KF6::I18n
+-    KF6::StatusNotifierItem
+-    KF6::ConfigCore
+-    KF6::ConfigGui
+-    KF6::CoreAddons
+-    KF6::PulseAudioQt
+-    Canberra::Canberra
+-    PkgConfig::LIBPULSE
+-    PkgConfig::LIBPULSE_MAINLOOP
+-    PkgConfig::GIO
+ )
+ 
+ ecm_finalize_qml_module(plasma-volume-declarative)
+-install(TARGETS plasma-volume ${KDE_INSTALL_TARGETS_DEFAULT_ARGS} LIBRARY NAMELINK_SKIP)
+ 
+ add_subdirectory(kcm)
+ add_subdirectory(kded)
+diff --git a/src/globalconfig.kcfgc b/src/globalconfig.kcfgc
+index 9465801..a301ed0 100644
+--- a/src/globalconfig.kcfgc
++++ b/src/globalconfig.kcfgc
+@@ -1,7 +1,7 @@
+ # SPDX-FileCopyrightText: 2022 Bharadwaj Raju <bharadwaj.raju777@protonmail.com>
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ File=globalconfig.kcfg
+-ClassName=GlobalConfig
++ClassName=PlasmaVolumeConfig
+ IncludeFiles=\"globalconfigskeleton.h\"
+ Inherits=GlobalConfigSkeleton
+ GenerateProperties=true
+diff --git a/src/gsettingsitem.cpp b/src/gsettingsitem.cpp
+index b6a2bfc..c4e3a8a 100644
+--- a/src/gsettingsitem.cpp
++++ b/src/gsettingsitem.cpp
+@@ -5,104 +5,27 @@
+  *
+  */
+ 
+-#include <QString>
++// The settings of PulseAudio's modules, and here is no PulseAudio.
+ 
+-#include "debug.h"
+ #include "gsettingsitem.h"
+ 
+-QVariant GSettingsItem::value(const QString &key) const
++QVariant GSettingsItem::value(const QString &) const
+ {
+-    if (!m_settings) {
+-        return {};
+-    }
+-
+-    GVariant *gvalue = g_settings_get_value(m_settings, key.toLatin1().data());
+-
+-    QVariant toReturn;
+-
+-    switch (g_variant_classify(gvalue)) {
+-    case G_VARIANT_CLASS_BOOLEAN:
+-        toReturn = QVariant((bool)g_variant_get_boolean(gvalue));
+-        break;
+-    case G_VARIANT_CLASS_STRING:
+-        toReturn = QVariant(QString::fromUtf8(g_variant_get_string(gvalue, nullptr)));
+-        break;
+-    default:
+-        qCWarning(PLASMAPA()) << "Unhandled variant type in value()";
+-    }
+-
+-    g_variant_unref(gvalue);
+-
+-    return toReturn;
++    return {};
+ }
+ 
+-void GSettingsItem::set(const QString &key, const QVariant &val)
++void GSettingsItem::set(const QString &, const QVariant &)
+ {
+-    if (!m_settings) {
+-        return;
+-    }
+-
+-    // It might be hard to detect the right GVariant type from
+-    // complex QVariant types such as string lists or more detailed
+-    // types such as integers (GVariant has different sizes),
+-    // therefore we get the current value for the key and convert
+-    // to QVariant using the GVariant type
+-    GVariant *oldValue = g_settings_get_value(m_settings, key.toLatin1().data());
+-    GVariant *newValue = nullptr;
+-
+-    switch (g_variant_type_peek_string(g_variant_get_type(oldValue))[0]) {
+-    case G_VARIANT_CLASS_BOOLEAN:
+-        newValue = g_variant_new_boolean(val.toBool());
+-        break;
+-    case G_VARIANT_CLASS_STRING:
+-        newValue = g_variant_new_string(val.toString().toUtf8().constData());
+-        break;
+-    default:
+-        qCWarning(PLASMAPA()) << "Unhandled variant type in set()";
+-    }
+-
+-    if (newValue) {
+-        g_settings_set_value(m_settings, key.toLatin1().data(), newValue);
+-    }
+-
+-    g_variant_unref(oldValue);
+ }
+ 
+ bool GSettingsItem::isValid() const
+ {
+-    return m_settings;
++    return false;
+ }
+ 
+-GSettingsItem::GSettingsItem(const QString &key, QObject *parent)
++GSettingsItem::GSettingsItem(const QString &, QObject *parent)
+     : QObject(parent)
+ {
+-    const char schemaId[] = "org.freedesktop.pulseaudio.module-group";
+-
+-    // g_settings_new_with_path asserts if the schema doesn't exist, check this manually to avoid an abort.
+-    auto *defaultSource = g_settings_schema_source_get_default();
+-    if (!defaultSource) {
+-        qCWarning(PLASMAPA) << "No GSettings schemas are installed on the system";
+-        return;
+-    }
+-
+-    auto *schema = g_settings_schema_source_lookup(defaultSource, schemaId, true /*recursive*/);
+-    if (!schema) {
+-        qCWarning(PLASMAPA) << "Settings schema" << schemaId << "is not installed";
+-        return;
+-    }
+-
+-    m_settings = g_settings_new_with_path(schemaId, key.toLatin1().data());
+-    g_settings_schema_unref(schema);
+-
+-    g_signal_connect(m_settings, "changed", G_CALLBACK(GSettingsItem::settingChanged), this);
+-}
+-
+-GSettingsItem::~GSettingsItem()
+-{
+-    g_settings_sync();
+-    if (m_settings) {
+-        g_object_unref(m_settings);
+-    }
+ }
+ 
+ #include "moc_gsettingsitem.cpp"
+diff --git a/src/gsettingsitem.h b/src/gsettingsitem.h
+index 583c195..ef7bb56 100644
+--- a/src/gsettingsitem.h
++++ b/src/gsettingsitem.h
+@@ -12,15 +12,12 @@
+ #include <QStringList>
+ #include <QVariant>
+ 
+-#include <gio/gio.h>
+-
+ class GSettingsItem : public QObject
+ {
+     Q_OBJECT
+ 
+ public:
+     explicit GSettingsItem(const QString &key, QObject *parent = nullptr);
+-    ~GSettingsItem() override;
+ 
+     QVariant value(const QString &key) const;
+     void set(const QString &key, const QVariant &val);
+@@ -29,18 +26,6 @@ public:
+ 
+ Q_SIGNALS:
+     void subtreeChanged();
+-
+-private:
+-    GSettings *m_settings = nullptr;
+-
+-    static void settingChanged(GSettings *settings, const gchar *key, gpointer data)
+-    {
+-        Q_UNUSED(settings)
+-        Q_UNUSED(key)
+-
+-        auto *self = static_cast<GSettingsItem *>(data);
+-        Q_EMIT self->subtreeChanged();
+-    }
+ };
+ 
+ #endif // GCONFITEM_H
+diff --git a/src/kded/audioshortcutsservice.cpp b/src/kded/audioshortcutsservice.cpp
+index 19913a5..f72a748 100644
+--- a/src/kded/audioshortcutsservice.cpp
++++ b/src/kded/audioshortcutsservice.cpp
+@@ -15,7 +15,6 @@
+ 
+ #include <KGlobalAccel>
+ #include <KLocalizedString>
+-#include <KPluginFactory>
+ 
+ #include <PulseAudioQt/Device>
+ #include <PulseAudioQt/Server>
+@@ -25,17 +24,15 @@
+ #include "mutedmicrophonereminder.h"
+ #include "preferreddevice.h"
+ 
+-K_PLUGIN_CLASS_WITH_JSON(AudioShortcutsService, "audioshortcutsservice.json")
+-
+ constexpr QLatin1String OSD_DBUS_SERVICE = "org.kde.plasmashell"_L1;
+ constexpr QLatin1String OSD_DBUS_PATH = "/org/kde/osdService"_L1;
+ 
+-AudioShortcutsService::AudioShortcutsService(QObject *parent, const QList<QVariant> &)
+-    : KDEDModule(parent)
++AudioShortcutsService::AudioShortcutsService(QObject *parent)
++    : QObject(parent)
+     , m_sinkModel(new PulseAudioQt::SinkModel(this))
+     , m_sourceModel(new PulseAudioQt::SourceModel(this))
+     , m_cardModel(new PulseAudioQt::CardModel(this))
+-    , m_globalConfig(new GlobalConfig(this))
++    , m_globalConfig(new PlasmaVolumeConfig(this))
+     , m_globalConfigWatcher(KConfigWatcher::create(m_globalConfig->sharedConfig()))
+     , m_osdDBusInterface(new OsdServiceInterface(OSD_DBUS_SERVICE, OSD_DBUS_PATH, QDBusConnection::sessionBus(), this))
+     , m_feedback(new VolumeFeedback(this))
+@@ -623,6 +620,4 @@ bool AudioShortcutsService::contextAutoConnecting() const
+     return PulseAudioQt::Context::instance()->isAutoConnecting();
+ }
+ 
+-#include "audioshortcutsservice.moc"
+-
+ #include "moc_audioshortcutsservice.cpp"
+diff --git a/src/kded/audioshortcutsservice.h b/src/kded/audioshortcutsservice.h
+index 82008bb..cce3523 100644
+--- a/src/kded/audioshortcutsservice.h
++++ b/src/kded/audioshortcutsservice.h
+@@ -8,7 +8,6 @@
+ #include <memory>
+ 
+ #include <KConfigWatcher>
+-#include <kdedmodule.h>
+ 
+ #include <PulseAudioQt/Context>
+ #include <PulseAudioQt/Models>
+@@ -31,14 +30,14 @@ using namespace Qt::Literals::StringLiterals;
+ // DEFAULT_SINK_NAME in module-always-sink.c
+ constexpr QLatin1String DUMMY_OUTPUT_NAME = "auto_null"_L1;
+ 
+-class AudioShortcutsService : public KDEDModule
++class AudioShortcutsService : public QObject
+ {
+     Q_OBJECT
+     Q_CLASSINFO("D-Bus Interface", "org.kde.plasma.audioshortcuts")
+     Q_PROPERTY(bool contextConnected READ contextConnected NOTIFY contextConnectedChanged)
+     Q_PROPERTY(bool contextAutoConnecting READ contextAutoConnecting NOTIFY contextAutoConnectingChanged)
+ public:
+-    AudioShortcutsService(QObject *parent, const QList<QVariant> &);
++    explicit AudioShortcutsService(QObject *parent = nullptr);
+ 
+     static QString nameForDevice(const PulseAudioQt::Device *device);
+ 
+@@ -78,7 +77,7 @@ private:
+     PulseAudioQt::SinkModel *m_sinkModel = nullptr;
+     PulseAudioQt::SourceModel *m_sourceModel = nullptr;
+     PulseAudioQt::CardModel *m_cardModel = nullptr;
+-    GlobalConfig *m_globalConfig;
++    PlasmaVolumeConfig *m_globalConfig;
+     KConfigWatcher::Ptr m_globalConfigWatcher;
+     OsdServiceInterface *m_osdDBusInterface;
+     VolumeFeedback *m_feedback;
+diff --git a/src/qml/globalservice.cpp b/src/qml/globalservice.cpp
+index 4733472..2fb2d20 100644
+--- a/src/qml/globalservice.cpp
++++ b/src/qml/globalservice.cpp
+@@ -6,6 +6,9 @@
+ 
+ #include "globalservice.h"
+ 
++#include "audioshortcutsservice.h"
++
++#include <QCoreApplication>
+ #include <QDBusConnection>
+ #include <QDBusMessage>
+ #include <QString>
+@@ -55,11 +58,16 @@ void GlobalService::invokeShortcut(const QString &name)
+     bus.call(invokeMsg, QDBus::NoBlock);
+ }
+ 
++void GlobalService::init()
++{
++    ensureKDEDModule();
++}
++
+ void GlobalService::ensureKDEDModule()
+ {
+-    QDBusConnection bus = QDBusConnection::sessionBus();
+-    QDBusMessage invokeMsg = QDBusMessage::createMethodCall(u"org.kde.kded6"_s, u"/kded"_s, u"org.kde.kded6"_s, u"loadModule"_s);
+-    invokeMsg.setArguments({u"audioshortcutsservice"_s});
+-    bus.call(invokeMsg, QDBus::Block);
++    // There is no kded, and only Plasma may change the volume. So the shortcuts are in here.
++    static auto *const service = new AudioShortcutsService(qApp);
++    Q_UNUSED(service)
+ }
++
+ #include "moc_globalservice.cpp"
+diff --git a/src/qml/globalservice.h b/src/qml/globalservice.h
+index 18cff1c..99dd067 100644
+--- a/src/qml/globalservice.h
++++ b/src/qml/globalservice.h
+@@ -15,6 +15,7 @@ class GlobalService : public QObject
+     Q_OBJECT
+ 
+ public Q_SLOTS:
++    static void init();
+     static void globalMuteSinks();
+     static void globalMuteSources();
+     static void volumeUp();
+diff --git a/src/qml/plugin.cpp b/src/qml/plugin.cpp
+index e7cc138..bd7e717 100644
+--- a/src/qml/plugin.cpp
++++ b/src/qml/plugin.cpp
+@@ -48,7 +48,7 @@ static QJSValue pulseaudio_singleton(QQmlEngine *engine, QJSEngine *scriptEngine
+     return object;
+ }
+ 
+-void Plugin::registerTypes(const char *uri)
++void org_kde_plasma_private_volumePlugin::registerTypes(const char *uri)
+ {
+     PulseAudioQt::Context::setApplicationId(QStringLiteral("org.kde.plasma-pa"));
+ 
+@@ -75,7 +75,7 @@ void Plugin::registerTypes(const char *uri)
+     qmlRegisterType<VolumeFeedback>(uri, 0, 1, "VolumeFeedback");
+     qmlRegisterType<SpeakerTest>(uri, 0, 1, "SpeakerTest");
+     qmlRegisterType<MicrophoneTest>(uri, 0, 1, "MicrophoneTest");
+-    qmlRegisterType<GlobalConfig>(uri, 0, 1, "GlobalConfig");
++    qmlRegisterType<PlasmaVolumeConfig>(uri, 0, 1, "GlobalConfig");
+     qmlRegisterType<DeviceRenameModel>(uri, 0, 1, "DeviceRenameModel");
+     qmlRegisterType<DeviceRenameSaver>(uri, 0, 1, "DeviceRenameSaver");
+     qmlRegisterType<PercentValidator>(uri, 0, 1, "PercentValidator");
+diff --git a/src/qml/plugin.h b/src/qml/plugin.h
+index 744a751..f466d2a 100644
+--- a/src/qml/plugin.h
++++ b/src/qml/plugin.h
+@@ -9,7 +9,7 @@
+ 
+ #include <QQmlExtensionPlugin>
+ 
+-class Plugin : public QQmlExtensionPlugin
++class org_kde_plasma_private_volumePlugin : public QQmlExtensionPlugin
+ {
+     Q_OBJECT
+     Q_PLUGIN_METADATA(IID "org.qt-project.Qt.QQmlExtensionInterface")

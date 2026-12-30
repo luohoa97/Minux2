@@ -1,0 +1,54 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5a7465c..56a1117 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -64,11 +64,6 @@ configure_package_config_file(
+   INSTALL_DESTINATION  ${CMAKECONFIG_INSTALL_DIR}
+ )
+ 
+-find_package(PkgConfig REQUIRED)
+-
+-pkg_check_modules(LIBPULSE libpulse REQUIRED IMPORTED_TARGET)
+-pkg_check_modules(LIBPULSE_MAINLOOP libpulse-mainloop-glib REQUIRED IMPORTED_TARGET)
+-
+ if (IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/po")
+     ecm_install_po_files_as_qm(po)
+ endif()
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 474ece4..46d0af3 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -22,6 +22,7 @@ target_sources(KF6PulseAudioQt PRIVATE
+     streamrestore.cpp
+     module.cpp
+     indexedpulseobject.cpp
++    ${MINUX_GLUE}/without/pulse.cpp
+ )
+ 
+ qt_extract_metatypes(KF6PulseAudioQt OUTPUT_FILES METATYPES_FILE)
+@@ -49,8 +50,6 @@ target_link_libraries(KF6PulseAudioQt
+     PRIVATE
+         Qt6::Gui
+         Qt6::DBus
+-        PkgConfig::LIBPULSE
+-        PkgConfig::LIBPULSE_MAINLOOP
+ )
+ 
+ target_include_directories(KF6PulseAudioQt INTERFACE "$<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR_KF}/KF6PulseAudioQt>" )
+diff --git a/src/context.cpp b/src/context.cpp
+index e9cf3e3..696f7cf 100644
+--- a/src/context.cpp
++++ b/src/context.cpp
+@@ -697,12 +697,6 @@ void ContextPrivate::connectToDaemon()
+     m_state = Context::State::Connecting;
+     Q_EMIT q->stateChanged();
+ 
+-    // We require a glib event loop
+-    if (!QByteArray(QAbstractEventDispatcher::instance()->metaObject()->className()).contains("Glib")) {
+-        qCWarning(PULSEAUDIOQT) << "Disabling PulseAudio integration for lack of GLib event loop";
+-        return;
+-    }
+-
+     qCDebug(PULSEAUDIOQT) << "Attempting connection to PulseAudio sound daemon";
+     if (!m_mainloop) {
+         m_mainloop = pa_glib_mainloop_new(nullptr);
