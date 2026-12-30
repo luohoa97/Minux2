@@ -164,6 +164,8 @@ use files files
 use memory memory
 use launcher launcher
 user
+# Its volume control is the only program that may change how loud others are.
+volume sound
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
 # Plasma only starts what it finds here, and `hatpak` puts its programs there.
@@ -483,7 +485,8 @@ env XDG_CURRENT_DESKTOP KDE
 env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
-env XDG_CONFIG_DIRS /etc/xdg
+# The colors, icons and fonts that the user picked.
+env XDG_CONFIG_DIRS ~/.config/plasma:~/.config/plasma/kdedefaults:/etc/xdg
 env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share:/var/lib/hatpak/share
 # What it remembers, such as the size of the window, is its own.
 env XDG_CONFIG_HOME ~/.config/file-window
@@ -510,7 +513,7 @@ directory ~/.cache/file-window write
 directory ~/.local/file-window write
 directory /var/lib/hatpak read
 directory /var/tmp write
-bus own org.freedesktop.impl.portal.desktop.kde
+bus own org.freedesktop.impl.portal.desktop.kde, hear org.kde.systemsettings
 keep running
 
 service permissions
@@ -546,7 +549,8 @@ bus talk org.freedesktop.impl.portal.desktop.kde.questions
 keep answering-slowly
 
 # KDE's own window for these questions. The compositor keeps it in front of everything. It sees
-# nobody's files, and only `ask-permission` can call it and hear the answer.
+# none of the user's files but the desktop's settings, and only `ask-permission` can call it and
+# hear the answer.
 service ask-window
 program file-window
 frames 40000
@@ -561,7 +565,8 @@ env XDG_CURRENT_DESKTOP KDE
 env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
-env XDG_CONFIG_DIRS /etc/xdg
+# The colors, icons and fonts that the user picked.
+env XDG_CONFIG_DIRS ~/.config/plasma:~/.config/plasma/kdedefaults:/etc/xdg
 env XDG_DATA_DIRS /usr/share
 env XDG_CONFIG_HOME ~/.config/ask-window
 env XDG_CACHE_HOME ~/.cache/ask-window
@@ -582,10 +587,11 @@ directory /usr/share read
 directory /usr/lib/qml read
 directory /etc/xdg read
 directory /etc/fonts read
+directory ~/.config/plasma read
 directory ~/.config/ask-window write
 directory ~/.cache/ask-window write
 directory ~/.local/ask-window write
-bus own org.freedesktop.impl.portal.desktop.kde.questions
+bus own org.freedesktop.impl.portal.desktop.kde.questions, hear org.kde.systemsettings
 keep running
 
 service bus

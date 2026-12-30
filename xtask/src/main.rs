@@ -2733,7 +2733,8 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
-    // Dolphin's "Open Terminal Here", in a directory other than the one where terminals start.
+    // Dolphin's "Open Terminal Here", in a directory other than the one where terminals start, and
+    // folders on the desktop.
     Test {
         name: "kde-terminal",
         options: WESTON_OPTIONS,
@@ -2760,6 +2761,25 @@ const TESTS: &[Test] = &[
             Konsole(133, 133, "> _"),
             Keys("p w d ret"),
             Konsole(133, 133, "\n/var/home/me/Desktop\n"),
+            // A double click on a folder on the desktop shows that one, and not the home.
+            Keys("m k d i r spc a semicolon spc e x i t ret"),
+            Log("launcher: konsole ended"),
+            Keys("ctrl-q"),
+            Log("launcher: dolphin ended"),
+            // Plasma looks for new files about once a second.
+            Pause(4000),
+            Point(57, 40),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Pixel(330, 110, 0xef_f0_f1),
+            Pixel(700, 400, 0xff_ff_ff),
+            Pause(3000),
+            Keys("shift-f4"),
+            Konsole(133, 133, "> _"),
+            Keys("p w d ret"),
+            Konsole(133, 133, "\n/var/home/me/Desktop/a\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -3839,7 +3859,7 @@ const TESTS: &[Test] = &[
             ),
             Serial("left 0\r\n"),
             Serial("\nnow\r\n"),
-            Type("hatpak remove --keep-data --delete-data hop; hatpak remove --keep-data hop\r"),
+            Type("hatpak remove --keep-data --delete-data hop; hatpak uninstall --keep-data hop\r"),
             Serial("choose one of --delete-data and --keep-data\r\n"),
             Serial("Removed hop\r\n"),
             Type("exit\r"),

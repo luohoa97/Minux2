@@ -71,6 +71,9 @@ fn understands_what_people_type() {
         program,
     };
     assert_eq!(try_read("install --system a b"), Ok(Hatpak { action }));
+    let remove = try_read::<Hatpak>("remove --keep-data a b");
+    assert!(remove.is_ok());
+    assert_eq!(try_read("uninstall --keep-data a b"), remove);
     let (icon, file) = (true, "a.hatpak");
     let action = HatpakAction::Show { icon, file };
     assert_eq!(try_read("show --icon a.hatpak"), Ok(Hatpak { action }));

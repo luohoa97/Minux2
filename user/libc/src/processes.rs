@@ -863,13 +863,17 @@ pub enum With<'a> {
     File(&'a str, Endpoint),
     /// The path where it starts. It gets no right to that.
     Directory(&'a str),
+    /// The path of a directory as its only argument. It gets no right to that either, so its needs
+    /// must have it.
+    Shown(&'a str),
 }
 
 /// Why [`start_program`] started nothing.
 pub enum NotStarted {
     /// No installed program with a window has this name.
     Unknown,
-    /// Its needs don't say that it opens files, or give it files of the directory it starts in.
+    /// Its needs don't say that it opens files, or give it files of the directory it starts in, or
+    /// don't have the directory that it should show.
     TakesNoFile,
     /// The number is an error of C.
     Failed(i32),
@@ -900,6 +904,14 @@ pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotS
             return Err(NotStarted::TakesNoFile);
         }
     }
+    if let With::Shown(path) = with {
+        // Arguments can give a program more, and whoever asked may not have this directory.
+        let mut takes = false;
+        needs.files_in(&[name, path], |_, _| takes = true);
+        if takes || !has_directory(&needs, path) {
+            return Err(NotStarted::TakesNoFile);
+        }
+    }
     // The same place as for files from the picker.
     let file = match with {
         With::File(name, grant) => Some((alloc::format!("/picked/given/{name}"), grant)),
@@ -907,6 +919,9 @@ pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotS
     };
     let mut arguments = Vec::from([String::from(name)]);
     arguments.extend(file.iter().map(|(path, _)| path.clone()));
+    if let With::Shown(path) = with {
+        arguments.push(path.into());
+    }
     let mut opened = None;
     if file.is_some() {
         let words: Vec<_> = arguments.iter().map(String::as_str).collect();
@@ -947,6 +962,29 @@ pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotS
         files::unmount(path);
     }
     result.map(|_| ()).map_err(NotStarted::Failed)
+}
+
+/// Whether a line of these needs has this directory. A line for the user's own doesn't have the
+/// hidden ones in there.
+fn has_directory(needs: &Needs, path: &str) -> bool {
+    let Ok(wanted) = Name::new(path.as_bytes()) else {
+        return false;
+    };
+    let home = downloads::home().and_then(|home| Name::new(home.to_bytes()).ok());
+    needs.only().any(|only| {
+        let place = match only.path.strip_prefix('~') {
+            Some(rest) => home.and_then(|home| {
+                let path = [b"/", home.get(), rest.as_bytes()].concat();
+                Name::new(&path).ok()
+            }),
+            None => Name::new(only.path.as_bytes()).ok(),
+        };
+        place.is_some_and(|place| {
+            let rest = wanted.inside(&place);
+            wanted.get() == place.get()
+                || rest.is_some_and(|rest| only.path != "~" || !rest.starts_with(b"."))
+        })
+    })
 }
 
 /// Starts a command of the system that works in the background, where nobody reads what it says.
@@ -2046,6 +2084,16 @@ fn launcher() -> Option<Endpoint> {
     own.or_else(|_| look_up(LAUNCHER)).ok()
 }
 
+/// What C gets for the launcher's answer.
+fn started(answer: Result<Answer, Error>) -> i32 {
+    match answer {
+        Ok(Answer::Started) => 0,
+        Ok(Answer::Unknown) => set_errno(Failure::NotFound as i32),
+        Ok(Answer::TakesNoFile) => set_errno(ENOTSUP),
+        _ => set_errno(Failure::TryAgain as i32),
+    }
+}
+
 /// # Safety
 /// `name` and `path` must be C strings.
 #[unsafe(no_mangle)]
@@ -2063,6 +2111,11 @@ unsafe extern "C" fn launch_with_file(name: *const c_char, path: *const c_char) 
         Ok(path) => path,
         Err(why) => return set_errno(why as i32),
     };
+    // Only a path, for programs that have this directory themselves, such as a file manager.
+    if crate::status::status_of(&path).is_ok_and(|status| status.is_directory()) {
+        let path = [b"/", path.get()].concat();
+        return started(launcher::show(launcher, name, &path));
+    }
     // The launcher leaves out what the program doesn't need.
     let Some(grant) = share_file(&path, CHANGE) else {
         return set_errno(Failure::NotFound as i32);
@@ -2070,12 +2123,7 @@ unsafe extern "C" fn launch_with_file(name: *const c_char, path: *const c_char) 
     let file = path.get().rsplit(|&byte| byte == b'/').next();
     let result = launcher::open_file(launcher, name, grant, file.unwrap_or_default());
     let _ = delete(grant.0);
-    match result {
-        Ok(Answer::Started) => 0,
-        Ok(Answer::Unknown) => set_errno(Failure::NotFound as i32),
-        Ok(Answer::TakesNoFile) => set_errno(ENOTSUP),
-        _ => set_errno(Failure::TryAgain as i32),
-    }
+    started(result)
 }
 
 /// # Safety
@@ -2102,12 +2150,7 @@ unsafe extern "C" fn launch_in_directory(name: *const c_char, path: *const c_cha
         Err(why) => return set_errno(why as i32),
     }
     let path = [b"/", path.get()].concat();
-    match launcher::open_in(launcher, name, &path) {
-        Ok(Answer::Started) => 0,
-        Ok(Answer::Unknown) => set_errno(Failure::NotFound as i32),
-        Ok(Answer::TakesNoFile) => set_errno(ENOTSUP),
-        _ => set_errno(Failure::TryAgain as i32),
-    }
+    started(launcher::open_in(launcher, name, &path))
 }
 
 /// # Safety
