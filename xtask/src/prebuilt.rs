@@ -378,7 +378,8 @@ impl Missing {
                 continue;
             }
             // The rights that others give it.
-            let allowed = line.strip_prefix("allow ");
+            let mut rights = ["allow ", "prompts "].iter();
+            let allowed = rights.find_map(|right| line.strip_prefix(*right));
             let allowed = allowed.and_then(|rest| rest.split(' ').next());
             if !is_gone && !allowed.is_some_and(|name| gone.contains(&name)) {
                 kept += line;
@@ -1064,7 +1065,13 @@ mod tests {
             };
             let kept = missing.leave_out(kde::SERVICES).unwrap();
             let count = |text: &str| text.lines().filter(|l| l.starts_with("service ")).count();
-            assert_eq!(count(&kept) + 1, count(kde::SERVICES), "{name}");
+            let programs = kde::SERVICES.lines();
+            let programs = programs.filter_map(|line| line.strip_prefix("program "));
+            let gone = programs
+                .filter(|program| long_name(program) == name)
+                .count();
+            assert!(gone > 0, "{name}");
+            assert_eq!(count(&kept) + gone, count(kde::SERVICES), "{name}");
         }
         // An older KWin crashes with these.
         let settings = NEED_LIBRARY.iter().map(|&(of, _, setting)| (of, setting));
