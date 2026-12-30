@@ -14,6 +14,7 @@ mod libraries;
 mod lxqt;
 mod network;
 mod oci;
+mod prebuilt;
 mod programs;
 mod qt;
 mod recipes;
@@ -25,7 +26,7 @@ mod versions;
 mod zone;
 
 use clap::Parser;
-use cli::{Cli, Mode, Task, What};
+use cli::{Cli, Mode, Prebuilt, Task, What};
 use disk::Entry;
 use distro::Distro;
 use network::Wire;
@@ -5231,7 +5232,12 @@ fn main() -> ExitCode {
         Task::Build => {
             normal_image("minux", WESTON_OPTIONS).map(|(disk, _)| println!("{}", disk.display()))
         }
-        Task::Run { what, gpu } => match what {
+        Task::Run {
+            what,
+            gpu,
+            no_build: true,
+        } => run_last(&what, (cores, gpu)),
+        Task::Run { what, gpu, .. } => match what {
             What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
             What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
             What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
@@ -5280,6 +5286,20 @@ fn main() -> ExitCode {
         } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
             .map(|path| println!("{}", path.display())),
         Task::Gtk => gtk::build(),
+        Task::Prebuilt { what } => match what {
+            Prebuilt::Name { group } => prebuilt::group(&group)
+                .and_then(prebuilt::current_name)
+                .map(|name| println!("{name}")),
+            Prebuilt::Pack { group, directory } => prebuilt::group(&group)
+                .and_then(|group| prebuilt::pack(group, &directory))
+                .map(|path| println!("{}", path.display())),
+            Prebuilt::Describe { group, directory } => prebuilt::group(&group)
+                .and_then(|group| prebuilt::describe(group, &directory))
+                .map(|path| println!("{}", path.display())),
+            Prebuilt::Sign { file, key } => {
+                prebuilt::sign(&file, &key).map(|path| println!("{}", path.display()))
+            }
+        },
         Task::Recipes {
             names,
             list,
@@ -5525,6 +5545,30 @@ fn run_distro(file: &Path, hardware: Hardware) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
     let disk = root().join(format!("disk-{}.img", distro_name(file)?));
     start(&system, versions, options, &disk, hardware)
+}
+
+/// Starts what is there from the last time.
+fn run_last(what: &What, hardware: Hardware) -> Result<()> {
+    let What::Mode(mode) = what else {
+        return Err("--no-build is only for what's built here, not for distros".into());
+    };
+    let (name, options) = match mode {
+        Mode::Weston => ("minux", WESTON_OPTIONS),
+        Mode::Labwc => ("minux-labwc", LABWC_OPTIONS),
+        Mode::Easton => ("minux-easton", EASTON_OPTIONS),
+        Mode::Console => ("minux-console", CONSOLE_OPTIONS),
+        Mode::Headless => ("minux-headless", HEADLESS_OPTIONS),
+        Mode::Blood => ("minux-blood", BLOOD_OPTIONS),
+        Mode::Qt => ("minux-qt", WESTON_OPTIONS),
+        Mode::Lxqt => ("minux-lxqt", WESTON_OPTIONS),
+        Mode::Gtk => ("minux-gtk", WESTON_OPTIONS),
+        Mode::Kde => ("minux-kde", WESTON_OPTIONS),
+    };
+    let system = root().join(format!("target/images/{name}.img"));
+    if !system.exists() {
+        return Err("this wasn't built yet, so run it once without --no-build".into());
+    }
+    start(&system, 1, options, &root().join("disk.img"), hardware)
 }
 
 fn start(
@@ -7523,6 +7567,7 @@ fn download(dir: &Path, url: &str, sha256: &str) -> Result<PathBuf> {
                 .arg(dir),
         )?;
     }
+    prebuilt::keep(&archive, url, sha256)?;
     fs::remove_file(archive)?;
     fs::write(done, "")?;
     Ok(dir.into())

@@ -187,6 +187,11 @@ fn find_program(name: &str) -> Option<PathBuf> {
     places.find(|path| path.is_file())
 }
 
+/// Where our own programs for builds are.
+pub fn programs() -> PathBuf {
+    directory().join("programs")
+}
+
 /// Gets what large programs are built with, without Qt itself.
 pub fn prepare() -> Result<Tools> {
     let compilers = ["c++", "g++", "clang++"];
@@ -197,17 +202,13 @@ pub fn prepare() -> Result<Tools> {
     let pkg_config = pkg_config.ok_or("this needs pkgconf or pkg-config on this computer")?;
     let target = root().join("target");
     let cmake = download(&target.join("cmake-4.5.2"), CMAKE, CMAKE_SHA256)?;
-    let ninja = download(&target.join("ninja-1.13.2"), NINJA, NINJA_SHA256)?;
-
-    let sysroot = directory().join("sysroot");
-    let new = sysroot::make()?;
-    libraries::add(&new)?;
-    update(&new, &sysroot)?;
+    let ninja = ninja()?;
+    let sysroot = sysroot()?;
     let tools = Tools {
         cmake: cmake.join("cmake/data/bin/cmake"),
-        ninja: ninja.join("ninja-1.13.2.data/scripts/ninja"),
+        ninja,
         pkg_config,
-        programs: directory().join("programs"),
+        programs: programs(),
         sysroot,
         qt: PathBuf::new(),
         host: PathBuf::new(),
@@ -215,6 +216,23 @@ pub fn prepare() -> Result<Tools> {
     };
     build_scanner(&tools.programs)?;
     Ok(tools)
+}
+
+/// Where Ninja is, which gets downloaded once.
+pub fn ninja() -> Result<PathBuf> {
+    let place = root().join("target/ninja-1.13.2");
+    let ninja = download(&place, NINJA, NINJA_SHA256)?;
+    Ok(ninja.join("ninja-1.13.2.data/scripts/ninja"))
+}
+
+/// Everything of Minux that programs with Qt or GTK are built with. Only what changed gets
+/// a new time.
+pub fn sysroot() -> Result<PathBuf> {
+    let sysroot = directory().join("sysroot");
+    let new = sysroot::make()?;
+    libraries::add(&new)?;
+    update(&new, &sysroot)?;
+    Ok(sysroot)
 }
 
 /// Gets or builds what is missing.
@@ -375,6 +393,9 @@ impl Tools {
             .env("PATH", path)
             // Qt's tools complain about others.
             .env("LC_ALL", "C.UTF-8")
+            // Some put the version of the repository that they're in into the program, and
+            // that would be ours.
+            .env("GIT_CEILING_DIRECTORIES", root())
             .env("PKG_CONFIG", &self.pkg_config)
             .env("PKG_CONFIG_LIBDIR", packages)
             .env_remove("PKG_CONFIG_PATH")
