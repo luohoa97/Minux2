@@ -306,6 +306,11 @@ impl<'a, D: Disk> Ext2<'a, D> {
         self.blocks
     }
 
+    /// How many files and directories fit, whether they are there or not.
+    pub fn inodes(&self) -> u32 {
+        self.groups * self.inodes_per_group
+    }
+
     /// Whether everything was in order when it was opened.
     pub fn was_clean(&self) -> bool {
         self.was_clean

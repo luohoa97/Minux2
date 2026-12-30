@@ -457,7 +457,7 @@ A program can play sound if it was handed a capability for that. In the shell, t
 
 Each [user](#users) has a home in `/var/home`. Programs get the name and the home from `USER` and `HOME` in their environment. The first login makes `Desktop`, `Documents`, `Downloads`, `Music`, `Pictures` and `Videos` in it, and `~/.config/user-dirs.dirs`, which tells programs where they are. If you delete one, it stays away.
 
-No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
+No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. In `/etc` and `/usr`, a program that only has parts of them can't add anything beside those, not even files that are only in its own memory. `statvfs` says how much is free on `disk.img`, and fails without a disk. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
 
 The first files of `/etc` and `/var` come from `boot/files.tar` in the image, which the build makes from `image/`. Any other archive with those works too, for example from `tar --format=ustar -cf files.tar etc var`. Whatever doesn't fit in is left out, and the log says so. An empty disk gets a copy of the image's `/var`. After that only directories that are missing come from the image.
 
