@@ -33,9 +33,10 @@ Write this down too, on paper, and not on this computer. It won't show again:
     ";
 const RECOVERS_WHEN: &str = "
 
-It's the recovery key. This computer's TPM has a part of the key for the files, so
-the password only works here. If the TPM breaks or forgets it, type the recovery
-key in place of the password. It opens the files alone, so keep it secret.
+It's the recovery key. This computer's TPM has a part of the key for the
+files, so the password only works here. If the TPM breaks or forgets it, type
+the recovery key in place of the password. It opens the files alone, so keep
+it secret.
 ";
 
 unsafe extern "C" {
