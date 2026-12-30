@@ -61,10 +61,45 @@ index 568274d..471e85c 100644
      if (NOT EXISTS "${CMAKE_SYSROOT}/${XKBDIR}")
        message(FATAL_ERROR "Couldn't find XKB location in CMAKE_SYSROOT: \"${CMAKE_SYSROOT}/${XKBDIR}\"")
 diff --git a/containments/desktop/plugins/folder/foldermodel.cpp b/containments/desktop/plugins/folder/foldermodel.cpp
-index 98d6f81..12a93e0 100644
+index 98d6f81..9d393f0 100644
 --- a/containments/desktop/plugins/folder/foldermodel.cpp
 +++ b/containments/desktop/plugins/folder/foldermodel.cpp
-@@ -510,6 +510,14 @@ QUrl FolderModel::resolve(const QString &url)
+@@ -501,6 +501,34 @@ QUrl FolderModel::resolvedUrl() const
+     return m_dirModel->dirLister()->url();
+ }
+ 
++#ifdef __minux__
++// LXQt's desktop has an icon for the home. Older versions of Minux made it a program that only
++// LXQt has. As a link, every desktop can open it, and nobody has to be asked.
++static void openHomeAnywhere(const QString &desktop)
++{
++    const QString path = desktop + QLatin1String("/user-home.desktop");
++    if (!QFile::exists(path)) {
++        return;
++    }
++    // Tells LXQt not to make it again if it gets deleted here.
++    const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
++    QDir().mkpath(state);
++    QFile marker(state + QLatin1String("/home-icon-made"));
++    if (!marker.open(QIODevice::WriteOnly)) {
++        qCWarning(FOLDERMODEL) << "can't write" << marker.fileName();
++    }
++    KDesktopFile file(path);
++    KConfigGroup group = file.desktopGroup();
++    // Anything else in there isn't from LXQt.
++    if (file.hasApplicationType() && group.readEntry("Exec") == QLatin1String("pcmanfm-qt ") + QDir::homePath()) {
++        group.writeEntry("Type", "Link");
++        group.writeEntry("URL", QUrl::fromLocalFile(QDir::homePath()).toString());
++        group.deleteEntry("Exec");
++        file.sync();
++    }
++}
++#endif
++
+ QUrl FolderModel::resolve(const QString &url)
+ {
+     QUrl resolvedUrl;
+@@ -510,6 +538,15 @@ QUrl FolderModel::resolve(const QString &url)
      } else {
          resolvedUrl = QUrl::fromUserInput(url);
      }
@@ -73,9 +108,32 @@ index 98d6f81..12a93e0 100644
 +    if (resolvedUrl.scheme() == QLatin1String("desktop")) {
 +        const QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
 +        QDir().mkpath(desktop);
++        openHomeAnywhere(desktop);
 +        resolvedUrl = QUrl::fromLocalFile(desktop + resolvedUrl.path());
 +    }
 +#endif
  
      return resolvedUrl;
  }
+@@ -1501,6 +1538,21 @@ QVariant FolderModel::data(const QModelIndex &index, int role) const
+         return QVariant();
+     }
+ 
++#ifdef __minux__
++    // The worker for desktop:/ would do this. Only for links: what starts a program keeps the name
++    // of its file, as in the question that comes before it.
++    if ((role == Qt::DisplayRole || role == FileNameWrappedRole) && m_parseDesktopFiles) {
++        const KFileItem item = itemForIndex(index);
++        if (item.isDesktopFile()) {
++            const KDesktopFile file(item.targetUrl().path());
++            const QString name = file.readName();
++            if (file.hasLinkType() && !name.isEmpty()) {
++                return role == Qt::DisplayRole ? name : KStringHandler::preProcessWrap(name);
++            }
++        }
++    }
++#endif
++
+     if (role == BlankRole) {
+         return m_dragIndexes.contains(index);
+     } else if (role == SelectedRole) {

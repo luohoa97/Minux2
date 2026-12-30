@@ -310,6 +310,8 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - The start menu and the panel start programs through the [launcher](#services), as LXQt's do. Both can use your files: Plasma keeps its settings there and shows what is in `~/Desktop`.
 - Labwc arranges the windows, not KWin, which is KDE's own. So the panel doesn't show open windows yet, and the start menu opens in the middle of the screen.
 - Dolphin can hand a file to the program for it, as LXQt's file manager does. But no program here opens files yet, because KDE's editor and viewers are still missing.
+- The desktops share `~/Desktop`. LXQt's icon for your home is a link there, so Plasma opens it in Dolphin without a question, and turns one from an older Minux into a link. Plasma shows the names that links have in them. A `.desktop` file that starts a program keeps its file name, and Plasma asks before it starts it.
+- *Delete* in Plasma and Dolphin moves files of your home to the trash in `~/.local/share/Trash`. Minux has no list of mounted disks, so there is no trash anywhere else.
 - Not there yet: the settings, search, notifications, the lock screen, and KDE's other programs.
 
 ## GTK
