@@ -2,7 +2,7 @@
 //!
 //! The crate `sha2` has code for that too, but never uses it on a target without an operating
 //! system, and Rust can't compile it well for such a target. So this part is in C. On a CPU
-//! without those instructions, this is `sha2`.
+//! without those instructions, this is `sha2`. It also is until Clang is there, see `build.rs`.
 
 #![no_std]
 
@@ -12,9 +12,20 @@ use core::{
 };
 use sha2::{Digest, Sha256};
 
+#[cfg(has_c)]
 unsafe extern "C" {
     safe fn minux_sha256_works() -> c_int;
     fn minux_sha256_add(state: *mut u32, data: *const u8, count: usize);
+}
+
+#[cfg(not(has_c))]
+fn minux_sha256_works() -> c_int {
+    0
+}
+
+#[cfg(not(has_c))]
+unsafe fn minux_sha256_add(_: *mut u32, _: *const u8, _: usize) {
+    unreachable!("it doesn't work")
 }
 
 const START: [u32; 8] = [
