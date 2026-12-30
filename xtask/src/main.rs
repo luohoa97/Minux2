@@ -5,6 +5,7 @@ mod cli;
 mod cxx;
 mod disk;
 mod distro;
+mod doom;
 mod fish;
 mod gtk;
 mod hatpak;
@@ -56,9 +57,6 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 
 const LIMINE_VERSION: &str = "12.12.0";
 const LIMINE_SHA256: &str = "c79f417dbda8f431c6907f1306da83205fe4200130d7d5011786d290e860ff40";
-
-const FREEDOOM_VERSION: &str = "0.13.0";
-const FREEDOOM_SHA256: &str = "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59";
 
 const BLOOD_VERSION: &str = "0.0.26";
 const BLOOD_SHA256: &str = "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6";
@@ -1582,6 +1580,10 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Terminal(489, 159, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash d o o m dot h a t p a k ret",
+            ),
+            Terminal(489, 159, "Installed doom 1.0. Type doom to start it"),
             // The title picture, and the pistol in a new game.
             Keys("d o o m ret"),
             Pixel(778, 498, 0x28_54_1c),
@@ -1598,7 +1600,9 @@ const TESTS: &[Test] = &[
             Quit,
         ],
         sound: Sound::Doom("DSPISTOL"),
-        doom: true,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["doom"],
         ..Test::AS_RUN
     },
     Test {
@@ -7446,7 +7450,7 @@ fn boot_test(
         Sound::None => Ok(()),
         Sound::Tones(tones) => sound::check_tones(&recording, tones),
         Sound::Doom(name) => {
-            let data = fs::read(freedoom(&root().join("target"))?)?;
+            let data = fs::read(doom::data()?)?;
             sound::check_doom(&recording, &data, name)
         }
     }
@@ -8753,7 +8757,7 @@ fn usr(doom: bool) -> Result<Vec<Entry>> {
         add(path, Some(text.into()));
     }
     if doom {
-        let data = freedoom(&root().join("target"))?;
+        let data = doom::data()?;
         let license = fs::read(data.with_file_name("COPYING.txt"))?;
         add("share/doom".to_owned(), None);
         add(
@@ -8847,24 +8851,6 @@ fn limine(target: &Path) -> Result<PathBuf> {
         LIMINE_SHA256,
     )?;
     Ok(dir.join("limine-binary"))
-}
-
-/// The free game data for Doom. Its license is beside it.
-fn freedoom(target: &Path) -> Result<PathBuf> {
-    let dir = target.join(format!("freedoom-{FREEDOOM_VERSION}"));
-    if !dir.exists() {
-        println!("Downloading Freedoom {FREEDOOM_VERSION}, about 24 MB");
-    }
-    let dir = download(
-        &dir,
-        &format!(
-            "https://github.com/freedoom/freedoom/releases/download/v{FREEDOOM_VERSION}/freedoom-{FREEDOOM_VERSION}.zip"
-        ),
-        FREEDOOM_SHA256,
-    )?;
-    Ok(dir
-        .join(format!("freedoom-{FREEDOOM_VERSION}"))
-        .join("freedoom1.wad"))
 }
 
 /// Downloads the pinned Blood release once and returns the compiler's path.
