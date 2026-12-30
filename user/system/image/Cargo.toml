@@ -1,0 +1,15 @@
+[package]
+name = "system-image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+signed = { path = "../../signed" }
+store = { path = "../../store" }
+system-core = { path = "../core" }
+
+[lints]
+workspace = true

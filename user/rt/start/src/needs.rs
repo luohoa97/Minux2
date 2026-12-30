@@ -103,6 +103,8 @@ pub struct Needs<'a> {
     /// `accounts`: adding users, changing the user's password and logging out. The service for
     /// that decides what this user may do.
     pub accounts: bool,
+    /// `system`: asking for another version of the system, which only comes if it's signed.
+    pub system: bool,
     /// `log-out`: only logging out, and nothing else of `accounts`.
     pub log_out: bool,
     /// `permissions`: seeing what the user let downloaded programs do, and forgetting it.
@@ -171,6 +173,7 @@ impl<'a> Needs<'a> {
             restart: false,
             power: false,
             accounts: false,
+            system: false,
             log_out: false,
             permissions: false,
             confirm: false,
@@ -219,6 +222,7 @@ impl<'a> Needs<'a> {
             ("restart", "") => self.restart = true,
             ("power", "") => self.power = true,
             ("accounts", "") => self.accounts = true,
+            ("system", "") => self.system = true,
             ("log-out", "") => self.log_out = true,
             ("permissions", "") => self.permissions = true,
             ("confirm", "") => self.confirm = true,
@@ -327,6 +331,7 @@ impl<'a> Needs<'a> {
             restart: false,
             power: false,
             accounts: false,
+            system: false,
             log_out: false,
             permissions: false,
             confirm: false,

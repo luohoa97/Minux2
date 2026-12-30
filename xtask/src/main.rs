@@ -20,6 +20,7 @@ mod recipes;
 mod sound;
 mod sysroot;
 mod toolchain;
+mod updates;
 mod versions;
 mod zone;
 
@@ -89,15 +90,6 @@ const TWO_FISHES: &str = "exit argument=14";
 /// At the serial port, with internet.
 const ONE_SERIAL: &str = "exit argument=38";
 
-/// What a distro can start, by the names that `cargo xtask run` has for them.
-const MODES: [(&str, &str); 5] = [
-    ("weston", WESTON_OPTIONS),
-    ("labwc", LABWC_OPTIONS),
-    ("easton", EASTON_OPTIONS),
-    ("console", CONSOLE_OPTIONS),
-    ("headless", HEADLESS_OPTIONS),
-];
-
 /// How much memory people get.
 const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
@@ -144,6 +136,8 @@ enum Step {
     Type(&'static str),
     /// Waits until that port's output contains this.
     Serial(&'static str),
+    /// Waits until it has the second text after the last time that it had the first.
+    SerialAfter(&'static str, &'static str),
     /// Moves the mouse to the right and down.
     Move(i32, i32),
     /// Puts the mouse at a pixel. Only for tests with an absolute mouse.
@@ -182,7 +176,8 @@ enum Step {
 }
 use Step::{
     Attach, Button, Follow, Keys, Log, Move, Pause, Pixel, Point, PowerButton, Quit, Resize,
-    RightButton, Screen, Secrets, Serial, Shake, Size, Terminal, Type, Wheel, Wiggle, Window,
+    RightButton, Screen, Secrets, Serial, SerialAfter, Shake, Size, Terminal, Type, Wheel, Wiggle,
+    Window,
 };
 
 /// What a test's sound card has to play.
@@ -275,6 +270,8 @@ struct Test {
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
     versions: bool,
+    /// Whether the fake internet has newer versions, and the disk takes them.
+    updates: bool,
     /// If there is any, it runs a second time with the same disk, and the output must
     /// contain these.
     second_run: &'static [&'static str],
@@ -320,6 +317,7 @@ impl Test {
         gtk: false,
         distro: false,
         versions: false,
+        updates: false,
         second_run: &[],
         cuts: 0,
     };
@@ -346,6 +344,7 @@ impl Test {
         match self.name.split('-').next() {
             Some("c") => C_TESTS,
             Some("fish") => FISH,
+            Some("system") => FISH,
             Some("weston") if self.name == "weston-rights" => WESTON_AND_C_TESTS,
             Some("weston") => WESTON,
             Some("lxqt" | "kde") => LXQT,
@@ -1144,6 +1143,88 @@ const TESTS: &[Test] = &[
             // Without the colors of `ls`.
             Keys("e c h o spc k shift-8 ret"),
             Terminal(489, 159, "\nkept\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // Changes the system from inside, and finds its way back.
+    Test {
+        name: "system-run",
+        slow: true,
+        options: HEADLESS_OPTIONS,
+        output: &[
+            "Minux one 10",
+            "updates: the next start has a new version",
+            "init: restarting the computer",
+            "Minux two 20",
+            "init: restarting the computer",
+            "Minux one 10",
+        ],
+        reboots: true,
+        updates: true,
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("system; system update; echo a $status\r"),
+            Serial("Minux zero: runs now\r\n"),
+            Serial("Name an image once: system switch"),
+            Serial("a 1\r\n"),
+            // None of these get in, whatever is wrong.
+            Type("system switch -y example.com/test/unsigned:0; echo b $status\r"),
+            Serial("nobody signed this image"),
+            Serial("b 1\r\n"),
+            Type("system switch -y example.com/cut/system; echo c $status\r"),
+            Serial("example.com/v2/cut/system/blobs/"),
+            Serial("c 1\r\n"),
+            Type("system switch -y example.com/changed/old:0; echo d $status\r"),
+            Serial("it's damaged, or someone changed it\r\n"),
+            Serial("d 1\r\n"),
+            Type("system switch example.com/test/old:0; system | cat; echo e $status\r"),
+            Serial("This image is signed with the key "),
+            Serial("Trust it? [y/N] "),
+            Type("\r"),
+            Serial("Installed nothing\r\nMinux zero: runs now\r\ne 0\r\n"),
+            Type("system switch example.com/test/system\r"),
+            SerialAfter(
+                "Looking at example.com/test/system:latest",
+                "Trust it? [y/N] ",
+            ),
+            Type("y\r"),
+            Serial("Minux one is installed. To start it: reboot\r\n"),
+            Type("system | cat; echo f; reboot\r"),
+            Serial(concat!(
+                "Minux one 10: starts next\r\n    example.com/test/system:latest\r\n",
+                "Minux zero: runs now, but not after a restart\r\n",
+                "Updates have to be signed with the key ",
+            )),
+            SerialAfter("f\r\n", "Welcome to fish"),
+            SerialAfter("Welcome to fish", "me\x1b[m@"),
+            // The new one. Now the disk knows whom to trust.
+            Type("cat /usr/lib/os-release; system | cat; system update\r"),
+            Serial("PRETTY_NAME=\"Minux one\"\r\n"),
+            Serial("Minux one 10: runs now\r\n"),
+            Serial("There is nothing new\r\n"),
+            Type("system switch -y example.com/test/foreign:0; echo g $status\r"),
+            Serial("g 1\r\n"),
+            Type("system switch -y example.com/test/old:0; echo h $status\r"),
+            Serial("h 1\r\n"),
+            Type("curl -s https://example.com/publish; system update; echo i $status\r"),
+            Serial("Minux two is installed. To start it: reboot\r\n"),
+            Serial("i 0\r\n"),
+            Type("system rollback; system | cat; echo j\r"),
+            Serial("Minux one 10 starts next. For that: reboot\r\nMinux one 10: runs now\r\n"),
+            Serial("j\r\n"),
+            Type("system update; echo k; reboot\r"),
+            Serial("Minux two 20 was installed already, and starts next. For that: reboot\r\n"),
+            SerialAfter("k\r\n", "Welcome to fish"),
+            SerialAfter("Welcome to fish", "me\x1b[m@"),
+            Type("cat /usr/lib/os-release; system rollback; echo went back; reboot\r"),
+            Serial("PRETTY_NAME=\"Minux two\"\r\nMinux one 10 starts next."),
+            SerialAfter("went back\r\n", "Welcome to fish"),
+            SerialAfter("Welcome to fish", "me\x1b[m@"),
+            Type("echo m; cat /usr/lib/os-release; system | cat\r"),
+            Serial("m\r\nPRETTY_NAME=\"Minux one\"\r\nMinux one 10: runs now\r\n"),
+            SerialAfter("m\r\n", "Minux two 20: installed\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -5097,7 +5178,9 @@ fn base() -> Result<()> {
 
 /// The files of the base image, and what Doom adds to them.
 fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
-    let tree = |doom| -> Result<_> { Ok(system(DISTRO, usr(doom)?, None)?.into_tree()) };
+    let tree = |doom| -> Result<_> {
+        Ok(system(DISTRO, usr(doom)?, None)?.into_tree(distro::DEFAULT_SERVICES))
+    };
     let base = tree(false)?;
     let mut doom = tree(true)?;
     doom.retain(|path, node| *node == oci::Node::Directory || base.get(path) != Some(node));
@@ -5115,11 +5198,12 @@ fn base_trees() -> Result<(oci::Tree, oci::Tree)> {
 /// versions are on it, and the options for the kernel.
 fn distro_image(file: &Path, more_settings: &str) -> Result<(PathBuf, usize, &'static str)> {
     let distro = read_distro(file)?;
-    let options = mode_options(&distro.mode)?;
+    let options = system_image::distro::mode_options(&distro.mode)?;
     let signature = signature_path(file);
     let signature = match signature.exists() {
         true => Some(fs::read_to_string(signature)?),
-        false => None,
+        // Those from a registry have it inside.
+        false => distro.signature.clone(),
     };
     // The disk only takes it if this is right.
     let title = match &signature {
@@ -5140,7 +5224,7 @@ fn distro_image(file: &Path, more_settings: &str) -> Result<(PathBuf, usize, &'s
 
 fn read_distro(file: &Path) -> Result<Distro> {
     let tree = oci::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
-    Distro::from_tree(&tree)
+    distro::from_tree(&tree)
 }
 
 fn signature_path(file: &Path) -> PathBuf {
@@ -5158,7 +5242,7 @@ fn sign_distro(file: &Path, key: &Path) -> Result<PathBuf> {
         println!("The image has another public key. After this version, only that one counts.");
     }
     let title = format!("{} from {}", distro.name(), now()?);
-    let options = mode_options(&distro.mode)?;
+    let options = system_image::distro::mode_options(&distro.mode)?;
     // Later ones have higher numbers.
     let number = now_number()?;
     let statement = Statement {
@@ -5177,13 +5261,6 @@ fn sign_distro(file: &Path, key: &Path) -> Result<PathBuf> {
 fn distro_name(file: &Path) -> Result<&str> {
     let name = file.file_stem().and_then(|name| name.to_str());
     Ok(name.ok_or("the file needs a name")?)
-}
-
-fn mode_options(mode: &str) -> Result<&'static str> {
-    let found = MODES.iter().find(|(name, _)| *name == mode);
-    let names = MODES.map(|(name, _)| name).join(", ");
-    let error = || format!("/usr/lib/minux/mode has {mode:?}, but must be one of: {names}");
-    Ok(found.ok_or_else(error)?.1)
 }
 
 /// Whether QEMU can run Minux directly on this computer's CPU. Tests never do, so
@@ -5539,6 +5616,10 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "commands",
         "--package",
+        "system-core",
+        "--package",
+        "system-image",
+        "--package",
         "xtask",
     ]))?;
     let doom = tests.iter().any(|test| test.doom);
@@ -5633,6 +5714,9 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
     let _ = fs::remove_file(&disk);
     if test.distro {
         return example_distro(name);
+    }
+    if test.updates {
+        return updates::disk_for_test(name);
     }
     let add = |title, change: &str| {
         let mut usr = usr(test.doom)?;
@@ -5769,7 +5853,11 @@ fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> R
     }
     let system = system_disk();
     if test.is_installed() {
-        disks.push(Drive::bootable(iso));
+        disks.push(Drive {
+            // Only then something changes the versions on it.
+            read_only: !test.updates,
+            ..Drive::bootable(iso)
+        });
     } else if test.damages_system {
         let release = fs::read(root().join("image/usr/lib/os-release"))?;
         disk::copy_with_damage(&system, &damaged, &release)?;
@@ -6136,11 +6224,11 @@ impl<'a> Drive<'a> {
         }
     }
 
-    /// The computer starts from this. Nothing can change it either.
+    /// The computer starts from this. `system` changes the versions on it.
     fn bootable(path: &'a Path) -> Self {
         Self {
             boots: true,
-            ..Self::read_only(path)
+            ..Self::writable(path)
         }
     }
 }
@@ -6248,6 +6336,7 @@ const EMBEDDED: &[&str] = &[
     "sound",
     "soundcard",
     "terminal",
+    "updates",
 ];
 
 /// Programs that the kernel can start first.
@@ -6351,6 +6440,7 @@ const PROGRAMS: &[&str] = &[
     "weston-simple-egl",
     "user",
     "leave",
+    "system",
 ];
 
 /// Commands that another program does, but with needs of their own.
@@ -6590,6 +6680,12 @@ impl Step {
                         .into_owned();
                     last.contains(text)
                 }
+                SerialAfter(first, text) => {
+                    last = String::from_utf8_lossy(&fs::read(iso.with_extension("second.log"))?)
+                        .into_owned();
+                    let mut parts = last.rsplitn(2, first);
+                    parts.next().is_some_and(|rest| rest.contains(text)) && parts.next().is_some()
+                }
                 Move(mut x, mut y) => {
                     // A mouse can't report more at once.
                     while (x, y) != (0, 0) {
@@ -6690,7 +6786,9 @@ impl Step {
             Keys(keys) => format!("ended before pressing {keys:?}"),
             Attach => "ended before the terminal was there".into(),
             Type(text) => format!("ended before typing {text:?}"),
-            Serial(text) => format!("the serial port never said {text:?}, but:\n{last}\n"),
+            Serial(text) | SerialAfter(_, text) => {
+                format!("the serial port never said {text:?}, but:\n{last}\n")
+            }
             Pause(_) => "ended during a pause".into(),
             Resize(..) => "ended before the window got another size".into(),
             Size(width, height) => format!("the screen never was {width} by {height}, but {last}"),
@@ -6890,28 +6988,16 @@ impl Picture {
 }
 
 /// The files that Minux starts with, under the name that init looks for.
-const FILES: &str = "files.tar";
+use system_core::FILES;
 
 /// Directories that start out empty, which Git doesn't keep.
 const EMPTY: [&str; 5] = ["var/log", "var/tmp", "var/home", "var/lib", "var/lib/homes"];
 
-/// Packs files for the file service. Nothing about this computer gets in, such as who built
-/// it.
+/// Packs files for the file service.
 fn files_archive(entries: &[Entry]) -> Result<Vec<u8>> {
-    let mut archive = tar::Builder::new(Vec::new());
-    for Entry { path, contents } in entries {
-        let (kind, mode) = match contents {
-            None => (tar::EntryType::Directory, 0o755),
-            Some(_) => (tar::EntryType::Regular, 0o644),
-        };
-        let contents = contents.as_deref().unwrap_or_default();
-        let mut header = tar::Header::new_ustar();
-        header.set_entry_type(kind);
-        header.set_size(contents.len() as u64);
-        header.set_mode(mode);
-        archive.append_data(&mut header, path, contents)?;
-    }
-    Ok(archive.into_inner()?)
+    Ok(system_image::archive::pack(entries, |contents| {
+        Some(contents)
+    })?)
 }
 
 /// What `/etc` and `/var` start with. The certificate is one more that the system trusts.
@@ -6941,7 +7027,7 @@ fn system_disk() -> PathBuf {
 }
 
 /// The list of what is in `/usr`, under the name that init looks for.
-const USR_LIST: &str = "usr.list";
+use system_core::LIST as USR_LIST;
 
 /// The image's own service list, under the name that init looks for.
 const SERVICES: &str = "services";
@@ -6988,26 +7074,20 @@ fn install(name: &str, version: versions::Offer, more_settings: &str) -> Result<
     let images = target.join("images");
     fs::create_dir_all(&images)?;
     let disk = images.join(format!("{name}.img"));
-    let count = versions::install(&disk, version, &limine(&target)?, |count| {
-        // Only if there's a choice.
-        let menu = match count {
-            0 | 1 => "timeout: 0\nquiet: yes".into(),
-            // Without a list of files after it. A mouse would stop the countdown.
-            _ => format!("timeout: {MENU_SECONDS}\nterse: yes\nmouse: no"),
-        };
-        format!("{menu}\ninterface_branding: Minux\n{more_settings}")
-    })?;
+    let count = versions::install(&disk, version, &limine(&target)?, more_settings)?;
     Ok((disk, count))
 }
 
 fn new_version(options: &str, distro: Distro, title: &str) -> Result<versions::Offer> {
-    let mut files = distro.boot;
-    // In the order of `boot_files`. The version makes its own list.
-    let after = 1 + FIRST_PROGRAMS.len();
-    files.insert(after, (USR_LIST.to_owned(), Vec::new()));
-    files.insert(after, (FILES.to_owned(), files_archive(&distro.rest)?));
-    let modules = files.len() - 1;
-    versions::Offer::new(title, options, files, modules, distro.usr, distro.key)
+    let files = system_image::distro::version_files(
+        distro.boot,
+        files_archive(&distro.rest)?,
+        // The version makes its own.
+        Vec::new(),
+        distro.key.map(Vec::from),
+        distro.image.map(String::into_bytes),
+    );
+    versions::Offer::new(title, options, files, distro.usr)
 }
 
 /// Adds the files that aren't there yet.
@@ -7030,6 +7110,8 @@ fn system(own: &[&str], usr: Vec<Entry>, trusted: Option<&str>) -> Result<Distro
     Ok(Distro {
         mode: "weston".to_owned(),
         key: None,
+        signature: None,
+        image: None,
         boot,
         usr,
         rest: first_files(trusted)?,
@@ -7047,10 +7129,6 @@ fn loaded(own: &[&str]) -> Vec<(String, PathBuf)> {
     let all = own.iter();
     all.map(|name| ((*name).to_owned(), built(name))).collect()
 }
-
-/// How long the boot menu shows before the newest version starts. Enter starts it at once,
-/// and other keys stop the countdown.
-const MENU_SECONDS: u32 = 3;
 
 /// The files of `/usr`: those of `image/usr`, the programs in `bin`, what each of them
 /// needs in `share/needs`, and the data for Doom.
@@ -7146,7 +7224,7 @@ fn image(name: &str, test: &Test, trusted: Option<&str>) -> Result<PathBuf> {
     }
     let names: Vec<_> = iter::once("kernel")
         .chain(modules.iter().map(String::as_str))
-        .map(|name| (name, String::new()))
+        .map(|name| (name, None))
         .collect();
     let entry = versions::entry("Minux", "boot", test.options, &names);
     fs::write(
@@ -7274,5 +7352,36 @@ fn check(command: &mut Command) -> Result<()> {
         Ok(())
     } else {
         Err(format!("{program} failed: {status}").into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Minux makes this archive itself for a downloaded system, and a signature is only right
+    /// for exactly the same bytes.
+    #[test]
+    fn packs_files_like_others() {
+        let mut entries = first_files(Some("some certificate")).unwrap();
+        let long = format!("var/{}/{}", "a".repeat(90), "b".repeat(90));
+        entries.push(Entry {
+            path: long,
+            contents: Some(vec![7; 1000]),
+        });
+        let mut archive = tar::Builder::new(Vec::new());
+        for Entry { path, contents } in &entries {
+            let (kind, mode) = match contents {
+                None => (tar::EntryType::Directory, 0o755),
+                Some(_) => (tar::EntryType::Regular, 0o644),
+            };
+            let contents = contents.as_deref().unwrap_or_default();
+            let mut header = tar::Header::new_ustar();
+            header.set_entry_type(kind);
+            header.set_size(contents.len() as u64);
+            header.set_mode(mode);
+            archive.append_data(&mut header, path, contents).unwrap();
+        }
+        assert!(archive.into_inner().unwrap() == files_archive(&entries).unwrap());
     }
 }
