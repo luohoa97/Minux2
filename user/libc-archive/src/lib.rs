@@ -10,13 +10,13 @@ use abi::Error;
 use core::ffi::{c_char, c_int, c_void};
 use minux_libc::{
     compositor::use_compositor, files::keep_none, internet::use_network,
-    processes::share_compositor, terminal::use_terminal, threads,
+    processes::share_compositor, rights, screen, terminal::use_terminal, threads,
 };
 use rt::{
     Endpoint, Log,
     names::look_up,
     service,
-    shell::{COMPOSITOR, CONSOLE, LOG, MEMORY, NAMES, NETWORK, SPACE},
+    shell::{COMPOSITOR, CONSOLE, ENDPOINT, LOG, MEMORY, NAMES, NETWORK, SCREEN, SPACE},
     start::{self, capability},
 };
 
@@ -37,16 +37,16 @@ unsafe extern "C" {
     static environ: *mut *mut c_char;
 }
 
-fn run(_: usize) -> u64 {
-    match start() {
+fn run(argument: usize) -> u64 {
+    match start(argument as u64) {
         Ok(error) | Err(error) => error as u64,
     }
 }
 
-fn start() -> Result<Error, Error> {
+fn start(argument: u64) -> Result<Error, Error> {
     let (space, memory) = (capability(SPACE)?, capability(MEMORY)?);
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { minux_libc::init_without_constructors(space, memory, print) }?;
+    unsafe { minux_libc::init_without_constructors(space, memory, log) }?;
     let is_service = capability(NAMES).is_ok();
     let find = |role, own| match is_service {
         true => look_up(role).ok(),
@@ -62,6 +62,11 @@ fn start() -> Result<Error, Error> {
         // SAFETY: these are C strings.
         unsafe { setenv(c"XDG_RUNTIME_DIR".as_ptr(), c"/run".as_ptr(), 0) };
     }
+    if let Ok(driver) = capability(SCREEN) {
+        // Then it's a compositor, and others connect to it.
+        screen::open(Endpoint(driver), space, memory)?;
+        rights::allow(capability(ENDPOINT)?, argument)?;
+    }
     keep_none();
     if let Ok(grant) = capability(NETWORK) {
         use_network(Endpoint(grant));
@@ -73,16 +78,14 @@ fn start() -> Result<Error, Error> {
     Ok(threads::run(first_thread, core::ptr::null_mut(), STACK))
 }
 
-/// Services without a terminal can have the log for what they say.
-fn print(text: &[u8]) {
-    let Ok(log) = capability(LOG) else {
+/// What goes to standard output and error, as long as no terminal or file is there. Only some
+/// services may write to the log.
+fn log(text: &[u8]) {
+    let Ok(log) = capability(LOG).map(Log) else {
         return;
     };
-    for line in text.split(|byte| *byte == b'\n') {
-        if !line.is_empty() {
-            let line = str::from_utf8(line).unwrap_or("not UTF-8");
-            let _ = Log(log).line(format_args!("{line}"));
-        }
+    for piece in text.chunks(abi::MAX_LOG) {
+        let _ = log.write(str::from_utf8(piece).unwrap_or("?"));
     }
 }
 

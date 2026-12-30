@@ -1,4 +1,4 @@
-# KDE Plasma's shell on labwc.
+# KDE Plasma's shell on KWin.
 service names
 program names
 frames 64
@@ -19,29 +19,42 @@ ports 0x5658 0x565b
 keep running
 
 service compositor
-program labwc
+program kwin_wayland
 # The panel may place itself at the edge of the screen (1), and see and control windows (2).
 argument caller ps2
 # In front of everything, and nobody else can answer.
 prompts ask-permission
 allow plasmashell 3
-frames 7200
+# In front of the panel.
+allow logout-prompt 1
+frames 40000
 urgency high
 use files files
 use memory memory
+use bus bus
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env XDG_RUNTIME_DIR /var/run
+env XDG_CURRENT_DESKTOP KDE
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env LANG C.UTF-8
+env KWIN_COMPOSE Q
+# It asks for this name, and here it is called after the service.
+env KWIN_FORCE_OWN_QPA 1
+env XCURSOR_THEME breeze_cursors
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
 space
-memory 128
+memory 512
 endpoint
 log
-directory /etc/xdg/labwc read
-directory /usr/share/fonts read
-directory /etc/fonts read
 pool
 calls gpu
-gpu gpu
-# Its keys and menu start programs. The launcher waits for labwc, so labwc can't wait for it.
-calls launcher
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+bus own org.kde.KWin, own org.kde.KWin.*, own org.kde.kglobalaccel, talk org.kde.plasmashell
 forgets
 # A busy computer can hold it up, and with a new one all windows are gone.
 keep answering-slowly
@@ -60,7 +73,8 @@ use accounts accounts
 shares
 user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
-env PATH /usr/bin
+# Dolphin only starts what it finds here, and `hatpak` puts its programs there.
+env PATH /usr/bin:~/.local/hatpak/bin
 env SHELL /usr/bin/fish
 env TERM xterm-256color
 env XDG_RUNTIME_DIR /var/run
@@ -71,7 +85,7 @@ env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX plasma-
 env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS /usr/share
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME kde
 env QT_QUICK_BACKEND software
@@ -101,6 +115,24 @@ calls updates
 bus own *, talk *
 keep running
 
+service sessiond
+program sessiond
+# This desktop has no lock screen yet. With one, it's 1.
+argument 0
+frames 400
+use bus bus
+use accounts accounts
+use memory memory
+# The first capability, before those that it finds by name.
+log
+space
+memory 64
+pool
+power
+log-out
+bus own org.freedesktop.login1
+keep running
+
 service plasmashell
 program plasmashell
 frames 40000
@@ -111,7 +143,9 @@ use memory memory
 use launcher launcher
 user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
-env PATH /usr/bin
+env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
+# Plasma only starts what it finds here, and `hatpak` puts its programs there.
+env PATH /usr/bin:~/.local/hatpak/bin
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP KDE
 env XDG_MENU_PREFIX plasma-
@@ -121,6 +155,12 @@ env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
 # The system's programs come first, so that an installed one only opens what they don't.
 env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+# Its settings are its own, and not beside those of other programs: what fish's say, a shell
+# runs.
+env XDG_CONFIG_HOME ~/.config/plasma
+env XDG_CACHE_HOME ~/.cache/plasma
+env XDG_DATA_HOME ~/.local/plasma/share
+env XDG_STATE_HOME ~/.local/plasma/state
 env LOG_NAME plasmashell
 env QT_LOGGING_RULES kf.svg*.warning=false
 env QT_QPA_PLATFORM wayland
@@ -131,12 +171,60 @@ window
 space
 memory 512
 pool
-directory /usr read
-directory /etc read
+directory /usr/share read
+directory /usr/bin read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+# What `hatpak` installed.
+directory ~/.local/hatpak read
 directory /var/lib/AccountsService/icons read
-directory ~ write
+directory ~/Desktop write
+directory ~/.config/plasma write
+directory ~/.cache/plasma write
+directory ~/.local/plasma write
 directory /var/tmp write
-bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.*
+bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel, own org.kde.Shutdown, talk org.kde.LogoutPrompt, talk org.freedesktop.login1
+keep running
+
+# Asks before it logs out, restarts or shuts down. It ends after each question, and waits for
+# the next one when it's started again.
+service logout-prompt
+program ksmserver-logout-greeter
+frames 40000
+use compositor compositor
+use bus bus
+use files files
+use memory memory
+user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env XDG_MENU_PREFIX plasma-
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+env XDG_CONFIG_HOME ~/.config/plasma
+env QT_LOGGING_RULES kf.svg*.warning=false
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
+env LOG_NAME logout-prompt
+window
+space
+memory 256
+pool
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+directory ~/.config/plasma read
+directory /var/tmp write
+bus own org.kde.LogoutPrompt, talk org.kde.Shutdown, talk org.freedesktop.login1
 keep running
 
 service disk
@@ -334,24 +422,6 @@ pool
 endpoint
 sessions
 keep answering-slowly
-
-service sessiond
-program sessiond
-# This desktop has no lock screen yet. With one, it's 1.
-argument 0
-frames 400
-use bus bus
-use accounts accounts
-use memory memory
-# The first capability, before those that it finds by name.
-log
-space
-memory 64
-pool
-power
-log-out
-bus own org.freedesktop.login1
-keep running
 
 # SDDM's login screen. It shows the theme from /etc/sddm.conf, and has no files to write to.
 service login

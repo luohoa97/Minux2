@@ -62,6 +62,10 @@ pub const POOL_MEMORY: &str = "pool-memory";
 pub const ENDPOINT: &str = "endpoint";
 /// Where a terminal that isn't a service gets the calls of its shell.
 pub const CALLS: &str = "calls";
+/// The driver of the screen, which only a compositor gets. See [`crate::gpu`].
+pub const SCREEN: &str = "screen";
+/// The kernel log, for services whose messages belong there.
+pub const LOG: &str = "log";
 /// The bus, with the names that the program may use there. See [`crate::bus`].
 pub const BUS: &str = "bus";
 /// The list of [`crate::services`]. Programs can get it from a shell, too.
