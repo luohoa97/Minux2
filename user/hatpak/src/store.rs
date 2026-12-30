@@ -5,10 +5,12 @@ use crate::files::{
     File, Result, exists, hash, is_recent, list, make_directory, move_to, new_name, read_text,
     remove, remove_all, replace,
 };
+use crate::web::MAX_LIST;
 use alloc::{format, string::String, vec::Vec};
 use hatpak_core::{
-    About, BLOCK, CONTENTS, DIRECTORY, Installed, NEEDS, PROGRAMS, REMOTES, Remote, SHARE,
-    SIGNATURE, Signed, UNFINISHED, VERSIONS, entry, header, is_name, to_hex, types,
+    About, BLOCK, CONTENTS, DEFAULTS, DIRECTORY, Installed, LISTS, List, NEEDS, PROGRAMS, REMOTES,
+    REMOVED, Remote, SHARE, SIGNATURE, Signed, UNFINISHED, VERSIONS, defaults, entry, header,
+    is_name, to_hex, types,
 };
 use rt::start::Needs;
 use signed::Statement;
@@ -21,6 +23,8 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 pub struct Store {
     /// Without a slash at the end, like all paths here.
     root: String,
+    /// See [`defaults`].
+    defaults: String,
 }
 
 /// A `.hatpak` whose signature is good. Nothing else is known about it yet.
@@ -155,8 +159,15 @@ impl Store {
     pub fn new(home: &str) -> Result<Self> {
         let store = Self {
             root: format!("{home}/{DIRECTORY}"),
+            // A system doesn't need to have any.
+            defaults: read_text(DEFAULTS, MAX_ENTRY)
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
         };
-        for name in [PROGRAMS, VERSIONS, REMOTES, UNFINISHED, SHARE] {
+        for name in [
+            PROGRAMS, VERSIONS, REMOTES, REMOVED, LISTS, UNFINISHED, SHARE,
+        ] {
             make_directory(&format!("{}/{name}", store.root))?;
         }
         for name in ["applications", "icons"] {
@@ -357,12 +368,32 @@ impl Store {
         Ok(true)
     }
 
-    fn remote(&self, url: &str) -> String {
+    /// The path for a repository in one of these directories.
+    fn about_remote(&self, place: &str, url: &str) -> String {
         let name = to_hex(&hash(url.as_bytes()));
-        format!("{}/{REMOTES}/{name}", self.root)
+        format!("{}/{place}/{name}", self.root)
     }
 
-    /// The text for a [`Remote`], if this address is known.
+    fn remote(&self, url: &str) -> String {
+        self.about_remote(REMOTES, url)
+    }
+
+    /// The repositories that came with the system, also those that the user removed.
+    pub fn defaults(&self) -> Vec<Remote<'_>> {
+        defaults(&self.defaults)
+    }
+
+    fn default(&self, url: &str) -> Option<Remote<'_>> {
+        self.defaults().into_iter().find(|remote| remote.url == url)
+    }
+
+    /// Whether the user removed it, although it came with the system.
+    pub fn is_removed(&self, url: &str) -> bool {
+        exists(&self.about_remote(REMOVED, url))
+    }
+
+    /// The text for a [`Remote`], if this address is known. That's also so for one that was
+    /// removed, because its key is still the right one.
     pub fn read_remote(&self, url: &str) -> Result<Option<String>> {
         let text = read_text(&self.remote(url), MAX_RECORD)?;
         match &text {
@@ -370,7 +401,8 @@ impl Store {
             Some(text) if Remote::parse(text).is_none_or(|remote| remote.url != url) => {
                 Err(format!("what is known about {url} is damaged"))
             }
-            _ => Ok(text),
+            Some(_) => Ok(text),
+            None => Ok(self.default(url).map(|remote| remote.text())),
         }
     }
 
@@ -380,6 +412,18 @@ impl Store {
         for (name, _) in list(&place)? {
             let text = read_text(&format!("{place}/{name}"), MAX_RECORD)?;
             all.extend(text.filter(|text| Remote::parse(text).is_some()));
+        }
+        // What the user has about the same one counts more, and so does another with its name.
+        for mut remote in self.defaults() {
+            let own =
+                |is: &dyn Fn(Remote) -> bool| all.iter().filter_map(|t| Remote::parse(t)).any(is);
+            if own(&|own| own.url == remote.url) || self.is_removed(remote.url) {
+                continue;
+            }
+            if own(&|own| own.name == remote.name) {
+                remote.name = remote.url;
+            }
+            all.push(remote.text());
         }
         all.sort();
         Ok(all)
@@ -391,10 +435,26 @@ impl Store {
             &self.remote(remote.url),
             text.as_bytes(),
             &self.unfinished()?,
-        )
+        )?;
+        remove(&self.about_remote(REMOVED, remote.url))
     }
 
     pub fn remove_remote(&self, url: &str) -> Result<()> {
+        if self.default(url).is_some() {
+            replace(&self.about_remote(REMOVED, url), b"", &self.unfinished()?)?;
+        }
+        remove(&self.about_remote(LISTS, url))?;
         remove(&self.remote(url))
+    }
+
+    /// The text for a [`List`] from the last time. It's empty if that list couldn't be had.
+    pub fn read_list(&self, url: &str) -> Option<String> {
+        let text = read_text(&self.about_remote(LISTS, url), MAX_LIST).ok()?;
+        text.filter(|text| List::parse(text).is_some())
+    }
+
+    pub fn save_list(&self, url: &str, text: &str) -> Result<()> {
+        let path = self.about_remote(LISTS, url);
+        replace(&path, text.as_bytes(), &self.unfinished()?)
     }
 }

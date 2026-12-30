@@ -50,6 +50,22 @@ impl Decoder {
     }
 }
 
+/// Which keys are down, as bits by their numbers.
+#[derive(Default)]
+pub struct Held(u128);
+
+impl Held {
+    /// Returns whether this changes anything. A key that is held down comes again and again,
+    /// but on Linux compositors never see that. They repeat keys themselves, after a while.
+    /// If one came again before that, the wait would start anew each time.
+    pub fn change(&mut self, number: u8, down: bool) -> bool {
+        let bit = 1_u128.checked_shl(number.into()).unwrap_or(0);
+        let old = self.0;
+        self.0 = if down { old | bit } else { old & !bit };
+        self.0 != old
+    }
+}
+
 /// What the mouse did since its last packet.
 #[derive(Clone, Copy)]
 pub struct Movement {
