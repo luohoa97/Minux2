@@ -133,15 +133,13 @@ pub fn hatpaks() -> impl Iterator<Item = Result<(&'static str, String)>> {
     })
 }
 
-/// Builds the program `name` of [`HATPAKS`], like [`parts`] does. Returns the files for its
-/// `.hatpak`.
-pub fn hatpak(tools: &qt::Tools, system: &Path, glue: &Path, name: &str) -> Result<Vec<Entry>> {
-    let package = HATPAKS.iter().find(|package| package.name == name);
-    let package = package.ok_or("there is no such program")?;
-    let place = tools.qt.with_file_name("programs");
-    let found = [system.join("usr"), glue.to_owned()];
-    let theme = theme(system);
-    let installed = install(tools, package, &place, &found, glue, Some(&theme))?.join("usr");
+/// The files for the `.hatpak` of the program `name` of [`HATPAKS`]. `place` is the same as
+/// for [`parts`].
+pub fn hatpak(place: &Path, name: &str) -> Result<Vec<Entry>> {
+    if !HATPAKS.iter().any(|package| package.name == name) {
+        return Err("there is no such program".into());
+    }
+    let installed = place.join(name);
     let stripped = place.join(name).with_extension("stripped");
     qt::strip(&installed.join("bin").join(name), &stripped)?;
     let icons = installed.join("share/icons/hicolor/128x128/apps");
@@ -177,8 +175,13 @@ fn theme(system: &Path) -> String {
 }
 
 /// Builds what is missing. `system` is where the libraries of the desktop are installed,
-/// and `glue` has what CMake needs to know about Minux. Returns the files for `/usr`.
-pub fn parts(tools: &qt::Tools, system: &Path, glue: &Path) -> Result<Vec<Entry>> {
+/// and `glue` has what CMake needs to know about Minux. Returns where each program is
+/// installed.
+pub fn build(
+    tools: &qt::Tools,
+    system: &Path,
+    glue: &Path,
+) -> Result<Vec<(&'static str, PathBuf)>> {
     // Beside the Qt that they're built with.
     let place = tools.qt.with_file_name("programs");
     let mut found = vec![system.join("usr"), glue.to_owned()];
@@ -187,10 +190,23 @@ pub fn parts(tools: &qt::Tools, system: &Path, glue: &Path) -> Result<Vec<Entry>
         found.push(tree.join("usr"));
     }
     let theme = theme(system);
+    PROGRAMS
+        .iter()
+        .chain(HATPAKS)
+        .map(|program| {
+            let tree = install(tools, program, &place, &found, glue, Some(&theme))?;
+            Ok((program.name, tree.join("usr")))
+        })
+        .collect()
+}
+
+/// The files for `/usr` of what [`build`] made. In `place`, each program has a directory
+/// with its name.
+pub fn parts(place: &Path) -> Result<Vec<Entry>> {
     let mut usr = Vec::new();
     for program in PROGRAMS {
         let name = program.name;
-        let installed = install(tools, program, &place, &found, glue, Some(&theme))?.join("usr");
+        let installed = place.join(name);
 
         // The rest of `share` is for other systems.
         let mut shared = entries(&installed.join("share"))?;

@@ -420,6 +420,7 @@ fn read_line<'a>(
                 "picker" => Extra::Picker,
                 "ask-for-files" => Extra::AskForFiles,
                 "restart" => Extra::Restart,
+                "stop" => Extra::Stop,
                 "power" => Extra::Power,
                 "accounts" => Extra::Accounts,
                 "log-in" => Extra::LogIn,
