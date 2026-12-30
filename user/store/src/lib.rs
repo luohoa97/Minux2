@@ -28,7 +28,7 @@ pub mod make;
 mod tests;
 
 use ext2::{BLOCK, Block, Disk, Ext2, Problem, ROOT};
-use sha2::{Digest, Sha256};
+use shani::sha256;
 
 pub type Hash = [u8; 32];
 
@@ -107,7 +107,7 @@ impl File {
         about[..3].copy_from_slice(&[1, 1, BLOCK.ilog2() as u8]);
         about[8..16].copy_from_slice(&self.size.to_le_bytes());
         about[16..48].copy_from_slice(top);
-        Sha256::digest(about).into()
+        sha256(&about)
     }
 }
 
@@ -239,7 +239,7 @@ impl<'a, D: Disk> Store<'a, D> {
                 Some(slot) => slot,
                 None => {
                     let slot = self.load(file, this)?;
-                    let hash = Sha256::digest(self.slots[slot].data).into();
+                    let hash = sha256(&self.slots[slot].data);
                     let is_right = match expected {
                         Some(expected) => hash == expected,
                         None => file.hash_with(&hash) == file.hash,

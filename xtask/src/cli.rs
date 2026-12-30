@@ -182,6 +182,8 @@ pub enum Task {
         #[arg(value_parser = Names(tests, |name| Some(name.to_owned())))]
         name: String,
     },
+    /// Measure how fast Minux reads and writes files on this computer
+    Speed,
     /// Run the Kani proofs, which takes several minutes
     Verify,
     /// Print completions for fish

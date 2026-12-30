@@ -1,0 +1,9 @@
+console
+memory
+# The name of the system, and its logo.
+directory /usr/lib/os-release read
+directory /usr/share/fastfetch read
+# For all users, from the distro, and your own. The last one also says how full the disk is.
+directory /etc/fastfetch read
+directory ~/.config/fastfetch
+arguments fastfetch: -c=read --config=read -l=read --logo=read --file=read --file-raw=read text

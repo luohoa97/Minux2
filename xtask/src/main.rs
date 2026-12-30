@@ -234,6 +234,8 @@ struct Test {
     cores: usize,
     /// Whether `--cores` doesn't change that.
     fixed_cores: bool,
+    /// Whether it uses this computer's CPU, if QEMU can. Only for [`SPEED`].
+    fast: bool,
     /// Whether it has as much memory as with `cargo xtask run`.
     as_run: bool,
     /// Whether the computer starts again when it's told to. Otherwise QEMU ends.
@@ -314,6 +316,7 @@ impl Test {
         gpu: Gpu::None,
         cores: 1,
         fixed_cores: false,
+        fast: false,
         as_run: false,
         doom: false,
         slow: false,
@@ -5907,6 +5910,39 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    Test {
+        name: "fastfetch",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            // All that it knows, one line each, beside the logo from `image/`.
+            Type("fastfetch\r"),
+            Serial("MMMMMMMM"),
+            Serial("OS\x1b[m: \x1b[mMinux x86_64"),
+            Serial("Kernel\x1b[m: \x1b[mMinux 0.1.0"),
+            Serial("Uptime\x1b[m: "),
+            Serial("Shell\x1b[m: \x1b[mfish"),
+            Serial("CPU\x1b[m: "),
+            Serial("Memory\x1b[m: "),
+            Serial("Disk (/var/home/me)\x1b[m: "),
+            Serial("\x1b]133;D;0"),
+            // Without a terminal, it's plain text, and what it can't know isn't there.
+            Type(
+                "fastfetch --logo none | string match -r '^(?:GPU|Local IP|Swap|Host).*'; echo none $status\r",
+            ),
+            Serial("none 1\r\n"),
+            // Your own settings.
+            Type(
+                "echo '{\"logo\": null, \"modules\": [\"os\"]}' > ~/.config/fastfetch/config.jsonc\r",
+            ),
+            Serial("\x1b]133;D;0"),
+            Type("fastfetch | cat; echo own $status\r"),
+            Serial("OS: Minux x86_64\r\nown 0\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // What `user/commands/` makes: help, errors and completions.
     Test {
         name: "commands",
@@ -6252,6 +6288,7 @@ fn main() -> ExitCode {
             .and_then(|()| toolchain::make())
             .map(|path| println!("{}", path.display())),
         Task::Test { name } => test(&name, cores),
+        Task::Speed => speed(),
         Task::Verify => verify(),
         Task::Completions => cli::completions(&mut std::io::stdout()),
     };
@@ -6884,6 +6921,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "luks",
         "--package",
+        "shani",
+        "--package",
         "homes",
         "--package",
         "aesni",
@@ -7311,6 +7350,9 @@ fn boot_test(
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
+    if test.fast && can_use_kvm() {
+        qemu.args(["-accel", "kvm", "-accel", "tcg"]);
+    }
     let recording = iso.with_extension("wav");
     if !matches!(test.sound, Sound::None) {
         let _ = fs::remove_file(&recording);
@@ -7440,6 +7482,36 @@ const IMAGE: Test = Test {
     ],
     ..Test::AS_RUN
 };
+
+/// What [`speed`] runs.
+const SPEED: Test = Test {
+    name: "speed",
+    options: "exit argument=73",
+    system: true,
+    disk: true,
+    fast: true,
+    slow: true,
+    output: &["init: demo finished: Exited(0)"],
+    ..Test::DEFAULT
+};
+
+/// Measures how fast files are, and says so.
+fn speed() -> Result<()> {
+    build_guest(false, true, &[])?;
+    make_system_disk(true)?;
+    if !can_use_kvm() {
+        println!("This computer's KVM isn't available, so these numbers say little.");
+    }
+    let iso = image(SPEED.name, &SPEED, None)?;
+    run_test(&SPEED, &iso, SPEED.cores, None)?;
+    let log = fs::read(iso.with_extension("log"))?;
+    for line in String::from_utf8_lossy(&log).lines() {
+        if let Some(line) = line.strip_prefix("speed: ") {
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
 
 /// Boots the image of a whole desktop once. It has to draw its desktop, and nothing may crash.
 fn check_image(file: &Path) -> Result<()> {
@@ -7677,7 +7749,7 @@ fn qemu(
             "-cpu",
             // Every real CPU with AES has the others too, and browsers count on that. No AVX,
             // since the kernel doesn't keep those registers when it switches threads.
-            "qemu64,+smep,+smap,+rdrand,+aes,+pclmulqdq,+ssse3,+sse4.1,+sse4.2,+popcnt",
+            "qemu64,+smep,+smap,+rdrand,+aes,+pclmulqdq,+ssse3,+sse4.1,+sse4.2,+popcnt,+sha-ni",
             "-smp",
             &cores.to_string(),
             "-m",
@@ -7839,6 +7911,7 @@ const PROGRAMS: &[&str] = &[
     "netsurf",
     "nano",
     "tree",
+    "fastfetch",
     "procps",
     "hatpak",
     "gpu-test",

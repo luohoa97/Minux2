@@ -83,6 +83,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/system/` | The command [`system`](#updating-from-inside), which gets new versions of the whole system. What is on the disk that Minux starts from is in `core/`, and what is in a container image in `image/`, both with unit tests that run on your computer. The build uses them too |
 | `user/updates/` | The service that checks those versions and puts them on the disk. Nothing else may change the boot menu |
 | `user/hatpak/` | The command [`hatpak`](#hatpaks), which installs programs. What the files and repositories look like is in `core/`, with unit tests that run on your computer |
+| `user/shani/` | SHA-256 with the CPU's own instructions, for the checks of `/usr` |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
 | `user/tpm/` | The driver for the TPM, which keeps secrets for encrypted homes. What it says to the chip is in `core/`, with unit tests that run on your computer against `swtpm` |
 | `user/netcard/` | The driver for the network card, which only moves packets |
@@ -136,6 +137,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/nano/`, `user/ncurses/` | [nano](https://www.nano-editor.org) 9.4, the editor, and [ncurses](https://invisible-island.net/ncurses/) 6.6, which it draws with. What is in `source/` is unchanged, `generated/` has what their own scripts find out about Minux, and `import.sh` brings a newer version. The colors for languages are in `image/usr/share/nano/` |
 | `user/procps/` | [procps](https://gitlab.com/procps-ng/procps) 4.0.8: `ps`, `top`, `pgrep`, `pkill`, `free` and `uptime`. What is in `source/` is unchanged, `generated/` has what its own script finds out about Minux, and `import.sh` brings a newer version. The [`/proc`](#the-shell-and-its-limits) that it reads is made in `user/libc/src/proc.rs` |
 | `user/tree/` | [tree](https://github.com/Old-Man-Programmer/tree) 2.3.2, which prints directories as a tree. What is in `source/` is unchanged, and `import.sh` brings a newer version |
+| `user/fastfetch/` | [fastfetch](https://github.com/fastfetch-cli/fastfetch) 2.73.1, which shows a logo and what there is to know about the computer. What is in `source/` is unchanged, `generated/` has what its own build makes, and `import.sh` brings a newer version. `glue/` has Minux's answers |
 | `user/netsurf/` | [NetSurf](https://www.netsurf-browser.org), the browser, with the libraries it comes with. What is in `source/` is unchanged, `generated/` has what their build makes, and `import.sh` brings a newer version. `glue/` gives it a window |
 | `user/pixman/` | [Pixman](https://www.pixman.org) 0.46.4, which draws pictures onto each other. Weston needs it |
 | `user/cairo/` | [Cairo](https://www.cairographics.org) 1.18.4, which draws lines, shapes and text. Weston's panel and background need it |
@@ -605,7 +607,7 @@ sudo mount /dev/mapper/home /media
 
 It takes more work than a plain home. On an emulated CPU, which has to do the encryption step by step, writing and saving 4 MB takes about four times as long, and 50 small files about three times. A real CPU has instructions for it: there, the encryption alone does about 350 MB in a second. `cargo xtask test home-encrypted` measures it, in its log in `target/images/`.
 
-The driver in `user/disk/` only moves blocks, and runs once per disk. A disk reads and writes memory by itself, and there is no IOMMU to limit it, so that driver is as trusted as the kernel. Init resets the disk before it frees the memory of a driver that crashed.
+The driver in `user/disk/` only moves blocks, and runs once per disk. The disk can have up to 21 requests at the same time, in any order, but never two about the same blocks if one of them writes. A flush first waits for all of them. The file service uses that through `user/rt/src/disk.rs`: it reads 128 KB around each block that it wants, further ahead when someone reads on, and writes up to 128 KB with one request. Nothing in there is about virtio, so a driver for another kind of disk can answer the same calls. `cargo xtask speed` measures how fast files are. A disk reads and writes memory by itself, and there is no IOMMU to limit it, so that driver is as trusted as the kernel. Init resets the disk before it frees the memory of a driver that crashed.
 
 
 - About 16 MB for changes in memory, 4096 files and directories, and 32 programs at a time. One program can use all of that up.
@@ -795,6 +797,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 
 - An image can only have files in `/usr`, `/etc` and `/var`. `/usr` is read-only and checked, like in Minux itself. `/etc` has the default settings, and `/var` what an empty disk starts with.
 - The boot menu shows `PRETTY_NAME` from `/usr/lib/os-release`, and the date.
+- `fastfetch` shows the logo in `/usr/share/fastfetch/logo.txt`, if `ID` or `ID_LIKE` in `os-release` is `minux`. So a distro brings its own by replacing that file. `$1` in it turns the text cyan, and `$2` blue. Settings for everybody go in `/etc/fastfetch/config.jsonc`.
 - `/usr/lib/minux/mode` says what starts: `weston` (the default), `labwc`, `easton`, `console` or `headless`. With `weston`, a distro can also bring its own list of services as `/usr/lib/minux/services`, to start more, fewer or others, and to decide what each may use. It replaces the whole list, so start from a copy of `/usr/lib/minux/services.default` in the base image. [Services](#services) has the rest. `image` and `run` refuse a list with a mistake, and say in which line it is. The list only knows programs that are part of init or in `/usr/lib/minux/boot/`.
 - The desktop's settings are in `/etc/xdg/weston/weston.ini`, in the format of [weston.ini(5)](https://man.archlinux.org/man/weston.ini.5). A distro's own file replaces the whole one of the base image. If it's missing or can't be read, Weston starts with the first settings. A setting that Weston can read but not carry out, such as a module that doesn't exist, can still stop it.
 - Each desktop shows its own default picture behind the windows. To replace it, a distro sets `background-image` in `/etc/xdg/weston/weston.ini` for Weston, or `Wallpaper` in `/etc/xdg/pcmanfm-qt/lxqt/settings.conf` for LXQt.
@@ -935,6 +938,7 @@ The limits of all that:
 - `ps` and `top` show the programs that were there when they started: later ones don't appear, and ended ones go away. `top` can't end a program or change how urgent it is. A program counts as running (`R`) if a CPU worked for it since the last look, and as asleep (`S`) otherwise.
 - `uptime` and `top` say `nan` for the load average, because nobody counts how many programs wait for a CPU. In `top`, the load of the CPUs is only that of the programs it shows. `free` and `top` count the memory for programs, without the kernel's and the services' own.
 - From procps, `vmstat`, `slabtop`, `pmap`, `pwdx`, `sysctl`, `tload`, `hugetop`, `w` and `pidwait` are left out, because Minux has no answers for them, and `watch`, because it needs `fork` and `sh`. `kill` is still the one from toybox.
+- `fastfetch` leaves out what it can't know. Nobody tells it the number of CPUs, the screen's size, the graphics card or the network's addresses, and it can't use the network. Its memory is what there is for programs, without the kernel's, and its disk is the one with your home. Your settings go to `~/.config/fastfetch/config.jsonc`.
 - Fish's manuals and translations aren't built in. In Weston, `help` opens the manual on the web.
 - `wget` doesn't notice when a download is cut off, even with `https://`: toybox looks neither at the length that the server promised nor at what `tls_close` says about it. For the same reason, it waits until the server hangs up, which can take seconds after the last byte. `curl` does neither.
 - Our own terminal, in Easton and without windows, shows only ASCII and can't scroll back. Weston's can, with the wheel.
@@ -993,6 +997,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [ncurses](user/ncurses/source/COPYING) has a license like the MIT one, which also asks not to use the authors' names in advertising.
 - [libarchive](user/libarchive/source/COPYING) has the BSD 2-Clause license, and a few of its files have similar ones or are in the public domain.
 - [procps](user/procps/source/COPYING) has the GPL, version 2 or later, and its library in `user/procps/source/library/` the [LGPL](user/procps/source/COPYING.LIB), version 2.1 or later.
+- [fastfetch](user/fastfetch/source/LICENSE) has the MIT license, and so do [yyjson](https://github.com/ibireme/yyjson), which comes with it, and what we added.
 - [tree](user/tree/source/LICENSE) has the GPL, version 2 or later.
 - [Mbed TLS](user/mbedtls/source/LICENSE) has the Apache License 2.0 or the GPL, version 2 or later, whichever you choose. What we added to it is under the MIT license.
 - [Chromium](https://source.chromium.org/chromium/chromium/src/+/main:LICENSE) has the 3-clause BSD license, and so do our changes in `user/chromium/`. The page `chrome://credits` in it has the licenses of the many projects inside.
