@@ -1,5 +1,6 @@
 console
 memory
+picker paths
 directory /usr/share/nano
 directory /etc/nanorc
 directory ~/.config/nano

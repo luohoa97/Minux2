@@ -1686,6 +1686,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "procps"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "minux-libc",
+ "ncurses",
+ "rt",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"

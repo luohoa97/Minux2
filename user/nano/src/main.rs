@@ -1,8 +1,8 @@
 //! nano 9.4, the editor. All its code is in `source/`, unchanged, `generated/` has what its own
 //! scripts find out about Minux, and `import.sh` brings a newer version.
 //!
-//! It only reaches the files in its arguments, its settings and its colors for languages. So it
-//! can save a file under its own name, and nowhere else.
+//! It only reaches the files in its arguments, its settings and its colors for languages. For
+//! any other file, the user is asked with the file picker, see `glue/picker.c`.
 
 #![no_std]
 #![no_main]
