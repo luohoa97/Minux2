@@ -37,6 +37,7 @@ use core::{
     ptr::null_mut,
     sync::atomic::{AtomicU64, Ordering},
 };
+use elf::Elf;
 use rt::{
     Endpoint, Notification,
     accounts::Accounts,
@@ -481,11 +482,96 @@ fn shared_program(name: &Name) -> Option<Rc<Vec<u8>>> {
         .map(|(_, file)| file)
 }
 
-fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
+/// The file of a program.
+enum Program {
+    Read(Rc<Vec<u8>>),
+    /// Only its start, and the rest goes straight to where the program runs. For large ones that
+    /// nobody starts often enough to keep them in memory.
+    Open {
+        file: rt::files::Open,
+        start: Vec<u8>,
+        size: u64,
+    },
+}
+
+impl Program {
+    /// How much of a file to read for its headers.
+    const START: u64 = 4096;
+
+    fn open(name: &Name) -> Result<Self, i32> {
+        let fail = |why: Failure| why as i32;
+        let Some(Kind::Served(at, rest)) = files::find(name).map_err(fail)? else {
+            return Err(Failure::NotFound as i32);
+        };
+        let file = service::with(|files| files.open(at, rest.get(), flags::READ)).map_err(fail)?;
+        // From here on, dropping this closes the file.
+        let mut program = Self::Open {
+            file,
+            start: Vec::new(),
+            size: 0,
+        };
+        if let Self::Open { start, size, .. } = &mut program {
+            let status = service::with(|files| files.status(file, b"")).map_err(fail)?;
+            if status.is_directory {
+                return Err(EACCES);
+            }
+            *size = status.size;
+            start.resize(status.size.min(Self::START) as usize, 0);
+            let count = service::with(|files| files.read(file, 0, start)).map_err(fail)?;
+            start.truncate(count);
+        }
+        Ok(program)
+    }
+
+    fn elf(&self) -> Result<Elf<'_>, i32> {
+        match self {
+            Self::Read(file) => Elf::parse(file),
+            Self::Open { start, size, .. } => Elf::parse_start(start, *size),
+        }
+        .map_err(|_| ENOEXEC)
+    }
+
+    fn load(&self, supply: &Supply) -> Result<loader::Child, i32> {
+        let (space, _) = heap::source();
+        let mut problem = ENOEXEC;
+        let loaded = loader::Child::load_from(space, supply, &self.elf()?, |offset, to| {
+            match self {
+                Self::Read(file) => to.copy_from_slice(&file[offset as usize..][..to.len()]),
+                Self::Open { file, .. } => {
+                    match service::with(|files| files.read(*file, offset, to)) {
+                        Ok(count) if count == to.len() => {}
+                        // Someone made it shorter.
+                        Ok(_) => return Err(LoadError::Unreadable),
+                        Err(why) => {
+                            problem = why as i32;
+                            return Err(LoadError::Unreadable);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        });
+        loaded.map_err(|error| match error {
+            LoadError::BadProgram => ENOEXEC,
+            LoadError::Unreadable => problem,
+            LoadError::Kernel(error) => number_of(error),
+        })
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        if let Self::Open { file, .. } = self {
+            service::close(*file);
+        }
+    }
+}
+
+fn find_program(command: &mut Command) -> Result<Program, i32> {
     const MARK: &[u8] = b"#!";
     let first = command.name;
     if let Some(hatpak) = Hatpak::find(&first, || Ok(read_all(&first)?.1))? {
-        let file = read_all(&hatpak.program)?.1;
+        let file = Program::open(&hatpak.program)?;
         command.name = hatpak.program;
         command.unknown = Some(Unknown {
             first,
@@ -535,7 +621,7 @@ fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
         directory: downloads::directory_for(&first, identity),
         hatpak: None,
     });
-    Ok(file)
+    Ok(Program::Read(file))
 }
 
 /// What a program asks for that didn't come with the system, in the file beside it. That is
@@ -700,7 +786,7 @@ fn start_shell(terminal: &Command, endpoint: u64, process: i32) -> Result<(), i3
 }
 
 /// If the program is a terminal, `for_shell` gets the endpoint for its shell.
-fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Result<i32, i32> {
+fn spawn_file(command: &Command, file: &Program, for_shell: &mut Option<u64>) -> Result<i32, i32> {
     let text = match &command.unknown {
         None => needs_of(&command.name)?,
         Some(unknown) => asked_by(command, unknown),
@@ -709,7 +795,7 @@ fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Re
         .ok()
         .and_then(|text| Needs::parse(text).ok());
     let mut needs = needs.ok_or(ENOEXEC)?;
-    let own = loader::frames_for(file).map_err(|_| ENOEXEC)?;
+    let own = loader::frames_for(&file.elf()?);
     // Some more is for the grant of the network, and for the piece that comes with it.
     let own = own + 8 + USABLE;
     let pool = heap::pool().ok_or(ENOSYS)?;
@@ -1019,17 +1105,14 @@ const FOR_SHELLS: [&str; 12] = [
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
 fn start_in(
     supply: &Supply,
-    file: &[u8],
+    file: &Program,
     needs: &Needs,
     command: &Command,
     (process, group): (i32, i32),
     (ends, names, own): &mut Lists,
 ) -> Result<(u64, bool), i32> {
     let (space, _) = heap::source();
-    let child = loader::Child::load(space, supply, file).map_err(|error| match error {
-        LoadError::BadProgram => ENOEXEC,
-        LoadError::Kernel(error) => number_of(error),
-    })?;
+    let child = file.load(supply)?;
     let mut page = Builder::new();
     let mut fits = Ok(());
     for argument in &command.arguments {
