@@ -1,0 +1,69 @@
+diff --git a/src/kpty.cpp b/src/kpty.cpp
+index c0d3905..8643496 100644
+--- a/src/kpty.cpp
++++ b/src/kpty.cpp
+@@ -72,7 +72,7 @@ public:
+ 
+     int cmdFd;
+ };
+-#else
++#elif !defined(Q_OS_MINUX)
+ #include <utmp.h>
+ #if HAVE_UTMPX
+ #include <utmpx.h>
+@@ -464,6 +464,10 @@ void KPty::login(const char *user, const char *remotehost)
+         utemptProcess.waitForFinished();
+     }
+ 
++#elif defined(Q_OS_MINUX)
++    // There is no list of who is in which terminal.
++    Q_UNUSED(user);
++    Q_UNUSED(remotehost);
+ #else
+ #if HAVE_UTMPX
+     struct utmpx l_struct;
+@@ -551,7 +555,7 @@ void KPty::logout()
+         utemptProcess.waitForFinished();
+     }
+ 
+-#else
++#elif !defined(Q_OS_MINUX)
+     Q_D(KPty);
+ 
+     const char *str_ptr = d->ttyName.data();
+diff --git a/src/kptyprocess.cpp b/src/kptyprocess.cpp
+index 42452d6..bc53510 100644
+--- a/src/kptyprocess.cpp
++++ b/src/kptyprocess.cpp
+@@ -40,6 +40,7 @@ KPtyProcess::KPtyProcess(int ptyMasterFd, QObject *parent)
+ {
+     Q_D(KPtyProcess);
+ 
++#ifndef Q_OS_MINUX
+     auto parentChildProcModifier = KProcess::childProcessModifier();
+     setChildProcessModifier([d, parentChildProcModifier]() {
+         d->pty->setCTty();
+@@ -60,6 +61,7 @@ KPtyProcess::KPtyProcess(int ptyMasterFd, QObject *parent)
+             parentChildProcModifier();
+         }
+     });
++#endif
+ 
+     d->pty = std::make_unique<KPtyDevice>(this);
+ 
+@@ -91,6 +93,15 @@ void KPtyProcess::setPtyChannels(PtyChannels channels)
+     Q_D(KPtyProcess);
+ 
+     d->ptyChannels = channels;
++
++#ifdef Q_OS_MINUX
++    // Nothing of this program can run in the new one, so it gets its files by their name. The
++    // one for the input also says which terminal it's in.
++    const QString name = QString::fromLatin1(d->pty->ttyName());
++    setStandardInputFile(channels & StdinChannel ? name : QString());
++    setStandardOutputFile(channels & StdoutChannel ? name : QString());
++    setStandardErrorFile(channels & StderrChannel ? name : QString());
++#endif
+ }
+ 
+ KPtyProcess::PtyChannels KPtyProcess::ptyChannels() const

@@ -1,6 +1,6 @@
 //! Makes `.hatpak` files, and repositories with them. `user/hatpak/core` says what is in both.
 
-use crate::{Entry, Result, entries, keys, lxqt, now_number, programs, root};
+use crate::{Entry, Result, entries, kde, keys, lxqt, now_number, programs, root};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use hatpak_core::{About, BLOCK, CONTENTS, Item, LIST, List, NEEDS, SIGNATURE, Signed, header};
 use sha2::{Digest, Sha256};
@@ -359,7 +359,7 @@ const TITLE: &str = "Programs for Minux";
 /// stay as they are, so a new one needs a new version.
 pub fn publish(directory: &Path, key: &Path, elsewhere: Option<&Elsewhere>) -> Result<PathBuf> {
     let private = keys::read_private(key)?;
-    for program in programs::hatpaks() {
+    for program in programs::hatpaks().chain(kde::programs::hatpaks()) {
         let (name, version) = program?;
         let path = directory.join(format!("{name}-{version}.hatpak"));
         if path.exists() {
@@ -375,11 +375,19 @@ pub fn publish(directory: &Path, key: &Path, elsewhere: Option<&Elsewhere>) -> R
             directory.join(format!("{name}-{version}-source.txt")),
             source,
         )?;
-        let file = make(&lxqt::hatpak(name)?, &private, now_number()?)?;
+        let file = make(&built(name)?, &private, now_number()?)?;
         fs::write(&path, file)?;
         println!("{}", path.display());
     }
     repository(directory, key, TITLE, elsewhere)
+}
+
+/// What goes into the `.hatpak` of one of our own programs.
+fn built(name: &str) -> Result<Vec<Entry>> {
+    match kde::programs::hatpak(name)? {
+        Some(files) => Ok(files),
+        None => lxqt::hatpak(name),
+    }
 }
 
 /// The last commit, if it's what gets built and everyone can get it.
@@ -404,7 +412,7 @@ fn commit() -> Result<String> {
 
 /// One of [our own programs](publish), as if it was from the good repository of [`for_tests`].
 pub fn own_for_tests(name: &str) -> Result<(String, Vec<u8>)> {
-    let mut files = lxqt::hatpak(name)?;
+    let mut files = built(name)?;
     let about = about_in(&files)?;
     let about = About::parse(&about)?;
     let text = format!(

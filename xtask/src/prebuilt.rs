@@ -79,7 +79,7 @@ const QT: &[&str] = &[
     "user/expat",
 ];
 
-pub const ALL: &[&Group] = &[&KDE, &LXQT, &GTK];
+pub const ALL: &[&Group] = &[&KDE, &HATPAKS, &LXQT, &GTK];
 
 pub const KDE: Group = Group {
     name: "kde",
@@ -93,13 +93,39 @@ pub const KDE: Group = Group {
         "user/lxqt/source/wayland-protocols",
         "user/wlroots/other",
     ],
-    left_out: &["user/kde/files"],
+    left_out: &["user/kde/files", "user/kde/programs"],
     code: &[
         include_str!("qt.rs"),
         include_str!("kde.rs"),
         include_str!("kde/packages.rs"),
     ],
     contents: kde::contents,
+};
+
+/// Programs for hatpaks. Its name can't start like that of another group with a `-`.
+pub const HATPAKS: Group = Group {
+    name: "hatpaks",
+    title: "KDE's programs for hatpaks",
+    inputs: &[
+        QT[0],
+        QT[1],
+        QT[2],
+        "user/kde",
+        "user/lxqt/glue/messages.c",
+        "user/lxqt/source/wayland-protocols",
+        "user/wlroots/other",
+        "recipes/gmp",
+        "recipes/mpfr",
+        "recipes/mpc",
+    ],
+    left_out: &["user/kde/files", ".needs", "/about"],
+    code: &[
+        include_str!("qt.rs"),
+        include_str!("kde.rs"),
+        include_str!("kde/packages.rs"),
+        include_str!("kde/programs.rs"),
+    ],
+    contents: kde::programs::contents,
 };
 
 pub const LXQT: Group = Group {

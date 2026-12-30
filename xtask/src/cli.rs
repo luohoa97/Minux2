@@ -147,12 +147,12 @@ pub enum Task {
 pub enum Prebuilt {
     /// Print the name of the build that fits the sources here
     Name {
-        /// `kde`, `lxqt` or `gtk`
+        /// `kde`, `hatpaks`, `lxqt` or `gtk`
         group: String,
     },
     /// Build all programs of a group, and pack them for others
     Pack {
-        /// `kde`, `lxqt` or `gtk`
+        /// `kde`, `hatpaks`, `lxqt` or `gtk`
         group: String,
         /// Where the archive goes
         #[arg(value_hint = ValueHint::DirPath)]
@@ -161,7 +161,7 @@ pub enum Prebuilt {
     /// Write down which headers a group is built with. With that, a build can be used for
     /// newer ones too
     Describe {
-        /// `kde`, `lxqt` or `gtk`
+        /// `kde`, `hatpaks`, `lxqt` or `gtk`
         group: String,
         /// Where the file goes
         #[arg(value_hint = ValueHint::DirPath)]
