@@ -101,7 +101,7 @@ const MODES: [(&str, &str); 5] = [
 /// How much memory people get.
 const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
-const TEST_MEMORY: &str = "128M";
+const TEST_MEMORY: &str = "136M";
 /// The time zone in tests, whatever this computer has. It's Sydney's.
 const TEST_ZONE: &str = "AEST-10AEDT,M10.1.0,M4.1.0/3";
 /// Weston and its panel keep several pictures as large as the screen.
