@@ -23,7 +23,7 @@ const FILE_CHOOSER: &str = "org.freedesktop.impl.portal.FileChooser";
 /// How the user answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The path of the file, from the user's own directory.
+    /// The path of the file or directory, from the user's own directory.
     Picked(String),
     /// It isn't in there, or in a hidden directory.
     Elsewhere,
@@ -34,8 +34,7 @@ pub enum Outcome {
 }
 
 fn title(dialog: &Dialog) -> String {
-    let what = if dialog.opens() { "open" } else { "save" };
-    let title = format!("{} wants to {what} a file", dialog.program());
+    let title = dialog.question();
     match dialog.message() {
         "" => title,
         message => format!("{message} {title}"),
@@ -52,6 +51,12 @@ pub fn show(dialog: &Dialog, home: &str, number: u64) -> Message {
     }
     let folder = [folder.as_bytes(), b"\0"].concat();
     let mut options = Vec::from([("current_folder", Value::Bytes(folder))]);
+    if dialog.wants_directory() {
+        options.push(("directory", Value::Bool(true)));
+        // No choices. But if they're there, KDE shows the window that it has for files, and
+        // otherwise Qt's.
+        options.push(("choices", Value::List("(ssa(ss)s)", Vec::new())));
+    }
     let member = if dialog.opens() {
         "OpenFile"
     } else {
@@ -66,8 +71,8 @@ pub fn show(dialog: &Dialog, home: &str, number: u64) -> Message {
         .with(&Value::List("{sv}", options.collect()))
 }
 
-/// Reads the answer to [`show`].
-pub fn read(answer: &Message, home: &str) -> Outcome {
+/// Reads the answer to [`show`]. `is_directory` says whether that asked for one.
+pub fn read(answer: &Message, home: &str, is_directory: bool) -> Outcome {
     let mut reader = match desktop::response(answer) {
         Response::Done(reader) => reader,
         Response::Cancelled => return Outcome::Cancelled,
@@ -81,7 +86,17 @@ pub fn read(answer: &Message, home: &str) -> Outcome {
         }
     });
     match (read, picked) {
-        (Ok(()), Some(uri)) => path_in(uri, home).map_or(Outcome::Elsewhere, Outcome::Picked),
+        (Ok(()), Some(uri)) => {
+            let path = if is_directory {
+                // Nothing in a hidden one either, as for files.
+                let uri = uri.strip_suffix('/').unwrap_or(uri);
+                path_in(uri, home)
+                    .filter(|path| directory_of(&[path, "/"].concat().into_bytes()) == path)
+            } else {
+                path_in(uri, home)
+            };
+            path.map_or(Outcome::Elsewhere, Outcome::Picked)
+        }
         _ => Outcome::Failed,
     }
 }

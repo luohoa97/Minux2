@@ -44,7 +44,7 @@ pub const ANSWER: u64 = 4;
 pub const FORGET: u64 = 5;
 /// Opens a window that asks which file to open. The grant is to read it, and to change it
 /// too, unless the program is one that [only reads](ONLY_READS) or nobody can. The first word
-/// has [`IS_PATH`] or not.
+/// has [`IS_PATH`] or [`DIRECTORY`], or none of them.
 pub const OPEN: u64 = 6;
 /// Returns a part of a picked file's name, from the byte in the first word on. After the end
 /// there are zeros. The second word is the number of the file, or 0 for the last one.
@@ -88,6 +88,9 @@ pub const KEEP: u64 = 2;
 /// What was suggested is a path from the user's own directory, because the user typed one.
 /// The window starts in that directory, if it's there. The program doesn't hear whether it is.
 pub const IS_PATH: u64 = 4;
+/// The user picks a directory instead of a file. The program can read what is in it, and make,
+/// change and remove files there, unless it's one that [only reads](ONLY_READS).
+pub const DIRECTORY: u64 = 8;
 
 /// Reply labels.
 pub const OK: u64 = 0;
@@ -271,7 +274,13 @@ impl Picker {
         self.call(OPEN, [0; 4])
     }
 
-    /// The same, starting with this one. The path goes from the user's own directory.
+    /// Asks for a directory.
+    pub fn open_directory(self) -> Result<(), Failure> {
+        self.forget()?;
+        self.call(OPEN, [DIRECTORY, 0, 0, 0])
+    }
+
+    /// Like [`Self::open`], starting with this one. The path goes from the user's own directory.
     pub fn open_path(self, path: &[u8]) -> Result<(), Failure> {
         self.suggest(path)?;
         self.call(OPEN, [IS_PATH, 0, 0, 0])
