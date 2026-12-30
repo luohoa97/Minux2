@@ -1,0 +1,24 @@
+[package]
+name = "procps"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-or-later AND LGPL-2.1-or-later AND MIT"
+publish.workspace = true
+
+[[bin]]
+name = "procps"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+rt = { path = "../rt" }
+minux-libc = { path = "../libc" }
+ncurses = { path = "../ncurses" }
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

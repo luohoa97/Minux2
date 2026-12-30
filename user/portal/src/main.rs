@@ -23,7 +23,7 @@ use rt::{
     Endpoint, Log, Notification,
     bus::{Connection, Refused},
     object::{delete, make},
-    picker::{Failure, Picker, ask_for},
+    picker::{AND_READ, Failure, Picker, ask_for},
     service::{self, EXTRAS},
     shell::BUS,
     start::capability,
@@ -246,7 +246,7 @@ impl Portal {
                 State::Unknown(_) => None,
                 State::Waits(picker) => {
                     let result = match &request.what {
-                        What::Save(name) => picker.save(name, true),
+                        What::Save(name) => picker.save(name, AND_READ),
                         _ => picker.open(),
                     };
                     match result {

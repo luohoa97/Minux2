@@ -94,6 +94,7 @@ picker
 gpu gpu
 calls permissions
 accounts
+calls updates
 # The programs that it starts get what their needs files say.
 bus own *, talk *
 keep running
@@ -114,7 +115,8 @@ env XDG_CURRENT_DESKTOP LXQt:labwc
 env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX lxqt-
 env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS ~/.local/hatpak/share:/usr/share
+# The system's programs come first, so that an installed one only opens what they don't.
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME lxqt
 window
@@ -151,7 +153,8 @@ env XDG_CURRENT_DESKTOP LXQt:labwc
 env XDG_SESSION_TYPE wayland
 env XDG_MENU_PREFIX lxqt-
 env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS ~/.local/hatpak/share:/usr/share
+# The system's programs come first, so that an installed one only opens what they don't.
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME lxqt
 window
@@ -195,6 +198,7 @@ keep running
 
 service disk
 program disk
+argument caller updates
 frames 128
 virtio 2 0
 dma
@@ -204,6 +208,7 @@ keep answering-slowly
 
 service disk-2
 program disk
+argument caller updates
 frames 128
 virtio 2 1
 dma
@@ -418,3 +423,17 @@ endpoint
 directory /var/lib/homes write
 home-key
 keep answering-slowly
+
+# Changes which versions of the system there are, if they're signed. Only it may write to the
+# boot partition, because the drivers of the disks know it as their caller.
+service updates
+program updates
+frames 600
+urgency background
+use disk disk
+use disk-2 disk-2
+log
+space
+memory 64
+file version
+keep running
