@@ -9,5 +9,7 @@ network internet
 directory /usr/share/fonts read
 directory /etc/fonts read
 directory /etc/certificates read
+# The file that someone opens with it, such as a song. It can't change that.
+arguments chromium: read
 # Asks which file to upload, and where to save a download.
 picker
