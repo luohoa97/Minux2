@@ -172,6 +172,8 @@ struct Init {
     /// Where [`zone::find`] puts what it finds.
     zone: zone::Buffer,
     zone_length: usize,
+    /// Whether the computer turns off or restarts, so that no service starts again.
+    turning_off: bool,
 }
 
 /// The kernel's memory is mostly in one or two regions.
@@ -545,6 +547,7 @@ impl Init {
             },
             zone,
             zone_length,
+            turning_off: false,
         })
     }
 
@@ -914,16 +917,28 @@ impl Init {
         self.services[i].extras.contains(&Extra::AllMemory)
     }
 
+    /// Whether this service's device only gets its reset from the restart. It may still finish
+    /// something in memory that the service had, so everything has to be on the disk before the
+    /// service ends.
+    fn waits_for_restart(&self, i: usize) -> bool {
+        self.devices[i].is_some_and(|device| device.waits_for_restart())
+    }
+
     /// Ends all programs, waits until the disk has everything, and turns the computer off or
     /// restarts it. Only returns after an error.
     fn turn_off(&mut self, restart: bool) -> Result<(), Error> {
         log!("init: turning off");
+        self.turning_off = true;
         let runs =
             |init: &mut Self, i| matches!(init.running(i).state, State::Starting | State::Ready);
         // Those that use others mostly come after them.
         let all = || (1..self.services.len()).rev();
         for i in all() {
-            if runs(self, i) && !self.keeps_files(i) && !self.has_all_memory(i) {
+            if runs(self, i)
+                && !self.keeps_files(i)
+                && !self.has_all_memory(i)
+                && !self.waits_for_restart(i)
+            {
                 self.end(i, Next::Stop, format_args!("the computer turns off"))?;
             }
         }
@@ -1750,9 +1765,15 @@ impl Init {
         }
         let on_purpose = status(running.thread)? == Status::Exited(0);
         delete(running.thread)?;
-        if let Some(device) = &self.devices[i]
-            && !device.stop()?
-        {
+        let stopped = match &self.devices[i] {
+            Some(device) if self.turning_off && device.waits_for_restart() => {
+                device.mute()?;
+                true
+            }
+            Some(device) => device.stop()?,
+            None => true,
+        };
+        if !stopped {
             // It could still write to the driver's memory, so nobody may get that again.
             reset(running.endpoint_region)?;
             self.running(i).state = State::Stopped;
