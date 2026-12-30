@@ -85,6 +85,11 @@ fn expect(what: &str, fine: bool) -> Option<()> {
 
 /// Tries a wrong password first.
 fn log_in() -> Option<()> {
+    if rt::start::variable(accounts::LOST_HOME).is_some() {
+        LOG.line(format_args!("home-demo: the home can't open"))
+            .ok()?;
+        wait_for_the_end();
+    }
     // SAFETY: nothing else uses these addresses.
     let (mut files, plain) = unsafe { Files::connect(PLAIN, SPACE, MEMORY, BUFFER) }.ok()?;
     if files.remove_file(plain, LOGGED_OUT).is_ok() {

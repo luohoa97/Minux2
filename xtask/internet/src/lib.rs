@@ -517,6 +517,11 @@ impl Visitor {
             "/style.css" => ("200 OK", STYLE.into()),
             "/picture.gif" => ("200 OK", PICTURE.into()),
             "/picture.jpg" => ("200 OK", include_bytes!("picture.jpg").into()),
+            // Like a web host that keeps large files on another server.
+            "/releases/hop-2.hatpak" => (
+                "302 Found\r\nLocation: https://www.example.com/storage/hop-2.hatpak",
+                Vec::new(),
+            ),
             "/away" => ("302 Found\r\nLocation: http://two.example.com/", Vec::new()),
             "/files" => ("200 OK", FILES.into()),
             "/hello%20you.zip" => ("200 OK", b"This is a file\n".to_vec()),
