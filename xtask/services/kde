@@ -1,4 +1,7 @@
 # KDE Plasma's shell on KWin.
+#
+# The `frames` of KDE's programs are what they have when they start, and a quarter more. What they
+# take later is from the pool, which has less for everyone if these are too high.
 service names
 program names
 frames 64
@@ -27,7 +30,7 @@ prompts ask-permission
 allow plasmashell 3
 # In front of the panel.
 allow logout-prompt 1
-frames 40000
+frames 32000
 urgency high
 use files files
 use memory memory
@@ -142,7 +145,7 @@ keep running
 
 service plasmashell
 program plasmashell
-frames 40000
+frames 27000
 use compositor compositor
 use bus bus
 use files files
@@ -200,7 +203,7 @@ keep running
 # the next one when it's started again.
 service logout-prompt
 program logout-prompt
-frames 40000
+frames 26000
 use compositor compositor
 use bus bus
 use files files
@@ -364,7 +367,7 @@ keep answering-slowly
 # picker which one it is.
 service file-window
 program file-window
-frames 40000
+frames 18000
 use compositor compositor
 use bus bus
 use files files
@@ -484,7 +487,7 @@ keep answering-slowly
 # SDDM's login screen. It shows the theme from /etc/sddm.conf, and has no files to write to.
 service login
 program sddm-greeter
-frames 40000
+frames 24000
 use compositor compositor
 use files files
 use memory memory

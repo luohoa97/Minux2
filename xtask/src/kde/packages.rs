@@ -579,8 +579,6 @@ pub const PACKAGES: &[Package] = &[
              kcms/keyboard;\
              kcms/ksmserver;\
              kcms/ksplash;\
-             kcms/libkwindevices;\
-             kcms/mouse;\
              kcms/qtquicksettings;\
              kcms/recentFiles;\
              kcms/runners;\
