@@ -3311,6 +3311,21 @@ const TESTS: &[Test] = &[
         steps: &[
             Attach,
             Serial("me\x1b[m@"),
+            // Some repositories are there from the start, and fish knows what is in them.
+            Type("complete -C 'hatpak install '; echo; hatpak remote list\r"),
+            Serial("skip\tSkips it\r\n"),
+            Serial("start\thttps://example.com/start\tFirst programs\t"),
+            // The key comes with the system, so nobody else can take their place.
+            Type("hatpak find; hatpak remote remove false; hatpak install -y start skip\r"),
+            Serial("https://example.com/false: someone else signed its list than before"),
+            Serial("skip\t1\tSkips it\tstart\r\n"),
+            Serial("Installed skip 1. Type skip to start it\r\n"),
+            Type("complete -C 'hatpak install -y start s'; hatpak remote remove start\r"),
+            Serial("skip\tSkips it\r\n"),
+            Serial("skip gets its updates from there."),
+            // One that the user removed stays away.
+            Type("hatpak remove skip; hatpak remote remove start; hatpak remote | wc -l\r"),
+            Serial("Removed start\r\n0\r\n"),
             Type("hatpak install https://example.com/damaged.hatpak; echo a $status\r"),
             Serial("damaged.hatpak: it's damaged, or someone changed it\r\n"),
             Serial("a 1\r\n"),
@@ -7818,6 +7833,10 @@ fn first_files(trusted: Option<&str>) -> Result<Vec<Entry>> {
             path: "etc/certificates/test.pem".to_owned(),
             contents: Some(certificate.into()),
         });
+        let remotes = &hatpak_core::DEFAULTS[1..];
+        for entry in all.iter_mut().filter(|entry| entry.path == remotes) {
+            entry.contents = Some(hatpak::first_remotes_for_tests().into());
+        }
     }
     Ok(all)
 }

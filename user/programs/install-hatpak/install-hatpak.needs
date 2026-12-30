@@ -9,6 +9,7 @@ directory /usr/share/icons
 # It starts the command `hatpak`, which does the work, and that needs these.
 directory /usr/bin
 directory /usr/share/needs
+directory /etc/hatpak
 directory ~/.local/hatpak
 # To open what it installed.
 launcher
