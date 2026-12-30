@@ -33,7 +33,8 @@ use rt::{
 };
 use service_list::{
     ACCOUNTS, BUS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
-    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Storage, When, check, client_badge, in_home,
+    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Storage, UPDATES, When, check, client_badge,
+    in_home,
 };
 use virtio::LOCATION;
 
@@ -919,13 +920,14 @@ impl Init {
         let mut fits = page.argument(service.name);
         fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
-            let is_in_home = value.starts_with("~/");
-            if is_in_home && self.user.is_none() {
-                continue;
+            let is_in_home = value.split(':').any(|part| part.starts_with("~/"));
+            if !is_in_home {
+                fits = fits.and(page.variable(name, value));
+            } else if self.user.is_some() {
+                // Only those are short.
+                let value = full_paths(self.user, value).map_err(|_| Full);
+                fits = fits.and(value.and_then(|value| page.variable(name, value.as_str())));
             }
-            let full = is_in_home.then(|| full_path(self.user, value));
-            let value = full.as_ref().map_or(*value, Text::as_str);
-            fits = fits.and(page.variable(name, value));
         }
         if self.lost_home && service.when == When::LoggedOut {
             fits = fits.and(page.variable(accounts::LOST_HOME, "1"));
@@ -1249,7 +1251,7 @@ impl Init {
                 let all = rights::SEND | rights::GRANT;
                 // A shell hands it to those in the terminals that it opens.
                 let keep = match name {
-                    PERMISSIONS => all,
+                    PERMISSIONS | UPDATES => all,
                     _ => rights::SEND,
                 };
                 (copy(endpoint, all, badge)?, keep)
@@ -1293,6 +1295,7 @@ impl Init {
             Extra::Window => shell::COMPOSITOR,
             Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
             Extra::Calls(name) if name == services::SCREEN_DRIVER.name => shell::SCREEN,
+            Extra::Calls(UPDATES) => shell::SYSTEM,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));
@@ -1619,6 +1622,18 @@ fn full_path(user: Option<User>, path: &str) -> Text {
         _ => text.write_str(path),
     };
     text
+}
+
+/// The same for several, with a `:` between them.
+fn full_paths(user: Option<User>, paths: &str) -> Result<Text, fmt::Error> {
+    let mut text = Text::EMPTY;
+    for (i, path) in paths.split(':').enumerate() {
+        if i > 0 {
+            text.write_str(":")?;
+        }
+        text.write_str(full_path(user, path).as_str())?;
+    }
+    Ok(text)
 }
 
 /// The files that were loaded with the kernel.

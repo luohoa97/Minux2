@@ -18,3 +18,5 @@ bus own org.freedesktop.FileManager1
 bus talk org.kde.dolphin
 bus talk org.kde.dolphin.*
 bus talk org.freedesktop.Notifications
+# When the colors or fonts change.
+bus hear org.kde.systemsettings
