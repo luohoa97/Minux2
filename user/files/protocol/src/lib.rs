@@ -155,8 +155,8 @@ pub const SERVICE_SHIFT: u32 = 48;
 /// The service limits what is in it, so that none of them can fill the disk.
 pub mod downloads {
     pub const NAME: &[u8] = b"Programs";
-    /// How many files and directories each can have.
-    pub const MAX_FILES: u32 = 512;
+    /// How many files and directories each can have: a quarter of what fits on a disk.
+    pub const MAX_FILES: u32 = 2048;
     /// Which part of the disk each can take: one of this many.
     pub const PART_OF_DISK: u64 = 4;
     /// How many bytes each can have without a disk.

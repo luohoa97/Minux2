@@ -85,10 +85,11 @@ const USER_HOME: &str = "USER_HOME";
 /// Where Qt, GTK and others look for icons and such. An installed program has its own.
 const DATA: &str = "XDG_DATA_DIRS";
 
-/// How many frames such a program can take in all: a quarter of what there is.
-fn limit_of_unknown() -> Result<u64, i32> {
+/// How many frames such a program can take in all: a quarter of what there is, or half if the
+/// user installed it. A browser needs that.
+fn limit_of_unknown(is_hatpak: bool) -> Result<u64, i32> {
     let usage = heap::pool().ok_or(ENOSYS)?.usage().map_err(number_of)?;
-    Ok(usage.total / 4)
+    Ok(usage.total / if is_hatpak { 2 } else { 4 })
 }
 
 /// Whether a program came with the system. This is about where it is, not what it's
@@ -360,7 +361,7 @@ fn read_all(name: &Name) -> Result<(u64, Rc<Vec<u8>>), i32> {
     {
         return Ok(found);
     }
-    if !is_installed(name) && status.size > limit_of_unknown()? * FRAME_SIZE {
+    if !is_installed(name) && status.size > limit_of_unknown(false)? * FRAME_SIZE {
         return Err(ENOMEM);
     }
     let size = status.size as usize;
@@ -697,9 +698,9 @@ fn spawn_file(command: &Command, file: &[u8], for_shell: &mut Option<u64>) -> Re
     // Some more is for the grant of the network, and for the piece that comes with it.
     let own = own + 8 + USABLE;
     let pool = heap::pool().ok_or(ENOSYS)?;
-    let limit = match command.unknown {
+    let limit = match &command.unknown {
         None => needs.memory.unwrap_or(0).saturating_add(own),
-        Some(_) => limit_of_unknown()?,
+        Some(unknown) => limit_of_unknown(unknown.hatpak.is_some())?,
     };
     if own > limit {
         return Err(ENOMEM);
