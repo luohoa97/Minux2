@@ -1,6 +1,6 @@
 //! Makes `.hatpak` files, and repositories with them. `user/hatpak/core` says what is in both.
 
-use crate::{Entry, Result, check, entries, keys, lxqt, now_number, programs, root};
+use crate::{Entry, Result, entries, keys, lxqt, now_number, programs, root};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use hatpak_core::{About, BLOCK, CONTENTS, Item, LIST, List, NEEDS, SIGNATURE, Signed, header};
 use sha2::{Digest, Sha256};
@@ -9,7 +9,7 @@ use start_page::Needs;
 use std::{
     fs,
     io::{Read, Write},
-    path::{self, Path, PathBuf},
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -271,6 +271,8 @@ pub fn for_tests(fish: &[u8], snake: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     Ok(all)
 }
 
+/// Where everyone can get the source of [our own programs](publish).
+const SOURCE: &str = "https://github.com/luohoa97/Minux2";
 /// What people see as the name of our own repository.
 const TITLE: &str = "Programs for Minux";
 
@@ -286,7 +288,14 @@ pub fn publish(directory: &Path, key: &Path) -> Result<PathBuf> {
         }
         // Their licenses want that whoever gets a program can get its source too: that of
         // exactly this build, with our changes and what builds it.
-        archive_source(&directory.join(format!("{name}-{version}-source.tar.gz")))?;
+        let source = format!(
+            "{name} {version} is built from {SOURCE}/tree/{}\n",
+            commit()?
+        );
+        fs::write(
+            directory.join(format!("{name}-{version}-source.txt")),
+            source,
+        )?;
         let file = make(&lxqt::hatpak(name)?, &private, now_number()?)?;
         fs::write(&path, file)?;
         println!("{}", path.display());
@@ -294,20 +303,24 @@ pub fn publish(directory: &Path, key: &Path) -> Result<PathBuf> {
     repository(directory, key, TITLE)
 }
 
-/// Writes all files of the last commit, without the history. The build downloads the rest from
-/// where others publish it.
-fn archive_source(path: &Path) -> Result<()> {
+/// The last commit, if it's what gets built and everyone can get it.
+fn commit() -> Result<String> {
     let git = |arguments: &[&str]| {
-        let mut command = Command::new("git");
-        command.current_dir(root()).args(arguments);
-        command
+        Command::new("git")
+            .current_dir(root())
+            .args(arguments)
+            .output()
     };
-    let changes = git(&["status", "--porcelain"]).output()?;
+    let changes = git(&["status", "--porcelain"])?;
     if !changes.status.success() || !changes.stdout.is_empty() {
-        return Err("commit your changes first, because their source gets published".into());
+        return Err("commit your changes first, because people need the source".into());
     }
-    let path = path::absolute(path)?;
-    check(git(&["archive", "--format=tar.gz", "HEAD", "--output"]).arg(path))
+    let published = git(&["merge-base", "--is-ancestor", "HEAD", "origin/main"])?;
+    if !published.status.success() {
+        return Err("push to main first, because people need the source".into());
+    }
+    let commit = git(&["rev-parse", "HEAD"])?;
+    Ok(String::from_utf8(commit.stdout)?.trim().to_owned())
 }
 
 /// One of [our own programs](publish), as if it was from the good repository of [`for_tests`].

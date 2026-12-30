@@ -586,7 +586,7 @@ cargo xtask publish ~/Projects/hatpaks ~/programs.key
 
 That builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
 
-Beside each `.hatpak` is an archive with the source of the last commit, `gottet-1.2.8-source.tar.gz`. The GPL wants that whoever gets a program can get the source of exactly that build, and Qt, our changes and the C library are all in it. So whoever publishes these also publishes that source, without the history of the repository.
+Beside each `.hatpak` is a small text file, such as `gottet-1.2.8-source.txt`, with the address of the commit that it was built from. The GPL wants that whoever gets a program can get the source of exactly that build. So `publish` wants a commit that's on `main` on GitHub, and this repository has to be public before the first hatpak is.
 
 ## Making a distro
 
