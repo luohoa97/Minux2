@@ -216,3 +216,123 @@ fn asks_again_for_another_file() {
     assert_eq!(dialog.file(), None);
     assert!(!dialog.asks_to_replace() && !dialog.message().is_empty());
 }
+
+mod desktop {
+    use super::*;
+    use crate::desktop::{Outcome, close, read, show};
+    use bus_core::{
+        value::Value,
+        wire::{Kind, Message},
+    };
+
+    const HOME: &str = "/var/home/me";
+
+    fn options(call: &Message) -> Vec<(String, String)> {
+        let mut reader = call.reader();
+        for _ in 0..4 {
+            reader.string().unwrap();
+        }
+        let mut all = Vec::new();
+        reader
+            .dictionary(|key, kind, mut value| {
+                let value = match kind {
+                    "s" => value.string().unwrap(),
+                    "ay" => str::from_utf8(value.bytes().unwrap()).unwrap(),
+                    other => panic!("{other}"),
+                };
+                all.push((key.into(), value.into()));
+            })
+            .unwrap();
+        all
+    }
+
+    fn option(key: &str, value: &str) -> (String, String) {
+        (key.into(), value.into())
+    }
+
+    #[test]
+    fn asks_the_desktop() {
+        let dialog = Dialog::to_open("nano".into(), "Documents/old");
+        let call = show(&dialog, HOME, 3);
+        // What goes over the bus has to be what others read there.
+        let call = Message::read(&call.write()).unwrap();
+        assert_eq!(call.signature, "osssa{sv}");
+        assert_eq!(call.member.as_deref(), Some("OpenFile"));
+        let handle = "/org/freedesktop/portal/desktop/request/minux/3";
+        assert_eq!(call.text(0), Some((handle, true)));
+        assert_eq!(call.text(3), Some(("nano wants to open a file", false)));
+        let folder = option("current_folder", "/var/home/me/Documents/old\0");
+        assert_eq!(options(&call), [folder]);
+        assert_eq!(close(3).path.as_deref(), Some(handle));
+
+        let mut dialog = Dialog::new("netsurf".into(), b"a b.zip", "");
+        dialog.say("The disk is full.");
+        let call = show(&dialog, HOME, 4);
+        let call = Message::read(&call.write()).unwrap();
+        assert_eq!(call.member.as_deref(), Some("SaveFile"));
+        let title = "The disk is full. netsurf wants to save a file";
+        assert_eq!(call.text(3), Some((title, false)));
+        let folder = option("current_folder", "/var/home/me\0");
+        assert_eq!(options(&call), [folder, option("current_name", "a b.zip")]);
+    }
+
+    fn answer(code: u32, uris: &[&str]) -> Outcome {
+        let uris = uris.iter().map(|uri| Value::text(uri)).collect();
+        let results = [
+            ("writable", Value::Bool(true)),
+            ("uris", Value::List("s", uris)),
+        ];
+        let results = results.map(|(key, value)| Value::entry(Value::text(key), value.variant()));
+        let answer = Message::new(Kind::Return)
+            .with_number(code)
+            .with(&Value::List("{sv}", results.into()));
+        read(&answer, HOME)
+    }
+
+    #[test]
+    fn takes_only_files_of_the_user() {
+        for (uri, path) in [
+            ("file:///var/home/me/a.txt", "a.txt"),
+            ("file:///var/home/me/D/two%20w%C3%B6rds", "D/two wörds"),
+            ("file:///var/home/me/.bashrc", ".bashrc"),
+        ] {
+            assert_eq!(answer(0, &[uri]), Outcome::Picked(path.into()), "{uri}");
+        }
+        for uri in [
+            "file:///etc/hostname",
+            "file:///var/home/me",
+            "file:///var/home/me/",
+            "file:///var/home/me/D/",
+            "file:///var/home/melanie/a",
+            "file:///var/home/me/../melanie/a",
+            "file:///var/home/me/D/%2e%2e/%2e%2e/melanie/a",
+            "file:///var/home/me//a",
+            "file:///var/home/me/D/..",
+            "file:///var/home/me/.config/fish/config.fish",
+            "file:///var/home/me/a%00b",
+            "file:///var/home/me/a%f",
+            "file:///var/home/me/%ff",
+            "file://host/var/home/me/a",
+            "trash:/a",
+            "",
+        ] {
+            assert_eq!(answer(0, &[uri]), Outcome::Elsewhere, "{uri}");
+        }
+    }
+
+    #[test]
+    fn hears_a_no() {
+        assert_eq!(answer(1, &[]), Outcome::Cancelled);
+        assert_eq!(answer(2, &["file:///var/home/me/a"]), Outcome::Failed);
+        assert_eq!(answer(0, &[]), Outcome::Failed);
+        assert_eq!(read(&Message::new(Kind::Return), HOME), Outcome::Failed);
+        for (name, outcome) in [
+            ("ServiceUnknown", Outcome::NotThere),
+            ("NoReply", Outcome::Failed),
+        ] {
+            let mut error = Message::new(Kind::Error);
+            error.error = Some(["org.freedesktop.DBus.Error.", name].concat());
+            assert_eq!(read(&error, HOME), outcome);
+        }
+    }
+}

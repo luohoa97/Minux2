@@ -11,6 +11,8 @@ pub enum Value {
     U64(u64),
     Text(String),
     Path(String),
+    /// An array of bytes, such as a path of a file, which ends with a zero.
+    Bytes(Vec<u8>),
     /// The type of all values in it, because there can be none.
     List(&'static str, Vec<Value>),
     Structure(Vec<Value>),
@@ -50,6 +52,7 @@ impl Value {
             Self::U64(_) => to.push('t'),
             Self::Text(_) => to.push('s'),
             Self::Path(_) => to.push('o'),
+            Self::Bytes(_) => to.push_str("ay"),
             Self::Variant(_) => to.push('v'),
             Self::List(kind, _) => {
                 to.push('a');
@@ -75,6 +78,7 @@ impl Value {
             Self::U32(value) => to.u32(*value),
             Self::U64(value) => to.u64(*value),
             Self::Text(text) | Self::Path(text) => to.string(text),
+            Self::Bytes(bytes) => to.array(1, |to| to.bytes.extend(bytes)),
             Self::Variant(value) => {
                 to.signature(&value.signature());
                 value.write(to);
