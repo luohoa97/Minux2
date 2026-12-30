@@ -3,7 +3,6 @@
 
 use crate::{
     memory::Memory,
-    paging::{Access, MapError},
     println, qemu,
     thread::{self, MAX_THREADS, SpawnError},
     timer, trap,
@@ -13,7 +12,10 @@ use core::{
     hint::black_box,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
-use kcore::frame::{FRAME_SIZE, Frame};
+use kcore::{
+    frame::{FRAME_SIZE, Frame},
+    paging::{KernelAccess, MapError},
+};
 
 pub fn run(name: &str, memory: &mut Memory) -> ! {
     match name {
@@ -46,7 +48,7 @@ pub fn run(name: &str, memory: &mut Memory) -> ! {
         "frames" => every_frame_is_distinct(memory),
         "paging" => map_and_unmap(memory),
         "read-unmapped" => {
-            map_test_page(memory, Access::ReadWrite);
+            map_test_page(memory, KernelAccess::ReadWrite);
             // Use the page first, so the CPU has the mapping cached.
             // SAFETY: the page is mapped. After unmapping, the read faults, on
             // purpose, and the kernel panics.
@@ -57,12 +59,12 @@ pub fn run(name: &str, memory: &mut Memory) -> ! {
             }
         }
         "write-readonly" => {
-            map_test_page(memory, Access::Read);
+            map_test_page(memory, KernelAccess::Read);
             // SAFETY: faults on purpose, and the kernel panics.
             unsafe { TEST_PAGE.write_volatile(1) }
         }
         "execute-data" => {
-            map_test_page(memory, Access::ReadWrite);
+            map_test_page(memory, KernelAccess::ReadWrite);
             // SAFETY: faults on purpose, and the kernel panics.
             unsafe { asm!("jmp {}", in(reg) TEST_PAGE, options(noreturn)) }
         }
@@ -91,7 +93,7 @@ const UNMAPPED: u64 = 0x1234_5000;
 /// A page no other mapping uses.
 const TEST_PAGE: *mut u64 = 0xffff_fe00_0000_0000 as *mut u64;
 
-fn map_test_page(memory: &mut Memory, access: Access) -> Frame {
+fn map_test_page(memory: &mut Memory, access: KernelAccess) -> Frame {
     let frame = memory.frames.allocate().expect("no free frames");
     // SAFETY: the page is unused and the frame was free.
     unsafe {
@@ -135,7 +137,7 @@ fn every_frame_is_distinct(memory: &mut Memory) {
 }
 
 fn map_and_unmap(memory: &mut Memory) {
-    let frame = map_test_page(memory, Access::ReadWrite);
+    let frame = map_test_page(memory, KernelAccess::ReadWrite);
     let direct = memory.direct_map.pointer::<u64>(frame);
     let page = TEST_PAGE as u64;
     let second = page + FRAME_SIZE;
@@ -148,17 +150,17 @@ fn map_and_unmap(memory: &mut Memory) {
         // Two pages can share a frame.
         let frames = &mut memory.frames;
         let space = &mut memory.space;
-        assert_eq!(space.map(frames, second, frame, Access::Read), Ok(()));
+        assert_eq!(space.map(frames, second, frame, KernelAccess::Read), Ok(()));
         direct.write_volatile(0x5678);
         assert_eq!((second as *const u64).read_volatile(), 0x5678);
 
         assert_eq!(
-            space.map(frames, page, frame, Access::Read),
+            space.map(frames, page, frame, KernelAccess::Read),
             Err(MapError::AlreadyMapped)
         );
         for bad in [page + 1, 0x0000_8000_0000_0000] {
             assert_eq!(
-                space.map(frames, bad, frame, Access::Read),
+                space.map(frames, bad, frame, KernelAccess::Read),
                 Err(MapError::BadAddress)
             );
         }
@@ -169,7 +171,7 @@ fn map_and_unmap(memory: &mut Memory) {
         assert_eq!(space.unmap(second), Some(frame));
 
         // A new mapping of the same page must not show the old frame.
-        let other = map_test_page(memory, Access::ReadWrite);
+        let other = map_test_page(memory, KernelAccess::ReadWrite);
         assert_ne!(other, frame);
         TEST_PAGE.write_volatile(0x9abc);
         assert_eq!(direct.read_volatile(), 0x5678);

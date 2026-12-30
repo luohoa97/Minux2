@@ -4,7 +4,7 @@
 use crate::{
     ipc,
     memory::{Memory, Occupied},
-    paging::{self, Access, AddressSpace, DirectMap, MapError},
+    paging::{self, DirectMap, KernelSpace, Tables},
     smp,
     thread::{self, Program},
 };
@@ -13,6 +13,8 @@ use kcore::{
     capability::{Capability, CopyError, LookupError, Object, Rights, Span, Table, TableFull},
     frame::{FRAME_SIZE, Frame},
     object::{Kind, ObjectId, Objects, ResetError, RetypeError, TABLE_FRAMES},
+    paging::{Access, Foreign, MapError, is_user_address, is_user_page},
+    space::Mappable,
 };
 
 pub type Capabilities = Table<{ abi::HANDLES }>;
@@ -50,7 +52,7 @@ fn pages(start: u64, count: u64) -> Result<impl Iterator<Item = u64>, Error> {
     }
     let last = start.checked_add((count - 1) * FRAME_SIZE);
     let last = last.ok_or(Error::BadArgument)?;
-    if !paging::is_user_page(start) || !paging::is_user_page(last) {
+    if !is_user_page(start) || !is_user_page(last) {
         return Err(Error::BadArgument);
     }
     Ok((start..=last).step_by(FRAME_SIZE as usize))
@@ -65,7 +67,7 @@ pub struct Kernel {
     pub objects: Objects<'static>,
     /// Kernel threads use this address space, and every other has the same
     /// kernel half.
-    space: AddressSpace,
+    space: KernelSpace,
     memory: DirectMap,
     screen: Option<Screen>,
     files: Files,
@@ -191,12 +193,9 @@ impl Kernel {
             }
         });
         self.destroy_each(region, Kind::Space, |kernel, id| {
-            if !kernel.objects.is_used(id) {
-                let mut space = kernel.space(id);
-                // SAFETY: only a CPU that runs one of its threads has it active, and
-                // there are none left.
-                unsafe { space.clear_user(|frame| kernel.release_frame(frame)) };
-            }
+            // Only a CPU that runs one of its threads has it active. If there are none
+            // left, this empties it.
+            kernel.objects.clear_space(kernel.tables(), id);
         });
         for kind in [Kind::Endpoint, Kind::Notification] {
             self.destroy_each(region, kind, |_, id| ipc::object_destroyed(id));
@@ -216,65 +215,36 @@ impl Kernel {
         }
     }
 
-    /// Counts one use less of what an address space had in a frame.
-    fn release_frame(&mut self, frame: Frame) {
-        let (id, _) = self.objects.at(frame).expect("only objects get mapped");
-        self.objects.release(id);
+    /// The page tables of programs, for `objects` to work on.
+    fn tables(&self) -> Tables {
+        // SAFETY: `retype` made the frames of address spaces and page tables ready, and
+        // after that only `objects` changes them.
+        unsafe { Tables::new(self.memory) }
     }
 
-    /// An address space object, ready to change or read.
-    fn space(&self, id: ObjectId) -> AddressSpace {
-        assert!(self.objects.is_live(id));
-        // SAFETY: `retype` prepared the frame, and only this type changes it.
-        unsafe { AddressSpace::user(id.frame(), self.memory) }
-    }
-
-    /// Maps a frame for programs, which keeps the frame from being destroyed. `may_write`
-    /// says whether the program could also have mapped it to write.
-    pub fn map(
-        &mut self,
-        space: ObjectId,
-        frame: ObjectId,
-        page: u64,
-        access: Access,
-        may_write: bool,
-    ) -> Result<(), MapError> {
-        if !paging::is_user_page(page) {
-            return Err(MapError::BadAddress);
-        }
-        let mut space = self.space(space);
-        // SAFETY: programs can only reach frames that hold nothing of the
-        // kernel's, and the kernel only touches those through raw pointers.
-        unsafe { space.map_with_tables(page, frame.frame(), access) }?;
-        if may_write {
-            space.allow_writing(page);
-        }
-        self.objects.retain(frame);
-        Ok(())
+    /// Maps a frame for programs, which keeps the frame from being destroyed.
+    pub fn map(&mut self, space: ObjectId, page: u64, what: Mappable) -> Result<(), MapError> {
+        self.objects.map(self.tables(), space, page, what)
     }
 
     /// Unmaps some pages, up to the first that isn't mapped.
     pub fn unmap(&mut self, id: ObjectId, start: u64, count: u64) -> Result<(), Error> {
         let mut result = Ok(());
-        let mut frames = [None; UNMAP_AT_ONCE];
+        let mut unmapped = [const { None }; UNMAP_AT_ONCE];
         let mut pages = pages(start, count)?.peekable();
         while result.is_ok() && pages.peek().is_some() {
-            let mut space = self.space(id);
-            for (frame, page) in frames.iter_mut().zip(&mut pages) {
-                let foreign = space.is_foreign(page);
-                // SAFETY: it's a program's page, so the kernel doesn't use it.
-                match unsafe { space.unmap(page) } {
-                    Some(old) => *frame = (!foreign).then_some(old),
-                    None => {
-                        result = Err(Error::BadArgument);
-                        break;
-                    }
+            for (old, page) in unmapped.iter_mut().zip(&mut pages) {
+                *old = self.objects.unmap(self.tables(), id, page);
+                if old.is_none() {
+                    result = Err(Error::BadArgument);
+                    break;
                 }
+                paging::forget_page(page);
             }
             // Before anything else can get the frames.
             thread::flush_space(id);
-            for frame in frames.iter_mut().filter_map(Option::take) {
-                self.release_frame(frame);
+            for old in unmapped.iter_mut().filter_map(Option::take) {
+                self.objects.let_go(old);
             }
         }
         result
@@ -288,17 +258,15 @@ impl Kernel {
         count: u64,
         access: Access,
     ) -> Result<(), Error> {
-        let mut space = self.space(id);
+        let space = self.objects.space(self.tables(), id);
         for page in pages(start, count)? {
             if space.allows(page, access) == Some(false) {
                 return Err(Error::MissingRight);
             }
         }
         for page in pages(start, count)? {
-            if space.allows(page, access).is_some() {
-                // SAFETY: just checked.
-                unsafe { space.protect(page, access) };
-            }
+            // Pages that aren't mapped don't matter, and all others were just checked.
+            self.objects.protect(self.tables(), id, page, access);
         }
         self.flush(id);
         Ok(())
@@ -313,7 +281,7 @@ impl Kernel {
         count: u64,
         access: Access,
     ) -> Result<(), Error> {
-        let mut space = self.space(id);
+        let space = self.objects.space(self.tables(), id);
         for (from, to) in pages(from, count)?.zip(pages(to, count)?) {
             match space.allows(from, access) {
                 None => return Err(Error::BadArgument),
@@ -322,9 +290,9 @@ impl Kernel {
             }
         }
         for (from, to) in pages(from, count)?.zip(pages(to, count)?) {
-            // SAFETY: just checked. The two ranges don't overlap, since all of one is
-            // mapped and nothing of the other.
-            unsafe { space.move_page(from, to, access) };
+            // This works, since it was just checked, and the two ranges don't overlap: all
+            // of one is mapped and nothing of the other.
+            self.objects.move_page(self.tables(), id, from, to, access);
         }
         self.flush(id);
         Ok(())
@@ -350,17 +318,13 @@ impl Kernel {
         page: u64,
         number: u64,
     ) -> Result<(), Error> {
-        if !paging::is_user_page(page) || number >= screen.pages() {
+        if !is_user_page(page) || number >= screen.pages() {
             return Err(Error::BadArgument);
         }
         let frame = Frame::containing(screen.address + number * FRAME_SIZE);
-        // SAFETY: the bootloader keeps the screen apart from usable memory, and
-        // the kernel never touches it.
-        unsafe {
-            self.space(space)
-                .map_with_tables(page, frame, Access::Screen)
-        }
-        .map_err(map_error)
+        // The bootloader keeps the screen apart from usable memory, and the kernel never
+        // touches it.
+        self.map_foreign(space, page, frame, Foreign::Screen)
     }
 
     /// The file that a capability of the current program is for.
@@ -385,14 +349,13 @@ impl Kernel {
         page: u64,
         number: u64,
     ) -> Result<(), Error> {
-        if !paging::is_user_page(page) || number >= (file.len() as u64).div_ceil(FRAME_SIZE) {
+        if !is_user_page(page) || number >= (file.len() as u64).div_ceil(FRAME_SIZE) {
             return Err(Error::BadArgument);
         }
         let start = file.as_ptr() as u64 - self.memory.address(0);
         let frame = Frame::containing(start + number * FRAME_SIZE);
-        // SAFETY: the bootloader keeps files apart from usable memory, and
-        // nobody can write to them.
-        unsafe { self.space(space).map_with_tables(page, frame, Access::File) }.map_err(map_error)
+        // The bootloader keeps files apart from usable memory, and nobody can write to them.
+        self.map_foreign(space, page, frame, Foreign::File)
     }
 
     /// Maps a page of device registers for a program. `number` is their physical
@@ -414,17 +377,13 @@ impl Kernel {
             }
             _ => false,
         })?;
-        if !covered || !paging::is_user_page(page) || self.occupied.contains(number) {
+        if !covered || !is_user_page(page) || self.occupied.contains(number) {
             return Err(Error::BadArgument);
         }
         let frame = Frame::number(number as usize);
-        // SAFETY: there is no memory at this address, and nothing that the kernel
-        // uses. What the device does is up to whoever handed out the capability.
-        unsafe {
-            self.space(space)
-                .map_with_tables(page, frame, Access::Registers)
-        }
-        .map_err(map_error)
+        // There is no memory at this address, and nothing that the kernel uses. What the
+        // device does is up to whoever handed out the capability.
+        self.map_foreign(space, page, frame, Foreign::Registers)
     }
 
     pub fn firmware_tables(&self, registers: u64) -> Result<u64, Error> {
@@ -452,13 +411,27 @@ impl Kernel {
             |object| matches!(object, Object::Registers(span) if span.contains(number)),
         )?;
         let known = number != u32::MAX && self.firmware.contains(number);
-        if !known || !paging::is_user_page(page) {
+        if !known || !is_user_page(page) {
             return Err(Error::BadArgument);
         }
         let frame = Frame::number(number as usize);
-        // SAFETY: the firmware keeps this memory for itself, so the kernel never uses
-        // it, and the program can only read it.
-        unsafe { self.space(space).map_with_tables(page, frame, Access::File) }.map_err(map_error)
+        // The firmware keeps this memory for itself, so the kernel never uses it, and the
+        // program can only read it.
+        self.map_foreign(space, page, frame, Foreign::File)
+    }
+
+    /// Maps memory that no object is made of. The caller makes sure that programs may have
+    /// it, and `objects` refuses what objects could be made of.
+    fn map_foreign(
+        &self,
+        space: ObjectId,
+        page: u64,
+        frame: Frame,
+        what: Foreign,
+    ) -> Result<(), Error> {
+        self.objects
+            .map_foreign(self.tables(), space, page, frame, what)
+            .map_err(map_error)
     }
 
     pub fn map_table(
@@ -467,24 +440,13 @@ impl Kernel {
         table: ObjectId,
         page: u64,
     ) -> Result<(), MapError> {
-        if !paging::is_user_page(page) {
-            return Err(MapError::BadAddress);
-        }
-        // One that is in use has entries, and a second user could change them.
-        if self.objects.is_used(table) {
-            return Err(MapError::AlreadyMapped);
-        }
-        // SAFETY: the table was zeroed when it was made, and `clear_user`
-        // empties tables before it lets go of them.
-        unsafe { self.space(space).add_table(page, table.frame()) }?;
-        self.objects.retain(table);
-        Ok(())
+        self.objects.map_table(self.tables(), space, table, page)
     }
 
     /// Starts a thread, which keeps its space and table from being destroyed.
     pub fn start(&mut self, thread: ObjectId, program: Program) -> Result<(), Error> {
         // The CPU would fault in the kernel if it left for an impossible address.
-        if !paging::is_user_address(program.entry) || !paging::is_user_address(program.stack) {
+        if !is_user_address(program.entry) || !is_user_address(program.stack) {
             return Err(Error::BadArgument);
         }
         thread::start(thread, program)?;
@@ -506,7 +468,7 @@ impl Kernel {
 
     /// Copies from a program's memory, if the program could read all of it.
     pub fn read(&self, space: ObjectId, address: u64, buffer: &mut [u8]) -> Result<(), Error> {
-        let space = self.space(space);
+        let space = self.objects.space(self.tables(), space);
         for (offset, byte) in (0..).zip(buffer) {
             let physical = address
                 .checked_add(offset)

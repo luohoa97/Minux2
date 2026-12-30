@@ -1,3 +1,7 @@
 # Nobody can have Plasma run scripts over the bus: they could change any of its settings.
 [KDE Action Restrictions][$i]
 plasma-desktop/scripting_console=false
+
+[General]
+TerminalApplication=konsole
+TerminalService=org.kde.konsole.desktop

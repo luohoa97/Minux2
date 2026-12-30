@@ -1,9 +1,11 @@
-/* What is easier to say in C: getting a file from the web, and listing a directory. */
+/* What is easier to say in C: getting a file from the web, and looking at directories. */
 
 #include <curl/curl.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 struct target {
@@ -83,4 +85,13 @@ const char *hatpak_next(DIR *directory, int *is_directory)
         }
     }
     return NULL;
+}
+
+/* Whether someone could still be working on this, because it changed in the last hour. */
+int hatpak_is_recent(const char *path)
+{
+    struct stat about;
+    time_t now = time(NULL);
+    /* A time in the future is from a clock that was wrong. */
+    return stat(path, &about) == 0 && about.st_mtime <= now && now - about.st_mtime < 3600;
 }

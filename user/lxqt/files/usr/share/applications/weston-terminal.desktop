@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Terminal
-Comment=Type commands
-Exec=weston-terminal
-Icon=utilities-terminal
-Categories=System;TerminalEmulator;
-StartupWMClass=org.freedesktop.weston.wayland-terminal

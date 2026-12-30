@@ -1,0 +1,8 @@
+# Only what the same shell started. Its arguments are patterns, so only it knows which of those
+# it has to end, and it gets a way to end each.
+program procps
+console
+memory
+processes end
+# Only a file with a number in it.
+arguments pkill: -gGOpPstuUqrd -F=read --pidfile=read text

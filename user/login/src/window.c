@@ -660,6 +660,9 @@ login_show(void)
 	widget_set_button_handler(screen.widget, button_handler);
 	toytimer_init(&screen.timer, CLOCK_MONOTONIC, screen.display, tick);
 	window_set_fullscreen(screen.window, 1);
-	window_schedule_resize(screen.window, 800, 600);
+	/* The toolkit never makes a window smaller than its first size, and the compositor ends
+	 * programs whose window is larger than the screen. Nothing gets drawn before the
+	 * compositor says how large the screen is. */
+	window_schedule_resize(screen.window, 1, 1);
 	display_run(screen.display);
 }

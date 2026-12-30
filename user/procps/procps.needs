@@ -1,0 +1,5 @@
+# How long the computer runs, and how much memory it has, which every program with memory
+# can ask for.
+console
+memory
+commands free uptime

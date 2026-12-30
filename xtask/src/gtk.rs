@@ -5,7 +5,7 @@
 //! finds it. GLib's own programs for that are built for this computer first.
 
 use crate::{
-    Entry, Result, add_missing, check, download, entries,
+    Entry, Result, add_missing, check, download, entries, prebuilt,
     qt::{self, Tools},
     root,
 };
@@ -374,11 +374,7 @@ impl Gtk {
     fn with_programs(&self, command: &mut Command, system: &Path) {
         let host = self.host();
         let clang = tool("clang");
-        let mut path = vec![
-            root().join("user/gtk/host/bin"),
-            host.join("usr/bin"),
-            self.tools.programs.clone(),
-        ];
+        let mut path = programs(&host, &self.tools);
         path.extend(clang.parent().map(Path::to_path_buf));
         path.extend(std::env::split_paths(
             &std::env::var_os("PATH").unwrap_or_default(),
@@ -386,6 +382,9 @@ impl Gtk {
         command
             .env("PATH", std::env::join_paths(path).unwrap_or_default())
             .env("LC_ALL", "C.UTF-8")
+            // Some put the version of the repository that they're in into the program, and
+            // that would be ours.
+            .env("GIT_CEILING_DIRECTORIES", root())
             .env("NINJA", &self.tools.ninja)
             .env("PKG_CONFIG", &self.tools.pkg_config)
             .env(
@@ -532,9 +531,22 @@ impl Gtk {
             root().join("user/gtk/headers").display(),
             self.messages().display(),
         );
-        fs::write(self.place.join("cross.ini"), text)?;
+        let file = self.place.join("cross.ini");
+        // Meson would look at everything again.
+        if !fs::read_to_string(&file).is_ok_and(|old| old == text) {
+            fs::write(file, text)?;
+        }
         Ok(())
     }
+}
+
+/// Where the programs are that builds must take before those of this computer.
+fn programs(host: &Path, tools: &Tools) -> Vec<PathBuf> {
+    vec![
+        root().join("user/gtk/host/bin"),
+        host.join("usr/bin"),
+        tools.programs.clone(),
+    ]
 }
 
 const CMAKE_SETTINGS: &[&str] = &[
@@ -566,7 +578,8 @@ fn gtk(packages: &[&Package]) -> Result<Gtk> {
     ours.sort_by(|one, other| one.path.cmp(&other.path));
     for Entry { path, contents } in ours {
         // These only say what a program gets when it runs.
-        if !path.ends_with(".needs") {
+        // And another patch only means that Ninja has something to do.
+        if !path.ends_with(".needs") && !path.starts_with("patches") {
             hash.update(path);
             hash.update(contents.unwrap_or_default());
         }
@@ -580,7 +593,14 @@ fn gtk(packages: &[&Package]) -> Result<Gtk> {
     let place = target.join("gtk").join(&hash[..8]);
     fs::create_dir_all(&place)?;
     let gtk = Gtk { tools, place };
-    if !gtk.host().join("built").exists() {
+    let built = gtk.host().join("built");
+    let patches = [&PCRE2, &GLIB, &LIBSASS, &SASSC].map(patch);
+    let patches: Vec<u8> = patches
+        .into_iter()
+        .flatten()
+        .flat_map(|patch| patch.1)
+        .collect();
+    if !fs::read(&built).is_ok_and(|old| old == patches) {
         println!("Building GLib's own tools");
         let ours = root().join("user/gtk/host");
         gtk.build_host("ours", &ours, &With::Meson, &[])?;
@@ -595,16 +615,18 @@ fn gtk(packages: &[&Package]) -> Result<Gtk> {
         let sources = sources.each_ref().map(String::as_str);
         let ours = root().join("user/gtk/sass");
         gtk.build_host("sassc", &ours, &With::Meson, &sources)?;
-        fs::write(gtk.host().join("built"), "")?;
+        fs::write(built, patches)?;
     }
     gtk.build_messages()?;
     gtk.write_cross_file()?;
     for package in packages {
         let build = gtk.place.join("build").join(package.name);
         let configured = build.join("configured");
+        // This also brings our changes up to date.
+        let source = source(package)?;
         if !configured.exists() {
             println!("Building {} for Minux", package.name);
-            gtk.configure(package, &source(package)?, &build)?;
+            gtk.configure(package, &source, &build)?;
             fs::write(configured, "")?;
         }
         gtk.install(&build, &gtk.tree(), &gtk.tree())?;
@@ -621,20 +643,18 @@ fn patch(package: &Package) -> Option<(PathBuf, Vec<u8>)> {
 
 /// Downloads a release once, and changes what our patch says.
 fn source(package: &Package) -> Result<PathBuf> {
-    let patch = patch(package);
-    let hash = match &patch {
-        Some((_, contents)) => format!("-{:x}", Sha256::digest(contents))[..9].to_owned(),
-        None => String::new(),
-    };
-    let dir = root().join(format!("target/gtk/{}{hash}", package.directory));
+    let patch = root().join(format!("user/gtk/patches/{}.patch", package.name));
+    let dir = root().join("target/gtk/sources").join(package.directory);
     let source = dir.join(package.directory);
-    let done = dir.join("patched");
-    if !done.exists() {
+    let applied = dir.join("applied.patch");
+    if !qt::update_patch(&applied, &patch, &source)? {
         download(&dir, &format!("{ARCHIVE}/{}", package.path), package.sha256)?;
-        if let Some((path, _)) = patch {
-            qt::apply(&path, &source)?;
+        if patch.exists() {
+            qt::apply(&patch, &source)?;
+            fs::copy(patch, applied)?;
+        } else {
+            fs::write(applied, "")?;
         }
-        fs::write(done, "")?;
     }
     Ok(source)
 }
@@ -645,10 +665,63 @@ const PROGRAMS: &[&str] = &["adwaita-1-demo", "gnome-text-editor", "gtk4-widget-
 /// What programs with GTK read from `/usr/share`. The rest is for building other programs.
 const SHARED: &[&str] = &["applications", "gtksourceview-5", "icons", "licenses"];
 
+/// All settings that programs have, in `/usr/share`.
+const SCHEMAS: &str = "glib-2.0/schemas/gschemas.compiled";
+/// GTK's list of directories for icons.
+const ICON_THEME: &str = "hicolor.index.theme";
+
+/// Builds everything that images need, and returns the directory with it.
+fn finish() -> Result<PathBuf> {
+    Ok(finished()?.place)
+}
+
+fn finished() -> Result<Gtk> {
+    let gtk = gtk(PACKAGES)?;
+    let schemas = gtk.tree().join("usr/share/glib-2.0/schemas");
+    let mut command = Command::new(gtk.host().join("usr/bin/glib-compile-schemas"));
+    check(command.arg("--strict").arg(&schemas))?;
+    fs::copy(
+        source(&GTK)?.join("gtk/icons/hicolor.index.theme"),
+        gtk.place.join(ICON_THEME),
+    )?;
+    Ok(gtk)
+}
+
+/// Builds everything here, and says what of it images need.
+pub fn contents() -> Result<prebuilt::Contents> {
+    let gtk = finished()?;
+    let path = programs(&gtk.host(), &gtk.tools);
+    let place = gtk.place;
+    let shared = SHARED.iter().chain([&SCHEMAS]);
+    let mut files: Vec<_> = shared
+        .map(|name| format!("root/usr/share/{name}"))
+        .filter(|path| place.join(path).exists())
+        .collect();
+    files.push(ICON_THEME.to_owned());
+    // A program has the name of its package, or comes with a library.
+    let package = |name| match name {
+        "adwaita-1-demo" => "libadwaita",
+        "gtk4-widget-factory" => "gtk",
+        other => other,
+    };
+    let programs = PROGRAMS.iter().map(|&name| {
+        let build = place.join("build").join(package(name));
+        (format!("root/usr/bin/{name}"), build)
+    });
+    let programs = programs.collect();
+    Ok(prebuilt::Contents {
+        place,
+        files,
+        programs,
+        path,
+    })
+}
+
 /// Adds programs with GTK, and what they need, to what is in `/usr`.
 pub fn add_to_usr(usr: &mut Vec<Entry>) -> Result<()> {
-    let gtk = gtk(PACKAGES)?;
-    let share = gtk.tree().join("usr/share");
+    let place = prebuilt::get(&prebuilt::GTK, finish)?;
+    let tree = place.join("root");
+    let share = tree.join("usr/share");
     let mut all = Vec::new();
     for name in SHARED {
         let from = share.join(name);
@@ -669,27 +742,23 @@ pub fn add_to_usr(usr: &mut Vec<Entry>) -> Result<()> {
         ..entry
     }));
     // Programs read the settings that they have, and what those start out as, from one file.
-    let schemas = share.join("glib-2.0/schemas");
-    let mut command = Command::new(gtk.host().join("usr/bin/glib-compile-schemas"));
-    check(command.arg("--strict").arg(&schemas))?;
     all.push(directory("glib-2.0"));
     all.push(directory("glib-2.0/schemas"));
     all.push(Entry {
         path: "share/glib-2.0/schemas/gschemas.compiled".to_owned(),
-        contents: Some(fs::read(schemas.join("gschemas.compiled"))?),
+        contents: Some(fs::read(share.join(SCHEMAS))?),
     });
     // LXQt's own list of directories for icons is short, and hides what these programs bring.
     let path = "share/icons/hicolor/index.theme";
     usr.retain(|entry| entry.path != path);
-    let gtk_source = source(&GTK)?;
     all.push(Entry {
         path: path.to_owned(),
-        contents: Some(fs::read(gtk_source.join("gtk/icons/hicolor.index.theme"))?),
+        contents: Some(fs::read(place.join(ICON_THEME))?),
     });
     add_missing(usr, &all);
     for name in PROGRAMS {
-        let stripped = gtk.place.join(name).with_extension("stripped");
-        qt::strip(&gtk.tree().join("usr/bin").join(name), &stripped)?;
+        let stripped = place.join(name).with_extension("stripped");
+        qt::strip(&tree.join("usr/bin").join(name), &stripped)?;
         crate::add_program(usr, name, stripped, &format!("user/gtk/{name}.needs"))?;
     }
     Ok(())

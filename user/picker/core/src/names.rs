@@ -51,6 +51,19 @@ pub fn clean(suggestion: &[u8]) -> String {
     [rest, ending].concat()
 }
 
+/// The directory that a path is in, both from the user's own one. It's empty for that one, and
+/// for paths that nobody sees in the window, or that lead out of it.
+pub fn directory_of(path: &[u8]) -> &str {
+    let path = str::from_utf8(path).unwrap_or("");
+    let (directory, _) = path.rsplit_once('/').unwrap_or(("", path));
+    let is_fine = |part: &str| !part.starts_with('.') && check(part).is_ok();
+    if directory.split('/').all(is_fine) {
+        directory
+    } else {
+        ""
+    }
+}
+
 /// Whether someone can call a file that. Otherwise, returns why not.
 pub fn check(name: &str) -> Result<(), &'static str> {
     if name.is_empty() {

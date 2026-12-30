@@ -4,3 +4,4 @@ console
 memory
 services
 restart
+stop
