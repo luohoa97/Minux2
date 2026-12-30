@@ -294,6 +294,7 @@ fn recovery_works_without_the_keeper() {
 fn an_old_container_can_get_a_keeper() {
     let (mut disk, key) = new(b"a");
     let mut safe = Safe::default();
+    assert_eq!(has_keeper(&mut disk), Ok(false));
     let is_new = change_password(
         &mut disk,
         b"a",
@@ -303,6 +304,7 @@ fn an_old_container_can_get_a_keeper() {
         &mut random,
     );
     assert_eq!(is_new, Ok(true));
+    assert_eq!(has_keeper(&mut disk), Ok(true));
     assert_eq!(unlock(&mut disk, b"b", Some(&mut safe)).unwrap(), key);
     assert_eq!(unlock(&mut disk, b"b", None), Err(Problem::NoKeeper));
     assert_eq!(unlock(&mut disk, RECOVERY, None).unwrap(), key);

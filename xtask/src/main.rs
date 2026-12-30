@@ -178,13 +178,15 @@ enum Step {
     Secrets(&'static str, &'static str, bool),
     /// Presses the computer's power button.
     PowerButton,
+    /// Starts the computer again without telling Minux, like its reset button.
+    Reset,
     /// Stops the virtual machine, like pulling the plug.
     Quit,
 }
 use Step::{
     Attach, Button, Colors, Follow, Keys, Konsole, Log, Move, Pause, Pixel, Point, PowerButton,
-    Quit, Resize, RightButton, Screen, Secrets, Serial, SerialAfter, Shake, Size, Terminal, Type,
-    Wheel, Wiggle, Window,
+    Quit, Reset, Resize, RightButton, Screen, Secrets, Serial, SerialAfter, Shake, Size, Terminal,
+    Type, Wheel, Wiggle, Window,
 };
 
 /// What a test's sound card has to play.
@@ -1450,6 +1452,67 @@ const TESTS: &[Test] = &[
             Pause(3000),
             Keys("ret"),
             Log("init: bob logs out"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // The reset button is no way around the wait after too many wrong passwords.
+        name: "accounts-wait-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &[
+            "init: me logs out",
+            "accounts: wrong password for bob",
+            "Minux ",
+            "accounts: bob has to wait",
+            "init: bob is logged in",
+        ],
+        reboots: true,
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("u s e r spc a d d spc b o b ret"),
+            Terminal(489, 159, "New password (empty for none): _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again: _"),
+            Keys("h i 1 ret"),
+            Terminal(489, 159, "The same again:\n  @minux  > _"),
+            Keys("l o g o u t ret"),
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("right"),
+            Pixel(655, 303, 0xcc_6b_3d),
+            Keys("n o ret"),
+            Log("accounts: wrong password for bob\r\n"),
+            Keys("n o ret"),
+            Log("accounts: wrong password for bob\r\naccounts: wrong password for bob\r\n"),
+            Keys("n o ret"),
+            Log(
+                "accounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\n",
+            ),
+            Keys("n o ret"),
+            Log(
+                "accounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\n",
+            ),
+            Keys("n o ret"),
+            Log(
+                "accounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\naccounts: wrong password for bob\r\n",
+            ),
+            Reset,
+            Log("accounts: wrong password for bob\r\nMinux "),
+            Pixel(520, 460, 0x40_78_e8),
+            Keys("right"),
+            Pixel(655, 303, 0xcc_6b_3d),
+            // Even the right one has to wait.
+            Keys("h i 1 ret"),
+            Log("accounts: bob has to wait"),
+            Pause(30_000),
+            Keys("h i 1 ret"),
+            Log("init: bob is logged in"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -8443,6 +8506,10 @@ impl Step {
                     writeln!(monitor, "system_powerdown")?;
                     true
                 }
+                Reset => {
+                    writeln!(monitor, "system_reset")?;
+                    true
+                }
                 Quit => {
                     writeln!(monitor, "quit")?;
                     true
@@ -8477,6 +8544,7 @@ impl Step {
             Resize(..) => "ended before the window got another size".into(),
             Size(width, height) => format!("the screen never was {width} by {height}, but {last}"),
             Secrets(..) => "ended before looking at the memory".into(),
+            Reset => "ended before the reset".into(),
             PowerButton => "ended before someone pressed the power button".into(),
             Quit => "ended by itself".into(),
             Move(..) | Point(..) | Button(_) | RightButton(_) | Follow(_) | Shake(_) | Wheel(_)

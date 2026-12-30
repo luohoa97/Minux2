@@ -109,6 +109,25 @@ impl Accounts {
         self.ask_with(password, &[], CHECK, [a, b, 0, 0])
     }
 
+    /// How many wrong passwords the TPM counted, and how many are too many.
+    pub fn tpm_count(self) -> Result<Option<[u64; 2]>, Error> {
+        let reply = self.0.call(Message {
+            label: TPM_COUNT,
+            ..Message::default()
+        })?;
+        let is_known = Answer::new(reply.label) == Answer::Done;
+        Ok(is_known.then(|| [reply.words[0], reply.words[1]]))
+    }
+
+    /// How many seconds it takes until a password of this user counts again.
+    pub fn wait(self, name: Name) -> Result<u64, Error> {
+        let [a, b] = name.words();
+        let words = [a, b, 0, 0];
+        let reply = self.0.call(Message { label: WAIT, words })?;
+        let is_known = Answer::new(reply.label) == Answer::Done;
+        Ok(if is_known { reply.words[0] } else { 0 })
+    }
+
     /// Whether the one with this password is the user who is logged in, and wants this. The
     /// service then lets that happen once.
     pub fn confirm(self, action: Action, password: &[u8]) -> Result<Answer, Error> {

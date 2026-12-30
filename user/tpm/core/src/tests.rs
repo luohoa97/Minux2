@@ -137,6 +137,7 @@ fn a_restart_does_not_forget_wrong_answers() {
         chip.restart();
     }
     for i in 0..TRIES {
+        assert_eq!(wrong_answers(&mut chip), Ok((i, TRIES)));
         let wrong = get(&mut chip, place, &secret(9));
         assert_eq!(wrong, Err(Problem::WrongAnswer), "{i}");
         if i % 5 == 0 {
@@ -147,6 +148,7 @@ fn a_restart_does_not_forget_wrong_answers() {
         // Not even the right one.
         let right = get(&mut chip, place, &secret(1));
         assert_eq!(right, Err(Problem::LockedOut));
+        assert_eq!(wrong_answers(&mut chip), Ok((TRIES, TRIES)));
         chip.restart();
     }
     // Nobody can start the count again.

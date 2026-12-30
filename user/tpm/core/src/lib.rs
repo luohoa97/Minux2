@@ -135,20 +135,32 @@ fn settle(chip: &mut impl Chip) {
     let _ = run(chip, Command::new(code::SHUTDOWN).u16(0));
 }
 
-/// Sets up how the chip counts, if nobody did yet.
-fn set_up(chip: &mut impl Chip, random: Random) -> Result<(), Problem> {
+/// Asks for a number that the chip knows about itself.
+fn property(chip: &mut impl Chip, which: u32) -> Result<u32, Problem> {
     const PROPERTIES: u32 = 6;
-    const PERMANENT: u32 = 0x200;
-    const HAS_LOCKOUT_PASSWORD: u32 = 1 << 2;
     let question = Command::new(code::GET_CAPABILITY);
-    let answer = run(chip, question.u32(PROPERTIES).u32(PERMANENT).u32(1))?;
+    let answer = run(chip, question.u32(PROPERTIES).u32(which).u32(1))?;
     let mut reader = answer.reader();
     let (_, what, count) = (reader.u8()?, reader.u32()?, reader.u32()?);
     let (property, value) = (reader.u32()?, reader.u32()?);
-    if (what, count, property) != (PROPERTIES, 1, PERMANENT) {
+    if (what, count, property) != (PROPERTIES, 1, which) {
         return Err(Problem::Broken);
     }
-    if value & HAS_LOCKOUT_PASSWORD != 0 {
+    Ok(value)
+}
+
+/// How many wrong answers the chip has counted, and with how many it takes none any more.
+pub fn wrong_answers(chip: &mut impl Chip) -> Result<(u32, u32), Problem> {
+    const COUNTED: u32 = 0x20e;
+    const MOST: u32 = 0x20f;
+    Ok((property(chip, COUNTED)?, property(chip, MOST)?))
+}
+
+/// Sets up how the chip counts, if nobody did yet.
+fn set_up(chip: &mut impl Chip, random: Random) -> Result<(), Problem> {
+    const PERMANENT: u32 = 0x200;
+    const HAS_LOCKOUT_PASSWORD: u32 = 1 << 2;
+    if property(chip, PERMANENT)? & HAS_LOCKOUT_PASSWORD != 0 {
         return Ok(());
     }
     let rules = Command::new(code::DICTIONARY_ATTACK_PARAMETERS);

@@ -379,7 +379,7 @@ index d9a8e68..2c28fb1 100644
          delete d;
      }
  
-@@ -60,165 +56,76 @@ namespace SDDM {
+@@ -60,165 +56,83 @@ namespace SDDM {
          return d->hostName;
      }
  
@@ -558,7 +558,7 @@ index d9a8e68..2c28fb1 100644
 +        d->check = QThread::create([user = user.toUtf8(), password = password.toUtf8(), result] {
 +            *result = minux_login_check(user.constData(), password.constData()) ? errno : 0;
 +        });
-+        connect(d->check, &QThread::finished, this, [this, result] {
++        connect(d->check, &QThread::finished, this, [this, user, result] {
 +            d->check->deleteLater();
 +            d->check = nullptr;
 +            if (*result == 0) {
@@ -570,7 +570,14 @@ index d9a8e68..2c28fb1 100644
              }
 -        }
 +            Q_EMIT loginFailed();
-+            if (*result == EAGAIN)
++            // The try that was one too many is only wrong, and the wait starts after it.
++            const bool isWrong = *result == EACCES || *result == EAGAIN;
++            const int wait = isWrong ? minux_login_wait(user.toUtf8().constData()) : 0;
++            if (wait > 60)
++                Q_EMIT informationMessage(tr("Too many wrong passwords. Wait %1 minutes.").arg((wait + 59) / 60));
++            else if (wait > 0)
++                Q_EMIT informationMessage(tr("Too many wrong passwords. Wait %1 seconds.").arg(wait));
++            else if (*result == EAGAIN)
 +                Q_EMIT informationMessage(tr("Too many wrong passwords. Try again later."));
 +            else if (*result == ENOKEY)
 +                Q_EMIT informationMessage(tr("The TPM can't open your files. Type the recovery key as the password."));
