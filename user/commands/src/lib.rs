@@ -128,6 +128,13 @@ pub enum HatpakAction<'a> {
     },
     /// Get newer versions of what you installed.
     Update {
+        /// Only your own.
+        #[arg(long)]
+        user: bool,
+        /// Also remove old versions, which running programs may still need. The desktop does
+        /// that right after a login.
+        #[arg(long, requires = "user")]
+        tidy: bool,
         /// Only these.
         #[arg(value_name = "NAME")]
         names: getargs_derive::Values<&'a str, 64>,

@@ -42,6 +42,7 @@ mod service;
 mod shared;
 mod signals;
 mod sockets;
+mod sound;
 pub mod stack;
 mod status;
 mod stdio;

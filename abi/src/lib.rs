@@ -109,7 +109,9 @@ pub const SET_THREAD_POINTER: u64 = 24;
 
 /// Returns the time since boot in `rdi`, in milliseconds. It advances in steps
 /// of [`CLOCK_STEP`]. `rsi` is when that was, in seconds since 1970, or 0 if the
-/// computer doesn't know the date.
+/// computer doesn't know the date. `rdx` is what the CPU's time stamp counter was at the start
+/// of the current step, and `r10` how much it goes up in one, or 0 if that isn't known yet.
+/// So a program can tell the time in between by itself.
 pub const CLOCK: u64 = 25;
 /// Blocks the calling thread for at least `rdi` milliseconds.
 pub const SLEEP: u64 = 26;
@@ -219,6 +221,9 @@ pub const MOST_PAGES: u64 = 512;
 /// is, `rdx` must be a capability for that urgency, with the write right. Otherwise, it can
 /// be [`NO_CAPABILITY`]. A new thread is as urgent as the one that made it.
 pub const SET_URGENCY: u64 = 47;
+
+/// Returns how many CPUs the kernel uses in `rdi`.
+pub const CPUS: u64 = 48;
 
 pub const FILE_NAME: usize = 16;
 

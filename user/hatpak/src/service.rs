@@ -10,7 +10,7 @@ use crate::{
     store::Store,
 };
 use abi::Error;
-use alloc::string::String;
+use alloc::{format, string::String};
 use core::{cell::RefCell, convert::Infallible, num::NonZeroU32};
 use hatpak_core::{
     FIRST,
@@ -59,7 +59,7 @@ fn run() -> core::result::Result<Infallible, Error> {
         use_network(Endpoint(grant));
     }
     let accounts = Accounts(Endpoint(capability(ACCOUNTS)?));
-    let store = Store::for_everyone().and_then(|store| store.tidy().map(|()| store));
+    let store = Store::for_everyone().and_then(|store| store.start().map(|()| store));
     let store = store.map_err(|why| {
         let _ = LOG.line(format_args!("hatpaks: {why}"));
         Error::Disconnected
@@ -72,6 +72,7 @@ fn run() -> core::result::Result<Infallible, Error> {
             asks: false,
         },
         accounts,
+        own: Store::look_at_own(&crate::home()),
         text: String::new(),
         number: 0,
     };
@@ -103,6 +104,8 @@ fn run() -> core::result::Result<Infallible, Error> {
 struct Service {
     command: Command,
     accounts: Accounts,
+    /// What the user who is logged in has for themselves. This can only read it.
+    own: Store,
     /// What the last one who asked should read, and its number.
     text: String,
     number: u64,
@@ -139,6 +142,23 @@ impl Service {
             if self.command.store.had(program) {
                 continue;
             }
+            // Theirs would start anyway. If they remove it, they don't want this one either.
+            match self.own.read(program) {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    worked &= self.run_alone(|command| {
+                        command.store.remember(program)?;
+                        command.say(&format!("the user has {program} already\n"));
+                        Ok(true)
+                    });
+                    continue;
+                }
+                Err(why) => {
+                    let _ = LOG.line(format_args!("hatpaks: {why}"));
+                    worked = false;
+                    continue;
+                }
+            }
             worked &= self.run_alone(|command| {
                 let installed = command.install_from(repository, program, For::Everyone)?;
                 if installed {
@@ -147,7 +167,7 @@ impl Service {
                 Ok(installed)
             });
         }
-        self.run_alone(|command| command.update(&[])) && worked
+        self.run_alone(|command| command.update(&[], For::Unsaid)) && worked
     }
 
     fn answer(&mut self, Message { label, words }: Message) -> Message {
@@ -163,7 +183,7 @@ impl Service {
                 });
             }
             TEXT => return self.part(words[0], words[1]),
-            UPDATE => self.run(|command| command.update(&[])),
+            UPDATE => self.run(|command| command.update(&[], For::Unsaid)),
             kind @ (INSTALL | REMOVE) => {
                 let Some(name) = ProgramName::from_words(words) else {
                     return only(UNKNOWN);
