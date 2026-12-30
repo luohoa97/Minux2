@@ -635,10 +635,26 @@ const SYSROOT: &str = "target/qt/sysroot";
 /// Changes the linker's arguments so that they fit any place.
 fn arguments(text: &str, here: &Path) -> Result<String> {
     let here = here.to_str().ok_or("the path isn't UTF-8")?;
-    let text = text
-        .replace(&format!("{here}/{SYSROOT}"), "sysroot")
-        .replace(&format!("{here}/"), "objects/");
-    let lines = text.lines().filter(|line| !line.starts_with("--chroot"));
+    let here = format!("{here}/");
+    let mut result = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(&here) {
+        let (before, after) = rest.split_at(at);
+        result.push_str(before);
+        rest = &after[here.len()..];
+        // CMake puts the whole path of some sources into the name of the object file. That
+        // file still has this name in the archive.
+        if before.ends_with('/') {
+            result.push_str(&here);
+        } else if let Some(after) = rest.strip_prefix(SYSROOT) {
+            result.push_str("sysroot");
+            rest = after;
+        } else {
+            result.push_str("objects/");
+        }
+    }
+    result.push_str(rest);
+    let lines = result.lines().filter(|line| !line.starts_with("--chroot"));
     Ok(lines.map(|line| format!("{line}\n")).collect())
 }
 
@@ -716,8 +732,10 @@ mod tests {
     #[test]
     fn arguments_fit_any_place() {
         let text = "--chroot .\n-T home/me/minux/target/qt/sysroot/lib/minux.ld\n\
-            home/me/minux/target/qt/1/a.o\n-lc\n";
-        let expected = "-T sysroot/lib/minux.ld\nobjects/target/qt/1/a.o\n-lc\n";
+            home/me/minux/target/qt/1/a.o\n\
+            home/me/minux/target/qt/1/a.dir/home/me/minux/user/b.cpp.o\n-lc\n";
+        let expected = "-T sysroot/lib/minux.ld\nobjects/target/qt/1/a.o\n\
+            objects/target/qt/1/a.dir/home/me/minux/user/b.cpp.o\n-lc\n";
         assert_eq!(
             arguments(text, Path::new("home/me/minux")).unwrap(),
             expected
