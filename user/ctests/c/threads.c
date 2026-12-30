@@ -275,6 +275,10 @@ static void have_many(void) {
 
 /* Threads are all of one kind, and the calls that ask for another say no. */
 static void test_kinds(void) {
+    cpu_set_t cpus;
+    CHECK(sched_getaffinity(0, sizeof cpus, &cpus) == 0);
+    CHECK(CPU_COUNT(&cpus) == sysconf(_SC_NPROCESSORS_ONLN) && CPU_ISSET(0, &cpus));
+    CHECK(sched_getaffinity(0, 1, &cpus) == -1 && errno == EINVAL);
     struct sched_param priority = {5};
     int kind = -1;
     CHECK(pthread_getschedparam(pthread_self(), &kind, &priority) == 0);

@@ -153,7 +153,7 @@ impl Command {
         match found[..] {
             [] => Err(format!("none of your repositories has {what}")),
             [(fetched, item)] => {
-                let from = format!("{}/{}", fetched.url, item.file);
+                let from = item.url(&fetched.url);
                 self.download_item(fetched, &item, |package| self.install_new(package, &from))
             }
             _ => {
@@ -356,7 +356,7 @@ impl Command {
         item: &Item,
         f: impl FnOnce(&Package) -> Result<R>,
     ) -> Result<R> {
-        let url = format!("{}/{}", fetched.url, item.file);
+        let url = item.url(&fetched.url);
         self.download(&url, item.size, |package| {
             let is_same = package.key == fetched.key
                 && package.name == item.name
