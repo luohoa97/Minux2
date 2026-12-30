@@ -231,7 +231,7 @@ pub struct Logout {}
 #[command(name = "system")]
 pub struct System<'a> {
     #[command(subcommand)]
-    pub action: Option<SystemAction<'a>>,
+    pub action: SystemAction<'a>,
 }
 
 #[derive(Debug, PartialEq, Subcommand)]
