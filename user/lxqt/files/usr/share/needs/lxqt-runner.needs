@@ -6,6 +6,8 @@ directory /usr/share
 directory /usr/bin
 directory /etc/xdg
 directory /etc/fonts
+# The programs that you installed.
+directory ~/.local/hatpak read
 # What you started before, and its messages.
 directory ~/.config/lxqt
 directory ~/.cache
