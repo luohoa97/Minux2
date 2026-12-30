@@ -1184,8 +1184,18 @@ const TESTS: &[Test] = &[
                 159,
                 "\n  bob              has a password, encrypted home\n",
             ),
+            // The login screen starts on a small screen, which then shrinks and grows.
+            Resize(640, 480),
+            Size(640, 480),
             Keys("l o g o u t ret"),
-            // The blue button, once it stopped moving. The other user is the second one.
+            // The blue button, once it stopped moving.
+            Pixel(200, 300, 0x40_78_e8),
+            Resize(512, 384),
+            Size(512, 384),
+            Pixel(136, 252, 0x40_78_e8),
+            Resize(1280, 800),
+            Size(1280, 800),
+            // The other user is the second one.
             Pixel(520, 460, 0x40_78_e8),
             Keys("right"),
             Pixel(655, 303, 0xcc_6b_3d),
