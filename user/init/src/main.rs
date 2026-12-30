@@ -46,6 +46,9 @@ const _: () = assert!(MAX_SERVICES == list::MAX && service_list::MAX_NAME == lis
 const _: () = assert!(service_list::MAX_USES == rt::names::MAX);
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
+/// How long the login screen waits between two starts after that, in milliseconds. Init never
+/// gives up on it, because without it nobody could use the computer any more.
+const LOGIN_RETRY_AFTER: u64 = 5000;
 
 /// How often init checks that every service still answers, in milliseconds.
 const CHECK_EVERY: u32 = 1000;
@@ -960,7 +963,11 @@ impl Init {
                 || (self.home_service())
                     .is_none_or(|home| self.running(home).state == State::Ready);
             let waits = self.running(i).state == State::Waiting && self.may_run(i);
-            let ready = waits && names_ready && uses_ready && home_ready;
+            let running = self.running(i);
+            let paused = service.when == When::LoggedOut
+                && running.restarts > MAX_RESTARTS
+                && clock() - running.started < LOGIN_RETRY_AFTER;
+            let ready = waits && names_ready && uses_ready && home_ready && !paused;
             if ready && let Err(error) = self.start(i) {
                 // The others may still be of use.
                 log!("init: {} can't start: {error:?}", service.name);
@@ -1006,9 +1013,13 @@ impl Init {
         let mut fits = page.argument(service.name);
         fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
-            let full = value.starts_with("~/").then(|| full_path(self.user, value));
-            let value = full.as_ref().map_or(*value, Text::as_str);
-            fits = fits.and(page.variable(name, value));
+            // Only those are short.
+            if value.split(':').any(|part| part.starts_with("~/")) {
+                let value = full_paths(self.user, value).map_err(|_| Full);
+                fits = fits.and(value.and_then(|value| page.variable(name, value.as_str())));
+            } else {
+                fits = fits.and(page.variable(name, value));
+            }
         }
         if self.lost_home && service.when == When::LoggedOut {
             fits = fits.and(page.variable(accounts::LOST_HOME, "1"));
@@ -1501,7 +1512,9 @@ impl Init {
             // Someone left the shell or closed the terminal. That's no crash.
             Keep::Running if exited => Next::Restart,
             _ if exited && service.takes_users_along => Next::Restart,
-            _ if running.restarts == MAX_RESTARTS => Next::GiveUp,
+            _ if running.restarts >= MAX_RESTARTS && service.when != When::LoggedOut => {
+                Next::GiveUp
+            }
             _ => {
                 running.restarts += 1;
                 Next::Restart
@@ -1701,6 +1714,18 @@ fn full_path(user: Option<User>, path: &str) -> Text {
         _ => text.write_str(path),
     };
     text
+}
+
+/// The same for several, with a `:` between them.
+fn full_paths(user: Option<User>, paths: &str) -> Result<Text, fmt::Error> {
+    let mut text = Text::EMPTY;
+    for (i, path) in paths.split(':').enumerate() {
+        if i > 0 {
+            text.write_str(":")?;
+        }
+        text.write_str(full_path(user, path).as_str())?;
+    }
+    Ok(text)
 }
 
 /// The files that were loaded with the kernel.

@@ -55,6 +55,9 @@ fn understands_what_people_type() {
         let action = HatpakAction::Install { yes, what };
         assert_eq!(try_read(line), Ok(Hatpak { action }), "{line}");
     }
+    let (icon, file) = (true, "a.hatpak");
+    let action = HatpakAction::Show { icon, file };
+    assert_eq!(try_read("show --icon a.hatpak"), Ok(Hatpak { action }));
     let names: Printenv = try_read("A B").unwrap();
     assert_eq!(names.names.iter().collect::<Vec<_>>(), [b"A", b"B"]);
 }

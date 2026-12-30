@@ -2,8 +2,8 @@
 //! directory, so the system stays as it is.
 
 use crate::files::{
-    File, Result, exists, hash, list, make_directory, move_to, new_name, read_text, remove,
-    remove_all, replace,
+    File, Result, exists, hash, is_recent, list, make_directory, move_to, new_name, read_text,
+    remove, remove_all, replace,
 };
 use alloc::{format, string::String, vec::Vec};
 use hatpak_core::{
@@ -16,6 +16,7 @@ use signed::Statement;
 const MAX_RECORD: u64 = 4096;
 const MAX_ENTRY: u64 = 64 << 10;
 const MAX_ICON: u64 = 1 << 20;
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 pub struct Store {
     /// Without a slash at the end, like all paths here.
@@ -32,6 +33,17 @@ pub struct Package {
     /// Where the contents are in the file, and how long they are.
     start: u64,
     size: u64,
+}
+
+/// What a `.hatpak` says about itself, read without unpacking it.
+pub struct Shown {
+    about: String,
+    /// Its entry for the menu, or nothing.
+    pub entry: String,
+    /// A PNG picture.
+    pub icon: Option<Vec<u8>>,
+    /// Whether it can open windows.
+    pub has_window: bool,
 }
 
 /// One that is unpacked, but not where anything finds it.
@@ -91,6 +103,46 @@ impl Package {
             file,
         })
     }
+
+    pub fn show(&self) -> Result<Shown> {
+        let name = &self.name;
+        self.file.go_to(self.start)?;
+        let entry = format!("share/applications/{name}.desktop");
+        let icon = format!("share/icons/{name}.png");
+        let needs = format!("{NEEDS}/{name}.needs");
+        let wanted = [
+            ("about", MAX_RECORD),
+            (&*entry, MAX_ENTRY),
+            (&*icon, MAX_ICON),
+            (&*needs, MAX_RECORD),
+        ];
+        let [about, entry, icon, needs] = crate::unpack::read_some(&self.file, self.size, wanted)?;
+        let text = |bytes: Option<Vec<u8>>| bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+        let about = text(about).ok_or("there is no file `about` in it")?;
+        self.check(&about)?;
+        let needs = text(needs).unwrap_or_default();
+        Ok(Shown {
+            about,
+            entry: text(entry).unwrap_or_default(),
+            icon: icon.filter(|icon| icon.starts_with(PNG)),
+            has_window: Needs::parse(&needs).is_ok_and(|needs| needs.window),
+        })
+    }
+
+    /// Whether its file `about` makes sense, and is what someone signed.
+    fn check(&self, about: &str) -> Result<()> {
+        let about = About::parse(about).map_err(|why| format!("its file `about`: {why}"))?;
+        match about.title() == self.title {
+            true => Ok(()),
+            false => Err("it isn't what its signature says".into()),
+        }
+    }
+}
+
+impl Shown {
+    pub fn about(&self) -> About<'_> {
+        About::parse(&self.about).expect("it was parsed before")
+    }
 }
 
 impl Unpacked {
@@ -118,11 +170,15 @@ impl Store {
         Ok(format!("{}/{UNFINISHED}/{}", self.root, new_name()?))
     }
 
-    /// Removes what a command left behind that was stopped.
+    /// Removes what a command left behind that was stopped. Another one can be at work right now,
+    /// as two windows can install something at the same time.
     pub fn clean_up(&self) -> Result<()> {
         let place = format!("{}/{UNFINISHED}", self.root);
         for (name, is_directory) in list(&place)? {
             let path = format!("{place}/{name}");
+            if is_recent(&path) {
+                continue;
+            }
             match is_directory {
                 true => remove_all(&path)?,
                 false => remove(&path)?,
@@ -171,10 +227,7 @@ impl Store {
         crate::unpack::unpack(&package.file, package.size, directory)?;
         let text = read_text(&format!("{directory}/about"), MAX_RECORD)?;
         let text = text.ok_or("there is no file `about` in it")?;
-        let about = About::parse(&text).map_err(|why| format!("its file `about`: {why}"))?;
-        if about.title() != package.title {
-            return Err("it isn't what its signature says".into());
-        }
+        package.check(&text)?;
         if !exists(&format!("{directory}/bin/{name}")) {
             return Err(format!("there is no program bin/{name} in it"));
         }
@@ -268,7 +321,6 @@ impl Store {
 
     /// Whether there is one that can be used.
     fn copy_icon(&self, from: &str, to: &str) -> Result<bool> {
-        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
         if !exists(from) {
             return Ok(false);
         }

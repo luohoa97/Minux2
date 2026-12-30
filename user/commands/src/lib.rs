@@ -109,6 +109,14 @@ pub enum HatpakAction<'a> {
         #[arg(value_name = "FILE|ADDRESS|NAME")]
         what: &'a str,
     },
+    /// Show what is in a .hatpak file, without installing it.
+    Show {
+        /// Only write its icon to the output, which is a PNG file.
+        #[arg(long)]
+        icon: bool,
+        /// A .hatpak file.
+        file: &'a str,
+    },
     /// Get newer versions of what you installed.
     Update {
         /// Only these.
@@ -243,7 +251,7 @@ commands! {
     Snake, &[];
     Hatpak<'a>, &[
         (
-            "__fish_seen_subcommand_from install",
+            "__fish_seen_subcommand_from install show",
             "(__fish_complete_suffix .hatpak)",
         ),
         (

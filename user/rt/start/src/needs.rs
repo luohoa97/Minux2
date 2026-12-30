@@ -105,6 +105,8 @@ pub struct Needs<'a> {
     /// `accounts`: adding users, changing the user's password and logging out. The service for
     /// that decides what this user may do.
     pub accounts: bool,
+    /// `log-out`: only logging out, and nothing else of `accounts`.
+    pub log_out: bool,
     /// `permissions`: seeing what the user let downloaded programs do, and forgetting it.
     pub permissions: bool,
     /// `confirm`: asking the user, in front of everything else, whether they want one dangerous
@@ -139,7 +141,7 @@ pub struct Needs<'a> {
     pub bus: bool,
     /// `directory`: the current directory of whoever starts it, and what is in it.
     pub directory: bool,
-    /// The whole text, for the lines with `arguments`.
+    /// The whole text, for the lines that there can be many of.
     text: &'a str,
     /// `directory` and a path: only that directory, with the rights of whoever starts
     /// it. `~/` at the start stands for the user's own directory, and what is in there
@@ -172,6 +174,7 @@ impl<'a> Needs<'a> {
             stop: false,
             power: false,
             accounts: false,
+            log_out: false,
             permissions: false,
             confirm: false,
             memory: None,
@@ -220,6 +223,7 @@ impl<'a> Needs<'a> {
             ("stop", "") => self.stop = true,
             ("power", "") => self.power = true,
             ("accounts", "") => self.accounts = true,
+            ("log-out", "") => self.log_out = true,
             ("permissions", "") => self.permissions = true,
             ("confirm", "") => self.confirm = true,
             ("network", "") => self.network = Network::Named,
@@ -242,6 +246,13 @@ impl<'a> Needs<'a> {
                 }
                 let free = self.only.iter_mut().find(|only| only.is_none())?;
                 *free = Some(Directory { path, only_read });
+            }
+            // `text` keeps them.
+            ("file", path) => {
+                let is_name = |name: &str| !matches!(name, "" | "." | "..");
+                if !path.strip_prefix("~/")?.split('/').all(is_name) {
+                    return None;
+                }
             }
             ("bus", rule) => {
                 let (what, name) = rule.split_once(' ')?;
@@ -321,6 +332,7 @@ impl<'a> Needs<'a> {
             stop: false,
             power: false,
             accounts: false,
+            log_out: false,
             permissions: false,
             confirm: false,
             memory: Some(u64::MAX),
@@ -370,6 +382,13 @@ impl<'a> Needs<'a> {
     pub fn names_on_bus(&self) -> impl Iterator<Item = &'a str> + use<'a> {
         let lines = self.text.lines().map(str::trim);
         lines.filter_map(|line| line.strip_prefix("bus "))
+    }
+
+    /// `file` and a path that starts with `~/`: that one file of the user's, to read and
+    /// write. It's made if it's missing. These are the paths without the start.
+    pub fn files(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        let lines = self.text.lines().map(str::trim);
+        lines.filter_map(|line| line.strip_prefix("file ~/"))
     }
 
     /// The paths of the lines that ask for one directory.

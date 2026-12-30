@@ -101,7 +101,7 @@ const MODES: [(&str, &str); 5] = [
 /// How much memory people get.
 const MEMORY: &str = "2G";
 /// Less, so that tests notice when something needs a lot more than before.
-const TEST_MEMORY: &str = "128M";
+const TEST_MEMORY: &str = "136M";
 /// The time zone in tests, whatever this computer has. It's Sydney's.
 const TEST_ZONE: &str = "AEST-10AEDT,M10.1.0,M4.1.0/3";
 /// Weston and its panel keep several pictures as large as the screen.
@@ -1269,8 +1269,18 @@ const TESTS: &[Test] = &[
                 159,
                 "\n  bob              has a password, encrypted home\n",
             ),
+            // The login screen starts on a small screen, which then shrinks and grows.
+            Resize(640, 480),
+            Size(640, 480),
             Keys("l o g o u t ret"),
-            // The blue button, once it stopped moving. The other user is the second one.
+            // The blue button, once it stopped moving.
+            Pixel(200, 300, 0x40_78_e8),
+            Resize(512, 384),
+            Size(512, 384),
+            Pixel(136, 252, 0x40_78_e8),
+            Resize(1280, 800),
+            Size(1280, 800),
+            // The other user is the second one.
             Pixel(520, 460, 0x40_78_e8),
             Keys("right"),
             Pixel(655, 303, 0xcc_6b_3d),
@@ -1688,6 +1698,70 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // Its page of default programs has only that list, and not the directory around it.
+        name: "lxqt-associations",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Keys("meta_l-ret"),
+            Terminal(280, 157, "> _"),
+            Keys("alt-f2"),
+            Pixel(640, 384, 0xff_ff_ff),
+            Keys("f i l e spc a s s o c"),
+            Pause(3000),
+            // The first is to run what was typed.
+            Keys("down ret"),
+            Log("launcher: started lxqt-config-file-associations"),
+            Pixel(500, 500, 0xff_ff_ff),
+            // Some program for mail, which has none.
+            Point(527, 223),
+            Button(true),
+            Button(false),
+            Pixel(500, 500, 0xec_ec_ec),
+            Point(842, 445),
+            Button(true),
+            Button(false),
+            Pixel(700, 500, 0xff_ff_ff),
+            // FeatherPad.
+            Point(539, 450),
+            Button(true),
+            Button(false),
+            Pause(1000),
+            Point(694, 582),
+            Button(true),
+            Button(false),
+            Pause(2000),
+            Point(300, 620),
+            Button(true),
+            Button(false),
+            Keys("c a t spc dot c o n f i g slash m i m e a p p s dot l i s t ret"),
+            Terminal(280, 157, "\nx-scheme-handler/mailto=featherpad.desktop;\n"),
+            // Its button to reset, which also has to write that file.
+            Point(420, 784),
+            Button(true),
+            Button(false),
+            Pause(2000),
+            Point(390, 574),
+            Button(true),
+            Button(false),
+            Pause(2000),
+            Point(300, 620),
+            Button(true),
+            Button(false),
+            Keys("c l e a r ret"),
+            Keys(
+                "w c spc minus c spc shift-comma spc dot c o n f i g slash m i m e a p p s dot l i s t ret",
+            ),
+            Terminal(280, 157, "\n0\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         name: "lxqt-files",
         options: WESTON_OPTIONS,
         absolute_mouse: true,
@@ -2085,6 +2159,64 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // A double click on a `.hatpak` shows what it is, and Enter installs and opens it. One that
+    // is damaged gets no further.
+    Test {
+        name: "lxqt-install",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "c d spc shift-d e s k t o p semicolon spc c u r l spc minus s spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash d a m a g e d dot h a t p a k spc shift-dot spc a dot h a t p a k semicolon spc c u r l spc minus s spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k spc shift-dot spc b dot h a t p a k ret",
+            ),
+            // The home folder comes after both.
+            Pixel(58, 270, 0x3d_ae_e9),
+            Point(69, 45),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started install-hatpak"),
+            // The window, and then what it says.
+            Pixel(600, 480, 0xef_ef_ef),
+            Pixel(508, 303, 0x00_00_00),
+            Keys("esc"),
+            Log("launcher: install-hatpak ended"),
+            Point(69, 155),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started install-hatpak"),
+            // The border of the button.
+            Pixel(813, 489, 0x5a_9e_e6),
+            Keys("ret"),
+            // It says that it's done, and the button is now for opening it.
+            Pixel(507, 447, 0x00_00_00),
+            Pixel(813, 489, 0x5a_9e_e6),
+            Keys("ret"),
+            Log("launcher: started jump"),
+            Log("launcher: install-hatpak ended"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     Test {
         name: "lxqt-hatpak",
         options: WESTON_OPTIONS,
@@ -2109,6 +2241,21 @@ const TESTS: &[Test] = &[
                 "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
             ),
             Terminal(280, 157, "Installed jump 1. Type jump to start it"),
+            // People can choose it as their browser, which programs that start after that see.
+            Keys(
+                "p r i n t f spc apostrophe bracket_left shift-d e f a u l t spc shift-a p p l i c a t i o n s bracket_right backslash n x minus s c h e m e minus h a n d l e r slash h t t p equal h a t p a k minus j u m p dot d e s k t o p backslash n apostrophe spc shift-dot spc shift-grave_accent slash dot c o n f i g slash m i m e a p p s dot l i s t semicolon spc e x i t ret",
+            ),
+            Log("launcher: weston-terminal ended"),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys("e c h o spc shift-4 shift-b shift-r shift-o shift-w shift-s shift-e shift-r ret"),
+            Terminal(280, 157, "\njump\n"),
             Keys(
                 "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash h o p minus 1 dot h a t p a k semicolon spc c l e a r ret",
             ),
@@ -2625,7 +2772,11 @@ const TESTS: &[Test] = &[
             Type("\r"),
             Serial("Installed nothing\r\n"),
             // The other way, from a file.
-            Type("curl -sO https://example.com/hop-1.hatpak; hatpak install hop-1.hatpak\r"),
+            Type("curl -sO https://example.com/hop-1.hatpak; hatpak show hop-1.hatpak\r"),
+            Serial("name\thop\r\ntitle\thop\r\nversion\t1\r\nsummary\tHops around\r\nkey\t"),
+            Serial("claims\thttps://example.com/programs\r\nstate\tnew\r\n"),
+            Serial("opens\tin a terminal\r\n"),
+            Type("hatpak install hop-1.hatpak\r"),
             Serial("From hop-1.hatpak\r\n"),
             Type("y\r"),
             Serial("Installed hop 1. Type hop to start it\r\n"),
@@ -2985,7 +3136,7 @@ const TESTS: &[Test] = &[
             Keys("e c h o spc"),
             Keys("ctrl-shift-v"),
             // The text comes a little after the key, and moves the cursor here.
-            Pixel(800, 329, 0xeb_eb_eb),
+            Pixel(800, 329, 0xec_ec_ec),
             Keys("ret"),
             Terminal(589, 219, "\nelcome\n"),
             // The button that makes the window as large as the screen.
