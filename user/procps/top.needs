@@ -1,0 +1,7 @@
+# Only what the same shell started. It can't end that, or make it slower.
+program procps
+console
+memory
+processes
+# Its settings, for `W`.
+directory ~/.config/procps

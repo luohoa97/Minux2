@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install a program
+Comment=Install a program from a .hatpak file
+Exec=install-hatpak %f
+Icon=package-x-generic
+NoDisplay=true
+MimeType=application/x-hatpak;

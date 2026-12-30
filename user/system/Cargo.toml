@@ -1,0 +1,35 @@
+[package]
+name = "system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "system"
+test = false
+bench = false
+
+[dependencies]
+abi = { path = "../../abi" }
+commands = { path = "../commands" }
+curl = { path = "../curl" }
+ext2 = { path = "../ext2" }
+libarchive = { path = "../libarchive" }
+minux-libc = { path = "../libc" }
+rt = { path = "../rt" }
+store = { path = "../store" }
+system-core = { path = "core" }
+system-image = { path = "image" }
+
+# As in the C library: programs can't use the CPU's own instructions for this.
+[dependencies.sha2]
+version = "0.10"
+default-features = false
+features = ["force-soft"]
+
+[build-dependencies]
+build-c = { path = "../build-c" }
+
+[lints]
+workspace = true

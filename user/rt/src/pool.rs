@@ -45,6 +45,12 @@ pub const USAGE: u64 = 5;
 /// nothing else. See [`Ender`].
 pub const ENDER_OF: u64 = 7;
 
+/// Asks for a capability that can see how much the account with the number in the first word
+/// has, and nothing else. With [`OWN`], that's the caller's. See [`Viewer`].
+pub const VIEWER_OF: u64 = 8;
+
+/// The caller's own account, for [`VIEWER_OF`].
+pub const OWN: u64 = u64::MAX;
 pub const NO_LIMIT: u64 = u64::MAX;
 
 /// Labels of answers.
@@ -58,8 +64,10 @@ pub const REFUSED: u64 = 3;
 pub const ROOT: u64 = u64::MAX;
 /// All badges of accounts have this bit. Init's badges for clients are small numbers.
 pub const ACCOUNT: u64 = 1 << 62;
-/// The same for those that can only end an account. No badge has both.
+/// The same for those that can only end an account. No badge has two of these.
 pub const ENDER: u64 = 1 << 61;
+/// The same for those that can only see how much an account has.
+pub const VIEWER: u64 = 1 << 60;
 
 /// The mark of what a program keeps until it ends.
 pub const FOREVER: u64 = 0;
@@ -101,6 +109,19 @@ impl Ender {
             Ok(_) | Err(Error::InUse) => Ok(()),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// Sees how much memory one account has, and can't do anything with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Viewer(pub u64);
+
+impl Viewer {
+    /// In frames, without what accounts have that were opened with this one. Fails with
+    /// [`Error::BadArgument`] if the account has ended.
+    pub fn held(self) -> Result<u64, Error> {
+        let ([held, ..], _) = Account(self.0).ask(USAGE, 0, None)?;
+        Ok(held)
     }
 }
 
@@ -170,6 +191,13 @@ impl Account {
     pub fn ender_of(self, number: u64) -> Result<Ender, Error> {
         let (_, ender) = self.ask(ENDER_OF, number, None)?;
         ender.map(Ender).ok_or(Error::TableFull)
+    }
+
+    /// Makes a capability that can only see how much an account has, which this one opened,
+    /// or this one itself with [`OWN`].
+    pub fn viewer_of(self, number: u64) -> Result<Viewer, Error> {
+        let (_, viewer) = self.ask(VIEWER_OF, number, None)?;
+        viewer.map(Viewer).ok_or(Error::TableFull)
     }
 
     /// See [`SETTLE`].

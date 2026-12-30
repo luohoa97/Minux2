@@ -28,7 +28,9 @@ assets() {
 
 release() {
     gh release view "$1" >/dev/null 2>&1 ||
-        gh release create "$1" --latest=false --target "$GITHUB_SHA" --title "$2" --notes "$3"
+        gh release create "$1" --latest=false --target "$GITHUB_SHA" --title "$2" --notes "$3" ||
+        # Another group may have been quicker.
+        gh release view "$1" >/dev/null
 }
 
 release prebuilt-sources "Sources of the finished builds" \
@@ -46,7 +48,10 @@ for source in "$directory"/*/sources/*; do
     # Each archive has its own copy of this one.
     [ "$name" = list ] && continue
     if ! grep -qxF "$name" <<<"$there"; then
-        gh release upload prebuilt-sources "$source" --clobber
+        # Without --clobber, because another group may upload the same one right now.
+        gh release upload prebuilt-sources "$source" ||
+            assets prebuilt-sources 'select(.state == "uploaded") | .name' | grep -qxF "$name" ||
+            { sleep 60; assets prebuilt-sources 'select(.state == "uploaded") | .name' | grep -qxF "$name"; }
         there+=$'\n'$name
     fi
 done
