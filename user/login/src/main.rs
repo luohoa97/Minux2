@@ -131,6 +131,7 @@ unsafe extern "C" fn login_check(user: c_int, password: *const c_char) -> c_int 
             Ok(Answer::Done) => 0,
             Ok(Answer::WrongPassword) => 1,
             Ok(Answer::TooOften) => 3,
+            Ok(Answer::NeedsRecovery) => 4,
             _ => 2,
         }
     })

@@ -2268,6 +2268,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tpm"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "tpm-core",
+ "zeroize",
+]
+
+[[package]]
+name = "tpm-core"
+version = "0.1.0"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "tree"
 version = "0.1.0"
 dependencies = [
