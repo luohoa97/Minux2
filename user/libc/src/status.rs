@@ -58,7 +58,7 @@ fn stat_of(open: &Open) -> Result<Stat, Failure> {
             return Ok(stat_of_status(status, &open.name.unwrap_or(Name::TOP)));
         }
         What::Terminal => return Ok(stat_of_terminal()),
-        What::Null | What::Random | What::Master(_) => (CHARACTERS, 0),
+        What::Null | What::Random | What::Master(_) | What::Shell(_) => (CHARACTERS, 0),
         What::Pipe(_) => (PIPE, 0),
         What::Socket(_) | What::Program(_) | What::Listener | What::Stream(_) | What::Client(_) => {
             (SOCKET, 0)
