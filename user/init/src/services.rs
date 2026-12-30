@@ -368,7 +368,7 @@ const GPU: &[u8] = include_bytes!(env!("PROGRAM_GPU"));
 
 /// The driver for the screen of a desktop. Only the compositor uses it, so nobody else can put
 /// anything there.
-const SCREEN_DRIVER: Service = Service {
+pub const SCREEN_DRIVER: Service = Service {
     name: "gpu",
     file: GPU,
     // It has the pictures of the compositor and the memory of other programs mapped, so it
@@ -2318,6 +2318,21 @@ pub const C_GUARD: &[Service] = &[
         name: "ctests",
         loaded: Some("ctests"),
         argument: 31,
+        frames: 2800,
+        uses: &[FROM_POOL],
+        extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],
+        ..DEMO_CLIENT
+    },
+    MEMORY_SERVICE,
+];
+
+/// The same with one of its own variables.
+pub const C_OWN_GUARD: &[Service] = &[
+    NAME_SERVER,
+    Service {
+        name: "ctests",
+        loaded: Some("ctests"),
+        argument: 32,
         frames: 2800,
         uses: &[FROM_POOL],
         extras: &[Extra::Log, Extra::OwnSpace, Extra::Memory(64), Extra::Pool],

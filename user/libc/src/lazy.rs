@@ -16,7 +16,7 @@ use crate::{
     Local,
     heap::{Memory, PAGE},
     lock::hold,
-    posix::{EEXIST, EINVAL, ENOMEM, output},
+    posix::{EACCES, EEXIST, EINVAL, ENOMEM, output},
 };
 use abi::{Error, FRAME_SIZE, access, kind};
 use core::{arch::naked_asm, cell::UnsafeCell, marker::PhantomData, ops::Range};
@@ -730,6 +730,30 @@ pub fn release(start: usize, length: usize) -> Result<(), i32> {
 /// Changes what the program may do there.
 pub fn change(start: usize, length: usize, access: u64) -> Result<(), i32> {
     with_range(start, length, |lazy, range| lazy.change(&range, access))
+}
+
+/// The same for what the program was loaded with, so its code and its variables. Like all
+/// memory that isn't from here, it stays as it is without an account in the pool.
+pub fn change_own(start: usize, length: usize, access: u64) -> Result<(), i32> {
+    if !start.is_multiple_of(PAGE) {
+        return Err(EINVAL);
+    }
+    let Some(space) = LAZY.with(|lazy| lazy.as_ref().map(|lazy| lazy.tables.space)) else {
+        return if access == access::EXECUTE {
+            Err(EACCES)
+        } else {
+            Ok(())
+        };
+    };
+    let pages = length.div_ceil(PAGE);
+    for done in (0..pages).step_by(abi::MOST_PAGES as usize) {
+        let count = (pages - done).min(abi::MOST_PAGES as usize) as u64;
+        let part = (start + done * PAGE) as u64;
+        // SAFETY: the program wants this for its own memory.
+        let result = unsafe { protect(space, part, count, access) };
+        result.map_err(|_| EACCES)?;
+    }
+    Ok(())
 }
 
 /// Forgets what is in the memory, but it stays the program's.

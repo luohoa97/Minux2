@@ -1128,6 +1128,17 @@ fn files_on_a_disk_stay() {
 }
 
 #[test]
+fn dates_come_from_the_disk() {
+    let disk = new_disk();
+    let mut s = start_settings(&disk, DEFAULTS);
+    s.make_directory(0, 0, b"d", 7000).unwrap();
+    s.settle(9).unwrap();
+    let s = start_settings(&disk, DEFAULTS);
+    let status = s.status(0, 0, b"d").unwrap();
+    assert_eq!((status.modified, status.old_date), (0, 7));
+}
+
+#[test]
 fn modes_stay_and_decide_nothing() {
     let disk = new_disk();
     let mut s = start_settings(&disk, DEFAULTS);

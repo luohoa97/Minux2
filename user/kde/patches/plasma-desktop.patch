@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index bd3ecd5..2205ecb 100644
+index bd3ecd5b..2205ecbd 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -183,8 +183,8 @@ set_package_properties(SDL2 PROPERTIES
@@ -46,7 +46,7 @@ index bd3ecd5..2205ecb 100644
  ecm_find_qmlmodule(org.kde.pipewire 0.1)
  
 diff --git a/ConfigureChecks.cmake b/ConfigureChecks.cmake
-index 568274d..471e85c 100644
+index 568274d3..471e85c5 100644
 --- a/ConfigureChecks.cmake
 +++ b/ConfigureChecks.cmake
 @@ -1,8 +1,9 @@
@@ -60,8 +60,122 @@ index 568274d..471e85c 100644
  elseif (CMAKE_CROSSCOMPILING)
      if (NOT EXISTS "${CMAKE_SYSROOT}/${XKBDIR}")
        message(FATAL_ERROR "Couldn't find XKB location in CMAKE_SYSROOT: \"${CMAKE_SYSROOT}/${XKBDIR}\"")
+diff --git a/applets/kicker/DashboardRepresentation.qml b/applets/kicker/DashboardRepresentation.qml
+index 2785ad07..850c0555 100644
+--- a/applets/kicker/DashboardRepresentation.qml
++++ b/applets/kicker/DashboardRepresentation.qml
+@@ -23,7 +23,7 @@ import org.kde.plasma.private.kicker as Kicker
+ Kicker.DashboardWindow {
+     id: root
+ 
+-    required property Kicker.KAStatsFavoritesModel globalFavorites
++    required property Kicker.SimpleFavoritesModel globalFavorites
+     required property Kicker.SimpleFavoritesModel systemFavorites
+     required property Kicker.RootModel rootModel
+     required property Kicker.RunnerModel runnerModel
+diff --git a/applets/kicker/MenuRepresentation.qml b/applets/kicker/MenuRepresentation.qml
+index 27410688..0e9ad600 100644
+--- a/applets/kicker/MenuRepresentation.qml
++++ b/applets/kicker/MenuRepresentation.qml
+@@ -19,7 +19,7 @@ import org.kde.plasma.private.kicker as Kicker
+ PlasmaComponents3.ScrollView {
+     id: root
+ 
+-    required property Kicker.KAStatsFavoritesModel globalFavorites
++    required property Kicker.SimpleFavoritesModel globalFavorites
+     required property Kicker.SimpleFavoritesModel systemFavorites
+     required property Kicker.RootModel rootModel
+     required property Kicker.RunnerModel runnerModel
+diff --git a/applets/kicker/main.qml b/applets/kicker/main.qml
+index 5669ace4..7ee13b5a 100644
+--- a/applets/kicker/main.qml
++++ b/applets/kicker/main.qml
+@@ -37,7 +37,7 @@ PlasmoidItem {
+         ItemListDialog {}
+     }
+ 
+-    property Kicker.KAStatsFavoritesModel globalFavorites: rootModel.favoritesModel as Kicker.KAStatsFavoritesModel
++    property Kicker.SimpleFavoritesModel globalFavorites: rootModel.favoritesModel as Kicker.SimpleFavoritesModel
+     property Kicker.SimpleFavoritesModel systemFavorites: rootModel.systemFavoritesModel as Kicker.SimpleFavoritesModel
+ 
+     Plasmoid.icon: Plasmoid.configuration.useCustomButtonImage ? Plasmoid.configuration.customButtonImage : Plasmoid.configuration.icon
+@@ -117,14 +117,7 @@ PlasmoidItem {
+         }
+ 
+         Component.onCompleted: {
+-            (favoritesModel as Kicker.KAStatsFavoritesModel).initForClient("org.kde.plasma.kicker.favorites.instance-" + Plasmoid.id)
+-
+-            if (!Plasmoid.configuration.favoritesPortedToKAstats) {
+-                if (favoritesModel.count < 1) {
+-                    (favoritesModel as Kicker.KAStatsFavoritesModel).portOldFavorites(Plasmoid.configuration.favoriteApps);
+-                }
+-                Plasmoid.configuration.favoritesPortedToKAstats = true;
+-            }
++            favoritesModel.favorites = Plasmoid.configuration.favoriteApps;
+         }
+     }
+ 
+@@ -161,7 +154,7 @@ PlasmoidItem {
+ 
+         appletInterface: kicker
+ 
+-        favoritesModel: kicker.globalFavorites as Kicker.KAStatsFavoritesModel
++        favoritesModel: kicker.globalFavorites as Kicker.SimpleFavoritesModel
+ 
+         runners: {
+             const results = ["krunner_services",
+diff --git a/applets/kickoff/FullRepresentation.qml b/applets/kickoff/FullRepresentation.qml
+index aa25d3c6..979c9de9 100644
+--- a/applets/kickoff/FullRepresentation.qml
++++ b/applets/kickoff/FullRepresentation.qml
+@@ -225,7 +225,7 @@ EmptyPage {
+             readonly property Item draggedItem: kickoff.dragSource.sourceItem
+ 
+             onEntered: event => {
+-                if (draggedItem?.view.model instanceof Kicker.KAStatsFavoritesModel) {
++                if (draggedItem?.view.model instanceof Kicker.SimpleFavoritesModel) {
+                     event.accept (Qt.MoveAction)
+                     draggedItem.removalPlaceholderActive = true
+                 } else {
+@@ -234,7 +234,7 @@ EmptyPage {
+             }
+ 
+             onDropped: event => {
+-                if (draggedItem && kickoff.rootModel.favoritesModel.isFavorite(draggedItem.model.favoriteId) && draggedItem.view.model instanceof Kicker.KAStatsFavoritesModel) {
++                if (draggedItem && kickoff.rootModel.favoritesModel.isFavorite(draggedItem.model.favoriteId) && draggedItem.view.model instanceof Kicker.SimpleFavoritesModel) {
+                     kickoff.rootModel.favoritesModel.removeFavorite(draggedItem.model.favoriteId);
+                     event.accept(Qt.MoveAction)
+                 } else {
+diff --git a/applets/kickoff/main.qml b/applets/kickoff/main.qml
+index c40a5670..428ed4d7 100644
+--- a/applets/kickoff/main.qml
++++ b/applets/kickoff/main.qml
+@@ -70,14 +70,16 @@ PlasmoidItem {
+         highlightNewlyInstalledApps: Plasmoid.configuration.highlightNewlyInstalledApps
+ 
+         Component.onCompleted: {
+-            favoritesModel.initForClient("org.kde.plasma.kickoff.favorites.instance-" + Plasmoid.id)
++            // They stay in the settings, because nothing here counts what gets used.
++            favoritesModel.favorites = Plasmoid.configuration.favorites;
++        }
++    }
+ 
+-            if (!Plasmoid.configuration.favoritesPortedToKAstats) {
+-                if (favoritesModel.count < 1) {
+-                    favoritesModel.portOldFavorites(Plasmoid.configuration.favorites);
+-                }
+-                Plasmoid.configuration.favoritesPortedToKAstats = true;
+-            }
++    Connections {
++        target: kickoff.rootModel.favoritesModel
++
++        function onFavoritesChanged() {
++            Plasmoid.configuration.favorites = kickoff.rootModel.favoritesModel.favorites;
+         }
+     }
+ 
 diff --git a/containments/desktop/plugins/folder/foldermodel.cpp b/containments/desktop/plugins/folder/foldermodel.cpp
-index 98d6f81..12a93e0 100644
+index 98d6f815..12a93e0c 100644
 --- a/containments/desktop/plugins/folder/foldermodel.cpp
 +++ b/containments/desktop/plugins/folder/foldermodel.cpp
 @@ -510,6 +510,14 @@ QUrl FolderModel::resolve(const QString &url)
