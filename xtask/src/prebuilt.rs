@@ -287,6 +287,8 @@ pub struct Missing {
     pub programs: BTreeSet<String>,
     /// Below `/usr`.
     pub files: Vec<&'static str>,
+    /// Settings that a program can't take yet, with the program.
+    settings: Vec<(&'static str, &'static str)>,
 }
 
 static MISSING: Mutex<Option<Missing>> = Mutex::new(None);
@@ -300,6 +302,21 @@ const SHORT_NAMES: &[(&str, &str)] = &[
 
 /// The single files that [`kde::parts`] takes. It leaves out directories that aren't there.
 const FILES: &[&str] = &["share/kglobalaccel/org.kde.krunner.desktop"];
+
+/// Settings in the list of services that only work if a library is in the program: the program,
+/// the library, the setting. In a session of KDE, Qt crashes KWin without KDE's theme.
+const NEED_LIBRARY: &[(&str, &str, &str)] = &[
+    (
+        "kwin_wayland",
+        "libKDEPlasmaPlatformTheme6.a",
+        "KDE_FULL_SESSION",
+    ),
+    (
+        "kwin_wayland",
+        "libKDEPlasmaPlatformTheme6.a",
+        "KDE_SESSION_VERSION",
+    ),
+];
 
 /// Without these, there is no desktop.
 const ALWAYS: &[&str] = &[
@@ -331,7 +348,8 @@ impl Missing {
             .retain(|name| programs.contains(name.as_str()));
     }
 
-    /// A list of services without those whose program is missing.
+    /// A list of services without those whose program is missing, and without settings that
+    /// the others can't take yet.
     pub fn leave_out(&self, services: &str) -> Result<String> {
         let mut storage = service_list::Storage::new();
         let all = service_list::parse(services, &mut storage)
@@ -343,9 +361,21 @@ impl Missing {
             .collect();
         let mut kept = String::new();
         let mut is_gone = false;
+        let mut program = None;
         for line in services.lines() {
             if let Some(name) = line.strip_prefix("service ") {
                 is_gone = gone.contains(&name);
+                let service = all.iter().find(|service| service.name == name);
+                program = service.and_then(|service| service.loaded).map(long_name);
+            }
+            let setting = line.strip_prefix("env ");
+            let setting = setting.and_then(|rest| rest.split(' ').next());
+            let is_too_new = self
+                .settings
+                .iter()
+                .any(|&(of, name)| program == Some(of) && setting == Some(name));
+            if is_too_new {
+                continue;
             }
             // The rights that others give it.
             let allowed = line.strip_prefix("allow ");
@@ -410,7 +440,18 @@ fn stand_in(place: &Path) -> Result<()> {
             files.push(file);
         }
     }
-    *MISSING.lock().unwrap() = Some(Missing { programs, files });
+    let mut settings = Vec::new();
+    for &(program, library, setting) in NEED_LIBRARY {
+        let link = place.join("links").join(program);
+        if !fs::read_to_string(link)?.contains(library) {
+            settings.push((program, setting));
+        }
+    }
+    *MISSING.lock().unwrap() = Some(Missing {
+        programs,
+        files,
+        settings,
+    });
     Ok(())
 }
 
@@ -1019,12 +1060,21 @@ mod tests {
         ] {
             let missing = Missing {
                 programs: [name.to_owned()].into(),
-                files: Vec::new(),
+                ..Missing::default()
             };
             let kept = missing.leave_out(kde::SERVICES).unwrap();
             let count = |text: &str| text.lines().filter(|l| l.starts_with("service ")).count();
             assert_eq!(count(&kept) + 1, count(kde::SERVICES), "{name}");
         }
+        // An older KWin crashes with these.
+        let settings = NEED_LIBRARY.iter().map(|&(of, _, setting)| (of, setting));
+        let missing = Missing {
+            settings: settings.collect(),
+            ..Missing::default()
+        };
+        let kept = missing.leave_out(kde::SERVICES).unwrap();
+        let count = |text: &str| text.lines().count();
+        assert_eq!(count(&kept) + NEED_LIBRARY.len(), count(kde::SERVICES));
         let nothing = Missing::default().leave_out(kde::SERVICES).unwrap();
         assert_eq!(nothing, kde::SERVICES);
     }
