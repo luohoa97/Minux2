@@ -283,6 +283,15 @@
      m_renameFileAction = KStandardAction::renameFile(m_view, &ArchiveView::renameSelectedEntry, actionCollection());
  
      m_deleteFilesAction = KStandardAction::deleteFile(this, &Part::slotDeleteFiles, actionCollection());
+@@ -805,7 +812,7 @@
+         }
+ 
+         displayMsgWidget(KMessageWidget::Information,
+-                         xi18nc("@info", "The archive <filename>%1</filename> will be created as soon as you add a file.", localFile));
++                         xi18nc("@info", "The archive <filename>%1</filename> will be created as soon as you add a file.", QFileInfo(localFile).fileName()));
+     } else {
+         if (!localFileInfo.exists()) {
+             displayMsgWidget(KMessageWidget::Error, xi18nc("@info", "The archive <filename>%1</filename> was not found.", localFile));
 @@ -1368,38 +1375,20 @@
  {
      readCompressionOptions();
