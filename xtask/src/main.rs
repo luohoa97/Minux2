@@ -16,6 +16,7 @@ mod network;
 mod oci;
 mod programs;
 mod qt;
+mod recipes;
 mod sound;
 mod sysroot;
 mod toolchain;
@@ -4946,6 +4947,12 @@ fn main() -> ExitCode {
         } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
             .map(|path| println!("{}", path.display())),
         Task::Gtk => gtk::build(),
+        Task::Recipes {
+            names,
+            list,
+            recipes,
+            to,
+        } => recipes::run(&names, list.as_deref(), recipes.as_deref(), to.as_deref()),
         Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
         Task::Toolchain => sysroot::archive()
             .and_then(|()| toolchain::make())
