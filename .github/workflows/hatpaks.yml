@@ -1,0 +1,70 @@
+name: Hatpaks
+
+# Puts those of our own programs online that have a new version: builds them, signs them, and
+# pushes them to luohoa97/hatpaks. They are linked from the finished build of LXQt, so
+# prebuilt-group.yml starts this once that is there.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      new: ${{ steps.build.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build what isn't online yet
+        id: build
+        env:
+          MINUX_COMPILE: never
+        run: |
+          set -o pipefail
+          git clone --quiet --depth 1 https://github.com/luohoa97/hatpaks "$RUNNER_TEMP/hatpaks"
+          if ! cargo xtask prepare "$RUNNER_TEMP/hatpaks" "$RUNNER_TEMP/new" 2>&1 | tee "$RUNNER_TEMP/log"; then
+            grep -q "there is no finished build" "$RUNNER_TEMP/log" || exit 1
+            echo "::notice::Some have no finished build yet. This runs again once there is one."
+          fi
+          if [ -n "$(ls "$RUNNER_TEMP/new")" ]; then
+            echo "new=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing is new."
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.build.outputs.new
+        with:
+          name: hatpaks
+          path: ${{ runner.temp }}/new
+          retention-days: 2
+
+  # Apart from the build, so that nothing that gets compiled ever runs beside the keys.
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.new
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Only `main` gets the keys. HATPAK_KEY signs, and HATPAKS_DEPLOY_KEY can only push to
+    # luohoa97/hatpaks.
+    environment: prebuilt
+    concurrency:
+      group: publish-hatpaks
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hatpaks
+          path: ${{ runner.temp }}/new
+      - name: Sign and publish
+        env:
+          KEY: ${{ secrets.HATPAK_KEY }}
+          DEPLOY_KEY: ${{ secrets.HATPAKS_DEPLOY_KEY }}
+        run: .github/publish-hatpaks.sh "$RUNNER_TEMP/new"

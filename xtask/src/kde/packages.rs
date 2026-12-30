@@ -331,6 +331,8 @@ pub const PACKAGES: &[Package] = &[
         path: "pool/universe/k/konsole/konsole_26.08.3.orig.tar.xz",
         sha256: "3189d1d048300fbe0628eab001b8ea11bfd6fe4fb6c0bbabc7c5aa0461dad430",
         settings: &[
+            // On the bus, it lets other programs type into its shells.
+            "USE_DBUS=OFF",
             "ENABLE_PLUGIN_QUICKCOMMANDS=OFF",
             "ENABLE_PLUGIN_SSHMANAGER=OFF",
             "WITH_LIBSSH=OFF",
@@ -693,6 +695,7 @@ pub const SHELL: &[&str] = &[
      plugins/kf6/kio/libkio_file;\
      plugins/kf6/kio/libkio_trash;\
      plugins/kf6/kwindowsystem/*;\
+     plugins/kf6/kirigami/platform/*;\
      plugins/kf6/packagestructure/*;\
      plugins/plasma/*;\
      plugins/plasma5support/*;\

@@ -180,6 +180,8 @@ directory /etc/fonts read
 directory ~/.local/hatpak read
 directory /var/lib/AccountsService/icons read
 directory ~/Desktop write
+# The same trash as Dolphin's.
+directory ~/.local/share/Trash write
 directory ~/.config/plasma write
 directory ~/.cache/plasma write
 directory ~/.local/plasma write
@@ -190,7 +192,7 @@ keep running
 # Asks before it logs out, restarts or shuts down. It ends after each question, and waits for
 # the next one when it's started again.
 service logout-prompt
-program ksmserver-logout-greeter
+program logout-prompt
 frames 40000
 use compositor compositor
 use bus bus
@@ -208,6 +210,7 @@ env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
 env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
 env XDG_CONFIG_HOME ~/.config/plasma
+env XDG_CACHE_HOME ~/.cache/plasma
 env QT_LOGGING_RULES kf.svg*.warning=false
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME kde
@@ -223,6 +226,7 @@ directory /usr/lib/qml read
 directory /etc/xdg read
 directory /etc/fonts read
 directory ~/.config/plasma read
+directory ~/.cache/plasma write
 directory /var/tmp write
 bus own org.kde.LogoutPrompt, talk org.kde.Shutdown, talk org.freedesktop.login1
 keep running

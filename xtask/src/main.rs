@@ -273,6 +273,8 @@ struct Test {
     cxx_test: bool,
     /// Adds the programs that test the bus.
     bus_test: bool,
+    /// Adds the programs that try what Plasma could do on the bus.
+    plasma_bus: bool,
     /// Whether it also has the test of Qt.
     qt_test: bool,
     /// Whether it also has the programs that use GTK.
@@ -329,6 +331,7 @@ impl Test {
         services: None,
         cxx_test: false,
         bus_test: false,
+        plasma_bus: false,
         qt_test: false,
         gtk: false,
         glib_test: false,
@@ -790,6 +793,15 @@ const TESTS: &[Test] = &[
         options: "exit argument=61",
         output: &[
             "the guard page is next",
+            "init: ctests finished: Exited(139)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
+        name: "c-own-guard",
+        options: "exit argument=62",
+        output: &[
+            "the protected variable is next",
             "init: ctests finished: Exited(139)",
         ],
         ..Test::DEFAULT
@@ -2087,10 +2099,10 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            Point(380, 466),
+            Point(380, 394),
             Button(true),
             Button(false),
-            Pixel(470, 466, 0x3c_8c_e6),
+            Pixel(470, 394, 0x3c_8c_e6),
             // Only the favorites have a second line.
             Pixel(55, 320, 0xef_ef_ef),
             Point(80, 284),
@@ -2541,6 +2553,7 @@ const TESTS: &[Test] = &[
         absolute_mouse: true,
         slow: true,
         services: Some(kde::SERVICES),
+        plasma_bus: true,
         steps: &[
             Log("init: launcher is ready"),
             // The panel, and the start menu, which KWin puts above its button.
@@ -2568,13 +2581,26 @@ const TESTS: &[Test] = &[
             Point(80, 403),
             Button(true),
             Button(false),
-            Pixel(640, 284, 0xd2_e6_f1),
+            // Its picture is there before the list takes clicks, so wait until the mouse lights
+            // it up.
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
             Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xbb_dd_ef),
             Button(true),
             Button(false),
-            Konsole(133, 139, "> _"),
+            Konsole(133, 137, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
-            Konsole(133, 139, "\nhi"),
+            Konsole(133, 137, "\nhi"),
+            // With Plasma's own rights on the bus, and with those for all of it.
+            Keys("p l a s m a minus b u s semicolon spc a n y minus b u s ret"),
+            Konsole(
+                133,
+                137,
+                "nobody types for you\nrunCommand: ServiceUnknown\nsendText: ServiceUnknown\nconnectToEIS: UnknownObject\nWatchKeyboard: AccessDenied\nnobody types for you\n",
+            ),
             // A question covers everything, and takes the keys. Escape is no answer.
             Keys(
                 "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s ret",
@@ -2582,11 +2608,11 @@ const TESTS: &[Test] = &[
             Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l ret"),
             Pixel(678, 458, 0x1a_1a_1a),
             Keys("esc"),
-            Konsole(133, 139, "cat: D/l: Permission denied\n"),
+            Konsole(133, 137, "cat: D/l: Permission denied\n"),
             Keys("up ret"),
             Pixel(678, 458, 0x1a_1a_1a),
             Keys("tab ret"),
-            Konsole(133, 139, "yes\n"),
+            Konsole(133, 137, "yes\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2735,17 +2761,21 @@ const TESTS: &[Test] = &[
             Point(80, 403),
             Button(true),
             Button(false),
-            Pixel(640, 284, 0xd2_e6_f1),
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
             Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xbb_dd_ef),
             Button(true),
             Button(false),
-            Konsole(133, 139, "> _"),
+            Konsole(133, 137, "> _"),
             Keys("u s e r spc a d d spc b o b ret"),
-            Konsole(133, 139, "New password (empty for none): _"),
+            Konsole(133, 137, "New password (empty for none): _"),
             Keys("h i 1 ret"),
-            Konsole(133, 139, "The same again: _"),
+            Konsole(133, 137, "The same again: _"),
             Keys("h i 1 ret"),
-            Konsole(133, 139, "The same again:\n  @minux  > _"),
+            Konsole(133, 137, "The same again:\n  @minux  > _"),
             Keys("l o g o u t ret"),
             Log("GREETER: Adding view"),
             // Where the password goes.
@@ -5741,8 +5771,18 @@ fn main() -> ExitCode {
             directory,
             key,
             elsewhere,
-        } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
-            .map(|path| println!("{}", path.display())),
+            prepared,
+        } => hatpak::publish(
+            &directory,
+            &key,
+            hatpak::elsewhere(&elsewhere).as_ref(),
+            prepared.as_deref(),
+        )
+        .map(|path| println!("{}", path.display())),
+        Task::Prepare {
+            directory,
+            prepared,
+        } => hatpak::prepare(&directory, &prepared),
         Task::Gtk => gtk::build(),
         Task::Prebuilt { what } => match what {
             Prebuilt::Name { group } => prebuilt::group(&group)
@@ -6424,6 +6464,17 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
                 "user/gtk/test/spawn-test.needs",
             )?;
         }
+        if test.plasma_bus {
+            let program = sysroot::bus_test("user/kde/test/plasma-bus.c")?;
+            for (name, lines) in [
+                ("plasma-bus", kde::bus_lines("plasmashell")?),
+                ("any-bus", "bus talk *\n".to_owned()),
+            ] {
+                let needs = format!("target/{name}.needs");
+                fs::write(root().join(&needs), format!("console\nmemory\n{lines}"))?;
+                add_program(name, program.clone(), &needs)?;
+            }
+        }
         if test.bus_test {
             let program = sysroot::bus_test("user/sessiond/test/session-test.c")?;
             let needs = "user/sessiond/test/session-test.needs";
@@ -6693,11 +6744,8 @@ fn boot_test(
         .stderr(fs::File::create(&complaints)?)
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
-    let once = if test.qt_test
-        || [lxqt::SERVICES, kde::SERVICES]
-            .map(Some)
-            .contains(&test.services)
-    {
+    let desktops = [Some(lxqt::SERVICES), Some(kde::SERVICES)];
+    let once = if test.qt_test || desktops.contains(&test.services) {
         QT_TIMEOUT
     } else if test.doom || test.slow {
         DOOM_TIMEOUT

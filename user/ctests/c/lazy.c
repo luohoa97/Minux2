@@ -182,7 +182,29 @@ static void together(void) {
     CHECK(munmap(shared_memory, SHARED) == 0);
 }
 
+static _Alignas(PAGE) unsigned char own_data[3 * PAGE] = {1};
+static _Alignas(PAGE) const unsigned char own_constant[PAGE] = {1};
+
+/* What the program was loaded with, not from mmap. */
+static void own(void) {
+    own_data[PAGE] = 2;
+    CHECK(mprotect(own_data + PAGE, PAGE, PROT_READ) == 0);
+    CHECK(own_data[0] == 1 && own_data[PAGE] == 2);
+    own_data[0] = own_data[2 * PAGE] = 3;
+    CHECK(mprotect(own_data + PAGE, PAGE, RW) == 0);
+    own_data[PAGE] = 4;
+    CHECK(own_data[0] == 3 && own_data[PAGE] == 4 && own_data[2 * PAGE] == 3);
+    CHECK(fails(mprotect(own_data + 1, PAGE, PROT_READ), EINVAL));
+    /* Constants are the program's own copy, so as on Linux, it may change even those. */
+    unsigned char *constant = (unsigned char *)(uintptr_t)own_constant;
+    CHECK(mprotect(constant, PAGE, RW) == 0);
+    *(volatile unsigned char *)constant = 5;
+    CHECK(*(volatile unsigned char *)constant == 5);
+    CHECK(fails(mprotect(own_data, PAGE, RW | PROT_EXEC), EACCES));
+}
+
 int test_lazy(void) {
+    own();
     reserve_much();
     places();
     compile();
@@ -200,5 +222,16 @@ int test_guard(void) {
     printf("the guard page is next\n");
     fflush(stdout);
     start[PAGE] = 1;
+    return 1;
+}
+
+/* The same with a variable, which a program may protect once it is set. */
+int test_own_guard(void) {
+    CHECK(mprotect(own_data + PAGE, PAGE, PROT_READ) == 0);
+    own_data[0] = 1;
+    own_data[2 * PAGE] = own_data[PAGE];
+    printf("the protected variable is next\n");
+    fflush(stdout);
+    own_data[PAGE] = 1;
     return 1;
 }

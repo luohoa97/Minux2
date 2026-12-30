@@ -96,6 +96,19 @@ const KONSOLE: &str = "konsole";
 /// What init starts, in place of its own list.
 pub const SERVICES: &str = include_str!("../services/kde");
 
+/// What a service of the desktop may do on the bus, as lines for a file of needs.
+pub fn bus_lines(service: &str) -> Result<String> {
+    let mut lines = SERVICES.lines();
+    lines.find(|line| line.strip_prefix("service ") == Some(service));
+    let lines = lines.take_while(|line| !line.starts_with("service "));
+    let bus: Vec<_> = lines.filter_map(|line| line.strip_prefix("bus ")).collect();
+    if bus.is_empty() {
+        return Err(format!("{service} isn't on the bus").into());
+    }
+    let all = bus.iter().flat_map(|line| line.split(", "));
+    Ok(all.map(|line| format!("bus {line}\n")).collect())
+}
+
 /// What programs read from `/usr/share`. The rest is for building other programs.
 const SHARED: &[&str] = &[
     "applications",
@@ -216,7 +229,9 @@ pub fn parts() -> Result<Parts> {
         contents: None,
     });
     // The programs of Minux itself have their buttons from here.
-    let ours_too = entries(&root().join("user/lxqt/files/usr/share/applications"))?;
+    let mut ours_too = entries(&root().join("user/lxqt/files/usr/share/applications"))?;
+    // Plasma has its own button to log out.
+    ours_too.retain(|entry| !entry.path.ends_with("leave.desktop"));
     replace(&mut usr, below("share/applications/", ours_too));
     // KWin draws the pointer and knows the keyboard's layouts. Others leave both to it.
     let cursors = root().join("target/kde/breeze/cursors/Breeze/Breeze");
@@ -240,6 +255,8 @@ pub fn parts() -> Result<Parts> {
     // KDE's settings that differ from what its programs do without any.
     replace(&mut usr, entries(&ours.join("files/usr"))?);
     replace(&mut etc, below("etc/", entries(&ours.join("files/etc"))?));
+    // Files that load with the kernel have short names.
+    let (_, logout_prompt) = strip("ksmserver-logout-greeter")?;
     Ok(Parts {
         usr,
         etc,
@@ -247,7 +264,7 @@ pub fn parts() -> Result<Parts> {
             strip("kwin_wayland")?,
             strip("plasmashell")?,
             strip("sddm-greeter")?,
-            strip("ksmserver-logout-greeter")?,
+            ("logout-prompt", logout_prompt),
         ],
         others: vec![strip("dolphin")?, strip(KONSOLE)?],
     })

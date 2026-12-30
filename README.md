@@ -709,13 +709,15 @@ The [everyday programs](#everyday-programs) are in a repository of our own, at `
 hatpak remote add hatpak https://luohoa97.github.io/hatpaks
 ```
 
-To fill it:
+GitHub fills it. After each merge into `main`, [a workflow](.github/workflows/hatpaks.yml) builds the ones whose version isn't there yet, signs them and the list, and pushes them. The key that signs them is a secret that only `main` gets, in a job where nothing that was compiled runs.
+
+Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`, and an `icon.png` if it only brings its icon as SVG. After a change to one, give it a new version in `about`, such as `1.2.8-2`, or nobody gets it.
+
+The same by hand, for a repository of your own or if GitHub can't. Nothing gets uploaded, so commit and push the directory afterwards:
 
 ```sh
 cargo xtask publish ~/Projects/hatpaks ~/programs.key
 ```
-
-`publish` builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`, and an `icon.png` if it only brings its icon as SVG. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
 
 Beside each `.hatpak` is a small text file, such as `gottet-1.2.8-source.txt`, with the address of the commit that it was built from. The GPL wants that whoever gets a program can get the source of exactly that build. So `publish` wants a commit that's on `main` on GitHub, and this repository has to be public before the first hatpak is.
 
@@ -790,7 +792,7 @@ Services have a fixed amount of memory, which the service list says. Everything 
 - `free` and `munmap` give blocks of 1 MB or more back at once. Smaller ones stay with the program, which uses them again.
 - `mmap` only reserves addresses, and memory comes page by page when the program first uses it. So a program can reserve many gigabytes, as browsers do. The kernel sends a page fault back to the thread that caused it, and the C library in the same program gets the page (`user/libc/src/lazy.rs`). Files, `malloc`, stacks and a program's own code still take everything right away.
 - If nothing is left when a program first uses a page, the program ends. `mmap` refuses what is larger than all memory that's left, except with `PROT_NONE` or `MAP_NORESERVE`.
-- `mprotect` works for memory from `mmap`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
+- `mprotect` works for memory from `mmap`, and for the program's own variables if it has `memory`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
 - If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
 
 ## Users
