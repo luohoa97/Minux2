@@ -2,12 +2,13 @@
 
 use crate::{
     limine::{self, Region, RegionKind},
-    paging::{Access, AddressSpace, DirectMap, MapError, whole_frames},
+    paging::{DirectMap, KernelSpace, whole_frames},
 };
 use core::{mem::size_of, ops::Range, slice};
 use kcore::{
     frame::{FRAME_SIZE, Frame, FrameAllocator, State},
     object::Record,
+    paging::{KernelAccess, MapError},
 };
 
 /// Device registers are mapped from here up, in a part of the address space
@@ -87,7 +88,7 @@ impl Occupied {
 
 pub struct Memory {
     pub frames: FrameAllocator<'static>,
-    pub space: AddressSpace,
+    pub space: KernelSpace,
     pub direct_map: DirectMap,
     /// For the objects that programs make after boot. One for every frame.
     pub records: &'static mut [Record],
@@ -149,7 +150,7 @@ pub unsafe fn init() -> Memory {
         frames.release(whole_frames(start..region.range().end));
     }
 
-    let mut space = AddressSpace::new(&mut frames, direct_map).expect("no memory for page tables");
+    let mut space = KernelSpace::new(&mut frames, direct_map).expect("no memory for page tables");
     map_ram(&mut space, &mut frames, direct_map, regions());
     map_modules(&mut space, &mut frames, direct_map);
     map_kernel(&mut space, &mut frames);
@@ -171,7 +172,7 @@ pub unsafe fn init() -> Memory {
 /// Maps all RAM the kernel may touch, except its own image, which would
 /// otherwise have a writable alias of its code.
 fn map_ram(
-    space: &mut AddressSpace,
+    space: &mut KernelSpace,
     frames: &mut FrameAllocator,
     direct_map: DirectMap,
     regions: impl Iterator<Item = &'static Region>,
@@ -188,7 +189,7 @@ fn map_ram(
                     frames,
                     direct_map.address(physical),
                     Frame::containing(physical),
-                    Access::ReadWrite,
+                    KernelAccess::ReadWrite,
                 )
             }
             .expect("mapping RAM");
@@ -197,20 +198,21 @@ fn map_ram(
 }
 
 /// Maps the files loaded with the kernel, read-only.
-fn map_modules(space: &mut AddressSpace, frames: &mut FrameAllocator, direct_map: DirectMap) {
+fn map_modules(space: &mut KernelSpace, frames: &mut FrameAllocator, direct_map: DirectMap) {
     for (_, contents) in limine::modules() {
         let start = contents.as_ptr() as u64;
         // The protocol starts each file on a page of its own.
         for page in (start..start + contents.len() as u64).step_by(FRAME_SIZE as usize) {
             let frame = Frame::containing(page - direct_map.address(0));
             // SAFETY: Limine has the file mapped at the same address.
-            unsafe { space.map(frames, page, frame, Access::Read) }.expect("mapping a module");
+            unsafe { space.map(frames, page, frame, KernelAccess::Read) }
+                .expect("mapping a module");
         }
     }
 }
 
 /// Maps each part of the kernel image with only the access it needs.
-fn map_kernel(space: &mut AddressSpace, frames: &mut FrameAllocator) {
+fn map_kernel(space: &mut KernelSpace, frames: &mut FrameAllocator) {
     unsafe extern "C" {
         static __text_start: u8;
         static __text_end: u8;
@@ -232,15 +234,15 @@ fn map_kernel(space: &mut AddressSpace, frames: &mut FrameAllocator) {
     };
     map(
         &raw const __text_start..&raw const __text_end,
-        Access::Execute,
+        KernelAccess::Execute,
     );
     map(
         &raw const __rodata_start..&raw const __rodata_end,
-        Access::Read,
+        KernelAccess::Read,
     );
     map(
         &raw const __data_start..&raw const __data_end,
-        Access::ReadWrite,
+        KernelAccess::ReadWrite,
     );
 }
 
@@ -260,7 +262,7 @@ impl Memory {
     }
 
     /// Maps a free frame at a page in the kernel's address space.
-    pub fn map_new_page(&mut self, page: u64, access: Access) -> Result<(), MapError> {
+    pub fn map_new_page(&mut self, page: u64, access: KernelAccess) -> Result<(), MapError> {
         let frame = self.frames.allocate().ok_or(MapError::OutOfFrames)?;
         // SAFETY: the frame was free, so no other mapping matters.
         let result = unsafe { self.space.map(&mut self.frames, page, frame, access) };
@@ -295,7 +297,7 @@ impl Memory {
                 &mut self.frames,
                 page,
                 Frame::containing(physical),
-                Access::Device,
+                KernelAccess::Device,
             )
         }
         .expect("mapping a device");

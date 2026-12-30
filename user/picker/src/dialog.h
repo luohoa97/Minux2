@@ -8,6 +8,8 @@ enum picker_text {
 	PICKER_PLACE,
 	PICKER_NAME,
 	PICKER_MESSAGE,
+	/* What the button on the right says. */
+	PICKER_BUTTON,
 };
 
 enum picker_key {

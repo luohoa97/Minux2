@@ -99,6 +99,14 @@ pub enum HatpakAction<'a> {
         #[arg(value_name = "FILE|ADDRESS|NAME")]
         what: &'a str,
     },
+    /// Show what is in a .hatpak file, without installing it.
+    Show {
+        /// Only write its icon to the output, which is a PNG file.
+        #[arg(long)]
+        icon: bool,
+        /// A .hatpak file.
+        file: &'a str,
+    },
     /// Get newer versions of what you installed.
     Update {
         /// Only these.
@@ -194,6 +202,32 @@ pub enum UserAction<'a> {
 #[command(name = "logout")]
 pub struct Logout {}
 
+/// Shows which versions of the system are installed, and changes which one starts next.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "system")]
+pub struct System<'a> {
+    #[command(subcommand)]
+    pub action: Option<SystemAction<'a>>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum SystemAction<'a> {
+    /// Show what is installed, and what runs.
+    Status,
+    /// Get the newest version. It starts with the next reboot.
+    Update,
+    /// Go back to the version from before, with the next reboot.
+    Rollback,
+    /// Change to another image, and get updates from there.
+    Switch {
+        /// Don't ask whether to trust who signed it, if this is the first one.
+        #[arg(short, long)]
+        yes: bool,
+        /// Where it is, such as ghcr.io/someone/example:latest.
+        image: &'a str,
+    },
+}
+
 /// The arguments of a command.
 pub trait Arguments<'a>: Sized {
     const NAME: &'static str;
@@ -233,7 +267,7 @@ commands! {
     Snake, &[];
     Hatpak<'a>, &[
         (
-            "__fish_seen_subcommand_from install",
+            "__fish_seen_subcommand_from install show",
             "(__fish_complete_suffix .hatpak)",
         ),
         (
@@ -246,6 +280,7 @@ commands! {
         r"(command user 2>/dev/null | string match -rg '^[ *] (\S+)')",
     )];
     Logout, &[];
+    System<'a>, &[];
     Permissions<'a>, &[(
         "__fish_seen_subcommand_from forget; and __fish_is_nth_token 2",
         r"(command permissions 2>/dev/null | string match -r '.*\t.*')",

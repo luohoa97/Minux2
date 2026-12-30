@@ -30,6 +30,18 @@ int minux_picker_answer(void);
  * the same path again. Also fails with ERANGE if there is no room for it. */
 int minux_picker_path(char *path, size_t size);
 
+/* For a path that someone typed: opens the window with that file, waits until the user picked
+ * one, and is then like minux_picker_path. If the path isn't in the user's own directory, the
+ * window starts without a name, and with a / at the end, it only starts in that directory.
+ * If the user picks a file of that name, it keeps the path that was typed. Fails with EINTR
+ * if a signal came in the meantime.
+ *
+ * With `picker paths` in its needs, a program doesn't have to call anything for this: open and
+ * fopen do it when a file in the user's own directory isn't there for the program. The name
+ * stays the one that was typed, and what O_EXCL makes, or what is hidden, isn't asked for. But
+ * stat never asks, so this function is for programs that look first. */
+int minux_picker_open_path(const char *typed, char *path, size_t size);
+
 /* Closes the window. */
 void minux_picker_forget(void);
 
