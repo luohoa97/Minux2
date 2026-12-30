@@ -298,6 +298,27 @@ fn full_queues_do_not_grow() {
 }
 
 #[test]
+fn writes_values() {
+    use value::Value;
+    let entry = Value::entry(Value::text("Locked"), Value::Bool(true).variant());
+    let pair = Value::Structure(std::vec![Value::U32(1000), Value::path("/user/_1000")]);
+    let message = Message::new(Kind::Return)
+        .with(&Value::U64(1 << 40))
+        .with(&Value::List("{sv}", std::vec![entry.clone(), entry]))
+        .with(&pair.variant())
+        // The padding is there even if nothing follows.
+        .with(&Value::List("(so)", Vec::new()))
+        .with(&Value::text("end"));
+    assert_eq!(message.signature, "ta{sv}va(so)s");
+    // Reading checks everything against the signature.
+    let mut again = message;
+    again.reply_to = Some(1);
+    let read = Message::read(&again.write()).unwrap();
+    assert_eq!(read.reader().u64(), Ok(1 << 40));
+    assert_eq!(read.body, again.body);
+}
+
+#[test]
 fn others_learn_who_the_picker_knows() {
     let mut bus = Bus::new();
     let portal = join(&mut bus, "own org.example.Portal");

@@ -1,5 +1,7 @@
 # Minux
 
+[![Desktops](https://github.com/luohoa97/Minux2/actions/workflows/desktops.yml/badge.svg?branch=main)](https://github.com/luohoa97/Minux2/actions/workflows/desktops.yml)
+
 A small x86-64 microkernel in Rust, with windows, [fish](https://fishshell.com) as the shell, Snake and Doom. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse, the disk, the network card and the second serial port, and [Weston](https://gitlab.freedesktop.org/wayland/weston) gives programs windows, which they ask for with the Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
@@ -50,7 +52,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 
 KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub does that after each change to `main` that needs it. `cargo xtask` downloads the build that fits your sources exactly, checks its signature with the key in `xtask/prebuilt.pub`, and links the programs with the C library that you have here. That takes a minute or so, and no C++ compiler. A change in the kernel, or in the code of the C library, needs no other build. Neither does something new in the C library's headers, as long as all that was there before stays as it was: then you get the last finished build. If there is none, for example because you changed one of the programs or their headers, or because GitHub is [still working on it](https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml), it says so and compiles here.
 
-- `env MINUX_COMPILE=1 cargo xtask run kde` always compiles here. So does `MINUX_LLVM`, because another compiler makes other programs.
+- `env MINUX_COMPILE=1 cargo xtask run kde` always compiles here. So does `MINUX_LLVM`, because another compiler makes other programs. With `MINUX_COMPILE=never`, it's an error if there is no finished build.
+- GitHub also [boots Weston, LXQt and KDE once](https://github.com/luohoa97/Minux2/actions/workflows/desktops.yml) after each merge. Nothing waits for that. If one fails, its page has the end of the output, and a picture of the screen to download.
 - The builds are in the release [prebuilt](https://github.com/luohoa97/Minux2/releases/tag/prebuilt), the newest 15 of each. What they were made from is in [prebuilt-sources](https://github.com/luohoa97/Minux2/releases/tag/prebuilt-sources), and each archive names its sources in `SOURCES` and the commit here in `COMMIT`.
 - `xtask/src/prebuilt.rs` says what counts as a source. Whoever makes a build depend on another directory adds it there.
 - Pull requests never make builds. The private key is a secret of the environment `prebuilt`, which only gives it to `main`, and nothing gets compiled where it is.
@@ -115,6 +118,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/cxx/` | The C++ library for programs that aren't built here: libc++, libc++abi and libunwind from [LLVM](https://libcxx.llvm.org) 20.1.8, with exceptions, threads and files. What is in `source/` is unchanged, and `import.sh` brings a newer version. `cargo xtask sysroot` compiles it with Clang |
 | `user/bus/` | The [bus](#the-bus), where the programs of a desktop talk to each other with D-Bus. The rules are in `core/`, with unit tests that run on your computer |
 | `user/dbus/` | libdbus 1.16.4, with which C programs and Qt use it |
+| `user/sessiond/` | [Sessiond](#power-buttons-of-desktops), which answers what desktops ask systemd-logind. What it says is in `core/`, with unit tests that run on your computer |
 | `user/launcher/` | Starts programs for panels and menus, as often as someone clicks. Whoever asks only says a name, and can hand over one file with it or say in which directory the program starts. It gets nothing of what the program may do. That is up to its file of needs. So programs with windows don't have to be services in init's list |
 | `user/qt/` | What changes in [Qt](https://www.qt.io) 6.11.2, and a program that tests it. `cargo xtask test qt` downloads the rest, about 65 MB, and builds it with windows and widgets, drawn without a graphics card. Our C libraries, from fonts to Wayland, go into its sysroot as ordinary ones |
 | `user/lxqt/` | [LXQt](https://lxqt-project.org) 2.5.0: its panel, settings, notifications, file manager and runner, and the libraries for them, in `source/` without a change. `minux.patch` has our changes, which the build makes in a copy, `glue/` what stands in for things that Minux doesn't have, and `files/` our settings, icons and wallpaper. `import.sh` says where all of it is from |
@@ -365,7 +369,24 @@ The programs of a desktop talk to each other with D-Bus. On other systems, every
 - Downloaded programs never get on it.
 - Programs speak the normal protocol, through libdbus in `user/dbus/`, whose source is unchanged. Underneath are calls between processes, and the socket `/var/run/bus` is only what the C library shows them.
 - `GetConnectionCredentials` says by which number the [file picker](#the-file-picker) knows a program, as `org.minux.Picker`. That comes from whoever started the program. Users and process numbers aren't in there, because nothing here depends on them.
-- Passing file descriptors, starting a program because someone calls it, and a bus for the whole system are missing.
+- Passing file descriptors and starting a program because someone calls it are missing. There is only one bus. Programs that look for the one of the whole system find the same with `DBUS_SYSTEM_BUS_ADDRESS`.
+
+### Power buttons of desktops
+
+KDE, COSMIC, GNOME and LXQt all ask systemd-logind to turn the computer off, to log out or to lock the screen. `user/sessiond/` answers to the same name, `org.freedesktop.login1`, so their buttons work without a change to each desktop. It does nothing of that itself: init turns the computer off, and the accounts service logs people out. Sessiond can only ask them for that, and who is logged in.
+
+| Asked for | What happens |
+| --- | --- |
+| `PowerOff`, `Reboot` | Init does it. `CanPowerOff` is `na` on a computer that doesn't say how to turn it off |
+| `TerminateSession`, `Terminate` | The accounts service logs the user out |
+| `Lock` | The desktop's lock screen hears the signal `Lock`. Without one, it's an error, so that nobody believes the screen is locked. Whether there is one is the `argument` in the service list |
+| `Unlock` | Always refused. Only the password unlocks, and the lock screen asks for that |
+| `Suspend`, `Hibernate` and so on | Minux can't sleep yet. `CanSuspend` is `na`, and trying it is an error |
+| `Inhibit` | An error, because the answer would be a file descriptor |
+
+A program needs the line `bus talk org.freedesktop.login1`, and then it can ask for all of these. Programs from the internet can't have it. In a service list, a program also needs `env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus`. There is always one session, `1`, while someone is logged in.
+
+A distro with a service list of its own and a desktop needs the service `sessiond` in it. `xtask/services/lxqt` has an example. For COSMIC, two things are left: its lock screen ends if `Inhibit` fails, and its settings and idle services run `loginctl` and `systemctl`.
 
 ## The file picker
 

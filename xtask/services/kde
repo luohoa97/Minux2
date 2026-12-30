@@ -335,6 +335,24 @@ endpoint
 sessions
 keep answering-slowly
 
+service sessiond
+program sessiond
+# This desktop has no lock screen yet. With one, it's 1.
+argument 0
+frames 400
+use bus bus
+use accounts accounts
+use memory memory
+# The first capability, before those that it finds by name.
+log
+space
+memory 64
+pool
+power
+log-out
+bus own org.freedesktop.login1
+keep running
+
 # SDDM's login screen. It shows the theme from /etc/sddm.conf, and has no files to write to.
 service login
 program sddm-greeter

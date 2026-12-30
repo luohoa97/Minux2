@@ -17,6 +17,7 @@ mod login;
 mod rules;
 #[cfg(test)]
 mod tests;
+pub mod value;
 pub mod wire;
 
 use alloc::{

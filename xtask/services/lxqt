@@ -63,6 +63,8 @@ use accounts accounts
 shares
 user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
+env XDG_SESSION_ID 1
 env PATH /usr/bin
 env SHELL /usr/bin/fish
 env TERM xterm-256color
@@ -110,6 +112,8 @@ use memory memory
 use launcher launcher
 user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
+env XDG_SESSION_ID 1
 env PATH /usr/bin
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP LXQt:labwc
@@ -132,7 +136,7 @@ directory /etc/fonts read
 directory ~/.local/hatpak read
 directory ~/.config/lxqt write
 directory ~/.cache write
-bus own org.lxqt.lxqt-panel, own org.kde.StatusNotifierWatcher, talk org.lxqt.*, talk org.freedesktop.Notifications, talk org.kde.*
+bus own org.lxqt.lxqt-panel, own org.kde.StatusNotifierWatcher, talk org.lxqt.*, talk org.freedesktop.Notifications, talk org.kde.*, talk org.freedesktop.login1
 keep running
 
 # The wallpaper, the icons on it, and the windows of the file manager. So it sees all files
@@ -392,6 +396,24 @@ pool
 endpoint
 sessions
 keep answering-slowly
+
+service sessiond
+program sessiond
+# This desktop has no lock screen yet. With one, it's 1.
+argument 0
+frames 400
+use bus bus
+use accounts accounts
+use memory memory
+# The first capability, before those that it finds by name.
+log
+space
+memory 64
+pool
+power
+log-out
+bus own org.freedesktop.login1
+keep running
 
 service login
 program login

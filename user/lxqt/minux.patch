@@ -2041,6 +2041,39 @@ index 4189a8e..64b9ed3 100644
  add_subdirectory(icons)
 -add_subdirectory(wallpapers)
  add_subdirectory(palettes)
+diff --git a/lxqt-panel/plugin-fancymenu/lxqtfancymenuwindow.cpp b/lxqt-panel/plugin-fancymenu/lxqtfancymenuwindow.cpp
+--- a/lxqt-panel/plugin-fancymenu/lxqtfancymenuwindow.cpp
++++ b/lxqt-panel/plugin-fancymenu/lxqtfancymenuwindow.cpp
+@@ -38,6 +38,7 @@
+ #include <QListView>
+ #include <QPainter>
+ #include <QMenu>
++#include <LXQt/PowerManager>
+ #include <QWindow>
+ #include <QScreen>
+ #include <QStandardPaths>
+@@ -314,7 +315,20 @@
+ 
+ void LXQtFancyMenuWindow::runPowerDialog()
+ {
+-    runCommandHelper(QLatin1String("lxqt-leave"));
++    // `lxqt-leave` belongs to LXQt's own session, which isn't there. These ask sessiond.
++    QMenu menu;
++    LXQt::PowerManager power(nullptr);
++    menu.addActions(power.availableActions());
++    connect(&menu, &QMenu::triggered, this, &QWidget::hide);
++    // Above the button, or a double click would hit what's under the mouse. Qt doesn't know
++    // where a panel is on the screen, so the compositor has to work that out.
++    const QRect button(mPowerButton->mapTo(this, QPoint()), mPowerButton->size());
++    menu.winId();
++    QWindow *window = menu.windowHandle();
++    window->setProperty("_q_waylandPopupAnchorRect", button);
++    window->setProperty("_q_waylandPopupAnchor", QVariant::fromValue(Qt::TopEdge | Qt::LeftEdge));
++    window->setProperty("_q_waylandPopupGravity", QVariant::fromValue(Qt::TopEdge | Qt::RightEdge));
++    menu.exec();
+ }
+ 
+ void LXQtFancyMenuWindow::runSystemConfigDialog()
 diff --git a/pcmanfm-qt/pcmanfm/CMakeLists.txt b/pcmanfm-qt/pcmanfm/CMakeLists.txt
 index c670d2d..c5e1926 100644
 --- a/pcmanfm-qt/pcmanfm/CMakeLists.txt
