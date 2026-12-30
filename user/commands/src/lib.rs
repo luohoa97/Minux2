@@ -20,7 +20,7 @@ use getargs_derive::{Error, GetArgs, Subcommand};
 /// The exit code after a mistake in the arguments.
 const MISTAKE: u64 = 2;
 
-/// Shows all services and how they are, or restarts one.
+/// Shows all services and how they are, or restarts, stops or starts one.
 #[derive(Debug, PartialEq, GetArgs)]
 #[command(name = "service")]
 pub struct Service<'a> {
@@ -32,6 +32,16 @@ pub struct Service<'a> {
 pub enum ServiceAction<'a> {
     /// End a service and start it again.
     Restart {
+        /// Which one.
+        name: &'a str,
+    },
+    /// End a service, and all that need it, until you start it again.
+    Stop {
+        /// Which one.
+        name: &'a str,
+    },
+    /// Start a service that is stopped.
+    Start {
         /// Which one.
         name: &'a str,
     },
@@ -263,7 +273,7 @@ macro_rules! commands {
 
 commands! {
     Service<'a>, &[(
-        "__fish_seen_subcommand_from restart; and __fish_is_nth_token 2",
+        "__fish_seen_subcommand_from restart stop start; and __fish_is_nth_token 2",
         r"(command service | string replace -r '\s+' \t)",
     )];
     Pstree, &[];
