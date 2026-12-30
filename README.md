@@ -1,5 +1,7 @@
 # Minux
 
+[![Desktops](https://github.com/luohoa97/Minux2/actions/workflows/desktops.yml/badge.svg?branch=main)](https://github.com/luohoa97/Minux2/actions/workflows/desktops.yml)
+
 A small x86-64 microkernel in Rust, with windows, [fish](https://fishshell.com) as the shell, Snake and Doom. It has only ever run in QEMU. The kernel handles threads, address spaces, capabilities and IPC. Everything else runs in userspace, each program in its own address space: init starts the other programs and restarts those that crash or stop answering, a name server connects them, drivers run the keyboard, the mouse, the disk, the network card and the second serial port, and [Weston](https://gitlab.freedesktop.org/wayland/weston) gives programs windows, which they ask for with the Wayland protocol. There is also a service written in [Blood](https://github.com/anomalyco/blood).
 
 Programs can only use what they hold a capability for. That includes memory, I/O ports, other programs and the kernel log.
@@ -50,7 +52,8 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 
 KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub does that after each change to `main` that needs it. `cargo xtask` downloads the build that fits your sources exactly, checks its signature with the key in `xtask/prebuilt.pub`, and links the programs with the C library that you have here. That takes a minute or so, and no C++ compiler. A change in the kernel, or in the code of the C library, needs no other build. Neither does something new in the C library's headers, as long as all that was there before stays as it was: then you get the last finished build. If there is none, for example because you changed one of the programs or their headers, or because GitHub is [still working on it](https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml), it says so and compiles here.
 
-- `env MINUX_COMPILE=1 cargo xtask run kde` always compiles here. So does `MINUX_LLVM`, because another compiler makes other programs.
+- `env MINUX_COMPILE=1 cargo xtask run kde` always compiles here. So does `MINUX_LLVM`, because another compiler makes other programs. With `MINUX_COMPILE=never`, it's an error if there is no finished build.
+- GitHub also [boots Weston, LXQt and KDE once](https://github.com/luohoa97/Minux2/actions/workflows/desktops.yml) after each merge. Nothing waits for that. If one fails, its page has the end of the output, and a picture of the screen to download.
 - The builds are in the release [prebuilt](https://github.com/luohoa97/Minux2/releases/tag/prebuilt), the newest 15 of each. What they were made from is in [prebuilt-sources](https://github.com/luohoa97/Minux2/releases/tag/prebuilt-sources), and each archive names its sources in `SOURCES` and the commit here in `COMMIT`.
 - `xtask/src/prebuilt.rs` says what counts as a source. Whoever makes a build depend on another directory adds it there.
 - Pull requests never make builds. The private key is a secret of the environment `prebuilt`, which only gives it to `main`, and nothing gets compiled where it is.
