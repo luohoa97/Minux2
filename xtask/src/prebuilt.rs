@@ -329,12 +329,17 @@ const DESKTOP_ASKS: &[&str] = &[
     "use bus bus",
     "bus talk org.freedesktop.impl.portal.desktop.kde.questions",
 ];
-const ASKS_ITSELF: &str = "\
-use compositor compositor
-env XDG_RUNTIME_DIR /var/run
-directory /usr/share/fonts read
-directory /etc/fonts read
-";
+/// Behind which line each of these goes. It knows its directories by their place.
+const ASKS_ITSELF: &[(&str, &str)] = &[
+    (
+        "program ask-permission",
+        "use compositor compositor\nenv XDG_RUNTIME_DIR /var/run\n",
+    ),
+    (
+        "log",
+        "directory /usr/share/fonts read\ndirectory /etc/fonts read\n",
+    ),
+];
 
 /// The same services, where the question whether a program may do something doesn't need KDE.
 fn without_question(services: &str) -> String {
@@ -350,8 +355,11 @@ fn without_question(services: &str) -> String {
             _ => line,
         };
         kept.push('\n');
-        if line == "program ask-permission" {
-            kept += ASKS_ITSELF;
+        let more = ASKS_ITSELF.iter().find(|(after, _)| *after == line);
+        if let Some((_, more)) = more
+            && service == "ask-permission"
+        {
+            kept += more;
         }
     }
     kept
