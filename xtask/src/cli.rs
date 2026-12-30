@@ -140,9 +140,18 @@ pub enum Prebuilt {
         #[arg(value_hint = ValueHint::DirPath)]
         directory: PathBuf,
     },
-    /// Sign an archive from `pack`
+    /// Write down which headers a group is built with. With that, a build can be used for
+    /// newer ones too
+    Describe {
+        /// `kde`, `lxqt` or `gtk`
+        group: String,
+        /// Where the file goes
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+    },
+    /// Sign a file from `pack` or `describe`
     Sign {
-        #[arg(value_name = "NAME.tar.xz", value_hint = ValueHint::FilePath)]
+        #[arg(value_name = "FILE", value_hint = ValueHint::FilePath)]
         file: PathBuf,
         /// The private key
         #[arg(value_hint = ValueHint::FilePath)]

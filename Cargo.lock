@@ -2491,6 +2491,7 @@ dependencies = [
  "internet",
  "memchr",
  "object",
+ "serde",
  "serde_json",
  "service-list",
  "sha2 0.10.9",

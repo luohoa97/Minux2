@@ -60,6 +60,7 @@ jobs:
         run: |
           rm -rf target/ninja-* target/cmake-*
           time cargo xtask prebuilt pack ${{ matrix.group }} "$RUNNER_TEMP/out/build"
+          cargo xtask prebuilt describe ${{ matrix.group }} "$RUNNER_TEMP/out/build"
           ls -l "$RUNNER_TEMP/out/build"
           du -sh target "$RUNNER_TEMP/out/sources"
           df -h /

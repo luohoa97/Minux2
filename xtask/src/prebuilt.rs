@@ -9,14 +9,20 @@
 //! the arguments for the linker. So a change in the C library's code, but not in its
 //! headers, still takes only seconds.
 //!
+//! If there is only one that was made with older headers of the C library, but nothing that
+//! was in those has changed since, then that one fits too. See [`headers`].
+//!
 //! Tools for this computer aren't in there: only building needs them.
+
+mod headers;
 
 use crate::{Result, check, clang, entries, fish::output, gtk, kde, keys, lxqt, qt, root};
 use build_c::clang::{LLVM_VERSION, RELEASE, VARIABLE, tool};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use signed::{About, Statement};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -151,21 +157,98 @@ pub fn get(group: &Group, build: impl FnOnce() -> Result<PathBuf>) -> Result<Pat
     let name = file_name(group, &sysroot)?;
     let all = root().join("target/prebuilt");
     let place = all.join(&name);
-    if !place.exists() {
-        // Something that isn't signed is an error, so that it doesn't look like a slow day.
-        if !download(group, &name, &all)? {
+    // Something that isn't signed is an error, so that it doesn't look like a slow day.
+    if place.exists() || download(group, &name, &all)? {
+        link(&place, &sysroot)?;
+        return Ok(place);
+    }
+    if let Some(near) = near(group, &sysroot, &all)? {
+        let place = all.join(&near);
+        if place.exists() || download(group, &near, &all)? {
             println!(
-                "There is no finished build of {} for these sources, so it gets compiled \
-                     here. GitHub makes one after each merge, which can take two hours. \
-                     Stop this with Ctrl-C if you'd rather wait: \
-                     https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml",
+                "Using the last finished build of {}. Since then, the C library's headers \
+                 only got more in them.",
                 group.title
             );
-            return build();
+            link(&place, &sysroot)?;
+            return Ok(place);
         }
     }
-    link(&place, &sysroot)?;
-    Ok(place)
+    println!(
+        "There is no finished build of {} for these sources, so it gets compiled here. \
+         GitHub makes one after each merge, which can take two hours. Stop this with Ctrl-C \
+         if you'd rather wait: \
+         https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml",
+        group.title
+    );
+    build()
+}
+
+/// A build that was made from the same as what is here, except for the headers of the C
+/// library.
+#[derive(Deserialize, Serialize)]
+struct Near {
+    name: String,
+    /// The C library's headers at that time.
+    headers: BTreeMap<String, String>,
+}
+
+/// Looks whether the newest build of the same sources still fits, and returns its name.
+fn near(group: &Group, sysroot: &Path, all: &Path) -> Result<Option<String>> {
+    let title = near_name(group, sysroot)?;
+    let file = all.join("near");
+    if !get_file(&title, &file, &["-s"])? {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&file)?;
+    fs::remove_file(file)?;
+    // It starts with its signature, so that the two can't be from different days.
+    let start = text.find("\nsignature ").map(|at| at + 1);
+    let end = start.and_then(|start| Some(start + text[start..].find('\n')? + 1));
+    let (signature, text) = text.split_at(end.ok_or("the list of headers isn't signed")?);
+    let hash = Sha256::digest(text).into();
+    check_signature(&public_key()?, &title, signature, hash)?;
+    let Near { name, headers } = serde_json::from_str(text)?;
+    if !name.starts_with(&format!("{}-", group.name)) || name.contains('/') {
+        return Err("the list of headers is for something else".into());
+    }
+    let now = libc_headers(sysroot)?;
+    let fits = headers.iter().all(|(path, old)| {
+        now.get(path)
+            .is_some_and(|new| headers::only_adds(old, new))
+    });
+    Ok(fits.then_some(name))
+}
+
+/// The C library's own headers, as they are in the sysroot.
+fn libc_headers(sysroot: &Path) -> Result<BTreeMap<String, String>> {
+    let mut headers = BTreeMap::new();
+    for entry in entries(&root().join("user/libc/include"))? {
+        if entry.contents.is_some() {
+            let path = format!("include/{}", entry.path);
+            let text = fs::read_to_string(sysroot.join(&path))?;
+            headers.insert(path, text);
+        }
+    }
+    Ok(headers)
+}
+
+/// Writes the file that [`near`] looks for into `directory`, without a signature.
+pub fn describe(group: &Group, directory: &Path) -> Result<PathBuf> {
+    clang::get()?;
+    let sysroot = qt::sysroot()?;
+    let near = Near {
+        name: file_name(group, &sysroot)?,
+        headers: libc_headers(&sysroot)?,
+    };
+    fs::create_dir_all(directory)?;
+    let path = directory.join(near_name(group, &sysroot)?);
+    fs::write(&path, serde_json::to_string(&near)?)?;
+    Ok(path)
+}
+
+fn public_key() -> Result<signed::Key> {
+    Ok(signed::from_hex(KEY.trim()).ok_or("xtask/prebuilt.pub makes no sense")?)
 }
 
 /// The name of the build that fits what is here now.
@@ -174,6 +257,20 @@ pub fn current_name(group: &Group) -> Result<String> {
 }
 
 fn file_name(group: &Group, sysroot: &Path) -> Result<String> {
+    let hash = hash_of(group, sysroot, &BTreeSet::new())?;
+    Ok(format!("{}-{hash}", group.name))
+}
+
+/// The same for every state of the C library's headers.
+fn near_name(group: &Group, sysroot: &Path) -> Result<String> {
+    let headers = libc_headers(sysroot)?.into_keys().collect();
+    let hash = hash_of(group, sysroot, &headers)?;
+    Ok(format!("{}-{hash}.near", group.name))
+}
+
+/// Stands for everything that a group is made from, except for the files `without` of the
+/// sysroot.
+fn hash_of(group: &Group, sysroot: &Path, without: &BTreeSet<String>) -> Result<String> {
     let mut hash = Sha256::new();
     let mut add = |name: &str, contents: &[u8]| {
         // With the lengths, nothing can move from one to the next unnoticed.
@@ -192,6 +289,9 @@ fn file_name(group: &Group, sysroot: &Path) -> Result<String> {
     let mut files = entries(sysroot)?;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     for file in files {
+        if without.contains(&file.path) {
+            continue;
+        }
         // Meson's settings have the whole path.
         let contents = file.contents.unwrap_or_default();
         let contents = match String::from_utf8(contents) {
@@ -221,7 +321,7 @@ fn file_name(group: &Group, sysroot: &Path) -> Result<String> {
         }
     }
     let hash = format!("{:x}", hash.finalize());
-    Ok(format!("{}-{}", group.name, &hash[..32]))
+    Ok(hash[..32].to_owned())
 }
 
 /// Whether a file of the sysroot only matters for the linker.
@@ -235,26 +335,16 @@ fn download(group: &Group, name: &str, all: &Path) -> Result<bool> {
     fs::create_dir_all(all)?;
     let signature = all.join("signature");
     let archive = all.join("archive");
-    let get = |file: &str, to: &Path, more: &[&str]| {
-        Command::new("curl")
-            .args(["-fL", "--retry", "3", "--connect-timeout", "20"])
-            .args(["--speed-time", "20", "--speed-limit", "1000"])
-            .args(more)
-            .arg("-o")
-            .arg(to)
-            .arg(format!("{SERVER}/{TAG}/{file}"))
-            .status()
-    };
-    if !get(&format!("{name}.sig"), &signature, &["-s"])?.success() {
+    if !get_file(&format!("{name}.sig"), &signature, &["-s"])? {
         return Ok(false);
     }
     println!("Downloading {}, which GitHub built", group.title);
-    if !get(&format!("{name}.tar.xz"), &archive, &["-#"])?.success() {
+    if !get_file(&format!("{name}.tar.xz"), &archive, &["-#"])? {
         // The oldest ones go away at some point.
         return Ok(false);
     }
-    let key = signed::from_hex(KEY.trim()).ok_or("xtask/prebuilt.pub makes no sense")?;
-    check_signature(&key, name, &fs::read_to_string(&signature)?, &archive)?;
+    let text = fs::read_to_string(&signature)?;
+    check_signature(&public_key()?, name, &text, hash_file(&archive)?)?;
 
     let new = all.join("new");
     if new.exists() {
@@ -282,11 +372,24 @@ fn download(group: &Group, name: &str, all: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Whether this is the archive that was signed, and under this name.
-fn check_signature(key: &signed::Key, name: &str, text: &str, archive: &Path) -> Result<()> {
+/// Downloads a file of the release. Returns whether it's there and this computer can reach it.
+fn get_file(file: &str, to: &Path, more: &[&str]) -> Result<bool> {
+    let status = Command::new("curl")
+        .args(["-fL", "--retry", "3", "--connect-timeout", "20"])
+        .args(["--speed-time", "20", "--speed-limit", "1000"])
+        .args(more)
+        .arg("-o")
+        .arg(to)
+        .arg(format!("{SERVER}/{TAG}/{file}"))
+        .status()?;
+    Ok(status.success())
+}
+
+/// Whether a file with this hash was signed, and under this name.
+fn check_signature(key: &signed::Key, name: &str, text: &str, hash: [u8; 32]) -> Result<()> {
     let statement = Statement::signed_by(key, About::Build, text)
         .map_err(|refusal| format!("the finished build can't be used: {refusal}"))?;
-    if statement.title != name || statement.hash != hash_file(archive)? {
+    if statement.title != name || statement.hash != hash {
         return Err("the finished build can't be used: its signature is for another one".into());
     }
     Ok(())
@@ -520,21 +623,33 @@ fn arguments(text: &str, here: &Path) -> Result<String> {
     Ok(lines.map(|line| format!("{line}\n")).collect())
 }
 
-/// Signs an archive that [`pack`] made, and returns the path of the signature.
-pub fn sign(archive: &Path, key: &Path) -> Result<PathBuf> {
+/// Signs what [`pack`] or [`describe`] made. An archive gets a file beside it, whose path this
+/// returns. The other one gets its signature at the start.
+pub fn sign(file: &Path, key: &Path) -> Result<PathBuf> {
     let private = keys::read_private(key)?;
-    let name = archive.file_name().and_then(|name| name.to_str());
-    let name = name.and_then(|name| name.strip_suffix(".tar.xz"));
+    let name = file.file_name().and_then(|name| name.to_str());
+    let name = name.ok_or("the file has no name")?;
+    let archive = name.strip_suffix(".tar.xz");
+    if archive.is_none() && !name.ends_with(".near") {
+        return Err("the file has to be called NAME.tar.xz or NAME.near".into());
+    }
     let statement = Statement {
-        title: name.ok_or("the archive has to be called NAME.tar.xz")?,
+        title: archive.unwrap_or(name),
         // The name says already which one it is.
         number: 0,
-        hash: hash_file(archive)?,
+        hash: hash_file(file)?,
     };
     let text = statement.sign_as(About::Build, &private);
-    let path = archive.with_file_name(format!("{}.sig", statement.title));
-    fs::write(&path, text.ok_or("the name has several lines")?)?;
-    Ok(path)
+    let text = text.ok_or("the name has several lines")?;
+    if archive.is_some() {
+        let path = file.with_file_name(format!("{}.sig", statement.title));
+        fs::write(&path, text)?;
+        Ok(path)
+    } else {
+        let list = fs::read_to_string(file)?;
+        fs::write(file, text + &list)?;
+        Ok(file.to_owned())
+    }
 }
 
 /// Keeps a copy of something that was downloaded, if [`KEEP`] says so. Whoever gets a
@@ -600,12 +715,14 @@ mod tests {
         fs::write(&private, keys::private_text(&[1; 32])).unwrap();
         let text = fs::read_to_string(sign(&archive, &private).unwrap()).unwrap();
         let key = signed::public_key(&[1; 32]);
-        assert!(check_signature(&key, "kde-1", &text, &archive).is_ok());
-        assert!(check_signature(&key, "kde-2", &text, &archive).is_err());
+        let hash = hash_file(&archive).unwrap();
+        assert!(check_signature(&key, "kde-1", &text, hash).is_ok());
+        assert!(check_signature(&key, "kde-2", &text, hash).is_err());
         let other = signed::public_key(&[2; 32]);
-        assert!(check_signature(&other, "kde-1", &text, &archive).is_err());
+        assert!(check_signature(&other, "kde-1", &text, hash).is_err());
         fs::write(&archive, "two").unwrap();
-        assert!(check_signature(&key, "kde-1", &text, &archive).is_err());
+        let hash = hash_file(&archive).unwrap();
+        assert!(check_signature(&key, "kde-1", &text, hash).is_err());
         fs::remove_dir_all(directory).unwrap();
     }
 

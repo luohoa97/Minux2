@@ -4902,6 +4902,9 @@ fn main() -> ExitCode {
             Prebuilt::Pack { group, directory } => prebuilt::group(&group)
                 .and_then(|group| prebuilt::pack(group, &directory))
                 .map(|path| println!("{}", path.display())),
+            Prebuilt::Describe { group, directory } => prebuilt::group(&group)
+                .and_then(|group| prebuilt::describe(group, &directory))
+                .map(|path| println!("{}", path.display())),
             Prebuilt::Sign { file, key } => {
                 prebuilt::sign(&file, &key).map(|path| println!("{}", path.display()))
             }

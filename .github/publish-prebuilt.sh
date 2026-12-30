@@ -34,7 +34,7 @@ release() {
 release prebuilt-sources "Sources of the finished builds" \
     "What the builds in the release [prebuilt](../../releases/tag/prebuilt) are made from, as others published it. The first part of each name is the start of the file's SHA-256. What Minux changes in them, and how they get built, is in this repository, at the commit that each build names in its \`COMMIT\` file."
 release prebuilt "Finished builds" \
-    "KDE, LXQt with its programs, and GTK for Minux, so that \`cargo xtask\` doesn't have to compile them. It downloads and checks these on its own. Each archive has a list of its sources in \`SOURCES\`, and the commit of this repository in \`COMMIT\`. The sources are in the release [prebuilt-sources](../../releases/tag/prebuilt-sources). [The README](../../#license) says which licenses the programs have, and the texts are in the sources."
+    "KDE, LXQt with its programs, and GTK for Minux, so that \`cargo xtask\` doesn't have to compile them. It downloads and checks these on its own. A \`.near\` file says for which newer headers of the C library a build can be used too. Each archive has a list of its sources in \`SOURCES\`, and the commit of this repository in \`COMMIT\`. The sources are in the release [prebuilt-sources](../../releases/tag/prebuilt-sources). [The README](../../#license) says which licenses the programs have, and the texts are in the sources."
 
 private=$(mktemp)
 trap 'rm -f "$private"' EXIT
@@ -57,6 +57,11 @@ for archive in "${archives[@]}"; do
     gh release upload prebuilt "$archive" --clobber
     gh release upload prebuilt "$signature" --clobber
 done
+# These point to the builds above, so they come last.
+for near in "$directory"/*/build/*.near; do
+    cargo xtask prebuilt sign "$near" "$private"
+    gh release upload prebuilt "$near" --clobber
+done
 
 for group in kde lxqt gtk; do
     assets prebuilt '"\(.created_at) \(.name)"' | { grep " $group-.*\.sig$" || true; } |
@@ -64,5 +69,10 @@ for group in kde lxqt gtk; do
         while read -r signature; do
             gh release delete-asset prebuilt "$signature" --yes
             gh release delete-asset prebuilt "${signature%.sig}.tar.xz" --yes
+        done
+    assets prebuilt '"\(.created_at) \(.name)"' | { grep " $group-.*\.near$" || true; } |
+        sort -r | tail -n +$((keep + 1)) | cut -d' ' -f2 |
+        while read -r near; do
+            gh release delete-asset prebuilt "$near" --yes
         done
 done
