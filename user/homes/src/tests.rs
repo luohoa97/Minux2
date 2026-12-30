@@ -464,3 +464,82 @@ fn an_old_home_gets_more_room() {
     check(&system.0.borrow().data, "grown-system", "-fn");
     check(&decrypted(&system, &key, LARGE), "grown", "-fn");
 }
+
+/// How a home that wasn't encrypted moves into a container whose password is there already.
+#[test]
+fn files_move_into_a_new_home() {
+    let mut header = Fake(vec![0; CONTENTS as usize]);
+    let random = &mut random;
+    let key = create_header(&mut header, b"secret", Cost::NONE, None, random).unwrap();
+    let mut home = Fake(vec![0; size(SMALL) as usize]);
+    copy_header(&mut header, &mut home).unwrap();
+    format(&mut home, SMALL, &key, 5, random).unwrap();
+    let key = unlock(&mut home, b"secret", None).unwrap();
+
+    let mut data = vec![0; 200_000];
+    for (i, byte) in data.iter_mut().enumerate() {
+        *byte = (i / 7) as u8;
+    }
+    let mut slots = Filling::<Fake>::slots().unwrap();
+    let disk = Container::open(&mut home, size(SMALL), &key).unwrap();
+    let mut files = Filling::new(disk, &mut slots, 9).unwrap();
+    let mut directory = Filling::<Fake>::TOP;
+    for i in 0..50 {
+        let name = format!("directory {i}");
+        directory = files.add(directory, name.as_bytes(), true, 0o700).unwrap();
+        let file = files.add(directory, b"file", false, 0o755).unwrap();
+        for (i, part) in data.chunks(WRITES_AT_ONCE).enumerate() {
+            let at = (i * WRITES_AT_ONCE) as u64;
+            files.write(file, at, part).unwrap();
+        }
+        files.resize(file, 1 << 32).unwrap();
+    }
+    files.save().unwrap();
+
+    let mut slots = Filling::<Fake>::slots().unwrap();
+    let disk = Container::open(&mut home, size(SMALL), &key).unwrap();
+    let mut files = Filling::new(disk, &mut slots, 9).unwrap();
+    let mut directory = Filling::<Fake>::TOP;
+    for i in 0..50 {
+        let name = format!("directory {i}");
+        directory = files.find(directory, name.as_bytes()).unwrap();
+        let file = files.find(directory, b"file").unwrap();
+        assert_eq!(files.size(file), Ok(1 << 32));
+        assert_eq!(files.is(file, 100, &data[100..]), Ok(true));
+        assert_eq!(files.is(file, 101, &data[100..]), Ok(false));
+        assert_eq!(files.is(file, 1 << 31, &[0; 9]), Ok(true));
+    }
+    assert_eq!(files.find(directory, b"other"), Err(Problem::Damaged));
+}
+
+struct Fake(Vec<u8>);
+
+impl Storage for &mut Fake {
+    fn read(&mut self, at: u64, to: &mut [u8]) -> Result<(), Failure> {
+        (**self).read(at, to)
+    }
+
+    fn write(&mut self, at: u64, from: &[u8]) -> Result<(), Failure> {
+        (**self).write(at, from)
+    }
+
+    fn flush(&mut self) -> Result<(), Failure> {
+        Ok(())
+    }
+}
+
+impl Storage for Fake {
+    fn read(&mut self, at: u64, to: &mut [u8]) -> Result<(), Failure> {
+        to.copy_from_slice(&self.0[at as usize..][..to.len()]);
+        Ok(())
+    }
+
+    fn write(&mut self, at: u64, from: &[u8]) -> Result<(), Failure> {
+        self.0[at as usize..][..from.len()].copy_from_slice(from);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), Failure> {
+        Ok(())
+    }
+}

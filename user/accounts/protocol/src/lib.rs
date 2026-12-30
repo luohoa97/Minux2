@@ -88,16 +88,25 @@ pub const WAIT: u64 = 12;
 /// while. The answer is [`Answer::Unknown`] if there is no TPM, or it doesn't say.
 pub const TPM_COUNT: u64 = 13;
 
+/// Only for the login screen, after [`ENTER`]: returns how much of the user's home is encrypted
+/// by now, in percent. The answer is [`Answer::Unknown`] unless that's going on.
+pub const MOVES: u64 = 14;
+
 /// The others are for the user who is logged in. This ends their programs.
 pub const LOG_OUT: u64 = 16;
-/// Changes their own password. An empty one means none. If that made a recovery key for the home,
-/// it's in the words of the answer, see [`Recovery`].
+/// Changes their own password. An empty one means none, which only works for a home that isn't
+/// encrypted, and for someone who doesn't manage users. If the home isn't encrypted, it will be
+/// at the next login. If that made a recovery key, it's in the words of the answer, see
+/// [`Recovery`].
 pub const SET_PASSWORD: u64 = 17;
 /// Makes a user with this name and the new password. The third word is a [`flags`]. The answer is
 /// like that to [`SET_PASSWORD`].
 pub const ADD: u64 = 18;
 /// Removes the user with this name. The third word is a [`flags`].
 pub const REMOVE: u64 = 19;
+/// Makes a new recovery key for the user's own home, for their password. The old one opens
+/// nothing any more. The answer is like that to [`SET_PASSWORD`].
+pub const NEW_RECOVERY: u64 = 20;
 
 /// What [`ADD`], [`REMOVE`] and [`LIST`] can say about a user.
 pub mod flags {
@@ -112,6 +121,8 @@ pub mod flags {
     pub const ENCRYPTED: u64 = 1 << 4;
     /// The TPM has a part of the key for the home, and counts wrong passwords too.
     pub const HAS_TPM: u64 = 1 << 5;
+    /// The home gets encrypted at the next login.
+    pub const WILL_ENCRYPT: u64 = 1 << 6;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,15 +150,19 @@ pub enum Answer {
     NotConfirmed,
     /// Too many wrong passwords. The next try only counts after a while, see [`WAIT`].
     TooOften,
-    /// The home is encrypted, so there must be a password.
+    /// The home is encrypted or the user manages others, so there must be a password.
     NeedsPassword,
     /// The home needs a TPM that isn't there, or that doesn't know it. Only the recovery key
     /// opens it.
     NeedsRecovery,
+    /// Whoever manages users must [set a password](SET_PASSWORD) before they do that.
+    SetPasswordFirst,
+    /// To encrypt a home, the disk needs room for a second copy of it for a while.
+    NoRoom,
 }
 
 impl Answer {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 18] = [
         Self::Done,
         Self::WrongPassword,
         Self::NotAllowed,
@@ -164,6 +179,8 @@ impl Answer {
         Self::TooOften,
         Self::NeedsPassword,
         Self::NeedsRecovery,
+        Self::SetPasswordFirst,
+        Self::NoRoom,
     ];
 
     pub fn new(label: u64) -> Self {
@@ -365,6 +382,8 @@ pub struct User {
     pub number: u32,
     /// Whether the home is encrypted.
     pub is_encrypted: bool,
+    /// Whether they logged in with the recovery key, and so should choose a new password.
+    pub used_recovery: bool,
 }
 
 impl User {
@@ -375,6 +394,7 @@ impl User {
             name: Name::new("me"),
             number: FIRST_NUMBER,
             is_encrypted: false,
+            used_recovery: false,
         }
     }
 
@@ -383,7 +403,9 @@ impl User {
         [
             a,
             b,
-            u64::from(self.number) | u64::from(self.is_encrypted) << 32,
+            u64::from(self.number)
+                | u64::from(self.is_encrypted) << 32
+                | u64::from(self.used_recovery) << 33,
             0,
         ]
     }
@@ -393,6 +415,7 @@ impl User {
             name: Name::from_words(words),
             number: words[2] as u32,
             is_encrypted: words[2] >> 32 & 1 != 0,
+            used_recovery: words[2] >> 33 & 1 != 0,
         }
     }
 }

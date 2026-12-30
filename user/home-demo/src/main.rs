@@ -70,6 +70,8 @@ fn main(what: usize) -> u64 {
         0 => log_in(),
         1 => add_user().and_then(|()| use_home()),
         2 => add_user().and_then(|()| write_until_the_end()),
+        3 => encrypt_mine(),
+        4 => log_in_again(),
         _ => None,
     };
     result.is_none().into()
@@ -126,6 +128,10 @@ fn add_user() -> Option<()> {
     if me.user.name == Name::new(USER) {
         return Some(());
     }
+    // Whoever adds users has a password.
+    let first = accounts.add(Name::new(USER), b"", 0).ok()?.0;
+    expect("a password first", first == Answer::SetPasswordFirst)?;
+    accounts.set_password(b"", MINE).ok()?;
     let start = clock();
     let added = with_password(|password| accounts.add(Name::new(USER), password, 0)).ok()?;
     let time = clock() - start;
@@ -148,6 +154,89 @@ fn add_user() -> Option<()> {
     expect("no list", only.list().next().is_none())?;
     expect("no more of these", only.only_to_log_out().is_err())?;
     only.log_out().ok()?;
+    wait_for_the_end()
+}
+
+/// The first user's password.
+const MINE: &[u8] = b"battery staple";
+const DEEP: &[u8] = b"one/two/three";
+/// More than what's in it, which is only at the end.
+const HOLE: u64 = 40 << 20;
+
+/// The first user has files, and gets a password. That encrypts the files at the next login.
+fn encrypt_mine() -> Option<()> {
+    let accounts = Accounts(Endpoint(WORKER_ACCOUNTS));
+    let mut all = accounts.list();
+    let me = all.find(|listed| listed.flags & accounts::flags::IS_HERE != 0)?;
+    // SAFETY: nothing else uses these addresses.
+    let (mut files, home) = unsafe { Files::connect(DIRECTORY, SPACE, MEMORY, BUFFER) }.ok()?;
+    let mut text = vec![0; STEP];
+    for (i, byte) in text.iter_mut().enumerate() {
+        *byte = SECRET[i % SECRET.len()];
+    }
+    let steps = LARGE / STEP;
+    if me.flags & accounts::flags::HAS_PASSWORD == 0 {
+        let new = flags::READ | flags::WRITE | flags::CREATE | flags::EXCLUSIVE;
+        files.make_directory(home, b"one").ok()?;
+        files.make_directory(home, b"one/two").ok()?;
+        for (name, count, first) in [(DEEP, 1, 0), (b"large", steps, 0), (b"hole", 1, HOLE)] {
+            let file = files.open(home, name, new).ok()?;
+            for i in 0..count {
+                let at = first + (i * STEP) as u64;
+                let (count, _) = files.write(file, at, &text).ok()?;
+                expect("all of a write", count == STEP)?;
+            }
+            files.save(file).ok()?;
+            files.close(file).ok()?;
+        }
+        let (answer, recovery) = accounts.set_password(b"", MINE).ok()?;
+        expect("a password", answer == Answer::Done && recovery.is_some())?;
+        LOG.line(format_args!("home-demo: set a password")).ok()?;
+        accounts.log_out().ok()?;
+        wait_for_the_end()
+    }
+    expect("encrypted", me.flags & accounts::flags::ENCRYPTED != 0)?;
+    let mut found = vec![0; STEP];
+    for (name, count, first) in [(DEEP, 1, 0), (b"large", steps, 0), (b"hole", 1, HOLE)] {
+        let file = files.open(home, name, flags::READ).ok()?;
+        for i in 0..count {
+            let at = first + (i * STEP) as u64;
+            let count = files.read(file, at, &mut found).ok()?;
+            expect("the same text", count == STEP && found == text)?;
+        }
+        let end = first + (count * STEP) as u64;
+        expect("the end", files.read(file, end, &mut found).ok()? == 0)?;
+        files.close(file).ok()?;
+    }
+    let none = accounts.set_password(MINE, b"").ok()?.0;
+    expect("no way back", none == Answer::NeedsPassword)?;
+    let (answer, recovery) = accounts.new_recovery(MINE).ok()?;
+    expect("a recovery key", answer == Answer::Done)?;
+    // Works in place of the password, and the one before doesn't any more.
+    let first = recovery?.text();
+    let (answer, recovery) = accounts.new_recovery(&first).ok()?;
+    expect("another one", answer == Answer::Done && recovery.is_some())?;
+    let old = accounts.new_recovery(&first).ok()?.0;
+    expect("the old one", old == Answer::WrongPassword)?;
+    LOG.line(format_args!("home-demo: all files are encrypted"))
+        .ok()?;
+    wait_for_the_end()
+}
+
+/// The first user does, once they have a password.
+fn log_in_again() -> Option<()> {
+    let accounts = Accounts(Endpoint(ACCOUNTS));
+    let me = accounts.list().next()?.user.name;
+    expect(
+        "my password",
+        accounts.check(me, MINE).ok()? == Answer::Done,
+    )?;
+    accounts.enter().ok()?;
+    // Nobody else can ask for it.
+    while let Some(percent) = accounts.moves().ok()? {
+        expect("percent", percent <= 100)?;
+        rt::sleep(500);
+    }
     wait_for_the_end()
 }
 

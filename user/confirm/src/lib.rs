@@ -1,18 +1,15 @@
 //! Asks the user in a terminal whether they want something that only they may decide, such as
-//! removing a user. The service for accounts hears their yes, and lets it happen once. So the
-//! program that uses this can't say yes by itself.
+//! removing a user. The service for accounts checks their password, and lets it happen once. So
+//! the program that uses this can't say yes by itself.
+//!
+//! Also asks for new passwords, because whoever manages the computer must have one before they
+//! can do that.
 
 #![no_std]
 
 use core::ffi::{c_int, c_void};
 use minux_libc::text::Text;
-use rt::{
-    Endpoint,
-    accounts::{Accounts, Action, Answer, Listed, MAX_PASSWORD, flags},
-    permissions::{self, Confirmer},
-    shell::CONFIRM,
-    start::capability,
-};
+use rt::accounts::{Accounts, Action, Answer, Listed, MAX_PASSWORD, Name, Recovery, flags};
 use zeroize::Zeroize;
 
 unsafe extern "C" {
@@ -23,19 +20,79 @@ unsafe extern "C" {
 
 pub type Outcome = Result<(), &'static str>;
 
-/// Whoever has a password types it. Without one, the system asks them in front of everything
-/// else.
-pub fn confirm(accounts: Accounts, action: Action, problems: Text) -> Outcome {
-    if me(accounts)?.flags & flags::HAS_PASSWORD != 0 {
-        let password = Password::ask("Your password: ", problems)?;
-        return explain(accounts.confirm(action, password.bytes()));
+pub const ENCRYPTS: &str =
+    "The password encrypts the user's files. Whoever loses it and the recovery key
+can never read them again, and Minux can't help. So write both down.
+";
+
+const RECOVERS: &str = "
+Write this down now, on paper, and not on this computer. It won't show again:
+
+    ";
+const RECOVERS_WHO: &str = "\n\nThis is the recovery key of ";
+const RECOVERS_WHEN: &str = ". Type it in place of the password
+if that gets lost, or if this computer's TPM breaks.
+It opens the files alone, so keep it secret.
+";
+
+const FIRST: &str = "You manage this computer, so you need a password before you can do that.
+Otherwise anyone who sits down here could.
+";
+
+/// What a new password means for a home that isn't encrypted yet.
+pub const AT_NEXT_LOGIN: &str = "
+Minux encrypts your files at the next login. It copies all of them first, so
+that can take a few minutes.
+";
+
+/// The user's password, for [`confirm`]. If they manage the computer and have none, they choose
+/// one now. Returns nothing if they already had one.
+pub fn first_password(
+    accounts: Accounts,
+    problems: Text,
+) -> Result<Option<Password>, &'static str> {
+    let me = me(accounts)?;
+    if me.flags & flags::MANAGES == 0 || me.flags & flags::HAS_PASSWORD != 0 {
+        return Ok(None);
     }
-    let answer = capability(CONFIRM).and_then(|prompt| Confirmer(Endpoint(prompt)).ask(action));
-    match answer {
-        Ok(permissions::Answer::Allowed) => Ok(()),
-        Ok(_) => Err("you didn't allow that, so nothing changed"),
-        // Nothing here can get the user asked.
-        Err(_) => explain(Ok(Answer::NotConfirmed)),
+    let _ = problems.print(FIRST.as_bytes());
+    let _ = problems.print(ENCRYPTS.as_bytes());
+    let new = Password::new("New password: ", problems)?;
+    let (answer, recovery) = accounts.set_password(&[], new.bytes()).map_err(|_| GONE)?;
+    explain(Ok(answer))?;
+    show_recovery(me.user.name, recovery, problems);
+    let _ = problems.print(AT_NEXT_LOGIN.as_bytes());
+    let _ = problems.print(b"\n");
+    Ok(Some(new))
+}
+
+/// The user types their password, unless they just chose it.
+pub fn confirm(
+    accounts: Accounts,
+    action: Action,
+    known: Option<&Password>,
+    problems: Text,
+) -> Outcome {
+    let typed = match known {
+        Some(_) => Password::EMPTY,
+        None => Password::ask("Your password: ", problems)?,
+    };
+    let password = known.unwrap_or(&typed);
+    explain(accounts.confirm(action, password.bytes()))
+}
+
+/// Nobody can ever show it again.
+pub fn show_recovery(of: Name, recovery: Option<Recovery>, problems: Text) {
+    if let Some(recovery) = recovery {
+        for part in [
+            RECOVERS.as_bytes(),
+            &recovery.text(),
+            RECOVERS_WHO.as_bytes(),
+            of.as_str().as_bytes(),
+            RECOVERS_WHEN.as_bytes(),
+        ] {
+            let _ = problems.print(part);
+        }
     }
 }
 
@@ -59,6 +116,22 @@ impl Password {
 
     pub fn bytes(&self) -> &[u8] {
         &self.bytes[..self.length]
+    }
+
+    /// Asks for a new one, twice.
+    pub fn new(question: &str, problems: Text) -> Result<Self, &'static str> {
+        let new = Self::ask(question, problems)?;
+        let again = Self::ask("The same again: ", problems)?;
+        match new.bytes() == again.bytes() {
+            true => Ok(new),
+            false => Err("these are two different passwords, so nothing changed"),
+        }
+    }
+
+    /// Reads a line that shows. Returns whether it's this one.
+    pub fn is_typed(answer: &str, question: &str, problems: Text) -> bool {
+        let _ = problems.print(question.as_bytes());
+        Self::read().is_ok_and(|typed| typed.bytes() == answer.as_bytes())
     }
 
     /// Reads a line that doesn't show.
@@ -153,15 +226,25 @@ pub fn explain(answer: Result<Answer, abi::Error>) -> Outcome {
         Ok(Answer::TooMany) => "there are too many users",
         Ok(Answer::IsHere) => "you can't remove yourself",
         Ok(Answer::NotSaved) => "the disk doesn't take that, so nothing changed",
-        Ok(Answer::NotConfirmed) => "nothing here can ask you whether you want that",
+        Ok(Answer::NotConfirmed) => "you didn't confirm that, so nothing changed",
         Ok(Answer::TooOften) => {
             "too many wrong passwords. Try it again in a few minutes, at most 15. If the TPM is locked, the recovery key still works"
         }
         Ok(Answer::HomeStays) => "the user is gone, but some of their files are still there",
-        Ok(Answer::NeedsPassword) => "your files are encrypted, so there must be a password",
+        Ok(Answer::NeedsPassword) => {
+            "there must be a password for encrypted files, and for everyone who manages users"
+        }
+        Ok(Answer::SetPasswordFirst) => {
+            "you manage this computer, so you need a password first. Run: user password"
+        }
+        Ok(Answer::NoRoom) => {
+            "the disk has too little room for this, so nothing changed. Encrypting files takes as much again as they have, until the old ones are gone"
+        }
         Ok(Answer::NeedsRecovery) => {
             "this computer's TPM has no key for these files. Type the recovery key as the password"
         }
-        Err(_) => "the service for accounts doesn't answer",
+        Err(_) => GONE,
     })
 }
+
+const GONE: &str = "the service for accounts doesn't answer";

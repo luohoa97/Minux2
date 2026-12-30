@@ -260,6 +260,7 @@ fn main(argument: usize) -> u64 {
         70 => services::WITH_ENCRYPTED_HOME,
         71 => services::WITH_BUSY_HOME,
         72 => services::WITH_CRAMPED_HOME,
+        74 => services::WITH_MOVING_HOME,
         41 => services::WITH_POOL,
         42 => services::C_MEMORY,
         60 => services::C_LAZY,
@@ -1188,6 +1189,9 @@ impl Init {
                 ("PWD", home.as_str()),
             ] {
                 fits = fits.and(page.variable(name, value));
+            }
+            if user.used_recovery {
+                fits = fits.and(page.variable(accounts::USED_RECOVERY, "1"));
             }
         }
         // Drivers have no use for it.

@@ -582,7 +582,17 @@ An old disk without a journal gets one the next time Minux starts, and keeps all
 
 ### Encrypted homes
 
-A user who gets a password with `user add` has an encrypted home. **If the password is lost, so are the files**, and nobody can reset it, so write it down somewhere safe. With [a TPM](#the-tpm), there is also a recovery key. Homes that were there before stay as they are: the first user, `me`, isn't encrypted, not even after `user password`.
+**A user with a password has an encrypted home, and a user without one has an open one.** `user` shows which is which. With the password comes a recovery key, which shows only once. **If both are lost, so are the files**, and nobody can reset them, so write them down somewhere safe.
+
+A user who had no password, like `me` at the start, gets one with `user password`. Their files are encrypted at the next login, because nothing uses them then. The login screen shows how far it is:
+
+- Minux copies all files into the new home, saves it, and compares every byte with the old ones. Only then does the new home count, and Minux overwrites the old files with zeros and removes them.
+- If the power goes out at any moment, the next login starts over, or goes on with removing the old files. The test `home-moves` cuts it off four times.
+- Until the old files are gone, the disk needs room for both. If there isn't enough, `user password` says so and changes nothing. If the room runs out later, you get your old home, and the next login tries again. More than 49000 files don't fit either.
+- All files get the time of the copy as their date.
+- The old files are overwritten, but not everything about them. Their names can stay in places that the disk doesn't use any more, and so can files that you removed earlier. `disk.qcow2` and SSDs can also keep old blocks somewhere else. So set a password before you have secrets.
+
+There's no way back to an open home, so an encrypted one can't lose its password. Someone who got a password from an older version of Minux can still have an open home. `user` says so, and `user password` changes that.
 
 Each encrypted home is one file, `/var/lib/homes/NAME.luks`, with a file system of its own in it. The format is LUKS2, which Linux knows too:
 
@@ -616,9 +626,9 @@ If the computer has a TPM 2.0, a new encrypted home needs it. The TPM keeps a ra
 - The TPM counts wrong passwords, also after a restart or on another system. After 32 it refuses everyone, and forgives one every ten minutes. The recovery key still opens the home then. That comes on top of the waits in the login screen. It never deletes a secret because of wrong passwords, or anyone at the keyboard could destroy a home. `user` shows whose home needs the TPM, how many wrong passwords it has counted, and when it's locked.
 - A new password makes a new secret, and the TPM deletes the old one. It also does that when the user is removed.
 
-**When a home first gets a TPM, `user add` or `user password` shows a recovery key, once.** Write it down on paper. If the TPM breaks, is cleared, or the disk moves to another computer, type it in place of the password, and then set a password again with `user password`. It's as good as the password and the TPM together, so keep it secret. A new password doesn't change it.
+**Every encrypted home has a recovery key, which `user add` or `user password` shows once.** Write it down on paper. If you forget the password, the TPM breaks or is cleared, or the disk moves to another computer, type it in place of the password. That works at the login screen too, and the first terminal then reminds you to set a new password with `user password`, with the recovery key as the old one. It's as good as the password and the TPM together, so keep it secret. A new password doesn't change it. `user recovery` makes a new one, and the old one opens nothing any more, except in copies of the disk from before.
 
-A home that was encrypted before stays as it is, and gets both at the next `user password`. Without a TPM, everything works as before.
+A home that was encrypted before there was a TPM, or before it had a recovery key, gets both at the next `user password`.
 
 `cargo xtask run` emulates a TPM if your computer has `swtpm` (package `swtpm` in Fedora, Debian and Ubuntu). What that keeps is in `disk.tpm/`, next to `disk.qcow2`. **The two belong together: without `disk.tpm/`, only the recovery keys open the homes on that disk.** The emulated one is for trying this out and protects from nothing, because anyone who can copy the disk can copy that directory too.
 
@@ -916,22 +926,24 @@ In KDE, that screen is the one of [SDDM](https://github.com/sddm/sddm), with the
 | Command | What it does |
 | --- | --- |
 | `user` | Shows all users |
-| `user add NAME` | Asks for a password and adds a user with an empty home, which is [encrypted](#encrypted-homes) if there is one. With `--manages`, they can add and remove users too. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
-| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too. That takes your password, or a yes in [the question](#permissions) if you have none |
-| `user password` | Changes your own password. An empty one means none |
+| `user add NAME` | Asks for a password and adds a user with an empty home, which is [encrypted](#encrypted-homes) if there is one. With `--manages`, they can add and remove users too, and must have a password. With `--with-home`, they get the home with that name that is there already. With either, Minux asks you first |
+| `user remove NAME` | Removes a user, but keeps the files. With `--with-home`, those go too. That takes your password |
+| `user password` | Changes your own password. The first one [encrypts your home](#encrypted-homes) at the next login |
+| `user recovery` | Makes a new recovery key for your home. The old one stops working |
 | `logout` | Ends all your programs and shows the login screen. So does the last button in the panel, which asks first |
 
 - There is no root and no administrator. A user is a name, a home, and what init hands to their programs when they log in. That's one home and nobody else's, and a program can't even see that there are others.
 - Only one user is logged in at a time. To switch, log out first.
-- The accounts service, `user/accounts/`, has the list of users, in `/var/lib/accounts`, where no program of a user can reach it. Of a password, it only keeps an Argon2id hash. It decides who may do what, and init only starts the desktop when it says so.
+- The accounts service, `user/accounts/`, has the list of users, in `/var/lib/accounts`, where no program of a user can reach it. It keeps nothing of a password: the encrypted home itself shows whether it's right. It decides who may do what, and init only starts the desktop when it says so.
+- **Who manages users must have a password**, or anyone at the keyboard could. `me` manages users and starts without one, so the first `user add`, `user remove` or change to the programs for everyone asks for a new password first. Everything else works without one. They can't remove it again either.
 - Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home that isn't [encrypted](#encrypted-homes), by removing its user and adding the name again `--with-home`.
-- Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds. `logout` and the button in the panel can only log out: their capability is good for nothing else.
+- Before it removes a user, or adds one with `--manages` or `--with-home`, it asks for your password. The accounts service insists on that and checks the password itself, so the command can't go around it. A yes counts once, for that one thing and for 10 seconds. `logout` and the button in the panel can only log out: their capability is good for nothing else.
 - After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`. It's on the disk before you hear that a password was wrong, so neither a restart nor pulling the plug helps: the current wait then starts again from the beginning. Only the right password clears it. Versions of Minux from before this don't know the file, so whoever starts one of those from the boot menu gets around the wait, but not around the TPM's.
 - If an encrypted home can't be opened after the login, or its service ends, you're logged out, and the login screen says so. Init tells it with the environment variable `LOST_HOME`.
 - Each user gets one of KDE's pictures for users, as `/var/lib/AccountsService/icons/NAME`. SDDM's login screen and Plasma's start menu show it from there, as they do on Linux. There's nothing yet to choose another one with.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.qcow2` keeps everything.
-- **A user without a password has a home that isn't encrypted**, and so has the first user, `me`. Whoever has `disk.qcow2` can read those. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
+- **A user without a password has a home that isn't encrypted**, and whoever has `disk.qcow2` can read it. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password. Once the home of `me` is encrypted, they show an empty one.
 
 ## Services
 

@@ -379,7 +379,7 @@ index d9a8e68..2c28fb1 100644
          delete d;
      }
  
-@@ -60,165 +56,83 @@ namespace SDDM {
+@@ -60,165 +56,88 @@ namespace SDDM {
          return d->hostName;
      }
  
@@ -562,10 +562,15 @@ index d9a8e68..2c28fb1 100644
 +            d->check->deleteLater();
 +            d->check = nullptr;
 +            if (*result == 0) {
-+                Q_EMIT loginSucceeded();
-+                // Ends this program.
-+                if (minux_login_enter() == 0)
++                // Ends this program, but not before the user's files are encrypted. Usually they
++                // are. Breeze fades out after a login, so then it has to stay.
++                if (minux_login_enter() == 0) {
++                    if (minux_login_moves() < 0)
++                        Q_EMIT loginSucceeded();
++                    else
++                        Q_EMIT informationMessage(tr("Encrypting your files. This happens once, and can take a few minutes."));
 +                    return;
++                }
 +                *result = errno;
              }
 -        }
