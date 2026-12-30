@@ -1,4 +1,4 @@
-//! Decides whether a program that was compiled with older headers of the C library still
+//! Decides whether something that was compiled with older headers of the C library still
 //! fits, so that one new function there doesn't mean that all of Qt gets compiled again.
 //!
 //! It does if everything that was in a header is still there, word for word and in the same

@@ -14,7 +14,7 @@ use crate::{
     lock::{self, hold, pause},
     news,
     posix::{EINVAL, ENOSYS, Time, set_errno},
-    tls,
+    pty, tls,
 };
 use abi::{Error, FRAME_SIZE, THREAD_FRAMES, kind, rights};
 use alloc::vec::Vec;
@@ -487,7 +487,7 @@ pub fn run(main: Start, argument: *mut c_void, stack: usize) -> Error {
         return error;
     }
     loop {
-        let what = news.wait().unwrap_or(0);
+        let what = pty::wait_beside_threads(news);
         match EXIT.load(Ordering::Acquire) {
             0 => {}
             code => rt::exit(code - 1),
@@ -500,6 +500,13 @@ pub fn run(main: Start, argument: *mut c_void, stack: usize) -> Error {
         }
         news::handle(what);
         changed();
+    }
+}
+
+/// Has the first thread look at everything again.
+pub fn wake_first() {
+    if lock::is_on() {
+        let _ = Notification(FIRST_NEEDED.with(|news| *news)).notify();
     }
 }
 

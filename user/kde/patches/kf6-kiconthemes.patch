@@ -1,0 +1,34 @@
+--- a/src/kicontheme.cpp	2026-12-30 02:06:43.747254819 +0000
++++ b/src/kicontheme.cpp	2026-12-30 02:06:43.763512161 +0000
+@@ -40,7 +40,7 @@
+ 
+ Q_GLOBAL_STATIC(QString, _themeOverride)
+ 
+-#if !USE_BreezeIcons
++#if !USE_BreezeIcons && !defined(Q_OS_MINUX)
+ 
+ // on Android icon theme loading works differently and is managed by code in Kirigami
+ // so don't actually touch anything icon-related here
+@@ -59,7 +59,9 @@
+ 
+ #else
+ 
++#if USE_BreezeIcons
+ #include <BreezeIcons>
++#endif
+ 
+ // do init only once and avoid later helpers to mess with it again
+ static bool initThemeUsed = false;
+@@ -82,7 +84,12 @@
+     // are only available with breeze, we still honour the user icon theme
+     // but if the icon is not found there, we go to breeze since it's almost
+     // sure it'll be there
++#if USE_BreezeIcons
+     BreezeIcons::initIcons();
++#else
++    // They're files in /usr/share/icons, so that not every program has a copy inside.
++    QIcon::setFallbackThemeName(QStringLiteral("breeze"));
++#endif
+ 
+     // ensure lib call above did the job
+     Q_ASSERT(!QIcon::fallbackThemeName().isEmpty());

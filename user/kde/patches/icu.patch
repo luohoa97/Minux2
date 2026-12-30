@@ -1,0 +1,17 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+new file mode 100644
+index 0000000..90565a7
+--- /dev/null
++++ b/CMakeLists.txt
+@@ -0,0 +1,11 @@
++# Only the common library, and without data. That's enough for the directions of text and the
++# shapes of Arabic letters, whose tables are in the code.
++cmake_minimum_required(VERSION 3.16)
++project(icu CXX)
++file(GLOB sources source/common/*.cpp source/stubdata/*.cpp)
++add_library(icuuc STATIC ${sources})
++target_compile_features(icuuc PRIVATE cxx_std_17)
++target_compile_definitions(icuuc PRIVATE U_COMMON_IMPLEMENTATION U_STATIC_IMPLEMENTATION)
++target_include_directories(icuuc PRIVATE source/common)
++install(TARGETS icuuc ARCHIVE DESTINATION lib)
++install(DIRECTORY source/common/unicode DESTINATION include)

@@ -349,15 +349,23 @@ unsafe extern "C" fn __xpg_strerror_r(error: i32, to: *mut c_char, size: usize) 
 
 const TERMINAL: &CStr = c"/dev/tty";
 
+fn name_of_terminal(number: i32) -> Option<&'static CStr> {
+    if crate::descriptors::is_terminal_number(number) {
+        return Some(TERMINAL);
+    }
+    crate::pty::name_of(&*crate::descriptors::get(number).ok()?)
+}
+
 /// # Safety
 /// `to` must have room for `size` bytes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn ttyname_r(number: i32, to: *mut c_char, size: usize) -> i32 {
-    if !crate::descriptors::is_terminal_number(number) {
+    let _lock = crate::lock::hold();
+    let Some(name) = name_of_terminal(number) else {
         return ENOTTY;
-    }
+    };
     // SAFETY: the caller guarantees it.
-    match unsafe { copy(TERMINAL, to, size) } {
+    match unsafe { copy(name, to, size) } {
         true => 0,
         false => ERANGE,
     }
@@ -365,9 +373,9 @@ unsafe extern "C" fn ttyname_r(number: i32, to: *mut c_char, size: usize) -> i32
 
 #[unsafe(no_mangle)]
 extern "C" fn ttyname(number: i32) -> *const c_char {
-    match crate::descriptors::is_terminal_number(number) {
-        true => TERMINAL.as_ptr(),
-        false => {
+    match name_of_terminal(number) {
+        Some(name) => name.as_ptr(),
+        None => {
             set_errno(ENOTTY);
             core::ptr::null()
         }

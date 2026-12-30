@@ -4,7 +4,8 @@
 //! the next one finds it. An image gets what its programs read from there.
 
 use crate::{
-    Distro, Entry, Result, add_missing, built, entries, gtk, prebuilt, programs, qt, root, sysroot,
+    Distro, Entry, Result, add_missing, built, entries, gtk, kde, prebuilt, programs, qt, root,
+    sysroot,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -167,21 +168,33 @@ impl Parts {
                 contents: Some(fs::read(program)?),
             });
         }
-        // The launcher starts a terminal like any other program, and a shell in it.
-        for name in ["weston-terminal", "fish"] {
-            let needs = root().join(format!("user/{name}/{name}.needs"));
-            for (path, file) in [
-                (format!("bin/{name}"), built(name)),
-                (format!("share/needs/{name}.needs"), needs),
-            ] {
-                let contents = Some(fs::read(file)?);
-                usr.push(Entry { path, contents });
-            }
+        // For the terminal.
+        for (path, file) in [
+            ("bin/fish", built("fish")),
+            (
+                "share/needs/fish.needs",
+                root().join("user/fish/fish.needs"),
+            ),
+        ] {
+            usr.push(Entry {
+                path: path.to_owned(),
+                contents: Some(fs::read(file)?),
+            });
         }
         Ok(())
     }
 
     pub fn add_to_system(&self, system: &mut Distro) -> Result<()> {
+        // Labwc's own keys and menu start the terminal of the desktop. Without one, that's
+        // Weston's.
+        for entry in &mut system.rest {
+            if entry.path.starts_with("etc/xdg/labwc/")
+                && let Some(Ok(text)) = entry.contents.as_deref().map(str::from_utf8)
+            {
+                let text = text.replace("/usr/bin/weston-terminal", "/usr/bin/konsole");
+                entry.contents = Some(text.into());
+            }
+        }
         add_missing(&mut system.rest, &self.etc);
         // Init only has what the bootloader loaded.
         for (name, program) in &self.programs {
@@ -221,7 +234,7 @@ fn build() -> Result<Built> {
     let ours = root().join("user/lxqt");
     let source = source(&ours)?;
     // Beside the Qt that it's built with.
-    let place = tools.qt.with_file_name("lxqt").join(hash_of(&source));
+    let place = tools.qt.with_file_name("lxqt").join("desktop");
     let tree = place.join("root");
     let prefix = tree.join("usr");
     // The second one has a stand-in for a package that we don't build.
@@ -229,35 +242,41 @@ fn build() -> Result<Built> {
     let glib = gtk::glib()?.join("usr");
     for (package, settings) in PACKAGES {
         let build = place.join(package);
-        if !build.join("configured").exists() {
+        let mut packages = packages.clone();
+        if WITH_GLIB.contains(package) {
+            packages = format!("{packages};{}", glib.display());
+        }
+        let mut all = vec![
+            "-DBUILD_SHARED_LIBS=OFF".to_owned(),
+            "-DCMAKE_INSTALL_PREFIX=/usr".to_owned(),
+            format!("-DCMAKE_PREFIX_PATH={packages}"),
+            format!("-DCMAKE_FIND_ROOT_PATH={packages}"),
+            format!("-DQT_ADDITIONAL_PACKAGES_PREFIX_PATH={packages}"),
+            format!("-DMINUX_GLUE={}", ours.join("glue").display()),
+            format!(
+                "-DCMAKE_PROJECT_INCLUDE={}",
+                ours.join("glue/find.cmake").display()
+            ),
+            format!(
+                "-DWaylandProtocols_DATADIR={}",
+                source.join("wayland-protocols").display()
+            ),
+        ];
+        if PROGRAMS.iter().any(|(_, from, _)| from == package) {
+            let plugin = prefix.join("lib/libqtlxqt.a");
+            all.push(format!("-DMINUX_THEME={}", plugin.display()));
+        }
+        all.extend(settings.iter().map(|&setting| setting.to_owned()));
+        let configured = build.join("configured");
+        let settings = all.concat();
+        if !fs::read_to_string(&configured).is_ok_and(|old| old == settings) {
             println!("Building {package}");
-            let mut packages = packages.clone();
-            if WITH_GLIB.contains(package) {
-                packages = format!("{packages};{}", glib.display());
+            // Old settings would stay in there.
+            if build.exists() {
+                fs::remove_dir_all(&build)?;
             }
-            let mut all = vec![
-                "-DBUILD_SHARED_LIBS=OFF".to_owned(),
-                "-DCMAKE_INSTALL_PREFIX=/usr".to_owned(),
-                format!("-DCMAKE_PREFIX_PATH={packages}"),
-                format!("-DCMAKE_FIND_ROOT_PATH={packages}"),
-                format!("-DQT_ADDITIONAL_PACKAGES_PREFIX_PATH={packages}"),
-                format!("-DMINUX_GLUE={}", ours.join("glue").display()),
-                format!(
-                    "-DCMAKE_PROJECT_INCLUDE={}",
-                    ours.join("glue/find.cmake").display()
-                ),
-                format!(
-                    "-DWaylandProtocols_DATADIR={}",
-                    source.join("wayland-protocols").display()
-                ),
-            ];
-            if PROGRAMS.iter().any(|(_, from, _)| from == package) {
-                let plugin = prefix.join("lib/libqtlxqt.a");
-                all.push(format!("-DMINUX_THEME={}", plugin.display()));
-            }
-            all.extend(settings.iter().map(|&setting| setting.to_owned()));
             tools.configure_program(&source.join(package), &build, &all)?;
-            fs::write(build.join("configured"), "")?;
+            fs::write(configured, settings)?;
         }
         for (name, from, directory) in PROGRAMS {
             if from == package {
@@ -353,6 +372,10 @@ pub fn parts() -> Result<Parts> {
     // Something to do on it.
     let everyday = programs::parts(&place.join(EVERYDAY))?;
     add_missing(&mut usr, &everyday);
+    let (konsole, files, settings) = kde::konsole()?;
+    others.push(("konsole", konsole));
+    add_missing(&mut usr, &files);
+    add_missing(&mut etc, &settings);
     let list = opened_by(&usr);
     replace(&mut usr, vec![list]);
     Ok(Parts {
@@ -417,8 +440,9 @@ fn source(ours: &Path) -> Result<PathBuf> {
         hash.update(file.contents.as_deref().unwrap_or_default());
     }
     let hash = format!("{:x}", hash.finalize());
-    let source = root().join("target/lxqt").join(&hash[..8]);
-    if source.exists() {
+    let source = root().join("target/lxqt/source");
+    let done = source.with_extension("done");
+    if fs::read_to_string(&done).is_ok_and(|old| old == hash) {
         return Ok(source);
     }
     let new = source.with_extension("new");
@@ -434,10 +458,9 @@ fn source(ours: &Path) -> Result<PathBuf> {
         }
     }
     qt::apply(&patch, &new)?;
-    fs::rename(new, &source)?;
+    // Only what changed gets a new time, so that Ninja compiles only what needs it.
+    qt::update(&new, &source)?;
+    fs::remove_dir_all(new)?;
+    fs::write(done, hash)?;
     Ok(source)
-}
-
-fn hash_of(source: &Path) -> &Path {
-    Path::new(source.file_name().unwrap_or_default())
 }
