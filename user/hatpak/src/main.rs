@@ -817,10 +817,14 @@ impl Command {
         };
         let (own, theirs) = (key(&self.store), key(&everyone.store));
         let (removed, other) = if is_own { (own, theirs) } else { (theirs, own) };
+        let data = Data::find(&home(), &removed?, name)?;
         if removed == other {
+            self.say(&format!(
+                "The other copy of {name} still uses what it saved, so that stays\n"
+            ));
             return None;
         }
-        Data::find(&home(), &removed?, name)
+        Some(data)
     }
 
     /// Deletes what a program saved, or says where it is. Returns whether that worked.
