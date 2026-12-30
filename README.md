@@ -311,7 +311,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - The start menu and the panel start programs through the [launcher](#services), as LXQt's do. Dolphin can use your files. Plasma only gets `~/Desktop`, which it shows, and directories for its own settings in `~/.config/plasma`, `~/.cache/plasma` and `~/.local/plasma`.
 - With `cargo xtask run kde --gpu`, KWin draws on the [graphics card](#3d) and has its effects that need OpenGL, such as the blur behind the start menu. Without it, KWin draws on the CPU, into memory that the [screen's driver](#the-screen) shows, and leaves them out. Only Plasma may place itself at the edge of the screen, and see and control the windows of others. KWin also shows the permission question, in front of everything.
 - Dolphin's *Open Terminal Here* starts the terminal from `/etc/xdg/kdeglobals`, in that folder.
-- Dolphin can hand a file to the program for it, as LXQt's file manager does. But no program here opens files yet, because KDE's editor and viewers are still missing.
+- KDE's editor and viewers aren't in the image. [Kate, Okular, Gwenview, Ark and KCalc](user/kde/programs) are hatpaks, linked from the same build as KDE. Once installed, they open their kinds of files with a double click on the desktop or in Dolphin, which hands over that one file. For a file that nothing opens, KDE asks for a program. Ark asks for all your files, because it unpacks into whatever directory you pick, and it shows an archive without them too. `dolphin` typed in a terminal can't start other programs.
 - The desktops share `~/Desktop`. LXQt's icon for your home is a link there, so Plasma opens it in Dolphin without a question, and turns one from an older Minux into a link. Plasma shows the names that links have in them. A `.desktop` file that starts a program keeps its file name, and Plasma asks before it starts it.
 - *Delete* in Plasma and Dolphin moves files of your home to the trash in `~/.local/share/Trash`. Minux has no list of mounted disks, so there is no trash anywhere else.
 - When the mouse is on a window's button in the panel, the picture of that window stays empty: KDE sends it through PipeWire, which isn't here.
@@ -500,7 +500,7 @@ The others only change what starts next, so type `reboot` when it suits you. `sy
 
 #### The image of KDE
 
-GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. So there are two ways to use Minux, on the same disk and with the same files:
+GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. If KDE itself changed, that waits for its new finished build, and takes the commit which that was made for if `main` has moved on since. So there are two ways to use Minux, on the same disk and with the same files:
 
 - **For every day:** `system update` in Minux, and `cargo xtask run kde --installed` to start it. That builds nothing, and starts what is on the disk.
 - **To try a change before it's merged:** `cargo xtask run kde`. That adds a version from the sources here, which starts next. `system update` goes back to the newest one from GitHub.
@@ -691,7 +691,7 @@ One that came with a program is called like the end of its address. `hatpak remo
 
 - In LXQt, a double click on a `.hatpak` does the same. A small window shows the program's icon, who signed it and where it says it's from, and installs it after one more click. It only draws: `hatpak show` reads the file and `hatpak install` does the rest, so both ways check the same things. The window can read that one file of yours, and nothing else.
 - `install` shows which program it is and where it and its updates come from, and asks if you want that. It doesn't ask about permissions. The [permission prompt](#permissions) does that when the program first reaches for something, as for any downloaded program.
-- An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, and saves things in its own directory below `~/Programs`, which stays the same after an update. `remove` leaves that directory alone.
+- An installed program is still a downloaded one, and gets no more than those. It sees its own files in `/app`, only to read, with `/app/share` first in `XDG_DATA_DIRS`, and saves things in its own directory below `~/Programs`, which stays the same after an update. `remove` leaves that directory alone.
 - Every hatpak is signed. The first install remembers the key, and after that only the same key can update the program. An older version than the installed one is refused.
 - The first key is taken on trust, like the first time with SSH: `install` can't know if the address you were given is the right one.
 - A repository only updates programs with its own key, and it can't go back to an older list than you have seen.

@@ -1,0 +1,85 @@
+--- a/apps/kate/CMakeLists.txt
++++ b/apps/kate/CMakeLists.txt
+@@ -1,7 +1,5 @@
+ # Kate application
+ add_executable(kate-bin
+-    ${CMAKE_SOURCE_DIR}/3rdparty/SingleApplication/singleapplication.cpp
+-    ${CMAKE_SOURCE_DIR}/3rdparty/SingleApplication/singleapplication_p.cpp
+     main.cpp
+     data/kate.qrc)
+ 
+--- a/apps/kate/main.cpp
++++ b/apps/kate/main.cpp
+@@ -35,7 +35,7 @@
+ #include <urlinfo.h>
+ 
+ // X11 startup handling
+-#define HAVE_X11 __has_include(<KX11Extras>)
++#define HAVE_X11 0
+ #if HAVE_X11
+ #include <KX11Extras>
+ #include <private/qtx11extras_p.h>
+@@ -49,7 +49,9 @@
+ #include <QDBusReply>
+ #endif
+ 
++#if QT_CONFIG(sharedmemory)
+ #include "SingleApplication/SingleApplication"
++#endif
+ 
+ #ifdef Q_OS_WIN
+ #include <windows.h>
+@@ -514,6 +516,7 @@
+     }
+ #endif
+ 
++#if QT_CONFIG(sharedmemory)
+     /**
+      * if we had no DBus session bus, we can try to use the SingleApplication communication.
+      * only try to reuse existing kate instances if not already forbidden by arguments
+@@ -567,6 +570,8 @@
+         }
+     }
+ 
++#endif
++
+     /**
+      * if we arrive here, we need to start a new kate instance!
+      */
+@@ -595,12 +600,14 @@
+     const KDBusService dbusService(KDBusService::Multiple | KDBusService::NoExitOnFailure);
+ #endif
+ 
++#if QT_CONFIG(sharedmemory)
+     /**
+      * listen to single application messages if no DBus
+      */
+     if (singleApplicationInstance) {
+         QObject::connect(singleApplicationInstance.get(), &SingleApplication::receivedMessage, &kateApp, &KateApp::remoteMessageReceived);
+     }
++#endif
+ 
+     /**
+      * start main event loop for our application
+--- a/apps/lib/kateapp.cpp
++++ b/apps/lib/kateapp.cpp
+@@ -46,7 +46,7 @@
+ #endif
+ 
+ // X11 startup handling
+-#define HAVE_X11 __has_include(<KStartupInfo>)
++#define HAVE_X11 0
+ #if HAVE_X11
+ #include <KStartupInfo>
+ #include <KWindowInfo>
+--- a/apps/lib/katemainwindow.cpp
++++ b/apps/lib/katemainwindow.cpp
+@@ -68,7 +68,7 @@
+ #endif
+ 
+ // X11 startup handling
+-#define HAVE_X11 __has_include(<KStartupInfo>)
++#define HAVE_X11 0
+ #if HAVE_X11
+ #include <KStartupInfo>
+ #include <KWindowInfo>

@@ -68,7 +68,7 @@ for near in "$directory"/*/build/*.near; do
     gh release upload prebuilt "$near" --clobber
 done
 
-for group in kde lxqt gtk; do
+for group in kde hatpaks lxqt gtk; do
     assets prebuilt '"\(.created_at) \(.name)"' | { grep " $group-.*\.sig$" || true; } |
         sort -r | tail -n +$((keep + 1)) | cut -d' ' -f2 |
         while read -r signature; do
