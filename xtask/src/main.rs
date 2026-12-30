@@ -1990,13 +1990,12 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            // Among the games, it's between two that were there before.
+            // Among the games, it's the first.
             Point(386, 394),
             Button(true),
             Button(false),
             Pixel(470, 394, 0x3c_8c_e6),
-            Pixel(55, 349, 0x43_43_43),
-            Point(80, 317),
+            Point(80, 284),
             Button(true),
             Button(false),
             // It asks for the internet only when it uses that.
