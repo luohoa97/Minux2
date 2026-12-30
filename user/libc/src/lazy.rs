@@ -16,12 +16,13 @@ use crate::{
     Local,
     heap::{Memory, PAGE},
     lock::hold,
-    posix::{EACCES, EEXIST, EINVAL, ENOMEM, output},
+    posix::{EACCES, EEXIST, EINVAL, ENOMEM, ENOSYS, output, set_errno},
+    threads,
 };
 use abi::{Error, FRAME_SIZE, access, kind};
-use core::{arch::naked_asm, cell::UnsafeCell, marker::PhantomData, ops::Range};
+use core::{arch::naked_asm, cell::UnsafeCell, marker::PhantomData, ops::Range, ptr::null_mut};
 use rt::{
-    object::{delete, make, map, map_table, move_pages, protect, unmap_pages},
+    object::{delete, make, make_region, map, map_table, move_pages, protect, unmap_pages},
     pool::{Account, USABLE},
     syscall,
 };
@@ -30,6 +31,8 @@ use rt::{
 /// those of the tables and homes.
 const START: usize = 0x100_0000_0000;
 const END: usize = START + (32 << 40);
+/// The last part of that is for code that programs write themselves, see `minux/jit.h`.
+const CODE: usize = END - (1 << 40);
 const HOMES: u64 = 0x80_0000_0000;
 const REGIONS: u64 = 0x70_0000_0000;
 const PIECES: u64 = 0x71_0000_0000;
@@ -218,6 +221,8 @@ struct Lazy {
     whole: usize,
     /// The piece that frames are made of, and its region.
     current: Option<(usize, u64)>,
+    /// Whether threads can switch to a view of [`CODE`] that lets them write there.
+    has_view: bool,
 }
 
 static LAZY: Local<Option<Lazy>> = Local::new(None);
@@ -269,15 +274,38 @@ impl Lazy {
     }
 
     /// The first gap of this size.
-    fn find_gap(&self, length: usize) -> Option<usize> {
-        let mut start = START;
-        for region in self.regions.all() {
-            if region.start - start >= length {
+    fn find_gap(&self, length: usize, within: &Range<usize>) -> Option<usize> {
+        let mut start = within.start;
+        for region in &self.regions.all()[self.first_after(start)..] {
+            if region.start >= within.end {
+                break;
+            }
+            if region.start.saturating_sub(start) >= length {
                 return Some(start);
             }
             start = region.end;
         }
-        (END - start >= length).then_some(start)
+        (within.end.saturating_sub(start) >= length).then_some(start)
+    }
+
+    /// Lets threads write to [`CODE`] while others run what is there.
+    fn add_view(&mut self) -> Result<(), Error> {
+        if self.has_view {
+            return Ok(());
+        }
+        let space = make(Memory, kind::SPACE)?;
+        let (start, end) = (CODE as u64, END as u64);
+        for view in [space].into_iter().chain([abi::NO_CAPABILITY; 3]) {
+            // For the page tables. That's all of a piece from the pool.
+            let tables = make_region(Memory, USABLE - 1)?;
+            let arguments = [self.tables.space, view, tables, start, end, 0];
+            // SAFETY: this changes nothing for threads that don't ask for it.
+            unsafe { syscall(abi::SECOND_VIEW, arguments) }?;
+            delete(tables)?;
+        }
+        delete(space)?;
+        self.has_view = true;
+        Ok(())
     }
 
     /// Makes sure that no region goes across this address. There must be room for one.
@@ -339,7 +367,7 @@ impl Lazy {
             Place::Fixed | Place::Free if !fits => return Err(ENOMEM),
             Place::Free if !self.is_free(&wanted) => return Err(EEXIST),
             Place::Near if !fits || !self.is_free(&wanted) => {
-                let start = self.find_gap(length).ok_or(ENOMEM)?;
+                let start = self.find_gap(length, &(START..CODE)).ok_or(ENOMEM)?;
                 start..start + length
             }
             _ => wanted,
@@ -582,8 +610,10 @@ impl Lazy {
             return Ok(false);
         };
         let access = region.access;
+        let writes_code = address >= CODE && threads::current().writes_code.get();
         let is_allowed = match access {
             access::NONE => false,
+            access::EXECUTE if writes_code => error & EXECUTE == 0,
             access if error & WRITE != 0 => access == access::READ_WRITE,
             access if error & EXECUTE != 0 => access == access::EXECUTE,
             _ => true,
@@ -630,6 +660,7 @@ pub fn init(space: u64, pool: Account) -> Result<(), Error> {
             lowest: 0,
             whole: 0,
             current: None,
+            has_view: false,
         });
     });
     handle_faults(FIRST_STACK.0.get() as usize + STACK)
@@ -704,6 +735,52 @@ pub fn reserve(
         }
         lazy.reserve(hint, length, access, place)
     })
+}
+
+/// See `minux/jit.h`.
+#[unsafe(no_mangle)]
+extern "C" fn minux_jit_reserve(size: usize) -> *mut u8 {
+    let _lock = hold();
+    let start = LAZY.with(|lazy| {
+        let lazy = lazy.as_mut().ok_or(ENOSYS)?;
+        let size = size.checked_next_multiple_of(PAGE).ok_or(ENOMEM)?;
+        if size == 0 {
+            return Err(EINVAL);
+        }
+        lazy.add_view().map_err(|why| match why {
+            Error::UnknownSyscall => ENOSYS,
+            _ => ENOMEM,
+        })?;
+        let start = lazy.find_gap(size, &(CODE..END)).ok_or(ENOMEM)?;
+        lazy.reserve(start, size, access::NONE, Place::Free)
+    });
+    match start {
+        Ok(start) => start as *mut u8,
+        Err(why) => {
+            set_errno(why);
+            null_mut()
+        }
+    }
+}
+
+/// See `minux/jit.h`.
+#[unsafe(no_mangle)]
+extern "C" fn minux_jit_write(may_write: i32) {
+    let may_write = may_write != 0;
+    let writes_code = &threads::current().writes_code;
+    if writes_code.get() != may_write {
+        // SAFETY: only what is in `CODE` changes, as the program wants.
+        let done = unsafe { syscall(abi::SET_VIEW, [may_write.into(), 0, 0, 0, 0, 0]) };
+        if done.is_ok() {
+            writes_code.set(may_write);
+        }
+    }
+}
+
+/// Whether memory is for code that the program writes itself. Then it can be writable and
+/// executable, since no thread can do both.
+pub fn is_for_code(start: usize, length: usize) -> bool {
+    start >= CODE && start.checked_add(length).is_some_and(|end| end <= END)
 }
 
 /// Calls `f` with a range of whole pages that starts here.

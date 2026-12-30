@@ -109,8 +109,9 @@ fn load_init(
         };
         for page in segment.pages().step_by(FRAME_SIZE as usize) {
             let frame = map_new(kernel, region, space, page, access)?;
-            let (offset, data) = segment.data_in(page);
-            kernel.fill(frame, offset, data);
+            let (offset, data) = segment.data_in(page..page + FRAME_SIZE);
+            let data = &file[data.start as usize..data.end as usize];
+            kernel.fill(frame, offset as usize, data);
         }
     }
     for page in 1..=STACK_PAGES {

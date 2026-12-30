@@ -228,6 +228,17 @@ impl<M: Entries> AddressSpace<M> {
         Some(allows(value, access))
     }
 
+    /// What a program may do with a page now. None if nothing is mapped there.
+    pub fn access(&self, page: u64) -> Option<Access> {
+        let (_, value) = self.last_entry(page)?;
+        Some(match value {
+            _ if value & USER == 0 => Access::None,
+            _ if value & WRITABLE != 0 => Access::ReadWrite,
+            _ if value & NO_EXECUTE == 0 => Access::Execute,
+            _ => Access::Read,
+        })
+    }
+
     /// Changes what a program may do with a page that is mapped. Returns whether that is
     /// allowed, and does nothing if it isn't, or if nothing is mapped there.
     pub(crate) fn protect(&mut self, page: u64, access: Access) -> Option<bool> {
