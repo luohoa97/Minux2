@@ -692,7 +692,7 @@ A `.hatpak` is a program in one file, with everything that belongs to it. Instal
 hatpak install thing.hatpak                     # or its https:// address
 thing                                           # or from the menu of LXQt
 hatpak update                                   # all, or only the names after it
-hatpak remove thing
+hatpak remove thing                             # or uninstall
 hatpak list
 hatpak show thing.hatpak                        # what is in it, without installing it
 ```
