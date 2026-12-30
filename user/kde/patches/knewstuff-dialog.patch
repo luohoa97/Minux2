@@ -60,10 +60,10 @@ index aa0adc1..b698e23 100644
  include(ECMFeatureSummary)
  ecm_feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
 diff --git a/src/tools/knewstuff-dialog/CMakeLists.txt b/src/tools/knewstuff-dialog/CMakeLists.txt
-index 5813e4d..460baf3 100644
+index 5813e4d..9bbfcd5 100644
 --- a/src/tools/knewstuff-dialog/CMakeLists.txt
 +++ b/src/tools/knewstuff-dialog/CMakeLists.txt
-@@ -4,6 +4,7 @@
+@@ -4,13 +4,14 @@
  set(knewstuff-dialog_SRCS
      main.cpp
      knsrcmodel.cpp
@@ -71,9 +71,20 @@ index 5813e4d..460baf3 100644
  )
  
  qt_add_resources(RESOURCES resources.qrc)
-@@ -23,7 +24,8 @@ target_link_libraries(knewstuff-dialog6
  
- target_link_libraries(knewstuff-dialog6
+ add_executable(knewstuff-dialog6 ${knewstuff-dialog_SRCS} ${RESOURCES})
+ 
+-target_link_libraries(knewstuff-dialog6
++target_link_libraries(knewstuff-dialog6 PRIVATE
+     Qt6::Core
+     Qt6::Gui
+     Qt6::Widgets
+@@ -21,9 +22,10 @@ target_link_libraries(knewstuff-dialog6
+     KF6::NewStuffCore
+ )
+ 
+-target_link_libraries(knewstuff-dialog6
++target_link_libraries(knewstuff-dialog6 PRIVATE
          KF6::I18nQml
 +        Qt6::NetworkPrivate
 +        PkgConfig::TLS

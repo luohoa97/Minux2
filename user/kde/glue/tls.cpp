@@ -116,7 +116,7 @@ private:
         // Mbed TLS wasn't told about HTTP/2.
         QTlsBackend::setAlpnStatus(d, QSslConfiguration::NextProtocolNegotiationNone);
         QTlsBackend::setNegotiatedProtocol(d, {});
-        emit q->encrypted();
+        Q_EMIT q->encrypted();
         if (tls && d->isAutoStartingHandshake() && d->isPendingClose()) {
             d->setPendingClose(false);
             q->disconnectFromHost();
@@ -142,10 +142,10 @@ private:
         bool &is_telling = d->tlsEmittedBytesWritten();
         if (!is_telling) {
             is_telling = true;
-            emit q->bytesWritten(all);
+            Q_EMIT q->bytesWritten(all);
             is_telling = false;
         }
-        emit q->channelBytesWritten(0, all);
+        Q_EMIT q->channelBytesWritten(0, all);
     }
 
     void receive_waiting() {
@@ -168,8 +168,8 @@ private:
             buffer.append(data.constData(), got);
             if (bool *has_told = d->readyReadPointer())
                 *has_told = true;
-            emit q->readyRead();
-            emit q->channelReadyRead(0);
+            Q_EMIT q->readyRead();
+            Q_EMIT q->channelReadyRead(0);
         }
     }
 

@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index bd3ecd5..3a2a738 100644
+index bd3ecd5..2dd0a28 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -36,334 +36,10 @@ include(KDEGitCommitHooks)
@@ -340,7 +340,7 @@ index bd3ecd5..3a2a738 100644
 +# The rest is a package of its own, and this is only the window with the emojis.
 +find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS DBus Quick Widgets)
 +find_package(Qt6GuiPrivate REQUIRED NO_MODULE)
-+find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS Config CoreAddons Crash DBusAddons I18n WindowSystem)
++find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS Config CoreAddons Crash DBusAddons GuiAddons I18n WindowSystem)
 +file(WRITE ${CMAKE_BINARY_DIR}/config-workspace.h "#define WORKSPACE_VERSION_STRING \"${PROJECT_VERSION}\"\n")
 +include_directories(${CMAKE_BINARY_DIR})
 +add_subdirectory(emojier/app)

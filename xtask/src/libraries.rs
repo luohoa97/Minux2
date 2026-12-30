@@ -294,9 +294,9 @@ pub fn add(sysroot: &Path) -> Result<()> {
                 "config/generated",
             ]
             .iter()
-            .chain(&["source", "config"])
+            .chain(&["source", "config", "include"])
             .find_map(|start| Path::new(directory).strip_prefix(start).ok())
-            .ok_or("headers are in source or config")?;
+            .ok_or("headers are in source, config or include")?;
             let from = root().join("user").join(this.name).join(directory);
             copy_headers(&from, &headers.join(inside), patterns)?;
         }

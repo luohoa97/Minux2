@@ -1,3 +1,24 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1d37404..31d26b4 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -34,6 +34,7 @@ find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS
+ 
+ find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS
+     I18n
++    GuiAddons
+     XmlGui
+     DBusAddons
+     IconThemes
+@@ -93,7 +94,7 @@ set(kmenuedit_KDEINIT_SRCS main.cpp ${kmenueditcommon_STAT_SRCS})
+ add_executable( kmenuedit ${kmenuedit_KDEINIT_SRCS})
+ target_compile_definitions(kmenuedit PRIVATE -DPROJECT_VERSION="${PROJECT_VERSION}")
+ 
+-target_link_libraries(kmenuedit
++target_link_libraries(kmenuedit PRIVATE
+     Qt::DBus
+     Qt::Xml
+     KF6::DBusAddons
 diff --git a/main.cpp b/main.cpp
 index 8c56171..749c2e0 100644
 --- a/main.cpp

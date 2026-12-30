@@ -27,6 +27,7 @@ argument caller ps2
 prompts ask-permission
 allow plasmashell 7
 allow krunner 1
+allow ksplash 1
 frames 40000
 urgency high
 use files files
@@ -164,8 +165,46 @@ directory ~/.config/plasma write
 directory ~/.cache/plasma write
 directory ~/.local/plasma write
 directory /var/tmp write
-bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel
+bus own org.kde.plasmashell, talk org.kde.KSplash, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.KWin, talk org.kde.KWin.*, talk org.kde.kglobalaccel
 keep running
+
+# Covers the screen until Plasma says that the desktop is there, or for 30 seconds. Nothing waits
+# for it, so without it, people only see how the desktop appears.
+service ksplash
+program ksplashqml
+frames 40000
+use compositor compositor
+use bus bus
+use files files
+use memory memory
+user
+env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+# Which splash screen the user picked.
+env XDG_CONFIG_HOME ~/.config/plasma
+env LOG_NAME ksplash
+env QT_LOGGING_RULES kf.svg*.warning=false
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
+window
+space
+memory 256
+pool
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/xdg read
+directory /etc/fonts read
+directory ~/.config/plasma read
+bus own org.kde.KSplash
+keep once
 
 # Searches for programs and places when someone presses Alt and Space. It's a program of its
 # own, as everywhere with KDE.

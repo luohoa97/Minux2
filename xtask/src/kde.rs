@@ -86,6 +86,7 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("konsole", KONSOLE),
     ("knewstuff-dialog6", "knewstuff-dialog"),
     ("krunner", "krunner"),
+    ("ksplashqml", "ksplash"),
     ("kwin_wayland", "kwin"),
     ("plasma-emojier", "plasma-emojier"),
     ("kmenuedit", "kmenuedit"),
@@ -243,7 +244,7 @@ pub fn parts() -> Result<Parts> {
     Ok(Parts {
         usr,
         etc,
-        programs: ["kwin_wayland", "plasmashell", "krunner"]
+        programs: ["kwin_wayland", "plasmashell", "krunner", "ksplashqml"]
             .into_iter()
             .map(strip)
             .collect::<Result<_>>()?,

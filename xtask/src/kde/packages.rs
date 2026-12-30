@@ -533,6 +533,7 @@ pub const PACKAGES: &[Package] = &[
              ksplash;\
              startkde;\
              kcms;\
+             runners/baloo;\
              runners/bookmarks;\
              runners/recentdocuments;\
              runners/shell;\
@@ -661,6 +662,27 @@ pub const PACKAGES: &[Package] = &[
              qml/org/kde/plasma/components/*;\
              qml/org/kde/plasma/core/*;\
              qml/org/kde/plasma/extras/*",
+        ],
+    },
+    Package {
+        name: "ksplash",
+        path: "pool/universe/p/plasma-workspace/plasma-workspace_6.7.5.orig.tar.xz",
+        sha256: "94ab21e2243b7876f65c315f1e545081c6437f5bd0a041ca4fb6c2533ae874c9",
+        settings: &[
+            "MINUX_PROGRAMS=ksplashqml",
+            "MINUX_QML=ON",
+            "MINUX_PLUGINS=\
+             plugins/platforms/libqwayland;\
+             plugins/wayland-shell-integration/liblayer-shell;\
+             plugins/platforminputcontexts/libcompose*;\
+             plugins/imageformats/*;\
+             plugins/kf6/kirigami/*;\
+             plugins/kf6/kwindowsystem/*;\
+             plugins/kf6/packagestructure/*;\
+             plugins/platformthemes/libKDE*;\
+             qml/QtQml/*;\
+             qml/QtQuick/*;\
+             qml/org/kde/kirigami/*",
         ],
     },
     Package {
