@@ -16,7 +16,7 @@ use files_core::{
     server::{Client, Server},
     tree::{NUMBER_BITS, Node},
 };
-use homes::{Container, ENDING, KEY, Key, file::File};
+use homes::{BLOCKS, Container, ENDING, KEY, Key, SIZE, file::File};
 use linked_list_allocator::LockedHeap;
 use rt::{
     Endpoint, accounts, clock, date_at_boot,
@@ -37,6 +37,10 @@ const BUFFER: u64 = 0x51_0000_0000;
 
 /// Only reading the header of the container needs more than a little of this.
 const ROOM: usize = 256 * 1024;
+
+/// How long a home from an older version may take to get larger at a login, in milliseconds. Init
+/// waits for ten seconds before it thinks that this is stuck.
+const GROW_WITHIN: u64 = 4000;
 
 #[global_allocator]
 static ALLOCATOR: LockedHeap = LockedHeap::empty();
@@ -74,10 +78,14 @@ pub fn open(
     let rights = flags::READ | flags::WRITE;
     let opened = files.open(directory, path, rights);
     let file = opened.map_err(|error| failed(&error))?;
-    let size = files
+    let mut size = files
         .status(file, b"")
         .map_err(|error| failed(&error))?
         .size;
+    // Zeros at the end take no room. A home that already had this size once stays as it is.
+    if size < SIZE && files.resize(file, SIZE).is_ok() {
+        size = SIZE;
+    }
     let container = Container::open(File { files, open: file }, size, &key);
     let container = container.map_err(|error| failed(&error))?;
     drop(key);
@@ -90,6 +98,18 @@ pub fn open(
     disk.set_start_time(date_at_boot().try_into().unwrap_or(u32::MAX));
     if disk.was_repeated() {
         let _ = LOG.line(format_args!("home: finished what was in the journal"));
+    }
+    let (start, before) = (clock(), disk.blocks());
+    let grown = homes::grow(&mut disk, blocks.min(BLOCKS), || {
+        clock() - start < GROW_WITHIN
+    });
+    if let Err(why) = grown {
+        // It's as good as before.
+        let _ = LOG.line(format_args!("home: it can't get larger now: {why:?}"));
+    }
+    if disk.blocks() != before {
+        let size = disk.blocks() / 256;
+        let _ = LOG.line(format_args!("home: it has room for {size} MB now"));
     }
     // The upper half of all numbers, so that no file here has the same as one of the main
     // service.

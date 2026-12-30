@@ -23,7 +23,7 @@ mod space;
 
 pub use cache::Slot;
 pub use directory::Entry;
-pub use format::{Label, format, tables};
+pub use format::{INODES, Label, format, tables};
 
 use cache::{Cache, Kind, Order};
 use journal::Journal;
@@ -46,8 +46,9 @@ pub const MAX_SIZE: u64 = 1 << 40;
 
 /// How many bits a block of one of the maps has.
 const BITS: u32 = BLOCK as u32 * 8;
-/// So that a change to all of the maps fits in the cache. That's 6 GiB.
-pub const MAX_GROUPS: u32 = 48;
+/// So that a change to all of the maps fits in a cache of 256 blocks. That's 10 GiB. Versions of
+/// Minux from 2026 can't open a disk with more than 48, which is 6 GiB.
+pub const MAX_GROUPS: u32 = 80;
 
 const INODES_START: u32 = 1;
 const DIRECT: usize = 12;

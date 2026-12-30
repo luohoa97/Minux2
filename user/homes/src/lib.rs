@@ -38,11 +38,21 @@ pub use luks::{
 pub const PLACE: &str = "/var/lib/homes";
 pub const ENDING: &str = ".luks";
 
-/// How many blocks a new home can have, which is 256 MB like the disk.
-pub const BLOCKS: u32 = 65536;
+/// How many blocks a new home can have, which is 6 GB like the disk. Older ones have 256 MB until
+/// their user logs in.
+pub const BLOCKS: u32 = 48 << 15;
 
 /// How large the file must be for that.
-pub const SIZE: u64 = CONTENTS + BLOCKS as u64 * BLOCK as u64;
+pub const SIZE: u64 = size(BLOCKS);
+
+/// How large the file must be for so many blocks.
+pub const fn size(blocks: u32) -> u64 {
+    CONTENTS + blocks as u64 * BLOCK as u64
+}
+
+/// How many files fit in each 128 MB of a new home. Fewer than usual, because the room for them
+/// can't stay empty here: it's encrypted zeros. This way it's 13 MB and not 97.
+const INODES: u32 = 1024;
 
 /// How many blocks get their room at once.
 const PART: u32 = 16;
@@ -147,10 +157,11 @@ impl<S: Storage> Disk for Container<S> {
     }
 }
 
-/// Makes a new, empty home. The storage must be a new file of [`SIZE`] bytes that are all
-/// zeros. If this fails, remove it.
+/// Makes a new, empty home. The storage must be a new file of [`size`] bytes for so
+/// many blocks, all zeros. If this fails, remove it.
 pub fn create(
     storage: &mut impl Storage,
+    blocks: u32,
     password: &[u8],
     cost: Cost,
     help: Option<Help>,
@@ -158,8 +169,8 @@ pub fn create(
     random: Random,
 ) -> Result<Key, Problem> {
     let key = luks::create(storage, password, cost, help, random)?;
-    let mut disk = Container::open(Borrowed(storage), SIZE, &key)?;
-    for tables in ext2::tables(BLOCKS) {
+    let mut disk = Container::open(Borrowed(storage), size(blocks), &key)?;
+    for tables in ext2::tables(blocks, INODES) {
         for part in tables.start / PART..tables.end.div_ceil(PART) {
             disk.prepare_part(part)?;
         }
@@ -173,20 +184,41 @@ pub fn create(
         name: "home",
         id,
         time,
+        inodes: INODES,
     };
-    ext2::format(&mut disk, BLOCKS, &label).map_err(|Broken| Problem::Broken)?;
+    ext2::format(&mut disk, blocks, &label).map_err(|Broken| Problem::Broken)?;
     let mut slots = Vec::new();
     slots
         .try_reserve_exact(SLOTS)
         .map_err(|_| Problem::NoMemory)?;
     slots.resize(SLOTS, Slot::EMPTY);
-    let mut files = Ext2::open(disk, BLOCKS, &mut slots).map_err(why)?;
+    let mut files = Ext2::open(disk, blocks, &mut slots).map_err(why)?;
     files.add_journal().map_err(why)?;
     files.settle(0).map_err(why)?;
     Ok(key)
 }
 
 const SLOTS: usize = 96;
+
+/// How much a home grows at once.
+const STEP: u32 = 1 << 15;
+
+/// Gives a home from an older version of Minux as much room as new ones have, as long as
+/// `go_on` says so. It works after every step, and the next login can go on from there.
+/// Returns whether it has all of it now.
+pub fn grow(
+    files: &mut Ext2<impl Disk>,
+    blocks: u32,
+    mut go_on: impl FnMut() -> bool,
+) -> Result<bool, ext2::Problem> {
+    while files.blocks() < blocks {
+        if !go_on() {
+            return Ok(false);
+        }
+        files.grow((files.blocks() + STEP).min(blocks))?;
+    }
+    Ok(true)
+}
 
 fn why(problem: ext2::Problem) -> Problem {
     match problem {

@@ -40,6 +40,7 @@ fn disk_with(files: &[&[u8]]) -> (Fake, Vec<File>) {
         name: LABEL,
         id: [7; 16],
         time: 0,
+        inodes: ext2::INODES,
     };
     ext2::format(&mut disk, BLOCKS, &label).unwrap();
     let mut fs = open(&disk);
