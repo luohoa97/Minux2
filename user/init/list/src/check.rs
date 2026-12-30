@@ -74,7 +74,9 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
             {
                 return Err("a service has files of the user, but doesn't work for them");
             }
-            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::HomeKey if !has(ACCOUNTS) => {
+            Extra::Accounts | Extra::LogIn | Extra::Confirm | Extra::LogOut | Extra::HomeKey
+                if !has(ACCOUNTS) =>
+            {
                 return Err("a service has to do with accounts, but doesn't use them");
             }
             Extra::HomeKey => {
@@ -101,7 +103,7 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
             Extra::Sound if !has(SOUND) => {
                 return Err("a service may play sound, but doesn't use the sound service");
             }
-            Extra::Picker | Extra::AskForFiles if !has(PICKER) => {
+            Extra::Picker | Extra::AskForFiles | Extra::AskForOthers if !has(PICKER) => {
                 return Err("a service has to do with the picker, but doesn't use it");
             }
             Extra::Bus(_) if !has(BUS) => {

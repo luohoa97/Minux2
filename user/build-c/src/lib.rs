@@ -2,9 +2,10 @@
 //! scripts.
 
 pub mod clang;
-mod record;
+pub mod headers;
+pub mod record;
 
-use record::Record;
+use record::{Headers, Record};
 use std::{
     collections::BTreeSet,
     env, fs,
@@ -149,11 +150,12 @@ impl Library {
             let object = out.join(format!("{stem}-{}.o", record.id()));
             objects.push((object, &compiler.command, record, arguments));
         }
+        let libc = Headers::new(headers(), out.join("headers"));
         let headers = Mutex::new(BTreeSet::new());
         let compile =
             |(object, compiler, record, arguments): &(PathBuf, &PathBuf, Record, Vec<_>)| {
-                let used = record.up_to_date(object).unwrap_or_else(|| {
-                    record.compile(object, |list| {
+                let used = record.up_to_date(object, &libc).unwrap_or_else(|| {
+                    record.compile(object, &libc, |list| {
                         let mut command = Command::new(compiler);
                         command.args(arguments).arg("-o").arg(object);
                         let status = command.arg("-MD").arg("-MF").arg(list).status();
@@ -230,8 +232,20 @@ impl Compiler {
         let own = output(name, &command, &["-print-file-name=include"]).stdout;
         let own = String::from_utf8(own).unwrap();
         let version = output(name, &command, &["--version"]).stdout;
+        let own = PathBuf::from(own.trim());
+        // The C library's come after all others, so a new one there hides nothing but one of
+        // the compiler.
+        let ours = includes.pop().unwrap();
+        let hides = |name: &PathBuf| ours.join(name.file_name().unwrap()).exists();
+        let mut version = version;
+        for name in record::names(std::slice::from_ref(&own))
+            .iter()
+            .filter(|name| hides(name))
+        {
+            version.extend(path_text(name).bytes());
+        }
         let setup = record::setup(&version, &includes);
-        includes.push(own.trim().into());
+        includes.extend([ours, own]);
         Self {
             command,
             flags,

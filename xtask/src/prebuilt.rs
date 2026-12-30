@@ -14,10 +14,11 @@
 //!
 //! Tools for this computer aren't in there: only building needs them.
 
-mod headers;
-
 use crate::{Result, check, clang, entries, fish::output, gtk, kde, keys, lxqt, qt, root};
-use build_c::clang::{LLVM_VERSION, RELEASE, VARIABLE, tool};
+use build_c::{
+    clang::{LLVM_VERSION, RELEASE, VARIABLE, tool},
+    headers,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use signed::{About, Statement};
@@ -37,7 +38,8 @@ const TAG: &str = "prebuilt";
 /// gives it to the workflow on `main`.
 const KEY: &str = include_str!("../prebuilt.pub");
 
-/// Set this to build everything here.
+/// Set this to build everything here, or to `never` for an error if there is no finished
+/// build.
 const COMPILE: &str = "MINUX_COMPILE";
 
 /// Set this to a directory that gets a copy of every download.
@@ -176,7 +178,8 @@ pub fn group(name: &str) -> Result<&'static Group> {
 pub fn get(group: &Group, build: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
     // Another compiler makes something else.
     let is_set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
-    if is_set(COMPILE) || is_set(VARIABLE) || KEY.trim().is_empty() {
+    let never = env::var_os(COMPILE).is_some_and(|value| value == "never");
+    if (is_set(COMPILE) && !never) || is_set(VARIABLE) || KEY.trim().is_empty() {
         return build();
     }
     let sysroot = qt::sysroot()?;
@@ -200,14 +203,35 @@ pub fn get(group: &Group, build: impl FnOnce() -> Result<PathBuf>) -> Result<Pat
             return Ok(place);
         }
     }
+    if never {
+        return Err(format!("there is no finished build of {}", group.title).into());
+    }
     println!(
-        "There is no finished build of {} for these sources, so it gets compiled here. \
-         GitHub makes one after each merge, which can take two hours. Stop this with Ctrl-C \
-         if you'd rather wait: \
-         https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml",
-        group.title
+        "There is no finished build of {} for these sources yet, so it gets compiled here, \
+         which can take more than an hour. {} You can stop this with Ctrl-C and wait for \
+         that: https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml\n\
+         `cargo xtask run {} --no-build` starts what you built last, right now.",
+        group.title,
+        if is_github_building() {
+            "GitHub is making finished builds at the moment."
+        } else {
+            "GitHub makes one after each merge into main."
+        },
+        group.name
     );
     build()
+}
+
+/// Whether GitHub makes builds right now. If it doesn't say so soon, it doesn't matter.
+fn is_github_building() -> bool {
+    let address = "https://api.github.com/repos/luohoa97/Minux2/actions/workflows/\
+                   prebuilt.yml/runs?branch=main&status=in_progress&per_page=1";
+    let mut curl = Command::new("curl");
+    let answer = output(curl.args(["-fsSL", "--max-time", "5", address]));
+    answer
+        .ok()
+        .and_then(|answer| serde_json::from_str::<serde_json::Value>(&answer).ok())
+        .is_some_and(|answer| answer["total_count"].as_u64() > Some(0))
 }
 
 /// A build that was made from the same as what is here, except for the headers of the C
@@ -642,10 +666,26 @@ const SYSROOT: &str = "target/qt/sysroot";
 /// Changes the linker's arguments so that they fit any place.
 fn arguments(text: &str, here: &Path) -> Result<String> {
     let here = here.to_str().ok_or("the path isn't UTF-8")?;
-    let text = text
-        .replace(&format!("{here}/{SYSROOT}"), "sysroot")
-        .replace(&format!("{here}/"), "objects/");
-    let lines = text.lines().filter(|line| !line.starts_with("--chroot"));
+    let here = format!("{here}/");
+    let mut result = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(&here) {
+        let (before, after) = rest.split_at(at);
+        result.push_str(before);
+        rest = &after[here.len()..];
+        // CMake puts the whole path of some sources into the name of the object file. That
+        // file still has this name in the archive.
+        if before.ends_with('/') {
+            result.push_str(&here);
+        } else if let Some(after) = rest.strip_prefix(SYSROOT) {
+            result.push_str("sysroot");
+            rest = after;
+        } else {
+            result.push_str("objects/");
+        }
+    }
+    result.push_str(rest);
+    let lines = result.lines().filter(|line| !line.starts_with("--chroot"));
     Ok(lines.map(|line| format!("{line}\n")).collect())
 }
 
@@ -723,8 +763,10 @@ mod tests {
     #[test]
     fn arguments_fit_any_place() {
         let text = "--chroot .\n-T home/me/minux/target/qt/sysroot/lib/minux.ld\n\
-            home/me/minux/target/qt/1/a.o\n-lc\n";
-        let expected = "-T sysroot/lib/minux.ld\nobjects/target/qt/1/a.o\n-lc\n";
+            home/me/minux/target/qt/1/a.o\n\
+            home/me/minux/target/qt/1/a.dir/home/me/minux/user/b.cpp.o\n-lc\n";
+        let expected = "-T sysroot/lib/minux.ld\nobjects/target/qt/1/a.o\n\
+            objects/target/qt/1/a.dir/home/me/minux/user/b.cpp.o\n-lc\n";
         assert_eq!(
             arguments(text, Path::new("home/me/minux")).unwrap(),
             expected

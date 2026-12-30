@@ -78,6 +78,37 @@ impl<'a> Reader<'a> {
         })
     }
 
+    pub fn u64(&mut self) -> Result<u64> {
+        self.align(8)?;
+        let bytes = self.take(8)?.try_into().map_err(|_| Invalid)?;
+        Ok(match self.is_big {
+            true => u64::from_be_bytes(bytes),
+            false => u64::from_le_bytes(bytes),
+        })
+    }
+
+    /// Reads an array of bytes.
+    pub fn bytes(&mut self) -> Result<&'a [u8]> {
+        let length = self.u32()? as usize;
+        self.take(length)
+    }
+
+    /// Reads a dictionary with the type `a{sv}`. Calls `f` with each key, the type of its value
+    /// and a reader for that, which it can also leave alone.
+    pub fn dictionary(&mut self, mut f: impl FnMut(&'a str, &'a str, Self)) -> Result<()> {
+        let length = self.u32()? as usize;
+        self.align(8)?;
+        let end = self.at.checked_add(length).ok_or(Invalid)?;
+        while self.at < end {
+            self.align(8)?;
+            let key = self.string()?;
+            let kind = self.signature()?;
+            f(key, kind, Self { ..*self });
+            self.skip(kind, 0)?;
+        }
+        check(self.at == end)
+    }
+
     fn text(&mut self, length: usize) -> Result<&'a str> {
         let text = str::from_utf8(self.take(length)?).map_err(|_| Invalid)?;
         check(self.u8()? == 0 && !text.contains('\0'))?;
@@ -147,7 +178,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn alignment(kind: u8) -> usize {
+pub(crate) fn alignment(kind: u8) -> usize {
     match kind {
         b'n' | b'q' => 2,
         b'i' | b'u' | b'b' | b's' | b'o' | b'a' => 4,
@@ -231,6 +262,14 @@ pub fn is_well_known(name: &str) -> bool {
 fn is_bus_name(name: &str) -> bool {
     let is_unique = |rest: &str| rest.contains('.') && rest.split('.').all(|p| is_word(p, "-"));
     is_well_known(name) || name.len() <= MAX_NAME && name.strip_prefix(':').is_some_and(is_unique)
+}
+
+/// What a dictionary that goes out can have in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Value<'a> {
+    Number(u32),
+    Long(u64),
+    Strings(&'a [&'a str]),
 }
 
 /// A message without what only its bytes need.
@@ -448,6 +487,14 @@ impl Message {
         self
     }
 
+    pub fn with_path(mut self, path: &str) -> Self {
+        let mut to = self.writer();
+        to.string(path);
+        self.body = to.bytes;
+        self.signature.push('o');
+        self
+    }
+
     pub fn with_number(mut self, number: u32) -> Self {
         let mut to = self.writer();
         to.u32(number);
@@ -466,19 +513,37 @@ impl Message {
     /// Adds an array of strings.
     pub fn with_list(mut self, strings: &[&str]) -> Self {
         let mut to = self.writer();
-        to.u32(0);
-        let start = to.bytes.len();
-        for string in strings {
-            to.string(string);
-        }
-        let length = to.number((to.bytes.len() - start) as u32);
-        to.bytes[start - 4..start].copy_from_slice(&length);
+        to.list(strings);
         self.body = to.bytes;
         self.signature.push_str("as");
         self
     }
 
-    fn writer(&mut self) -> Writer {
+    /// Adds a value with its type.
+    pub fn with_variant(mut self, value: Value) -> Self {
+        let mut to = self.writer();
+        to.variant(value);
+        self.body = to.bytes;
+        self.signature.push('v');
+        self
+    }
+
+    /// Adds a dictionary with the type `a{sv}`.
+    pub fn with_dictionary(mut self, entries: &[(&str, Value)]) -> Self {
+        let mut to = self.writer();
+        to.array(8, |to| {
+            for (key, value) in entries {
+                to.align(8);
+                to.string(key);
+                to.variant(*value);
+            }
+        });
+        self.body = to.bytes;
+        self.signature.push_str("a{sv}");
+        self
+    }
+
+    pub(crate) fn writer(&mut self) -> Writer {
         Writer {
             bytes: core::mem::take(&mut self.body),
             is_big: self.is_big,
@@ -486,13 +551,13 @@ impl Message {
     }
 }
 
-struct Writer {
-    bytes: Vec<u8>,
+pub(crate) struct Writer {
+    pub(crate) bytes: Vec<u8>,
     is_big: bool,
 }
 
 impl Writer {
-    fn align(&mut self, to: usize) {
+    pub(crate) fn align(&mut self, to: usize) {
         self.bytes.resize(self.bytes.len().next_multiple_of(to), 0);
     }
 
@@ -503,14 +568,58 @@ impl Writer {
         }
     }
 
-    fn u32(&mut self, number: u32) {
+    pub(crate) fn u32(&mut self, number: u32) {
         self.align(4);
         self.bytes.extend(self.number(number));
     }
 
-    fn string(&mut self, text: &str) {
+    pub(crate) fn u64(&mut self, number: u64) {
+        self.align(8);
+        self.bytes.extend(match self.is_big {
+            true => number.to_be_bytes(),
+            false => number.to_le_bytes(),
+        });
+    }
+
+    pub(crate) fn signature(&mut self, signature: &str) {
+        self.bytes.push(signature.len() as u8);
+        self.bytes.extend(signature.bytes());
+        self.bytes.push(0);
+    }
+
+    /// Writes how long the values are that `fill` writes. The gap before the first one
+    /// doesn't count.
+    pub(crate) fn array(&mut self, alignment: usize, fill: impl FnOnce(&mut Self)) {
+        self.u32(0);
+        let place = self.bytes.len() - 4;
+        self.align(alignment);
+        let start = self.bytes.len();
+        fill(self);
+        let length = self.number((self.bytes.len() - start) as u32);
+        self.bytes[place..place + 4].copy_from_slice(&length);
+    }
+
+    pub(crate) fn string(&mut self, text: &str) {
         self.u32(text.len() as u32);
         self.bytes.extend(text.bytes());
         self.bytes.push(0);
+    }
+
+    fn list(&mut self, strings: &[&str]) {
+        self.array(4, |to| strings.iter().for_each(|string| to.string(string)));
+    }
+
+    fn variant(&mut self, value: Value) {
+        let kind = match value {
+            Value::Number(_) => "u",
+            Value::Long(_) => "t",
+            Value::Strings(_) => "as",
+        };
+        self.signature(kind);
+        match value {
+            Value::Number(number) => self.u32(number),
+            Value::Long(number) => self.u64(number),
+            Value::Strings(strings) => self.list(strings),
+        }
     }
 }
