@@ -798,6 +798,15 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        name: "c-own-guard",
+        options: "exit argument=62",
+        output: &[
+            "the protected variable is next",
+            "init: ctests finished: Exited(139)",
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "memory-pool",
         options: "exit argument=41",
         output: &[
