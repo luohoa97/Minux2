@@ -6,7 +6,7 @@ use crate::{
     gpu,
     lock::hold,
     posix::Time,
-    processes, service,
+    proc, processes, service,
     system::user_number,
 };
 use abi::rights;
@@ -57,12 +57,14 @@ fn stat_of(open: &Open) -> Result<Stat, Failure> {
             let status = service::with(|files| files.status(file.0, b""))?;
             return Ok(stat_of_status(status, &open.name.unwrap_or(Name::TOP)));
         }
-        What::Terminal | What::Null | What::Random | What::Master(_) => (CHARACTERS, 0),
+        What::Terminal => return Ok(stat_of_terminal()),
+        What::Null | What::Random | What::Master(_) => (CHARACTERS, 0),
         What::Pipe(_) => (PIPE, 0),
         What::Socket(_) | What::Program(_) | What::Listener | What::Stream(_) | What::Client(_) => {
             (SOCKET, 0)
         }
         What::Memory(memory) => (FILE, memory.size() as u64),
+        What::Report(_) => return Ok(stat_of_report()),
         What::Card(_) => return Ok(stat_of_card()),
         What::Picture(picture) => (FILE, picture.size()),
         // On Linux, those have no kind.
@@ -95,6 +97,20 @@ fn stat_of_card() -> Stat {
         special_device: gpu::DEVICE,
         ..status
     }
+}
+
+/// Its device number is how `ps` finds the terminal of a program.
+fn stat_of_terminal() -> Stat {
+    let status = new_stat(CHARACTERS | 0o666, OWN - 1, 0, 0);
+    Stat {
+        special_device: proc::TERMINAL,
+        ..status
+    }
+}
+
+/// As on Linux, these don't say how long they are.
+fn stat_of_report() -> Stat {
+    new_stat(FILE | 0o444, OWN - 3, 0, 0)
 }
 
 fn stat_of_own(file: usize) -> Stat {
@@ -166,6 +182,11 @@ pub fn status_of(name: &Name) -> Result<Stat, Failure> {
     if gpu::is_card(name) {
         return Ok(stat_of_card());
     }
+    match special(name) {
+        Some(What::Terminal) => return Ok(stat_of_terminal()),
+        Some(What::Report(_)) => return Ok(stat_of_report()),
+        _ => {}
+    }
     if special(name).is_some() {
         return Ok(new_stat(CHARACTERS | 0o666, OWN - 1, 0, 0));
     }
@@ -187,6 +208,9 @@ fn allowed(name: &Name) -> Result<i32, Failure> {
     const R_OK: i32 = 4;
     const W_OK: i32 = 2;
     const X_OK: i32 = 1;
+    if matches!(special(name), Some(What::Report(_))) {
+        return Ok(R_OK);
+    }
     if special(name).is_some() || gpu::is_card(name) {
         return Ok(R_OK | W_OK);
     }

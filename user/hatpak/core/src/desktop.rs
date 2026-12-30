@@ -3,8 +3,19 @@ use alloc::{format, string::String};
 
 /// What a menu shows for an installed program. Only these lines come from its own entry:
 /// others could start something else, or hide or replace another program.
-const KEPT: &[&str] = &["Name", "GenericName", "Comment", "Categories", "Keywords"];
+const KEPT: &[&str] = &[
+    "Name",
+    "GenericName",
+    "Comment",
+    "Categories",
+    "Keywords",
+    MIME_TYPE,
+];
+/// What it can open. People can choose it for that, but installing it doesn't.
+const MIME_TYPE: &str = "MimeType";
 const MAX_VALUE: usize = 200;
+/// Programs for pictures or sound know many types.
+const MAX_TYPES: usize = 4000;
 
 /// Makes the entry from the program's own one, if there is any. `icon` is a path.
 pub fn entry(name: &str, own: &str, icon: Option<&str>) -> String {
@@ -23,7 +34,12 @@ pub fn entry(name: &str, own: &str, icon: Option<&str>) -> String {
         let Some(place) = KEPT.iter().position(|kept| *kept == key) else {
             continue;
         };
-        if has[place] || value.is_empty() || value.len() > MAX_VALUE || !is_text(value) {
+        let most = if key == MIME_TYPE {
+            MAX_TYPES
+        } else {
+            MAX_VALUE
+        };
+        if has[place] || value.is_empty() || value.len() > most || !is_text(value) {
             continue;
         }
         has[place] = true;

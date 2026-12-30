@@ -7,7 +7,7 @@ use rt::screen::Flipper;
 
 use rt::files::HOMES;
 pub use service_list::{Extra, Keep, Service, Use, When, client_badge};
-use service_list::{PERMISSIONS as PERMISSION_SERVICE, prompt_badge};
+use service_list::{PERMISSIONS as PERMISSION_SERVICE, UPDATES, prompt_badge};
 
 const NAMES: &[u8] = include_bytes!(env!("PROGRAM_NAMES"));
 const SERIAL: &[u8] = include_bytes!(env!("PROGRAM_SERIAL"));
@@ -250,16 +250,21 @@ pub const DESKTOP: &[Service] = &[
     INPUT_DRIVER,
     COMPOSITOR,
     TERMINAL_WINDOW,
-    EASTON_FISH,
-    DISK_DRIVER,
-    SECOND_DISK_DRIVER,
+    Service {
+        extras: &with_extra::<13>(&desktop_fish_extras(), CALLS_UPDATES),
+        ..EASTON_FISH
+    },
+    updated_by(DISK_DRIVER, 13),
+    updated_by(SECOND_DISK_DRIVER, 13),
     FILE_SERVICE_ON_DISKS,
     NETWORK_SERVICE,
     CARD_DRIVER,
     SOUND_SERVICE,
     SOUND_CARD_DRIVER,
     MEMORY_SERVICE,
+    UPDATES_SERVICE,
 ];
+const _: () = check_updates(DESKTOP);
 
 /// The same without internet and sound. It ends with fish.
 pub const DESKTOP_ONCE: &[Service] = &[
@@ -777,10 +782,13 @@ const LOGIN_SCREEN: Service = Service {
     ..NAME_SERVER
 };
 
-/// These extras, and the service for accounts.
-const fn with_accounts<const N: usize>(extras: &[Extra<'static>]) -> [Extra<'static>; N] {
+/// These extras and one more.
+const fn with_extra<const N: usize>(
+    extras: &[Extra<'static>],
+    more: Extra<'static>,
+) -> [Extra<'static>; N] {
     assert!(extras.len() + 1 == N);
-    let mut all = [Extra::Accounts; N];
+    let mut all = [more; N];
     let mut i = 0;
     while i < extras.len() {
         all[i] = extras[i];
@@ -789,10 +797,13 @@ const fn with_accounts<const N: usize>(extras: &[Extra<'static>]) -> [Extra<'sta
     all
 }
 
-/// With accounts, for `user` and `logout`.
+/// With accounts, for `user` and `logout`, and with [`UPDATES_SERVICE`], for `system`.
 const ACCOUNTS_FISH: Service = Service {
     uses: uses_terminal!("terminal", "network": "net", "sound": "sound", "picker": "picker", "accounts": "accounts"),
-    extras: &with_accounts::<16>(&weston_fish_extras()),
+    extras: &with_extra::<17>(
+        &with_extra::<16>(&weston_fish_extras(), Extra::Accounts),
+        CALLS_UPDATES,
+    ),
     ..WESTON_FISH
 };
 
@@ -818,7 +829,7 @@ const ACCOUNTS_LAUNCHER: Service = Service {
         let [a, b, c, d, e, f] = *LAUNCHER.uses.first_chunk().unwrap();
         [a, b, c, d, e, f, FROM_ACCOUNTS]
     },
-    extras: &with_accounts::<{ LAUNCHER.extras.len() + 1 }>(LAUNCHER.extras),
+    extras: &with_extra::<{ LAUNCHER.extras.len() + 1 }>(LAUNCHER.extras, Extra::Accounts),
     ..LAUNCHER
 };
 
@@ -846,8 +857,8 @@ pub const WESTON_DESKTOP: &[Service] = &[
         keep: Keep::WhenAsked,
         ..ACCOUNTS_FISH
     },
-    DISK_DRIVER,
-    SECOND_DISK_DRIVER,
+    updated_by(DISK_DRIVER, 28),
+    updated_by(SECOND_DISK_DRIVER, 28),
     FILE_SERVICE_ON_DISKS,
     NETWORK_SERVICE,
     CARD_DRIVER,
@@ -895,7 +906,9 @@ pub const WESTON_DESKTOP: &[Service] = &[
     ACCOUNTS_SERVICE,
     LOGIN_SCREEN,
     HOME_SERVICE,
+    UPDATES_SERVICE,
 ];
+const _: () = check_updates(WESTON_DESKTOP);
 
 /// The same with labwc. A right click opens a menu for terminals.
 pub const LABWC_DESKTOP: &[Service] = &[
@@ -914,8 +927,8 @@ pub const LABWC_DESKTOP: &[Service] = &[
         keep: Keep::WhenAsked,
         ..ACCOUNTS_FISH
     },
-    DISK_DRIVER,
-    SECOND_DISK_DRIVER,
+    updated_by(DISK_DRIVER, 26),
+    updated_by(SECOND_DISK_DRIVER, 26),
     FILE_SERVICE_ON_DISKS,
     NETWORK_SERVICE,
     CARD_DRIVER,
@@ -959,7 +972,9 @@ pub const LABWC_DESKTOP: &[Service] = &[
     ACCOUNTS_SERVICE,
     LOGIN_SCREEN,
     HOME_SERVICE,
+    UPDATES_SERVICE,
 ];
+const _: () = check_updates(LABWC_DESKTOP);
 
 /// The same, but it ends with fish, and has only one.
 pub const ONLINE_WESTON_ONCE: &[Service] = &[
@@ -1223,12 +1238,17 @@ pub const CONSOLE: &[Service] = &[
     NAME_SERVER,
     KEYBOARD_DRIVER,
     TERMINAL_SCREEN,
-    CONSOLE_FISH,
-    DISK_DRIVER,
-    SECOND_DISK_DRIVER,
+    Service {
+        extras: &with_extra::<11>(&fish_extras_offline(), CALLS_UPDATES),
+        ..CONSOLE_FISH
+    },
+    updated_by(DISK_DRIVER, 8),
+    updated_by(SECOND_DISK_DRIVER, 8),
     FILE_SERVICE_ON_DISKS,
     MEMORY_SERVICE,
+    UPDATES_SERVICE,
 ];
+const _: () = check_updates(CONSOLE);
 
 /// The same, but it ends with fish.
 pub const CONSOLE_ONCE: &[Service] = &[
@@ -1490,14 +1510,19 @@ pub const MEMORY_CRASHES: &[Service] = &[
 pub const HEADLESS: &[Service] = &[
     NAME_SERVER,
     TERMINAL_SERIAL,
-    SERIAL_FISH,
+    Service {
+        extras: &with_extra::<12>(&fish_extras(), CALLS_UPDATES),
+        ..SERIAL_FISH
+    },
     NETWORK_SERVICE,
     CARD_DRIVER,
-    DISK_DRIVER,
-    SECOND_DISK_DRIVER,
+    updated_by(DISK_DRIVER, 9),
+    updated_by(SECOND_DISK_DRIVER, 9),
     FILE_SERVICE_ON_DISKS,
     MEMORY_SERVICE,
+    UPDATES_SERVICE,
 ];
+const _: () = check_updates(HEADLESS);
 
 /// Shows what is typed.
 pub const TYPING: &[Service] = &[
@@ -1625,6 +1650,52 @@ const SECOND_DISK_DRIVER: Service = Service {
     ],
     ..DISK_DRIVER
 };
+
+const UPDATES_PROGRAM: &[u8] = include_bytes!(env!("PROGRAM_UPDATES"));
+
+/// Changes which versions of the system there are, if they're signed. It's always the last one
+/// in a list, and only it may change the boot partition, see [`updated_by`].
+const UPDATES_SERVICE: Service = Service {
+    name: UPDATES,
+    file: UPDATES_PROGRAM,
+    frames: 600,
+    urgency: urgency::BACKGROUND,
+    uses: FILE_SERVICE_ON_DISKS.uses,
+    extras: &[
+        Extra::Log,
+        Extra::OwnSpace,
+        Extra::Memory(64),
+        Extra::File("version"),
+    ],
+    // Looking at all of a version takes a while, and it answers nobody then.
+    keep: Keep::Running,
+    ..NAME_SERVER
+};
+
+/// For the command `system`.
+const CALLS_UPDATES: Extra<'static> = Extra::Calls(UPDATES);
+
+/// A driver that lets the service at that place in the list change the boot partition.
+const fn updated_by(driver: Service, place: usize) -> Service {
+    Service {
+        argument: client_badge(place),
+        ..driver
+    }
+}
+
+/// Checks the places for [`updated_by`].
+const fn check_updates(services: &[Service]) {
+    let last = client_badge(services.len() - 1);
+    let mut i = 0;
+    while i < services.len() {
+        if let [b'd', b'i', b's', b'k', ..] = services[i].name.as_bytes() {
+            assert!(services[i].argument == last);
+        }
+        i += 1;
+    }
+    let name = services[services.len() - 1].name.as_bytes();
+    assert!(name.len() == UPDATES.len() && name[0] == UPDATES.as_bytes()[0]);
+}
 
 /// The file service with `/var` on one disk and `/usr` on the other, as far as there are
 /// any. It finds out by itself which is which.

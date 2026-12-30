@@ -28,6 +28,8 @@ pub const LOGIN_SCREEN: u64 = 1 << 62 | 1;
 pub const PROMPT: u64 = 1 << 62 | 2;
 /// That of the service with the encrypted home of the user who is logged in.
 pub const HOME: u64 = 1 << 62 | 3;
+/// That of a program that may only [`LOG_OUT`], see [`TO_LOG_OUT`].
+pub const LOGS_OUT: u64 = 1 << 62 | 4;
 
 /// Adds to a password. The words are up to 32 bytes, the label's upper half says how many,
 /// and [`NEW`] may be set too.
@@ -55,6 +57,10 @@ pub const HOME_KEY: u64 = 7;
 pub const PART: usize = 32;
 /// The key for a home.
 pub const KEY: usize = 64;
+
+/// Returns a capability that can only [`LOG_OUT`], for a program that needs no more. Only who
+/// has one [`FOR_USER`] can ask for that.
+pub const TO_LOG_OUT: u64 = 8;
 
 /// The others are for the user who is logged in. This ends their programs.
 pub const LOG_OUT: u64 = 16;
