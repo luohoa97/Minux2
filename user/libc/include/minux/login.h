@@ -1,0 +1,31 @@
+/* Part of Minux's C library. */
+#pragma once
+
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* For the login screen, which the service for accounts does the work for. These functions fail
+ * with EPERM in all other programs. They can be called from any thread. */
+
+/* Writes the name of a user, by number from 0 on. Returns whether they need a password, or -1
+ * with ENOENT after the last one, or ERANGE if there is no room for the name. */
+int minux_login_user(int number, char *name, size_t size);
+
+/* Whether this is the password of the user. Takes a moment. Returns 0, or -1 with EACCES if it
+ * is wrong, and EAGAIN after too many wrong ones, when even the right one doesn't count for a
+ * while. */
+int minux_login_check(const char *name, const char *password);
+
+/* Logs in the user whose password was right. Init ends the calling program then. */
+int minux_login_enter(void);
+
+/* Turns the computer off, or restarts it. */
+int minux_login_turn_off(void);
+int minux_login_reboot(void);
+
+#ifdef __cplusplus
+}
+#endif

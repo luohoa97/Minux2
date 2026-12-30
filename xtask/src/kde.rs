@@ -1,4 +1,5 @@
-//! KDE for Minux, with the Qt from [`crate::qt`]: Plasma's desktop, and Dolphin.
+//! KDE for Minux, with the Qt from [`crate::qt`]: Plasma's desktop, Dolphin, and SDDM's login
+//! screen.
 //!
 //! The sources are too big for this repository, so they get downloaded. `user/kde/patches`
 //! has what Minux changes in them. Each package gets installed into a directory that looks
@@ -78,7 +79,11 @@ const HOST_SETTINGS: &[&str] = &[
 ];
 
 /// The programs, with the package that each comes from.
-const PROGRAMS: &[(&str, &str)] = &[("plasmashell", "plasma-workspace"), ("dolphin", "dolphin")];
+const PROGRAMS: &[(&str, &str)] = &[
+    ("plasmashell", "plasma-workspace"),
+    ("dolphin", "dolphin"),
+    ("sddm-greeter", "sddm"),
+];
 
 /// What init starts, in place of its own list.
 pub const SERVICES: &str = include_str!("../services/kde");
@@ -95,13 +100,47 @@ const SHARED: &[&str] = &[
     "kio",
     "knotifications6",
     "plasma",
+    "sddm",
     "solid",
 ];
+
+/// What only SDDM needs. Without KDE, its themes have Qt's parts to choose from.
+const FOR_LOGIN: &[&str] = &["qt6-shadertools", "qt6-svg", "qt6-declarative", "sddm"];
+
+/// Builds SDDM's login screen for a desktop that isn't KDE's. Returns the program, and the
+/// files that it reads from `/usr`.
+pub fn login() -> Result<(PathBuf, Vec<Entry>)> {
+    let packages: Vec<_> = PACKAGES
+        .iter()
+        .filter(|package| FOR_LOGIN.contains(&package.name))
+        .collect();
+    let place = build("login", &packages)?;
+    let prefix = place.join("root/usr");
+    let stripped = place.join("sddm-greeter.stripped");
+    qt::strip(&prefix.join("bin/sddm-greeter"), &stripped)?;
+    Ok((stripped, modules(&prefix)?))
+}
+
+/// The modules of QML, without what only the build needs.
+fn modules(prefix: &Path) -> Result<Vec<Entry>> {
+    let mut modules: Vec<_> = ["lib", "lib/qml"]
+        .map(|path| Entry {
+            path: path.to_owned(),
+            contents: None,
+        })
+        .into();
+    let files = below("lib/qml/", entries(&prefix.join("lib/qml"))?);
+    modules.extend(files.into_iter().filter(|entry| {
+        let end = entry.path.rsplit(['.', '/']).next().unwrap_or_default();
+        entry.contents.is_none() || !["a", "o", "qmltypes"].contains(&end)
+    }));
+    Ok(modules)
+}
 
 /// Builds what is missing.
 pub fn parts() -> Result<Parts> {
     let ours = root().join("user/kde");
-    let place = build()?;
+    let place = build("kde", &PACKAGES.iter().collect::<Vec<_>>())?;
     let tree = place.join("root");
     let prefix = tree.join("usr");
     let strip = |name: &'static str| -> Result<_> {
@@ -127,15 +166,7 @@ pub fn parts() -> Result<Parts> {
         name.is_some_and(|name| paths.contains(&format!("{name}.svg")))
     };
     usr.retain(|entry| !is_spare(&entry.path) && !has_twin(&entry.path));
-    let modules = entries(&prefix.join("lib/qml"))?;
-    usr.extend(["lib", "lib/qml"].map(|path| Entry {
-        path: path.to_owned(),
-        contents: None,
-    }));
-    usr.extend(below("lib/qml/", modules).into_iter().filter(|entry| {
-        let end = entry.path.rsplit(['.', '/']).next().unwrap_or_default();
-        entry.contents.is_none() || !["a", "o", "qmltypes"].contains(&end)
-    }));
+    usr.extend(modules(&prefix)?);
     // For KDE, there is only a type of file if it finds one of these by its name. What it
     // knows about them is in Qt.
     usr.extend(mime_types()?);
@@ -154,7 +185,7 @@ pub fn parts() -> Result<Parts> {
     Ok(Parts {
         usr,
         etc,
-        programs: vec![strip("plasmashell")?],
+        programs: vec![strip("plasmashell")?, strip("sddm-greeter")?],
         others: vec![strip("dolphin")?],
     })
 }
@@ -173,16 +204,17 @@ struct Build {
     keys: BTreeMap<&'static str, String>,
 }
 
-/// Builds and installs all packages, and returns the directory with everything.
-fn build() -> Result<PathBuf> {
+/// Builds and installs packages, and returns the directory with everything. `name` is what
+/// this directory is called.
+fn build(name: &str, packages: &[&Package]) -> Result<PathBuf> {
     let tools = qt::tools()?;
     let sources = root().join("target/kde");
     let glue = root().join("user/kde/glue");
     // Beside the Qt that it was built with.
-    let place = tools.qt.with_file_name("kde");
+    let place = tools.qt.with_file_name(name);
     let tree = place.join("root");
     let mut keys = BTreeMap::new();
-    for package in PACKAGES {
+    for package in packages {
         keys.insert(package.name, source(&sources, package)?);
     }
     let all_keys: String = keys.values().map(String::as_str).collect();
@@ -220,6 +252,9 @@ fn build() -> Result<PathBuf> {
     let done = build.place.join("done");
     if fs::read_to_string(&done).is_ok_and(|old| old == state) {
         for (name, package) in PROGRAMS {
+            if !build.keys.contains_key(package) {
+                continue;
+            }
             let directory = build.place.join(package);
             build.tools.forget_old(&directory.join("bin").join(name))?;
             build.tools.install(&directory, &build.tree)?;
@@ -229,21 +264,21 @@ fn build() -> Result<PathBuf> {
 
     build.host_tools()?;
     let find = fs::read_to_string(glue.join("find.cmake"))?;
-    for (number, package) in PACKAGES.iter().enumerate() {
+    for (number, package) in packages.iter().enumerate() {
         println!(
             "Building {} ({} of {})",
             package.name,
             number + 1,
-            PACKAGES.len()
+            packages.len()
         );
         build.package(package, &[], &find)?;
     }
     // This one is in the middle, but its program has to have the parts from all of them.
-    println!("Building Plasma's desktop");
-    for package in PACKAGES
+    let desktop = packages
         .iter()
-        .filter(|package| package.name == "plasma-workspace")
-    {
+        .find(|package| package.name == "plasma-workspace");
+    if let Some(package) = desktop {
+        println!("Building Plasma's desktop");
         build.package(package, SHELL, &[find.as_str(), &all_keys].concat())?;
     }
     fs::write(done, state)?;
@@ -347,6 +382,9 @@ impl Build {
             }
             // The prefix is the whole path already.
             self.tools.install(&build, Path::new(""))?;
+        }
+        if !self.keys.contains_key("kf6-kconfig") {
+            return Ok(());
         }
         let build = self.place.join("host-kde");
         self.start(

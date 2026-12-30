@@ -3,7 +3,7 @@
 //! Each package gets installed into a directory that looks like the root of a system, where
 //! the next one finds it. An image gets what its programs read from there.
 
-use crate::{Distro, Entry, Result, add_missing, built, entries, gtk, programs, qt, root};
+use crate::{Distro, Entry, Result, add_missing, built, entries, gtk, kde, programs, qt, root};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -283,6 +283,9 @@ pub fn parts() -> Result<Parts> {
     // Something to do on it.
     let everyday = programs::parts(&tools, &tree, &ours.join("glue"))?;
     add_missing(&mut usr, &everyday);
+    let (login, modules) = kde::login()?;
+    programs.push(("sddm-greeter", login));
+    add_missing(&mut usr, &modules);
     let list = opened_by(&usr);
     replace(&mut usr, vec![list]);
     Ok(Parts {

@@ -373,20 +373,28 @@ sessions
 keep answering-slowly
 
 service login
-program login
-frames 1600
+program sddm-greeter
+frames 40000
 use compositor compositor
 use files files
 use memory memory
 use accounts accounts
 login-screen
-env XDG_RUNTIME_DIR /var/run
+env PATH /usr/bin
+env LANG C.UTF-8
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env QT_QPA_PLATFORM wayland
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
 log
-directory /usr/share/fonts read
-directory /etc/fonts read
+window
 space
-memory 64
+memory 512
 pool
+directory /usr read
+directory /etc read
 log-in
 power
 keep running

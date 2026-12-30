@@ -314,21 +314,35 @@ endpoint
 sessions
 keep answering-slowly
 
+# SDDM's login screen. It shows the theme from /etc/sddm.conf, and has no files to write to.
 service login
-program login
-frames 1600
+program sddm-greeter
+frames 40000
 use compositor compositor
 use files files
 use memory memory
 use accounts accounts
 login-screen
-env XDG_RUNTIME_DIR /var/run
+env PATH /usr/bin
+env LANG C.UTF-8
+env XDG_CURRENT_DESKTOP KDE
+env KDE_FULL_SESSION true
+env KDE_SESSION_VERSION 6
+env XDG_SESSION_TYPE wayland
+env XDG_CONFIG_DIRS /etc/xdg
+env XDG_DATA_DIRS /usr/share
+env QT_LOGGING_RULES kf.svg*.warning=false
+env QT_QPA_PLATFORM wayland
+env QT_QPA_PLATFORMTHEME kde
+env QT_QUICK_BACKEND software
+env QML_IMPORT_PATH /usr/lib/qml
 log
-directory /usr/share/fonts read
-directory /etc/fonts read
+window
 space
-memory 64
+memory 512
 pool
+directory /usr read
+directory /etc read
 log-in
 power
 keep running

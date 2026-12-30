@@ -6,6 +6,8 @@
 pub const COMPOSITOR: &str = "compositor";
 /// The shell's own terminal. See [`crate::terminal`].
 pub const CONSOLE: &str = "console";
+/// The kernel's log. See [`crate::Log`].
+pub const LOG: &str = "log";
 /// The program's own address space.
 pub const SPACE: &str = "space";
 /// A small region of untyped memory.

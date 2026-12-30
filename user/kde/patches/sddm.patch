@@ -1,0 +1,625 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1b5f54a..8807608 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,6 +1,6 @@
+ cmake_minimum_required(VERSION 3.5)
+ 
+-project(SDDM)
++project(SDDM CXX)
+ 
+ set(CMAKE_INCLUDE_CURRENT_DIR ON)
+ set(CMAKE_AUTOMOC ON)
+@@ -61,18 +61,6 @@ include(FeatureSummary)
+ # PKG-CONFIG
+ find_package(PkgConfig)
+ 
+-# PAM
+-find_package(PAM REQUIRED)
+-
+-# XAU
+-pkg_check_modules(LIBXAU REQUIRED "xau")
+-
+-# XCB
+-find_package(XCB REQUIRED)
+-
+-# XKB
+-find_package(XKB REQUIRED)
+-
+ # Qt
+ if(BUILD_WITH_QT6)
+     set(QT_MAJOR_VERSION 6)
+@@ -82,13 +70,9 @@ else()
+     message(STATUS "Building Qt 5 version")
+ endif()
+ 
+-find_package(Qt${QT_MAJOR_VERSION} 5.15.0 CONFIG REQUIRED Core DBus Gui Qml Quick LinguistTools Test QuickTest)
+-
+-# find qt5 imports dir
+-get_target_property(QMAKE_EXECUTABLE Qt${QT_MAJOR_VERSION}::qmake LOCATION)
+-if(NOT QT_IMPORTS_DIR)
+-    execute_process(COMMAND ${QMAKE_EXECUTABLE} -query QT_INSTALL_QML OUTPUT_VARIABLE QT_IMPORTS_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
+-endif()
++find_package(Qt${QT_MAJOR_VERSION} 5.15.0 CONFIG REQUIRED Core DBus Gui Qml Quick)
++# For the parts of KDE that its themes load.
++find_package(KF6CoreAddons QUIET)
+ 
+ # systemd
+ if(NOT NO_SYSTEMD AND NOT USE_ELOGIND)
+@@ -177,7 +161,7 @@ set(DATA_INSTALL_DIR            "${CMAKE_INSTALL_FULL_DATADIR}/sddm"
+ set(DBUS_CONFIG_DIR             "${CMAKE_INSTALL_FULL_DATADIR}/dbus-1/system.d"       CACHE PATH      "DBus config files directory")
+ set(STATE_DIR                   "${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/sddm"      CACHE PATH      "State directory")
+ set(RUNTIME_DIR                 "${RUNTIME_DIR_DEFAULT}"                            CACHE PATH      "Runtime data storage directory")
+-set(QML_INSTALL_DIR             "${QT_IMPORTS_DIR}"                                 CACHE PATH      "QML component installation directory")
++set(QML_INSTALL_DIR             "${CMAKE_INSTALL_FULL_LIBDIR}/qml"                         CACHE PATH      "QML component installation directory")
+ 
+ set(SESSION_COMMAND             "${DATA_INSTALL_DIR}/scripts/Xsession"              CACHE PATH      "Script to execute when starting the X11 desktop session")
+ set(WAYLAND_SESSION_COMMAND     "${DATA_INSTALL_DIR}/scripts/wayland-session"       CACHE PATH      "Script to execute when starting the Wayland desktop session")
+@@ -224,13 +208,12 @@ if(NOT DEFINED UID_MAX)
+ endif()
+ 
+ # Add subdirectories
+-add_subdirectory(components)
+-add_subdirectory(data)
+-add_subdirectory(services)
+-add_subdirectory(src)
+-
+-enable_testing()
+-add_subdirectory(test)
++# On Minux, init starts the desktop and the service for accounts knows the passwords. So of
++# SDDM, only the greeter is left, with the parts that its themes use.
++configure_file("src/common/Constants.h.in" "src/common/Constants.h" IMMEDIATE @ONLY)
++install(DIRECTORY "components/2.0/" DESTINATION "${QML_INSTALL_DIR}/SddmComponents")
++install(DIRECTORY "components/common/" DESTINATION "${QML_INSTALL_DIR}/SddmComponents")
++add_subdirectory(src/greeter)
+ 
+ # Display feature summary
+ feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
+diff --git a/src/greeter/CMakeLists.txt b/src/greeter/CMakeLists.txt
+index b9159c5..368040e 100644
+--- a/src/greeter/CMakeLists.txt
++++ b/src/greeter/CMakeLists.txt
+@@ -1,18 +1,10 @@
+-if(QT_MAJOR_VERSION EQUAL "5")
+-    # Keep the unversioned name for Qt5. When upgrading SDDM, the old daemon
+-    # might still be running and only know about "sddm-greeter". Keeping the
+-    # previous name around also helps users calling it directly.
+-    set(GREETER_TARGET sddm-greeter)
+-else()
+-    set(GREETER_TARGET sddm-greeter-qt${QT_MAJOR_VERSION})
+-endif()
++set(GREETER_TARGET sddm-greeter)
+ 
+ message(STATUS "Building greeter for Qt ${QT_MAJOR_VERSION} as ${GREETER_TARGET}")
+ 
+ include_directories(
+     "${CMAKE_SOURCE_DIR}/src/common"
+     "${CMAKE_BINARY_DIR}/src/common"
+-    "${LIBXCB_INCLUDE_DIR}"
+ )
+ 
+ set(GREETER_SOURCES
+@@ -20,7 +12,6 @@ set(GREETER_SOURCES
+     ${CMAKE_SOURCE_DIR}/src/common/ConfigReader.cpp
+     ${CMAKE_SOURCE_DIR}/src/common/Session.cpp
+     ${CMAKE_SOURCE_DIR}/src/common/SignalHandler.cpp
+-    ${CMAKE_SOURCE_DIR}/src/common/SocketWriter.cpp
+     ${CMAKE_SOURCE_DIR}/src/common/ThemeConfig.cpp
+     ${CMAKE_SOURCE_DIR}/src/common/ThemeMetadata.cpp
+     GreeterApp.cpp
+@@ -32,7 +23,6 @@ set(GREETER_SOURCES
+     UserModel.cpp
+     waylandkeyboardbackend.cpp
+     waylandkeyboardbackend.h
+-    XcbKeyboardBackend.cpp
+ )
+ 
+ configure_file("theme.qrc" "theme.qrc")
+@@ -42,15 +32,10 @@ qt_add_resources(RESOURCES ${CMAKE_CURRENT_BINARY_DIR}/theme.qrc)
+ 
+ add_executable(${GREETER_TARGET} ${GREETER_SOURCES} ${RESOURCES})
+ target_link_libraries(${GREETER_TARGET}
+-                      Qt${QT_MAJOR_VERSION}::Quick
+-                      ${LIBXCB_LIBRARIES}
+-                      ${LIBXKB_LIBRARIES})
++                      Qt${QT_MAJOR_VERSION}::Quick)
+ 
+ if(JOURNALD_FOUND)
+     target_link_libraries(${GREETER_TARGET} ${JOURNALD_LIBRARIES})
+ endif()
+ 
+-# Translations
+-add_dependencies(${GREETER_TARGET} components-translation themes-translation)
+-
+ install(TARGETS ${GREETER_TARGET} DESTINATION "${CMAKE_INSTALL_BINDIR}")
+diff --git a/src/greeter/GreeterApp.cpp b/src/greeter/GreeterApp.cpp
+index be4f9f0..d8eba97 100644
+--- a/src/greeter/GreeterApp.cpp
++++ b/src/greeter/GreeterApp.cpp
+@@ -243,13 +243,7 @@ namespace SDDM {
+ 
+     void GreeterApp::startup()
+     {
+-        // Connect to the daemon
+-        m_proxy = new GreeterProxy(m_socket);
+-        if (!m_testing && !m_proxy->isConnected()) {
+-            qCritical() << "Cannot connect to the daemon - is it running?";
+-            QCoreApplication::exit(EXIT_FAILURE);
+-            return;
+-        }
++        m_proxy = new GreeterProxy();
+ 
+         // Set numlock upon start
+         if (m_keyboard->enabled()) {
+@@ -271,9 +265,6 @@ namespace SDDM {
+         // Set session model on proxy
+         m_proxy->setSessionModel(m_sessionModel);
+ 
+-        // If the socket ends, bail. There is not much we can do.
+-        connect(m_proxy, &GreeterProxy::socketDisconnected, qGuiApp, &QCoreApplication::quit);
+-
+         // Create views
+         const QList<QScreen *> screens = qGuiApp->primaryScreen()->virtualSiblings();
+         for (QScreen *screen : screens)
+@@ -388,7 +379,12 @@ int main(int argc, char **argv)
+     SDDM::GreeterApp *greeter = new SDDM::GreeterApp();
+     greeter->setTestModeEnabled(parser.isSet(testModeOption));
+     greeter->setSocketName(parser.value(socketOption));
+-    greeter->setThemePath(parser.value(themeOption));
++    // The daemon would say which one is in the settings.
++    QString theme = parser.value(themeOption);
++    const QString current = SDDM::mainConfig.Theme.Current.get();
++    if (theme.isEmpty() && !current.isEmpty())
++        theme = SDDM::mainConfig.Theme.ThemeDir.get() + QLatin1Char('/') + current;
++    greeter->setThemePath(theme);
+     QCoreApplication::postEvent(greeter, new SDDM::StartupEvent());
+ 
+     return app.exec();
+diff --git a/src/greeter/GreeterProxy.cpp b/src/greeter/GreeterProxy.cpp
+index d9a8e68..d819de8 100644
+--- a/src/greeter/GreeterProxy.cpp
++++ b/src/greeter/GreeterProxy.cpp
+@@ -20,39 +20,35 @@
+ 
+ #include "GreeterProxy.h"
+ 
+-#include "Configuration.h"
+-#include "Messages.h"
+-#include "SessionModel.h"
+-#include "SocketWriter.h"
++#include <QDebug>
++#include <QSysInfo>
++#include <QThread>
++#include <QTimer>
+ 
+-#include <QLocalSocket>
++#include <cerrno>
++#include <memory>
++#include <minux/login.h>
+ 
+ namespace SDDM {
++    // There is no daemon on Minux. The service for accounts knows the passwords, and init
++    // starts the desktop, so there's one kind of session.
+     class GreeterProxyPrivate {
+     public:
+-        SessionModel *sessionModel { nullptr };
+-        QLocalSocket *socket { nullptr };
+-        QString hostName;
+-        bool canPowerOff { false };
+-        bool canReboot { false };
+-        bool canSuspend { false };
+-        bool canHibernate { false };
+-        bool canHybridSleep { false };
++        QString hostName { QSysInfo::machineHostName() };
++        QThread *check { nullptr };
+     };
+ 
+-    GreeterProxy::GreeterProxy(const QString &socket, QObject *parent) : QObject(parent), d(new GreeterProxyPrivate()) {
+-        d->socket = new QLocalSocket(this);
+-        // connect signals
+-        connect(d->socket, &QLocalSocket::connected, this, &GreeterProxy::connected);
+-        connect(d->socket, &QLocalSocket::disconnected, this, &GreeterProxy::disconnected);
+-        connect(d->socket, &QLocalSocket::readyRead, this, &GreeterProxy::readyRead);
+-        connect(d->socket, &QLocalSocket::errorOccurred, this, &GreeterProxy::error);
+-
+-        // connect to server
+-        d->socket->connectToServer(socket);
++    GreeterProxy::GreeterProxy(QObject *parent) : QObject(parent), d(new GreeterProxyPrivate()) {
++        // Init says so when it had to end the last login. The theme isn't there yet.
++        if (qEnvironmentVariableIsSet("LOST_HOME"))
++            QTimer::singleShot(0, this, [this] {
++                Q_EMIT informationMessage(tr("Your files couldn't be opened, so you were logged out"));
++            });
+     }
+ 
+     GreeterProxy::~GreeterProxy() {
++        if (d->check)
++            d->check->wait();
+         delete d;
+     }
+ 
+@@ -60,165 +56,74 @@ namespace SDDM {
+         return d->hostName;
+     }
+ 
+-    void GreeterProxy::setSessionModel(SessionModel *model) {
+-        d->sessionModel = model;
++    void GreeterProxy::setSessionModel(SessionModel *) {
+     }
+ 
+     bool GreeterProxy::canPowerOff() const {
+-        return d->canPowerOff;
++        return true;
+     }
+ 
+     bool GreeterProxy::canReboot() const {
+-        return d->canReboot;
++        return true;
+     }
+ 
+     bool GreeterProxy::canSuspend() const {
+-        return d->canSuspend;
++        return false;
+     }
+ 
+     bool GreeterProxy::canHibernate() const {
+-        return d->canHibernate;
++        return false;
+     }
+ 
+     bool GreeterProxy::canHybridSleep() const {
+-        return d->canHybridSleep;
+-    }
+-
+-    bool GreeterProxy::isConnected() const {
+-        return d->socket->state() == QLocalSocket::ConnectedState;
++        return false;
+     }
+ 
+     void GreeterProxy::powerOff() {
+-        SocketWriter(d->socket) << quint32(GreeterMessages::PowerOff);
++        if (minux_login_turn_off())
++            qCritical() << "Can't turn the computer off:" << qt_error_string();
+     }
+ 
+     void GreeterProxy::reboot() {
+-        SocketWriter(d->socket) << quint32(GreeterMessages::Reboot);
++        if (minux_login_reboot())
++            qCritical() << "Can't restart the computer:" << qt_error_string();
+     }
+ 
+     void GreeterProxy::suspend() {
+-        SocketWriter(d->socket) << quint32(GreeterMessages::Suspend);
+     }
+ 
+     void GreeterProxy::hibernate() {
+-        SocketWriter(d->socket) << quint32(GreeterMessages::Hibernate);
+     }
+ 
+     void GreeterProxy::hybridSleep() {
+-        SocketWriter(d->socket) << quint32(GreeterMessages::HybridSleep);
+     }
+ 
+-    void GreeterProxy::login(const QString &user, const QString &password, const int sessionIndex) const {
+-        if (!d->sessionModel) {
+-            // log error
+-            qCritical() << "Session model is not set.";
+-
+-            // return
++    void GreeterProxy::login(const QString &user, const QString &password, const int) {
++        if (d->check)
+             return;
+-        }
+-
+-        // get model index
+-        QModelIndex index = d->sessionModel->index(sessionIndex, 0);
+-
+-        // send command to the daemon
+-        Session::Type type = static_cast<Session::Type>(d->sessionModel->data(index, SessionModel::TypeRole).toInt());
+-        QString name = d->sessionModel->data(index, SessionModel::FileRole).toString();
+-        Session session(type, name);
+-        SocketWriter(d->socket) << quint32(GreeterMessages::Login) << user << password << session;
+-    }
+-
+-    void GreeterProxy::connected() {
+-        // log connection
+-        qDebug() << "Connected to the daemon.";
+-
+-        // send connected message
+-        SocketWriter(d->socket) << quint32(GreeterMessages::Connect);
+-    }
+-
+-    void GreeterProxy::disconnected() {
+-        // log disconnection
+-        qDebug() << "Disconnected from the daemon.";
+-
+-        Q_EMIT socketDisconnected();
+-    }
+-
+-    void GreeterProxy::error() {
+-        qCritical() << "Socket error: " << d->socket->errorString();
+-    }
+-
+-    void GreeterProxy::readyRead() {
+-        // input stream
+-        QDataStream input(d->socket);
+-
+-        while (input.device()->bytesAvailable()) {
+-            // read message
+-            quint32 message;
+-            input >> message;
+-
+-            switch (DaemonMessages(message)) {
+-                case DaemonMessages::Capabilities: {
+-                    // log message
+-                    qDebug() << "Message received from daemon: Capabilities";
+-
+-                    // read capabilities
+-                    quint32 capabilities;
+-                    input >> capabilities;
+-
+-                    // parse capabilities
+-                    d->canPowerOff = capabilities & Capability::PowerOff;
+-                    d->canReboot = capabilities & Capability::Reboot;
+-                    d->canSuspend = capabilities & Capability::Suspend;
+-                    d->canHibernate = capabilities & Capability::Hibernate;
+-                    d->canHybridSleep = capabilities & Capability::HybridSleep;
+-
+-                    // emit signals
+-                    emit canPowerOffChanged(d->canPowerOff);
+-                    emit canRebootChanged(d->canReboot);
+-                    emit canSuspendChanged(d->canSuspend);
+-                    emit canHibernateChanged(d->canHibernate);
+-                    emit canHybridSleepChanged(d->canHybridSleep);
+-                }
+-                break;
+-                case DaemonMessages::HostName: {
+-                    // log message
+-                    qDebug() << "Message received from daemon: HostName";
+-
+-                    // read host name
+-                    input >> d->hostName;
+-
+-                    // emit signal
+-                    emit hostNameChanged(d->hostName);
+-                }
+-                break;
+-                case DaemonMessages::LoginSucceeded: {
+-                    // log message
+-                    qDebug() << "Message received from daemon: LoginSucceeded";
+-
+-                    // emit signal
+-                    emit loginSucceeded();
+-                }
+-                break;
+-                case DaemonMessages::LoginFailed: {
+-                    // log message
+-                    qDebug() << "Message received from daemon: LoginFailed";
+-
+-                    // emit signal
+-                    emit loginFailed();
+-                }
+-                break;
+-                case DaemonMessages::InformationMessage: {
+-                    QString message;
+-                    input >> message;
+-
+-                    qDebug() << "Information Message received from daemon: " << message;
+-                    emit informationMessage(message);
+-                }
+-                break;
+-                default: {
+-                    // log message
+-                    qWarning() << "Unknown message received from daemon.";
+-                }
++        // It takes a moment, and the window has to go on moving.
++        auto result = std::make_shared<int>(0);
++        d->check = QThread::create([user = user.toUtf8(), password = password.toUtf8(), result] {
++            *result = minux_login_check(user.constData(), password.constData()) ? errno : 0;
++        });
++        connect(d->check, &QThread::finished, this, [this, result] {
++            d->check->deleteLater();
++            d->check = nullptr;
++            if (*result == 0) {
++                Q_EMIT loginSucceeded();
++                // Ends this program.
++                if (minux_login_enter() == 0)
++                    return;
++                *result = errno;
+             }
+-        }
++            Q_EMIT loginFailed();
++            if (*result == EAGAIN)
++                Q_EMIT informationMessage(tr("Too many wrong passwords. Try again later."));
++            else if (*result != EACCES)
++                qCritical() << "Can't log in:" << qt_error_string(*result);
++        });
++        d->check->start();
+     }
+ }
++
++#include "moc_GreeterProxy.cpp"
+diff --git a/src/greeter/GreeterProxy.h b/src/greeter/GreeterProxy.h
+index 5ccdbb2..0e5a35b 100644
+--- a/src/greeter/GreeterProxy.h
++++ b/src/greeter/GreeterProxy.h
+@@ -22,8 +22,6 @@
+ 
+ #include <QObject>
+ 
+-class QLocalSocket;
+-
+ namespace SDDM {
+     class SessionModel;
+ 
+@@ -40,7 +38,7 @@ namespace SDDM {
+         Q_PROPERTY(bool     canHybridSleep  READ canHybridSleep NOTIFY canHybridSleepChanged)
+ 
+     public:
+-        explicit GreeterProxy(const QString &socket, QObject *parent = 0);
++        explicit GreeterProxy(QObject *parent = 0);
+         ~GreeterProxy();
+ 
+         const QString &hostName() const;
+@@ -51,8 +49,6 @@ namespace SDDM {
+         bool canHibernate() const;
+         bool canHybridSleep() const;
+ 
+-        bool isConnected() const;
+-
+         void setSessionModel(SessionModel *model);
+ 
+     public slots:
+@@ -62,13 +58,7 @@ namespace SDDM {
+         void hibernate();
+         void hybridSleep();
+ 
+-        void login(const QString &user, const QString &password, const int sessionIndex) const;
+-
+-    private slots:
+-        void connected();
+-        void disconnected();
+-        void readyRead();
+-        void error();
++        void login(const QString &user, const QString &password, const int sessionIndex);
+ 
+     signals:
+         void informationMessage(const QString &message);
+@@ -79,7 +69,6 @@ namespace SDDM {
+         void canHibernateChanged(bool canHibernate);
+         void canHybridSleepChanged(bool canHybridSleep);
+ 
+-        void socketDisconnected();
+         void loginFailed();
+         void loginSucceeded();
+ 
+diff --git a/src/greeter/KeyboardModel.cpp b/src/greeter/KeyboardModel.cpp
+index 6ebfefb..f17c105 100644
+--- a/src/greeter/KeyboardModel.cpp
++++ b/src/greeter/KeyboardModel.cpp
+@@ -23,7 +23,6 @@
+ #include "KeyboardModel.h"
+ #include "KeyboardModel_p.h"
+ #include "waylandkeyboardbackend.h"
+-#include "XcbKeyboardBackend.h"
+ 
+ namespace SDDM {
+     /**********************************************/
+@@ -31,11 +30,7 @@ namespace SDDM {
+     /**********************************************/
+ 
+     KeyboardModel::KeyboardModel() : d(new KeyboardModelPrivate) {
+-        if (QGuiApplication::platformName() == QLatin1String("xcb")) {
+-            m_backend = new XcbKeyboardBackend(d);
+-            m_backend->init();
+-            m_backend->connectEventsDispatcher(this);
+-        } else if (QGuiApplication::platformName().contains(QLatin1String("wayland"))) {
++        if (QGuiApplication::platformName().contains(QLatin1String("wayland"))) {
+             m_backend = new WaylandKeyboardBackend(d);
+             m_backend->init();
+         }
+diff --git a/src/greeter/UserModel.cpp b/src/greeter/UserModel.cpp
+index 7c67222..fb74a75 100644
+--- a/src/greeter/UserModel.cpp
++++ b/src/greeter/UserModel.cpp
+@@ -28,28 +28,21 @@
+ #include <QStringList>
+ 
+ #include <memory>
+-#include <pwd.h>
++#include <minux/login.h>
+ 
+ namespace SDDM {
+     class User {
+     public:
+-        User(const struct passwd *data, const QString icon) :
+-            name(QString::fromLocal8Bit(data->pw_name)),
+-            realName(QString::fromLocal8Bit(data->pw_gecos).split(QLatin1Char(',')).first()),
+-            homeDir(QString::fromLocal8Bit(data->pw_dir)),
+-            uid(data->pw_uid),
+-            gid(data->pw_gid),
+-            // if shadow is used pw_passwd will be 'x' nevertheless, so this
+-            // will always be true
+-            needsPassword(strcmp(data->pw_passwd, "") != 0),
++        User(const char *name, bool needsPassword, const QString &icon) :
++            name(QString::fromUtf8(name)),
++            homeDir(QStringLiteral("/var/home/") + this->name),
++            needsPassword(needsPassword),
+             icon(icon)
+         {}
+ 
+         QString name;
+         QString realName;
+         QString homeDir;
+-        int uid { 0 };
+-        int gid { 0 };
+         bool needsPassword { false };
+         QString icon;
+     };
+@@ -63,7 +56,7 @@ namespace SDDM {
+         bool containsAllUsers { true };
+     };
+ 
+-    UserModel::UserModel(bool needAllUsers, QObject *parent) : QAbstractListModel(parent), d(new UserModelPrivate()) {
++    UserModel::UserModel(bool, QObject *parent) : QAbstractListModel(parent), d(new UserModelPrivate()) {
+         const QString facesDir = mainConfig.Theme.FacesDir.get();
+         const QString themeDir = mainConfig.Theme.ThemeDir.get();
+         const QString currentTheme = mainConfig.Theme.Current.get();
+@@ -72,49 +65,24 @@ namespace SDDM {
+         const QString iconURI = QStringLiteral("file://%1").arg(
+                 QFile::exists(themeDefaultFace) ? themeDefaultFace : defaultFace);
+ 
+-        bool lastUserFound = false;
+-
+-        struct passwd *current_pw;
+-        setpwent();
+-        while ((current_pw = getpwent()) != nullptr) {
+-
+-            // skip entries with uids smaller than minimum uid
+-            if (int(current_pw->pw_uid) < mainConfig.Users.MinimumUid.get())
+-                continue;
++        char name[64];
++        // Only the service for accounts knows who there is.
++        for (int i = 0;; ++i) {
++            const int needsPassword = minux_login_user(i, name, sizeof(name));
++            if (needsPassword < 0)
++                break;
+ 
+-            // skip entries with uids greater than maximum uid
+-            if (int(current_pw->pw_uid) > mainConfig.Users.MaximumUid.get())
+-                continue;
+             // skip entries with user names in the hide users list
+-            if (mainConfig.Users.HideUsers.get().contains(QString::fromLocal8Bit(current_pw->pw_name)))
+-                continue;
+-
+-            // skip entries with shells in the hide shells list
+-            if (mainConfig.Users.HideShells.get().contains(QString::fromLocal8Bit(current_pw->pw_shell)))
++            if (mainConfig.Users.HideUsers.get().contains(QString::fromUtf8(name)))
+                 continue;
+ 
+             // create user
+-            UserPtr user { new User(current_pw, iconURI) };
++            UserPtr user { new User(name, needsPassword, iconURI) };
+ 
+             // add user
+             d->users << user;
+-
+-            if (user->name == lastUser())
+-                lastUserFound = true;
+-
+-            if (!needAllUsers && d->users.count() > mainConfig.Theme.DisableAvatarsThreshold.get()) {
+-                struct passwd *lastUserData;
+-                // If the theme doesn't require that all users are present, try to add the data for lastUser at least
+-                if(!lastUserFound && (lastUserData = getpwnam(qPrintable(lastUser()))))
+-                    d->users << UserPtr(new User(lastUserData, themeDefaultFace));
+-
+-                d->containsAllUsers = false;
+-                break;
+-            }
+         }
+ 
+-        endpwent();
+-
+         // sort users by username
+         std::sort(d->users.begin(), d->users.end(), [&](const UserPtr &u1, const UserPtr &u2) { return u1->name < u2->name; });
+         // Remove duplicates in case we have several sources specified

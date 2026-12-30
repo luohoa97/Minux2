@@ -1223,6 +1223,7 @@ impl Init {
         let new = child.grant(handle, keep, 0)?;
         delete(handle)?;
         let name = match extra {
+            Extra::Log => shell::LOG,
             Extra::OwnSpace => shell::SPACE,
             Extra::Memory(_) => shell::MEMORY,
             Extra::Pool if granted.is_some() => shell::POOL,

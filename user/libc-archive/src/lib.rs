@@ -13,10 +13,10 @@ use minux_libc::{
     processes::share_compositor, terminal::use_terminal, threads,
 };
 use rt::{
-    Endpoint,
+    Endpoint, Log,
     names::look_up,
     service,
-    shell::{COMPOSITOR, CONSOLE, MEMORY, NAMES, NETWORK, SPACE},
+    shell::{COMPOSITOR, CONSOLE, LOG, MEMORY, NAMES, NETWORK, SPACE},
     start::{self, capability},
 };
 
@@ -46,7 +46,7 @@ fn run(_: usize) -> u64 {
 fn start() -> Result<Error, Error> {
     let (space, memory) = (capability(SPACE)?, capability(MEMORY)?);
     // SAFETY: nothing called a C function yet, and there is one thread.
-    unsafe { minux_libc::init_without_constructors(space, memory, |_| {}) }?;
+    unsafe { minux_libc::init_without_constructors(space, memory, print) }?;
     let is_service = capability(NAMES).is_ok();
     let find = |role, own| match is_service {
         true => look_up(role).ok(),
@@ -71,6 +71,19 @@ fn start() -> Result<Error, Error> {
         service::ready()?;
     }
     Ok(threads::run(first_thread, core::ptr::null_mut(), STACK))
+}
+
+/// Services without a terminal can have the log for what they say.
+fn print(text: &[u8]) {
+    let Ok(log) = capability(LOG) else {
+        return;
+    };
+    for line in text.split(|byte| *byte == b'\n') {
+        if !line.is_empty() {
+            let line = str::from_utf8(line).unwrap_or("not UTF-8");
+            let _ = Log(log).line(format_args!("{line}"));
+        }
+    }
 }
 
 /// Init only knows where the user's own directory should be.

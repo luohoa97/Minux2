@@ -79,3 +79,18 @@ index 98d6f81..12a93e0 100644
  
      return resolvedUrl;
  }
+diff --git a/sddm-theme/Main.qml b/sddm-theme/Main.qml
+--- a/sddm-theme/Main.qml
++++ b/sddm-theme/Main.qml
+@@ -519,6 +519,11 @@
+             userListComponent.userList.opacity = 1
+             rejectPasswordAnimation.start()
+         }
++        // Such as too many wrong passwords. It stays until the next try.
++        function onInformationMessage(message) {
++            notificationMessage = message
++            notificationResetTimer.stop()
++        }
+         function onLoginSucceeded() {
+             //note SDDM will kill the greeter at some random point after this
+             //there is no certainty any transition will finish, it depends on the time it

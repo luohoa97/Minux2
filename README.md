@@ -250,7 +250,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## LXQt
 
-`cargo xtask run lxqt` starts LXQt's panel on labwc. The first time, it builds Qt, which takes about 10 minutes, and then LXQt, which takes a few more. What works on labwc works here too, such as Super+Enter for a terminal.
+`cargo xtask run lxqt` starts LXQt's panel on labwc. The first time, it builds Qt, which takes about 10 minutes, then LXQt, which takes a few more, and then the parts of Qt for the [login screen](#users), which it downloads. What works on labwc works here too, such as Super+Enter for a terminal.
 
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
 - Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The file manager, which draws the desktop, may only do the second.
@@ -270,7 +270,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## KDE
 
-`cargo xtask run kde` starts Plasma, KDE's desktop, on labwc: the wallpaper, the panel with its start menu, tray and clock, and [Dolphin](https://apps.kde.org/dolphin/), the file manager. The first time, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
+`cargo xtask run kde` starts Plasma, KDE's desktop, on labwc: the wallpaper, the panel with its start menu, tray and clock, [SDDM's login screen](#users), and [Dolphin](https://apps.kde.org/dolphin/), the file manager. The first time, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
 
 - These are KDE's real programs: Plasma 6.7, Dolphin and KDE's libraries, with small patches. All that a program would load while it runs, such as Plasma's widgets, is in its one file, because Minux loads no libraries later. So no other widgets can be added.
 - Plasma's shell draws on the CPU, like everything here without `--gpu`.
@@ -639,6 +639,8 @@ Services have a fixed amount of memory, which the service list says. Everything 
 
 A new disk has one user, `me`, without a password. As long as that's the only one, Minux starts straight into the desktop. With a password, or a second user, it shows a login screen first. Pick a user with the mouse or the arrow keys, type the password and press Enter.
 
+In KDE and LXQt, that screen is the one of [SDDM](https://github.com/sddm/sddm), with the theme that `/etc/sddm.conf` names: KDE's Breeze, or Lubuntu's for LXQt. Of SDDM, Minux has only the program that draws it. Its themes work unchanged, but instead of PAM, it asks the accounts service. Weston has a small one of our own, because SDDM needs Qt, which takes long to build.
+
 | Command | What it does |
 | --- | --- |
 | `user` | Shows all users |
@@ -655,7 +657,7 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 - After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`, and it starts over when the computer does.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
-- **Homes aren't encrypted yet.** Whoever has `disk.img` can read all of them. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
+- Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
 
 ## Services
 
@@ -744,6 +746,7 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
 - LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). The [file manager](user/lxqt/source/pcmanfm-qt/LICENSE) is under the GPL, version 2 or later, and so is the list of file types in `user/lxqt/files/usr/share/mime/`, from shared-mime-info. It's a program of its own. [libexif](user/lxqt/source/libexif/COPYING) has the LGPL 2.1 or later, and [muParser](user/lxqt/source/muparser/LICENSE), which calculates for the runner, the BSD 2-Clause License.
+- [SDDM](https://github.com/sddm/sddm), which gets downloaded too, is under the GPL, version 2 or later, and so is our change to it. Its parts for themes and [Lubuntu's theme](user/lxqt/files/usr/share/sddm/themes/lubuntu/Main.qml) have the MIT license, and that theme's pictures the GPL, version 2 or later.
 - KDE's packages aren't in this repository. Dolphin and Plasma are under the GPL, mostly version 2 or later, and KDE's libraries mostly under the LGPL 2.1 or later. Each file names its license, and the texts are in the `LICENSES` directory of each package. Our changes in `user/kde/patches/` have the license of the files that they change. The files in `user/kde/glue/interfaces/` and `user/kde/glue/generated/` are from KDE's packages too.
 - Of the [everyday programs](#everyday-programs), FeatherPad, Simsu and Gottet have the GPL 3 or later, qView the GPL 3, SpeedCrunch and qpdfview the GPL, version 2 or later. Poppler, in qpdfview, has the GPL, version 2 or 3, and Hunspell, in FeatherPad, the MPL 1.1, the GPL 2 or the LGPL 2.1, whichever you choose. What we change in them has the same licenses.
 - [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.

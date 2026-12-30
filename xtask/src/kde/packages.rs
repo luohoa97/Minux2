@@ -530,6 +530,37 @@ pub const PACKAGES: &[Package] = &[
              applets/window-list",
         ],
     },
+    Package {
+        name: "sddm",
+        path: "pool/universe/s/sddm/sddm_0.21.0+git20251101.dfa5315.orig.tar.xz",
+        sha256: "1372c95d9c0a918afd26e0173554e5e879931d024aa15c20a44163114ece83d2",
+        settings: &[
+            "NO_SYSTEMD=ON",
+            "UID_MIN=1000",
+            "UID_MAX=65000",
+            "MINUX_PROGRAMS=sddm-greeter",
+            "MINUX_QML=ON",
+            // What its themes use, but nothing that starts programs or opens files.
+            "MINUX_PLUGINS=\
+             plugins/platforms/libqwayland;\
+             plugins/wayland-shell-integration/libxdg-shell;\
+             plugins/platforminputcontexts/libcompose*;\
+             plugins/imageformats/*;\
+             plugins/iconengines/*;\
+             plugins/kiconthemes6/*;\
+             plugins/kf6/kirigami/*;\
+             plugins/kf6/kwindowsystem/*;\
+             plugins/kf6/packagestructure/*;\
+             plugins/platformthemes/libKDE*;\
+             qml/Qt5Compat/*;\
+             qml/QtQml/*;\
+             qml/QtQuick/*;\
+             qml/org/kde/breeze/*;\
+             qml/org/kde/kirigami/*;\
+             qml/org/kde/ksvg/*;\
+             qml/org/kde/plasma/*",
+        ],
+    },
 ];
 
 /// For the second build of `plasma-workspace`, when everything that Plasma loads is there.
