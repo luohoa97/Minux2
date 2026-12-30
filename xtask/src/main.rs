@@ -3591,6 +3591,9 @@ const TESTS: &[Test] = &[
             Serial("https://example.com/false: someone else signed its list than before"),
             Serial("skip\t1\tSkips it\tstart\r\n"),
             Serial("Installed skip 1. Type skip to start it\r\n"),
+            // It doesn't download the same version again, or it would say so in another line.
+            Type("echo lines (count (hatpak install start skip)); hatpak install start skip\r"),
+            Serial("lines 1\r\nskip 1 is installed already\r\n"),
             Type("complete -C 'hatpak install -y start s'; hatpak remote remove start\r"),
             Serial("skip\tSkips it\r\n"),
             Serial("skip gets its updates from there."),
