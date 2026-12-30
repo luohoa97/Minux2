@@ -1,0 +1,445 @@
+diff --git a/cmake/FindQtFFmpeg.cmake b/cmake/FindQtFFmpeg.cmake
+new file mode 100644
+index 0000000..5da0982
+--- /dev/null
++++ b/cmake/FindQtFFmpeg.cmake
+@@ -0,0 +1,8 @@
++# KDE has a FindFFmpeg.cmake too, which knows other targets. Programs with both would get that one.
++foreach(what COMPONENTS REQUIRED QUIETLY)
++    set(FFmpeg_FIND_${what} ${QtFFmpeg_FIND_${what}})
++endforeach()
++set(CMAKE_FIND_PACKAGE_NAME FFmpeg)
++include("${CMAKE_CURRENT_LIST_DIR}/FindFFmpeg.cmake")
++set(CMAKE_FIND_PACKAGE_NAME QtFFmpeg)
++set(QtFFmpeg_FOUND ${FFmpeg_FOUND})
+diff --git a/src/multimedia/CMakeLists.txt b/src/multimedia/CMakeLists.txt
+index f211984..2d43632 100644
+--- a/src/multimedia/CMakeLists.txt
++++ b/src/multimedia/CMakeLists.txt
+@@ -181,6 +181,12 @@ qt_internal_add_docs(Multimedia
+     doc/qtmultimedia.qdocconf
+ )
+ 
++qt_internal_extend_target(Multimedia CONDITION CMAKE_SYSTEM_NAME STREQUAL "Minux"
++    SOURCES
++        minux/qminuxaudiodevices.cpp minux/qminuxaudiodevices_p.h
++        minux/qminuxaudiosink.cpp minux/qminuxaudiosink_p.h
++)
++
+ qt_internal_extend_target(Multimedia CONDITION QT_FEATURE_alsa
+     SOURCES
+         alsa/qalsaaudiodevice.cpp alsa/qalsaaudiodevice_p.h
+diff --git a/src/multimedia/configure.cmake b/src/multimedia/configure.cmake
+index 8757b84..3124165 100644
+--- a/src/multimedia/configure.cmake
++++ b/src/multimedia/configure.cmake
+@@ -70,7 +70,7 @@ if (DEFINED FFMPEG_DIR)
+     set(ffmpeg_required REQUIRED)
+ endif()
+ 
+-qt_find_package(FFmpeg OPTIONAL_COMPONENTS AVCODEC AVFORMAT AVUTIL SWRESAMPLE SWSCALE PROVIDED_TARGETS FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil FFmpeg::swresample FFmpeg::swscale MODULE_NAME multimedia QMAKE_LIB ffmpeg ${ffmpeg_required})
++qt_find_package(QtFFmpeg OPTIONAL_COMPONENTS AVCODEC AVFORMAT AVUTIL SWRESAMPLE SWSCALE PROVIDED_TARGETS FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil FFmpeg::swresample FFmpeg::swscale MODULE_NAME multimedia QMAKE_LIB ffmpeg ${ffmpeg_required})
+ qt_find_package_extend_sbom(
+     TARGETS
+         FFmpeg::avcodec
+@@ -236,8 +236,8 @@ qt_feature("ffmpeg" PRIVATE
+     LABEL "FFmpeg"
+     ENABLE INPUT_ffmpeg STREQUAL 'yes'
+     DISABLE INPUT_ffmpeg STREQUAL 'no'
+-    CONDITION FFmpeg_FOUND
+-              AND (APPLE OR WIN32 OR ANDROID OR QNX OR QT_FEATURE_pulseaudio OR QT_FEATURE_pipewire)
++    CONDITION QtFFmpeg_FOUND
++              AND (APPLE OR WIN32 OR ANDROID OR QNX OR CMAKE_SYSTEM_NAME STREQUAL "Minux" OR QT_FEATURE_pulseaudio OR QT_FEATURE_pipewire)
+               AND QT_FEATURE_thread
+ )
+ 
+diff --git a/src/multimedia/minux/qminuxaudiodevices.cpp b/src/multimedia/minux/qminuxaudiodevices.cpp
+new file mode 100644
+index 0000000..085a2a3
+--- /dev/null
++++ b/src/multimedia/minux/qminuxaudiodevices.cpp
+@@ -0,0 +1,39 @@
++// Copyright (C) 2021 The Qt Company Ltd.
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#include "qminuxaudiodevices_p.h"
++
++#include <QtMultimedia/private/qaudiodevice_p.h>
++#include <QtMultimedia/private/qminuxaudiosink_p.h>
++
++#include <minux/sound.h>
++
++QT_BEGIN_NAMESPACE
++
++QList<QAudioDevice> QMinuxAudioDevices::findAudioOutputs() const
++{
++    QAudioDevicePrivate::AudioDeviceFormat format;
++    format.preferredFormat.setSampleRate(MINUX_SOUND_RATE);
++    format.preferredFormat.setChannelConfig(QAudioFormat::ChannelConfigStereo);
++    format.preferredFormat.setSampleFormat(QAudioFormat::Int16);
++    format.minimumSampleRate = format.maximumSampleRate = MINUX_SOUND_RATE;
++    format.minimumChannelCount = 1;
++    format.maximumChannelCount = 2;
++    format.supportedSampleFormats = {
++        QAudioFormat::UInt8,
++        QAudioFormat::Int16,
++        QAudioFormat::Int32,
++        QAudioFormat::Float,
++    };
++    format.channelConfiguration = QAudioFormat::ChannelConfigStereo;
++    return { QAudioDevicePrivate::createQAudioDevice(std::make_unique<QAudioDevicePrivate>(
++            QByteArray("minux"), QAudioDevice::Output, QStringLiteral("Speakers"), true, format)) };
++}
++
++QPlatformAudioSink *QMinuxAudioDevices::createAudioSink(const QAudioDevice &device,
++                                                        const QAudioFormat &format, QObject *parent)
++{
++    return new QMinuxAudioSink(device, format, parent);
++}
++
++QT_END_NAMESPACE
+diff --git a/src/multimedia/minux/qminuxaudiodevices_p.h b/src/multimedia/minux/qminuxaudiodevices_p.h
+new file mode 100644
+index 0000000..15dc624
+--- /dev/null
++++ b/src/multimedia/minux/qminuxaudiodevices_p.h
+@@ -0,0 +1,38 @@
++// Copyright (C) 2021 The Qt Company Ltd.
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#ifndef QMINUXAUDIODEVICES_P_H
++#define QMINUXAUDIODEVICES_P_H
++
++//
++//  W A R N I N G
++//  -------------
++//
++// This file is not part of the Qt API.  It exists purely as an
++// implementation detail.  This header file may change from version to
++// version without notice, or even be removed.
++//
++// We mean it.
++//
++
++#include <QtMultimedia/private/qplatformaudiodevices_p.h>
++
++QT_BEGIN_NAMESPACE
++
++// Minux's sound service. It mixes all programs, and nothing here can listen.
++class QMinuxAudioDevices : public QPlatformAudioDevices
++{
++public:
++    QPlatformAudioSink *createAudioSink(const QAudioDevice &, const QAudioFormat &,
++                                        QObject *parent) override;
++
++    QLatin1String backendName() const override { return QLatin1String{ "Minux" }; }
++    bool hasCallbackApi() const override { return true; }
++
++protected:
++    QList<QAudioDevice> findAudioOutputs() const override;
++};
++
++QT_END_NAMESPACE
++
++#endif
+diff --git a/src/multimedia/minux/qminuxaudiosink.cpp b/src/multimedia/minux/qminuxaudiosink.cpp
+new file mode 100644
+index 0000000..07b3394
+--- /dev/null
++++ b/src/multimedia/minux/qminuxaudiosink.cpp
+@@ -0,0 +1,166 @@
++// Copyright (C) 2025 The Qt Company Ltd.
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#include "qminuxaudiosink_p.h"
++
++#include <minux/sound.h>
++
++#include <algorithm>
++#include <array>
++#include <chrono>
++
++QT_BEGIN_NAMESPACE
++
++using namespace QtMultimediaPrivate;
++using namespace std::chrono_literals;
++
++// How much the service should have, so that nothing is missing if this program has to wait for
++// a CPU. More would only make a pause or a new volume late.
++static constexpr int Ahead = MINUX_SOUND_RATE / 10;
++static constexpr auto LookEvery = 10ms;
++// How much is made at once.
++static constexpr int Part = 1024;
++
++QMinuxAudioSinkStream::QMinuxAudioSinkStream(QAudioDevice device, const QAudioFormat &format,
++                                             std::optional<qsizetype> ringbufferSize,
++                                             QMinuxAudioSink *parent, float volume,
++                                             std::optional<int32_t> hardwareBufferFrames,
++                                             AudioEndpointRole)
++    : QPlatformAudioSinkStream{ std::move(device), format, ringbufferSize, hardwareBufferFrames,
++                                volume },
++      m_parent{ parent }
++{
++}
++
++QMinuxAudioSinkStream::~QMinuxAudioSinkStream()
++{
++    stop(ShutdownPolicy::DiscardRingbuffer);
++}
++
++bool QMinuxAudioSinkStream::open()
++{
++    // Whoever plays has to bring its sound into this shape.
++    if (m_format.sampleRate() != MINUX_SOUND_RATE || m_format.channelCount() < 1
++        || m_format.channelCount() > 2)
++        return false;
++    m_sound = minux_sound_open();
++    return m_sound;
++}
++
++bool QMinuxAudioSinkStream::start(QIODevice *device)
++{
++    setQIODevice(device);
++    pullFromQIODevice();
++    createQIODeviceConnections(device);
++    return startThread();
++}
++
++bool QMinuxAudioSinkStream::start(AudioCallback &&callback)
++{
++    m_audioCallback = std::move(callback);
++    return startThread();
++}
++
++QIODevice *QMinuxAudioSinkStream::start()
++{
++    QIODevice *device = createRingbufferWriterDevice();
++    setIdleState(true);
++    return start(device) ? device : nullptr;
++}
++
++bool QMinuxAudioSinkStream::startThread()
++{
++    m_thread.reset(QThread::create([this] { run(); }));
++    m_thread->start(QThread::TimeCriticalPriority);
++    return true;
++}
++
++void QMinuxAudioSinkStream::suspend()
++{
++    m_suspended = true;
++}
++
++void QMinuxAudioSinkStream::resume()
++{
++    m_suspended = false;
++}
++
++void QMinuxAudioSinkStream::stop(ShutdownPolicy policy)
++{
++    requestStop();
++    if (m_thread) {
++        disconnectQIODeviceConnections();
++        stopIdleDetection();
++        m_stop.release();
++        m_thread->wait();
++        m_thread.reset();
++    }
++    if (!m_sound)
++        return;
++    if (policy == ShutdownPolicy::DrainRingbuffer && !m_suspended && !m_audioCallback) {
++        // Closing takes back what waits. The end only prevents waiting for a broken card.
++        const qsizetype left = ringbufferSizeInBytes() - bytesFree();
++        const auto playing = std::chrono::microseconds(m_format.durationForBytes(left)) + 500ms;
++        const QDeadlineTimer end(playing);
++        while (feed() && !end.hasExpired()
++               && (qsizetype(bytesFree()) < ringbufferSizeInBytes()
++                   || minux_sound_waiting(m_sound) > 0))
++            QThread::sleep(LookEvery);
++    }
++    minux_sound_close(m_sound);
++    m_sound = nullptr;
++}
++
++void QMinuxAudioSinkStream::updateStreamIdle(bool idle)
++{
++    m_parent->updateStreamIdle(idle);
++}
++
++void QMinuxAudioSinkStream::run()
++{
++    do {
++        if (!m_suspended && !feed()) {
++            invokeOnAppThread([this] {
++                // It may have been stopped since.
++                if (!isStopRequested())
++                    handleIOError(m_parent);
++            });
++            return;
++        }
++    } while (!m_stop.tryAcquire(1, LookEvery));
++}
++
++bool QMinuxAudioSinkStream::feed()
++{
++    const int channels = m_format.channelCount();
++    int waiting = minux_sound_waiting(m_sound);
++    while (waiting >= 0 && waiting < Ahead) {
++        const int wanted = std::min(Ahead - waiting, Part);
++        std::array<int16_t[2], Part> samples;
++        const QSpan<std::byte> buffer{ reinterpret_cast<std::byte *>(samples.data()),
++                                       qsizetype(wanted * channels * sizeof(int16_t)) };
++        int count = wanted;
++        if (m_audioCallback) {
++            QAudioFormat ours = m_format;
++            ours.setSampleFormat(QAudioFormat::Int16);
++            runAudioCallback(*m_audioCallback, buffer, m_format, volume(), ours);
++        } else {
++            count = int(process(buffer, wanted, NativeSampleFormat::int16_t));
++        }
++        if (count == 0)
++            return true;
++        if (channels == 1) {
++            const auto *mono = reinterpret_cast<const int16_t *>(samples.data());
++            for (int i = count - 1; i >= 0; --i)
++                samples[i][0] = samples[i][1] = mono[i];
++        }
++        // It has room for more than what is ever sent ahead.
++        const int played = minux_sound_play(m_sound, samples.data(), count);
++        if (played < 0)
++            return false;
++        waiting += count;
++    }
++    return waiting >= 0;
++}
++
++QT_END_NAMESPACE
+diff --git a/src/multimedia/minux/qminuxaudiosink_p.h b/src/multimedia/minux/qminuxaudiosink_p.h
+new file mode 100644
+index 0000000..d31da57
+--- /dev/null
++++ b/src/multimedia/minux/qminuxaudiosink_p.h
+@@ -0,0 +1,82 @@
++// Copyright (C) 2025 The Qt Company Ltd.
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#ifndef QMINUXAUDIOSINK_P_H
++#define QMINUXAUDIOSINK_P_H
++
++//
++//  W A R N I N G
++//  -------------
++//
++// This file is not part of the Qt API.  It exists purely as an
++// implementation detail.  This header file may change from version to
++// version without notice, or even be removed.
++//
++// We mean it.
++//
++
++#include <QtMultimedia/private/qaudio_platform_implementation_support_p.h>
++#include <QtMultimedia/private/qaudiosystem_platform_stream_support_p.h>
++#include <QtCore/qsemaphore.h>
++#include <QtCore/qthread.h>
++
++#include <atomic>
++#include <memory>
++#include <optional>
++
++struct minux_sound;
++
++QT_BEGIN_NAMESPACE
++
++class QMinuxAudioSink;
++
++// The service never says when it wants more, so a thread looks how much still waits there.
++struct QMinuxAudioSinkStream final : QtMultimediaPrivate::QPlatformAudioSinkStream
++{
++    using SinkType = QMinuxAudioSink;
++
++    QMinuxAudioSinkStream(QAudioDevice, const QAudioFormat &,
++                          std::optional<qsizetype> ringbufferSize, QMinuxAudioSink *parent,
++                          float volume, std::optional<int32_t> hardwareBufferFrames,
++                          QtMultimediaPrivate::AudioEndpointRole);
++    ~QMinuxAudioSinkStream();
++
++    using QPlatformAudioSinkStream::bytesFree;
++    using QPlatformAudioSinkStream::processedDuration;
++    using QPlatformAudioSinkStream::ringbufferSizeInBytes;
++    using QPlatformAudioSinkStream::setVolume;
++
++    bool open();
++    bool start(QIODevice *);
++    bool start(AudioCallback &&);
++    QIODevice *start();
++    void suspend();
++    void resume();
++    void stop(ShutdownPolicy);
++
++private:
++    void updateStreamIdle(bool) override;
++    bool startThread();
++    void run();
++    // Returns whether the service is still there.
++    bool feed();
++
++    QMinuxAudioSink *m_parent;
++    minux_sound *m_sound = nullptr;
++    std::unique_ptr<QThread> m_thread;
++    QSemaphore m_stop;
++    std::atomic<bool> m_suspended = false;
++    std::optional<AudioCallback> m_audioCallback;
++};
++
++class QMinuxAudioSink final
++    : public QtMultimediaPrivate::QPlatformAudioSinkImplementation<QMinuxAudioSinkStream,
++                                                                   QMinuxAudioSink>
++{
++public:
++    using QPlatformAudioSinkImplementation::QPlatformAudioSinkImplementation;
++};
++
++QT_END_NAMESPACE
++
++#endif
+diff --git a/src/multimedia/platform/qplatformaudiodevices.cpp b/src/multimedia/platform/qplatformaudiodevices.cpp
+index 6e10984..408eb88 100644
+--- a/src/multimedia/platform/qplatformaudiodevices.cpp
++++ b/src/multimedia/platform/qplatformaudiodevices.cpp
+@@ -32,6 +32,9 @@
+ #if defined(Q_OS_QNX)
+ #  include <QtMultimedia/private/qqnxaudiodevices_p.h>
+ #endif
++#if defined(Q_OS_MINUX)
++#  include <QtMultimedia/private/qminuxaudiodevices_p.h>
++#endif
+ #if defined(Q_OS_WASM)
+ #  include <QtMultimedia/private/qwasmmediadevices_p.h>
+ #endif
+@@ -92,6 +95,9 @@ std::unique_ptr<QPlatformAudioDevices> QPlatformAudioDevices::create()
+ #if defined(Q_OS_QNX)
+     return std::make_unique<QQnxAudioDevices>();
+ #endif
++#if defined(Q_OS_MINUX)
++    return std::make_unique<QMinuxAudioDevices>();
++#endif
+ #if defined(Q_OS_WASM)
+     return std::make_unique<QWasmAudioDevices>();
+ #endif
+diff --git a/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegaudiorenderer.cpp b/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegaudiorenderer.cpp
+index 3bb341e..f88e6d9 100644
+--- a/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegaudiorenderer.cpp
++++ b/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegaudiorenderer.cpp
+@@ -298,7 +298,12 @@ void AudioRenderer::updateOutputs(const Frame &frame)
+         return;
+ 
+     if (!m_sinkFormat.isValid()) {
++#ifdef Q_OS_MINUX
++        // The sound service has one rate, and this converts to it.
++        m_sinkFormat = m_output->device().preferredFormat();
++#else
+         m_sinkFormat = audioFormatFromFrame(frame);
++#endif
+         m_sinkFormat.setChannelConfig(m_output->device().channelConfiguration());
+     }
+ 

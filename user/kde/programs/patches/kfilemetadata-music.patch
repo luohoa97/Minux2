@@ -1,0 +1,45 @@
+diff --git a/src/extractor_p.h b/src/extractor_p.h
+index 8178f50..885f26a 100644
+--- a/src/extractor_p.h
++++ b/src/extractor_p.h
+@@ -9,6 +9,7 @@
+ 
+ #include "extractorplugin.h"
+ #include "kfilemetadata_debug.h"
++#include <QJsonObject>
+ #include <QPluginLoader>
+ 
+ namespace KFileMetaData {
+@@ -39,6 +40,19 @@ inline bool ExtractorPrivate::initPlugin()
+         return true;
+     }
+ 
++    // One that is linked into the program has no file to load.
++    const auto staticPlugins = QPluginLoader::staticPlugins();
++    for (const QStaticPlugin &plugin : staticPlugins) {
++        if (m_metaData.isEmpty() || plugin.metaData().value(QLatin1String("MetaData")).toObject().toVariantMap() != m_metaData) {
++            continue;
++        }
++        m_plugin = qobject_cast<ExtractorPlugin *>(plugin.instance());
++        if (m_plugin) {
++            m_autoDeletePlugin = Extractor::DoNotDeletePlugin;
++            return true;
++        }
++    }
++
+     QPluginLoader loader(m_pluginPath);
+     if (!loader.load()) {
+         qCWarning(KFILEMETADATA_LOG) << "Could not create Extractor:" << m_pluginPath;
+diff --git a/src/extractors/CMakeLists.txt b/src/extractors/CMakeLists.txt
+index 6611330..f1c5c3c 100644
+--- a/src/extractors/CMakeLists.txt
++++ b/src/extractors/CMakeLists.txt
+@@ -2,6 +2,8 @@ if(BUILD_SHARED_LIBS)
+     set(_lib_type MODULE)
+ else()
+     set(_lib_type STATIC)
++    # Otherwise nobody can find them inside of a program.
++    add_compile_definitions(QT_STATICPLUGIN)
+ endif()
+ 
+ if(TARGET Poppler::Qt6)
