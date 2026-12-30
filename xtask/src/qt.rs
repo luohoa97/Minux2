@@ -10,8 +10,9 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs,
+    io::{BufRead, BufReader, IsTerminal, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 const VERSION: &str = "6.11.2";
@@ -340,15 +341,15 @@ impl Tools {
 
     pub fn build(&self, build: &Path, targets: &[&str]) -> Result<()> {
         let mut command = Command::new(&self.ninja);
-        command.arg("--quiet").arg("-C").arg(build).args(targets);
+        command.arg("-C").arg(build).args(targets);
         self.with_programs(&mut command);
-        check(&mut command)
+        quietly(&mut command, &build.join("build.log"))
     }
 
     /// Builds a package, and puts what others need of it into `tree`.
     pub fn install(&self, build: &Path, tree: &Path) -> Result<()> {
         let mut command = Command::new(&self.ninja);
-        command.arg("--quiet").arg("-C").arg(build).arg("install");
+        command.arg("-C").arg(build).arg("install");
         self.with_programs(&mut command);
         command.env("DESTDIR", tree);
         quietly(&mut command, &build.join("build.log"))
@@ -384,19 +385,65 @@ impl Tools {
     }
 }
 
-/// Runs something that says a lot. That goes to a file, unless something is wrong.
+/// Runs something that says a lot. That goes to a file, unless something is wrong. While
+/// Ninja runs, a terminal shows how far it is.
 pub fn quietly(command: &mut Command, log: &Path) -> Result<()> {
     if let Some(directory) = log.parent() {
         fs::create_dir_all(directory)?;
     }
-    let result = command.output()?;
-    let text = [result.stdout, result.stderr].concat();
-    fs::write(log, &text)?;
-    if result.status.success() {
+    fs::write(log, "")?;
+    // Both write at the end, so neither overwrites the other.
+    let mut file = fs::OpenOptions::new().append(true).open(log)?;
+    let program = command.get_program().to_string_lossy().into_owned();
+    let mut running = command
+        .stdout(Stdio::piped())
+        .stderr(file.try_clone()?)
+        .spawn()
+        .map_err(|e| format!("{program}: {e}"))?;
+    let mut screen = std::io::stdout();
+    let is_terminal = screen.is_terminal();
+    let mut has_progress = false;
+    if let Some(output) = running.stdout.take() {
+        let mut output = BufReader::new(output);
+        let mut line = Vec::new();
+        while output.read_until(b'\n', &mut line)? > 0 {
+            file.write_all(&line)?;
+            if is_terminal && let Some((step, all)) = progress(&line) {
+                write!(screen, "\r\x1b[K  {step} of {all}")?;
+                screen.flush()?;
+                has_progress = true;
+            }
+            line.clear();
+        }
+    }
+    let status = running.wait()?;
+    if has_progress {
+        write!(screen, "\r\x1b[K")?;
+        screen.flush()?;
+    }
+    if status.success() {
         return Ok(());
     }
-    eprintln!("{}", String::from_utf8_lossy(&text));
+    let text = fs::read(log)?;
+    eprintln!("{}", what_failed(&String::from_utf8_lossy(&text)));
     Err(format!("the build failed, see {}", log.display()).into())
+}
+
+/// Reads the `[12/345]` that Ninja starts a line with.
+fn progress(line: &[u8]) -> Option<(u32, u32)> {
+    let line = std::str::from_utf8(line).ok()?;
+    let (step, all) = line.strip_prefix('[')?.split_once(']')?.0.split_once('/')?;
+    Some((step.parse().ok()?, all.parse().ok()?))
+}
+
+/// Leaves out what Ninja did before the first step that failed. Without such a step, all of
+/// it may matter.
+fn what_failed(text: &str) -> &str {
+    let start = match text.starts_with("FAILED: ") {
+        true => Some(0),
+        false => text.find("\nFAILED: ").map(|before| before + 1),
+    };
+    start.and_then(|start| text.get(start..)).unwrap_or(text)
 }
 
 /// Builds `wayland-scanner` for this computer. It turns descriptions of protocols into C.
@@ -424,7 +471,7 @@ fn build_scanner(programs: &Path) -> Result<()> {
     for file in ["random_getentropy", "xcs", "xmlparse", "xmlrole", "xmltok"] {
         command.arg(expat.join("source").join(file).with_extension("c"));
     }
-    check(&mut command)?;
+    quietly(&mut command, &programs.join("wayland-scanner.log"))?;
     output(Command::new(&program).arg("--version")).map(|_| ())
 }
 
@@ -492,4 +539,36 @@ fn update(from: &Path, to: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_progress_of_ninja() {
+        assert_eq!(progress(b"[12/345] Building CXX a.o\n"), Some((12, 345)));
+        assert_eq!(progress(b"[ 12%] Built\n"), None);
+        assert_eq!(progress(b"a.cpp:1: warning: [1/2]\n"), None);
+    }
+
+    #[test]
+    fn shows_only_what_failed() {
+        let text = "[1/3] a\na.cpp: warning: x\nFAILED: [code=1] b.o\nb.cpp: error: y\n";
+        assert_eq!(what_failed(text), "FAILED: [code=1] b.o\nb.cpp: error: y\n");
+        assert_eq!(what_failed("CMake Error"), "CMake Error");
+    }
+
+    #[test]
+    fn keeps_both_outputs_in_the_log() -> Result<()> {
+        let log = std::env::temp_dir().join(format!("quietly-{}.log", std::process::id()));
+        let run = |script: &str| quietly(Command::new("sh").args(["-c", script]), &log);
+        run("echo '[1/1] one'; echo two >&2")?;
+        let text = fs::read_to_string(&log)?;
+        assert!(text.contains("[1/1] one\n") && text.contains("two\n"));
+        assert!(run("echo wrong; exit 1").is_err());
+        assert_eq!(fs::read_to_string(&log)?, "wrong\n");
+        fs::remove_file(log)?;
+        Ok(())
+    }
 }
