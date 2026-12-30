@@ -5,6 +5,10 @@ use abi::Error;
 pub use accounts_protocol::*;
 use core::num::NonZeroU32;
 
+/// The environment variable that a login screen has if the last login ended because the user's
+/// encrypted home couldn't be used.
+pub const LOST_HOME: &str = "LOST_HOME";
+
 /// What [`LIST`] says about one user.
 #[derive(Clone, Copy, Debug)]
 pub struct Listed {
