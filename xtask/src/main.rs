@@ -7028,7 +7028,9 @@ fn qemu(
                 "q35,vmport=off"
             },
             "-cpu",
-            "qemu64,+smep,+smap,+rdrand,+aes",
+            // Every real CPU with AES has the others too, and browsers count on that. No AVX,
+            // since the kernel doesn't keep those registers when it switches threads.
+            "qemu64,+smep,+smap,+rdrand,+aes,+pclmulqdq,+ssse3,+sse4.1,+sse4.2,+popcnt",
             "-smp",
             &cores.to_string(),
             "-m",
