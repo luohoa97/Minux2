@@ -33,7 +33,7 @@ use rt::{
 };
 use service_list::{
     ACCOUNTS, BUS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
-    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Set, Storage, When, are_partners,
+    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Set, Storage, UPDATES, When, are_partners,
     can_start_again, check, client_badge, in_home, needing,
 };
 use virtio::LOCATION;
@@ -1342,7 +1342,7 @@ impl Init {
                 let all = rights::SEND | rights::GRANT;
                 // A shell hands it to those in the terminals that it opens.
                 let keep = match name {
-                    PERMISSIONS => all,
+                    PERMISSIONS | UPDATES => all,
                     _ => rights::SEND,
                 };
                 (copy(endpoint, all, badge)?, keep)
@@ -1385,6 +1385,7 @@ impl Init {
             Extra::Bus(_) if introduced => shell::BUS,
             Extra::Window => shell::COMPOSITOR,
             Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
+            Extra::Calls(UPDATES) => shell::SYSTEM,
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));

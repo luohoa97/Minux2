@@ -51,7 +51,7 @@ use rt::{
     shell::{
         self, ACCOUNTS, BUS, CALLS, COMPOSITOR, CONFIRM, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY,
         NETWORK, PERMISSIONS, PICKER, PICKER_FOR_PATHS, POOL, POWER, RESTART, SERVICES, SOUND,
-        SPACE, STOP,
+        SPACE, STOP, SYSTEM,
     },
     start::{self, Builder, Directory, Full, Mode, Needs, Network, Want},
 };
@@ -912,7 +912,7 @@ type Lists<'a> = (
 
 /// What a shell gets from the one that starts it, besides all directories. It may hand these
 /// on, as its commands need them.
-const FOR_SHELLS: [&str; 10] = [
+const FOR_SHELLS: [&str; 11] = [
     ACCOUNTS,
     SERVICES,
     RESTART,
@@ -923,6 +923,7 @@ const FOR_SHELLS: [&str; 10] = [
     PICKER,
     GPU,
     PERMISSIONS,
+    SYSTEM,
 ];
 
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
@@ -1017,6 +1018,7 @@ fn start_in(
         (STOP, needs.stop, rights::SEND),
         (POWER, needs.power, rights::SEND),
         (ACCOUNTS, needs.accounts, rights::SEND),
+        (SYSTEM, needs.system, rights::SEND),
     ] {
         // Without it, the program can say best what it misses.
         if needed && let Ok(handle) = start::capability(name) {

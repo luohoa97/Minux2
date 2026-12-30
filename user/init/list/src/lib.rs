@@ -61,7 +61,7 @@ pub use parse::{MAX_NAME, Problem, Storage, parse};
 pub use stop::{Set, are_partners, can_start_again, needing};
 
 /// The programs that are part of init, so an image always has them.
-pub const INSIDE: [&str; 18] = [
+pub const INSIDE: [&str; 19] = [
     "names",
     "memory",
     "serial",
@@ -80,6 +80,7 @@ pub const INSIDE: [&str; 18] = [
     "soundcard",
     "gpu",
     "sound",
+    "updates",
 ];
 
 pub const MAX_SERVICES: usize = 30;
@@ -111,6 +112,8 @@ pub const ACCOUNTS: &str = "accounts";
 /// The name, not a role, of the one that asks people what a program may do. A program that
 /// [calls](Extra::Calls) it finds it on its start page.
 pub const PERMISSIONS: &str = "permissions";
+/// The service that changes which versions of the system there are.
+pub const UPDATES: &str = "updates";
 /// The role of the one that has the memory for programs.
 pub const MEMORY: &str = "memory";
 
@@ -214,7 +217,8 @@ pub enum Extra<'a> {
     Dma,
     /// Lets the program call another service without depending on it. The program starts
     /// without waiting for that one, goes on when it crashes, and can call it again
-    /// once it's back. With [`PERMISSIONS`], it can ask the user what a program may do.
+    /// once it's back. With [`PERMISSIONS`], it can ask the user what a program may do, and with
+    /// [`UPDATES`] for another version of the system.
     Calls(&'a str),
     /// Lets the program use the 3D commands of the graphics card that this service drives,
     /// and hand that on. As with [`Self::Calls`], it doesn't depend on that service.

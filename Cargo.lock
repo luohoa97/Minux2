@@ -629,6 +629,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "rt",
+ "store",
  "virtio",
 ]
 
@@ -2053,6 +2054,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "system"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "commands",
+ "curl",
+ "ext2",
+ "libarchive",
+ "minux-libc",
+ "rt",
+ "sha2 0.10.9",
+ "store",
+ "system-core",
+ "system-image",
+]
+
+[[package]]
+name = "system-core"
+version = "0.1.0"
+dependencies = [
+ "blake2 0.10.6",
+ "ext2",
+ "fatfs",
+ "sha2 0.10.9",
+ "signed",
+ "store",
+]
+
+[[package]]
+name = "system-image"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "signed",
+ "store",
+ "system-core",
+]
+
+[[package]]
 name = "tar"
 version = "0.4.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2223,6 +2264,17 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+
+[[package]]
+name = "updates"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "ext2",
+ "rt",
+ "store",
+ "system-core",
+]
 
 [[package]]
 name = "user"
@@ -2563,6 +2615,8 @@ dependencies = [
  "signed",
  "start-page",
  "store",
+ "system-core",
+ "system-image",
  "tar",
  "toml",
  "zip",

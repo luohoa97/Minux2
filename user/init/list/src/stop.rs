@@ -35,7 +35,8 @@ pub fn can_start_again(services: &[Service], running: Set) -> bool {
                 // The driver for the keys finds the compositor, and not the other way round.
                 let types = service.extras.contains(&KEYBOARD_INTERRUPT);
                 depends(other, service)
-                    || other.extras.iter().any(calls)
+                    // A shell also calls some that it only has for its commands.
+                    || k != shell && other.extras.iter().any(calls)
                     || types && depends(&services[j], other)
             })
         });

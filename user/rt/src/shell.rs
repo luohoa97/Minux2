@@ -36,6 +36,9 @@ pub const NEEDS: &str = ".needs";
 pub const RESTART: &str = "restart";
 /// Stops services and starts them. See [`crate::services::stop`].
 pub const STOP: &str = "stop";
+/// Asks for another version of the system, which the service `updates` checks. How that works
+/// says `system_core::protocol`.
+pub const SYSTEM: &str = "system";
 /// Turns the computer off. See [`crate::services::power`].
 pub const POWER: &str = "power";
 
