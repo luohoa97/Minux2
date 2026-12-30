@@ -12,8 +12,8 @@ use rt::{
     Extra, Log, Message, Received,
     object::{copy, delete, make_region, region_at, reset},
     pool::{
-        ACCOUNT, END, ENDER, ENDER_OF, GIVE_BACK, NO_LIMIT, NOTHING_LEFT, OK, OPEN, PIECE, REFUSED,
-        ROOT, SETTLE, STILL_USED, TAKE, USABLE, USAGE,
+        ACCOUNT, END, ENDER, ENDER_OF, GIVE_BACK, NO_LIMIT, NOTHING_LEFT, OK, OPEN, OWN, PIECE,
+        REFUSED, ROOT, SETTLE, STILL_USED, TAKE, USABLE, USAGE, VIEWER, VIEWER_OF,
     },
     reply_with,
     service::{self, CALLS, EXTRAS},
@@ -156,6 +156,18 @@ fn answer(
             };
             return (labelled(label), None);
         }
+        // All that it can do is look.
+        badge if badge & VIEWER != 0 => {
+            let held = match label {
+                USAGE => pool.held(Name::from_number(badge & !VIEWER)),
+                _ => None,
+            };
+            let answer = held.map_or(labelled(REFUSED), |pieces| Message {
+                label: OK,
+                words: [u64::from(pieces) * USABLE, 0, 0, 0],
+            });
+            return (answer, None);
+        }
         // Those that init gives out for other things are no accounts, so it finds none.
         badge => Opener::Account(Name::from_number(badge & !ACCOUNT)),
     };
@@ -190,6 +202,21 @@ fn answer(
             }
             _ => Err(Refusal::NotAllowed),
         },
+        (VIEWER_OF, _) => {
+            let number = match caller {
+                Opener::Account(name) if a == OWN => name.number(),
+                _ => a,
+            };
+            let name = Name::from_number(number);
+            let may = caller == Opener::Account(name) || pool.opener(name) == Some(caller);
+            match may && pool.opener(name).is_some() {
+                true => match copy(OWN_ENDPOINT, rights::SEND | rights::GRANT, VIEWER | number) {
+                    Ok(viewer) => Ok(([0; 4], Some(viewer))),
+                    Err(_) => Err(Refusal::NothingLeft),
+                },
+                false => Err(Refusal::NotAllowed),
+            }
+        }
         (SETTLE, Opener::Root) => match pool.settle(clear) {
             0 => Ok(([0; 4], None)),
             _ => return (labelled(STILL_USED), None),

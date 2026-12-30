@@ -1,0 +1,5 @@
+# Only what the same shell started. It can't do anything to that.
+program procps
+console
+memory
+processes
