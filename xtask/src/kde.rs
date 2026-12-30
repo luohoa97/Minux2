@@ -1,4 +1,5 @@
-//! KDE for Minux, with the Qt from [`crate::qt`]: Plasma's desktop, and Dolphin.
+//! KDE for Minux, with the Qt from [`crate::qt`]: Plasma's desktop, Dolphin, and SDDM's login
+//! screen.
 //!
 //! The sources are too big for this repository, so they get downloaded. `user/kde/patches`
 //! has what Minux changes in them. Each package gets installed into a directory that looks
@@ -82,12 +83,13 @@ const HOST_SETTINGS: &[&str] = &[
 /// The programs, with the package that each comes from.
 const PROGRAMS: &[(&str, &str)] = &[
     ("plasmashell", "plasma-workspace"),
-    ("dolphin", "dolphin"),
     ("konsole", KONSOLE),
     ("ksmserver-logout-greeter", "plasma-workspace"),
     ("knewstuff-dialog6", "knewstuff-dialog"),
     ("krunner", "krunner"),
     ("ksplashqml", "ksplash"),
+    ("dolphin", "dolphin"),
+    ("sddm-greeter", "sddm"),
     ("kwin_wayland", "kwin"),
     ("plasma-emojier", "plasma-emojier"),
     ("kmenuedit", "kmenuedit"),
@@ -138,6 +140,7 @@ const SHARED: &[&str] = &[
     "knsrcfiles",
     "konsole",
     "plasma",
+    "sddm",
     "solid",
 ];
 
@@ -292,6 +295,7 @@ pub fn parts() -> Result<Parts> {
             strip("plasmashell")?,
             strip("krunner")?,
             strip("ksplashqml")?,
+            strip("sddm-greeter")?,
             ("logout-prompt", logout_prompt),
         ],
         others: [

@@ -30,8 +30,8 @@ use core::{
     slice,
 };
 use rt::{
-    files::{END, flags},
-    random,
+    files::{END, flags, lock},
+    random, sleep,
 };
 
 pub const MAX_DESCRIPTORS: usize = 256;
@@ -688,7 +688,7 @@ extern "C" fn fsync(number: i32) -> i32 {
 }
 
 /// Always gets the lock. No other program can see files that are only in this one's
-/// memory, and the file service has no locks yet.
+/// memory, and the locks of the file service belong to programs, as those of `fcntl` do.
 #[unsafe(no_mangle)]
 extern "C" fn flock(number: i32, _operation: i32) -> i32 {
     let _lock = hold();
@@ -746,6 +746,11 @@ fn copy_number(number: i32, from: usize) -> i32 {
 /// "close on exec" is always on.
 #[unsafe(no_mangle)]
 extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
+    if matches!(command, F_GETLK | F_SETLK | F_SETLKW) {
+        // SAFETY: the caller guarantees that it's one of these.
+        let wanted = unsafe { &mut *(argument as *mut FileLock) };
+        return lock_file(number, command, wanted).unwrap_or_else(set_errno);
+    }
     let _lock = hold();
     const F_DUPFD: i32 = 0;
     const F_GETFD: i32 = 1;
@@ -753,9 +758,6 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
     const F_GETFL: i32 = 3;
     const F_SETFL: i32 = 4;
     const F_DUPFD_CLOEXEC: i32 = 1030;
-    const F_GETLK: i32 = 5;
-    const F_SETLK: i32 = 6;
-    const F_SETLKW: i32 = 7;
     const F_ADD_SEALS: i32 = 1033;
     const F_GET_SEALS: i32 = 1034;
     const FD_CLOEXEC: i32 = 1;
@@ -784,14 +786,6 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
             open.is_impatient.set(argument as i32 & O_NONBLOCK != 0);
             0
         }
-        // Like `flock`. SQLite writes nothing without these.
-        F_SETLK | F_SETLKW => 0,
-        F_GETLK if argument != 0 => {
-            const F_UNLCK: i16 = 2;
-            // SAFETY: it's a `struct flock` with this command, and that starts with its kind.
-            unsafe { (argument as *mut i16).write(F_UNLCK) };
-            0
-        }
         F_ADD_SEALS | F_GET_SEALS if let What::Memory(memory) = &open.what => {
             if command == F_GET_SEALS {
                 return memory.seals();
@@ -799,6 +793,103 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
             memory.add_seals(argument as i32).map_or_else(fail, |()| 0)
         }
         _ => set_errno(EINVAL),
+    }
+}
+
+const F_GETLK: i32 = 5;
+const F_SETLK: i32 = 6;
+const F_SETLKW: i32 = 7;
+
+/// `struct flock`.
+#[repr(C)]
+struct FileLock {
+    kind: i16,
+    from: i16,
+    start: i64,
+    /// 0 is up to the end, however long the file gets.
+    length: i64,
+    process: i32,
+}
+
+/// Locks a part of a file, as other programs see it. This one never stops itself.
+fn lock_file(number: i32, command: i32, wanted: &mut FileLock) -> Result<i32, i32> {
+    const F_RDLCK: i16 = 0;
+    const F_WRLCK: i16 = 1;
+    const F_UNLCK: i16 = 2;
+    /// How long to wait at most until it asks again, in milliseconds.
+    const LONGEST: u64 = 50;
+
+    let kind = match wanted.kind {
+        F_RDLCK => lock::READ,
+        F_WRLCK => lock::WRITE,
+        F_UNLCK if command != F_GETLK => lock::NONE,
+        _ => return Err(EINVAL),
+    };
+    let part = || {
+        let open = get(number)?;
+        let from = match wanted.from {
+            0 => 0,
+            1 => open.position.get(),
+            2 => size(&open)?,
+            _ => return Err(Failure::BadArgument),
+        };
+        let place = (from as i64).checked_add(wanted.start);
+        let place = place.filter(|p| *p >= 0).ok_or(Failure::BadArgument)?;
+        let other = place.checked_add(wanted.length);
+        let other = other.filter(|o| *o >= 0).ok_or(Failure::BadArgument)?;
+        Ok(match wanted.length {
+            0 => (place as u64, u64::MAX),
+            _ => (place.min(other) as u64, place.max(other) as u64),
+        })
+    };
+    let mut wait = 1;
+    loop {
+        // Other threads go on while this one waits.
+        let stopped = {
+            let _lock = hold();
+            let part = part().map_err(|why| why as i32)?;
+            let open = get(number).map_err(|why| why as i32)?;
+            match &open.what {
+                What::Served(file) => {
+                    let kind = if command == F_GETLK {
+                        kind | lock::ASK
+                    } else {
+                        kind
+                    };
+                    service::with(|files| files.lock(file.0, part, kind)).map_err(|why| {
+                        const ENOLCK: i32 = 37;
+                        match why {
+                            Failure::NoSpace => ENOLCK,
+                            Failure::NotAllowed => EBADF,
+                            why => why as i32,
+                        }
+                    })?
+                }
+                // Nobody else has these.
+                What::File(_) | What::Memory(_) => None,
+                _ => return Err(EINVAL),
+            }
+        };
+        match (stopped, command) {
+            (None, F_GETLK) => wanted.kind = F_UNLCK,
+            (None, _) => {}
+            (Some(kind), F_GETLK) => {
+                wanted.kind = if kind == lock::WRITE {
+                    F_WRLCK
+                } else {
+                    F_RDLCK
+                };
+                // Programs don't learn about each other.
+                wanted.process = -1;
+            }
+            (Some(_), F_SETLK) => return Err(threads::EAGAIN),
+            (Some(_), _) => {
+                sleep(wait);
+                wait = (wait * 2).min(LONGEST);
+                continue;
+            }
+        }
+        return Ok(0);
     }
 }
 

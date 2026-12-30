@@ -49,7 +49,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.build.outputs.new
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # Only `main` gets the keys. HATPAK_KEY signs, and HATPAKS_DEPLOY_KEY can only push to
+    # Only `main` gets the keys. HATPAK_KEY signs, and HATPAK_DEPLOY_KEY can only push to
     # luohoa97/hatpaks.
     environment: prebuilt
     concurrency:
@@ -66,5 +66,5 @@ jobs:
       - name: Sign and publish
         env:
           KEY: ${{ secrets.HATPAK_KEY }}
-          DEPLOY_KEY: ${{ secrets.HATPAKS_DEPLOY_KEY }}
+          DEPLOY_KEY: ${{ secrets.HATPAK_DEPLOY_KEY }}
         run: .github/publish-hatpaks.sh "$RUNNER_TEMP/new"

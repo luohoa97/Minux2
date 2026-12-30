@@ -7,7 +7,7 @@
 
 use crate::{
     Local,
-    descriptors::copy_to_pages,
+    descriptors::{copy_to_pages, get},
     gpu,
     lazy::{self, Place},
     lock::hold,
@@ -362,7 +362,8 @@ fn access_for(protection: i32) -> Result<u64, i32> {
 /// Memory that isn't from a file only takes room once the program uses it, see [`lazy`].
 /// If the program has no account in the pool, it gets all of it now, always readable and
 /// writable. That's also so for a file, whose memory is a copy, so nobody may expect to
-/// change the file through it. Only memory from `memfd_create` is really shared.
+/// change the file through it, or to see later changes. Only memory from `memfd_create` is
+/// really shared.
 #[unsafe(no_mangle)]
 extern "C" fn mmap(
     hint: *mut u8,
@@ -413,6 +414,13 @@ extern "C" fn mmap(
     }
     if unsupported || changes_file || length == 0 {
         set_errno(EINVAL);
+        return MAP_FAILED;
+    }
+    // Whoever may change the file expects to see that in memory, and a copy never does.
+    // Databases use normal reads instead then.
+    if is_file && flags & MAP_SHARED != 0 && get(file).is_ok_and(|open| open.can_write) {
+        const ENODEV: i32 = 19;
+        set_errno(ENODEV);
         return MAP_FAILED;
     }
     let result = match is_file {

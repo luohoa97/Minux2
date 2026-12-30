@@ -38,7 +38,8 @@ extern "C" {
 #define F_DUPFD_CLOEXEC 1030
 #define FD_CLOEXEC 1
 
-/* Locks on parts of files. As with `flock`, whoever asks for one gets it, and it keeps nobody out. */
+/* Locks on parts of files. They only stop other processes that ask for one, too, and end when
+ * this one closes the file. `l_pid` is always -1. */
 #define F_GETLK 5
 #define F_SETLK 6
 #define F_SETLKW 7
