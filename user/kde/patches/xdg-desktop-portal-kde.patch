@@ -578,10 +578,30 @@ index a05a893..aaaaf8a 100644
                                  Repeater {
                                      model: root.actions
 diff --git a/src/access.cpp b/src/access.cpp
-index 961c25f..046df69 100644
+index 961c25f..5ec8aaf 100644
 --- a/src/access.cpp
 +++ b/src/access.cpp
-@@ -70,6 +70,11 @@ void AccessPortal::AccessDialog(const QDBusObjectPath &handle,
+@@ -14,6 +14,7 @@
+ #include "utils.h"
+ 
+ #include <QDBusConnection>
++#include <QDBusMetaType>
+ #include <QWindow>
+ 
+ using namespace Qt::StringLiterals;
+@@ -21,6 +22,11 @@ using namespace Qt::StringLiterals;
+ AccessPortal::AccessPortal(QObject *parent)
+     : QDBusAbstractAdaptor(parent)
+ {
++    // The portal for files does this too, but it isn't always there.
++    qDBusRegisterMetaType<Choice>();
++    qDBusRegisterMetaType<Choices>();
++    qDBusRegisterMetaType<Option>();
++    qDBusRegisterMetaType<OptionList>();
+ }
+ 
+ void AccessPortal::AccessDialog(const QDBusObjectPath &handle,
+@@ -70,6 +76,11 @@ void AccessPortal::AccessDialog(const QDBusObjectPath &handle,
      accessDialog->windowHandle()->setModality(options.value(QStringLiteral("modal"), true).toBool() ? Qt::WindowModal : Qt::NonModal);
  
      delayReply(message, accessDialog, this, [accessDialog](DialogResult result) {
