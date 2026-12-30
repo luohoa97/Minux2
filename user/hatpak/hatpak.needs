@@ -4,6 +4,8 @@ memory
 network internet
 directory /usr/share/certificates
 directory /etc/certificates
+# The repositories that everyone has from the start.
+directory /etc/hatpak
 # Installed programs, and what menus show of them.
 directory ~/.local/hatpak
 # Only to see which names the system uses.
