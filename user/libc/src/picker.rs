@@ -91,6 +91,16 @@ extern "C" fn minux_picker_open() -> i32 {
 
 /// See `minux/picker.h`.
 #[unsafe(no_mangle)]
+extern "C" fn minux_picker_open_directory() -> i32 {
+    let _lock = hold();
+    match get().and_then(|picker| Ok(picker.open_directory()?)) {
+        Ok(()) => 0,
+        Err(why) => fail(why),
+    }
+}
+
+/// See `minux/picker.h`.
+#[unsafe(no_mangle)]
 extern "C" fn minux_picker_answer() -> i32 {
     let _lock = hold();
     open_answer().unwrap_or_else(fail)
@@ -146,7 +156,17 @@ unsafe fn mount_picked(
         let is_it =
             |place: &Name| place.get().rsplit(|b| *b == b'/').next() == Some(name.as_bytes());
         let typed = typed.filter(|(place, _)| is_it(place));
-        let own = format!("/picked/{number}/{name}");
+        // Qt writes right into what is below `/picked`, because nothing else can be made there. In
+        // a directory, programs can make a new file first, and keep the old one until it's done.
+        let open = service::open_grant(grant)?;
+        let status = service::with(|files| files.status(open, b""));
+        service::close(open);
+        let place = if status?.is_directory {
+            "folders"
+        } else {
+            "picked"
+        };
+        let own = format!("/{place}/{number}/{name}");
         let (path, place) = match typed {
             Some((place, typed)) if files::find(place)?.is_none() => (typed, Some(*place)),
             _ => (own.as_bytes(), None),

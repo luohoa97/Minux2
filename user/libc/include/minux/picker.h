@@ -45,6 +45,11 @@ int minux_picker_open_path(const char *typed, char *path, size_t size);
 /* Closes the window. */
 void minux_picker_forget(void);
 
+/* Opens a window that asks for a directory, for programs that unpack something or make several
+ * files. minux_picker_path then says where the program finds it. It has everything in there, and
+ * can change it too, unless its needs say `picker read`. */
+int minux_picker_open_directory(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -86,6 +86,10 @@ const MAX_ASKED: usize = 4096;
 const USER_HOME: &str = "USER_HOME";
 /// Where Qt, GTK and others look for icons and such. An installed program has its own.
 const DATA: &str = "XDG_DATA_DIRS";
+/// Where the desktop's settings are. An installed program can read its [`LOOK`] there.
+const SETTINGS: &str = "XDG_CONFIG_DIRS";
+/// KDE's colors, fonts and icons. Without it, a program is light on a dark desktop.
+const LOOK: &str = "kdeglobals";
 /// Where the one who starts a program keeps things, if it isn't at the usual places in `HOME`. A
 /// program with a home of its own has the usual places in there.
 const PLACES: [&str; 4] = [
@@ -1400,6 +1404,27 @@ fn start_in(
         let result = give(Hatpak::APP, grant.0, rights::SEND);
         let _ = delete(grant.0);
         result?;
+    }
+    if hatpak.is_some() && needs.window {
+        let mut settings = command
+            .environment
+            .iter()
+            .filter_map(|text| text.split_once('='));
+        let places = settings.find_map(|(name, places)| (name == SETTINGS).then_some(places));
+        // What isn't in a home is the same for everyone, and it doesn't matter.
+        for place in places
+            .unwrap_or("")
+            .split(':')
+            .filter(|place| place.starts_with(rt::files::HOMES))
+        {
+            let path = alloc::format!("{place}/{LOOK}");
+            let grant = Name::new(path.as_bytes()).ok();
+            if let Some(grant) = grant.and_then(|name| share_file(&name, rights::READ)) {
+                let result = give(&path, grant.0, rights::SEND);
+                let _ = delete(grant.0);
+                result?;
+            }
+        }
     }
     if needs.directory
         && let Some(grant) = share_directory(&command.directory)
