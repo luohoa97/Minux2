@@ -16,9 +16,9 @@ use std::{
 /// 256 MB. It only takes up what Minux writes.
 const BLOCKS: u32 = 65536;
 
-/// 4 GB for `/usr`, where several versions of a desktop have to fit. It only takes
-/// up what is in use. Older ones had 256 MB or 1 GB.
-pub const STORE_BLOCKS: u32 = 1_048_576;
+/// 4 GB for `/usr`, where several versions of a desktop have to fit: KDE takes 600 MB, and most
+/// of that is new in each version. It only takes up what is in use. Older ones had 1 GB.
+pub const STORE_BLOCKS: u32 = 1 << 20;
 
 /// A file system in a file.
 pub struct Image {

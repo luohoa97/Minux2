@@ -48,6 +48,7 @@ pub struct Offer {
     pub hash: [u8; 32],
     key: Option<signed::Key>,
     signature: Option<String>,
+    is_from_here: bool,
     version: Version,
 }
 
@@ -57,8 +58,19 @@ impl Offer {
         self
     }
 
+    /// `cargo xtask` just built this from the sources here. Whoever does that also has the disk
+    /// as a file, and could change anything on it. So it needs no signature, and what the disk
+    /// trusts stays the same. Images that come from somewhere else still need one.
+    pub fn from_here(mut self) -> Self {
+        self.is_from_here = true;
+        self
+    }
+
     /// Whether a disk takes this as its newest version, and what it trusts after that.
     fn check(&self, trust: Option<Trust>) -> std::result::Result<Option<Trust>, Refused> {
+        if self.is_from_here {
+            return Ok(trust);
+        }
         let trust = match (trust, self.key) {
             (Some(trust), _) => trust,
             // Whoever starts with a distro has to trust it once.
@@ -126,6 +138,7 @@ impl Offer {
             hash,
             key,
             signature: None,
+            is_from_here: false,
             version: Version {
                 entry: entry(title, &format!("versions/{id}"), options, &named),
                 id,
@@ -223,9 +236,9 @@ pub fn install(path: &Path, new: Offer, limine: &Path, settings: &str) -> Result
     Ok(versions.len())
 }
 
-/// How many of these fit in a store with so many blocks, from the newest. The first one always
-/// counts, so that its error says what is wrong.
-fn fitting(versions: &[Version], store: u32) -> usize {
+/// How many of these fit in a store with so many blocks, from the newest. The first one always counts, so that
+/// its error says what is wrong.
+fn fitting(versions: &[Version], room: u32) -> usize {
     /// What the store has beside the files: its tables and directories.
     const OTHERS: usize = 8192;
     let mut known = HashSet::new();
@@ -242,7 +255,7 @@ fn fitting(versions: &[Version], store: u32) -> usize {
                 blocks += own + own / 100 + 2;
             }
         }
-        if blocks > store as usize {
+        if blocks > room as usize {
             return count.max(1);
         }
     }
@@ -333,6 +346,11 @@ fn partitions() -> [u8; SECTOR as usize] {
     }
     sector[510..].copy_from_slice(&[0x55, 0xaa]);
     sector
+}
+
+/// How many versions a disk has.
+pub fn count(path: &Path) -> Result<usize> {
+    Ok(read_menu(path)?.1)
 }
 
 /// The text of the boot menu, and how many versions it has.
@@ -542,14 +560,14 @@ mod tests {
         let large = |byte: u8| Version {
             usr: vec![Entry {
                 path: "large".to_owned(),
-                contents: Some(vec![byte; 100 << 20]),
+                contents: Some(vec![byte; 40 << 20]),
             }],
             ..version("large", None).version
         };
         let versions = [large(1), large(1), large(2), large(3)];
-        let store = (256 << 20) / ext2::BLOCK as u32;
-        assert_eq!(fitting(&versions, store), 3);
-        assert_eq!(fitting(&versions[..1], store), 1);
+        // 128 MB.
+        assert_eq!(fitting(&versions, 32768), 3);
+        assert_eq!(fitting(&versions[..1], 32768), 1);
     }
 
     fn setup(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -655,6 +673,15 @@ mod tests {
         }
         older(sign("b", 20, &private));
         assert_eq!(titles(&path), ["e", "d", "c"]);
+
+        // What was built here gets in without a signature, but that changes nothing for others.
+        let trusted = read_trust(&path).unwrap();
+        add(version("mine", None).from_here()).unwrap();
+        assert_eq!(titles(&path), ["mine", "e", "d"]);
+        assert_eq!(read_trust(&path).unwrap(), trusted);
+        refused(version("b", None), "it isn't signed.");
+        refused(sign("b", 50, &other), "with the key");
+        older(sign("b", 20, &private));
 
         // A signed version can bring another key, and then only that one counts.
         let next = version("f", Some(signed::public_key(&other)));
