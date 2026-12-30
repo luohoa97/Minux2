@@ -10,7 +10,8 @@ mod absolute;
 mod decode;
 
 use abi::{Error, kind, rights};
-use core::num::NonZeroU32;
+use absolute::Moved;
+use core::{mem::take, num::NonZeroU32};
 use decode::{Decoder, Held, Packets};
 use rt::{
     Endpoint, Event, Message, Notification, clock,
@@ -177,6 +178,8 @@ fn tell_compositor() -> Result<(), Error> {
     let (mut decoder, mut packets) = (Decoder::default(), Packets::new(wheel));
     let mut buttons = 0;
     let mut held = Held::default();
+    // How far the PS/2 mouse moved, to the right and down.
+    let mut moved = (0, 0);
     loop {
         while let Some((from, byte)) = take_byte()? {
             if from == Source::Keyboard {
@@ -185,25 +188,30 @@ fn tell_compositor() -> Result<(), Error> {
                 {
                     tell(compositor, KEY, [number.into(), down.into()]);
                 }
-            } else if let Some(movement) = packets.decode(byte)
-                && absolute.is_none()
-            {
-                let (right, down) = (movement.right, movement.down);
-                if (right, down) != (0, 0) {
-                    tell(compositor, MOTION, [word(right), word(down)]);
+            } else if let Some(movement) = packets.decode(byte) {
+                moved.0 += movement.right;
+                moved.1 += movement.down;
+                if absolute.is_none() {
+                    tell_movement(compositor, take(&mut moved));
+                    tell_buttons(compositor, movement.buttons, &mut buttons);
+                    tell_wheel(compositor, movement.wheel);
                 }
-                tell_buttons(compositor, movement.buttons, &mut buttons);
-                tell_wheel(compositor, movement.wheel);
             }
         }
-        while let Some(mouse) = &mut absolute
-            && let Some(event) = mouse.next()?
-        {
-            if let Some((x, y)) = event.position {
-                tell(compositor, POSITION, [x.into(), y.into()]);
+        if let Some(mouse) = &mut absolute {
+            while let Some(event) = mouse.next()? {
+                match event.moved {
+                    Some(Moved::To(x, y)) => {
+                        tell(compositor, POSITION, [x.into(), y.into()]);
+                    }
+                    Some(Moved::By(right, down)) => tell_movement(compositor, (right, down)),
+                    None => {}
+                }
+                tell_buttons(compositor, event.buttons, &mut buttons);
+                tell_wheel(compositor, event.wheel);
             }
-            tell_buttons(compositor, event.buttons, &mut buttons);
-            tell_wheel(compositor, event.wheel);
+            // The buttons can come from the absolute mouse while the movement comes from here.
+            tell_movement(compositor, mouse.without_news(take(&mut moved)));
         }
         let bits = interrupts.wait()?;
         for (bit, interrupt) in [(KEYBOARD_BIT, INTERRUPT), (MOUSE_BIT, MOUSE_INTERRUPT)] {
@@ -211,6 +219,12 @@ fn tell_compositor() -> Result<(), Error> {
                 acknowledge(interrupt)?;
             }
         }
+    }
+}
+
+fn tell_movement(compositor: Endpoint, (right, down): (i32, i32)) {
+    if (right, down) != (0, 0) {
+        tell(compositor, MOTION, [word(right), word(down)]);
     }
 }
 
