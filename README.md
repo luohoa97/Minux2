@@ -452,7 +452,7 @@ A program can play sound if it was handed a capability for that. In the shell, t
 | `/etc` | Settings. The image has the defaults |
 | `/var` | Everything that changes, such as `/var/home`, `/var/log` and `/var/tmp` |
 
-Each [user](#users) has a home in `/var/home`. Programs get the name and the home from `USER` and `HOME` in their environment.
+Each [user](#users) has a home in `/var/home`. Programs get the name and the home from `USER` and `HOME` in their environment. The first login makes `Desktop`, `Documents`, `Downloads`, `Music`, `Pictures` and `Videos` in it, and `~/.config/user-dirs.dirs`, which tells programs where they are. If you delete one, it stays away.
 
 No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
 

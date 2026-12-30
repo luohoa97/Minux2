@@ -1408,6 +1408,8 @@ const TESTS: &[Test] = &[
             // Without the colors of the shell's own `ls`, which the test can't read.
             Keys("p w d semicolon spc c o m m a n d spc l s spc dot dot ret"),
             Terminal(489, 159, "\n/var/home/bob\nbob\n"),
+            Keys("c l e a r semicolon c o m m a n d spc l s spc minus 1 ret"),
+            Terminal(489, 159, "Desktop\nDocuments\nDownloads\nMusic\nPictures\n"),
             Keys("u s e r spc a d d spc e v e ret"),
             Terminal(489, 159, "New password (empty for none): _"),
             Keys("ret"),
