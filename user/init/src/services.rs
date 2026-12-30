@@ -1774,13 +1774,16 @@ const NET: &[u8] = include_bytes!(env!("PROGRAM_NET"));
 const NETWORK_SERVICE: Service = Service {
     name: "net",
     file: NET,
-    // Mostly for what waits to be sent or read.
-    frames: 2340,
+    frames: 640,
+    uses: &[FROM_POOL],
     extras: &[
         Extra::Log,
         Extra::OwnSpace,
-        Extra::Memory(240),
+        // Mostly for packets, and what it shares with programs.
+        Extra::Memory(420),
         Extra::OwnEndpoint,
+        // For what waits to be sent or read.
+        Extra::Pool,
     ],
     ..NAME_SERVER
 };
@@ -1820,6 +1823,7 @@ pub const WITH_NETWORK: &[Service] = &[
         ],
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 /// The driver crashes when asked to.
@@ -1834,6 +1838,7 @@ pub const WITH_FRAGILE_NETWORK: &[Service] = &[
         argument: 14,
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 /// Pings the router, whatever that is.
@@ -1851,6 +1856,7 @@ pub const WITH_REAL_NETWORK: &[Service] = &[
         ],
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 const SOUNDCARD: &[u8] = include_bytes!(env!("PROGRAM_SOUNDCARD"));
@@ -2366,6 +2372,7 @@ pub const C_NETWORK: &[Service] = &[
         ],
         ..NETWORK_USER
     },
+    MEMORY_SERVICE,
 ];
 
 /// Says which version of `/usr` this is.

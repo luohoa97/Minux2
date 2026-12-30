@@ -180,7 +180,7 @@ fn share(client: &mut Client) -> Option<()> {
     expect("the end", result == Err(Failure::Unreachable))?;
     let result = Client::connect(Endpoint(grant), MEMORY, SECOND);
     expect("no way back", result.is_err())?;
-    for page in 0..network::BUFFER_FRAMES {
+    for page in 0..network::ALL_FRAMES {
         // SAFETY: nothing uses it any more.
         unsafe { unmap(SPACE, SECOND + page * abi::FRAME_SIZE) }.ok()?;
     }
@@ -197,7 +197,7 @@ fn come_and_go() -> Option<()> {
         let mut network = network.ok()?;
         // One stream that nobody closes.
         network.open(EXAMPLE, 80).ok()?;
-        for page in 0..network::BUFFER_FRAMES {
+        for page in 0..network::ALL_FRAMES {
             // SAFETY: nothing uses it any more.
             unsafe { unmap(SPACE, SECOND + page * abi::FRAME_SIZE) }.ok()?;
         }

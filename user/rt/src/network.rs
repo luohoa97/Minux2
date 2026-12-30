@@ -6,7 +6,8 @@
 //!
 //! A program calls [`CONNECT`] on its grant, and [`FRAME`] for each frame of a buffer
 //! that it shares with the service. Names and data go through there. No call waits
-//! for the network. Those that can't go on yet return [`Failure::NotYet`], and the
+//! for the network. Whether a stream is ready is in memory that the program can read, so it
+//! doesn't need a call to look at hundreds of them. Those that can't go on yet return [`Failure::NotYet`], and the
 //! service sends a notification when it's worth trying again. [`Network`] does all
 //! that.
 //!
@@ -83,8 +84,8 @@ impl Network {
     /// finds out that the program ended.
     ///
     /// # Safety
-    /// Nothing in this program may use the [`BUFFER_SIZE`] bytes from `address` on,
-    /// ever. It must be the start of a page.
+    /// Nothing in this program may use the [`ALL_FRAMES`] pages from `address` on, ever.
+    /// It must be the start of a page.
     pub unsafe fn connect(
         grant: Endpoint,
         (news, bits): (Notification, u64),
@@ -105,11 +106,15 @@ impl Network {
         let connection = ask(grant, CONNECT, Some((news, rights::SEND)));
         delete(news)?;
         let connection = Endpoint(connection?);
-        for page in 0..BUFFER_FRAMES {
+        for page in 0..ALL_FRAMES {
             let frame = ask(connection, FRAME, None)?;
             let address = address + page * FRAME_SIZE;
+            let access = match page {
+                ..BUFFER_FRAMES => access::READ_WRITE,
+                _ => access::READ,
+            };
             // SAFETY: the caller promises that the addresses are free.
-            let map = || unsafe { map(space, frame, address, access::READ_WRITE) };
+            let map = || unsafe { map(space, frame, address, access) };
             match map() {
                 Err(Error::NoPageTable) => {
                     add_tables(memory, space, address)?;
@@ -156,6 +161,17 @@ impl Network {
 
     /// Returns [`flags`], or why the stream failed.
     pub fn state(&mut self, stream: Stream) -> Result<u64, Failure> {
+        let shown = match usize::try_from(stream.0) {
+            Ok(number @ ..MAX_STATES) => {
+                let place = self.buffer.wrapping_add(BUFFER_SIZE + number);
+                // SAFETY: that page is mapped too, and there are no references to it.
+                u64::from(unsafe { place.read_volatile() })
+            }
+            _ => 0,
+        };
+        if shown & flags::KNOWN != 0 {
+            return Ok(shown & !flags::KNOWN);
+        }
         self.call(STATE, [stream.0, 0, 0, 0])
             .map(|[flags, ..]| flags)
     }

@@ -242,11 +242,13 @@ keep answering-slowly
 
 service net
 program net
-frames 2340
+frames 640
+use memory memory
 log
 space
-memory 240
+memory 420
 endpoint
+pool
 keep answering
 
 service netcard
