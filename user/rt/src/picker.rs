@@ -20,32 +20,51 @@ use core::num::NonZeroU32;
 /// numbers.
 pub const MAY_INTRODUCE: u64 = 1 << 62;
 
+/// The badge of the capability that may use [`ASK_FOR`]. Only the portal has it, which programs
+/// ask over D-Bus instead of here.
+pub const MAY_ASK_FOR: u64 = 1 << 61;
+
 /// Only with [`MAY_INTRODUCE`]. The words are the program's name, with zeros at the end.
-/// Takes a notification that goes away with the program, and returns a connection. With
+/// Takes a notification that goes away with the program, and returns a connection, and in the
+/// first word the program's number. No other program ever has the same. With
 /// [`ONLY_READS`] in the label's upper half, the program can't change what it opens.
 pub const INTRODUCE: u64 = 1;
 /// The others are for connections. This adds to the name that the picker suggests. The
 /// text is in the words, and its length in the label's upper half.
 pub const SUGGEST: u64 = 2;
-/// Opens a window that asks where to save something. With [`AND_READ`] in the first word,
-/// the program can also read the file, for as long as it runs.
+/// Opens a window that asks where to save something. The first word has [`AND_READ`],
+/// [`KEEP`] and [`IS_PATH`], or none of them.
 pub const SAVE: u64 = 3;
 /// Returns [`WAITING`] while the window is open, and a grant of the file once the user
 /// picked one. A file to save in is empty, and the grant is only to write there, unless the
-/// program asked for more. The first word is a number for the file. A program gets the same
+/// program asked for something else. The first word is a number for the file. A program gets the same
 /// one when the user picks the same file again.
 pub const ANSWER: u64 = 4;
 /// Closes the window, and forgets what was suggested.
 pub const FORGET: u64 = 5;
 /// Opens a window that asks which file to open. The grant is to read it, and to change it
-/// too, unless the program is one that [only reads](ONLY_READS) or nobody can.
+/// too, unless the program is one that [only reads](ONLY_READS) or nobody can. The first word
+/// has [`IS_PATH`] or not.
 pub const OPEN: u64 = 6;
-/// Returns a part of the last picked file's name, from the byte in the first word on. After
-/// the end there are zeros.
+/// Returns a part of a picked file's name, from the byte in the first word on. After the end
+/// there are zeros. The second word is the number of the file, or 0 for the last one.
 pub const NAME: u64 = 7;
+/// Returns a grant of the file with the number in the first word, if the user picked it for
+/// this program through [`ASK_FOR`] and it wasn't taken since.
+pub const TAKE: u64 = 8;
+/// Only with [`MAY_ASK_FOR`]. Returns a connection that asks for the program with this number.
+/// It works like the program's own, except that [`ANSWER`] returns no grant: the picker keeps
+/// that until the program [takes](TAKE) it.
+pub const ASK_FOR: u64 = 9;
 
 pub const ONLY_READS: u64 = 1;
+/// The program can also read the file, for as long as it runs.
 pub const AND_READ: u64 = 1;
+/// If the user picks a file that's there, what is in it stays.
+pub const KEEP: u64 = 2;
+/// What was suggested is a path from the user's own directory, because the user typed one.
+/// The window starts in that directory, if it's there. The program doesn't hear whether it is.
+pub const IS_PATH: u64 = 4;
 
 /// Reply labels.
 pub const OK: u64 = 0;
@@ -109,13 +128,14 @@ pub fn bytes(words: [u64; 4]) -> [u8; SHORT] {
 
 /// Makes a connection for a program that is about to start. `region` pays for what tells
 /// the picker that the program is gone, so it must go away with the program. Only the
-/// first [`SHORT`] bytes of the name count. Delete the result once the program has it.
+/// first [`SHORT`] bytes of the name count. Delete the connection once the program has it. The
+/// second value is the program's number.
 pub fn introduce(
     picker: Endpoint,
     name: &str,
     only_reads: bool,
     region: impl Source,
-) -> Result<u64, Failure> {
+) -> Result<(u64, u64), Failure> {
     let name = &name.as_bytes()[..name.floor_char_boundary(SHORT)];
     let notification = make(region, kind::NOTIFICATION)?;
     let request = Message {
@@ -130,7 +150,25 @@ pub fn introduce(
     delete(notification)?;
     let reply = reply?;
     check(reply.message)?;
-    reply.capability.ok_or(Failure::Refused)
+    let connection = reply.capability.ok_or(Failure::Refused)?;
+    Ok((connection, reply.message.words[0]))
+}
+
+/// Returns a connection that asks for the program with this number. Delete it in the end.
+/// `picker` is the capability with [`MAY_ASK_FOR`].
+pub fn ask_for(picker: Endpoint, number: u64) -> Result<Picker, Failure> {
+    let request = Message {
+        label: ASK_FOR,
+        words: [number, 0, 0, 0],
+    };
+    let extra = Extra {
+        send: None,
+        accept: true,
+    };
+    let reply = picker.call_with(request, extra)?;
+    check(reply.message)?;
+    let connection = reply.capability.ok_or(Failure::Refused)?;
+    Ok(Picker(Endpoint(connection)))
 }
 
 /// A program's connection to the picker.
@@ -143,12 +181,18 @@ impl Picker {
     }
 
     /// Asks where to save something. The name is only a suggestion, and can be any bytes.
-    pub fn save(self, name: &[u8], and_read: bool) -> Result<(), Failure> {
+    /// `how` is for [`SAVE`].
+    pub fn save(self, name: &[u8], how: u64) -> Result<(), Failure> {
+        self.suggest(name)?;
+        self.call(SAVE, [how, 0, 0, 0])
+    }
+
+    fn suggest(self, name: &[u8]) -> Result<(), Failure> {
         self.forget()?;
         for part in name[..name.len().min(MAX_SUGGESTION)].chunks(SHORT) {
             self.call(SUGGEST | (part.len() as u64) << 32, words(part))?;
         }
-        self.call(SAVE, [if and_read { AND_READ } else { 0 }, 0, 0, 0])
+        Ok(())
     }
 
     /// Asks which file to open.
@@ -157,11 +201,34 @@ impl Picker {
         self.call(OPEN, [0; 4])
     }
 
+    /// The same, starting with this one. The path goes from the user's own directory.
+    pub fn open_path(self, path: &[u8]) -> Result<(), Failure> {
+        self.suggest(path)?;
+        self.call(OPEN, [IS_PATH, 0, 0, 0])
+    }
+
     /// Returns a [grant](crate::files) of the file and its number, or [`Failure::Waiting`].
     pub fn answer(self) -> Result<(Endpoint, u64), Failure> {
+        let (grant, number) = self.call_for_grant(ANSWER, 0)?;
+        Ok((grant.ok_or(Failure::Refused)?, number))
+    }
+
+    /// The same for a connection from [`ask_for`]. Returns only the number.
+    pub fn answer_for(self) -> Result<u64, Failure> {
+        let (_, number) = self.call_for_grant(ANSWER, 0)?;
+        Ok(number)
+    }
+
+    /// Returns a grant of the file with this number, if there is one to [take](TAKE).
+    pub fn take(self, number: u64) -> Result<Endpoint, Failure> {
+        let (grant, _) = self.call_for_grant(TAKE, number)?;
+        grant.ok_or(Failure::Refused)
+    }
+
+    fn call_for_grant(self, label: u64, word: u64) -> Result<(Option<Endpoint>, u64), Failure> {
         let request = Message {
-            label: ANSWER,
-            ..Message::default()
+            label,
+            words: [word, 0, 0, 0],
         };
         let extra = Extra {
             send: None,
@@ -169,17 +236,21 @@ impl Picker {
         };
         let reply = self.0.call_with(request, extra)?;
         check(reply.message)?;
-        let grant = reply.capability.map(Endpoint).ok_or(Failure::Refused)?;
-        Ok((grant, reply.message.words[0]))
+        Ok((reply.capability.map(Endpoint), reply.message.words[0]))
     }
 
     /// Writes the last picked file's name to the start of `to`, and returns its length.
     pub fn name(self, to: &mut [u8]) -> Result<usize, Failure> {
+        self.name_of(0, to)
+    }
+
+    /// The same for the file with this number.
+    pub fn name_of(self, number: u64, to: &mut [u8]) -> Result<usize, Failure> {
         let mut length = 0;
         for part in to.chunks_mut(SHORT) {
             let reply = self.0.call(Message {
                 label: NAME,
-                words: [length as u64, 0, 0, 0],
+                words: [length as u64, number, 0, 0],
             })?;
             check(reply)?;
             let bytes = bytes(reply.words);

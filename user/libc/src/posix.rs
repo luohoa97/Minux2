@@ -1,7 +1,7 @@
 //! Everything that isn't memory. Most of these answer that something doesn't
 //! exist.
 
-use crate::{Local, Output, descriptors::get, lock::hold, threads};
+use crate::{Local, Output, descriptors::get, lock::hold, proc, threads};
 use alloc::rc::Rc;
 use core::{
     ffi::{CStr, c_char, c_void},
@@ -115,7 +115,7 @@ extern "C" fn __popcountdi2(number: u64) -> i32 {
 
 #[unsafe(no_mangle)]
 extern "C" fn getpid() -> i32 {
-    1
+    proc::own_numbers().map_or(1, |(process, _)| process)
 }
 
 /// The number of the first thread is that of the program, as on Linux.
@@ -129,7 +129,8 @@ extern "C" fn gettid() -> i32 {
 
 #[unsafe(no_mangle)]
 extern "C" fn getppid() -> i32 {
-    0
+    // The one that started it is number 1 there.
+    proc::own_numbers().map_or(0, |_| 1)
 }
 
 #[unsafe(no_mangle)]

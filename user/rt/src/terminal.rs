@@ -4,8 +4,9 @@
 //! difference.
 //!
 //! The shell has the terminal, and shares it with the programs that it starts.
-//! Those can write, but only the shell learns about control and C, and it says which of
-//! them may read. Nobody else gets what someone types, whatever they ask for.
+//! Those can write, and the shell says which of them may read. Nobody else gets what someone
+//! types, whatever they ask for. Only the shell gets told about control and C, but the program
+//! in front can have it as input instead, because editors have a use for that key.
 
 use crate::{
     Endpoint, Extra, Message, Notification, Received, clock,
@@ -27,9 +28,11 @@ pub const SIZE: u64 = 33;
 pub const LISTEN: u64 = 34;
 /// Sends a notification for control and C, which is then no input any more.
 /// Without a notification, it is again.
+///
+/// Another program can only say whether it's input while that program's group may read:
+/// without a notification it is, and with one, which isn't used, the shell gets told.
 pub const INTERRUPT: u64 = 35;
-/// Returns an endpoint for a program that may only do the things above, except for
-/// [`INTERRUPT`]. The first word is a number for its group, which isn't zero.
+/// Returns an endpoint for a program that may only do the things above. The first word is a number for its group, which isn't zero.
 pub const SHARE: u64 = 36;
 /// The shell is done, so a terminal in a window closes.
 pub const END: u64 = 37;
@@ -258,6 +261,8 @@ impl Terminal {
 const ROOM: usize = 512;
 /// How many groups of programs can wait for input.
 const LISTENERS: usize = 8;
+/// How many can have control and C as input.
+const RAW: usize = 8;
 
 /// The side of the terminal. It keeps the input until a program takes it.
 pub struct Input {
@@ -268,6 +273,9 @@ pub struct Input {
     /// Whom to tell about input, by their groups.
     listeners: [Option<(u32, Notification)>; LISTENERS],
     interrupt: Option<Notification>,
+    /// The groups for which control and C is input, with the newest at the end. Their numbers
+    /// don't come again, so those that ended do no harm. The rest is [`SHELL`].
+    raw: [u32; RAW],
     /// Who wants to know about a new size.
     watcher: Option<Notification>,
 }
@@ -291,6 +299,7 @@ impl Input {
             reader: SHELL,
             listeners: [None; LISTENERS],
             interrupt: None,
+            raw: [SHELL; RAW],
             watcher: None,
         }
     }
@@ -304,9 +313,21 @@ impl Input {
         }
     }
 
+    /// How many more bytes fit.
+    pub fn room(&self) -> usize {
+        ROOM - self.length
+    }
+
+    /// The group that gets the input, or none if that's the shell.
+    pub fn reader(&self) -> Option<u32> {
+        (self.reader != SHELL).then_some(self.reader)
+    }
+
     /// Adds what someone typed, all of it or nothing if there is no room.
     pub fn push(&mut self, typed: &[u8]) {
+        let is_raw = self.reader != SHELL && self.raw.contains(&self.reader);
         if typed == [0x03]
+            && !is_raw
             && let Some(notification) = self.interrupt
         {
             if notification.notify().is_ok() {
@@ -321,6 +342,19 @@ impl Input {
         room.copy_from_slice(typed);
         self.length += typed.len();
         self.tell();
+    }
+
+    /// Says whether control and C is input for a group that isn't the shell's.
+    fn set_raw(&mut self, group: u32, is_raw: bool) {
+        for old in self.raw.iter_mut().filter(|old| **old == group) {
+            *old = SHELL;
+        }
+        if is_raw {
+            // A free place, or else the oldest one.
+            let free = self.raw.iter().position(|old| *old == SHELL);
+            self.raw[free.unwrap_or(0)..].rotate_left(1);
+            self.raw[RAW - 1] = group;
+        }
     }
 
     fn tell(&mut self) {
@@ -361,6 +395,16 @@ impl Input {
         }
         self.tell();
         true
+    }
+
+    /// Tells nobody about anything any more. Call this when the terminal goes away before the
+    /// program does.
+    pub fn forget_all(&mut self) {
+        replace(&mut self.interrupt, None);
+        for (_, listener) in self.listeners.iter_mut().filter_map(Option::take) {
+            let _ = delete(listener.0);
+        }
+        replace(&mut self.watcher, None);
     }
 
     /// Answers what has to do with the input. `own` is the terminal's endpoint, to
@@ -412,6 +456,13 @@ impl Input {
                 replace(&mut self.interrupt, handle);
                 done
             }
+            (INTERRUPT, handle) => {
+                self.set_raw(group, handle.is_none());
+                if let Some(handle) = handle {
+                    let _ = delete(handle);
+                }
+                done
+            }
             (SHARE, None) if shell && word != SHELL => {
                 let keep = rights::SEND | rights::GRANT;
                 match copy(own, keep, u64::from(word) << GROUP_SHIFT | request.badge) {
@@ -426,11 +477,7 @@ impl Input {
                 }
             }
             (END, None) if shell => {
-                replace(&mut self.interrupt, None);
-                for (_, listener) in self.listeners.iter_mut().filter_map(Option::take) {
-                    let _ = delete(listener.0);
-                }
-                replace(&mut self.watcher, None);
+                self.forget_all();
                 Answer::End
             }
             (READ..=PASS, _) => refuse(),

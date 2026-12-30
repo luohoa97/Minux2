@@ -84,6 +84,7 @@ endpoint
 # For the shells in terminals.
 services
 restart
+stop
 power
 directory /usr read
 directory /etc read
@@ -95,6 +96,7 @@ picker
 gpu gpu
 calls permissions
 accounts
+calls updates
 # The programs that it starts get what their needs files say.
 bus own *, talk *
 keep running
@@ -199,6 +201,7 @@ keep running
 
 service disk
 program disk
+argument caller updates
 frames 128
 virtio 2 0
 dma
@@ -208,6 +211,7 @@ keep answering-slowly
 
 service disk-2
 program disk
+argument caller updates
 frames 128
 virtio 2 1
 dma
@@ -360,6 +364,19 @@ log
 pool
 keep answering
 
+# Answers programs that ask for files over D-Bus, as they do on Linux. It has no files itself.
+service portal
+program portal
+frames 400
+use bus bus
+use picker picker
+space
+memory 64
+log
+ask-for-others
+bus own org.freedesktop.portal.Desktop
+keep running
+
 service accounts
 program accounts
 frames 400
@@ -409,3 +426,17 @@ endpoint
 directory /var/lib/homes write
 home-key
 keep answering-slowly
+
+# Changes which versions of the system there are, if they're signed. Only it may write to the
+# boot partition, because the drivers of the disks know it as their caller.
+service updates
+program updates
+frames 600
+urgency background
+use disk disk
+use disk-2 disk-2
+log
+space
+memory 64
+file version
+keep running

@@ -20,7 +20,7 @@ use getargs_derive::{Error, GetArgs, Subcommand};
 /// The exit code after a mistake in the arguments.
 const MISTAKE: u64 = 2;
 
-/// Shows all services and how they are, or restarts one.
+/// Shows all services and how they are, or restarts, stops or starts one.
 #[derive(Debug, PartialEq, GetArgs)]
 #[command(name = "service")]
 pub struct Service<'a> {
@@ -32,6 +32,16 @@ pub struct Service<'a> {
 pub enum ServiceAction<'a> {
     /// End a service and start it again.
     Restart {
+        /// Which one.
+        name: &'a str,
+    },
+    /// End a service, and all that need it, until you start it again.
+    Stop {
+        /// Which one.
+        name: &'a str,
+    },
+    /// Start a service that is stopped.
+    Start {
         /// Which one.
         name: &'a str,
     },
@@ -95,9 +105,12 @@ pub enum HatpakAction<'a> {
         /// Don't ask.
         #[arg(short, long)]
         yes: bool,
-        /// A .hatpak file, its https:// address, or a name from your repositories.
-        #[arg(value_name = "FILE|ADDRESS|NAME")]
+        /// A .hatpak file, its https:// address, a program from your repositories, or one of
+        /// those repositories.
+        #[arg(value_name = "FILE|ADDRESS|PROGRAM|REPOSITORY")]
         what: &'a str,
+        /// Which program, after a repository.
+        program: Option<&'a str>,
     },
     /// Show what is in a .hatpak file, without installing it.
     Show {
@@ -135,16 +148,20 @@ pub enum HatpakAction<'a> {
 
 #[derive(Debug, PartialEq, Subcommand)]
 pub enum RemoteAction<'a> {
-    /// Add a repository.
+    /// Add a repository, or give one that you have another name.
     Add {
+        /// What you want to call it.
+        name: &'a str,
         /// Its https:// address.
         address: &'a str,
     },
-    /// Forget a repository. Programs from it stay, and get no more updates.
+    /// Forget a repository, once nothing from it is installed.
     Remove {
-        /// Its https:// address.
-        address: &'a str,
+        /// Its name, or its https:// address.
+        name: &'a str,
     },
+    /// Show your repositories.
+    List,
 }
 
 /// Shows what downloaded programs may do, or forgets that.
@@ -202,6 +219,32 @@ pub enum UserAction<'a> {
 #[command(name = "logout")]
 pub struct Logout {}
 
+/// Shows which versions of the system are installed, and changes which one starts next.
+#[derive(Debug, PartialEq, GetArgs)]
+#[command(name = "system")]
+pub struct System<'a> {
+    #[command(subcommand)]
+    pub action: Option<SystemAction<'a>>,
+}
+
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum SystemAction<'a> {
+    /// Show what is installed, and what runs.
+    Status,
+    /// Get the newest version. It starts with the next reboot.
+    Update,
+    /// Go back to the version from before, with the next reboot.
+    Rollback,
+    /// Change to another image, and get updates from there.
+    Switch {
+        /// Don't ask whether to trust who signed it, if this is the first one.
+        #[arg(short, long)]
+        yes: bool,
+        /// Where it is, such as ghcr.io/someone/example:latest.
+        image: &'a str,
+    },
+}
+
 /// The arguments of a command.
 pub trait Arguments<'a>: Sized {
     const NAME: &'static str;
@@ -230,7 +273,7 @@ macro_rules! commands {
 
 commands! {
     Service<'a>, &[(
-        "__fish_seen_subcommand_from restart; and __fish_is_nth_token 2",
+        "__fish_seen_subcommand_from restart stop start; and __fish_is_nth_token 2",
         r"(command service | string replace -r '\s+' \t)",
     )];
     Pstree, &[];
@@ -248,12 +291,21 @@ commands! {
             "__fish_seen_subcommand_from update remove; and not __fish_seen_subcommand_from remote",
             r"(command hatpak list | string split -m 1 -f 1 \t)",
         ),
+        (
+            "__fish_seen_subcommand_from install; and __fish_is_nth_token 2",
+            r"(command hatpak remote | string replace -r '\t.*?\t' \t)",
+        ),
+        (
+            "__fish_seen_subcommand_from remote; and __fish_seen_subcommand_from remove",
+            r"(command hatpak remote | string replace -r '\t.*?\t' \t)",
+        ),
     ];
     User<'a>, &[(
         "__fish_seen_subcommand_from remove; and __fish_is_nth_token 2",
         r"(command user 2>/dev/null | string match -rg '^[ *] (\S+)')",
     )];
     Logout, &[];
+    System<'a>, &[];
     Permissions<'a>, &[(
         "__fish_seen_subcommand_from forget; and __fish_is_nth_token 2",
         r"(command permissions 2>/dev/null | string match -r '.*\t.*')",

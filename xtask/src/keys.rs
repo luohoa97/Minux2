@@ -7,9 +7,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
-
-/// In front of a private key, so that nobody takes it for a public one.
-const PRIVATE: &str = "minux private key, never share this: ";
+use system_image::distro::PRIVATE_KEY as PRIVATE;
 
 /// Makes a new private key, and beside it a file with the public one. Returns that path.
 pub fn create(path: &Path) -> Result<PathBuf> {
@@ -59,15 +57,6 @@ pub fn read_private(path: &Path) -> Result<[u8; 32]> {
     Ok(key.ok_or_else(|| format!("{} isn't a private key", path.display()))?)
 }
 
-pub fn parse_public(text: &str) -> Result<signed::Key> {
-    if text.contains(PRIVATE.trim_end()) {
-        return Err("the image has the private key instead of the public one. \
-             Whoever got this image can sign as you, so make a new key"
-            .into());
-    }
-    Ok(signed::from_hex(text.trim()).ok_or("the key in the image makes no sense")?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,7 +73,10 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
         let private = read_private(&path).unwrap();
         let text = fs::read_to_string(&public).unwrap();
-        assert_eq!(parse_public(&text).unwrap(), signed::public_key(&private));
+        assert_eq!(
+            system_image::distro::parse_key(&text).unwrap(),
+            signed::public_key(&private)
+        );
         assert!(read_private(&public).is_err());
         // It keeps the first one.
         assert!(create(&path).is_err());

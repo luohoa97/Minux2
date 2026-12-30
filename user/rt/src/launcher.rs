@@ -3,6 +3,9 @@
 //!
 //! A file manager can hand over one file with it. That's a capability for the file, and not a
 //! path, so nobody can have a program open what they can't open themselves.
+//!
+//! It can also say in which directory a program starts, for a terminal. That's only a path: the
+//! program can do there what it can do anyway.
 
 use crate::{Endpoint, Extra, Message};
 use abi::{Error, rights};
@@ -13,9 +16,11 @@ const OPEN: u64 = 1;
 /// The same with a file, whose grant comes along. The program starts once the launcher knows the
 /// file's name, so the first word of the answer is a number for [`NAME`].
 const OPEN_FILE: u64 = 2;
-/// Adds the words to the file's name, up to the first zero. That starts the program. The number
-/// is in the label's upper half.
+/// Adds the words to the file's name, or to the path of the directory, up to the first zero. That
+/// starts the program. The number is in the label's upper half.
 const NAME: u64 = 3;
+/// The same as [`OPEN_FILE`] with the directory that the program starts in, and without a grant.
+const OPEN_IN: u64 = 4;
 
 /// The longest name of a file, in bytes.
 pub const MAX_FILE_NAME: usize = 255;
@@ -31,7 +36,8 @@ pub enum Answer {
     Unknown,
     /// It can't start now, for example because there isn't enough memory.
     Failed,
-    /// Its file of needs doesn't say that it opens files.
+    /// Its file of needs doesn't say that it opens files, or it would get files of the
+    /// directory that it should start in.
     TakesNoFile,
 }
 
@@ -94,9 +100,26 @@ pub fn open_file(
         send: Some((grant.0, rights::SEND)),
         accept: false,
     };
-    let mut answer = launcher.call_with(request, extra)?.message;
+    let answer = launcher.call_with(request, extra)?.message;
+    say_rest(launcher, answer, file)
+}
+
+/// Starts this program in a directory, which is a path from the top.
+pub fn open_in(launcher: Endpoint, name: &str, directory: &[u8]) -> Result<Answer, Error> {
+    if name.len() > MAX_NAME {
+        return Ok(Answer::Unknown);
+    }
+    let answer = launcher.call(Message {
+        label: OPEN_IN,
+        words: words_of(name.as_bytes()),
+    })?;
+    say_rest(launcher, answer, directory)
+}
+
+/// Says the name that the launcher waits for since this answer.
+fn say_rest(launcher: Endpoint, mut answer: Message, text: &[u8]) -> Result<Answer, Error> {
     let number = answer.words[0];
-    let mut left = file;
+    let mut left = text;
     while Answer::new(answer.label) == Answer::Started {
         let (piece, rest) = left.split_at(left.len().min(MAX_NAME));
         answer = launcher.call(Message {
@@ -117,7 +140,9 @@ pub enum Request {
     Open(Asked),
     /// The file's grant came with the message.
     OpenFile(Asked),
-    /// More of a file's name.
+    /// The path of the directory comes next.
+    OpenIn(Asked),
+    /// More of a file's name, or of a path.
     Name {
         number: u32,
         text: [u8; MAX_NAME],
@@ -131,6 +156,7 @@ impl Request {
         match message.label {
             OPEN => Some(Self::Open(Asked(text))),
             OPEN_FILE => Some(Self::OpenFile(Asked(text))),
+            OPEN_IN => Some(Self::OpenIn(Asked(text))),
             label if label & u64::from(u32::MAX) == NAME => Some(Self::Name {
                 number: (label >> 32) as u32,
                 text,

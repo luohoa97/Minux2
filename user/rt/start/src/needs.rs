@@ -93,16 +93,27 @@ pub struct Needs<'a> {
     /// `programs`: the names of the programs that whoever starts it has started and that
     /// still run. It can't do anything to them.
     pub programs: bool,
+    /// `processes`: what a private `/proc` shows, which is only the programs that whoever starts
+    /// it has started and that still run, that one, and itself. It sees what they were started
+    /// with and how much time and memory they take, and can't do anything to them.
+    pub processes: bool,
+    /// `processes end`: the same, and it can end those that it sees, except the one that starts
+    /// it.
+    pub ends_processes: bool,
     /// `end`: ending those programs whose numbers are in its arguments, if whoever starts
     /// it has started them. It can't reach any other.
     pub end: bool,
     /// `restart`: restarting services.
     pub restart: bool,
+    /// `stop`: stopping services, and starting them again.
+    pub stop: bool,
     /// `power`: turning the computer off.
     pub power: bool,
     /// `accounts`: adding users, changing the user's password and logging out. The service for
     /// that decides what this user may do.
     pub accounts: bool,
+    /// `system`: asking for another version of the system, which only comes if it's signed.
+    pub system: bool,
     /// `log-out`: only logging out, and nothing else of `accounts`.
     pub log_out: bool,
     /// `permissions`: seeing what the user let downloaded programs do, and forgetting it.
@@ -124,6 +135,10 @@ pub struct Needs<'a> {
     pub picker: bool,
     /// `picker read`: the same, but it can't change what it opens.
     pub picker_only_reads: bool,
+    /// `picker paths`: the same as `picker`. Also, when the program opens a file of the user's
+    /// that it doesn't have, the C library asks the user for that one. That's for programs
+    /// where people type paths.
+    pub picker_for_paths: bool,
     /// `launcher`: a way to start programs that have a window, by their names. Each gets what
     /// its own needs say, and nothing from the one who asked.
     pub launcher: bool,
@@ -167,10 +182,14 @@ impl<'a> Needs<'a> {
             console: false,
             services: false,
             programs: false,
+            processes: false,
+            ends_processes: false,
             end: false,
             restart: false,
+            stop: false,
             power: false,
             accounts: false,
+            system: false,
             log_out: false,
             permissions: false,
             confirm: false,
@@ -180,6 +199,7 @@ impl<'a> Needs<'a> {
             gpu: false,
             picker: false,
             picker_only_reads: false,
+            picker_for_paths: false,
             launcher: false,
             terminal: false,
             shell: false,
@@ -210,15 +230,26 @@ impl<'a> Needs<'a> {
                 self.picker = true;
                 self.picker_only_reads = true;
             }
+            ("picker", "paths") => {
+                self.picker = true;
+                self.picker_for_paths = true;
+            }
             ("launcher", "") => self.launcher = true,
             ("terminal", "") => self.terminal = true,
             ("shell", "") => self.shell = true,
             ("services", "") => self.services = true,
             ("programs", "") => self.programs = true,
+            ("processes", "") => self.processes = true,
+            ("processes", "end") => {
+                self.processes = true;
+                self.ends_processes = true;
+            }
             ("end", "") => self.end = true,
             ("restart", "") => self.restart = true,
+            ("stop", "") => self.stop = true,
             ("power", "") => self.power = true,
             ("accounts", "") => self.accounts = true,
+            ("system", "") => self.system = true,
             ("log-out", "") => self.log_out = true,
             ("permissions", "") => self.permissions = true,
             ("confirm", "") => self.confirm = true,
@@ -323,10 +354,14 @@ impl<'a> Needs<'a> {
             console: true,
             services: false,
             programs: false,
+            processes: false,
+            ends_processes: false,
             end: false,
             restart: false,
+            stop: false,
             power: false,
             accounts: false,
+            system: false,
             log_out: false,
             permissions: false,
             confirm: false,
@@ -338,6 +373,7 @@ impl<'a> Needs<'a> {
             sound: self.sound,
             picker: self.picker,
             picker_only_reads: self.picker_only_reads,
+            picker_for_paths: self.picker_for_paths,
             launcher: false,
             gpu: false,
             // A shell gets much more than its needs say.

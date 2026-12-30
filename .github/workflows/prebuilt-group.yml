@@ -1,0 +1,118 @@
+name: Prebuilt group
+
+# Builds one group, signs it and publishes it. Only prebuilt.yml starts this.
+on:
+  workflow_call:
+    inputs:
+      group:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # Everything except for what Cargo compiles, which is quick, and what isn't needed here.
+  COMPILED: |
+    target/*
+    !target/debug
+    !target/release
+    !target/x86_64-unknown-none
+    !target/images
+    !target/prebuilt*
+    !target/blood-*
+    !target/freedoom-*
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      missing: ${{ steps.name.outputs.missing }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What was compiled last time, so that Ninja only compiles what changed. Only runs on
+      # `main` can write what runs on `main` read. GTK is quick without it.
+      - name: Get what the last build compiled
+        id: last
+        if: inputs.group != 'gtk'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.COMPILED }}
+          key: compiled-${{ inputs.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: compiled-${{ inputs.group }}-
+      - name: Find out whether there is a build already
+        id: name
+        run: |
+          name=$(cargo xtask prebuilt name ${{ inputs.group }} | tail -1)
+          echo "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          if curl -fsSLI -o /dev/null "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/prebuilt/$name.sig"; then
+            echo "This one is there."
+          else
+            echo "missing=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Make room
+        if: steps.name.outputs.missing
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build
+        if: steps.name.outputs.missing
+        env:
+          MINUX_KEEP_DOWNLOADS: ${{ github.workspace }}/target/sources
+        run: |
+          # A build that starts from nothing has to download everything, so that it has all
+          # sources. Later ones have those from the cache.
+          [ -e target/sources/list ] || rm -rf target/ninja-* target/cmake-*
+          time cargo xtask prebuilt pack ${{ inputs.group }} "$RUNNER_TEMP/out/build"
+          cargo xtask prebuilt describe ${{ inputs.group }} "$RUNNER_TEMP/out/build"
+          ls -l "$RUNNER_TEMP/out/build"
+          cp -r target/sources "$RUNNER_TEMP/out/sources"
+          du -sh target target/sources
+          df -h /
+      - name: Show what went wrong
+        if: failure()
+        run: find target -name '*.log' -newer Cargo.toml -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2- | xargs -r tail -n 100
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.name.outputs.missing
+        with:
+          name: ${{ inputs.group }}
+          path: ${{ runner.temp }}/out
+          compression-level: 0
+          retention-days: 2
+      # Also after a failure, so that the next one doesn't start from nothing.
+      - name: Keep what this compiled
+        if: always() && steps.name.outputs.missing && steps.last.outcome == 'success'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.COMPILED }}
+          key: ${{ steps.last.outputs.cache-primary-key }}
+
+  # Apart from the build, so that nothing that gets compiled ever runs beside the key.
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.missing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: prebuilt
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.group }}
+          path: ${{ runner.temp }}/groups/${{ inputs.group }}
+      - name: Sign and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ secrets.PREBUILT_KEY }}
+        run: .github/publish-prebuilt.sh "$RUNNER_TEMP/groups"

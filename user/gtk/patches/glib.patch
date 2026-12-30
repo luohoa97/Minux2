@@ -1,8 +1,37 @@
+diff --git a/gio/gapplicationimpl-dbus.c b/gio/gapplicationimpl-dbus.c
+index 90959ec..620ab5e 100644
+--- a/gio/gapplicationimpl-dbus.c
++++ b/gio/gapplicationimpl-dbus.c
+@@ -645,8 +645,14 @@ g_application_impl_register (GApplication        *application,
+   impl->exported_actions = exported_actions;
+ 
+   /* non-unique applications do not attempt to acquire a bus name */
++#ifdef __minux__
++  /* A program can only open the files that it was started with or that the user picked for
++   * it. So another one can't open files for it, and nobody hands over to the one that runs.
++   */
++#else
+   if (~flags & G_APPLICATION_NON_UNIQUE)
+     impl->bus_name = appid;
++#endif
+ 
+   impl->session_bus = g_bus_get_sync (G_BUS_TYPE_SESSION, cancellable, NULL);
+ 
 diff --git a/gio/gdesktopappinfo.c b/gio/gdesktopappinfo.c
-index 608de9c..ce29993 100644
+index 608de9c..2a663ed 100644
 --- a/gio/gdesktopappinfo.c
 +++ b/gio/gdesktopappinfo.c
-@@ -152,6 +152,9 @@ typedef struct
+@@ -33,6 +33,9 @@
+ #endif
+ 
+ #include <errno.h>
++#ifdef __minux__
++#include <minux/launcher.h>
++#endif
+ #include <string.h>
+ #include <unistd.h>
+ 
+@@ -152,6 +155,9 @@ typedef struct
    GHashTable                 *mime_tweaks;
    GHashTable                 *memory_index;
    GHashTable                 *memory_implementations;
@@ -12,7 +41,7 @@ index 608de9c..ce29993 100644
  } DesktopFileDir;
  
  static GPtrArray      *desktop_file_dirs = NULL;
-@@ -1620,6 +1623,30 @@ desktop_file_dir_get_implementations (DesktopFileDir  *dir,
+@@ -1620,6 +1626,30 @@ desktop_file_dir_get_implementations (DesktopFileDir  *dir,
  
  /* Lock/unlock and global setup API {{{2 */
  
@@ -43,7 +72,7 @@ index 608de9c..ce29993 100644
  static void
  desktop_file_dirs_lock (void)
  {
-@@ -1672,6 +1699,18 @@ desktop_file_dirs_lock (void)
+@@ -1672,6 +1702,18 @@ desktop_file_dirs_lock (void)
        desktop_file_dirs_config_dir = user_config_dir;
      }
  
@@ -62,6 +91,106 @@ index 608de9c..ce29993 100644
    for (i = 0; i < desktop_file_dirs->len; i++)
      if (!((DesktopFileDir *) g_ptr_array_index (desktop_file_dirs, i))->is_setup)
        desktop_file_dir_init (g_ptr_array_index (desktop_file_dirs, i));
+@@ -2943,6 +2985,50 @@ emit_launch_started (GAppLaunchContext *context,
+ 
+ #define _SPAWN_FLAGS_DEFAULT (G_SPAWN_SEARCH_PATH)
+ 
++#ifdef __minux__
++/* Asks the launcher for the program, by its name. It gets what its own needs say, and one file
++ * of this program's, so there is one window for each. Returns FALSE without an error if
++ * nobody gave this program a launcher. */
++static gboolean
++launch_with_launcher (GDesktopAppInfo  *info,
++                      const char       *program,
++                      GList            *uris,
++                      GError          **error)
++{
++  char *name = g_path_get_basename (program);
++  gboolean started = TRUE;
++  int code = 0;
++
++  if (info->terminal)
++    {
++      /* It can't say what a terminal should run. */
++      started = FALSE;
++      code = ENOTSUP;
++    }
++  else if (uris == NULL)
++    {
++      started = (info->path != NULL ? launch_in_directory (name, info->path) : launch (name)) == 0;
++      code = errno;
++    }
++
++  for (GList *iter = uris; iter != NULL && started; iter = iter->next)
++    {
++      GFile *file = g_file_new_for_uri (iter->data);
++      const char *path = g_file_peek_path (file);
++
++      started = path != NULL && launch_with_file (name, path) == 0;
++      code = path != NULL ? errno : ENOTSUP;
++      g_object_unref (file);
++    }
++
++  if (!started && code != ENOSYS)
++    g_set_error (error, G_IO_ERROR, g_io_error_from_errno (code),
++                 _("Failed to execute child process “%s” (%s)"), name, g_strerror (code));
++  g_free (name);
++  return started;
++}
++#endif
++
+ static gboolean
+ g_desktop_app_info_launch_uris_with_spawn (GDesktopAppInfo            *info,
+                                            GDBusConnection            *session_bus,
+@@ -3063,6 +3149,26 @@ g_desktop_app_info_launch_uris_with_spawn (GDesktopAppInfo            *info,
+ 
+       g_assert (argc > 0);
+ 
++#ifdef __minux__
++      {
++        GError *why = NULL;
++        gboolean started = launch_with_launcher (info, argv[0], launched_uris, &why);
++
++        if (started || why != NULL)
++          {
++            if (!started && sn_id)
++              g_app_launch_context_launch_failed (launch_context, sn_id);
++            g_clear_pointer (&sn_id, g_free);
++            g_clear_list (&launched_uris, NULL);
++            g_clear_pointer (&argv, g_strfreev);
++            if (started)
++              continue;
++            g_propagate_error (error, why);
++            goto out;
++          }
++      }
++#endif
++
+       if (!g_path_is_absolute (argv[0]) ||
+           !g_file_test (argv[0], G_FILE_TEST_IS_EXECUTABLE) ||
+           g_file_test (argv[0], G_FILE_TEST_IS_DIR))
+@@ -3121,6 +3227,13 @@ g_desktop_app_info_launch_uris_with_spawn (GDesktopAppInfo            *info,
+           g_once_init_leave_pointer (&gio_launch_desktop_path, tmp);
+         }
+ 
++#ifdef __minux__
++      /* That program only says its own number to the next one, which Minux has no use for. */
++      wrapped_argv = g_new (char *, (size_t) argc + 1);
++      for (i = 0; i < (size_t) argc; i++)
++        wrapped_argv[i] = g_steal_pointer (&argv[i]);
++      wrapped_argv[i] = NULL;
++#else
+       wrapped_argv = g_new (char *, (size_t) argc + 2);
+       wrapped_argv[0] = g_strdup (gio_launch_desktop_path);
+ 
+@@ -3128,6 +3241,7 @@ g_desktop_app_info_launch_uris_with_spawn (GDesktopAppInfo            *info,
+         wrapped_argv[i + 1] = g_steal_pointer (&argv[i]);
+ 
+       wrapped_argv[i + 1] = NULL;
++#endif
+       g_free (argv);
+       argv = NULL;
+ 
 diff --git a/gio/gunixmounts.c b/gio/gunixmounts.c
 index 014c4ef..01f4b5c 100644
 --- a/gio/gunixmounts.c
@@ -142,6 +271,160 @@ index 24a20df..8561c7d 100644
    return NULL;
  #else
    #error "g_unix_fd_query_path() not supported on this platform"
+diff --git a/glib/gspawn-posix.c b/glib/gspawn-posix.c
+index 8cbf8de..cf3a706 100644
+--- a/glib/gspawn-posix.c
++++ b/glib/gspawn-posix.c
+@@ -67,6 +67,7 @@
+ #include "gstrfuncs.h"
+ #include "gtestutils.h"
+ #include "gutils.h"
++#include "glib-private.h"
+ #include "glibintl.h"
+ #include "glib-unix.h"
+ 
+@@ -1020,7 +1021,8 @@ do_posix_spawn (const gchar * const *argv,
+                 gint        stderr_fd,
+                 const gint *source_fds,
+                 const gint *target_fds,
+-                gsize       n_fds)
++                gsize       n_fds,
++                const gchar *working_directory)
+ {
+   pid_t pid;
+   gint *duped_source_fds = NULL;
+@@ -1075,6 +1077,15 @@ do_posix_spawn (const gchar * const *argv,
+   if (r != 0)
+     goto out_free_spawnattr;
+ 
++#ifdef __minux__
++  if (working_directory != NULL)
++    {
++      r = posix_spawn_file_actions_addchdir_np (&file_actions, working_directory);
++      if (r != 0)
++        goto out_close_fds;
++    }
++#endif
++
+   /* Redirect pipes as required */
+ 
+   if (stdin_fd >= 0)
+@@ -1244,6 +1255,28 @@ out_free_spawnattr:
+ }
+ #endif /* POSIX_SPAWN_AVAILABLE */
+ 
++#ifdef __minux__
++/* Nobody waits for a program that was started without G_SPAWN_DO_NOT_REAP_CHILD. Elsewhere it
++ * has another parent. Here this waits for those that ended, whenever another one starts.
++ * Adds a program, unless it's -1. */
++static void
++reap_forgotten (GPid new)
++{
++  static GMutex mutex;
++  static GArray *forgotten = NULL;
++
++  g_mutex_lock (&mutex);
++  if (forgotten == NULL)
++    forgotten = g_array_new (FALSE, FALSE, sizeof (GPid));
++  for (guint i = forgotten->len; i > 0; i--)
++    if (waitpid (g_array_index (forgotten, GPid, i - 1), NULL, WNOHANG) != 0)
++      g_array_remove_index_fast (forgotten, i - 1);
++  if (new != -1)
++    g_array_append_val (forgotten, new);
++  g_mutex_unlock (&mutex);
++}
++#endif
++
+ static gboolean
+ source_fds_collide_with_pipe (const GUnixPipe  *pipefd,
+                               const int        *source_fds,
+@@ -1338,7 +1371,75 @@ fork_exec (gboolean              intermediate_child,
+ 
+   child_close_fds[n_child_close_fds++] = -1;
+ 
+-#ifdef POSIX_SPAWN_AVAILABLE
++#ifdef __minux__
++  /* There is no fork(), so posix_spawn() starts everything. It runs scripts too, and only
++   * hands over the files that it's told to, so close_descriptors makes no difference.
++   * child_setup can't run in the new process, and isn't called, as on Windows. */
++  {
++    gchar *program = NULL;
++    const gchar **argv_found = NULL;
++
++    if (intermediate_child)
++      reap_forgotten (-1);
++
++    if (search_path_from_envp && strchr (argv[0], '/') == NULL)
++      {
++        const gchar *path = g_environ_getenv ((gchar **) envp, "PATH");
++
++        program = g_find_program_for_path (argv[0], path, working_directory);
++        if (program != NULL)
++          {
++            gsize n = g_strv_length ((gchar **) argv);
++
++            /* The first one is the file to start. The name for the program comes after it
++             * if file_and_argv_zero says so, and is the same otherwise. */
++            argv_found = g_new (const gchar *, n + 2);
++            argv_found[0] = program;
++            memcpy (argv_found + 1, argv + (file_and_argv_zero ? 1 : 0),
++                    (n + (file_and_argv_zero ? 0 : 1)) * sizeof (gchar *));
++          }
++      }
++
++    if (search_path_from_envp && strchr (argv[0], '/') == NULL && program == NULL)
++      status = ENOENT;
++    else
++      status = do_posix_spawn (argv_found != NULL ? argv_found : argv,
++                               envp,
++                               search_path,
++                               stdout_to_null,
++                               stderr_to_null,
++                               child_inherits_stdin,
++                               file_and_argv_zero || argv_found != NULL,
++                               &pid,
++                               child_close_fds,
++                               stdin_fd,
++                               stdout_fd,
++                               stderr_fd,
++                               source_fds,
++                               target_fds,
++                               n_fds,
++                               working_directory);
++    g_free (argv_found);
++    g_free (program);
++
++    if (status != 0)
++      {
++        g_set_error (error,
++                     G_SPAWN_ERROR,
++                     _g_spawn_exec_err_to_g_error (status),
++                     _("Failed to execute child process “%s” (%s)"),
++                     argv[0],
++                     g_strerror (status));
++        goto cleanup_and_fail;
++      }
++
++    if (child_pid != NULL)
++      *child_pid = pid;
++    if (intermediate_child)
++      reap_forgotten (pid);
++    goto success;
++  }
++#elif defined (POSIX_SPAWN_AVAILABLE)
+   if (!intermediate_child && working_directory == NULL && !close_descriptors &&
+       !search_path_from_envp && child_setup == NULL)
+     {
+@@ -1360,7 +1461,8 @@ fork_exec (gboolean              intermediate_child,
+                                stderr_fd,
+                                source_fds,
+                                target_fds,
+-                               n_fds);
++                               n_fds,
++                               NULL);
+       if (status == 0)
+         goto success;
+ 
 diff --git a/meson.build b/meson.build
 index efa7e89..a11e8dd 100644
 --- a/meson.build

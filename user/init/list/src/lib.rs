@@ -32,7 +32,8 @@
 //!
 //! `log`, `ports FIRST LAST`, `interrupt LINE`, `screen`, `space`, `memory FRAMES`,
 //! `pool`, `all-memory`, `services`, `sound`, `window`, `picker`,
-//! `ask-for-files`, `bus RULES`, `restart`, `power`, `accounts`, `log-in`, `confirm`,
+//! `ask-for-files`, `ask-for-others`, `bus RULES`, `restart`, `stop`, `power`, `accounts`,
+//! `log-in`, `confirm`,
 //! `sessions`, `home-key`, `file NAME`,
 //! `directory PATH read` or `write` (which includes reading; in a service with `user`, a path
 //! can be `~` or start with `~/`, for the user's home), `network RULES`,
@@ -52,14 +53,16 @@
 
 mod check;
 mod parse;
+mod stop;
 #[cfg(test)]
 mod tests;
 
 pub use check::check;
 pub use parse::{MAX_NAME, Problem, Storage, parse};
+pub use stop::{Set, are_partners, can_start_again, needing};
 
 /// The programs that are part of init, so an image always has them.
-pub const INSIDE: [&str; 18] = [
+pub const INSIDE: [&str; 19] = [
     "names",
     "memory",
     "serial",
@@ -78,6 +81,7 @@ pub const INSIDE: [&str; 18] = [
     "soundcard",
     "gpu",
     "sound",
+    "updates",
 ];
 
 pub const MAX_SERVICES: usize = 30;
@@ -93,6 +97,11 @@ pub const FILES: &str = "files";
 pub const NETWORK: &str = "network";
 /// The role of the one that shows windows.
 pub const COMPOSITOR: &str = "compositor";
+/// The role of the one that others only wait for, so that their windows open in front of it.
+/// They never call it.
+pub const PANEL: &str = "panel";
+/// Whoever has this drives the keyboard.
+const KEYBOARD_INTERRUPT: Extra = Extra::Interrupt(1);
 /// The role of the one that plays sound.
 pub const SOUND: &str = "sound";
 /// The role of the one that asks people for files.
@@ -104,6 +113,8 @@ pub const ACCOUNTS: &str = "accounts";
 /// The name, not a role, of the one that asks people what a program may do. A program that
 /// [calls](Extra::Calls) it finds it on its start page.
 pub const PERMISSIONS: &str = "permissions";
+/// The service that changes which versions of the system there are.
+pub const UPDATES: &str = "updates";
 /// The role of the one that has the memory for programs.
 pub const MEMORY: &str = "memory";
 
@@ -172,6 +183,9 @@ pub enum Extra<'a> {
     Services,
     /// Restarting services, but none that keeps files.
     Restart,
+    /// Stopping services until someone starts them again, and that too. None that keeps files,
+    /// and none that every shell needs.
+    Stop,
     /// Turning the computer off, or restarting it.
     Power,
     /// The registers of a virtio device of a `virtio::kind`. The number says how many
@@ -195,6 +209,9 @@ pub enum Extra<'a> {
     /// Lets the program itself ask the user for a file, like a line `picker` in a file of
     /// needs. It must use the role "picker".
     AskForFiles,
+    /// Lets the program ask the user for files that other programs get. That's for the portal,
+    /// see `rt::picker::ASK_FOR`. It must use the role "picker".
+    AskForOthers,
     /// Lets the program open windows, as if a shell had started it: it finds the compositor
     /// on its start page, and never says that it's ready. It must use the role
     /// "compositor".
@@ -204,7 +221,8 @@ pub enum Extra<'a> {
     Dma,
     /// Lets the program call another service without depending on it. The program starts
     /// without waiting for that one, goes on when it crashes, and can call it again
-    /// once it's back. With [`PERMISSIONS`], it can ask the user what a program may do.
+    /// once it's back. With [`PERMISSIONS`], it can ask the user what a program may do, and with
+    /// [`UPDATES`] for another version of the system.
     Calls(&'a str),
     /// Lets the program use the 3D commands of the graphics card that this service drives,
     /// and hand that on. As with [`Self::Calls`], it doesn't depend on that service.

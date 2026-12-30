@@ -19,20 +19,21 @@ use core::{
     ffi::{CStr, c_char, c_int},
     num::NonZeroU32,
 };
-use home::Home;
+use home::{Home, Old};
 use libwayland as _;
 use minux_libc::{compositor::use_compositor, files};
-use picker_core::Dialog;
+use picker_core::{Dialog, directory_of};
 use pixman as _;
-use programs::{Answer, Programs};
+use programs::{Answer, FOR_PORTAL, Programs};
 use rt::{
     Endpoint, Extra, Log, Message, Notification, Received,
     files::Failure,
     names::look_up,
     object::delete,
     picker::{
-        AND_READ, ANSWER, BUSY, CANCELLED, FORGET, INTRODUCE, MAX_SUGGESTION, MAY_INTRODUCE, NAME,
-        OK, ONLY_READS, OPEN, REFUSED, SAVE, SHORT, SUGGEST, WAITING, bytes,
+        AND_READ, ANSWER, ASK_FOR, BUSY, CANCELLED, FORGET, INTRODUCE, IS_PATH, KEEP,
+        MAX_SUGGESTION, MAY_ASK_FOR, MAY_INTRODUCE, NAME, OK, ONLY_READS, OPEN, REFUSED, SAVE,
+        SHORT, SUGGEST, TAKE, WAITING, bytes,
     },
     reply_with,
     service::{self, CALLS, EXTRAS},
@@ -145,17 +146,24 @@ impl Picker {
                     let name = bytes(words);
                     let name = name.split(|byte| *byte == 0).next().unwrap_or(&[]);
                     let name = String::from_utf8_lossy(name).into_owned();
-                    made = {
-                        let only_reads = length as u64 & ONLY_READS != 0;
-                        self.programs
-                            .add(name, only_reads, Notification(notification))?
-                    };
+                    let only_reads = length as u64 & ONLY_READS != 0;
+                    let notification = Notification(notification);
+                    let added = self.programs.add(name, only_reads, notification)?;
+                    if let Some((connection, number)) = added {
+                        made = Some(connection);
+                        reply[0] = number;
+                    }
                     send = made.map(|connection| (connection, rights::SEND | rights::GRANT));
                     if made.is_some() { OK } else { BUSY }
                 }
                 None => REFUSED,
             },
-            (badge, label) => match self.programs.find(badge) {
+            (MAY_ASK_FOR, ASK_FOR) => {
+                made = self.programs.ask_for(words[0])?;
+                send = made.map(|connection| (connection, rights::SEND));
+                if made.is_some() { OK } else { REFUSED }
+            }
+            (badge, label) => match self.programs.find(badge & !FOR_PORTAL) {
                 None => REFUSED,
                 Some(program) => match label {
                     SUGGEST
@@ -170,23 +178,39 @@ impl Picker {
                         program.set_answer(Answer::Waiting);
                         program.and_read = words[0] & AND_READ != 0;
                         let name = program.name.clone();
-                        let start = if program.and_read { &self.last } else { START };
                         self.home.prepare(START);
+                        let start = if words[0] & IS_PATH != 0 {
+                            place(&mut self.home, &program.suggestion)
+                        } else if program.and_read {
+                            &self.last
+                        } else {
+                            START
+                        };
                         let dialog = Dialog::new(name, &program.suggestion, start);
-                        self.dialog = Some((dialog, badge));
+                        let dialog = match words[0] & KEEP {
+                            0 => dialog,
+                            _ => dialog.keeping(),
+                        };
+                        self.dialog = Some((dialog, badge & !FOR_PORTAL));
                         self.list();
                         OK
                     }
                     OPEN => {
                         program.set_answer(Answer::Waiting);
                         self.home.prepare(START);
-                        let dialog = Dialog::to_open(program.name.clone(), &self.last);
-                        self.dialog = Some((dialog, badge));
+                        let name = program.name.clone();
+                        let dialog = if words[0] & IS_PATH != 0 {
+                            let start = place(&mut self.home, &program.suggestion);
+                            Dialog::to_open_named(name, &program.suggestion, start)
+                        } else {
+                            Dialog::to_open(name, &self.last)
+                        };
+                        self.dialog = Some((dialog, badge & !FOR_PORTAL));
                         self.list();
                         OK
                     }
                     NAME => {
-                        let name = program.picked_name().as_bytes();
+                        let name = program.picked_name(words[1]).as_bytes();
                         let start = name.len().min(words[0] as usize);
                         let end = name.len().min(start + SHORT);
                         reply = rt::picker::words(&name[start..end]);
@@ -199,6 +223,11 @@ impl Picker {
                             WAITING
                         }
                         Answer::Cancelled => CANCELLED,
+                        Answer::File(grant) if badge & FOR_PORTAL != 0 => {
+                            program.keep(grant);
+                            reply[0] = program.number();
+                            OK
+                        }
                         Answer::File(grant) => {
                             made = Some(grant.0);
                             send = Some((grant.0, rights::SEND));
@@ -206,9 +235,16 @@ impl Picker {
                             OK
                         }
                     },
+                    // The portal has no files.
+                    TAKE if badge & FOR_PORTAL == 0 => {
+                        made = program.take(words[0]).map(|grant| grant.0);
+                        send = made.map(|grant| (grant, rights::SEND));
+                        if made.is_some() { OK } else { REFUSED }
+                    }
                     FORGET => {
                         program.forget();
-                        self.dialog.take_if(|(_, whose)| *whose == badge);
+                        self.dialog
+                            .take_if(|(_, whose)| *whose == badge & !FOR_PORTAL);
                         OK
                     }
                     _ => REFUSED,
@@ -284,7 +320,14 @@ impl Picker {
         let only_reads = program.as_ref().is_some_and(|program| program.only_reads);
         let result = match dialog.opens() {
             true => self.home.open_file(&path, only_reads),
-            false => self.home.make_file(&path, replace, and_read),
+            false => {
+                let old = match (replace, dialog.keeps()) {
+                    (false, _) => Old::Refuse,
+                    (true, false) => Old::Empty,
+                    (true, true) => Old::Keep,
+                };
+                self.home.make_file(&path, old, and_read)
+            }
         };
         match result {
             Ok(grant) => {
@@ -305,6 +348,15 @@ impl Picker {
             Err(Failure::Exists) => dialog.ask_to_replace(),
             Err(why) => dialog.say(reason(why)),
         }
+    }
+}
+
+/// Where the window starts for a path that someone typed.
+fn place<'a>(home: &mut Home, path: &'a [u8]) -> &'a str {
+    let directory = directory_of(path);
+    match home.is_directory(directory) {
+        true => directory,
+        false => "",
     }
 }
 
@@ -333,6 +385,12 @@ extern "C" fn picker_text(which: c_int) -> *const c_char {
             (Some((dialog, _)), 1) if dialog.is_at_top() => "~".into(),
             (Some((dialog, _)), 1) => format!("~/{}", dialog.directory()),
             (Some((dialog, _)), 2) => dialog.name.text().into(),
+            (Some((dialog, _)), 4) => match (dialog.asks_to_replace(), dialog.keeps()) {
+                _ if dialog.opens() => "Open".into(),
+                (false, _) => "Save".into(),
+                (true, false) => "Replace".into(),
+                (true, true) => "Change".into(),
+            },
             (Some((dialog, _)), _) => dialog.message().into(),
         };
         // Neither names nor messages have zeros.

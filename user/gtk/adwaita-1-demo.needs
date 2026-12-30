@@ -1,5 +1,8 @@
 window
 memory
+# Open and Save ask the user for a file, through the portal.
+picker
+bus talk org.freedesktop.portal.Desktop
 # Pictures, fonts, keyboard layouts, and what settings start out as.
 directory /usr/share
 directory /etc/fonts

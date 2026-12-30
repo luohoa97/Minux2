@@ -12,7 +12,7 @@
 use crate::{
     Local,
     heap::{free, realloc},
-    service, wants,
+    picker, proc, service, wants,
 };
 use alloc::vec::Vec;
 use core::ptr::{self, null_mut};
@@ -145,6 +145,8 @@ static FILES: Local<[Option<Entry>; MAX_FILES]> = Local::new([None; MAX_FILES]);
 pub enum Failure {
     NotPermitted = 1,
     NotFound = 2,
+    /// That program has ended.
+    NoProcess = 3,
     /// The program handled a signal in the meantime.
     Interrupted = 4,
     /// The file service is gone.
@@ -317,6 +319,12 @@ pub(crate) fn mounts_in(directory: &Name) -> Vec<Name> {
 /// does, and waits for the answer. So the caller must not have references to anything that
 /// other threads change.
 pub(crate) fn find(name: &Name) -> Result<Option<Kind>, Failure> {
+    if let Some(rest) = name.get().strip_prefix(b"picked/") {
+        picker::take(rest);
+    }
+    if proc::is_directory(name) {
+        return Ok(Some(Kind::Directory));
+    }
     match look_up(name)? {
         Some(Kind::Served(open, rest)) => Ok(Some(Kind::Served(open, rest))),
         // What the program has in its own memory must not hide it.
@@ -355,6 +363,9 @@ fn look_up(name: &Name) -> Result<Option<Kind>, Failure> {
 /// Calls `f` with the next name in a directory in memory, and whether that's a directory
 /// itself. Returns whether there was one. `next` starts at 0.
 pub(crate) fn list(directory: &Name, next: &mut usize, f: impl FnOnce(&[u8], bool)) -> bool {
+    if proc::is_directory(directory) {
+        return proc::list(directory, next, f).unwrap_or(false);
+    }
     FILES.with(|files| {
         // The first part of a file's path from there.
         let child = |entry: &Option<Entry>| {

@@ -11,10 +11,12 @@ use crate::{
     heap,
     internet::Stream,
     lock::hold,
+    picker,
     pipes::End,
     posix::{EBADF, EINVAL, output, set_errno},
+    proc::{self, Report},
     processes::take_files,
-    pty::Master,
+    pty::{self, Master},
     service,
     shared::Memory,
     sockets::Socket,
@@ -75,6 +77,9 @@ pub enum What {
     Client(Client),
     /// The program is a terminal, and this leads to the programs in it.
     Master(Master),
+    /// The other side of a terminal that this program made, by its number. It's for programs
+    /// that this one starts.
+    Shell(u32),
     Memory(Rc<Memory>),
     /// The graphics card, for 3D.
     Card(Rc<Card>),
@@ -82,6 +87,8 @@ pub enum What {
     Picture(Picture),
     /// A program that this one started, by its number.
     Process(i32),
+    /// A file in a private `/proc`.
+    Report(Report),
     /// One end of a pipe that can lead to other programs.
     Pipe(End),
 }
@@ -156,7 +163,10 @@ pub fn special(name: &Name) -> Option<What> {
         b"dev/null" => Some(What::Null),
         b"dev/random" | b"dev/urandom" => Some(What::Random),
         b"dev/tty" if terminal::is_there() => Some(What::Terminal),
-        _ => None,
+        path => match pty::find(path) {
+            Some(shell) => Some(What::Shell(shell)),
+            None => proc::file(name).map(What::Report),
+        },
     }
 }
 
@@ -215,9 +225,27 @@ pub fn open_path(name: Name, flags: i32) -> Result<i32, Failure> {
     };
     let found = match special {
         Some(_) => None,
-        None => files::find(&name)?,
+        None => match files::find(&name)? {
+            // Nobody typed the name of a file that must be new.
+            None if flags & (O_EXCL | O_DIRECTORY) == 0 => {
+                let how = match flags & (O_CREAT | O_TRUNC) {
+                    _ if flags & O_CREAT == 0 => picker::Use::Open,
+                    O_CREAT => picker::Use::Change,
+                    _ => picker::Use::Replace,
+                };
+                match picker::file(&name, how)? {
+                    true => files::find(&name)?,
+                    false => None,
+                }
+            }
+            found => found,
+        },
     };
     let what = match found {
+        None if let Some(What::Report(report)) = special => {
+            proc::check_flags(flags)?;
+            What::Report(report)
+        }
         None if let Some(special) = special => special,
         Some(Kind::File(_) | Kind::Directory) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => {
             return Err(Failure::Exists);
@@ -394,6 +422,7 @@ unsafe fn read_at(
         What::File(file) => unsafe { files::read(file.0, from, to, length) },
         What::Served(file) => service::with(|files| files.read(file.0, from as u64, bytes()))?,
         What::Memory(memory) => memory.read(from, bytes()),
+        What::Report(report) => report.read(from, bytes())?,
         _ if at.is_some() => return Err(Failure::NotSeekable),
         What::Pipe(end) => return end.read(&open, bytes()),
         What::Counter(counter) => return counter.read(&open, bytes()),
@@ -407,7 +436,12 @@ unsafe fn read_at(
         }
         What::Master(master) => return master.read(&open, bytes()),
         What::Signals => return Err(Failure::TryAgain),
-        What::Poller(_) | What::Listener | What::Process(_) | What::Card(_) | What::Picture(_) => {
+        What::Poller(_)
+        | What::Listener
+        | What::Process(_)
+        | What::Card(_)
+        | What::Picture(_)
+        | What::Shell(_) => {
             return Err(Failure::BadArgument);
         }
     };
@@ -535,7 +569,7 @@ pub fn write_to(open: &Open, bytes: &[u8]) -> Result<usize, Failure> {
         What::Program(program) => program.send(&[bytes], &[]),
         What::Stream(stream) => stream.write(open, bytes, true),
         What::Client(client) => client.send(open, &[bytes], &[], open.is_impatient.get()),
-        What::Master(master) => Ok(master.write(bytes)),
+        What::Master(master) => master.write(open, bytes),
         _ => Err(Failure::BadArgument),
     }
 }
@@ -590,7 +624,10 @@ unsafe extern "C" fn writev(number: i32, pieces: *const Piece, count: i32) -> is
 
 /// Whether there is a place in it to read or write next, so that [`size`] works.
 fn has_size(open: &Open) -> bool {
-    matches!(open.what, What::File(_) | What::Served(_) | What::Memory(_))
+    matches!(
+        open.what,
+        What::File(_) | What::Served(_) | What::Memory(_) | What::Report(_)
+    )
 }
 
 /// Fails for what has no size.
@@ -754,6 +791,11 @@ extern "C" fn fcntl(number: i32, command: i32, argument: u64) -> i32 {
     }
 }
 
+/// Whether it's a side of a terminal that this program made.
+fn is_own_terminal(open: &Open) -> bool {
+    matches!(open.what, What::Master(_) | What::Shell(_))
+}
+
 pub fn is_terminal_number(number: i32) -> bool {
     get(number).is_ok_and(|open| is_terminal(&open))
 }
@@ -766,7 +808,7 @@ pub fn is_terminal(open: &Open) -> bool {
 extern "C" fn isatty(number: i32) -> i32 {
     let _lock = hold();
     match get(number) {
-        Ok(open) if is_terminal(&open) => return 1,
+        Ok(open) if is_terminal(&open) || is_own_terminal(&open) => return 1,
         Ok(_) => fail(Failure::NotTerminal),
         Err(why) => fail(why),
     };
@@ -804,6 +846,8 @@ unsafe extern "C" fn ioctl(number: i32, request: u64, argument: *mut c_void) -> 
         Ok(open) => match &open.what {
             // SAFETY: as above.
             What::Master(master) => unsafe { master.control(request, argument) },
+            // SAFETY: as above.
+            What::Shell(number) => unsafe { pty::control(*number, request, argument) },
             What::Pipe(end) if request == FIONREAD => {
                 // SAFETY: as above.
                 unsafe { argument.cast::<i32>().write(end.waiting() as i32) };
