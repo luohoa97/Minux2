@@ -1,9 +1,10 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 1b5f54a..8807608 100644
+index 1b5f54a..a5f77d4 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -1,6 +1,6 @@
- cmake_minimum_required(VERSION 3.5)
+-cmake_minimum_required(VERSION 3.5)
++cmake_minimum_required(VERSION 3.16)
  
 -project(SDDM)
 +project(SDDM CXX)
@@ -75,8 +76,146 @@ index 1b5f54a..8807608 100644
  
  # Display feature summary
  feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
+diff --git a/cmake/FindXCB.cmake b/cmake/FindXCB.cmake
+deleted file mode 100644
+index 95703ef..0000000
+--- a/cmake/FindXCB.cmake
++++ /dev/null
+@@ -1,54 +0,0 @@
+-# - Try to find libxcb
+-# Once done this will define
+-#
+-#  LIBXCB_FOUND - system has libxcb
+-#  LIBXCB_LIBRARIES - Link these to use libxcb
+-#  LIBXCB_INCLUDE_DIR - the libxcb include dir
+-#  LIBXCB_DEFINITIONS - compiler switches required for using libxcb
+-
+-# Copyright (c) 2008 Helio Chissini de Castro, <helio@kde.org>
+-# Copyright (c) 2007, Matthias Kretz, <kretz@kde.org>
+-#
+-# Redistribution and use in source and binary forms, with or without
+-# modification, are permitted provided that the following conditions
+-# are met:
+-#
+-# 1. Redistributions of source code must retain the copyright
+-#    notice, this list of conditions and the following disclaimer.
+-# 2. Redistributions in binary form must reproduce the copyright
+-#    notice, this list of conditions and the following disclaimer in the
+-#    documentation and/or other materials provided with the distribution.
+-# 3. The name of the author may not be used to endorse or promote products 
+-#    derived from this software without specific prior written permission.
+-#
+-# THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+-# IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+-# OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+-# IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+-# INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+-# NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+-# DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+-# THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+-# (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+-# THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+-
+-
+-IF (NOT WIN32)
+-  IF (LIBXCB_INCLUDE_DIR AND LIBXCB_LIBRARIES)
+-    # in cache already
+-    SET(XCB_FIND_QUIETLY TRUE)
+-  ENDIF (LIBXCB_INCLUDE_DIR AND LIBXCB_LIBRARIES)
+-
+-  FIND_PACKAGE(PkgConfig)
+-  PKG_CHECK_MODULES(PKG_XCB xcb)
+-
+-  SET(LIBXCB_DEFINITIONS ${PKG_XCB_CFLAGS})
+-
+-  FIND_PATH(LIBXCB_INCLUDE_DIR xcb/xcb.h ${PKG_XCB_INCLUDE_DIRS})
+-  FIND_LIBRARY(LIBXCB_LIBRARIES NAMES xcb libxcb PATHS ${PKG_XCB_LIBRARY_DIRS})
+-
+-  include(FindPackageHandleStandardArgs)
+-  FIND_PACKAGE_HANDLE_STANDARD_ARGS(XCB DEFAULT_MSG LIBXCB_LIBRARIES LIBXCB_INCLUDE_DIR)
+-
+-  MARK_AS_ADVANCED(LIBXCB_INCLUDE_DIR LIBXCB_LIBRARIES XCBPROC_EXECUTABLE)
+-ENDIF (NOT WIN32)
+diff --git a/cmake/FindXKB.cmake b/cmake/FindXKB.cmake
+deleted file mode 100644
+index dc4dcd7..0000000
+--- a/cmake/FindXKB.cmake
++++ /dev/null
+@@ -1,58 +0,0 @@
+-# - Try to find libxcb
+-# Once done this will define
+-#
+-#  LIBXKB_FOUND - system has libxcb
+-#  LIBXKB_LIBRARIES - Link these to use libxcb-xkb
+-#  LIBXKB_INCLUDE_DIR - the libxcb-xkb include dir
+-#  LIBXKB_DEFINITIONS - compiler switches required for using libxcb
+-
+-# Copyright (c) 2013, Abdurrahman AVCI, <abdurrahmanavci@gmail.com>
+-# Copyright (c) 2008, Helio Chissini de Castro, <helio@kde.org>
+-# Copyright (c) 2007, Matthias Kretz, <kretz@kde.org>
+-#
+-# Redistribution and use in source and binary forms, with or without
+-# modification, are permitted provided that the following conditions
+-# are met:
+-#
+-# 1. Redistributions of source code must retain the copyright
+-#    notice, this list of conditions and the following disclaimer.
+-# 2. Redistributions in binary form must reproduce the copyright
+-#    notice, this list of conditions and the following disclaimer in the
+-#    documentation and/or other materials provided with the distribution.
+-# 3. The name of the author may not be used to endorse or promote products 
+-#    derived from this software without specific prior written permission.
+-#
+-# THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+-# IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+-# OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+-# IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+-# INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+-# NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+-# DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+-# THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+-# (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+-# THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+-
+-
+-IF (NOT WIN32)
+-  IF (LIBXKB_INCLUDE_DIR AND LIBXKB_LIBRARIES)
+-    # in cache already
+-    SET(XKB_FIND_QUIETLY TRUE)
+-  ENDIF (LIBXKB_INCLUDE_DIR AND LIBXKB_LIBRARIES)
+-
+-  # use pkg-config to get the directories and then use these values
+-  # in the FIND_PATH() and FIND_LIBRARY() calls
+-  FIND_PACKAGE(PkgConfig)
+-  PKG_CHECK_MODULES(PKG_XKB xcb-xkb)
+-
+-  SET(LIBXKB_DEFINITIONS ${PKG_XKB_CFLAGS})
+-
+-  FIND_PATH(LIBXKB_INCLUDE_DIR xcb/xkb.h ${PKG_XKB_INCLUDE_DIRS})
+-
+-  FIND_LIBRARY(LIBXKB_LIBRARIES NAMES xcb-xkb libxcb-xkb PATHS ${PKG_XKB_LIBRARY_DIRS})
+-
+-  include(FindPackageHandleStandardArgs)
+-  FIND_PACKAGE_HANDLE_STANDARD_ARGS(XKB DEFAULT_MSG LIBXKB_LIBRARIES LIBXKB_INCLUDE_DIR)
+-
+-  MARK_AS_ADVANCED(LIBXKB_INCLUDE_DIR LIBXKB_LIBRARIES)
+-ENDIF (NOT WIN32)
+diff --git a/src/common/ConfigReader.cpp b/src/common/ConfigReader.cpp
+index 0117a83..a1cd0bd 100644
+--- a/src/common/ConfigReader.cpp
++++ b/src/common/ConfigReader.cpp
+@@ -177,7 +177,8 @@ namespace SDDM {
+ 
+         files << m_path;
+ 
+-        if (latestModificationTime <= m_fileModificationTime) {
++        // On an image, all files are from 1970, which is no later than no time at all.
++        if (m_fileModificationTime.isValid() && latestModificationTime <= m_fileModificationTime) {
+             return;
+         }
+         m_fileModificationTime = latestModificationTime;
 diff --git a/src/greeter/CMakeLists.txt b/src/greeter/CMakeLists.txt
-index b9159c5..368040e 100644
+index b9159c5..aca73a5 100644
 --- a/src/greeter/CMakeLists.txt
 +++ b/src/greeter/CMakeLists.txt
 @@ -1,18 +1,10 @@
@@ -115,22 +254,24 @@ index b9159c5..368040e 100644
  )
  
  configure_file("theme.qrc" "theme.qrc")
-@@ -42,15 +32,10 @@ qt_add_resources(RESOURCES ${CMAKE_CURRENT_BINARY_DIR}/theme.qrc)
+@@ -41,16 +31,8 @@ configure_file("theme/metadata.desktop.in" "theme/metadata.desktop" @ONLY)
+ qt_add_resources(RESOURCES ${CMAKE_CURRENT_BINARY_DIR}/theme.qrc)
  
  add_executable(${GREETER_TARGET} ${GREETER_SOURCES} ${RESOURCES})
- target_link_libraries(${GREETER_TARGET}
+-target_link_libraries(${GREETER_TARGET}
 -                      Qt${QT_MAJOR_VERSION}::Quick
 -                      ${LIBXCB_LIBRARIES}
 -                      ${LIBXKB_LIBRARIES})
++target_link_libraries(${GREETER_TARGET} PRIVATE
 +                      Qt${QT_MAJOR_VERSION}::Quick)
  
- if(JOURNALD_FOUND)
-     target_link_libraries(${GREETER_TARGET} ${JOURNALD_LIBRARIES})
- endif()
- 
+-if(JOURNALD_FOUND)
+-    target_link_libraries(${GREETER_TARGET} ${JOURNALD_LIBRARIES})
+-endif()
+-
 -# Translations
 -add_dependencies(${GREETER_TARGET} components-translation themes-translation)
--
+ 
  install(TARGETS ${GREETER_TARGET} DESTINATION "${CMAKE_INSTALL_BINDIR}")
 diff --git a/src/greeter/GreeterApp.cpp b/src/greeter/GreeterApp.cpp
 index be4f9f0..d8eba97 100644

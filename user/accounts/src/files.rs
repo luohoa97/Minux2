@@ -1,11 +1,13 @@
-//! The file with the list of users, and their homes.
+//! The file with the list of users, their homes, and their pictures.
 
 use abi::Error;
 use accounts_core::Accounts;
 use alloc::{format, string::String, vec, vec::Vec};
 use homes::{Cost, ENDING, Key, Problem, SIZE, file};
 use rt::{
-    Endpoint, date_at_boot,
+    Endpoint,
+    accounts::FIRST_NUMBER,
+    date_at_boot,
     files::{BUFFER_SIZE, Failure, Files, MAX_NAME, Open, entry, flags},
 };
 
@@ -17,6 +19,8 @@ const _: () = assert!(BUFFER.is_multiple_of(BUFFER_SIZE as u64));
 const LIST: &[u8] = b"users";
 /// The next list until it's whole.
 const NEW: &[u8] = b"users.new";
+/// A picture that isn't whole yet. No user can have this name.
+const UNFINISHED: &[u8] = b".new";
 /// The file can't be any longer.
 const MAX_LIST: usize = 64 << 10;
 
@@ -28,6 +32,9 @@ pub struct Disk {
     homes: Open,
     /// The one with the others, which are containers.
     containers: Open,
+    /// The pictures to choose from, and the one of each user, by name. A system without a
+    /// desktop has neither.
+    pictures: Option<(Open, Open)>,
 }
 
 #[derive(Debug)]
@@ -43,6 +50,7 @@ impl Disk {
         own: Endpoint,
         homes: Endpoint,
         containers: Endpoint,
+        pictures: [Endpoint; 2],
         space: u64,
         memory: u64,
     ) -> Result<Self, Error> {
@@ -51,11 +59,14 @@ impl Disk {
         let (mut files, own) = connected.map_err(|_| Error::Disconnected)?;
         let homes = files.adopt(homes).map_err(|_| Error::Disconnected)?;
         let containers = files.adopt(containers).map_err(|_| Error::Disconnected)?;
+        let pictures = pictures.map(|directory| files.adopt(directory).ok());
+        let pictures = pictures[0].zip(pictures[1]);
         Ok(Self {
             files,
             own,
             homes,
             containers,
+            pictures,
         })
     }
 
@@ -88,6 +99,60 @@ impl Disk {
         }
         self.files.rename((self.own, NEW), (self.own, LIST))?;
         self.files.save(self.own)
+    }
+
+    /// Gives a user a picture, unless they have one. Desktops look for it by the user's name,
+    /// where AccountsService has them on Linux.
+    pub fn give_picture(&mut self, name: &str, number: u32) -> Result<(), Failure> {
+        let Some((all, given)) = self.pictures else {
+            return Ok(());
+        };
+        if self.files.status(given, name.as_bytes()).is_ok() {
+            return Ok(());
+        }
+        let mut names = self.items(all, ".")?;
+        names.retain(|(name, is_directory)| !is_directory && name.ends_with(b".png"));
+        names.sort();
+        // The first users all get different ones.
+        let place = number.saturating_sub(FIRST_NUMBER) as usize;
+        let Some((picture, _)) = names.get(place % names.len().max(1)) else {
+            return Ok(());
+        };
+        let picture = self.files.open(all, picture, flags::READ)?;
+        let copied = self.copy(picture, given, name);
+        self.files.close(picture)?;
+        copied
+    }
+
+    /// The copy gets its name last, so there is never half of one.
+    fn copy(&mut self, from: Open, directory: Open, name: &str) -> Result<(), Failure> {
+        let how = flags::WRITE | flags::CREATE | flags::TRUNCATE;
+        let to = self.files.open(directory, UNFINISHED, how)?;
+        let mut room = vec![0; 16 << 10];
+        let mut place = 0;
+        let copied = loop {
+            let length = match self.files.read(from, place, &mut room) {
+                Ok(0) => break Ok(()),
+                Ok(length) => length,
+                Err(why) => break Err(why),
+            };
+            match self.files.write(to, place, &room[..length]) {
+                Ok((written, _)) if written == length => place += length as u64,
+                Ok(_) => break Err(Failure::NoSpace),
+                Err(why) => break Err(why),
+            }
+        };
+        self.files.close(to)?;
+        copied?;
+        let to = (directory, name.as_bytes());
+        self.files.rename((directory, UNFINISHED), to)
+    }
+
+    pub fn remove_picture(&mut self, name: &str) {
+        if let Some((_, given)) = self.pictures {
+            // There may be none.
+            let _ = self.files.remove_file(given, name.as_bytes());
+        }
     }
 
     pub fn has_home(&mut self, name: &str) -> bool {
@@ -178,7 +243,7 @@ impl Disk {
         let mut directories = vec![String::from(name)];
         let mut next = 0;
         while let Some(directory) = directories.get(next).cloned() {
-            for (name, is_directory) in self.items(&directory)? {
+            for (name, is_directory) in self.items(self.homes, &directory)? {
                 let path = [directory.as_bytes(), b"/", &name].concat();
                 match (is_directory, String::from_utf8(path)) {
                     (true, Ok(path)) => directories.push(path),
@@ -199,10 +264,10 @@ impl Disk {
         Ok(())
     }
 
-    /// What is in a directory of a home, and whether each is a directory itself.
-    fn items(&mut self, directory: &str) -> Result<Vec<(Vec<u8>, bool)>, Failure> {
+    /// What is in a directory, and whether each is a directory itself.
+    fn items(&mut self, at: Open, directory: &str) -> Result<Vec<(Vec<u8>, bool)>, Failure> {
         let how = flags::READ | flags::DIRECTORY;
-        let open = self.files.open(self.homes, directory.as_bytes(), how)?;
+        let open = self.files.open(at, directory.as_bytes(), how)?;
         let mut all = Vec::new();
         let mut room = vec![0; 16 * entry::size(MAX_NAME)];
         let mut place = 0;

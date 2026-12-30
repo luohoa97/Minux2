@@ -555,7 +555,10 @@ pub const PACKAGES: &[Package] = &[
              qml/Qt5Compat/*;\
              qml/QtQml/*;\
              qml/QtQuick/*;\
+             qml/QtCore/*;\
              qml/org/kde/breeze/*;\
+             qml/org/kde/config/*;\
+             qml/org/kde/coreaddons/*;\
              qml/org/kde/kirigami/*;\
              qml/org/kde/ksvg/*;\
              qml/org/kde/plasma/*",

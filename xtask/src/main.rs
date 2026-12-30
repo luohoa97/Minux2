@@ -2021,8 +2021,8 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Terminal(280, 153, "The same again:\n  @minux  > _"),
             Keys("l o g o u t ret"),
-            Log("init: login is ready"),
-            Pause(60000),
+            Log("GREETER: Adding view"),
+            Pause(20000),
             Keys("n o ret"),
             Log("accounts: wrong password for bob"),
             Pause(3000),
@@ -2063,8 +2063,8 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Terminal(280, 157, "The same again:\n  @minux  > _"),
             Keys("l o g o u t ret"),
-            Log("init: login is ready"),
-            Pause(60000),
+            Log("GREETER: Adding view"),
+            Pause(20000),
             Keys("n o ret"),
             Log("accounts: wrong password for bob"),
             Pause(3000),
@@ -5717,7 +5717,11 @@ fn boot_test(
         .stderr(fs::File::create(&complaints)?)
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
-    let once = if test.qt_test || test.services == Some(lxqt::SERVICES) {
+    let once = if test.qt_test
+        || [lxqt::SERVICES, kde::SERVICES]
+            .map(Some)
+            .contains(&test.services)
+    {
         QT_TIMEOUT
     } else if test.doom || test.slow {
         DOOM_TIMEOUT

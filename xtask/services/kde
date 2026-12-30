@@ -130,6 +130,7 @@ memory 512
 pool
 directory /usr read
 directory /etc read
+directory /var/lib/AccountsService/icons read
 directory ~ write
 directory /var/tmp write
 bus own org.kde.plasmashell, own org.kde.StatusNotifierWatcher, own org.freedesktop.Notifications, talk org.kde.*
@@ -307,6 +308,8 @@ log
 directory /var/lib/accounts write
 directory /var/home write
 directory /var/lib/homes write
+directory /usr/share/plasma/avatars read
+directory /var/lib/AccountsService/icons write
 space
 memory 64
 pool
@@ -343,6 +346,7 @@ memory 512
 pool
 directory /usr read
 directory /etc read
+directory /var/lib/AccountsService/icons read
 log-in
 power
 keep running
