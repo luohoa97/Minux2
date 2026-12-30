@@ -336,7 +336,7 @@ fn own_names(object: &[u8]) -> Result<Vec<String>> {
                 .iter()
                 .all(|start| !name.starts_with(start))
             // Only these are for other programs.
-            || ["minux_login_", "minux_picker_", "minux_screen_", "minux_rights", "minux_may_prompt", "minux_open_input"]
+            || ["minux_jit_", "minux_login_", "minux_sound_", "minux_picker_", "minux_screen_", "minux_rights", "minux_may_prompt", "minux_open_input"]
                 .iter()
                 .any(|start| name.starts_with(start));
         if symbol.is_definition() && symbol.is_global() && is_c {

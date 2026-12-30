@@ -75,6 +75,24 @@ pub struct Kernel {
     firmware: Occupied,
     /// Where the firmware's tables start.
     tables: Option<u64>,
+    views: [Option<View>; MOST_VIEWS],
+}
+
+/// How many programs can have a second view of their memory.
+const MOST_VIEWS: usize = 32;
+
+/// See [`abi::SECOND_VIEW`]. It has a page only if the program's normal address space has the
+/// same one, and gets it from there once a thread with this view needs it.
+#[derive(Clone, Copy)]
+struct View {
+    /// The program's normal address space.
+    of: ObjectId,
+    space: ObjectId,
+    /// What its page tables are made of, and nothing else.
+    memory: [Option<ObjectId>; abi::VIEW_REGIONS],
+    /// Where code can be written.
+    start: u64,
+    end: u64,
 }
 
 static mut KERNEL: Option<Kernel> = None;
@@ -117,6 +135,7 @@ pub fn take_over(
         occupied,
         firmware,
         tables: crate::limine::firmware_tables(),
+        views: [None; MOST_VIEWS],
     };
     // SAFETY: as in `with`.
     unsafe { (&raw mut KERNEL).write(Some(kernel)) };
@@ -193,6 +212,7 @@ impl Kernel {
             }
         });
         self.destroy_each(region, Kind::Space, |kernel, id| {
+            kernel.forget_view(id);
             // Only a CPU that runs one of its threads has it active. If there are none
             // left, this empties it.
             kernel.objects.clear_space(kernel.tables(), id);
@@ -239,6 +259,7 @@ impl Kernel {
                     result = Err(Error::BadArgument);
                     break;
                 }
+                self.unmap_in_view(id, page);
                 paging::forget_page(page);
             }
             // Before anything else can get the frames.
@@ -267,6 +288,7 @@ impl Kernel {
         for page in pages(start, count)? {
             // Pages that aren't mapped don't matter, and all others were just checked.
             self.objects.protect(self.tables(), id, page, access);
+            self.unmap_in_view(id, page);
         }
         self.flush(id);
         Ok(())
@@ -293,6 +315,7 @@ impl Kernel {
             // This works, since it was just checked, and the two ranges don't overlap: all
             // of one is mapped and nothing of the other.
             self.objects.move_page(self.tables(), id, from, to, access);
+            self.unmap_in_view(id, from);
         }
         self.flush(id);
         Ok(())
@@ -302,6 +325,149 @@ impl Kernel {
     fn flush(&self, space: ObjectId) {
         smp::flush();
         thread::flush_space(space);
+    }
+
+    /// Gives a program a second view of its memory. See [`abi::SECOND_VIEW`].
+    pub fn add_view(
+        &mut self,
+        of: ObjectId,
+        space: ObjectId,
+        memory: ObjectId,
+        start: u64,
+        end: u64,
+    ) -> Result<(), Error> {
+        if !is_user_page(start) || !is_user_page(end) || start >= end || of == space {
+            return Err(Error::BadArgument);
+        }
+        let mut views = self.views.iter().flatten();
+        if self.objects.is_used(space) || views.any(|view| view.of == of || view.of == space) {
+            return Err(Error::InUse);
+        }
+        let place = self.views.iter_mut().find(|view| view.is_none());
+        let view = View {
+            of,
+            space,
+            memory: [None; abi::VIEW_REGIONS],
+            start,
+            end,
+        };
+        *place.ok_or(Error::OutOfMemory)? = Some(view);
+        self.objects.retain(space);
+        // Someone could have mapped something there before.
+        self.empty_view(view)?;
+        self.add_to_view(of, memory)
+    }
+
+    /// Gives the second view of an address space more memory for page tables.
+    pub fn add_to_view(&mut self, of: ObjectId, memory: ObjectId) -> Result<(), Error> {
+        if !self.objects.contents(memory).is_empty() {
+            return Err(Error::InUse);
+        }
+        let mut views = self.views.iter_mut().flatten();
+        let view = views.find(|view| view.of == of);
+        let mut places = view.ok_or(Error::BadArgument)?.memory.iter_mut();
+        let place = places.find(|place| place.is_none());
+        *place.ok_or(Error::InUse)? = Some(memory);
+        self.objects.retain(memory);
+        Ok(())
+    }
+
+    /// The second view of a program's address space.
+    pub fn view_of(&self, space: ObjectId) -> Option<ObjectId> {
+        self.view(space).map(|view| view.space)
+    }
+
+    fn view(&self, of: ObjectId) -> Option<View> {
+        self.views.iter().flatten().find(|v| v.of == of).copied()
+    }
+
+    /// Gives the second view a page that the normal one has. Returns false if it doesn't
+    /// lack that one, so the page fault has another reason.
+    pub fn fill_view(&mut self, of: ObjectId, address: u64) -> bool {
+        let Some(view) = self.view(of) else {
+            return false;
+        };
+        let page = address / FRAME_SIZE * FRAME_SIZE;
+        let space = self.objects.space(self.tables(), of);
+        let (Some(access), Some(memory)) = (space.access(page), space.user_address(page)) else {
+            return false;
+        };
+        let is_code = access == Access::Execute && (view.start..view.end).contains(&page);
+        let may_write = space.allows(page, Access::ReadWrite) == Some(true);
+        let access = match is_code && may_write {
+            true => Access::ReadWrite,
+            false => access,
+        };
+        let Some((frame, Kind::Frame)) = self.objects.at(Frame::containing(memory)) else {
+            return false;
+        };
+        let mut emptied = false;
+        loop {
+            match self.map(view.space, page, Mappable::new(frame, access)) {
+                Ok(()) => return true,
+                Err(MapError::NoTable) => {}
+                Err(_) => return false,
+            }
+            let mut memory = view.memory.iter().flatten();
+            let table = memory.find_map(|region| self.retype(*region, Kind::PageTable, 0).ok());
+            let added = match table {
+                Some(table) => self.map_table(view.space, table, page).is_ok(),
+                // It has had many pages by now. It starts again, with those that it needs.
+                None if !emptied => {
+                    emptied = true;
+                    self.empty_view(view).is_ok()
+                }
+                None => false,
+            };
+            if !added {
+                return false;
+            }
+        }
+    }
+
+    /// Takes everything out of a second view, and gives back what its tables were made of.
+    fn empty_view(&mut self, view: View) -> Result<(), Error> {
+        self.objects.release(view.space);
+        self.objects.clear_space(self.tables(), view.space);
+        self.objects.retain(view.space);
+        // Before anything else can use the tables. This rarely happens, so all CPUs may as
+        // well do it.
+        smp::flush();
+        smp::flush_others((0..smp::count()).filter(|cpu| *cpu != smp::this_cpu()));
+        // Nothing uses the tables now. The program could have made something else of it, too.
+        view.memory
+            .iter()
+            .flatten()
+            .try_for_each(|region| self.reset(*region))
+    }
+
+    /// The page looks different now, or is gone. The caller must flush what CPUs know about
+    /// it, before the frame is free. Until then, it's in use, or [`Objects::unmap`] took it
+    /// from the normal view, but nobody let go of it yet.
+    fn unmap_in_view(&mut self, of: ObjectId, page: u64) {
+        if let Some(view) = self.view(of)
+            && let Some(old) = self.objects.unmap(self.tables(), view.space, page)
+        {
+            self.objects.let_go(old);
+        }
+    }
+
+    /// Lets go of a program's second view, if none of its threads are left.
+    fn forget_view(&mut self, of: ObjectId) {
+        if self.objects.is_used(of) {
+            return;
+        }
+        for place in &mut self.views {
+            if let Some(view) = place.take_if(|view| view.of == of) {
+                self.objects.release(view.space);
+                for region in view.memory.into_iter().flatten() {
+                    self.objects.release(region);
+                }
+                // SAFETY: as in `tables`.
+                let tables = unsafe { Tables::new(self.memory) };
+                self.objects.clear_space(tables, view.space);
+            }
+        }
     }
 
     /// The screen that the current program's capability is for.
@@ -500,6 +666,16 @@ impl Kernel {
     pub fn find(&self, handle: u64, kind: Kind, needed: Rights) -> Result<ObjectId, Error> {
         self.look_up(|objects, table| objects.find(table, handle, kind, needed))
             .map(|(id, _)| id)
+    }
+
+    /// Finds an address space to change or use. Second views only change along with the
+    /// normal one, since [`Self::flush`] knows which CPUs use that.
+    pub fn find_space(&self, handle: u64) -> Result<ObjectId, Error> {
+        let id = self.find(handle, Kind::Space, Rights::WRITE)?;
+        match self.views.iter().flatten().any(|view| view.space == id) {
+            true => Err(Error::InUse),
+            false => Ok(id),
+        }
     }
 
     /// Looks something up in the current program's capabilities.
