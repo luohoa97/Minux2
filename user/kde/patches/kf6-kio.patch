@@ -47,7 +47,7 @@ index 6b6bf9c..2b14984 100644
  #else
  #define WITH_SHM 0
 diff --git a/src/gui/kprocessrunner.cpp b/src/gui/kprocessrunner.cpp
-index 97b6f0d..67ec65d 100644
+index 97b6f0d..449c77e 100644
 --- a/src/gui/kprocessrunner.cpp
 +++ b/src/gui/kprocessrunner.cpp
 @@ -30,6 +30,9 @@
@@ -60,33 +60,24 @@ index 97b6f0d..67ec65d 100644
  #include <QDBusConnection>
  #include <QDBusInterface>
  #include <QDBusReply>
-@@ -342,6 +345,38 @@ void KProcessRunner::init(const KService::Ptr &service, const QString &serviceEn
+@@ -342,6 +345,29 @@ void KProcessRunner::init(const KService::Ptr &service, const QString &serviceEn
  
  void ForkingProcessRunner::startProcess()
  {
 +#ifdef __minux__
 +    // The launcher starts it, with what it may have. This hands over one file with it, so there is
-+    // one window for each. Without a file, the program starts in the directory, if there is one. For
-+    // that, a terminal needs no argument.
-+    const QByteArray directory = QFile::encodeName(m_process->workingDirectory());
++    // one window for each.
 +    const QStringList words = m_process->program();
 +    const QByteArray program = QFileInfo(words.value(0)).fileName().toUtf8();
 +    bool hasFile = false;
 +    bool started = true;
 +    for (const QString &word : words.mid(1)) {
-+        if (started && word.startsWith(QLatin1Char('/')) && QFile::encodeName(word) != directory) {
++        if (started && word.startsWith(QLatin1Char('/'))) {
 +            hasFile = true;
 +            started = launch_with_file(program.constData(), QFile::encodeName(word).constData()) == 0;
 +        }
 +    }
-+    if (!hasFile) {
-+        started = !directory.isEmpty() && launch_in_directory(program.constData(), directory.constData()) == 0;
-+        // A program that opens files of its directory starts without one.
-+        if (!started && (directory.isEmpty() || errno == ENOTSUP)) {
-+            started = launch(program.constData()) == 0;
-+        }
-+    }
-+    if (started) {
++    if (hasFile ? started : launch(program.constData()) == 0) {
 +        QTimer::singleShot(0, this, [this] {
 +            Q_EMIT processStarted(0);
 +            deleteLater();
@@ -99,7 +90,7 @@ index 97b6f0d..67ec65d 100644
      connect(m_process.get(), &QProcess::finished, this, &ForkingProcessRunner::slotProcessExited);
      connect(m_process.get(), &QProcess::started, this, &ForkingProcessRunner::slotProcessStarted, Qt::QueuedConnection);
      connect(m_process.get(), &QProcess::errorOccurred, this, &ForkingProcessRunner::slotProcessError);
-@@ -350,6 +385,9 @@ void ForkingProcessRunner::startProcess()
+@@ -350,6 +376,9 @@ void ForkingProcessRunner::startProcess()
  
  bool ForkingProcessRunner::waitForStarted(int timeout)
  {

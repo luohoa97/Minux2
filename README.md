@@ -278,7 +278,6 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - The start menu and the panel start programs through the [launcher](#services), as LXQt's do. Both can use your files: Plasma keeps its settings there and shows what is in `~/Desktop`.
 - Labwc arranges the windows, not KWin, which is KDE's own. So the panel doesn't show open windows yet, and the start menu opens in the middle of the screen.
 - Dolphin can hand a file to the program for it, as LXQt's file manager does. But no program here opens files yet, because KDE's editor and viewers are still missing.
-- *Open Terminal Here* starts the terminal from `/etc/xdg/kdeglobals`, in that folder.
 - Not there yet: the settings, search, notifications, the lock screen, and KDE's other programs.
 
 ## GTK
