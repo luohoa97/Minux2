@@ -13,7 +13,7 @@ use cube::{COLORS, VERTICES, Vertex, color_of, cube};
 use minux_libc::text;
 use rt::{
     Endpoint, Notification, clock,
-    gpu3d::{Failure, Gpu, MOST_PAGES, Part, Shape},
+    gpu3d::{Failure, Gpu, MOST_PAGES, Part, Shape, for_download},
     object::make,
     pool::{Account, Supply},
     shell::{COMPOSITOR, GPU, MEMORY, POOL, SPACE},
@@ -30,7 +30,7 @@ const SIZE: (u32, u32) = (480, 360);
 const BACKGROUND: u32 = 0x18_1c_24;
 
 /// Where the memory for the card is. Neither the C library nor anything else here uses
-/// addresses like that. There is room for two connections.
+/// addresses like that. There is room for some connections.
 const SHARED: u64 = 0x40_0000_0000;
 
 /// The pages: commands, what the card can do, vertices, and the picture.
@@ -96,8 +96,7 @@ struct Scene {
 }
 
 /// Connects to the card, with memory in one of the two places.
-fn connect(place: u64) -> Result<Gpu, Failure> {
-    let may_draw = Endpoint(capability(GPU)?);
+fn connect(place: u64, may_draw: Endpoint) -> Result<Gpu, Failure> {
     let news = Notification(make(capability(MEMORY)?, kind::NOTIFICATION)?);
     let pool = Account(capability(POOL)?);
     let start = SHARED + place * MOST_PAGES * FRAME_SIZE;
@@ -108,7 +107,7 @@ fn connect(place: u64) -> Result<Gpu, Failure> {
 
 impl Scene {
     fn new() -> Result<Self, Failure> {
-        let mut gpu = connect(0)?;
+        let mut gpu = connect(0, Endpoint(capability(GPU)?))?;
         // It's gone for good, but that's one piece of memory each time the driver restarts.
         let supply = Supply::new(Account(capability(POOL)?));
         gpu.grow(&supply, PICTURE + PICTURE_PAGES)?;
@@ -260,7 +259,8 @@ fn check(console: &mut text::Text) -> Result<(), Failure> {
     }
     writeln!(console, "And its back").map_err(failed)?;
     // Another connection must not reach any of that, even if it knows the number.
-    let other = connect(1)?;
+    let may_draw = Endpoint(capability(GPU)?);
+    let other = connect(1, may_draw)?;
     let theirs = Part {
         resource: scene.picture,
         width: 1,
@@ -276,7 +276,152 @@ fn check(console: &mut text::Text) -> Result<(), Failure> {
         return Err(Failure::Refused);
     }
     writeln!(console, "Nobody else can reach it").map_err(failed)?;
-    Ok(())
+    // SAFETY: nothing uses its memory.
+    unsafe { other.close() }?;
+    let only = match for_download(may_draw) {
+        Err(Failure::NoCard) => {
+            writeln!(console, "It isn't for downloads").map_err(failed)?;
+            return Ok(());
+        }
+        only => Endpoint(only?),
+    };
+    match check_download(connect(1, only)?, only)? {
+        None => writeln!(console, "Downloads get clean memory, and not all").map_err(failed),
+        Some(wrong) => {
+            writeln!(console, "A download got it wrong: {wrong}").map_err(failed)?;
+            Err(Failure::Refused)
+        }
+    }
+}
+
+/// Checks what the driver promises about downloaded programs. Returns what isn't so.
+fn check_download(mut gpu: Gpu, only: Endpoint) -> Result<Option<&'static str>, Failure> {
+    const SIDE: u32 = 64;
+    const PAGES: u64 = 4;
+    const LEFT: u32 = 0xab_cd_ef_01;
+    let supply = Supply::new(Account(capability(POOL)?));
+    gpu.grow(&supply, PAGES)?;
+    let words = gpu.address(0).cast::<u32>();
+    let count = (PAGES * FRAME_SIZE) as usize / size_of::<u32>();
+    // SAFETY: these pages are only for this, and the card is done with them each time.
+    let fill = |word| (0..count).for_each(|i| unsafe { words.add(i).write_volatile(word) });
+    // SAFETY: as above.
+    let all = |length: usize, word| {
+        (0..length / 4).all(|i| unsafe { words.add(i).read_volatile() } == word)
+    };
+    let wait = |number| match gpu.wait(number, PATIENCE)? {
+        true => Ok(()),
+        false => Err(Failure::Busy),
+    };
+    let flat = Shape {
+        target: TEXTURE,
+        format: BGRX,
+        bind: FOR_DRAWING,
+        width: SIDE,
+        height: SIDE as u16,
+        depth: 1,
+        layers: 1,
+        ..Shape::default()
+    };
+    let whole = |resource, shape: Shape| Part {
+        resource,
+        width: shape.width,
+        height: shape.height,
+        depth: 1,
+        ..Part::default()
+    };
+    // What was in the card's memory before must not be there for the next one.
+    let single = 4 * (SIDE * SIDE) as usize;
+    for (shape, length) in [
+        (flat, single),
+        // Four floats, which has to be drawable too.
+        (
+            Shape {
+                format: 31,
+                width: SIDE / 4,
+                ..flat
+            },
+            single,
+        ),
+        (Shape { format: 64, ..flat }, single / 4),
+        (
+            Shape {
+                format: DEPTH_24,
+                bind: FOR_DEPTH,
+                ..flat
+            },
+            single,
+        ),
+    ] {
+        for _ in 0..2 {
+            let new = gpu.make(shape, 0, PAGES)?;
+            fill(LEFT);
+            wait(gpu.from_card(whole(new, shape))?)?;
+            if !all(length, 0) {
+                return Ok(Some("a texture wasn't empty"));
+            }
+            fill(LEFT);
+            wait(gpu.to_card(whole(new, shape))?)?;
+            wait(gpu.forget(new)?)?;
+        }
+    }
+    // These start with what is in the program's own memory.
+    let buffer = Shape {
+        target: BUFFER,
+        format: 64,
+        bind: FOR_VERTICES,
+        width: single as u32,
+        height: 1,
+        ..flat
+    };
+    // Compressed, for pictures that programs only read.
+    let packed = Shape {
+        format: 105,
+        bind: 1 << 3,
+        ..flat
+    };
+    for (shape, length) in [(buffer, single), (packed, single / 8)] {
+        fill(LEFT);
+        let new = gpu.make(shape, 0, PAGES)?;
+        // Only the driver's own copy can have brought it there before this.
+        let samples = Shape { samples: 4, ..flat };
+        wait(gpu.forget(gpu.make(samples, 0, 0)?)?)?;
+        fill(0);
+        wait(gpu.from_card(whole(new, shape))?)?;
+        if !all(length, LEFT) {
+            return Ok(Some("a buffer or a compressed texture isn't its own"));
+        }
+        if gpu.make(shape, 0, 0) != Err(Failure::Refused) {
+            return Ok(Some("it could have one without memory of its own"));
+        }
+    }
+    // 256 MB each.
+    let large = Shape {
+        width: 8192,
+        height: 8192,
+        ..flat
+    };
+    let mut there = 0;
+    while there < 5 && gpu.make(large, 0, 0).is_ok() {
+        there += 1;
+    }
+    if there != 3 {
+        return Ok(Some("it could have too much memory, or too little"));
+    }
+    // It has one connection already.
+    let space = capability(SPACE)?;
+    let pool = Account(capability(POOL)?);
+    let mut others = [const { None }; 4];
+    for (i, other) in others.iter_mut().enumerate() {
+        let news = Notification(make(capability(MEMORY)?, kind::NOTIFICATION)?);
+        let start = SHARED + (i as u64 + 2) * MOST_PAGES * FRAME_SIZE;
+        // SAFETY: nothing else uses these addresses.
+        *other = unsafe { Gpu::connect(only, (news, 1), space, pool, start) }.ok();
+    }
+    if others.iter().flatten().count() != 3 {
+        return Ok(Some("it could have too many connections, or too few"));
+    }
+    Ok(None)
 }
 
 /// Shows the cube until someone closes the window.
