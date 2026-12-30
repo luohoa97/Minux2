@@ -31,7 +31,7 @@ index 73f0fea..2d5f623 100644
  ecm_install_configured_files(INPUT plasma-kwin_wayland.service.in @ONLY
              DESTINATION ${KDE_INSTALL_SYSTEMDUSERUNITDIR})
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index ac1a3a5..5d4a4a2 100644
+index ac1a3a5..1a1d7fc 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -17,7 +17,7 @@ if (KWIN_BUILD_KCMS)
@@ -43,7 +43,16 @@ index ac1a3a5..5d4a4a2 100644
  target_include_directories(kwin INTERFACE "$<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}/kwin>")
  set_target_properties(kwin PROPERTIES
     VERSION ${PROJECT_VERSION}
-@@ -285,7 +285,6 @@ target_link_libraries(kwin
+@@ -34,6 +34,8 @@ target_compile_definitions(kwin PUBLIC
+     -DVULKAN_HPP_TYPESAFE_CONVERSION=1
+     -DVULKAN_HPP_HANDLES_MOVE_EXCHANGE=1
+ )
++# Vulkan's headers look for a driver with it, and there is none.
++set_source_files_properties(core/renderdevice.cpp PROPERTIES COMPILE_DEFINITIONS dlsym=minux_find_in_vulkan)
+ 
+ target_sources(kwin PRIVATE
+     3rdparty/xcursor.c
+@@ -285,7 +287,6 @@ target_link_libraries(kwin
  
          Threads::Threads
          lcms2::lcms2
@@ -51,7 +60,7 @@ index ac1a3a5..5d4a4a2 100644
  )
  
  if (TARGET K::KGlobalAccelD)
-@@ -420,29 +419,29 @@ if(TARGET PkgConfig::libsystemd)
+@@ -420,29 +421,29 @@ if(TARGET PkgConfig::libsystemd)
      target_link_libraries(kwin_wayland PkgConfig::libsystemd)
  endif()
  
@@ -86,7 +95,7 @@ index ac1a3a5..5d4a4a2 100644
  endif()
  
  add_custom_target(
-@@ -469,7 +468,6 @@ install(
+@@ -469,7 +470,6 @@ install(
          ${KDE_INSTALL_DBUSINTERFACEDIR}
  )
  
@@ -107,22 +116,23 @@ index e94a1c6..08b7573 100644
  add_subdirectory(wayland)
 diff --git a/src/backends/minux/CMakeLists.txt b/src/backends/minux/CMakeLists.txt
 new file mode 100644
-index 0000000..7dc5a6c
+index 0000000..95fd42a
 --- /dev/null
 +++ b/src/backends/minux/CMakeLists.txt
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,7 @@
 +set(minux_shared "${MINUX_GLUE}/../../ask-permission")
 +target_sources(kwin PRIVATE
 +    "${minux_shared}/shared/blur.c"
 +    minux_backend.cpp
++    minux_egl_backend.cpp
 +    minux_prompt.cpp
 +)
 diff --git a/src/backends/minux/minux_backend.cpp b/src/backends/minux/minux_backend.cpp
 new file mode 100644
-index 0000000..1471a3c
+index 0000000..9cf234d
 --- /dev/null
 +++ b/src/backends/minux/minux_backend.cpp
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,482 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -132,19 +142,24 @@ index 0000000..1471a3c
 +    SPDX-License-Identifier: GPL-2.0-or-later
 +*/
 +#include "minux_backend.h"
++#include "minux_egl_backend.h"
 +#include "minux_prompt.h"
 +
 +#include "core/graphicsbufferview.h"
 +#include "core/outputconfiguration.h"
 +#include "core/renderbackend.h"
++#include "core/renderdevice.h"
 +#include "core/renderloop.h"
 +#include "core/shmgraphicsbufferallocator.h"
 +#include "qpainter/qpainterswapchain.h"
++#include "utils/common.h"
++#include "utils/filedescriptor.h"
 +#include "utils/softwarevsyncmonitor.h"
 +
 +#include <QSocketNotifier>
 +
 +#include <drm_fourcc.h>
++#include <fcntl.h>
 +#include <unistd.h>
 +
 +// These are in user/libc/src/screen.rs and connections.rs, and other compositors on Minux use them too.
@@ -156,6 +171,7 @@ index 0000000..1471a3c
 +bool minux_screen_show(const int32_t (*boxes)[4], int count);
 +int minux_screen_look(int size[2]);
 +bool minux_screen_replace(int width, int height);
++bool minux_screen_show_picture(uint32_t number, int width, int height);
 +}
 +
 +namespace KWin
@@ -271,6 +287,11 @@ index 0000000..1471a3c
 +    int size[2];
 +    switch (minux_screen_look(size)) {
 +    case Lost:
++        if (m_isOnCard) {
++            // The driver restarted, and the card forgot all windows. Init starts KWin again.
++            qCCritical(KWIN_CORE) << "The graphics card started over";
++            _exit(1);
++        }
 +        if (minux_screen_replace(m_pictureSize.width(), m_pictureSize.height())) {
 +            m_isNew = true;
 +        }
@@ -310,6 +331,15 @@ index 0000000..1471a3c
 +        m_changed = Region();
 +    }
 +    m_isNew = false;
++    return true;
++}
++
++bool MinuxOutput::showOnCard(uint32_t number, const QSize &size)
++{
++    m_isOnCard = true;
++    m_pictureSize = size;
++    // Otherwise `look` asks for another frame.
++    m_isNew = !minux_screen_show_picture(number, size.width(), size.height());
 +    return true;
 +}
 +
@@ -506,7 +536,18 @@ index 0000000..1471a3c
 +    }
 +}
 +
++// It's only there for programs that may use a card, and if there is one.
++static std::unique_ptr<RenderDevice> openCard()
++{
++    static const char s_card[] = "/dev/dri/renderD128";
++    if (!FileDescriptor(open(s_card, O_RDWR | O_CLOEXEC)).isValid()) {
++        return nullptr;
++    }
++    return RenderDevice::open(QString::fromLatin1(s_card));
++}
++
 +MinuxBackend::MinuxBackend()
++    : m_renderDevice(openCard())
 +{
 +    connect(&m_lookTimer, &QTimer::timeout, this, [this]() {
 +        if (m_output->look()) {
@@ -545,11 +586,24 @@ index 0000000..1471a3c
 +
 +EglDisplay *MinuxBackend::sceneEglDisplayObject() const
 +{
-+    return nullptr;
++    return m_renderDevice ? m_renderDevice->eglDisplay() : nullptr;
++}
++
++std::unique_ptr<EglBackend> MinuxBackend::createOpenGLBackend()
++{
++    return std::make_unique<MinuxEglBackend>(this, m_output);
++}
++
++RenderDevice *MinuxBackend::renderDevice() const
++{
++    return m_renderDevice.get();
 +}
 +
 +QList<CompositingType> MinuxBackend::supportedCompositors() const
 +{
++    if (m_renderDevice) {
++        return {OpenGLCompositing, QPainterCompositing};
++    }
 +    return {QPainterCompositing};
 +}
 +
@@ -563,10 +617,10 @@ index 0000000..1471a3c
 +#include "moc_minux_backend.cpp"
 diff --git a/src/backends/minux/minux_backend.h b/src/backends/minux/minux_backend.h
 new file mode 100644
-index 0000000..d55411f
+index 0000000..796eb93
 --- /dev/null
 +++ b/src/backends/minux/minux_backend.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,185 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -598,6 +652,7 @@ index 0000000..d55411f
 +class MinuxBackend;
 +class QPainterSwapchain;
 +class QPainterSwapchainSlot;
++class RenderDevice;
 +class SoftwareVsyncMonitor;
 +
 +/**
@@ -625,6 +680,10 @@ index 0000000..d55411f
 +     */
 +    bool look();
 +    bool show(QImage *image, const Region &damage);
++    /**
++     * Shows a picture that is on the graphics card, by its number at the driver.
++     */
++    bool showOnCard(uint32_t number, const QSize &size);
 +
 +private:
 +    void setSize(const QSize &size);
@@ -636,6 +695,7 @@ index 0000000..d55411f
 +    // What the driver's picture has, which only changes with a frame of the new size.
 +    QSize m_pictureSize;
 +    bool m_isNew = true;
++    bool m_isOnCard = false;
 +    // What the screen doesn't show yet.
 +    Region m_changed;
 +};
@@ -729,22 +789,308 @@ index 0000000..d55411f
 +    bool initialize() override;
 +    std::unique_ptr<InputBackend> createInputBackend() override;
 +    std::unique_ptr<QPainterBackend> createQPainterBackend() override;
++    std::unique_ptr<EglBackend> createOpenGLBackend() override;
 +    EglDisplay *sceneEglDisplayObject() const override;
 +    QList<CompositingType> supportedCompositors() const override;
 +    QList<BackendOutput *> outputs() const override;
 +
++    /**
++     * The graphics card, or null.
++     */
++    RenderDevice *renderDevice() const;
++
 +private:
++    std::unique_ptr<RenderDevice> m_renderDevice;
 +    MinuxOutput *m_output = nullptr;
 +    QTimer m_lookTimer;
 +};
 +
 +} // namespace KWin
+diff --git a/src/backends/minux/minux_egl_backend.cpp b/src/backends/minux/minux_egl_backend.cpp
+new file mode 100644
+index 0000000..2c60a39
+--- /dev/null
++++ b/src/backends/minux/minux_egl_backend.cpp
+@@ -0,0 +1,187 @@
++/*
++    KWin - the KDE window manager
++    This file is part of the KDE project.
++
++    SPDX-FileCopyrightText: 2026 The Minux authors
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++#include "minux_egl_backend.h"
++#include "minux_backend.h"
++#include "minux_prompt.h"
++
++#include "core/drmdevice.h"
++#include "core/graphicsbuffer.h"
++#include "core/renderdevice.h"
++#include "opengl/eglcontext.h"
++#include "opengl/eglswapchain.h"
++#include "opengl/glframebuffer.h"
++#include "opengl/glrendertimequery.h"
++#include "utils/common.h"
++
++#include <drm_fourcc.h>
++#include <epoxy/gl.h>
++
++// These are in user/libc/src/screen.rs.
++extern "C" {
++uint32_t minux_screen_take(int file);
++void minux_screen_forget(uint32_t number);
++}
++
++namespace KWin
++{
++
++MinuxEglLayer::MinuxEglLayer(MinuxOutput *output, MinuxEglBackend *backend)
++    : OutputLayer(output, OutputLayerType::Primary)
++    , m_screen(output)
++    , m_backend(backend)
++{
++    MinuxPrompt::setFrameReader([this]() {
++        return lastFrame();
++    });
++}
++
++MinuxEglLayer::~MinuxEglLayer()
++{
++    MinuxPrompt::setFrameReader(nullptr);
++    (void)m_backend->openglContext()->makeCurrent();
++    forgetNumbers();
++}
++
++void MinuxEglLayer::forgetNumbers()
++{
++    for (const uint32_t number : std::as_const(m_numbers)) {
++        minux_screen_forget(number);
++    }
++    m_numbers.clear();
++}
++
++uint32_t MinuxEglLayer::numberOf(GraphicsBuffer *buffer)
++{
++    uint32_t &number = m_numbers[buffer];
++    if (!number) {
++        const DmaBufAttributes *attributes = buffer->dmabufAttributes();
++        number = attributes ? minux_screen_take(attributes->fd[0].get()) : 0;
++    }
++    return number;
++}
++
++std::optional<OutputLayerBeginFrameInfo> MinuxEglLayer::doBeginFrame()
++{
++    if (!m_backend->openglContext()->makeCurrent()) {
++        return std::nullopt;
++    }
++    const QSize size = m_output->modeSize();
++    if (!m_swapchain || m_swapchain->size() != size) {
++        m_current.reset();
++        forgetNumbers();
++        // The card places the pixels as it likes.
++        m_swapchain = EglSwapchain::create(m_backend->drmDevice()->allocator(), m_backend->openglContext(), size,
++                                           DRM_FORMAT_XRGB8888, {DRM_FORMAT_MOD_INVALID});
++        m_journal = DamageJournal();
++        if (!m_swapchain) {
++            return std::nullopt;
++        }
++    }
++    m_current = m_swapchain->acquire();
++    if (!m_current) {
++        return std::nullopt;
++    }
++    m_query = std::make_unique<GLRenderTimeQuery>(m_backend->openglContextRef());
++    m_query->begin();
++    return OutputLayerBeginFrameInfo{
++        .renderTarget = RenderTarget(m_current->framebuffer()),
++        .repaint = m_journal.accumulate(m_current->age(), Region::infinite()),
++    };
++}
++
++bool MinuxEglLayer::doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
++{
++    m_query->end();
++    if (frame) {
++        frame->addRenderTimeQuery(std::move(m_query));
++    }
++    // The card does everything in order, so it's done with the frame before it shows it.
++    glFlush();
++    const uint32_t number = numberOf(m_current->buffer());
++    if (!number) {
++        qCWarning(KWIN_CORE) << "The screen can't show the card's picture";
++    }
++    const bool shown = number && m_screen->showOnCard(number, m_swapchain->size());
++    m_journal.add(damagedDeviceRegion);
++    m_swapchain->release(m_current, FileDescriptor{});
++    return shown;
++}
++
++DrmDevice *MinuxEglLayer::scanoutDevice() const
++{
++    return m_backend->drmDevice();
++}
++
++FormatModifierMap MinuxEglLayer::supportedDrmFormats() const
++{
++    return {{DRM_FORMAT_XRGB8888, {DRM_FORMAT_MOD_INVALID}}};
++}
++
++void MinuxEglLayer::releaseBuffers()
++{
++    m_current.reset();
++    m_swapchain.reset();
++    forgetNumbers();
++}
++
++QImage MinuxEglLayer::lastFrame() const
++{
++    if (!m_current || !m_backend->openglContext()->makeCurrent()) {
++        return QImage();
++    }
++    const QSize size = m_swapchain->size();
++    QImage frame(size, QImage::Format_RGBX8888);
++    GLFramebuffer::pushFramebuffer(m_current->framebuffer());
++    glPixelStorei(GL_PACK_ALIGNMENT, 4);
++    glReadPixels(0, 0, size.width(), size.height(), GL_RGBA, GL_UNSIGNED_BYTE, frame.bits());
++    GLFramebuffer::popFramebuffer();
++    return std::move(frame).convertToFormat(QImage::Format_RGB32);
++}
++
++MinuxEglBackend::MinuxEglBackend(MinuxBackend *backend, MinuxOutput *output)
++    : m_backend(backend)
++    , m_output(output)
++{
++}
++
++MinuxEglBackend::~MinuxEglBackend()
++{
++    m_output->setOutputLayer(nullptr);
++    cleanup();
++}
++
++bool MinuxEglBackend::init()
++{
++    if (!initClientExtensions()) {
++        qCWarning(KWIN_CORE) << "Can't use EGL";
++        return false;
++    }
++    setRenderDevice(m_backend->renderDevice());
++    if (!createContext()) {
++        qCWarning(KWIN_CORE) << "Can't draw with the graphics card";
++        return false;
++    }
++    initWayland();
++    m_output->setOutputLayer(std::make_unique<MinuxEglLayer>(m_output, this));
++    return true;
++}
++
++QList<OutputLayer *> MinuxEglBackend::compatibleOutputLayers(BackendOutput *output)
++{
++    return {m_output->outputLayer()};
++}
++
++DrmDevice *MinuxEglBackend::drmDevice() const
++{
++    return m_backend->renderDevice()->drmDevice();
++}
++
++} // namespace KWin
++
++#include "moc_minux_egl_backend.cpp"
+diff --git a/src/backends/minux/minux_egl_backend.h b/src/backends/minux/minux_egl_backend.h
+new file mode 100644
+index 0000000..49da02f
+--- /dev/null
++++ b/src/backends/minux/minux_egl_backend.h
+@@ -0,0 +1,80 @@
++/*
++    KWin - the KDE window manager
++    This file is part of the KDE project.
++
++    SPDX-FileCopyrightText: 2026 The Minux authors
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++#pragma once
++
++#include "core/outputlayer.h"
++#include "opengl/eglbackend.h"
++#include "utils/damagejournal.h"
++
++#include <QHash>
++#include <QImage>
++
++namespace KWin
++{
++
++class EglSwapchain;
++class EglSwapchainSlot;
++class GLRenderTimeQuery;
++class GraphicsBuffer;
++class MinuxBackend;
++class MinuxEglBackend;
++class MinuxOutput;
++
++/**
++ * Draws on the graphics card, whose finished pictures the screen shows without a copy.
++ */
++class MinuxEglLayer : public OutputLayer
++{
++public:
++    MinuxEglLayer(MinuxOutput *output, MinuxEglBackend *backend);
++    ~MinuxEglLayer() override;
++
++    std::optional<OutputLayerBeginFrameInfo> doBeginFrame() override;
++    bool doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame) override;
++    DrmDevice *scanoutDevice() const override;
++    FormatModifierMap supportedDrmFormats() const override;
++    void releaseBuffers() override;
++
++    /**
++     * What the screen shows, for the permission question.
++     */
++    QImage lastFrame() const;
++
++private:
++    uint32_t numberOf(GraphicsBuffer *buffer);
++    void forgetNumbers();
++
++    MinuxOutput *const m_screen;
++    MinuxEglBackend *const m_backend;
++    std::shared_ptr<EglSwapchain> m_swapchain;
++    std::shared_ptr<EglSwapchainSlot> m_current;
++    std::unique_ptr<GLRenderTimeQuery> m_query;
++    DamageJournal m_journal;
++    // What the driver of the screen calls the pictures.
++    QHash<GraphicsBuffer *, uint32_t> m_numbers;
++};
++
++class MinuxEglBackend : public EglBackend
++{
++    Q_OBJECT
++
++public:
++    MinuxEglBackend(MinuxBackend *backend, MinuxOutput *output);
++    ~MinuxEglBackend() override;
++
++    bool init() override;
++    QList<OutputLayer *> compatibleOutputLayers(BackendOutput *output) override;
++    DrmDevice *drmDevice() const override;
++
++private:
++    MinuxBackend *const m_backend;
++    MinuxOutput *const m_output;
++};
++
++} // namespace KWin
 diff --git a/src/backends/minux/minux_prompt.cpp b/src/backends/minux/minux_prompt.cpp
 new file mode 100644
-index 0000000..f06d323
+index 0000000..9e93c48
 --- /dev/null
 +++ b/src/backends/minux/minux_prompt.cpp
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,331 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -779,6 +1125,7 @@ index 0000000..f06d323
 +{
 +
 +static QImage s_lastFrame;
++static std::function<QImage()> s_readFrame;
 +
 +// As dark and as gray as KWin's effect "Dim Screen for Administrator Mode" makes it.
 +static QImage dimmed(const QImage &frame)
@@ -824,6 +1171,11 @@ index 0000000..f06d323
 +    s_lastFrame = QImage(frame.constBits(), frame.width(), frame.height(), frame.bytesPerLine(), frame.format());
 +}
 +
++void MinuxPrompt::setFrameReader(std::function<QImage()> &&reader)
++{
++    s_readFrame = std::move(reader);
++}
++
 +void MinuxPrompt::sendSize()
 +{
 +    // There is one screen, and its size in pixels is what counts.
@@ -854,7 +1206,8 @@ index 0000000..f06d323
 +void MinuxPrompt::minux_prompt_v1_still(Resource *resource, wl_resource *buffer_resource)
 +{
 +    GraphicsBuffer *buffer = Display::bufferForResource(buffer_resource);
-+    if (!buffer || s_lastFrame.isNull() || buffer->size() != s_lastFrame.size() || !buffer->shmAttributes()) {
++    const QImage frame = s_readFrame ? s_readFrame() : s_lastFrame;
++    if (!buffer || frame.isNull() || buffer->size() != frame.size() || !buffer->shmAttributes()) {
 +        wl_resource_post_error(resource->handle, error_buffer, "the picture doesn't fit");
 +        return;
 +    }
@@ -864,9 +1217,9 @@ index 0000000..f06d323
 +        wl_resource_post_error(resource->handle, error_buffer, "the picture doesn't fit");
 +        return;
 +    }
-+    const bool done = minux_blur(reinterpret_cast<const uint32_t *>(s_lastFrame.constBits()), s_lastFrame.bytesPerLine() / 4,
++    const bool done = minux_blur(reinterpret_cast<const uint32_t *>(frame.constBits()), frame.bytesPerLine() / 4,
 +                                 reinterpret_cast<uint32_t *>(const_cast<uchar *>(image->constBits())), image->bytesPerLine() / 4,
-+                                 s_lastFrame.width(), s_lastFrame.height());
++                                 frame.width(), frame.height());
 +    if (done) {
 +        send_done(resource->handle);
 +    } else {
@@ -930,9 +1283,10 @@ index 0000000..f06d323
 +        }
 +    });
 +
-+    if (!s_lastFrame.isNull()) {
++    const QImage frame = s_readFrame ? s_readFrame() : s_lastFrame;
++    if (!frame.isNull()) {
 +        m_desktop = std::make_unique<ImageItem>(Compositor::self()->scene()->containerItem());
-+        m_desktop->setImage(dimmed(s_lastFrame));
++        m_desktop->setImage(dimmed(frame));
 +        m_desktop->setPosition(screen.topLeft());
 +        m_desktop->setSize(screen.size());
 +        m_desktop->setZ(-1);
@@ -1070,10 +1424,10 @@ index 0000000..f06d323
 +#include "moc_minux_prompt.cpp"
 diff --git a/src/backends/minux/minux_prompt.h b/src/backends/minux/minux_prompt.h
 new file mode 100644
-index 0000000..450b836
+index 0000000..6a829ea
 --- /dev/null
 +++ b/src/backends/minux/minux_prompt.h
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,111 @@
 +/*
 +    KWin - the KDE window manager
 +    This file is part of the KDE project.
@@ -1089,6 +1443,8 @@ index 0000000..450b836
 +
 +#include <QImage>
 +#include <QPointer>
++
++#include <functional>
 +
 +namespace KWin
 +{
@@ -1126,6 +1482,10 @@ index 0000000..450b836
 +     * What the screen shows, which stays valid until the next frame.
 +     */
 +    static void setLastFrame(const QImage &frame);
++    /**
++     * The same if the frames are on the graphics card, which copies one only when it's needed.
++     */
++    static void setFrameReader(std::function<QImage()> &&reader);
 +
 +Q_SIGNALS:
 +    void shownChanged();

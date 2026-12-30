@@ -778,6 +778,8 @@ pub const SOURCES: &[Package] = &[
 pub const SHELL: &[&str] = &[
     "MINUX_PROGRAMS=plasmashell;ksmserver-logout-greeter",
     "MINUX_QML=ON",
+    // Its shortcuts would replace those that the panel's settings use.
+    "MINUX_NOT_LINKED=kirigamiaddons/statefulapp",
     "MINUX_PLUGINS=\
      plugins/platforms/libqwayland;\
      plugins/wayland-shell-integration/libxdg-shell;\

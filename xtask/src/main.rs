@@ -6426,7 +6426,7 @@ fn start(
 /// QEMU's name for a window that the GPU of this computer draws to.
 fn shared_window(has_desktop: bool) -> Result<&'static str> {
     if !has_desktop {
-        return Err("--gpu only works with Weston's or labwc's desktop".into());
+        return Err("--gpu only works with the desktops of Weston, labwc and KDE".into());
     }
     if !can_open_windows() {
         return Err("--gpu needs a window, and this terminal can't open any".into());
@@ -8160,12 +8160,8 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
     Ok(all)
 }
 
-/// KDE's desktop. Finished builds don't have the sources of KDE, but `kde.rs` looks for the
-/// pointers in there. They are in `user/kde/files` too, so an empty directory is enough.
-/// Changing `kde.rs` instead means a new build, so that waits for the next one.
+/// KDE's desktop, without the programs that a finished build from before them doesn't have.
 fn kde_parts() -> Result<lxqt::Parts> {
-    let pointers = root().join("target/kde/breeze/cursors/Breeze/Breeze");
-    fs::create_dir_all(pointers)?;
     let mut parts = kde::parts()?;
     let left_out = prebuilt::left_out();
     if !left_out.is_empty() {
