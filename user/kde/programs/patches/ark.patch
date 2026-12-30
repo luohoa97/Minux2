@@ -328,3 +328,133 @@
  }
  
  void Part::slotCutFiles()
+--- a/plugins/libarchive/readwritelibarchiveplugin.cpp
++++ b/plugins/libarchive/readwritelibarchiveplugin.cpp
+@@ -110,8 +110,7 @@
+         }
+     }
+ 
+-    finish(isSuccessful);
+-    return isSuccessful;
++    return finish(isSuccessful);
+ }
+ 
+ bool ReadWriteLibarchivePlugin::moveFiles(const QList<Archive::Entry *> &files, Archive::Entry *destination, const CompressionOptions &options)
+@@ -140,8 +139,7 @@
+         qCDebug(ARK_LOG) << "Moving entries failed";
+     }
+ 
+-    finish(isSuccessful);
+-    return isSuccessful;
++    return finish(isSuccessful);
+ }
+ 
+ bool ReadWriteLibarchivePlugin::copyFiles(const QList<Archive::Entry *> &files, Archive::Entry *destination, const CompressionOptions &options)
+@@ -169,8 +167,7 @@
+         qCDebug(ARK_LOG) << "Copying entries failed";
+     }
+ 
+-    finish(isSuccessful);
+-    return isSuccessful;
++    return finish(isSuccessful);
+ }
+ 
+ bool ReadWriteLibarchivePlugin::deleteFiles(const QList<Archive::Entry *> &files)
+@@ -195,8 +192,7 @@
+         qCDebug(ARK_LOG) << "Removing entries failed";
+     }
+ 
+-    finish(isSuccessful);
+-    return isSuccessful;
++    return finish(isSuccessful);
+ }
+ 
+ void ReadWriteLibarchivePlugin::initializeWriterFormat()
+@@ -291,7 +287,7 @@
+     // Libarchive emits a warning for lrzip due to using external executable.
+     if ((requiresExecutable && ret != ARCHIVE_WARN) || (!requiresExecutable && ret != ARCHIVE_OK)) {
+         qCWarning(ARK_LOG) << "Failed to set compression method:" << archive_error_string(m_archiveWriter.data());
+-        Q_EMIT error(i18nc("@info", "Could not set the compression method."));
++        Q_EMIT error(i18nc("@info", "Could not set the compression method.") + QLatin1Char(' ') + QString::fromLocal8Bit(archive_error_string(m_archiveWriter.data())));
+         return false;
+     }
+ 
+@@ -300,7 +296,7 @@
+ 
+ bool ReadWriteLibarchivePlugin::initializeNewFileCompressionOptions(const CompressionOptions &options)
+ {
+-    int ret;
++    int ret = ARCHIVE_OK;
+     bool requiresExecutable = false;
+     const auto threads = std::to_string(std::max(1u, static_cast<unsigned>(std::thread::hardware_concurrency() * 0.8)));
+     const bool is7zFile = filename().endsWith(QLatin1String("7z"), Qt::CaseInsensitive);
+@@ -361,7 +357,7 @@
+     // Libarchive emits a warning for lrzip due to using external executable.
+     if ((requiresExecutable && ret != ARCHIVE_WARN) || (!requiresExecutable && ret != ARCHIVE_OK)) {
+         qCWarning(ARK_LOG) << "Failed to set compression method:" << archive_error_string(m_archiveWriter.data());
+-        Q_EMIT error(i18nc("@info", "Could not set the compression method."));
++        Q_EMIT error(i18nc("@info", "Could not set the compression method.") + QLatin1Char(' ') + QString::fromLocal8Bit(archive_error_string(m_archiveWriter.data())));
+         return false;
+     }
+ 
+@@ -373,7 +369,7 @@
+ 
+         if (ret != ARCHIVE_OK) {
+             qCWarning(ARK_LOG) << "Failed to set compression method" << archive_error_string(m_archiveWriter.data());
+-            Q_EMIT error(i18nc("@info", "Could not set the compression method."));
++            Q_EMIT error(i18nc("@info", "Could not set the compression method.") + QLatin1Char(' ') + QString::fromLocal8Bit(archive_error_string(m_archiveWriter.data())));
+             return false;
+         }
+     }
+@@ -404,18 +400,28 @@
+     return true;
+ }
+ 
+-void ReadWriteLibarchivePlugin::finish(const bool isSuccessful)
++bool ReadWriteLibarchivePlugin::finish(const bool isSuccessful)
+ {
+     if (!isSuccessful || QThread::currentThread()->isInterruptionRequested()) {
+         archive_write_fail(m_archiveWriter.data());
+         m_tempFile.cancelWriting();
++        return isSuccessful;
+     } else {
+         // archive_write_close() needs to be called before calling QSaveFile::commit(),
+         // otherwise the latter will close() the file descriptor m_archiveWriter is still working on.
+         // TODO: We need to abstract this code better so that we only deal with one
+         // object that manages both QSaveFile and ArchiveWriter.
+-        archive_write_close(m_archiveWriter.data());
+-        m_tempFile.commit();
++        if (archive_write_close(m_archiveWriter.data()) != ARCHIVE_OK) {
++            const QString why = QString::fromLocal8Bit(archive_error_string(m_archiveWriter.data()));
++            m_tempFile.cancelWriting();
++            Q_EMIT error(i18nc("@info", "Could not compress entry, operation aborted.") + QLatin1Char(' ') + why);
++            return false;
++        }
++        if (!m_tempFile.commit()) {
++            Q_EMIT error(i18nc("@info", "Could not compress entry, operation aborted.") + QLatin1Char(' ') + m_tempFile.errorString());
++            return false;
++        }
++        return true;
+     }
+ }
+ 
+@@ -556,7 +562,7 @@
+         qCCritical(ARK_LOG) << "Error while writing..." << archive_error_string(m_archiveWriter.data())
+                             << "(error no =" << archive_errno(m_archiveWriter.data()) << ')';
+ 
+-        Q_EMIT error(i18nc("@info Error in a message box", "Could not compress entry."));
++        Q_EMIT error(i18nc("@info Error in a message box", "Could not compress entry.") + QLatin1Char(' ') + QString::fromLocal8Bit(archive_error_string(m_archiveWriter.data())));
+ 
+         archive_entry_free(entry);
+ 
+--- a/plugins/libarchive/readwritelibarchiveplugin.h
++++ b/plugins/libarchive/readwritelibarchiveplugin.h
+@@ -37,7 +37,7 @@
+     bool initializeWriter(const bool creatingNewFile = false, const CompressionOptions &options = CompressionOptions());
+     bool initializeWriterFilters();
+     bool initializeNewFileCompressionOptions(const CompressionOptions &options);
+-    void finish(const bool isSuccessful);
++    bool finish(const bool isSuccessful);
+ 
+ private:
+     /**

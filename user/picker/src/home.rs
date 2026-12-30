@@ -105,7 +105,7 @@ impl Home {
         self.open(path, only_read, flags::DIRECTORY)
     }
 
-    fn open(&mut self, path: &str, only_read: bool, kind: u32) -> Result<Endpoint, Failure> {
+    fn open(&mut self, path: &str, only_read: bool, kind: u64) -> Result<Endpoint, Failure> {
         let both = (flags::READ | flags::WRITE, rights::READ | rights::WRITE);
         let read = (flags::READ, rights::READ);
         let (how, rights) = if only_read { read } else { both };

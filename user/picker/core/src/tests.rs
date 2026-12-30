@@ -252,6 +252,7 @@ mod desktop {
             .dictionary(|key, kind, mut value| {
                 let value = match kind {
                     "s" => value.string().unwrap(),
+                    "a(ssa(ss)s)" if value.u32().unwrap() == 0 => "none",
                     "b" => {
                         if value.u32().unwrap() == 1 {
                             "yes"
@@ -355,7 +356,11 @@ mod desktop {
         assert_eq!(call.member.as_deref(), Some("OpenFile"));
         assert_eq!(call.text(3), Some(("ark wants to use a folder", false)));
         let folder = option("current_folder", "/var/home/me/Documents\0");
-        assert_eq!(options(&call), [folder, option("directory", "yes")]);
+        let directory = option("directory", "yes");
+        assert_eq!(
+            options(&call),
+            [folder, directory, option("choices", "none")]
+        );
 
         for uri in ["file:///var/home/me/D/two", "file:///var/home/me/D/two/"] {
             assert_eq!(answer_for(0, &[uri], true), Outcome::Picked("D/two".into()));

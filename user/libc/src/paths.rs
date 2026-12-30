@@ -42,8 +42,6 @@ fn remove_file(name: &Name) -> Result<(), Failure> {
     match files::find(name)? {
         None => Err(Failure::NotFound),
         Some(Kind::Directory) => Err(Failure::IsDirectory),
-        // Its number could stand for another file soon.
-        Some(Kind::File(file)) if files::is_open(file) => Err(Failure::Busy),
         Some(Kind::File(file)) => files::remove(file),
         Some(Kind::Served(at, rest)) => service::with(|files| files.remove_file(at, rest.get())),
     }

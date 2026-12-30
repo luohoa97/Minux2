@@ -53,6 +53,9 @@ pub fn show(dialog: &Dialog, home: &str, number: u64) -> Message {
     let mut options = Vec::from([("current_folder", Value::Bytes(folder))]);
     if dialog.wants_directory() {
         options.push(("directory", Value::Bool(true)));
+        // No choices. But if they're there, KDE shows the window that it has for files, and
+        // otherwise Qt's.
+        options.push(("choices", Value::List("(ssa(ss)s)", Vec::new())));
     }
     let member = if dialog.opens() {
         "OpenFile"
