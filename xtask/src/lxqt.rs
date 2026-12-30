@@ -194,8 +194,23 @@ impl Parts {
     }
 }
 
+/// The packages, built.
+struct Built {
+    tools: qt::Tools,
+    /// Where they were built.
+    place: PathBuf,
+    /// Where they are installed, which looks like the root of a system.
+    tree: PathBuf,
+}
+
+/// What goes into the `.hatpak` of one of [`programs::HATPAKS`].
+pub fn hatpak(name: &str) -> Result<Vec<Entry>> {
+    let Built { tools, tree, .. } = build()?;
+    programs::hatpak(&tools, &tree, &root().join("user/lxqt/glue"), name)
+}
+
 /// Builds what is missing.
-pub fn parts() -> Result<Parts> {
+fn build() -> Result<Built> {
     let tools = qt::tools()?;
     let ours = root().join("user/lxqt");
     let source = source(&ours)?;
@@ -255,7 +270,13 @@ pub fn parts() -> Result<Parts> {
             )?;
         }
     }
+    Ok(Built { tools, place, tree })
+}
 
+pub fn parts() -> Result<Parts> {
+    let Built { tools, place, tree } = build()?;
+    let ours = root().join("user/lxqt");
+    let prefix = tree.join("usr");
     let mut programs = Vec::new();
     let mut others = Vec::new();
     for &(name, _, _) in PROGRAMS {

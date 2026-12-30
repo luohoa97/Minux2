@@ -81,6 +81,38 @@ pub enum Task {
         key: PathBuf,
         /// What people see as its name
         title: String,
+        /// More hatpaks that don't fit there, and the address where you upload them, such as a
+        /// release on GitHub
+        #[arg(long, num_args = 2, value_names = ["DIRECTORY", "URL"])]
+        elsewhere: Vec<String>,
+    },
+    /// Build our own programs that aren't in the image as .hatpak files, and sign a list of them
+    Publish {
+        /// Where to put them. Any web server can have that directory
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+        /// The private key
+        #[arg(value_hint = ValueHint::FilePath)]
+        key: PathBuf,
+        /// More hatpaks that don't fit there, and the address where you upload them, such as a
+        /// release on GitHub
+        #[arg(long, num_args = 2, value_names = ["DIRECTORY", "URL"])]
+        elsewhere: Vec<String>,
+    },
+    /// Build programs from their recipes, and only what changed
+    Recipes {
+        /// The directories in recipes/ to build
+        #[arg(required_unless_present = "list")]
+        names: Vec<String>,
+        /// A file with more names, one in each line
+        #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
+        list: Option<PathBuf>,
+        /// More recipes. They replace those here with the same name
+        #[arg(long, value_name = "DIRECTORY", value_hint = ValueHint::DirPath)]
+        recipes: Option<PathBuf>,
+        /// Put what they install into this new directory, for the /usr of an image
+        #[arg(long, value_name = "DIRECTORY", value_hint = ValueHint::DirPath)]
+        to: Option<PathBuf>,
     },
     /// Make what compilers need to build C programs for Minux
     Sysroot,
@@ -287,6 +319,7 @@ mod tests {
             ("run --core 2", ErrorKind::UnknownArgument),
             ("run --cores 0", ErrorKind::ValueValidation),
             ("test --cores 17", ErrorKind::ValueValidation),
+            ("recipes", ErrorKind::MissingRequiredArgument),
             ("image", ErrorKind::MissingRequiredArgument),
             ("sign a.tar", ErrorKind::MissingRequiredArgument),
             ("repository a b", ErrorKind::MissingRequiredArgument),

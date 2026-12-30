@@ -800,6 +800,24 @@ extern "C" fn sched_getcpu() -> i32 {
     set_errno(ENOSYS)
 }
 
+/// Only the first CPU, like `sysconf`. Rust's standard library asks this.
+///
+/// # Safety
+/// `result` must be valid for a write of `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sched_getaffinity(_thread: i32, size: usize, result: *mut u8) -> i32 {
+    // The kernel of other systems writes whole numbers of 64 bits.
+    if size == 0 || !size.is_multiple_of(8) {
+        return set_errno(EINVAL);
+    }
+    // SAFETY: the caller guarantees it, and `size` isn't zero.
+    unsafe {
+        result.write_bytes(0, size);
+        result.write(1);
+    }
+    0
+}
+
 /// # Safety
 /// `attributes` must be valid for a write.
 #[unsafe(no_mangle)]

@@ -79,6 +79,7 @@ The first build downloads a pinned release of the [Limine](https://github.com/li
 | `user/picker/` | The file picker, which asks the user what to open or where to save, and hands the program that one file. What doesn't need a window is in `core/`, with unit tests that run on your computer |
 | `image/` | The files that Minux starts with |
 | `sysroot/`, `examples/c/` | Settings for compilers that build C programs for Minux, and a small program to start from |
+| `recipes/` | How to build more programs, each on its own, for any distro. [Its README](recipes/README.md) says how to add one. `xtask/src/recipes.rs` builds them |
 | `examples/rust/` | A small program in Rust, to start your own from. `xtask/src/toolchain.rs` has the target |
 | `examples/distro/` | A small distro, to start your own from |
 | `user/keyboard/` | The driver for a PS/2 keyboard and mouse, and for QEMU's absolute mouse |
@@ -310,10 +311,9 @@ They come with LXQt, in its menu, and all of them are Qt programs:
 | [qView](https://interversehq.com/qview/) 7.1 | Pictures: PNG, JPEG, SVG, GIF, BMP | `qview picture.png` |
 | [qpdfview](https://launchpad.net/qpdfview) 0.5.0 | PDFs, with [Poppler](https://poppler.freedesktop.org) 26.11.0 | `qpdfview paper.pdf` |
 | [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `simsu` |
-| [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks | `gottet` |
 
 - None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the file that you name in a shell. Each has a directory for its own settings, and can read those of LXQt, for the style, icons and colors. None has the internet.
-- The first build downloads their sources, about 14 MB, checks them, and compiles them in a few minutes. Each has its own copy of Qt inside, about 25 MB. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`.
+- The first build downloads their sources, about 14 MB, checks them, and compiles them in a few minutes. Each has its own copy of Qt inside, about 25 MB. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`. Those that you would pick yourself don't have to be in the image: [our own hatpaks](#our-own-hatpaks) are built the same way.
 - SpeedCrunch comes without its manual, which would need another part of Qt. FeatherPad can check spelling with [Hunspell](https://hunspell.github.io) 1.7.6, but there are no dictionaries yet. PDFs with pictures in JPEG 2000 show without those.
 - qView shows one picture at a time. It can't go on to the next one in the directory, because it only gets the one that you opened.
 
@@ -580,7 +580,31 @@ cargo xtask hatpak thing ~/programs.key         # makes thing-1.2.hatpak
 cargo xtask repository programs ~/programs.key "My programs"
 ```
 
-The last one writes the signed list `programs/programs` for all hatpaks in that directory. Upload the whole directory to any web server with HTTPS, with nothing to run there. [`hatpak-core`](user/hatpak/core/src/lib.rs) describes both formats. If you lose the key, nobody who has your programs can get updates for them.
+The last one writes the signed list `programs/programs` for all hatpaks in that directory. Upload the whole directory to any web server with HTTPS, with nothing to run there. [`hatpak-core`](user/hatpak/core/src/lib.rs) describes both formats. A `.hatpak` can also be on another server, for example when it's too large for the first one:
+
+```sh
+cargo xtask repository programs ~/programs.key "My programs" --elsewhere large https://github.com/me/programs/releases/download/large
+```
+
+That adds the hatpaks in the directory `large`, which you upload to that address. They stay in the list the next time, also without the option. `hatpak` follows redirects, but only to HTTPS, and checks the signature wherever a file comes from.
+
+If you lose the key, nobody who has your programs can get updates for them.
+
+#### Our own hatpaks
+
+These aren't in any image. They are for a repository of our own, which will be at `https://luohoa97.github.io/hatpaks`:
+
+| Program | For |
+| --- | --- |
+| [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks |
+
+```sh
+cargo xtask publish ~/Projects/hatpaks ~/programs.key
+```
+
+That builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
+
+Beside each `.hatpak` is a small text file, such as `gottet-1.2.8-source.txt`, with the address of the commit that it was built from. The GPL wants that whoever gets a program can get the source of exactly that build. So `publish` wants a commit that's on `main` on GitHub, and this repository has to be public before the first hatpak is.
 
 ## Making a distro
 
@@ -609,6 +633,7 @@ cargo xtask run example.tar                     # or image, to only make the dis
 - Only `FROM` and `COPY` work in the `Containerfile`. `RUN` can't, because the programs in the image are for Minux and not for Linux. The image says that it's for Linux anyway, or the tools would refuse to build on it.
 - Minux has no links. A link to a file becomes a copy, which takes no more space, and a link to a directory is an error. Permissions and owners in the image are ignored.
 - Layers can be compressed with gzip, but not with zstd.
+- More programs come from [recipes](recipes/README.md), such as ripgrep. A distro lists the ones that it wants, and `cargo xtask recipes` builds them for its image.
 
 A newer image in a file with the same name becomes a new version on the same disk, `target/images/distro-example.img`, with the older ones still in the boot menu. Each distro also has its own `/var` and changes to `/etc`, on `disk-example.img` in this directory.
 
@@ -662,6 +687,7 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 - Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home, by removing its user and adding the name again `--with-home`. Only encryption will stop that.
 - Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds.
 - After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`, and it starts over when the computer does.
+- If an encrypted home can't be opened after the login, or its service ends, you're logged out, and the login screen says so. For the next login screen that someone ports: init tells it with the environment variable `LOST_HOME`.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
 - **Homes aren't encrypted yet.** Whoever has `disk.img` can read all of them. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
@@ -685,7 +711,7 @@ Each of our own commands explains itself with `--help`. To add an option to one,
 
 Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
 
-A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
+A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. The `frames` of a service have to be enough for the program and its `memory`. `cargo xtask` checks that for our own programs in the lists of this repository, each time it builds them. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
 
 ## The shell and its limits
 
@@ -749,12 +775,13 @@ Minux has two licenses:
 
 Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 
+- A patch in `recipes/` is under the license of the program that it changes. The programs themselves aren't in this repository, and each brings its license to `/usr/share/licenses`.
 - [Fish](https://github.com/fish-shell/fish-shell/blob/4.10.0/COPYING) is under the GPL 2 only, and so is our change to it in `user/fish/minux.patch`. It's a program of its own, and only the parts of Minux with the MIT license are built into it.
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
 - LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). The [file manager](user/lxqt/source/pcmanfm-qt/LICENSE) is under the GPL, version 2 or later, and so is the list of file types in `user/lxqt/files/usr/share/mime/`, from shared-mime-info. It's a program of its own. [libexif](user/lxqt/source/libexif/COPYING) has the LGPL 2.1 or later, and [muParser](user/lxqt/source/muparser/LICENSE), which calculates for the runner, the BSD 2-Clause License.
 - KDE's packages aren't in this repository. Dolphin and Plasma are under the GPL, mostly version 2 or later, and KDE's libraries mostly under the LGPL 2.1 or later. Each file names its license, and the texts are in the `LICENSES` directory of each package. Our changes in `user/kde/patches/` have the license of the files that they change. The files in `user/kde/glue/interfaces/` and `user/kde/glue/generated/` are from KDE's packages too.
-- Of the [everyday programs](#everyday-programs), FeatherPad, Simsu and Gottet have the GPL 3 or later, qView the GPL 3, SpeedCrunch and qpdfview the GPL, version 2 or later. Poppler, in qpdfview, has the GPL, version 2 or 3, and Hunspell, in FeatherPad, the MPL 1.1, the GPL 2 or the LGPL 2.1, whichever you choose. What we change in them has the same licenses.
+- Of the [everyday programs](#everyday-programs), FeatherPad and Simsu have the GPL 3 or later, qView the GPL 3, SpeedCrunch and qpdfview the GPL, version 2 or later. Poppler, in qpdfview, has the GPL, version 2 or 3, and Hunspell, in FeatherPad, the MPL 1.1, the GPL 2 or the LGPL 2.1, whichever you choose. What we change in them has the same licenses. Gottet, one of [our own hatpaks](#our-own-hatpaks), has the GPL 3 or later.
 - [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
 - GTK, GLib, Pango, GdkPixbuf, FriBidi, libadwaita, GtkSourceView and libspelling, which `cargo xtask run gtk` downloads, are under the LGPL, version 2.1 or later, or some of them version 2 or later, and so are our changes in `user/gtk/patches/`. Cairo has the LGPL 2.1 or the MPL 1.1, Graphene, libepoxy, HarfBuzz, libxml2, LibSass and wayland-protocols have MIT licenses or much like them, PCRE2 the 3-clause BSD license, and libtiff its own. GNOME's Text Editor is under the GPL, version 3 or later. The Adwaita icons are by the GNOME Project, under the LGPL 3 or CC BY-SA 3.0, whichever you choose, and come with both texts in `/usr/share/licenses`. The headers in `user/gtk/headers/` from Khronos have the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) and the MIT license.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
