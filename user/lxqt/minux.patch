@@ -1026,6 +1026,88 @@ index 6a972a2..472ccbc 100644
              stylePage->applyStyle(); // Cursor and font have to be set before style
              // disable Apply button after changes are applied
              dialog->enableButton(btn, false);
+diff --git a/lxqt-config/lxqt-config-file-associations/mimetypeviewer.cpp b/lxqt-config/lxqt-config-file-associations/mimetypeviewer.cpp
+index 436ba93..1a38de3 100644
+--- a/lxqt-config/lxqt-config-file-associations/mimetypeviewer.cpp
++++ b/lxqt-config/lxqt-config-file-associations/mimetypeviewer.cpp
+@@ -144,12 +144,7 @@ MimetypeViewer::MimetypeViewer(QWidget *parent)
+         ba = mimeFile.readAll();
+         mimeFile.close();
+     }
+-    if (mMimeappsTemp.open())
+-    {
+-        QTextStream txtStream(&mMimeappsTemp);
+-        txtStream << ba;
+-        mMimeappsTemp.close();
+-    }
++    mMimeapps = ba;
+     // remember the DE's default apps list
+     QList<QByteArray> desktopsList = qgetenv("XDG_CURRENT_DESKTOP").toLower().split(':');
+     if (!desktopsList.isEmpty() && !desktopsList.at(0).isEmpty())
+@@ -165,12 +160,7 @@ MimetypeViewer::MimetypeViewer(QWidget *parent)
+             ba = DEMimeFile.readAll();
+             DEMimeFile.close();
+         }
+-        if (mDEMimeappsTemp.open())
+-        {
+-            QTextStream DETxtStream(&mDEMimeappsTemp);
+-            DETxtStream << ba;
+-            mDEMimeappsTemp.close();
+-        }
++        mDEMimeapps = ba;
+     }
+ 
+     initializeMimetypeTreeView();
+@@ -463,6 +453,14 @@ XdgDesktopFile* MimetypeViewer::chooseApp(const QString& type, int cat)
+     return app; // should be deleted by the caller
+ }
+ 
++// This program has the file itself, but not its directory, so it can't replace it with another.
++static void restoreFile(const QByteArray &content, const QString &path)
++{
++    QFile to(path);
++    if (to.exists() && to.open(QFile::WriteOnly | QFile::Truncate))
++        to.write(content);
++}
++
+ void MimetypeViewer::dialogButtonBoxClicked(QAbstractButton* button)
+ {
+     QDialogButtonBox::ButtonRole role = widget.dialogButtonBox->buttonRole(button);
+@@ -470,9 +468,7 @@ void MimetypeViewer::dialogButtonBoxClicked(QAbstractButton* button)
+     {
+         // restore the global apps list
+         QString mimeappsListPath(XdgDirs::configHome(true) + QStringLiteral("/mimeapps.list"));
+-        if (QFile::exists(mimeappsListPath))
+-            QFile::remove(mimeappsListPath);
+-        QFile::copy(mMimeappsTemp.fileName(), mimeappsListPath);
++        restoreFile(mMimeapps, mimeappsListPath);
+         // restore the DE's default apps list
+         QList<QByteArray> desktopsList = qgetenv("XDG_CURRENT_DESKTOP").toLower().split(':');
+         if (!desktopsList.isEmpty() && !desktopsList.at(0).isEmpty())
+@@ -481,9 +477,7 @@ void MimetypeViewer::dialogButtonBoxClicked(QAbstractButton* button)
+                                         + QStringLiteral("/")
+                                         + QString::fromLocal8Bit(desktopsList.at(0))
+                                         + QStringLiteral("-mimeapps.list"));
+-            if (QFile::exists(DEMimeappsListPath))
+-                QFile::remove(DEMimeappsListPath);
+-            QFile::copy(mDEMimeappsTemp.fileName(), DEMimeappsListPath);
++            restoreFile(mDEMimeapps, DEMimeappsListPath);
+         }
+ 
+         currentMimetypeChanged();
+diff --git a/lxqt-config/lxqt-config-file-associations/mimetypeviewer.h b/lxqt-config/lxqt-config-file-associations/mimetypeviewer.h
+index d6e4f6d..77de167 100644
+--- a/lxqt-config/lxqt-config-file-associations/mimetypeviewer.h
++++ b/lxqt-config/lxqt-config-file-associations/mimetypeviewer.h
+@@ -64,7 +64,7 @@ private:
+     QString m_CurrentType;
+     Ui::mimetypeviewer widget;
+     QStringList mediaTypes;
+-    QTemporaryFile mMimeappsTemp, mDEMimeappsTemp; // for resetting all settings
++    QByteArray mMimeapps, mDEMimeapps; // for resetting all settings
+     QList <QTreeWidgetItem*> mItemList;
+     QMap<QString, QTreeWidgetItem *> mGroupItems;
+ };
 diff --git a/lxqt-globalkeys/CMakeLists.txt b/lxqt-globalkeys/CMakeLists.txt
 index f13b3f3..ed6cd85 100644
 --- a/lxqt-globalkeys/CMakeLists.txt

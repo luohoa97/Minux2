@@ -93,6 +93,13 @@ pub struct Needs<'a> {
     /// `programs`: the names of the programs that whoever starts it has started and that
     /// still run. It can't do anything to them.
     pub programs: bool,
+    /// `processes`: what a private `/proc` shows, which is only the programs that whoever starts
+    /// it has started and that still run, that one, and itself. It sees what they were started
+    /// with and how much time and memory they take, and can't do anything to them.
+    pub processes: bool,
+    /// `processes end`: the same, and it can end those that it sees, except the one that starts
+    /// it.
+    pub ends_processes: bool,
     /// `end`: ending those programs whose numbers are in its arguments, if whoever starts
     /// it has started them. It can't reach any other.
     pub end: bool,
@@ -103,6 +110,10 @@ pub struct Needs<'a> {
     /// `accounts`: adding users, changing the user's password and logging out. The service for
     /// that decides what this user may do.
     pub accounts: bool,
+    /// `system`: asking for another version of the system, which only comes if it's signed.
+    pub system: bool,
+    /// `log-out`: only logging out, and nothing else of `accounts`.
+    pub log_out: bool,
     /// `permissions`: seeing what the user let downloaded programs do, and forgetting it.
     pub permissions: bool,
     /// `confirm`: asking the user, in front of everything else, whether they want one dangerous
@@ -122,6 +133,10 @@ pub struct Needs<'a> {
     pub picker: bool,
     /// `picker read`: the same, but it can't change what it opens.
     pub picker_only_reads: bool,
+    /// `picker paths`: the same as `picker`. Also, when the program opens a file of the user's
+    /// that it doesn't have, the C library asks the user for that one. That's for programs
+    /// where people type paths.
+    pub picker_for_paths: bool,
     /// `launcher`: a way to start programs that have a window, by their names. Each gets what
     /// its own needs say, and nothing from the one who asked.
     pub launcher: bool,
@@ -137,7 +152,7 @@ pub struct Needs<'a> {
     pub bus: bool,
     /// `directory`: the current directory of whoever starts it, and what is in it.
     pub directory: bool,
-    /// The whole text, for the lines with `arguments`.
+    /// The whole text, for the lines that there can be many of.
     text: &'a str,
     /// `directory` and a path: only that directory, with the rights of whoever starts
     /// it. `~/` at the start stands for the user's own directory, and what is in there
@@ -165,10 +180,14 @@ impl<'a> Needs<'a> {
             console: false,
             services: false,
             programs: false,
+            processes: false,
+            ends_processes: false,
             end: false,
             restart: false,
             power: false,
             accounts: false,
+            system: false,
+            log_out: false,
             permissions: false,
             confirm: false,
             memory: None,
@@ -177,6 +196,7 @@ impl<'a> Needs<'a> {
             gpu: false,
             picker: false,
             picker_only_reads: false,
+            picker_for_paths: false,
             launcher: false,
             terminal: false,
             shell: false,
@@ -207,15 +227,26 @@ impl<'a> Needs<'a> {
                 self.picker = true;
                 self.picker_only_reads = true;
             }
+            ("picker", "paths") => {
+                self.picker = true;
+                self.picker_for_paths = true;
+            }
             ("launcher", "") => self.launcher = true,
             ("terminal", "") => self.terminal = true,
             ("shell", "") => self.shell = true,
             ("services", "") => self.services = true,
             ("programs", "") => self.programs = true,
+            ("processes", "") => self.processes = true,
+            ("processes", "end") => {
+                self.processes = true;
+                self.ends_processes = true;
+            }
             ("end", "") => self.end = true,
             ("restart", "") => self.restart = true,
             ("power", "") => self.power = true,
             ("accounts", "") => self.accounts = true,
+            ("system", "") => self.system = true,
+            ("log-out", "") => self.log_out = true,
             ("permissions", "") => self.permissions = true,
             ("confirm", "") => self.confirm = true,
             ("network", "") => self.network = Network::Named,
@@ -238,6 +269,13 @@ impl<'a> Needs<'a> {
                 }
                 let free = self.only.iter_mut().find(|only| only.is_none())?;
                 *free = Some(Directory { path, only_read });
+            }
+            // `text` keeps them.
+            ("file", path) => {
+                let is_name = |name: &str| !matches!(name, "" | "." | "..");
+                if !path.strip_prefix("~/")?.split('/').all(is_name) {
+                    return None;
+                }
             }
             ("bus", rule) => {
                 let (what, name) = rule.split_once(' ')?;
@@ -312,10 +350,14 @@ impl<'a> Needs<'a> {
             console: true,
             services: false,
             programs: false,
+            processes: false,
+            ends_processes: false,
             end: false,
             restart: false,
             power: false,
             accounts: false,
+            system: false,
+            log_out: false,
             permissions: false,
             confirm: false,
             memory: Some(u64::MAX),
@@ -326,6 +368,7 @@ impl<'a> Needs<'a> {
             sound: self.sound,
             picker: self.picker,
             picker_only_reads: self.picker_only_reads,
+            picker_for_paths: self.picker_for_paths,
             launcher: false,
             gpu: false,
             // A shell gets much more than its needs say.
@@ -365,6 +408,13 @@ impl<'a> Needs<'a> {
     pub fn names_on_bus(&self) -> impl Iterator<Item = &'a str> + use<'a> {
         let lines = self.text.lines().map(str::trim);
         lines.filter_map(|line| line.strip_prefix("bus "))
+    }
+
+    /// `file` and a path that starts with `~/`: that one file of the user's, to read and
+    /// write. It's made if it's missing. These are the paths without the start.
+    pub fn files(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        let lines = self.text.lines().map(str::trim);
+        lines.filter_map(|line| line.strip_prefix("file ~/"))
     }
 
     /// The paths of the lines that ask for one directory.
