@@ -1,0 +1,4 @@
+# The programs that everyone gets without asking: a repository from the file `remotes`, and a
+# program from there. The service `hatpaks` installs them once someone logs in and the internet
+# works. One that somebody removed doesn't come back.
+hatpak chromium

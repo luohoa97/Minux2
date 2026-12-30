@@ -17,9 +17,10 @@ const LISTS: [(&CStr, &str); 2] = [
     (c"XDG_CONFIG_DIRS", "/mimeapps.list"),
 ];
 /// The system's programs come before those that people installed.
-const PROGRAMS: [(Option<&CStr>, &str); 2] = [
+const PROGRAMS: [(Option<&CStr>, &str); 3] = [
     (None, "/usr/share/applications/"),
     (Some(c"HOME"), "/.local/hatpak/share/applications/"),
+    (None, "/var/lib/hatpak/share/applications/"),
 ];
 /// No such file is larger, unless something is wrong with it.
 const MOST: usize = 64 << 10;

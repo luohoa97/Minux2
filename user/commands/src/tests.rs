@@ -53,12 +53,24 @@ fn understands_what_people_type() {
     assert_eq!(remote("remote add a https://a.example"), add);
     for line in ["install -y a.hatpak", "install a.hatpak --yes"] {
         let (yes, what, program) = (true, "a.hatpak", None);
-        let action = HatpakAction::Install { yes, what, program };
+        let action = HatpakAction::Install {
+            yes,
+            user: false,
+            system: false,
+            what,
+            program,
+        };
         assert_eq!(try_read(line), Ok(Hatpak { action }), "{line}");
     }
     let (yes, what, program) = (false, "a", Some("b"));
-    let action = HatpakAction::Install { yes, what, program };
-    assert_eq!(try_read("install a b"), Ok(Hatpak { action }));
+    let action = HatpakAction::Install {
+        yes,
+        user: false,
+        system: true,
+        what,
+        program,
+    };
+    assert_eq!(try_read("install --system a b"), Ok(Hatpak { action }));
     let (icon, file) = (true, "a.hatpak");
     let action = HatpakAction::Show { icon, file };
     assert_eq!(try_read("show --icon a.hatpak"), Ok(Hatpak { action }));

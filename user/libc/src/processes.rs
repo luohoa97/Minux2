@@ -51,9 +51,9 @@ use rt::{
     permissions, picker,
     pool::{Account, Ender, FOREVER, OWN, Supply, USABLE, Viewer},
     shell::{
-        self, ACCOUNTS, BUS, CALLS, COMPOSITOR, CONFIRM, CONSOLE, ENDPOINT, GPU, LAUNCHER, MEMORY,
-        NETWORK, PERMISSIONS, PICKER, PICKER_FOR_PATHS, POOL, POWER, RESTART, SERVICES, SOUND,
-        SPACE, STOP, SYSTEM,
+        self, ACCOUNTS, BUS, CALLS, COMPOSITOR, CONFIRM, CONSOLE, ENDPOINT, GPU, HATPAKS, LAUNCHER,
+        MEMORY, NETWORK, PERMISSIONS, PICKER, PICKER_FOR_PATHS, POOL, POWER, RESTART, SERVICES,
+        SOUND, SPACE, STOP, SYSTEM,
     },
     start::{self, Builder, Directory, Full, Mode, Needs, Network, Want},
 };
@@ -855,11 +855,12 @@ pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotS
     result.map(|_| ()).map_err(NotStarted::Failed)
 }
 
-/// A program that the user installed, and what it says that it needs.
+/// A program that `hatpak` installed, and what it says that it needs.
 fn installed(name: &str) -> Option<(Name, Rc<Vec<u8>>)> {
-    let path = Hatpak::path(name)?;
-    let hatpak = Hatpak::find(&path, || Ok(read_all(&path)?.1)).ok()??;
-    Some((path, read_all(&hatpak.needs).ok()?.1))
+    Hatpak::paths(name).find_map(|path| {
+        let hatpak = Hatpak::find(&path, || Ok(read_all(&path)?.1)).ok()??;
+        Some((path, read_all(&hatpak.needs).ok()?.1))
+    })
 }
 
 /// Gets news when a program that this one started ended, for a service that waits for
@@ -968,7 +969,7 @@ type Lists<'a> = (
 
 /// What a shell gets from the one that starts it, besides all directories. It may hand these
 /// on, as its commands need them.
-const FOR_SHELLS: [&str; 11] = [
+const FOR_SHELLS: [&str; 12] = [
     ACCOUNTS,
     SERVICES,
     RESTART,
@@ -980,6 +981,7 @@ const FOR_SHELLS: [&str; 11] = [
     GPU,
     PERMISSIONS,
     SYSTEM,
+    HATPAKS,
 ];
 
 /// Loads and starts a program. Returns its thread, and whether it has the terminal.
@@ -1089,6 +1091,7 @@ fn start_in(
         (POWER, needs.power, rights::SEND),
         (ACCOUNTS, needs.accounts, rights::SEND),
         (SYSTEM, needs.system, rights::SEND),
+        (HATPAKS, needs.hatpaks, rights::SEND),
     ] {
         // Without it, the program can say best what it misses.
         if needed && let Ok(handle) = start::capability(name) {

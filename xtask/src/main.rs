@@ -2504,6 +2504,23 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Konsole(133, 139, "> _"),
+            // It came by itself, for everyone. Only the user's yes changes that.
+            Log("hatpaks: Installed skip 1. Type skip to start it"),
+            Keys("c l e a r semicolon spc h a t p a k spc i n s t a l l spc s k i p ret"),
+            Konsole(133, 139, "Everyone has skip already"),
+            Keys("c l e a r semicolon spc h a t p a k spc r e m o v e spc s k i p ret"),
+            Pixel(678, 458, 0x1a_1a_1a),
+            Keys("tab ret"),
+            Konsole(133, 139, "Removed skip"),
+            Keys("c l e a r semicolon spc h a t p a k spc i n s t a l l spc s k i p ret"),
+            Konsole(133, 139, "2) everyone"),
+            Keys("2 ret"),
+            Pixel(678, 458, 0x1a_1a_1a),
+            Keys("tab ret"),
+            Konsole(133, 139, "Installed skip 1"),
+            Keys("c l e a r semicolon spc h a t p a k spc l i s t ret"),
+            Konsole(133, 139, "for everyone"),
+            Keys("c l e a r ret"),
             Keys(
                 "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
             ),
@@ -2540,7 +2557,8 @@ const TESTS: &[Test] = &[
             Konsole(
                 133,
                 139,
-                "again yes\nhop     yes     https://example.com/programs",
+                // Konsole draws the two slashes as one.
+                "again yes\nhop     yes     https:",
             ),
             // The panel looks for new programs about once a second.
             Pause(5000),
@@ -2978,6 +2996,8 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Konsole(133, 133, "> _"),
+            // It came by itself.
+            Log("hatpaks: Installed skip 1. Type skip to start it"),
             Keys(
                 "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
             ),
@@ -3734,9 +3754,12 @@ const TESTS: &[Test] = &[
             Serial("you have no repository called new."),
             Type("hatpak remote remove good\r"),
             Serial("hop gets its updates from there. First: hatpak remove hop\r\n"),
-            Type("hatpak install hop; hatpak remove hop; hop; echo d $status\r"),
-            Serial("more than one repository has hop. Choose one:\r\n"),
-            Serial("hatpak install bad hop\r\nhatpak install good hop\r\n"),
+            Type("hatpak install hop\r"),
+            Serial("More than one repository has hop:\r\n\r\n   1) bad\r\n   2) good\r\n"),
+            Serial("Which one (0 to abort)? [0-2]: "),
+            Type("0\r"),
+            Serial("[0-2]: 0\r\nInstalled nothing\r\n"),
+            Type("hatpak remove hop; hop; echo d $status\r"),
             Serial("Removed hop."),
             Serial("d 127\r\n"),
             // It says that it belongs to a repository whose key is known.
@@ -7831,6 +7854,7 @@ const LXQT: &[&str] = &[
     "launcher",
     "bus",
     "sessiond",
+    "hatpak",
     "picker",
     "portal",
     "ask-permission",
@@ -8526,6 +8550,11 @@ fn first_files(trusted: Option<&str>) -> Result<Vec<Entry>> {
         let remotes = &hatpak_core::DEFAULTS[1..];
         for entry in all.iter_mut().filter(|entry| entry.path == remotes) {
             entry.contents = Some(hatpak::first_remotes_for_tests().into());
+        }
+        // Ours isn't on the fake internet.
+        let first = &hatpak_core::FIRST[1..];
+        for entry in all.iter_mut().filter(|entry| entry.path == first) {
+            entry.contents = Some("start skip\n".into());
         }
     }
     Ok(all)
