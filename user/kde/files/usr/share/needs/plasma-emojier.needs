@@ -1,0 +1,12 @@
+window
+memory
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/fonts read
+directory /etc/xdg read
+# The ones that you picked last.
+directory ~/.local/emojier
+bus own org.kde.plasma.emojier
+# The colors and fonts, and when they change.
+directory ~/.config/plasma read
+bus hear org.kde.systemsettings

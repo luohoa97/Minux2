@@ -48,8 +48,8 @@ pub enum Task {
         /// Only for KDE, LXQt and GTK
         #[arg(long, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, conflicts_with = "installed")]
         with: Vec<PathBuf>,
-        /// How much memory Minux gets, in GB. A browser next to KDE wants 4
-        #[arg(long, value_name = "GB", default_value_t = 2,
+        /// How much memory Minux gets, in GB. With 2, only about three of KDE's programs fit
+        #[arg(long, value_name = "GB", default_value_t = 4,
             value_parser = clap::value_parser!(u32).range(1..=64))]
         memory: u32,
     },
@@ -376,7 +376,7 @@ mod tests {
             no_build: false,
             installed: false,
             with: Vec::new(),
-            memory: 2,
+            memory: 4,
         };
         let test = |name: &str| Task::Test { name: name.into() };
         for (line, task, cores) in [
@@ -401,7 +401,7 @@ mod tests {
             no_build: false,
             installed: false,
             with: Vec::new(),
-            memory: 2,
+            memory: 4,
         };
         assert_eq!(read("run a/b.tar --gpu").unwrap().task, task);
         let task = Task::Run {
@@ -410,10 +410,10 @@ mod tests {
             no_build: true,
             installed: false,
             with: vec!["a/b".into()],
-            memory: 4,
+            memory: 8,
         };
         assert_eq!(
-            read("run kde --no-build --with a/b --memory 4")
+            read("run kde --no-build --with a/b --memory 8")
                 .unwrap()
                 .task,
             task

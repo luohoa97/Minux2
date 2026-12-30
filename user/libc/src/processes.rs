@@ -456,6 +456,21 @@ impl Command<'_> {
 
 /// Follows `#!` to the program that a script is for. A script can choose any program and
 /// an argument for it, so it must not get more this way than it has itself.
+/// The program of another name that these needs are for, if they say one. Each name has only its
+/// own needs then.
+fn shared_program(name: &Name) -> Option<Rc<Vec<u8>>> {
+    let text = needs_of(name).ok()?;
+    let program = Needs::parse(str::from_utf8(&text).ok()?).ok()?.program?;
+    let path = Name::TOP
+        .join(PROGRAMS)
+        .ok()?
+        .join(program.as_bytes())
+        .ok()?;
+    is_installed(&path)
+        .then(|| read_all(&path).ok())?
+        .map(|(_, file)| file)
+}
+
 fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
     const MARK: &[u8] = b"#!";
     let first = command.name;
@@ -474,7 +489,9 @@ fn find_program(command: &mut Command) -> Result<Rc<Vec<u8>>, i32> {
     let mut scripts = Vec::new();
     let mut is_known = is_installed(&command.name);
     let mut identity = Identity::default();
-    let mut file = read_all(&command.name)?.1;
+    let mut file = read_all(&command.name)
+        .map(|(_, file)| file)
+        .or_else(|error| shared_program(&first).ok_or(error))?;
     // An update of the system can change the others, and nobody else can.
     if !is_known {
         identity.add(&file);
