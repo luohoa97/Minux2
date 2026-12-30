@@ -8,14 +8,14 @@ Programs can only use what they hold a capability for. That includes memory, I/O
 
 ## Run it
 
-You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `curl`, `tar` with `xz`, `git`, and `cc` to link programs for your own computer. All C and C++ code for Minux is compiled by one fixed version of Clang, which the first build downloads into `target/` (about 80 MB). It's for x86-64 Linux. Elsewhere, or to try another version, set `MINUX_LLVM` to a directory with LLVM's `bin/clang`, `bin/llvm-ar` and `bin/ld.lld`, and with libc++ for labwc.
+You need [rustup](https://rustup.rs), QEMU (`qemu-system-x86_64`), `xorriso`, `curl`, `tar` with `xz`, `git`, and `cc` to link programs for your own computer. All C and C++ code for Minux is compiled by one fixed version of Clang, which the first build downloads into `target/` (about 80 MB). It's for x86-64 Linux. Elsewhere, or to try another version, set `MINUX_LLVM` to a directory with LLVM's `bin/clang`, `bin/llvm-ar` and `bin/ld.lld`, and with libc++ for labwc. With `swtpm`, Minux also gets [a TPM](#the-tpm).
 
 ```sh
 cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
 cargo xtask run --gpu # programs can draw on your GPU, see below
 cargo xtask run lxqt # with LXQt instead of Weston, see below
 cargo xtask run kde # with KDE's Plasma and Dolphin, see below
-cargo xtask run kde --no-build # starts what the last run made, without building anything
+cargo xtask run kde --no-build # never compiles KDE: with the last finished build of it, and everything else from here
 cargo xtask run gtk  # LXQt with programs from GNOME, see below
 cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston
@@ -82,6 +82,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/updates/` | The service that checks those versions and puts them on the disk. Nothing else may change the boot menu |
 | `user/hatpak/` | The command [`hatpak`](#hatpaks), which installs programs. What the files and repositories look like is in `core/`, with unit tests that run on your computer |
 | `user/disk/`, `user/virtio/` | The driver for the disk, and what drivers for virtual devices have in common |
+| `user/tpm/` | The driver for the TPM, which keeps secrets for encrypted homes. What it says to the chip is in `core/`, with unit tests that run on your computer against `swtpm` |
 | `user/netcard/` | The driver for the network card, which only moves packets |
 | `user/net/` | The network service, with [smoltcp](https://github.com/smoltcp-rs/smoltcp) 0.14 for the protocols. Who may reach what is decided in `core/`, with unit tests that run on your computer against the fake internet, and `protocol/` has the numbers that programs send |
 | `user/soundcard/` | The driver for the sound card, which only plays. It never asks the card to record |
@@ -125,7 +126,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/kde/` | What changes in [KDE](https://kde.org)'s packages, which get downloaded, and what builds them as programs of one file. `patches/` has our changes, `glue/` what stands in for things that Minux doesn't have, `tools/` the programs that run on your computer during the build, and `files/` our settings. The list of packages is `xtask/src/kde/packages.rs` |
 | `user/nogl/` | Stands in for OpenGL in programs with Qt, and says that there is no graphics card. Then they draw on the CPU |
 | `user/gtk/` | What changes in [GTK](https://www.gtk.org) 4.24.1 and the libraries from GNOME around it, in `patches/`, what stands in for programs that a computer may not have, in `host/`, and what each program needs. `xtask/src/gtk.rs` lists all packages |
-| `user/programs/` | The [everyday programs](#everyday-programs) of LXQt's menu. Others wrote them, and `xtask/src/programs.rs` says where the releases are. Here is only what we change in one, in `minux.patch`, and what it may use, in its `.needs` file. Only the window that installs [hatpaks](#hatpaks), in `install-hatpak/`, is ours |
+| `user/programs/` | The [everyday programs](#everyday-programs), which are hatpaks. Others wrote them, and `xtask/src/programs.rs` says where the releases are. Here is only what we change in one, in `minux.patch`, and what it may use, in its `.needs` file. Only the window that installs [hatpaks](#hatpaks), in `install-hatpak/`, is ours |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/liblzma/` | [liblzma](https://tukaani.org/xz/) 5.8.5 from XZ Utils, for `.xz` files. What is in `source/` is unchanged, and `import.sh` brings a newer version |
@@ -283,7 +284,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
 - Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The file manager, which draws the desktop, may only do the second.
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
-- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`. *File Associations* gets that one file of `~/.config`, with a line `file` in its needs, because the others there can say what your shell runs.
+- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt that comes with the system follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`. *File Associations* gets that one file of `~/.config`, with a line `file` in its needs, because the others there can say what your shell runs.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
 - The terminal is KDE's [Konsole](https://konsole.kde.org), in both LXQt and [KDE](#kde), with tabs and split windows. Each tab is a pseudo terminal that Konsole makes itself with `openpty`, and `posix_spawn` starts the shell that `SHELL` names on it, so nothing forks. Its `.needs` file has the line `shell`, so Konsole gets what the launcher holds for shells, and hands it to those in its tabs. That is no more than it could do anyway: whoever is the terminal of a shell can type any command there. When Konsole ends, so does everything that runs in its tabs.
 - A `.needs` file can also have the line `terminal`, as that of Weston's terminal does. Such a program has one shell, which comes from whoever starts it, and it holds none of the shell's rights.
@@ -294,6 +295,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - Alt+F2 opens the runner in the middle of the screen. Type a part of a program's name and press Enter, or a calculation such as `6*7`, whose result Enter copies. The key is in labwc's `rc.xml`. The runner starts when you press it and ends when you're done, or, after a calculation, once something else is in the clipboard.
 - Labwc's keys and its menu start programs through the launcher too, so there is no service for a terminal in the list of LXQt.
 - The file manager is LXQt's `pcmanfm-qt`. It's in the menu under *Accessories*, and it also draws the wallpaper and the icons on the desktop, which are the files in `~/Desktop`. A right click on the desktop has its settings. It may read `/usr` and `/etc` and change what's in your home. It has the `launcher` line, so a double click on a `.desktop` file starts that program with that program's own needs.
+- The icon for your home is a link, so other desktops on the same disk can open it too. Once you delete it, it stays away, until you turn it on in the desktop's settings.
 - A double click on a document opens it with the program for that type, from `mimeapps.list` or *File Associations*. The file manager hands over a capability for that one file, and no path, so the program gets nothing else, and nobody can have a program open what they can't open themselves. It may change the file if both the file manager and the `arguments` line in the program's needs may. NetSurf opens no files this way yet.
 - *Open in Terminal* starts the terminal from `/etc/xdg/lxqt-qtxdg.conf`, or the one chosen in LXQt's settings, through the launcher. The file manager only says the path of the folder, and the shell can do there what every shell can.
 - In the file manager there is no trash, so *Delete* is for good, and it doesn't know how much space is free. New and removed files show up within a second or two, but a new size only after a refresh.
@@ -301,13 +303,17 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## KDE
 
-`cargo xtask run kde` starts Plasma, KDE's desktop, on labwc: the wallpaper, the panel with its start menu, tray and clock, [Dolphin](https://apps.kde.org/dolphin/), the file manager, and [Konsole](https://konsole.kde.org), the terminal. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
+`cargo xtask run kde` starts Plasma, KDE's desktop, on KWin, its window manager: the wallpaper, the panel with its start menu, tray and clock, [SDDM's login screen](#users), [Dolphin](https://apps.kde.org/dolphin/), the file manager, and [Konsole](https://konsole.kde.org), the terminal. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
 
 - These are KDE's real programs: Plasma 6.7, Dolphin, Konsole and KDE's libraries, with small patches. All that a program would load while it runs, such as Plasma's widgets, is in its one file, because Minux loads no libraries later. So no other widgets can be added.
 - Plasma's shell draws on the CPU, like everything here without `--gpu`.
-- The start menu and the panel start programs through the [launcher](#services), as LXQt's do. Both can use your files: Plasma keeps its settings there and shows what is in `~/Desktop`.
-- Labwc arranges the windows, not KWin, which is KDE's own. So the panel doesn't show open windows yet, and the start menu opens in the middle of the screen.
+- The start menu and the panel start programs through the [launcher](#services), as LXQt's do. Dolphin can use your files. Plasma only gets `~/Desktop`, which it shows, and directories for its own settings in `~/.config/plasma`, `~/.cache/plasma` and `~/.local/plasma`.
+- KWin draws on the CPU too, into memory that the [screen's driver](#the-screen) shows, so its effects that need OpenGL are missing. Only Plasma may place itself at the edge of the screen, and see and control the windows of others. KWin also shows the permission question, in front of everything.
 - Dolphin can hand a file to the program for it, as LXQt's file manager does. But no program here opens files yet, because KDE's editor and viewers are still missing.
+- When the mouse is on a window's button in the panel, the picture of that window stays empty: KDE sends it through PipeWire, which isn't here.
+- KDE has its own look here: Breeze, and its fonts, Noto Sans and Hack. The menu is see-through without the blur that belongs behind it, because KWin needs a graphics card for that. We only change what doesn't work on Minux.
+- Plasma's scripting console is locked, because scripts in there could change what Plasma runs.
+- Shut down, restart and log out in the start menu show KDE's own question, which is the service `logout-prompt`. After a yes, KWin closes the windows, and Plasma asks [sessiond](#power-buttons-of-desktops) for the rest. If a program doesn't close its window, for example because it asks about a file that isn't saved, nothing happens to the computer.
 - Not there yet: the settings, search, notifications, the lock screen, and KDE's other programs.
 
 ## GTK
@@ -323,18 +329,20 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ### Everyday programs
 
-They come with LXQt, in its menu, and all of them are Qt programs:
+None of them is in an image. They are [hatpaks](#our-own-hatpaks), so you have them in the menu of every desktop, and keep them when you go to another one. All of them are Qt programs:
 
-| Program | For | In a shell |
+| Program | For | To install it |
 | --- | --- | --- |
-| [FeatherPad](https://github.com/tsujan/FeatherPad) 1.6.4 | Text files | `featherpad notes.txt` |
-| [SpeedCrunch](https://speedcrunch.org) 1.2.0 | Calculating | `speedcrunch` |
-| [qView](https://interversehq.com/qview/) 7.1 | Pictures: PNG, JPEG, SVG, GIF, BMP | `qview picture.png` |
-| [qpdfview](https://launchpad.net/qpdfview) 0.5.0 | PDFs, with [Poppler](https://poppler.freedesktop.org) 26.11.0 | `qpdfview paper.pdf` |
-| [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `simsu` |
+| [FeatherPad](https://github.com/tsujan/FeatherPad) 1.6.4 | Text files | `hatpak install featherpad` |
+| [SpeedCrunch](https://speedcrunch.org) 1.2.0 | Calculating | `hatpak install speedcrunch` |
+| [qView](https://interversehq.com/qview/) 7.1 | Pictures: PNG, JPEG, SVG, GIF, BMP | `hatpak install qview` |
+| [qpdfview](https://launchpad.net/qpdfview) 0.5.0 | PDFs, with [Poppler](https://poppler.freedesktop.org) 26.11.0 | `hatpak install qpdfview` |
+| [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `hatpak install simsu` |
+| [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks | `hatpak install gottet` |
 
-- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the file that you name in a shell. Each has a directory for its own settings, and can read those of LXQt, for the style, icons and colors. None has the internet.
-- They are in LXQt's [finished build](#finished-builds). Without one, their sources get downloaded, about 14 MB, checked, and compiled in a few minutes. Each has its own copy of Qt inside, about 25 MB. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`. Those that you would pick yourself don't have to be in the image: [our own hatpaks](#our-own-hatpaks) are built the same way.
+- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the one file that you open with them by a double click. A path in a shell, as in `featherpad notes.txt`, doesn't work, as for any downloaded program. None has the internet, and none asks you for anything.
+- They keep Qt's own look, because a downloaded program can't read the settings of the desktop. Their own settings are in their own directory below `~/Programs`.
+- They are in LXQt's [finished build](#finished-builds). Without one, their sources get downloaded, about 14 MB, checked, and compiled in a few minutes. Each has its own copy of Qt inside, about 25 MB.
 - SpeedCrunch comes without its manual, which would need another part of Qt. FeatherPad can check spelling with [Hunspell](https://hunspell.github.io) 1.7.6, but there are no dictionaries yet. PDFs with pictures in JPEG 2000 show without those.
 - qView shows one picture at a time. It can't go on to the next one in the directory, because it only gets the one that you opened.
 
@@ -504,12 +512,12 @@ An older `disk.img` without a journal gets one the next time Minux starts, and k
 
 ### Encrypted homes
 
-A user who gets a password with `user add` has an encrypted home. **The password is the only way in. If it's lost, so are the files**, and nobody can reset it, so write it down somewhere safe. Homes that were there before stay as they are: the first user, `me`, isn't encrypted, not even after `user password`.
+A user who gets a password with `user add` has an encrypted home. **If the password is lost, so are the files**, and nobody can reset it, so write it down somewhere safe. With [a TPM](#the-tpm), there is also a recovery key. Homes that were there before stay as they are: the first user, `me`, isn't encrypted, not even after `user password`.
 
 Each encrypted home is one file, `/var/lib/homes/NAME.luks`, with a file system of its own in it. The format is LUKS2, which Linux knows too:
 
-- A random key encrypts everything with AES-256 in XTS mode, in blocks of 4 KB. The file has this key only encrypted, with another key that Argon2id makes from the password with 64 MB of memory. So each guess at a password is expensive.
-- A new password only encrypts the same key again, and the files stay as they are. There can be more ways to unlock a home later, such as a TPM, without touching the files either.
+- A random key encrypts everything with AES-256 in XTS mode, in blocks of 4 KB. The file has this key only encrypted, with another key that Argon2id makes from the password with 64 MB of memory. So each guess at a password is expensive. With a TPM, part of that other key is in there.
+- A new password only encrypts the same key again, and the files stay as they are.
 - `user remove NAME --with-home` destroys the key first. After that, even the right password opens nothing.
 
 After a login, one more file service starts. It has only this user's home, and is the only program that gets the key. The main file service just sees encrypted blocks. When the user logs out, init ends everything of theirs, saves the home, and wipes the memory of that service.
@@ -524,12 +532,33 @@ And what it doesn't:
 - While you are logged in, your home is open for the programs that you gave it to.
 - Someone who can change the kernel or the boot files can wait for your password. Nothing checks those yet.
 - XTS hides files, but doesn't notice changes. Someone with the disk can damage files, or put back an older state of a home.
-- Someone who copied the disk while you had an old password can still open that copy with it. The same goes for a copy from before you removed the user.
+- Without a TPM, someone who copied the disk while you had an old password can still open that copy with it. The same goes for a copy from before you removed the user. With one, only the recovery key still opens such a copy.
 - The disk shows the names of the users, and how much room a home took at most. That room stays with the home when you remove files.
 - After logging out, what programs had in their windows and their memory can stay in the computer's memory until something else needs that room. No program can read it, but someone who can read the memory of the whole virtual machine can.
 - Without a random number instruction in the CPU, there are no encrypted homes.
 
-To open one on Linux while Minux isn't running:
+#### The TPM
+
+If the computer has a TPM 2.0, a new encrypted home needs it. The TPM keeps a random secret for each home, and only gives it to someone who knows the password. The password and that secret make the key together:
+
+- Argon2id makes two halves from the password. One is what the TPM wants to hear before it gives out the secret. The other never leaves the service for accounts, and is mixed with the secret. The result unlocks the home's key.
+- So nobody can guess passwords with only the disk. Someone who breaks into the TPM and has the disk still has to guess, and each guess is as expensive as without a TPM. The secret alone opens nothing.
+- The TPM counts wrong passwords, also after a restart or on another system. After 32 it refuses everyone, and forgives one every ten minutes. That comes on top of the waits in the login screen. It never deletes a secret because of wrong passwords, or anyone at the keyboard could destroy a home.
+- A new password makes a new secret, and the TPM deletes the old one. It also does that when the user is removed.
+
+**When a home first gets a TPM, `user add` or `user password` shows a recovery key, once.** Write it down on paper. If the TPM breaks, is cleared, or the disk moves to another computer, type it in place of the password, and then set a password again with `user password`. It's as good as the password and the TPM together, so keep it secret. A new password doesn't change it.
+
+A home that was encrypted before stays as it is, and gets both at the next `user password`. Without a TPM, everything works as before.
+
+`cargo xtask run` emulates a TPM if your computer has `swtpm` (package `swtpm` in Fedora, Debian and Ubuntu). What that keeps is in `disk.tpm/`, next to `disk.img`. **The two belong together: without `disk.tpm/`, only the recovery keys open the homes on that disk.** The emulated one is for trying this out and protects from nothing, because anyone who can copy the disk can copy that directory too.
+
+What it doesn't do yet: it doesn't check which system asks, so another system on the same computer can ask the TPM too, with the password. The way to the chip isn't encrypted, so someone with wires on a real one can see what it hands over, but still needs the password. And only TPMs with the interface CRB at the usual address work. With another one, everything is as without a TPM. This was only tried with the emulated one.
+
+`user/tpm/` is the driver. Only the service for accounts can call it, and only to keep, get and delete secrets.
+
+#### On Linux
+
+To open one while Minux isn't running, with the recovery key if the home has one:
 
 ```sh
 sudo mount -o loop disk.img /mnt
@@ -636,7 +665,8 @@ One that came with a program is called like the end of its address. `hatpak remo
 - A repository only updates programs with its own key, and it can't go back to an older list than you have seen.
 - A program can't have the name of one in `/usr/bin`, and fish looks there first.
 - Everything is in `~/.local/hatpak`, only for you. No downloaded program can get at that, not even by asking.
-- `hatpak update` only runs when you type it. The menu entry only has a name, a comment, categories and a PNG icon from the hatpak. What it starts is always that program.
+- `hatpak update` only runs when you type it. The menu entry only has a name, a comment, categories, the types of files that it opens and a PNG icon from the hatpak. What it starts is always that program.
+- You can open a file with an installed program by a double click. It gets that one file, to change it only if its needs have an `arguments` line that says so. It opens the types that nothing else does, until you choose it for more in *File Associations*. Paths that you type after its name in a shell are only text to it.
 
 To make one, build the program [for Minux](#programs-in-c) and put it into a directory:
 
@@ -673,24 +703,21 @@ If you lose the key, nobody who has your programs can get updates for them.
 
 #### Our own hatpaks
 
-These aren't in any image. They are for a repository of our own, which will be at `https://luohoa97.github.io/hatpaks`:
+The [everyday programs](#everyday-programs) are in a repository of our own, at `https://luohoa97.github.io/hatpaks`. Add it once, and then `hatpak install featherpad` finds it:
 
-| Program | For |
-| --- | --- |
-| [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks |
+```sh
+hatpak remote add hatpak https://luohoa97.github.io/hatpaks
+```
+
+GitHub fills it. After each merge into `main`, [a workflow](.github/workflows/hatpaks.yml) builds the ones whose version isn't there yet, signs them and the list, and pushes them. The key that signs them is a secret that only `main` gets, in a job where nothing that was compiled runs.
+
+Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`, and an `icon.png` if it only brings its icon as SVG. After a change to one, give it a new version in `about`, such as `1.2.8-2`, or nobody gets it.
+
+The same by hand, for a repository of your own or if GitHub can't. Nothing gets uploaded, so commit and push the directory afterwards:
 
 ```sh
 cargo xtask publish ~/Projects/hatpaks ~/programs.key
 ```
-
-To get them in Minux:
-
-```sh
-hatpak remote add hatpak https://luohoa97.github.io/hatpaks
-hatpak install hatpak gottet
-```
-
-`publish` builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
 
 Beside each `.hatpak` is a small text file, such as `gottet-1.2.8-source.txt`, with the address of the commit that it was built from. The GPL wants that whoever gets a program can get the source of exactly that build. So `publish` wants a commit that's on `main` on GitHub, and this repository has to be public before the first hatpak is.
 
@@ -765,12 +792,14 @@ Services have a fixed amount of memory, which the service list says. Everything 
 - `free` and `munmap` give blocks of 1 MB or more back at once. Smaller ones stay with the program, which uses them again.
 - `mmap` only reserves addresses, and memory comes page by page when the program first uses it. So a program can reserve many gigabytes, as browsers do. The kernel sends a page fault back to the thread that caused it, and the C library in the same program gets the page (`user/libc/src/lazy.rs`). Files, `malloc`, stacks and a program's own code still take everything right away.
 - If nothing is left when a program first uses a page, the program ends. `mmap` refuses what is larger than all memory that's left, except with `PROT_NONE` or `MAP_NORESERVE`.
-- `mprotect` works for memory from `mmap`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
+- `mprotect` works for memory from `mmap`, and for the program's own variables if it has `memory`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
 - If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
 
 ## Users
 
 A new disk has one user, `me`, without a password. As long as that's the only one, Minux starts straight into the desktop. With a password, or a second user, it shows a login screen first. Pick a user with the mouse or the arrow keys, type the password and press Enter.
+
+In KDE, that screen is the one of [SDDM](https://github.com/sddm/sddm), with the theme that `/etc/sddm.conf` names, which is KDE's Breeze. Of SDDM, Minux has only the program that draws it. Its themes work, but instead of PAM, it asks the accounts service. LXQt and Weston have a small one of our own, because SDDM needs parts of Qt that take long to build.
 
 | Command | What it does |
 | --- | --- |
@@ -786,7 +815,8 @@ A new disk has one user, `me`, without a password. As long as that's the only on
 - Who manages users can add and remove them, but not change their passwords, and nobody can remove themselves. They can still get at a home that isn't [encrypted](#encrypted-homes), by removing its user and adding the name again `--with-home`.
 - Before it removes a user, or adds one with `--manages` or `--with-home`, the [prompt for permissions](#permissions) asks for your password, or only for a click if you have none. The accounts service insists on that and checks the password itself, so neither the command nor the prompt can go around it. A yes counts once, for that one thing and for 10 seconds. `logout` and the button in the panel can only log out: their capability is good for nothing else.
 - After five wrong passwords in a row, the next try only counts after 30 seconds, then after a minute, and so on up to 15. That's the same count at the login screen, in the prompt and in `user password`, and it starts over when the computer does.
-- If an encrypted home can't be opened after the login, or its service ends, you're logged out, and the login screen says so. For the next login screen that someone ports: init tells it with the environment variable `LOST_HOME`.
+- If an encrypted home can't be opened after the login, or its service ends, you're logged out, and the login screen says so. Init tells it with the environment variable `LOST_HOME`.
+- Each user gets one of KDE's pictures for users, as `/var/lib/AccountsService/icons/NAME`. SDDM's login screen and Plasma's start menu show it from there, as they do on Linux. There's nothing yet to choose another one with.
 - Each user has a number, from 1000. It's only for ported programs that ask for one, and nothing in Minux decides by it.
 - If the list of users can't be read, nobody can log in, and `disk.img` keeps everything.
 - **A user without a password has a home that isn't encrypted**, and so has the first user, `me`. Whoever has `disk.img` can read those. Older versions of Minux in the boot menu, and `run console`, `run headless` and `run easton`, know nothing about users: they start as `me`, without a password.
@@ -886,14 +916,16 @@ Each `Cargo.toml` names the license of its crate. Work by others keeps its own:
 - [Cairo](user/cairo/COPYING) is under the LGPL 2.1 or the MPL 1.1, whichever you like. Section 3 of that LGPL allows any use under the GPL 2 or later too.
 - [Qt](https://github.com/qt/qtbase/tree/v6.11.2/LICENSES), as far as we use it, is under the LGPL 3, the GPL 2 or the GPL 3, whichever you choose, and so is our change to it in `user/qt/minux.patch`.
 - LXQt and its libraries are under the [LGPL, version 2.1 or later](user/lxqt/source/lxqt-panel/LICENSE), and so are our changes in `user/lxqt/minux.patch`. The parts from KDE have the LGPL 2.1 or 3, and the one from Qt the same licenses as Qt. Their `LICENSES` directories have the texts. The icons are from KDE's Breeze, under the [LGPL 3 or later](user/lxqt/files/usr/share/icons/breeze/COPYING-ICONS), and the wallpaper is LXQt's, under [CC BY-SA 3.0](user/lxqt/files/usr/share/backgrounds/License). The [file manager](user/lxqt/source/pcmanfm-qt/LICENSE) is under the GPL, version 2 or later, and so is the list of file types in `user/lxqt/files/usr/share/mime/`, from shared-mime-info. It's a program of its own. [libexif](user/lxqt/source/libexif/COPYING) has the LGPL 2.1 or later, and [muParser](user/lxqt/source/muparser/LICENSE), which calculates for the runner, the BSD 2-Clause License.
-- KDE's packages aren't in this repository. Dolphin and Plasma are under the GPL, mostly version 2 or later, and KDE's libraries mostly under the LGPL 2.1 or later. Each file names its license, and the texts are in the `LICENSES` directory of each package. Our changes in `user/kde/patches/` have the license of the files that they change. The files in `user/kde/glue/interfaces/` and `user/kde/glue/generated/` are from KDE's packages too.
+- [SDDM](https://github.com/sddm/sddm), which gets downloaded too, is under the GPL, version 2 or later, and so is our change to it. Its parts for themes have the MIT license.
+- KDE's packages aren't in this repository. Dolphin and Plasma are under the GPL, mostly version 2 or later, and KDE's libraries mostly under the LGPL 2.1 or later. Each file names its license, and the texts are in the `LICENSES` directory of each package. Our changes in `user/kde/patches/` have the license of the files that they change. The files in `user/kde/glue/interfaces/` and `user/kde/glue/generated/` are from KDE's packages too. KWin, under the GPL, version 2 or later, also has Little CMS and libepoxy inside, both under the MIT license, and is built with Vulkan's headers, under the Apache License 2.0 or the MIT license.
 - Of the [everyday programs](#everyday-programs), FeatherPad and Simsu have the GPL 3 or later, qView the GPL 3, SpeedCrunch and qpdfview the GPL, version 2 or later. Poppler, in qpdfview, has the GPL, version 2 or 3, and Hunspell, in FeatherPad, the MPL 1.1, the GPL 2 or the LGPL 2.1, whichever you choose. What we change in them has the same licenses. Gottet, one of [our own hatpaks](#our-own-hatpaks), has the GPL 3 or later.
 - [labwc](user/labwc/LICENSE) has the GPL, version 2 only, so its program has nothing in it that is only under the GPL 3 or the Apache License. [wlroots](user/wlroots/LICENSE) and [libxml2](user/libxml2/COPYING) have MIT licenses. [GLib](user/glib/COPYING) and [FriBidi](user/fribidi/COPYING) are under the LGPL, version 2.1 or later, and [Pango](user/pango/COPYING) under version 2 or later.
 - GTK, GLib, Pango, GdkPixbuf, FriBidi, libadwaita, GtkSourceView and libspelling, which `cargo xtask run gtk` downloads, are under the LGPL, version 2.1 or later, or some of them version 2 or later, and so are our changes in `user/gtk/patches/`. Cairo has the LGPL 2.1 or the MPL 1.1, Graphene, libepoxy, HarfBuzz, libxml2, LibSass and wayland-protocols have MIT licenses or much like them, PCRE2 the 3-clause BSD license, and libtiff its own. GNOME's Text Editor is under the GPL, version 3 or later. The Adwaita icons are by the GNOME Project, under the LGPL 3 or CC BY-SA 3.0, whichever you choose, and come with both texts in `/usr/share/licenses`. The headers in `user/gtk/headers/` from Khronos have the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) and the MIT license.
 - [zlib](user/zlib/LICENSE) and [libpng](user/libpng/LICENSE) have licenses of their own that allow any use. The pictures in `user/weston/source/data/` are under the MIT license, see its [COPYING](user/weston/source/data/COPYING) too.
 - [FreeType](user/freetype/LICENSE) has its own license, [FTL](user/freetype/FTL.TXT), or the GPL, version 2 or later, whichever you choose. Programs under the GPL 2 need the second one. [Expat](user/expat/LICENSE) has the MIT license, and [fontconfig](user/fontconfig/LICENSE) one much like it. [HarfBuzz](user/harfbuzz/LICENSE) has an old form of the MIT license.
 - LLVM's C++ library, in `user/cxx/source/`, has the [Apache License 2.0 with exceptions](user/cxx/source/libcxx/LICENSE.TXT) that also allow programs under the GPL 2.
-- JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each.
+- The [pictures for users](image/usr/share/plasma/avatars), from KDE's Plasma, are in the public domain (CC0), here as smaller copies.
+- JetBrains Mono and Inter, in `image/usr/share/fonts/`, have the SIL Open Font License, which is beside each. So does Noto Sans, in `user/kde/files/usr/share/fonts/`. Hack, beside it, is under the MIT license and the one of Bitstream Vera.
 - [Weston](user/weston/LICENSE), [Pixman](user/pixman/COPYING), [libwayland](user/libwayland/LICENSE) and [libxkbcommon](user/xkbcommon/LICENSE) have MIT licenses. The [keyboard layouts](user/xkbcommon/data/README.md) from xkeyboard-config have [similar ones](user/xkbcommon/data/COPYING). Bison made libxkbcommon's parser, whose GPL has an exception that allows any use in a program like this.
 - [Mesa](user/mesa/source/license.rst) has the MIT license, and some of its files have similar ones, which each file names. [libdrm](user/libdrm/source/xf86drm.c) has the MIT license too.
 - The parts of musl in `user/libc/musl/` have the [MIT license](user/libc/musl/COPYRIGHT), its regular expressions the 2-clause BSD license, and some of its mathematics a similar one from Sun.

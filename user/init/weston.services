@@ -481,11 +481,14 @@ log
 directory /var/lib/accounts write
 directory /var/home write
 directory /var/lib/homes write
+directory /usr/share/plasma/avatars read
+directory /var/lib/AccountsService/icons write
 space
 memory 64
 pool
 endpoint
 sessions
+calls tpm
 keep answering-slowly
 
 service login
@@ -520,6 +523,16 @@ memory 6000
 endpoint
 directory /var/lib/homes write
 home-key
+keep answering-slowly
+
+# Keeps a part of the keys of encrypted homes, if the computer has a TPM.
+service tpm
+program tpm
+frames 96
+log
+tpm
+space
+memory 8
 keep answering-slowly
 
 # Changes which versions of the system there are, if they're signed. Only it may write to the

@@ -22,6 +22,7 @@ fn main() {
         "disk",
         "terminal",
         "netcard",
+        "tpm",
         "net",
         "soundcard",
         "gpu",

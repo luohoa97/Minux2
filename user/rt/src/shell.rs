@@ -51,6 +51,9 @@ pub const CONFIRM: &str = "confirm";
 /// Tells init who is logged in, which only the service for accounts gets.
 pub const SESSIONS: &str = "sessions";
 
+/// Keeps secrets in the computer's [TPM](crate::tpm), which only the service for accounts gets.
+pub const TPM: &str = "tpm";
+
 /// The name server, if init started the program. Then it finds the console, the compositor
 /// and so on there, and says when it's ready.
 pub const NAMES: &str = "names";
@@ -60,6 +63,10 @@ pub const POOL_MEMORY: &str = "pool-memory";
 pub const ENDPOINT: &str = "endpoint";
 /// Where a terminal that isn't a service gets the calls of its shell.
 pub const CALLS: &str = "calls";
+/// The driver of the screen, which only a compositor gets. See [`crate::gpu`].
+pub const SCREEN: &str = "screen";
+/// The kernel log, for services whose messages belong there.
+pub const LOG: &str = "log";
 /// The bus, with the names that the program may use there. See [`crate::bus`].
 pub const BUS: &str = "bus";
 /// The list of [`crate::services`]. Programs can get it from a shell, too.

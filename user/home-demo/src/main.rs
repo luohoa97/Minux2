@@ -129,13 +129,21 @@ fn add_user() -> Option<()> {
     let start = clock();
     let added = with_password(|password| accounts.add(Name::new(USER), password, 0)).ok()?;
     let time = clock() - start;
+    let (added, recovery) = added;
     LOG.line(format_args!(
         "home-demo: added a user in {time} ms: {added:?}"
     ))
     .ok()?;
+    if let Some(recovery) = recovery {
+        // The test needs it to look for the key of the home.
+        let text = recovery.text();
+        let text = str::from_utf8(&text).ok()?;
+        LOG.line(format_args!("home-demo: the recovery key is {text}"))
+            .ok()?;
+    }
     // What `logout` gets, which is good for nothing else.
     let only = Accounts(Endpoint(accounts.only_to_log_out().ok()?));
-    let eve = only.add(Name::new("eve"), b"", 0).ok()?;
+    let eve = only.add(Name::new("eve"), b"", 0).ok()?.0;
     expect("no new user", eve == Answer::NotAllowed)?;
     expect("no list", only.list().next().is_none())?;
     expect("no more of these", only.only_to_log_out().is_err())?;
