@@ -3,6 +3,10 @@
 # The numbers of keys and buttons.
 include_directories(SYSTEM ${MINUX_GLUE}/include ${MINUX_GLUE}/../../wlroots/other)
 
+# KWin installs these too, but only what our KWin has. Without this, a second build would take
+# that one, because it's there by then.
+set(KWinDBusInterface_DIR "${MINUX_GLUE}/lib/cmake/KWinDBusInterface" CACHE PATH "" FORCE)
+
 if(MINUX_FIND)
     find_package(Qt6 REQUIRED COMPONENTS ${MINUX_FIND})
 endif()

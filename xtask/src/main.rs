@@ -2594,7 +2594,7 @@ const TESTS: &[Test] = &[
             Point(320, 330),
             Pause(200),
             Point(330, 334),
-            Pixel(640, 335, 0xbb_dd_ef),
+            Pixel(570, 335, 0xbb_dd_ef),
             Button(true),
             Button(false),
             Konsole(133, 137, "> _"),
@@ -3010,7 +3010,7 @@ const TESTS: &[Test] = &[
             Pixel(800, 770, 0xcf_dd_ea),
             // The start menu lets the colors behind it through, so Dolphin goes there first, as
             // in the test above.
-            Point(76, 772),
+            Point(139, 772),
             Button(true),
             Button(false),
             Log("launcher: started dolphin"),
@@ -3018,9 +3018,11 @@ const TESTS: &[Test] = &[
             Pixel(700, 400, 0xff_ff_ff),
             // The terminal, below "System".
             Point(31, 772),
+            // The mouse comes from Dolphin's button, whose preview may be about to open.
+            Pause(1000),
             Button(true),
             Button(false),
-            Pixel(600, 606, 0xdf_e6_ed),
+            Pixel(600, 606, 0xf2_f2_f3),
             Point(80, 403),
             Button(true),
             Button(false),
@@ -3029,7 +3031,7 @@ const TESTS: &[Test] = &[
             Point(320, 330),
             Pause(200),
             Point(330, 334),
-            Pixel(640, 335, 0xae_d5_eb),
+            Pixel(560, 335, 0xbb_dd_ef),
             Button(true),
             Button(false),
             Konsole(133, 137, "> _"),
@@ -3592,6 +3594,9 @@ const TESTS: &[Test] = &[
             Serial("https://example.com/false: someone else signed its list than before"),
             Serial("skip\t1\tSkips it\tstart\r\n"),
             Serial("Installed skip 1. Type skip to start it\r\n"),
+            // It doesn't download the same version again, or it would say so in another line.
+            Type("echo lines (count (hatpak install start skip)); hatpak install start skip\r"),
+            Serial("lines 1\r\nskip 1 is installed already\r\n"),
             Type("complete -C 'hatpak install -y start s'; hatpak remote remove start\r"),
             Serial("skip\tSkips it\r\n"),
             Serial("skip gets its updates from there."),

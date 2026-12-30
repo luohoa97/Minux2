@@ -28,6 +28,8 @@ const SECTOR: u64 = 512;
 const BOOT_START: u64 = 2048;
 /// 1 GB. The disk only takes up what is in use.
 const BOOT_SECTORS: u64 = 1 << 21;
+/// The file system there gives files room in steps of so many bytes, or fewer.
+const BOOT_CLUSTER: usize = 1 << 15;
 const STORE_START: u64 = BOOT_START + BOOT_SECTORS;
 const STORE_SECTORS: u64 = disk::STORE_BLOCKS as u64 * ext2::BLOCK as u64 / SECTOR;
 
@@ -218,7 +220,7 @@ pub fn install(path: &Path, new: Offer, limine: &Path, settings: &str) -> Result
     versions.retain(|old| old.id != version.id);
     versions.insert(0, version);
     versions.truncate(KEPT);
-    let kept = fitting(&versions, disk::STORE_BLOCKS);
+    let kept = fitting(&versions, disk::STORE_BLOCKS, BOOT_SECTORS * SECTOR);
     if kept < versions.len() {
         println!("The disk has no room for all older versions, so the oldest are gone");
         versions.truncate(kept);
@@ -236,13 +238,17 @@ pub fn install(path: &Path, new: Offer, limine: &Path, settings: &str) -> Result
     Ok(versions.len())
 }
 
-/// How many of these fit in a store with so many blocks, from the newest. The first one always counts, so that
+/// How many of these fit in a store with so many blocks, and in a boot partition with so many bytes, from the newest. The first one always counts, so that
 /// its error says what is wrong.
-fn fitting(versions: &[Version], room: u32) -> usize {
+fn fitting(versions: &[Version], room: u32, boot_room: u64) -> usize {
     /// What the store has beside the files: its tables and directories.
     const OTHERS: usize = 8192;
     let mut known = HashSet::new();
     let mut blocks = OTHERS;
+    // Every version has its own files there, also if they are the same. The rest is for tables,
+    // directories, the bootloader and its menu.
+    let boot_room = boot_room - boot_room / 64;
+    let mut boot = 0;
     for (count, version) in versions.iter().enumerate() {
         for contents in version
             .usr
@@ -255,7 +261,11 @@ fn fitting(versions: &[Version], room: u32) -> usize {
                 blocks += own + own / 100 + 2;
             }
         }
-        if blocks > room as usize {
+        let files = version.files.iter();
+        boot += files
+            .map(|(_, contents)| contents.len().next_multiple_of(BOOT_CLUSTER) as u64)
+            .sum::<u64>();
+        if blocks > room as usize || boot > boot_room {
             return count.max(1);
         }
     }
@@ -566,8 +576,22 @@ mod tests {
         };
         let versions = [large(1), large(1), large(2), large(3)];
         // 128 MB.
-        assert_eq!(fitting(&versions, 32768), 3);
-        assert_eq!(fitting(&versions[..1], 32768), 1);
+        assert_eq!(fitting(&versions, 32768, 1 << 30), 3);
+        assert_eq!(fitting(&versions[..1], 32768, 1 << 30), 1);
+
+        // What starts with the kernel isn't shared, and has a partition of its own.
+        let starts_large = || Version {
+            files: vec![("kwin".to_owned(), vec![1; 40 << 20])],
+            ..version("large", None).version
+        };
+        let versions = [
+            starts_large(),
+            starts_large(),
+            starts_large(),
+            starts_large(),
+        ];
+        assert_eq!(fitting(&versions, 32768, 128 << 20), 3);
+        assert_eq!(fitting(&versions, 32768, 1 << 20), 1);
     }
 
     fn setup(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
