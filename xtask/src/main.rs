@@ -2612,16 +2612,18 @@ const TESTS: &[Test] = &[
                 137,
                 "nobody types for you\nrunCommand: ServiceUnknown\nsendText: ServiceUnknown\nconnectToEIS: UnknownObject\nWatchKeyboard: AccessDenied\nnobody types for you\n",
             ),
-            // A question covers everything, and takes the keys. Escape is no answer.
+            // KDE asks, over everything, and takes the keys once it is ready. Escape is no answer.
             Keys(
                 "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s ret",
             ),
             Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l ret"),
-            Pixel(678, 458, 0x1a_1a_1a),
+            Pixel(520, 440, 0xff_ff_ff),
+            Pause(2000),
             Keys("esc"),
             Konsole(133, 137, "cat: D/l: Permission denied\n"),
             Keys("up ret"),
-            Pixel(678, 458, 0x1a_1a_1a),
+            Pixel(520, 440, 0xff_ff_ff),
+            Pause(2000),
             Keys("tab ret"),
             Konsole(133, 137, "yes\n"),
             // System Settings, which opens with its first page.
