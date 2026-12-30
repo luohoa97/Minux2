@@ -24,8 +24,10 @@ pub const JOIN: u64 = 1;
 /// Adds to the text with the names that it may use. The text is in the words, and its length
 /// in the label's upper half.
 pub const LIMIT: u64 = 2;
-/// The word says whether there is such a text, which can be empty. Fails if it has names
-/// that the first connection may not use.
+/// The first word says whether there is such a text, which can be empty. Fails if it has names
+/// that the first connection may not use. If there is one, the connection is for another
+/// program. Then the second word is the number by which the [picker](crate::picker) knows that,
+/// or 0. The bus tells others, but only believes one that may use every name.
 pub const READY: u64 = 3;
 /// Sends bytes, as [`LIMIT`] does.
 pub const WRITE: u64 = 4;
@@ -61,7 +63,12 @@ fn call(to: Endpoint, label: u64, words: [u64; 4]) -> Result<Message, Refused> {
     }
 }
 
-fn join(from: Endpoint, notification: u64, limit: Option<&str>) -> Result<u64, Refused> {
+fn join(
+    from: Endpoint,
+    notification: u64,
+    limit: Option<&str>,
+    picker: Option<u64>,
+) -> Result<u64, Refused> {
     let request = Message {
         label: JOIN,
         ..Message::default()
@@ -76,7 +83,13 @@ fn join(from: Endpoint, notification: u64, limit: Option<&str>) -> Result<u64, R
     let mut parts = limit.unwrap_or("").as_bytes().chunks(SHORT);
     let result = parts
         .try_for_each(|part| call(to, LIMIT | (part.len() as u64) << 32, words(part)).map(|_| ()))
-        .and_then(|()| call(to, READY, [limit.is_some().into(), 0, 0, 0]));
+        .and_then(|()| {
+            call(
+                to,
+                READY,
+                [limit.is_some().into(), picker.unwrap_or(0), 0, 0],
+            )
+        });
     match result {
         Ok(_) => Ok(new),
         Err(why) => {
@@ -88,11 +101,17 @@ fn join(from: Endpoint, notification: u64, limit: Option<&str>) -> Result<u64, R
 
 /// Makes a connection for a program that starts. `limit` is what it may do, one line for
 /// each name: `own org.example.Name` or `talk org.example.*`. A comma ends a line too. Without
-/// it, that's the same as for this one. `region` is memory that goes away with the program.
+/// it, that's the same as for this one. `picker` is the number that the picker has for the
+/// program, if it knows it, see [`READY`]. `region` is memory that goes away with the program.
 /// Returns a handle.
-pub fn introduce(from: Endpoint, limit: Option<&str>, region: impl Source) -> Result<u64, Refused> {
+pub fn introduce(
+    from: Endpoint,
+    limit: Option<&str>,
+    picker: Option<u64>,
+    region: impl Source,
+) -> Result<u64, Refused> {
     let notification = make(region, kind::NOTIFICATION)?;
-    let result = join(from, notification, limit);
+    let result = join(from, notification, limit, picker);
     delete(notification)?;
     result
 }
@@ -104,7 +123,7 @@ impl Connection {
     /// `given` is what [`introduce`] made. The bus sets the `bits` of `news`.
     pub fn new(given: Endpoint, news: Notification, bits: u64) -> Result<Self, Refused> {
         let news = object::copy(news.0, rights::SEND | rights::GRANT, bits)?;
-        let result = join(given, news, None);
+        let result = join(given, news, None, None);
         delete(news)?;
         Ok(Self(Endpoint(result?)))
     }

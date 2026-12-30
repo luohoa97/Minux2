@@ -42,7 +42,7 @@ fn ask(bus: &mut Bus, number: Number, message: Message) -> Message {
 }
 
 fn join(bus: &mut Bus, policy: &str) -> Number {
-    let number = bus.connect(Policy::parse(policy).unwrap());
+    let number = bus.connect(Policy::parse(policy).unwrap(), None);
     bus.write(number, LOGIN).unwrap();
     let mut answer = [0; 100];
     let count = bus.read(number, &mut answer);
@@ -260,9 +260,9 @@ fn bad_messages_end_the_connection() {
         }
     }
     let mut bus = Bus::new();
-    let early = bus.connect(Policy::default());
+    let early = bus.connect(Policy::default(), None);
     assert_eq!(bus.write(early, b"AUTH"), Err(Misbehaved));
-    let early = bus.connect(Policy::default());
+    let early = bus.connect(Policy::default(), None);
     let bytes = [LOGIN, &call("org.example.A", "B").write()].concat();
     assert_eq!(bus.write(early, &bytes), Err(Misbehaved));
     println!("checked {} bytes", bytes.len());
@@ -316,4 +316,48 @@ fn writes_values() {
     let read = Message::read(&again.write()).unwrap();
     assert_eq!(read.reader().u64(), Ok(1 << 40));
     assert_eq!(read.body, again.body);
+}
+
+#[test]
+fn others_learn_who_the_picker_knows() {
+    let mut bus = Bus::new();
+    let portal = join(&mut bus, "own org.example.Portal");
+    request(&mut bus, portal, "org.example.Portal", 0);
+    let policy = Policy::parse("talk org.example.Portal").unwrap();
+    let user = bus.connect(policy, Some(3));
+    bus.write(user, LOGIN).unwrap();
+    bus.read(user, &mut [0; 100]);
+    ask(&mut bus, user, call(BUS, "Hello"));
+    let credentials = |bus: &mut Bus, from, of| {
+        let question = call(BUS, "GetConnectionCredentials").with_strings(&[&unique_of(of)]);
+        let answer = ask(bus, from, question);
+        let mut found = Vec::new();
+        let read = answer.reader().dictionary(|key, kind, mut value| {
+            found.push((String::from(key), String::from(kind), value.u64().unwrap()));
+        });
+        (answer.kind == Kind::Return).then(|| read.map(|()| found).unwrap())
+    };
+    // Nobody finds a program that didn't contact them.
+    assert_eq!(credentials(&mut bus, portal, user), None);
+    send(&mut bus, user, &call("org.example.Portal", "Open"));
+    read(&mut bus, portal);
+    let expected = (PICKER.into(), "t".into(), 3);
+    assert_eq!(credentials(&mut bus, portal, user), Some([expected].into()));
+    assert_eq!(credentials(&mut bus, user, portal), Some(Vec::new()));
+}
+
+#[test]
+fn programs_find_what_they_can_call() {
+    let mut bus = Bus::new();
+    let portal = join(&mut bus, "own org.example.Portal");
+    let user = join(
+        &mut bus,
+        "talk org.example.Portal, talk org.example.Missing",
+    );
+    let other = join(&mut bus, "talk org.example.Other");
+    request(&mut bus, portal, "org.example.Portal", 0);
+    for (number, expected) in [(user, &[BUS, "org.example.Portal"][..]), (other, &[BUS])] {
+        let answer = ask(&mut bus, number, call(BUS, "ListActivatableNames"));
+        assert_eq!(answer.body, done().with_list(expected).body);
+    }
 }

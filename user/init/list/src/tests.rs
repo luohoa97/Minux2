@@ -281,7 +281,8 @@ fn incomplete_services_are_found_too() {
     // Whoever has to do with the picker must use it.
     fails("log\n", "picker\n", 24);
     fails("log\n", "ask-for-files\n", 24);
-    let uses = "use files files\nuse picker shell\npicker\nask-for-files";
+    fails("log\n", "ask-for-others\n", 24);
+    let uses = "use files files\nuse picker shell\npicker\nask-for-files\nask-for-others";
     assert!(read(&LIST.replace("use files files", uses)).is_ok());
     fails(
         "argument caller ps2 panel",

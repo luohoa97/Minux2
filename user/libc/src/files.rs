@@ -12,7 +12,7 @@
 use crate::{
     Local,
     heap::{free, realloc},
-    proc, service, wants,
+    picker, proc, service, wants,
 };
 use alloc::vec::Vec;
 use core::ptr::{self, null_mut};
@@ -319,6 +319,9 @@ pub(crate) fn mounts_in(directory: &Name) -> Vec<Name> {
 /// does, and waits for the answer. So the caller must not have references to anything that
 /// other threads change.
 pub(crate) fn find(name: &Name) -> Result<Option<Kind>, Failure> {
+    if let Some(rest) = name.get().strip_prefix(b"picked/") {
+        picker::take(rest);
+    }
     if proc::is_directory(name) {
         return Ok(Some(Kind::Directory));
     }

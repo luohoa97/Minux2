@@ -269,6 +269,8 @@ struct Test {
     qt_test: bool,
     /// Whether it also has the programs that use GTK.
     gtk: bool,
+    /// Whether it also has the program that starts others with GLib.
+    glib_test: bool,
     /// Whether it's the distro in `examples/distro/` instead of Minux itself.
     distro: bool,
     /// Whether the disk that it starts from has an older version too.
@@ -318,6 +320,7 @@ impl Test {
         bus_test: false,
         qt_test: false,
         gtk: false,
+        glib_test: false,
         distro: false,
         versions: false,
         updates: false,
@@ -1782,6 +1785,52 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // GNOME Text Editor asks for files over D-Bus, and the portal has the picker ask.
+        name: "lxqt-portal",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        gtk: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            // The terminal's button in the panel.
+            Point(50, 784),
+            Button(true),
+            Button(false),
+            Konsole(133, 139, "> _"),
+            Keys("e c h o spc d i s k shift-dot a dot t x t ret"),
+            Keys("g n o m e minus t e x t minus e d i t o r ret"),
+            Pixel(800, 400, 0xff_ff_ff),
+            Keys("ctrl-o"),
+            Pixel(825, 575, 0x30_61_bf),
+            Keys("a dot t x t ret"),
+            Pixel(825, 575, 0xff_ff_ff),
+            // It has a place already, so nobody is asked.
+            Pause(2000),
+            Keys("o l d spc ctrl-s"),
+            Pause(2000),
+            Keys("n e w spc ctrl-shift-s"),
+            Pixel(825, 575, 0x30_61_bf),
+            // Only the part before the dot is selected.
+            Keys("b ret"),
+            Pixel(825, 575, 0xff_ff_ff),
+            Pause(2000),
+            Keys("ctrl-o"),
+            Pixel(825, 575, 0x30_61_bf),
+            Keys("esc"),
+            Pixel(825, 575, 0xff_ff_ff),
+            Keys("ctrl-q"),
+            // The shell asks again once it ended.
+            Konsole(133, 139, "> _"),
+            Keys("c a t spc a dot t x t spc b dot t x t ret"),
+            Konsole(133, 139, "\nold disk\nold new disk\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         // Its page of default programs has only that list, and not the directory around it.
         name: "lxqt-associations",
         options: WESTON_OPTIONS,
@@ -2118,6 +2167,41 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     // The file manager hands over a document to the program for it, and nothing else.
+    Test {
+        // From a folder's menu in the file manager.
+        name: "lxqt-terminal",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(69, 45),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Pixel(450, 276, 0x3c_8c_e6),
+            // The icon of ~/Desktop, and its menu in front of that.
+            Pixel(520, 268, 0x21_a0_a9),
+            Point(532, 282),
+            RightButton(true),
+            RightButton(false),
+            Pixel(536, 290, 0xff_ff_ff),
+            Point(612, 390),
+            Button(true),
+            Button(false),
+            Log("launcher: started konsole"),
+            // The prompt says it too, but in green, which this can't read.
+            Konsole(133, 139, "> _"),
+            Keys("p w d ret"),
+            Konsole(133, 139, "\n/var/home/me/Desktop\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     Test {
         name: "lxqt-open",
         options: WESTON_OPTIONS,
@@ -2533,6 +2617,20 @@ const TESTS: &[Test] = &[
             Serial("~\x1b[m\x1b[m> "),
             Type("cxx-test\r"),
             Serial("the end\r\n-global\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        name: "glib-spawn",
+        options: HEADLESS_OPTIONS,
+        glib_test: true,
+        slow: true,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("spawn-test\r"),
+            Serial("glib starts programs\r\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -6001,6 +6099,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "--package",
         "picker-core",
         "--package",
+        "portal-core",
+        "--package",
         "accounts-core",
         "--package",
         "permissions-core",
@@ -6133,6 +6233,13 @@ fn test_disk(name: &str, test: &Test) -> Result<PathBuf> {
         }
         if test.rust_example {
             add_program("words", toolchain::example()?, "examples/rust/words.needs")?;
+        }
+        if test.glib_test {
+            add_program(
+                "spawn-test",
+                gtk::spawn_test()?,
+                "user/gtk/test/spawn-test.needs",
+            )?;
         }
         if test.bus_test {
             let program = sysroot::bus_test("user/sessiond/test/session-test.c")?;
@@ -6780,6 +6887,7 @@ const LXQT: &[&str] = &[
     "bus",
     "sessiond",
     "picker",
+    "portal",
     "ask-permission",
     "give-permission",
     "weston-terminal",

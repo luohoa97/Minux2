@@ -15,6 +15,11 @@ int launch(const char *name);
  * ENOTSUP if the program doesn't open files. */
 int launch_with_file(const char *name, const char *path);
 
+/* The same as launch(), and the program starts in this directory. That's for terminals: they
+ * get no right to it, and can do there what they can do anyway. Fails like chdir() if this
+ * program can't see the directory, and with ENOTSUP if the program would get files there. */
+int launch_in_directory(const char *name, const char *path);
+
 #ifdef __cplusplus
 }
 #endif

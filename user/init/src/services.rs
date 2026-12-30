@@ -34,7 +34,7 @@ pub fn inside(name: &str) -> Option<&'static [u8]> {
         "soundcard" => SOUNDCARD,
         "gpu" => GPU,
         "sound" => SOUND,
-        "updates" => UPDATES_PROGRAM,
+        UPDATES => UPDATES_PROGRAM,
         _ => return None,
     })
 }
