@@ -79,6 +79,15 @@ pub const ROOM: u64 = 32;
 /// of that program, which answers what it wants.
 pub const ADOPTED: u64 = 33;
 
+/// Words: the open file, and the first page, a multiple of [`SHARED_PAGES`]. Returns a region of
+/// memory with that page and those after it, only to read, and how many there are. The first one
+/// is 1 frame after the start of the region, as [`abi::MAP_REGION`] counts. All programs that ask
+/// get the same memory. So this only works for files in `/usr`, which never change. It can always
+/// fail with [`Failure::NoSpace`], and then the caller has to read the file.
+pub const PAGES: u64 = 34;
+/// How many pages [`PAGES`] returns at once, except at the end of the file.
+pub const SHARED_PAGES: u64 = 126;
+
 /// The badge of the capability that may use [`GRANT`]. Only init has it.
 pub const ROOT: u64 = u64::MAX;
 

@@ -3501,6 +3501,7 @@ const TESTS: &[Test] = &[
             Serial("~\x1b[m\x1b[m> "),
             Type("library-test\r"),
             Serial("the end\r\n-first\r\n"),
+            Log("files: programs share libraries"),
             Quit,
         ],
         ..Test::AS_RUN

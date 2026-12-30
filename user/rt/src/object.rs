@@ -156,6 +156,23 @@ pub unsafe fn protect(space: u64, address: u64, count: u64, access: u64) -> Resu
     value(abi::PROTECT, [space, address, count, access]).map(|_| ())
 }
 
+/// Maps `count` frames of a region, only to read or execute. See [`abi::MAP_REGION`].
+///
+/// # Safety
+/// In this program, nothing may use the pages yet.
+pub unsafe fn map_region(
+    space: u64,
+    region: u64,
+    address: u64,
+    first: u64,
+    count: u64,
+    access: u64,
+) -> Result<(), Error> {
+    let arguments = [space, region, address, first, count, access];
+    // SAFETY: passed on to the caller.
+    unsafe { syscall(abi::MAP_REGION, arguments) }.map(|_| ())
+}
+
 /// Moves at most [`abi::MOST_PAGES`] pages. See [`abi::MOVE`].
 ///
 /// # Safety

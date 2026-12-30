@@ -131,6 +131,18 @@ pub fn handle(frame: *mut TrapFrame) {
                 .map(|()| None)
                 .map_err(kernel::lookup_error),
             abi::MAP => map(kernel, a, b, c, d).map(|()| None),
+            abi::MAP_REGION => {
+                let space = kernel.find_space(a)?;
+                let region = kernel.find(b, Kind::Untyped, Rights::READ)?;
+                let access = match f {
+                    abi::access::READ => Access::Read,
+                    abi::access::EXECUTE => Access::Execute,
+                    _ => return Err(Error::BadArgument),
+                };
+                kernel
+                    .map_region(space, region, c, d, e, access)
+                    .map(|()| None)
+            }
             abi::UNMAP => {
                 let space = kernel.find_space(a)?;
                 kernel.unmap(space, b, c).map(|()| None)

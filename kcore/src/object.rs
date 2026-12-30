@@ -218,14 +218,21 @@ impl<'a> Objects<'a> {
     /// The region of untyped memory that starts this many frames after the start of
     /// another one, if there is one in there.
     pub fn region_at(&self, outer: ObjectId, offset: usize) -> Option<ObjectId> {
-        let frame = outer.frame as usize + offset;
-        if offset == 0 || !self.contents(outer).contains(&frame) {
+        self.object_in(outer, offset, Kind::Untyped)
+    }
+
+    /// The same for a frame that programs can map.
+    pub fn frame_in(&self, region: ObjectId, offset: usize) -> Option<ObjectId> {
+        self.object_in(region, offset, Kind::Frame)
+    }
+
+    fn object_in(&self, region: ObjectId, offset: usize, kind: Kind) -> Option<ObjectId> {
+        let frame = (region.frame as usize).checked_add(offset)?;
+        if offset == 0 || !self.contents(region).contains(&frame) {
             return None;
         }
-        match self.at(Frame::number(frame)) {
-            Some((id, Kind::Untyped)) => Some(id),
-            _ => None,
-        }
+        let (id, found) = self.at(Frame::number(frame))?;
+        (found == kind).then_some(id)
     }
 
     /// Destroys every object in a region, so that all its frames but its own
