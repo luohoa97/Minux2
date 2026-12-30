@@ -46,6 +46,12 @@ impl<D: Disk> Ext2<'_, D> {
         Ok(())
     }
 
+    /// How many blocks are free. Those of files that are gone count after the next
+    /// [`Self::commit`].
+    pub fn free_blocks(&mut self) -> Result<u32> {
+        Ok(self.count_free()?.0)
+    }
+
     /// Free blocks and inodes, as the groups count them.
     pub(crate) fn count_free(&mut self) -> Result<(u32, u32)> {
         let groups = self.cache.read(GROUPS)?;

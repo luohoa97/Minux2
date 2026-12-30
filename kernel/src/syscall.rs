@@ -3,7 +3,6 @@
 use crate::{
     interrupts, ipc,
     kernel::{self, Kernel},
-    paging::Access,
     port::{inb, inl, inw, outb, outl, outw},
     serial,
     thread::{self, ExitStatus, Program, Progress},
@@ -14,6 +13,7 @@ use abi::Error;
 use kcore::{
     capability::{Capability, Object, Rights},
     object::Kind,
+    paging::Access,
     schedule::Urgency,
 };
 
@@ -280,18 +280,15 @@ fn retype(kernel: &mut Kernel, region: u64, kind: u64, size: u64) -> Result<u64,
 }
 
 fn map(kernel: &mut Kernel, space: u64, handle: u64, page: u64, access: u64) -> Result<(), Error> {
-    let (access, needed) = match access {
-        abi::access::READ => (Access::Read, Rights::READ),
-        abi::access::READ_WRITE => (Access::ReadWrite, Rights::READ.union(Rights::WRITE)),
-        abi::access::EXECUTE => (Access::Execute, Rights::READ),
+    let access = match access {
+        abi::access::READ => Access::Read,
+        abi::access::READ_WRITE => Access::ReadWrite,
+        abi::access::EXECUTE => Access::Execute,
         _ => return Err(Error::BadArgument),
     };
     let space = kernel.find(space, Kind::Space, Rights::WRITE)?;
-    let frame = kernel.find(handle, Kind::Frame, needed)?;
-    let both = Rights::READ.union(Rights::WRITE);
-    let may_write = kernel.look_up(|_, table| Ok(table.lookup(handle)?.rights.contains(both)))?;
-    let result = kernel.map(space, frame, page, access, may_write);
-    result.map_err(kernel::map_error)
+    let what = kernel.look_up(|objects, table| objects.mappable(table, handle, access))?;
+    kernel.map(space, page, what).map_err(kernel::map_error)
 }
 
 /// What a program wants to do with a page that it has.

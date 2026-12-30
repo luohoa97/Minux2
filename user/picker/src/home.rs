@@ -14,6 +14,15 @@ use rt::{
 const BUFFER: u64 = 0x5000_0000_0000;
 const _: () = assert!(BUFFER.is_multiple_of(BUFFER_SIZE as u64));
 
+/// What happens to a file that is there already when something gets saved.
+pub enum Old {
+    /// Nothing, because saving fails.
+    Refuse,
+    Empty,
+    /// The program can change it.
+    Keep,
+}
+
 pub struct Home {
     files: Files,
     top: Open,
@@ -69,18 +78,13 @@ impl Home {
         status.is_ok_and(|status| status.is_directory)
     }
 
-    /// Makes an empty file, and returns a grant to write there and nowhere else. If there
-    /// is one already, it fails, or empties it.
-    pub fn make_file(
-        &mut self,
-        path: &str,
-        replace: bool,
-        and_read: bool,
-    ) -> Result<Endpoint, Failure> {
-        let old = if replace {
-            flags::TRUNCATE
-        } else {
-            flags::EXCLUSIVE
+    /// Makes an empty file, unless there is one already, and returns a grant to write there
+    /// and nowhere else.
+    pub fn make_file(&mut self, path: &str, old: Old, and_read: bool) -> Result<Endpoint, Failure> {
+        let old = match old {
+            Old::Refuse => flags::EXCLUSIVE,
+            Old::Empty => flags::TRUNCATE,
+            Old::Keep => 0,
         };
         let how = flags::WRITE | flags::CREATE | old;
         let open = self.files.open(self.top, path.as_bytes(), how)?;

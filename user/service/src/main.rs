@@ -1,4 +1,4 @@
-//! Shows the services that init runs, and restarts one of them. As `poweroff` and
+//! Shows the services that init runs, and restarts, stops or starts one of them. As `poweroff` and
 //! `reboot` it turns the computer off or restarts it. Init does all of that. This
 //! program only asks, and needs a capability for each. As `pstree` it draws all running
 //! programs as a tree.
@@ -14,9 +14,10 @@ use rt::{
     Endpoint, line,
     object::map,
     services::{
-        ADDRESS, Answer, List, POWER_OFF, PROGRAMS_ADDRESS, Programs, REBOOT, State, power, restart,
+        ADDRESS, Answer, List, POWER_OFF, PROGRAMS_ADDRESS, Programs, REBOOT, State, power,
+        restart, start as start_service, stop,
     },
-    shell::{POWER, PROGRAMS, RESTART, SERVICES, SPACE},
+    shell::{POWER, PROGRAMS, RESTART, SERVICES, SPACE, STOP},
     start::{self, capability},
 };
 
@@ -46,6 +47,16 @@ fn main(_: usize) -> u64 {
                     restart_one(name)?;
                     print(line!("restarting {name}\n").as_str());
                     Ok(())
+                }
+                Some(ServiceAction::Stop { name }) => {
+                    let others = change(stop, name)?;
+                    print(line!("stopping {name}\n").as_str());
+                    show_names("these need it, so they stop too:", others, print)
+                }
+                Some(ServiceAction::Start { name }) => {
+                    let others = change(start_service, name)?;
+                    print(line!("starting {name}\n").as_str());
+                    show_names("it waits for these, which are stopped:", others, print)
                 }
             }
         }),
@@ -127,6 +138,29 @@ fn restart_one(name: &str) -> Result<(), &'static str> {
     explain(restart(Endpoint(init), name))
 }
 
+/// Stops or starts a service, and returns which others that is about.
+fn change(
+    how: fn(Endpoint, &str) -> Result<(Answer, u64), abi::Error>,
+    name: &str,
+) -> Result<u64, &'static str> {
+    let init = capability(STOP).map_err(|_| "this program may not stop or start services")?;
+    let (answer, others) = how(Endpoint(init), name).map_err(|_| "init doesn't answer")?;
+    explain(Ok(answer)).map(|()| others)
+}
+
+fn show_names(why: &str, set: u64, print: impl Fn(&str)) -> Result<(), &'static str> {
+    if set == 0 {
+        return Ok(());
+    }
+    let list = services()?;
+    print(why);
+    for name in list.names(set) {
+        print(line!(" {name}").as_str());
+    }
+    print("\n");
+    Ok(())
+}
+
 fn turn_off(how: u64) -> Result<(), &'static str> {
     let init = capability(POWER).map_err(|_| "this program may not do that")?;
     explain(power(Endpoint(init), how))
@@ -140,6 +174,10 @@ fn explain(answer: Result<Answer, abi::Error>) -> Result<(), &'static str> {
         Ok(Answer::NotRunning) => "it isn't running",
         Ok(Answer::Needed) => "files could get lost without it, so it has to keep running",
         Ok(Answer::InUse) => "every program has its memory from it, so all of them would end",
+        Ok(Answer::Running) => "it already runs",
+        Ok(Answer::Waiting) => "it isn't stopped, and starts once it can",
+        Ok(Answer::GivenUp) => "init gave up on it, so only a reboot brings it back",
+        Ok(Answer::LastShell) => "no working shell would be left to start it again",
         Ok(Answer::Impossible) => "this computer doesn't say how",
         Err(_) => "init doesn't answer",
     })

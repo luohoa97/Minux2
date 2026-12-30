@@ -11,7 +11,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMap>
-#include <QSaveFile>
 #include <QSet>
 #include <QTextStream>
 
@@ -56,10 +55,8 @@ void read(const QString &path, List &list)
 
 bool write(const List &list)
 {
-    QSaveFile file(userFile());
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
-        return false;
-    QTextStream text(&file);
+    QByteArray content;
+    QTextStream text(&content);
     for (auto section = list.begin(); section != list.end(); ++section) {
         text << '[' << section.key() << "]\n";
         for (auto type = section->begin(); type != section->end(); ++type) {
@@ -69,7 +66,12 @@ bool write(const List &list)
         text << '\n';
     }
     text.flush();
-    return file.commit();
+
+    // The settings page has only this file, and not the directory for a new one beside it. So
+    // this can't be a QSaveFile, whose way around that needs an errno that Minux doesn't give.
+    QFile file(userFile());
+    return file.open(QIODevice::WriteOnly) && file.write(content) == content.size()
+        && file.flush();
 }
 
 /// The user's file, then those of the system.

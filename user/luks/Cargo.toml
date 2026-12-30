@@ -7,8 +7,7 @@ publish.workspace = true
 
 [features]
 default = ["fast"]
-# Uses the CPU's own instructions for AES. That takes C code, so `xtask` goes without: it's
-# what downloads the compiler.
+# Uses the CPU's own instructions, which takes the Clang that `cargo xtask` downloads.
 fast = ["dep:aesni"]
 
 [dependencies]

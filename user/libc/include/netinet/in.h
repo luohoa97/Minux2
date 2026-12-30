@@ -61,8 +61,12 @@ struct sockaddr_in {
 
 /* For programs that also know IPv6. Nothing here does. */
 struct in6_addr {
-    unsigned char s6_addr[16];
+    /* A union as in other C libraries, because programs write three braces. */
+    union {
+        unsigned char __s6_addr[16];
+    } __in6_union;
 };
+#define s6_addr __in6_union.__s6_addr
 
 struct sockaddr_in6 {
     sa_family_t sin6_family;
@@ -113,8 +117,8 @@ struct in6_pktinfo {
 #define INADDR_LOOPBACK 0x7f000001u
 #define INADDR_BROADCAST 0xffffffffu
 #define INADDR_NONE 0xffffffffu
-#define IN6ADDR_ANY_INIT {{0}}
-#define IN6ADDR_LOOPBACK_INIT {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}}
+#define IN6ADDR_ANY_INIT {{{0}}}
+#define IN6ADDR_LOOPBACK_INIT {{{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}}}
 extern const struct in6_addr in6addr_any, in6addr_loopback;
 
 #ifdef __cplusplus

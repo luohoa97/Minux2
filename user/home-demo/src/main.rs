@@ -85,6 +85,11 @@ fn expect(what: &str, fine: bool) -> Option<()> {
 
 /// Tries a wrong password first.
 fn log_in() -> Option<()> {
+    if rt::start::variable(accounts::LOST_HOME).is_some() {
+        LOG.line(format_args!("home-demo: the home can't open"))
+            .ok()?;
+        wait_for_the_end();
+    }
     // SAFETY: nothing else uses these addresses.
     let (mut files, plain) = unsafe { Files::connect(PLAIN, SPACE, MEMORY, BUFFER) }.ok()?;
     if files.remove_file(plain, LOGGED_OUT).is_ok() {
@@ -128,7 +133,13 @@ fn add_user() -> Option<()> {
         "home-demo: added a user in {time} ms: {added:?}"
     ))
     .ok()?;
-    accounts.log_out().ok()?;
+    // What `logout` gets, which is good for nothing else.
+    let only = Accounts(Endpoint(accounts.only_to_log_out().ok()?));
+    let eve = only.add(Name::new("eve"), b"", 0).ok()?;
+    expect("no new user", eve == Answer::NotAllowed)?;
+    expect("no list", only.list().next().is_none())?;
+    expect("no more of these", only.only_to_log_out().is_err())?;
+    only.log_out().ok()?;
     wait_for_the_end()
 }
 

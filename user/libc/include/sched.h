@@ -28,6 +28,29 @@ int sched_setscheduler(pid_t thread, int kind, const struct sched_param *priorit
 /* Programs can't find that out, so this fails. */
 int sched_getcpu(void);
 
+/* The CPUs that a thread may use. Programs can't choose them, and see only one, as with
+ * `sysconf`. */
+typedef struct {
+    unsigned long bits[16];
+} cpu_set_t;
+
+int sched_getaffinity(pid_t thread, size_t size, cpu_set_t *result);
+
+#define CPU_SETSIZE 1024
+#define CPU_ZERO(set) __builtin_memset((set), 0, sizeof(cpu_set_t))
+#define CPU_SET(cpu, set) ((void)((set)->bits[(cpu) / 64] |= 1UL << (cpu) % 64))
+#define CPU_CLR(cpu, set) ((void)((set)->bits[(cpu) / 64] &= ~(1UL << (cpu) % 64)))
+#define CPU_ISSET(cpu, set) ((int)((set)->bits[(cpu) / 64] >> (cpu) % 64 & 1))
+#define CPU_COUNT(set) __minux_cpu_count(set)
+
+static inline int __minux_cpu_count(const cpu_set_t *set)
+{
+    int count = 0;
+    for (int i = 0; i < 16; i++)
+        count += __builtin_popcountl(set->bits[i]);
+    return count;
+}
+
 #ifdef __cplusplus
 }
 #endif
