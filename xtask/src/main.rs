@@ -1731,6 +1731,53 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        // What isn't allowed says so, wherever the shell can see the thing.
+        name: "refused-changes",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("mkdir /new; echo made $status\r"),
+            Serial("mkdir: '/new': Permission denied\r\n"),
+            Serial("made 1\r\n"),
+            Type("mkdir -p /var/new/er; echo made $status\r"),
+            Serial("mkdir: '/var': Permission denied\r\n"),
+            Serial("made 1\r\n"),
+            // Those are there, which is all that `-p` asks for.
+            Type("mkdir -p /etc /var /usr/bin; echo there $status; mkdir /etc\r"),
+            Serial("there 0\r\n"),
+            Serial("mkdir: '/etc': File exists\r\n"),
+            Type("mkdir /etc/new; mkdir /usr/new\r"),
+            Serial("mkdir: '/etc/new': Permission denied\r\n"),
+            Serial("mkdir: '/usr/new': Permission denied\r\n"),
+            Type("rm -rf /etc 2>| tail -n 1; rm -rf /etc 2> /dev/null; echo removed $status\r"),
+            Serial(": Permission denied\r\n"),
+            Serial("removed 1\r\n"),
+            Type("rmdir /etc /var\r"),
+            Serial("rmdir: /etc: Permission denied\r\n"),
+            Serial("rmdir: /var: Permission denied\r\n"),
+            // Its home is in there, and stays.
+            Type("echo mine > a; rm -rf /var 2> /dev/null; echo still $status (cat a)\r"),
+            Serial("still 1 mine\r\n"),
+            Type("mv /etc b; echo moved $status; mv a /a; echo moved $status (cat a)\r"),
+            Serial("Permission denied\r\n"),
+            Serial("moved 1\r\n"),
+            Serial("Permission denied\r\n"),
+            Serial("moved 1 mine\r\n"),
+            Type("rm -f /dev/null; echo removed $status\r"),
+            Serial("rm: /dev/null: Permission denied\r\n"),
+            Serial("removed 1\r\n"),
+            // What isn't there is no error with `-f`, and what is allowed still works.
+            Type(
+                "rm -rf /nothing a; echo fine $status; mkdir -p a/d; rm -r a; test -e a; echo left $status\r",
+            ),
+            Serial("fine 0\r\n"),
+            Serial("left 1\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         // A window from Qt, with its mouse and keyboard.
         name: "qt",
         slow: true,

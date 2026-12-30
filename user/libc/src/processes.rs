@@ -1646,6 +1646,17 @@ fn files_for(needs: &Needs, command: &Command) -> Result<Vec<(Name, u8)>, i32> {
             (Mode::Read, Ok(_)) => add(name, rights::READ),
             (Mode::Read, Err(_)) => {}
             (Mode::Write, _) | (Mode::Into, Ok(true)) => add(name, CHANGE),
+            // This program can't change what is in there either. So that the command says that,
+            // and not that nothing is there, it may see what this program sees.
+            (Mode::Folder | Mode::Make, Ok(_)) if is_above(&parent) => {
+                if is_above(&name) {
+                    for inside in files::mounts_in(&name) {
+                        add(inside, rights::READ);
+                    }
+                } else {
+                    add(name, rights::READ);
+                }
+            }
             (Mode::Make, _) => {
                 let mut place = parent;
                 while place.get() != b"" && crate::status::status_of(&place).is_err() {
