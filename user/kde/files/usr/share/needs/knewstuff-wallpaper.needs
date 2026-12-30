@@ -1,0 +1,18 @@
+# The window behind "Get New Wallpapers". It's a program of its own, so that Plasma doesn't need
+# the internet. Another kind of thing gets a file like this with its own directory, named after
+# its file in /usr/share/knsrcfiles. Without one, KDE hides the button.
+program knewstuff-dialog6
+window
+memory
+# The store sends people to other computers for the pictures.
+network internet
+directory /usr/share read
+directory /usr/lib/qml read
+directory /etc/fonts read
+directory /etc/xdg read
+directory /etc/certificates read
+# Plasma looks for wallpapers in here.
+directory ~/.local/plasma/share/wallpapers
+# Which ones came from the store.
+directory ~/.local/plasma/share/knewstuff3
+directory ~/.cache/knewstuff

@@ -172,6 +172,27 @@ index 922f547..69f93ad 100644
  }
  }
 +#endif
+diff --git a/components/shellprivate/widgetexplorer.cpp b/components/shellprivate/widgetexplorer.cpp
+index 236c678..890e3e4 100644
+--- a/components/shellprivate/widgetexplorer.cpp
++++ b/components/shellprivate/widgetexplorer.cpp
+@@ -232,6 +232,8 @@ QList<QObject *> WidgetExplorer::widgetsMenuActions()
+ 
+     WidgetAction *action = nullptr;
+ 
++    // On Minux, widgets from strangers would run inside of Plasma, with everything it may do.
++#ifndef __minux__
+     if (KAuthorized::authorize(KAuthorized::GHNS)) {
+         action = new WidgetAction(QIcon::fromTheme(QStringLiteral("internet-services")), i18n("Download New Plasma Widgets"), this);
+         connect(action, &QAction::triggered, this, &WidgetExplorer::downloadWidgets);
+@@ -241,6 +243,7 @@ QList<QObject *> WidgetExplorer::widgetsMenuActions()
+     action = new WidgetAction(this);
+     action->setSeparator(true);
+     actionList << action;
++#endif
+ 
+     action = new WidgetAction(QIcon::fromTheme(QStringLiteral("package-x-generic")), i18n("Install Widget From Local File…"), this);
+     QObject::connect(action, &QAction::triggered, this, &WidgetExplorer::openWidgetFile);
 diff --git a/libnotificationmanager/CMakeLists.txt b/libnotificationmanager/CMakeLists.txt
 index fa08a7f..3294bb8 100644
 --- a/libnotificationmanager/CMakeLists.txt
@@ -270,3 +291,21 @@ index 2a8cef0..fa87c94 100644
      m_configView->requestActivate();
  }
  
+diff --git a/wallpapers/image/wallpaper-mobile.knsrc b/wallpapers/image/wallpaper-mobile.knsrc
+index 6f2e673..e628f6b 100644
+--- a/wallpapers/image/wallpaper-mobile.knsrc
++++ b/wallpapers/image/wallpaper-mobile.knsrc
+@@ -58,4 +58,3 @@ Categories=Plamo Wallpapers
+ TargetDir=wallpapers
+ Uncompress=subdir-archive
+ 
+-AdoptionCommand=plasma-apply-wallpaperimage %f
+diff --git a/wallpapers/image/wallpaper.knsrc b/wallpapers/image/wallpaper.knsrc
+index 3dd73d7..9c37d35 100644
+--- a/wallpapers/image/wallpaper.knsrc
++++ b/wallpapers/image/wallpaper.knsrc
+@@ -58,4 +58,3 @@ Categories=KDE Wallpaper 800x600,KDE Wallpaper 1024x768,KDE Wallpaper 1280x1024,
+ TargetDir=wallpapers
+ Uncompress=subdir-archive
+ 
+-AdoptionCommand=plasma-apply-wallpaperimage %f

@@ -1535,7 +1535,7 @@ index 031182e..73cdaf6 100644
  namespace KWin
  {
  
-@@ -127,76 +132,91 @@ public:
+@@ -127,76 +132,94 @@ public:
      {
      }
  
@@ -1560,6 +1560,8 @@ index 031182e..73cdaf6 100644
 +        PlaceLayers = 1,
 +        // See the names of all windows and desktops, and control them.
 +        ControlWindows = 2,
++        // Read what others copied, also without a window in front, to keep a history of it.
++        ReadClipboard = 4,
 +        // Whether the user may do something. Only one program asks that.
 +        AskUser,
      };
@@ -1569,7 +1571,7 @@ index 031182e..73cdaf6 100644
 -        QByteArrayLiteral("zwp_xwayland_keyboard_grab_manager_v1"),
 -        QByteArrayLiteral("xwayland_shell_v1"),
 +    // What programs see at all, and the right that each takes. Whatever isn't here, such as pressing
-+    // keys and reading what others copied, stays hidden from everyone. So does something new in KWin,
++    // keys and seeing the screen, stays hidden from everyone. So does something new in KWin,
 +    // until someone thought about it.
 +    const QHash<QByteArray, Right> known = {
 +        {"ext_background_effect_manager_v1", ForEveryone},
@@ -1625,6 +1627,7 @@ index 031182e..73cdaf6 100644
 +        {"org_kde_plasma_activation_feedback", ControlWindows},
 +        {"org_kde_plasma_virtual_desktop_management", ControlWindows},
 +        {"org_kde_plasma_window_management", ControlWindows},
++        {"ext_data_control_manager_v1", ReadClipboard},
 +        {"minux_prompt_v1", AskUser},
      };
  
@@ -1688,7 +1691,7 @@ index 031182e..73cdaf6 100644
      }
  };
  
-@@ -516,6 +536,10 @@ bool WaylandServer::init()
+@@ -516,6 +539,10 @@ bool WaylandServer::init()
          }
      });
  
@@ -1699,7 +1702,7 @@ index 031182e..73cdaf6 100644
      new FrogColorManagementV1(m_display, m_display);
      new PresentationTime(m_display, m_display);
      m_colorManager = new ColorManagerV1(m_display, m_display);
-@@ -627,10 +651,6 @@ void WaylandServer::initWorkspace()
+@@ -627,10 +654,6 @@ void WaylandServer::initWorkspace()
          initScreenLocker();
      }
  
@@ -1710,7 +1713,7 @@ index 031182e..73cdaf6 100644
      m_outputOrder = new OutputOrderV1Interface(m_display, m_display);
      m_outputOrder->setOutputOrder(workspace()->outputOrder());
      connect(workspace(), &Workspace::outputOrderChanged, m_outputOrder, [this]() {
-@@ -811,7 +831,8 @@ bool WaylandServer::isScreenLocked() const
+@@ -811,7 +834,8 @@ bool WaylandServer::isScreenLocked() const
      }
      return ScreenLocker::KSldApp::self()->lockState() == ScreenLocker::KSldApp::Locked || ScreenLocker::KSldApp::self()->lockState() == ScreenLocker::KSldApp::AcquiringLock;
  #else

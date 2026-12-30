@@ -81,6 +81,8 @@ const HOST_SETTINGS: &[&str] = &[
 const PROGRAMS: &[(&str, &str)] = &[
     ("plasmashell", "plasma-workspace"),
     ("dolphin", "dolphin"),
+    ("knewstuff-dialog6", "knewstuff-dialog"),
+    ("krunner", "krunner"),
     ("kwin_wayland", "kwin"),
 ];
 
@@ -96,9 +98,13 @@ const SHARED: &[&str] = &[
     "dolphin",
     "icons",
     "kf6",
+    // Which keys start which program.
+    "kglobalaccel",
     "kio",
     "kwin",
     "knotifications6",
+    // What there is to download, and where from.
+    "knsrcfiles",
     "plasma",
     "solid",
 ];
@@ -178,8 +184,11 @@ pub fn parts() -> Result<Parts> {
     Ok(Parts {
         usr,
         etc,
-        programs: vec![strip("kwin_wayland")?, strip("plasmashell")?],
-        others: vec![strip("dolphin")?],
+        programs: ["kwin_wayland", "plasmashell", "krunner"]
+            .into_iter()
+            .map(strip)
+            .collect::<Result<_>>()?,
+        others: vec![strip("dolphin")?, strip("knewstuff-dialog6")?],
     })
 }
 

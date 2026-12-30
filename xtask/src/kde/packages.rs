@@ -429,6 +429,34 @@ pub const PACKAGES: &[Package] = &[
         ],
     },
     Package {
+        name: "qrencode",
+        path: "pool/universe/q/qrencode/qrencode_4.1.1.orig.tar.bz2",
+        sha256: "e455d9732f8041cf5b9c388e345a641fd15707860f928e94507b1961256a6923",
+        settings: &[
+            "CMAKE_POLICY_VERSION_MINIMUM=3.5",
+            "WITHOUT_PNG=ON",
+            "WITH_TOOLS=OFF",
+        ],
+    },
+    Package {
+        name: "kf6-prison",
+        path: "pool/universe/k/kf6-prison/kf6-prison_6.30.0.orig.tar.xz",
+        sha256: "2cdb0a2689ab45b907c76c9a01c1dc14855b8e5329ad0a9cf65c1ad64e5fed1b",
+        settings: &["WITH_DMTX=OFF", "WITH_MULTIMEDIA=OFF", "WITH_ZXING=OFF"],
+    },
+    Package {
+        name: "kglobalacceld",
+        path: "pool/universe/k/kglobalacceld/kglobalacceld_6.7.5.orig.tar.xz",
+        sha256: "83e9a4e226e695fe1544cfa19a9659c5f1000be46c669fe3a9e299029c6c2abf",
+        settings: &[],
+    },
+    Package {
+        name: "milou",
+        path: "pool/universe/m/milou/milou_6.7.5.orig.tar.xz",
+        sha256: "b43c7cb765109a91ad9ef7d5856c4584b380349837baf63ccca4b45a67925ab5",
+        settings: &[],
+    },
+    Package {
         name: "plasma-workspace",
         path: "pool/universe/p/plasma-workspace/plasma-workspace_6.7.5.orig.tar.xz",
         sha256: "94ab21e2243b7876f65c315f1e545081c6437f5bd0a041ca4fb6c2533ae874c9",
@@ -440,7 +468,6 @@ pub const PACKAGES: &[Package] = &[
              QCoro6;\
              KF6NetworkManagerQt;\
              KF6KDED;\
-             KF6Prison;\
              KF6TextEditor;\
              KF6Wallet;\
              KF6Baloo;\
@@ -465,7 +492,10 @@ pub const PACKAGES: &[Package] = &[
              ksplash;\
              startkde;\
              kcms;\
-             runners;\
+             runners/bookmarks;\
+             runners/recentdocuments;\
+             runners/shell;\
+             runners/webshortcuts;\
              kioworkers;\
              ktimezoned;\
              geotimezoned;\
@@ -475,13 +505,10 @@ pub const PACKAGES: &[Package] = &[
              xembed-sni-proxy;\
              gmenu-dbusmenu-proxy;\
              soliduiserver;\
-             plasmacalendarintegration;\
              appiumtests;\
              devicenotifications;\
              ksecretprompter;\
              plasma-windowed;\
-             klipper;\
-             applets/clipboard;\
              applets/appmenu;\
              applets/manage-inputmethod",
         ],
@@ -526,8 +553,77 @@ pub const PACKAGES: &[Package] = &[
              kaccess;\
              appiumtests;\
              applets/kimpanel;\
-             applets/keyboardlayout;\
-             applets/window-list",
+             applets/keyboardlayout",
+        ],
+    },
+    // From the same sources as the rest, but after what it has inside.
+    Package {
+        name: "krunner",
+        path: "pool/universe/p/plasma-workspace/plasma-workspace_6.7.5.orig.tar.xz",
+        sha256: "94ab21e2243b7876f65c315f1e545081c6437f5bd0a041ca4fb6c2533ae874c9",
+        settings: &[
+            "MINUX_PROGRAMS=krunner",
+            "MINUX_QML=ON",
+            "MINUX_PLUGINS=\
+             plugins/platforms/libqwayland;\
+             plugins/wayland-shell-integration/libxdg-shell;\
+             plugins/wayland-shell-integration/liblayer-shell;\
+             plugins/platforminputcontexts/libcompose*;\
+             plugins/imageformats/*;\
+             plugins/iconengines/*;\
+             plugins/kiconthemes6/*;\
+             plugins/kf6/kio/libkio_file;\
+             plugins/kf6/kirigami/*;\
+             plugins/kf6/krunner/*;\
+             plugins/kf6/kwindowsystem/*;\
+             plugins/kf6/packagestructure/*;\
+             plugins/styles/*;\
+             plugins/platformthemes/libKDE*;\
+             qml/QtCore/*;\
+             qml/QtQml/*;\
+             qml/QtQuick/*;\
+             qml/org/kde/config/*;\
+             qml/org/kde/kcmutils/*;\
+             qml/org/kde/kirigami/*;\
+             qml/org/kde/ksvg/*;\
+             qml/org/kde/milou/*;\
+             qml/org/kde/plasma/components/*;\
+             qml/org/kde/plasma/core/*;\
+             qml/org/kde/plasma/extras/*",
+        ],
+    },
+    // The window for what people download, such as wallpapers, as a program of its own. Its
+    // library is above.
+    Package {
+        name: "knewstuff-dialog",
+        path: "pool/universe/k/kf6-knewstuff/kf6-knewstuff_6.30.0.orig.tar.xz",
+        sha256: "85408768b5c3f4b0b51ee6a14ae73fea263f451404e266e286c55e0c17e44037",
+        settings: &[
+            "MINUX_PROGRAMS=knewstuff-dialog6",
+            "MINUX_QML=ON",
+            "MINUX_PLUGINS=\
+             plugins/platforms/libqwayland;\
+             plugins/wayland-shell-integration/libxdg-shell;\
+             plugins/platforminputcontexts/libcompose*;\
+             plugins/imageformats/*;\
+             plugins/iconengines/*;\
+             plugins/kiconthemes6/*;\
+             plugins/kf6/kirigami/*;\
+             plugins/kf6/kwindowsystem/*;\
+             plugins/styles/*;\
+             plugins/platformthemes/libKDE*;\
+             plugins/tls/*;\
+             qml/QtCore/*;\
+             qml/QtQml/*;\
+             qml/QtQuick/*;\
+             qml/org/kde/breeze/*;\
+             qml/org/kde/coreaddons/*;\
+             qml/org/kde/desktop/*;\
+             qml/org/kde/kcmutils/*;\
+             qml/org/kde/kirigami/*;\
+             qml/org/kde/newstuff/*;\
+             qml/org/kde/qqc2desktopstyle/*;\
+             qml/org/kde/sonnet/*",
         ],
     },
     Package {
@@ -540,7 +636,6 @@ pub const PACKAGES: &[Package] = &[
             "KWIN_BUILD_SCREENLOCKER=OFF",
             "KWIN_BUILD_NOTIFICATIONS=OFF",
             "KWIN_BUILD_RUNNERS=OFF",
-            "KWIN_BUILD_GLOBALSHORTCUTS=OFF",
             "KWIN_BUILD_TABBOX=OFF",
             "KWIN_BUILD_ACTIVITIES=OFF",
             "MINUX_WITHOUT=\
@@ -618,10 +713,12 @@ pub const SHELL: &[&str] = &[
      plugins/kiconthemes6/*;\
      plugins/kf6/kio/libkio_file;\
      plugins/kf6/kio/libkio_trash;\
+     plugins/kf6/krunner/*;\
      plugins/kf6/kwindowsystem/*;\
      plugins/kf6/packagestructure/*;\
      plugins/plasma/*;\
      plugins/plasma5support/*;\
+     plugins/plasmacalendarplugins/*;\
      plugins/sqldrivers/*;\
      plugins/styles/*;\
      plugins/platformthemes/libKDE*;\

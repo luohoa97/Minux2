@@ -185,6 +185,16 @@ const LIBRARIES: &[Library] = &[
             ("config/dbus", &["dbus-arch-deps.h"]),
         ],
     },
+    // Only what `tls.h` has. That's enough for a client.
+    Library {
+        name: "mbedtls",
+        archive: "mbedtls",
+        packages: &["libtls"],
+        version: "4.1.0",
+        needs: "",
+        directory: "",
+        headers: &[("include", &["tls.h"])],
+    },
     Library {
         name: "xkbcommon",
         archive: "xkbcommon",
