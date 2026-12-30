@@ -4767,58 +4767,67 @@ const TESTS: &[Test] = &[
 
 fn main() -> ExitCode {
     let Cli { task, cores } = Cli::parse();
-    let result =
-        match task {
-            Task::Build => normal_image("minux", WESTON_OPTIONS)
-                .map(|(disk, _)| println!("{}", disk.display())),
-            Task::Run { what, gpu } => match what {
-                What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Qt) => run_qt((cores, gpu)),
-                What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
-                    run_desktop(&mode, (cores, gpu))
-                }
-                What::Image(file) => run_distro(&file, (cores, gpu)),
-            },
-            Task::Base => base(),
-            Task::Image { file } => {
-                distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
+    let result = match task {
+        Task::Build => {
+            normal_image("minux", WESTON_OPTIONS).map(|(disk, _)| println!("{}", disk.display()))
+        }
+        Task::Run { what, gpu } => match what {
+            What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
+            What::Mode(Mode::Qt) => run_qt((cores, gpu)),
+            What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
+                run_desktop(&mode, (cores, gpu))
             }
-            Task::Key { file } => keys::create(&file).map(|public| {
-                println!(
-                    "{} is the private key. Keep it safe, and never share it.",
-                    file.display()
-                );
-                println!("{} goes into the image.", public.display());
-            }),
-            Task::Sign { file, key } => {
-                sign_distro(&file, &key).map(|path| println!("{}", path.display()))
-            }
-            Task::Hatpak { directory, key } => {
-                hatpak::pack(&directory, &key).map(|path| println!("{}", path.display()))
-            }
-            Task::Repository {
-                directory,
-                key,
-                title,
-            } => hatpak::repository(&directory, &key, &title)
-                .map(|path| println!("{}", path.display())),
-            Task::Publish { directory, key } => {
-                hatpak::publish(&directory, &key).map(|path| println!("{}", path.display()))
-            }
-            Task::Gtk => gtk::build(),
-            Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
-            Task::Toolchain => sysroot::archive()
-                .and_then(|()| toolchain::make())
-                .map(|path| println!("{}", path.display())),
-            Task::Test { name } => test(&name, cores),
-            Task::Verify => verify(),
-            Task::Completions => cli::completions(&mut std::io::stdout()),
-        };
+            What::Image(file) => run_distro(&file, (cores, gpu)),
+        },
+        Task::Base => base(),
+        Task::Image { file } => {
+            distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
+        }
+        Task::Key { file } => keys::create(&file).map(|public| {
+            println!(
+                "{} is the private key. Keep it safe, and never share it.",
+                file.display()
+            );
+            println!("{} goes into the image.", public.display());
+        }),
+        Task::Sign { file, key } => {
+            sign_distro(&file, &key).map(|path| println!("{}", path.display()))
+        }
+        Task::Hatpak { directory, key } => {
+            hatpak::pack(&directory, &key).map(|path| println!("{}", path.display()))
+        }
+        Task::Repository {
+            directory,
+            key,
+            title,
+            elsewhere,
+        } => hatpak::repository(
+            &directory,
+            &key,
+            &title,
+            hatpak::elsewhere(&elsewhere).as_ref(),
+        )
+        .map(|path| println!("{}", path.display())),
+        Task::Publish {
+            directory,
+            key,
+            elsewhere,
+        } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
+            .map(|path| println!("{}", path.display())),
+        Task::Gtk => gtk::build(),
+        Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
+        Task::Toolchain => sysroot::archive()
+            .and_then(|()| toolchain::make())
+            .map(|path| println!("{}", path.display())),
+        Task::Test { name } => test(&name, cores),
+        Task::Verify => verify(),
+        Task::Completions => cli::completions(&mut std::io::stdout()),
+    };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

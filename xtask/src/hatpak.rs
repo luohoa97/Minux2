@@ -131,12 +131,14 @@ fn read(file: &[u8], key: &signed::Key) -> Result<Package> {
     Err("there is no file `about` in it".into())
 }
 
-/// Makes the list from files with their names. Of several versions, it has the newest one.
+/// Makes the list from files with their names or addresses, and from items that another list
+/// had. Of several versions, it has the newest one.
 pub fn list(
     files: &[(String, Vec<u8>)],
     private: &[u8; 32],
     title: &str,
     number: u64,
+    kept: &[Item],
 ) -> Result<String> {
     let key = signed::public_key(private);
     let mut packages = Vec::new();
@@ -160,6 +162,13 @@ pub fn list(
             });
         }
     }
+    for item in kept {
+        match items.iter_mut().find(|other| other.name == item.name) {
+            Some(other) if other.number < item.number => *other = *item,
+            Some(_) => {}
+            None => items.push(*item),
+        }
+    }
     items.sort_by_key(|item| item.name);
     let text = List { items }.text();
     if List::parse(&text).is_none() {
@@ -180,9 +189,27 @@ pub fn list(
     Ok(signed.text())
 }
 
-/// Writes the list for all `.hatpak` files in a directory. Any web server can have that.
-pub fn repository(directory: &Path, key: &Path, title: &str) -> Result<PathBuf> {
-    let private = keys::read_private(key)?;
+/// Hatpaks that people get from another place than the list.
+pub struct Elsewhere {
+    /// Where they are on this computer.
+    directory: PathBuf,
+    /// The address of that directory.
+    url: String,
+}
+
+/// From the two values of the option.
+pub fn elsewhere(values: &[String]) -> Option<Elsewhere> {
+    let [directory, url] = values else {
+        return None;
+    };
+    Some(Elsewhere {
+        directory: directory.into(),
+        url: url.clone(),
+    })
+}
+
+/// All `.hatpak` files in a directory.
+fn files(directory: &Path) -> Result<Vec<(String, Vec<u8>)>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(directory)? {
         let path = entry?.path();
@@ -191,8 +218,52 @@ pub fn repository(directory: &Path, key: &Path, title: &str) -> Result<PathBuf> 
             files.push((name.into_owned(), fs::read(&path)?));
         }
     }
-    let list = list(&files, &private, title, now_number()?)?;
+    Ok(files)
+}
+
+/// The list in a repository that is signed with this key, without the signature.
+fn old_list(path: &Path, key: &signed::Key) -> Result<String> {
+    if !path.exists() {
+        return Ok(String::new());
+    }
+    let problem = |why: &str| format!("{}: {why}. Remove it to start over", path.display());
+    let text = fs::read_to_string(path)?;
+    let signed = Signed::parse(&text).ok_or_else(|| problem("this isn't a list"))?;
+    if signed.key != *key {
+        return Err(problem("another key signed this list").into());
+    }
+    let statement = Statement::signed_by(key, signed::About::Repository, signed.statement)?;
+    if <[u8; 32]>::from(Sha256::digest(signed.rest)) != statement.hash {
+        return Err(problem("the list is damaged").into());
+    }
+    Ok(signed.rest.to_owned())
+}
+
+/// Writes the list for all `.hatpak` files in a directory. Any web server can have that. What
+/// the list already had from elsewhere stays in it.
+pub fn repository(
+    directory: &Path,
+    key: &Path,
+    title: &str,
+    elsewhere: Option<&Elsewhere>,
+) -> Result<PathBuf> {
+    let private = keys::read_private(key)?;
+    let mut files = files(directory)?;
+    if let Some(elsewhere) = elsewhere {
+        let url = elsewhere.url.trim_end_matches('/');
+        let more = self::files(&elsewhere.directory)?;
+        files.extend(
+            more.into_iter()
+                .map(|(name, file)| (format!("{url}/{name}"), file)),
+        );
+    }
     let path = directory.join(LIST);
+    let old = old_list(&path, &signed::public_key(&private))?;
+    let mut kept = List::parse(&old)
+        .ok_or("the old list makes no sense")?
+        .items;
+    kept.retain(Item::is_elsewhere);
+    let list = list(&files, &private, title, now_number()?, &kept)?;
     let new = path.with_extension("new");
     fs::File::create(&new)?.write_all(list.as_bytes())?;
     fs::rename(new, &path)?;
@@ -244,7 +315,10 @@ pub fn for_tests(fish: &[u8], snake: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     let new = make(&hop("2"), &PRIVATE, 2)?;
     let jump = make(&jump, &PRIVATE, 1)?;
     let good = vec![
-        ("hop-2.hatpak".to_owned(), new.clone()),
+        (
+            "https://example.com/releases/hop-2.hatpak".to_owned(),
+            new.clone(),
+        ),
         ("jump-1.hatpak".to_owned(), jump),
     ];
     // Someone else made these, who says that they belong to the good repository.
@@ -262,10 +336,15 @@ pub fn for_tests(fish: &[u8], snake: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
         ("programs", good, &PRIVATE, "Good programs"),
         ("bad", bad, &OTHER, "Bad programs"),
     ] {
-        let text = list(&files, private, title, 1)?;
+        let text = list(&files, private, title, 1, &[])?;
         all.push((format!("/{place}/{LIST}"), text.into_bytes()));
         for (name, contents) in files {
-            all.push((format!("/{place}/{name}"), contents));
+            // The address of that one leads to another server.
+            let path = match name.strip_prefix("https://example.com/releases") {
+                Some(name) => format!("/storage{name}"),
+                None => format!("/{place}/{name}"),
+            };
+            all.push((path, contents));
         }
     }
     Ok(all)
@@ -278,7 +357,7 @@ const TITLE: &str = "Programs for Minux";
 
 /// Fills a directory with our own programs, and signs the list. Those that are there already
 /// stay as they are, so a new one needs a new version.
-pub fn publish(directory: &Path, key: &Path) -> Result<PathBuf> {
+pub fn publish(directory: &Path, key: &Path, elsewhere: Option<&Elsewhere>) -> Result<PathBuf> {
     let private = keys::read_private(key)?;
     for program in programs::hatpaks() {
         let (name, version) = program?;
@@ -300,7 +379,7 @@ pub fn publish(directory: &Path, key: &Path) -> Result<PathBuf> {
         fs::write(&path, file)?;
         println!("{}", path.display());
     }
-    repository(directory, key, TITLE)
+    repository(directory, key, TITLE, elsewhere)
 }
 
 /// The last commit, if it's what gets built and everyone can get it.
@@ -369,13 +448,27 @@ mod tests {
             )
         };
         let old = file("/hop-1.hatpak");
-        let new = ("hop-2.hatpak".to_owned(), file("/programs/hop-2.hatpak").1);
-        let text = super::list(&[old, new], &[7; 32], "A", 1).unwrap();
+        let new = ("hop-2.hatpak".to_owned(), file("/storage/hop-2.hatpak").1);
+        let text = super::list(&[old.clone(), new.clone()], &[7; 32], "A", 1, &[]).unwrap();
         let rest = Signed::parse(&text).unwrap().rest;
         let list = List::parse(rest).unwrap();
         assert_eq!((list.items.len(), list.items[0].number), (1, 2));
+        // What isn't there now stays, unless there is a newer version.
+        let kept = [Item {
+            file: "https://example.com/hop.hatpak",
+            ..list.items[0]
+        }];
+        for (files, expected) in [
+            (vec![], kept[0].file),
+            (vec![old], kept[0].file),
+            (vec![new], "hop-2.hatpak"),
+        ] {
+            let text = super::list(&files, &[7; 32], "A", 1, &kept).unwrap();
+            let list = List::parse(Signed::parse(&text).unwrap().rest).unwrap();
+            assert_eq!((list.items.len(), list.items[0].file), (1, expected));
+        }
         for bad in ["/damaged.hatpak", "/bad/hop-3.hatpak"] {
-            assert!(super::list(&[file(bad)], &[7; 32], "A", 1).is_err());
+            assert!(super::list(&[file(bad)], &[7; 32], "A", 1, &[]).is_err());
         }
     }
 }

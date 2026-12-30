@@ -570,7 +570,15 @@ cargo xtask hatpak thing ~/programs.key         # makes thing-1.2.hatpak
 cargo xtask repository programs ~/programs.key "My programs"
 ```
 
-The last one writes the signed list `programs/programs` for all hatpaks in that directory. Upload the whole directory to any web server with HTTPS, with nothing to run there. [`hatpak-core`](user/hatpak/core/src/lib.rs) describes both formats. If you lose the key, nobody who has your programs can get updates for them.
+The last one writes the signed list `programs/programs` for all hatpaks in that directory. Upload the whole directory to any web server with HTTPS, with nothing to run there. [`hatpak-core`](user/hatpak/core/src/lib.rs) describes both formats. A `.hatpak` can also be on another server, for example when it's too large for the first one:
+
+```sh
+cargo xtask repository programs ~/programs.key "My programs" --elsewhere large https://github.com/me/programs/releases/download/large
+```
+
+That adds the hatpaks in the directory `large`, which you upload to that address. They stay in the list the next time, also without the option. `hatpak` follows redirects, but only to HTTPS, and checks the signature wherever a file comes from.
+
+If you lose the key, nobody who has your programs can get updates for them.
 
 #### Our own hatpaks
 
