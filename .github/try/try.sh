@@ -1,5 +1,4 @@
-cp --sparse=always target/images/test-kde-disk.img /tmp/vm/sys.img
-setsid bash .github/try/boot.sh &
+setsid bash .github/try/boot.sh </dev/null >/dev/null 2>&1 &
 vm() { python3 .github/try/vm.py "$@"; }
 sleep 45
 vm "shot 1" "dbl 58 50" "wait 12" "shot 2"
@@ -15,3 +14,4 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
   python3 -c "from PIL import Image; Image.open('/tmp/vm/$i.png').convert('RGB').save('/tmp/vm/$i.jpg', quality=55)"
   echo "PICTURE $i"; base64 -w 2000 /tmp/vm/$i.jpg; echo "END $i"
 done
+kill $(pgrep qemu-system)

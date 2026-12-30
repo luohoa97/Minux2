@@ -34,10 +34,17 @@ jobs:
           ls "target/prebuilt/$name"
       - env:
           MINUX_COMPILE: never
+        timeout-minutes: 15
         run: |
           cargo xtask test =kde-disk > /tmp/disk.log 2>&1 &
-          until grep -q Minux target/images/test-kde-disk.log 2>/dev/null; do sleep 0.2; done
+          test=$!
+          until grep -q Minux target/images/test-kde-disk.log 2>/dev/null; do
+            kill -0 $test 2>/dev/null || { tail -40 /tmp/disk.log; exit 1; }
+            sleep 0.2
+          done
           cp --sparse=always target/images/test-kde-disk.disk /tmp/vm/disk
-          wait || true
+          cp --sparse=always target/images/test-kde-disk.img /tmp/vm/sys.img
+          wait $test || true
           tail -5 /tmp/disk.log
-          bash .github/try/try.sh
+          df -h /tmp | tail -1
+          timeout 600 bash .github/try/try.sh
