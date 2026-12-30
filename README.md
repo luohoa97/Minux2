@@ -310,6 +310,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - Plasma's shell draws on the CPU, like everything here without `--gpu`.
 - The start menu and the panel start programs through the [launcher](#services), as LXQt's do. Dolphin can use your files. Plasma only gets `~/Desktop`, which it shows, and directories for its own settings in `~/.config/plasma`, `~/.cache/plasma` and `~/.local/plasma`.
 - KWin draws on the CPU too, into memory that the [screen's driver](#the-screen) shows, so its effects that need OpenGL are missing. Only Plasma may place itself at the edge of the screen, and see and control the windows of others. KWin also shows the permission question, in front of everything.
+- Dolphin's *Open Terminal Here* starts the terminal from `/etc/xdg/kdeglobals`, in that folder.
 - Dolphin can hand a file to the program for it, as LXQt's file manager does. But no program here opens files yet, because KDE's editor and viewers are still missing.
 - The desktops share `~/Desktop`. LXQt's icon for your home is a link there, so Plasma opens it in Dolphin without a question, and turns one from an older Minux into a link. Plasma shows the names that links have in them. A `.desktop` file that starts a program keeps its file name, and Plasma asks before it starts it.
 - *Delete* in Plasma and Dolphin moves files of your home to the trash in `~/.local/share/Trash`. Minux has no list of mounted disks, so there is no trash anywhere else.

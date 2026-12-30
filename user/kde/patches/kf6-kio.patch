@@ -47,26 +47,32 @@ index 6b6bf9c..2b14984 100644
  #else
  #define WITH_SHM 0
 diff --git a/src/gui/kprocessrunner.cpp b/src/gui/kprocessrunner.cpp
-index 97b6f0d..62e399f 100644
+index 97b6f0d..0124536 100644
 --- a/src/gui/kprocessrunner.cpp
 +++ b/src/gui/kprocessrunner.cpp
-@@ -30,6 +30,9 @@
+@@ -30,6 +30,10 @@
  #endif
  
  #ifdef WITH_QTDBUS
 +#ifdef __minux__
++#include <cerrno>
 +#include <minux/launcher.h>
 +#endif
  #include <QDBusConnection>
  #include <QDBusInterface>
  #include <QDBusReply>
-@@ -342,6 +345,33 @@ void KProcessRunner::init(const KService::Ptr &service, const QString &serviceEn
+@@ -342,6 +346,45 @@ void KProcessRunner::init(const KService::Ptr &service, const QString &serviceEn
  
  void ForkingProcessRunner::startProcess()
  {
 +#ifdef __minux__
 +    // The launcher starts it, with what it may have. This hands over one file with it, so there is
-+    // one window for each.
++    // one window for each. Without a file, the program starts in the directory, if there is one. For
++    // that, a terminal needs no argument. The home is where programs start anyway.
++    QString directory = m_process->workingDirectory();
++    if (QDir::cleanPath(directory) == QDir::homePath()) {
++        directory.clear();
++    }
 +    const QStringList words = m_process->program();
 +    const QByteArray program = QFileInfo(words.value(0)).fileName().toUtf8();
 +    bool hasFile = false;
@@ -76,12 +82,19 @@ index 97b6f0d..62e399f 100644
 +        if (QDir::cleanPath(word) == QDir::homePath()) {
 +            continue;
 +        }
-+        if (started && word.startsWith(QLatin1Char('/'))) {
++        if (started && word.startsWith(QLatin1Char('/')) && word != directory) {
 +            hasFile = true;
 +            started = launch_with_file(program.constData(), QFile::encodeName(word).constData()) == 0;
 +        }
 +    }
-+    if (hasFile ? started : launch(program.constData()) == 0) {
++    if (!hasFile) {
++        started = !directory.isEmpty() && launch_in_directory(program.constData(), QFile::encodeName(directory).constData()) == 0;
++        // A program that opens files of its directory starts without one.
++        if (!started && (directory.isEmpty() || errno == ENOTSUP)) {
++            started = launch(program.constData()) == 0;
++        }
++    }
++    if (started) {
 +        QTimer::singleShot(0, this, [this] {
 +            Q_EMIT processStarted(0);
 +            deleteLater();
@@ -94,7 +107,7 @@ index 97b6f0d..62e399f 100644
      connect(m_process.get(), &QProcess::finished, this, &ForkingProcessRunner::slotProcessExited);
      connect(m_process.get(), &QProcess::started, this, &ForkingProcessRunner::slotProcessStarted, Qt::QueuedConnection);
      connect(m_process.get(), &QProcess::errorOccurred, this, &ForkingProcessRunner::slotProcessError);
-@@ -350,6 +380,9 @@ void ForkingProcessRunner::startProcess()
+@@ -350,6 +393,9 @@ void ForkingProcessRunner::startProcess()
  
  bool ForkingProcessRunner::waitForStarted(int timeout)
  {
