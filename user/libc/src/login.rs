@@ -81,6 +81,22 @@ unsafe extern "C" fn minux_login_check(name: *const c_char, password: *const c_c
 }
 
 /// See `minux/login.h`.
+///
+/// # Safety
+/// `name` must be a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn minux_login_wait(name: *const c_char) -> i32 {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { CStr::from_ptr(name) };
+    let ask = || {
+        let name = Name::new(name.to_str().map_err(|_| Failure::NotFound)?);
+        let seconds = accounts()?.wait(name).map_err(|_| Failure::Broken)?;
+        Ok(seconds.try_into().unwrap_or(i32::MAX))
+    };
+    number(ask())
+}
+
+/// See `minux/login.h`.
 #[unsafe(no_mangle)]
 extern "C" fn minux_login_enter() -> i32 {
     number(accounts().and_then(|accounts| check(accounts.enter())))

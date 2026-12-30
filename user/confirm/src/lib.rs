@@ -154,7 +154,9 @@ pub fn explain(answer: Result<Answer, abi::Error>) -> Outcome {
         Ok(Answer::IsHere) => "you can't remove yourself",
         Ok(Answer::NotSaved) => "the disk doesn't take that, so nothing changed",
         Ok(Answer::NotConfirmed) => "nothing here can ask you whether you want that",
-        Ok(Answer::TooOften) => "too many wrong passwords. Try it again later",
+        Ok(Answer::TooOften) => {
+            "too many wrong passwords. Try it again in a few minutes, at most 15. If the TPM is locked, the recovery key still works"
+        }
         Ok(Answer::HomeStays) => "the user is gone, but some of their files are still there",
         Ok(Answer::NeedsPassword) => "your files are encrypted, so there must be a password",
         Ok(Answer::NeedsRecovery) => {

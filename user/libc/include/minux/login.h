@@ -20,6 +20,10 @@ int minux_login_user(int number, char *name, size_t size);
  * recovery key. */
 int minux_login_check(const char *name, const char *password);
 
+/* How many seconds this user has to wait until a password counts again. 0 also if only the TPM
+ * takes none: that allows one every 10 minutes, and the recovery key at any time. */
+int minux_login_wait(const char *name);
+
 /* Logs in the user whose password was right. Init ends the calling program then. */
 int minux_login_enter(void);
 

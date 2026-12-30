@@ -84,9 +84,10 @@ fn do_it(user: User, results: Text, problems: Text) -> Outcome {
 }
 
 fn show(accounts: Accounts, results: Text) -> Outcome {
-    let mut any = false;
+    let (mut any, mut has_tpm) = (false, false);
     for listed in accounts.list() {
         any = true;
+        has_tpm |= listed.flags & flags::HAS_TPM != 0;
         let has = |flag| listed.flags & flag != 0;
         let here = if has(flags::IS_HERE) { "*" } else { " " };
         let password = match has(flags::HAS_PASSWORD) {
@@ -99,15 +100,24 @@ fn show(accounts: Accounts, results: Text) -> Outcome {
             ""
         };
         let name = listed.user.name;
-        let encrypted = if has(flags::ENCRYPTED) {
-            ", encrypted home"
-        } else {
-            ""
+        let encrypted = match (has(flags::ENCRYPTED), has(flags::HAS_TPM)) {
+            (true, true) => ", encrypted home with the TPM",
+            (true, false) => ", encrypted home",
+            (false, _) => "",
         };
         let line = line!(
             "{here} {:MAX_NAME$} {password}{encrypted}{manages}\n",
             name.as_str()
         );
+        let _ = results.print(line.as_str().as_bytes());
+    }
+    if has_tpm && let Ok(Some([counted, most])) = accounts.tpm_count() {
+        let line = match counted < most {
+            true => line!("The TPM counted {counted} of {most} wrong passwords\n"),
+            false => line!(
+                "The TPM is locked after {counted} wrong passwords, and allows one try every 10 minutes\n"
+            ),
+        };
         let _ = results.print(line.as_str().as_bytes());
     }
     if any {

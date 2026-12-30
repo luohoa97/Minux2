@@ -80,6 +80,14 @@ pub const MAY_CHANGE_PROGRAMS: u64 = 10;
 /// is used up then.
 pub const SAID_YES: u64 = 11;
 
+/// Returns how many seconds the user with this name has to wait, because of too many wrong
+/// passwords, before one counts again. Usually that's 0.
+pub const WAIT: u64 = 12;
+
+/// Returns how many wrong passwords the TPM has counted, and with how many it takes none for a
+/// while. The answer is [`Answer::Unknown`] if there is no TPM, or it doesn't say.
+pub const TPM_COUNT: u64 = 13;
+
 /// The others are for the user who is logged in. This ends their programs.
 pub const LOG_OUT: u64 = 16;
 /// Changes their own password. An empty one means none. If that made a recovery key for the home,
@@ -102,6 +110,8 @@ pub mod flags {
     pub const WITH_HOME: u64 = 1 << 3;
     /// The home is encrypted with the password.
     pub const ENCRYPTED: u64 = 1 << 4;
+    /// The TPM has a part of the key for the home, and counts wrong passwords too.
+    pub const HAS_TPM: u64 = 1 << 5;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,7 +137,7 @@ pub enum Answer {
     HomeStays,
     /// The user has to say yes to this [`Action`] first, in the prompt.
     NotConfirmed,
-    /// Too many wrong passwords. The next try only counts after a while.
+    /// Too many wrong passwords. The next try only counts after a while, see [`WAIT`].
     TooOften,
     /// The home is encrypted, so there must be a password.
     NeedsPassword,

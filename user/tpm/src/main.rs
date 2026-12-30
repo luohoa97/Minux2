@@ -18,7 +18,7 @@ use core::{
 use rt::{
     Log, Message, random, reply,
     service::{self, CALLS, EXTRAS},
-    tpm::{ANSWER, Answer, FORGET, GET, IS_THERE, KEEP, SECRET, bytes, words},
+    tpm::{ANSWER, Answer, FORGET, GET, IS_THERE, KEEP, SECRET, WRONG, bytes, words},
 };
 use tpm_core::{Problem, Secret};
 use zeroize::Zeroize;
@@ -110,6 +110,8 @@ impl Service {
         let result = match (&mut self.chip, message.label) {
             (None, _) => return (Answer::NoTpm, NOTHING),
             (Some(_), IS_THERE) => Ok(NOTHING),
+            (Some(chip), WRONG) => tpm_core::wrong_answers(chip)
+                .map(|(counted, most)| [counted.into(), most.into(), 0, 0]),
             (Some(chip), KEEP) => {
                 let mut random = |to: &mut [u8]| random::fill(to).map_err(|_| Problem::NotRandom);
                 tpm_core::keep(chip, &self.answer, &self.secret, &mut random)

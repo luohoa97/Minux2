@@ -170,7 +170,9 @@ fn slows_down_guessing() {
         attempts.was_wrong(bob, 1000);
     }
     assert!(!attempts.may_try(bob, 30_999));
+    assert_eq!(attempts.left(bob, 30_999), 1);
     assert!(attempts.may_try(eve, 1000));
+    assert_eq!(attempts.left(eve, 1000), 0);
     assert!(attempts.may_try(bob, 31_000));
     // From then on, each try has its own wait, up to the longest.
     attempts.was_wrong(bob, 31_000);
@@ -183,6 +185,39 @@ fn slows_down_guessing() {
     assert!(attempts.may_try(bob, 1_000_000));
     attempts.forget(bob);
     assert!(attempts.may_try(bob, 0));
+}
+
+#[test]
+fn a_restart_does_not_end_the_wait() {
+    let (bob, eve) = (Name::new("bob"), Name::new("eve"));
+    let mut attempts = Attempts::default();
+    assert_eq!(attempts.write(), "");
+    for _ in 0..6 {
+        attempts.was_wrong(bob, 500_000);
+    }
+    attempts.was_wrong(eve, 500_000);
+    assert_eq!(attempts.write(), "bob 6\neve 1\n");
+
+    // The clock starts over, and so does the wait of a minute.
+    let mut attempts = Attempts::read(&attempts.write(), 2000).unwrap();
+    assert!(!attempts.may_try(bob, 61_999));
+    assert!(attempts.may_try(bob, 62_000));
+    assert!(attempts.may_try(eve, 2000));
+    // The next wait is longer, as if nothing happened.
+    attempts.was_wrong(bob, 62_000);
+    assert!(!attempts.may_try(bob, 181_999));
+    assert!(attempts.may_try(bob, 182_000));
+
+    assert!(attempts.forget(bob));
+    assert!(!attempts.forget(bob));
+    assert_eq!(attempts.write(), "eve 1\n");
+
+    // Nobody ever waits longer than 15 minutes.
+    let most = Attempts::read("bob 4294967295\n", 0).unwrap();
+    assert!(most.may_try(bob, 900_000));
+    for bad in ["bob", "bob x", "bob -1", "Bob 1", " 1", "bob 1 2", "\n"] {
+        assert!(Attempts::read(bad, 0).is_none(), "{bad}");
+    }
 }
 
 #[test]
