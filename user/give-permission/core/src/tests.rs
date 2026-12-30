@@ -152,7 +152,7 @@ fn lists_answers() {
 
 #[test]
 fn asks_about_actions() {
-    let action = |what, flags| Action {
+    let action = |what, flags| Action::User {
         name: Name::new("bob"),
         what,
         flags,

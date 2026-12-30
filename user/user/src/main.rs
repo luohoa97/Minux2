@@ -143,7 +143,7 @@ fn add(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
     let _ = problems.print(ENCRYPTS.as_bytes());
     let password = new_password(problems)?;
     let what = ADD;
-    with_yes(Action { name, what, flags }, || {
+    with_yes(Action::User { name, what, flags }, || {
         let (answer, recovery) = accounts.add(name, password.bytes(), flags)?;
         show_recovery(recovery, problems);
         Ok(answer)
@@ -164,7 +164,7 @@ fn show_recovery(recovery: Option<Recovery>, problems: Text) {
 
 fn remove(accounts: Accounts, name: Name, flags: u64) -> Outcome {
     let what = REMOVE;
-    with_yes(Action { name, what, flags }, || {
+    with_yes(Action::User { name, what, flags }, || {
         accounts.remove(name, flags)
     })
 }

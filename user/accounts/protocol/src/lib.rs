@@ -34,6 +34,10 @@ pub const LOGS_OUT: u64 = 1 << 62 | 4;
 /// nothing else.
 pub const SESSION: u64 = 1 << 62 | 5;
 
+/// That of the service with the programs for everyone. It can only ask [`MAY_CHANGE_PROGRAMS`]
+/// and [`SAID_YES`].
+pub const PROGRAMS: u64 = 1 << 62 | 6;
+
 /// Adds to a password. The words are up to 32 bytes, the label's upper half says how many,
 /// and [`NEW`] may be set too.
 pub const PIECE: u64 = 1;
@@ -68,6 +72,13 @@ pub const TO_LOG_OUT: u64 = 8;
 /// Only for [`SESSION`]: returns the [`User`] who is logged in, with a number in the last word
 /// that is another one after each login. The answer is [`Answer::Unknown`] if nobody is.
 pub const HERE: u64 = 9;
+
+/// Only for [`PROGRAMS`]: whether the user who is logged in manages this computer, and so may
+/// change which programs everyone has.
+pub const MAY_CHANGE_PROGRAMS: u64 = 10;
+/// Only for [`PROGRAMS`]: the same, and whether they just said yes to this [`Action`]. That yes
+/// is used up then.
+pub const SAID_YES: u64 = 11;
 
 /// The others are for the user who is logged in. This ends their programs.
 pub const LOG_OUT: u64 = 16;
@@ -242,28 +253,95 @@ impl Name {
 /// Something that a program may only do right after the user said yes, because it can't be
 /// undone or gives away files or power.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Action {
-    pub name: Name,
-    /// [`ADD`] or [`REMOVE`].
-    pub what: u64,
-    pub flags: u64,
+pub enum Action {
+    User {
+        name: Name,
+        /// [`ADD`] or [`REMOVE`].
+        what: u64,
+        flags: u64,
+    },
+    /// Installs a program for everyone, or removes it.
+    Program { name: ProgramName, installs: bool },
+}
+
+/// In the last word of an [`Action`]: it's about a program. The words are its name then, which is
+/// ASCII, so the first bit of each byte is free.
+const PROGRAM: u64 = 1 << 63;
+/// The same: it goes away.
+const GOES: u64 = 1 << 55;
+
+/// The name of a program from a `.hatpak`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProgramName([u8; 32]);
+
+impl ProgramName {
+    /// Nothing if no program can be called that.
+    pub fn new(name: &str) -> Option<Self> {
+        let is_plain = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+        let is_fine = name.bytes().next().is_some_and(is_plain)
+            && name.bytes().all(|c| is_plain(c) || b"-.".contains(&c));
+        let mut bytes = [0; 32];
+        bytes
+            .get_mut(..name.len())?
+            .copy_from_slice(name.as_bytes());
+        is_fine.then_some(Self(bytes))
+    }
+
+    pub fn as_str(&self) -> &str {
+        let end = self.0.iter().position(|byte| *byte == 0);
+        str::from_utf8(&self.0[..end.unwrap_or(self.0.len())]).unwrap_or("")
+    }
+
+    pub fn words(self) -> [u64; 4] {
+        let bytes = self.0.as_chunks().0;
+        core::array::from_fn(|i| u64::from_le_bytes(bytes[i]))
+    }
+
+    pub fn from_words(words: [u64; 4]) -> Option<Self> {
+        let mut bytes = [0; 32];
+        for (to, word) in bytes.as_chunks_mut().0.iter_mut().zip(words) {
+            *to = word.to_le_bytes();
+        }
+        // Nothing may come after the first zero.
+        let name = Self::new(Self(bytes).as_str())?;
+        (name.0 == bytes).then_some(name)
+    }
 }
 
 impl Action {
     /// Whether the user has to say yes.
     pub fn is_dangerous(&self) -> bool {
-        self.what != ADD || self.flags & (flags::MANAGES | flags::WITH_HOME) != 0
+        match self {
+            Self::User { what, flags, .. } => {
+                *what != ADD || flags & (flags::MANAGES | flags::WITH_HOME) != 0
+            }
+            Self::Program { .. } => true,
+        }
     }
 
     pub fn words(self) -> [u64; 4] {
-        let [a, b] = self.name.words();
-        [a, b, self.what, self.flags]
+        match self {
+            Self::User { name, what, flags } => {
+                let [a, b] = name.words();
+                [a, b, what, flags]
+            }
+            Self::Program { name, installs } => {
+                let [a, b, c, d] = name.words();
+                [a, b, c, d | PROGRAM | if installs { 0 } else { GOES }]
+            }
+        }
     }
 
     pub fn from_words(words: [u64; 4]) -> Option<Self> {
+        let [a, b, c, d] = words;
+        if d & PROGRAM != 0 {
+            let name = ProgramName::from_words([a, b, c, d & !(PROGRAM | GOES)])?;
+            let installs = d & GOES == 0;
+            return Some(Self::Program { name, installs });
+        }
         let name = Name::from_words(words);
         let is_known = matches!(words[2], ADD | REMOVE) && Name::is_fine(name.as_str());
-        is_known.then_some(Self {
+        is_known.then_some(Self::User {
             name,
             what: words[2],
             flags: words[3],

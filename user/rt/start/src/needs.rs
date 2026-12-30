@@ -114,6 +114,9 @@ pub struct Needs<'a> {
     pub accounts: bool,
     /// `system`: asking for another version of the system, which only comes if it's signed.
     pub system: bool,
+    /// `hatpaks`: asking for programs for everyone. The service for that decides whether this user
+    /// may.
+    pub hatpaks: bool,
     /// `log-out`: only logging out, and nothing else of `accounts`.
     pub log_out: bool,
     /// `permissions`: seeing what the user let downloaded programs do, and forgetting it.
@@ -190,6 +193,7 @@ impl<'a> Needs<'a> {
             power: false,
             accounts: false,
             system: false,
+            hatpaks: false,
             log_out: false,
             permissions: false,
             confirm: false,
@@ -250,6 +254,7 @@ impl<'a> Needs<'a> {
             ("power", "") => self.power = true,
             ("accounts", "") => self.accounts = true,
             ("system", "") => self.system = true,
+            ("hatpaks", "") => self.hatpaks = true,
             ("log-out", "") => self.log_out = true,
             ("permissions", "") => self.permissions = true,
             ("confirm", "") => self.confirm = true,
@@ -362,6 +367,7 @@ impl<'a> Needs<'a> {
             power: false,
             accounts: false,
             system: false,
+            hatpaks: false,
             log_out: false,
             permissions: false,
             confirm: false,

@@ -115,6 +115,17 @@ impl Accounts {
         self.ask_with(password, &[], CONFIRM, action.words())
     }
 
+    /// Whether the user may change the programs for everyone. Only for [`PROGRAMS`], and so is
+    /// the next one.
+    pub fn may_change_programs(self) -> Result<Answer, Error> {
+        self.ask(MAY_CHANGE_PROGRAMS, [0; 4])
+    }
+
+    /// The same, and whether they just said yes to this. That works once.
+    pub fn said_yes(self, action: Action) -> Result<Answer, Error> {
+        self.ask(SAID_YES, action.words())
+    }
+
     pub fn enter(self) -> Result<Answer, Error> {
         self.ask(ENTER, [0; 4])
     }

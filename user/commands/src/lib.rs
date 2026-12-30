@@ -102,9 +102,15 @@ pub struct Hatpak<'a> {
 pub enum HatpakAction<'a> {
     /// Install a program, after a question.
     Install {
-        /// Don't ask.
+        /// Don't ask. That's only for yourself, unless --system is there too.
         #[arg(short, long)]
         yes: bool,
+        /// Only for yourself.
+        #[arg(long)]
+        user: bool,
+        /// For everyone who uses this computer. The system asks you first.
+        #[arg(long)]
+        system: bool,
         /// A .hatpak file, its https:// address, a program from your repositories, or one of
         /// those repositories.
         #[arg(value_name = "FILE|ADDRESS|PROGRAM|REPOSITORY")]
@@ -128,6 +134,12 @@ pub enum HatpakAction<'a> {
     },
     /// Remove programs. What they saved in ~/Programs stays.
     Remove {
+        /// Only your own.
+        #[arg(long)]
+        user: bool,
+        /// Only those for everyone. The system asks you first.
+        #[arg(long)]
+        system: bool,
         /// Which ones.
         #[arg(value_name = "NAME", num_args = 1..)]
         names: getargs_derive::Values<&'a str, 64>,

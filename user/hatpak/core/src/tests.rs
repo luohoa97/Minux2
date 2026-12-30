@@ -244,3 +244,14 @@ fn reads_the_first_repositories() {
     assert_eq!(ours.len(), 1);
     assert_eq!(ours[0].name, "hatpak");
 }
+
+#[test]
+fn reads_the_first_programs() {
+    let text = "# one two\n\none two\n  a   b.c \none\none two three\nOne two\n";
+    assert_eq!(first(text), [("one", "two"), ("a", "b.c")]);
+    // What comes with the system is from a repository that it has.
+    let ours = first(include_str!("../../../../image/etc/hatpak/first"));
+    let remotes = defaults(include_str!("../../../../image/etc/hatpak/remotes"));
+    assert_eq!(ours, [("hatpak", "chromium")]);
+    assert_eq!(remotes[0].name, ours[0].0);
+}

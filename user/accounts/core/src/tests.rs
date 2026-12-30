@@ -187,7 +187,7 @@ fn slows_down_guessing() {
 
 #[test]
 fn knows_what_is_dangerous() {
-    let action = |what, flags| Action {
+    let action = |what, flags| Action::User {
         name: Name::new("bob"),
         what,
         flags,

@@ -554,7 +554,7 @@ pub fn grant(
         length += part.len();
     }
     let (words, _) = bytes.as_chunks::<8>();
-    let makes = rights & rights::WRITE != 0 || path.starts_with(HOMES);
+    let makes = rights & rights::WRITE != 0 || path.starts_with(HOMES) || path.starts_with(STATE);
     let missing = if makes { MAKE } else { 0 };
     let request = Message {
         label: GRANT | u64::from(rights) << 32 | missing,
@@ -567,6 +567,10 @@ pub fn grant(
     let reply = root.call_with_for(request, extra, limit)?;
     Ok(reply.capability.filter(|_| reply.message.label == OK))
 }
+
+/// Where services keep what they know. Like a home, a directory in there gets made for whoever
+/// is there first, also if they may only read it.
+const STATE: &str = "/var/lib/";
 
 /// Makes sure that everything written so far stays on the disk, with the [`ROOT`]
 /// capability. Nobody can change anything afterwards, so it's for the very end. Returns

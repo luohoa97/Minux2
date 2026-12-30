@@ -690,6 +690,19 @@ hatpak remote list
 hatpak remote remove games                      # once nothing from there is installed
 ```
 
+If more than one repository has a program, `install` asks which one you mean. Then it asks who should have it:
+
+```
+Who should have chess?
+
+   1) just you
+   2) everyone
+
+Which one (0 to abort)? [0-2] [1]:
+```
+
+`--user` and `--system` answer that in advance, also for `remove`. Only someone who [manages the computer](#users) can choose everyone, and the system asks them once more, as for removing a user. Others aren't asked, and get it for themselves.
+
 Which ones are there from the start is in `/etc/hatpak/remotes`, with their keys, and a distro can have its own file. `hatpak remote remove` works for those too, only for you, and they stay away after an update of the system.
 
 Tab in fish completes the names of programs too. It uses the lists that `find`, `install` and `update` got last, so it doesn't wait for the internet, except for up to three seconds the first time.
@@ -703,8 +716,11 @@ One that came with a program is called like the end of its address. `hatpak remo
 - The first key is taken on trust, like the first time with SSH: `install` can't know if the address you were given is the right one.
 - A repository only updates programs with its own key, and it can't go back to an older list than you have seen.
 - A program can't have the name of one in `/usr/bin`, and fish looks there first.
-- Everything is in `~/.local/hatpak`, only for you. No downloaded program can get at that, not even by asking.
-- `hatpak update` only runs when you type it. The menu entry only has a name, a comment, categories, the types of files that it opens and a PNG icon from the hatpak. What it starts is always that program.
+- Your own are in `~/.local/hatpak`. No downloaded program can get at that, not even by asking.
+- Those for everyone are in `/var/lib/hatpak`, once for all users. Only the service `hatpaks` can write there, and it only takes programs from the repositories in `/etc/hatpak/remotes`. Such a program gets no more than your own: it asks each user, and keeps what it saves with each of them. If you have your own copy too, yours starts.
+- What is in `/etc/hatpak/first` installs itself for everyone, once someone is logged in and there is internet. Each line has a repository and a program. Nothing waits for that. If you remove one, it stays away. A distro can have its own file, also an empty one.
+- The service also updates what everyone has, soon after a login and then every six hours. The version before stays until the next login, so a running program keeps its files. Your own only get updates when you type `hatpak update`.
+- The menu entry only has a name, a comment, categories, the types of files that it opens and a PNG icon from the hatpak. What it starts is always that program.
 - You can open a file with an installed program by a double click. It gets that one file, to change it only if its needs have an `arguments` line that says so. It opens the types that nothing else does, until you choose it for more in *File Associations*. Paths that you type after its name in a shell are only text to it.
 
 To make one, build the program [for Minux](#programs-in-c) and put it into a directory:
