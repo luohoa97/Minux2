@@ -35,7 +35,7 @@ use rt::{
 };
 use service_list::{
     ACCOUNTS, BUS, COMPOSITOR, Extra, FILES, Keep, MAX_EXTRAS, MAX_OPENERS, MAX_SERVICES, MEMORY,
-    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Set, Storage, UPDATES, When, are_partners,
+    NETWORK, PERMISSIONS, PICKER, SOUND, Service, Set, Storage, TPM, UPDATES, When, are_partners,
     can_start_again, check, client_badge, in_home, needing,
 };
 use virtio::LOCATION;
@@ -143,6 +143,8 @@ struct Init {
     power: Option<acpi::Power>,
     /// The files loaded with the kernel.
     files: Files,
+    /// Which page has the registers of the TPM, if there is one.
+    tpm: Option<u64>,
     /// The device of each service that drives one.
     devices: [Option<Found>; MAX_SERVICES],
     /// What everyone who may see it can read about the services.
@@ -503,6 +505,7 @@ impl Init {
             calls: make(memory, kind::ENDPOINT)?,
             // Before any program gets loaded.
             power: power::find(),
+            tpm: power::find_tpm(),
             files,
             devices,
             list,
@@ -1273,6 +1276,10 @@ impl Init {
                 ),
                 None => (copy(init::LOG, rights::GRANT, 0)?, 0),
             },
+            Extra::Tpm => match self.tpm {
+                Some(page) => (narrow(init::REGISTERS, page, page)?, read_write),
+                None => (copy(init::LOG, rights::GRANT, 0)?, 0),
+            },
             Extra::Dma => (copy(init::DMA, rights::ALL, 0)?, rights::READ),
             Extra::Services => (
                 copy(self.list_frame, rights::ALL, 0)?,
@@ -1400,6 +1407,16 @@ impl Init {
             Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
             Extra::Calls(name) if name == services::SCREEN_DRIVER.name => shell::SCREEN,
             Extra::Calls(UPDATES) => shell::SYSTEM,
+            Extra::Calls(TPM) => shell::TPM,
+            Extra::Tpm => {
+                let Some(number) = self.tpm else {
+                    return Ok(Ok(()));
+                };
+                let mut text = Text::EMPTY;
+                let written = write!(text, "{number}").map_err(|_| Full);
+                let name = rt::tpm::REGISTERS_PAGE;
+                return Ok(written.and_then(|()| page.variable(name, text.as_str())));
+            }
             Extra::Virtio(..) => {
                 let Some(Found { location, .. }) = self.devices[i] else {
                     return Ok(Ok(()));

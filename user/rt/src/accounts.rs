@@ -81,14 +81,26 @@ impl Accounts {
         label: u64,
         words: [u64; 4],
     ) -> Result<Answer, Error> {
+        Ok(self.ask_for_more(old, new, label, words)?.0)
+    }
+
+    /// The same if there can be a recovery key in the answer.
+    fn ask_for_more(
+        self,
+        old: &[u8],
+        new: &[u8],
+        label: u64,
+        words: [u64; 4],
+    ) -> Result<(Answer, Option<Recovery>), Error> {
         self.ask(FORGET, [0; 4])?;
         for (password, which) in [(old, 0), (new, NEW)] {
             let answer = self.send(password, which)?;
             if answer != Answer::Done {
-                return Ok(answer);
+                return Ok((answer, None));
             }
         }
-        self.ask(label, words)
+        let reply = self.0.call(Message { label, words })?;
+        Ok((Answer::new(reply.label), Recovery::from_words(reply.words)))
     }
 
     /// Takes a moment, because it has to be slow for those who guess.
@@ -125,13 +137,20 @@ impl Accounts {
         reply.capability.ok_or(Error::MissingRight)
     }
 
-    pub fn set_password(self, old: &[u8], new: &[u8]) -> Result<Answer, Error> {
-        self.ask_with(old, new, SET_PASSWORD, [0; 4])
+    /// The user has to see the recovery key if there is one, because nobody ever shows it again.
+    pub fn set_password(self, old: &[u8], new: &[u8]) -> Result<(Answer, Option<Recovery>), Error> {
+        self.ask_for_more(old, new, SET_PASSWORD, [0; 4])
     }
 
-    pub fn add(self, name: Name, password: &[u8], flags: u64) -> Result<Answer, Error> {
+    /// As with [`set_password`](Self::set_password), there can be a recovery key.
+    pub fn add(
+        self,
+        name: Name,
+        password: &[u8],
+        flags: u64,
+    ) -> Result<(Answer, Option<Recovery>), Error> {
         let [a, b] = name.words();
-        self.ask_with(&[], password, ADD, [a, b, flags, 0])
+        self.ask_for_more(&[], password, ADD, [a, b, flags, 0])
     }
 
     pub fn remove(self, name: Name, flags: u64) -> Result<Answer, Error> {

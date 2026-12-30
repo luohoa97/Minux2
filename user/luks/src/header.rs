@@ -4,7 +4,7 @@
 //! written one after the other, so one of them is whole at any time.
 
 use crate::{
-    CONTENTS, Key, Problem, Random, Storage,
+    CONTENTS, Key, Problem, Random, Storage, keeper,
     sectors::{BLOCK, KEY},
     slot::{AREA, decode, encode, get_number},
 };
@@ -225,6 +225,64 @@ impl Header {
             list.push(name.into());
         }
         Ok(())
+    }
+
+    /// A name that no key slot has.
+    pub fn free_name(&self) -> Result<String, Problem> {
+        let slots = self.objects("keyslots")?;
+        // The format has no more than 32.
+        let mut names = (0..32).map(|i: u32| i.to_string());
+        names
+            .find(|name| !slots.contains_key(name))
+            .ok_or(Problem::NoSlot)
+    }
+
+    /// What says how to use this key slot, if it isn't only a password.
+    pub fn token(&self, slot: &str) -> Result<Option<&Value>, Problem> {
+        let mut tokens = self.objects("tokens")?.values();
+        Ok(tokens.find(|token| {
+            let slots = token["keyslots"].as_array();
+            keeper::is_ours(token) && slots.is_some_and(|all| all.iter().any(|name| name == slot))
+        }))
+    }
+
+    /// Adds or replaces the token of a key slot.
+    pub fn set_token(&mut self, slot: &str, token: Value) -> Result<(), Problem> {
+        self.remove_token(slot)?;
+        let tokens = self.json["tokens"].as_object_mut();
+        let tokens = tokens.ok_or(Problem::Damaged)?;
+        let mut names = (0..32).map(|i: u32| i.to_string());
+        let name = names.find(|name| !tokens.contains_key(name));
+        tokens.insert(name.ok_or(Problem::NoSlot)?, token);
+        Ok(())
+    }
+
+    pub fn remove_token(&mut self, slot: &str) -> Result<(), Problem> {
+        let tokens = self.json["tokens"].as_object_mut();
+        tokens.ok_or(Problem::Damaged)?.retain(|_, token| {
+            !(keeper::is_ours(token)
+                && token["keyslots"]
+                    .as_array()
+                    .is_some_and(|all| all.iter().any(|name| name == slot)))
+        });
+        Ok(())
+    }
+
+    /// The key slot whose token is like that.
+    fn slot_with(&self, is_it: fn(&Value) -> bool) -> Result<Option<String>, Problem> {
+        let mut slots = self.objects("keyslots")?.keys();
+        let found = slots.find(|name| self.token(name).is_ok_and(|token| token.is_some_and(is_it)));
+        Ok(found.cloned())
+    }
+
+    /// The key slot for the recovery password.
+    pub fn recovery(&self) -> Result<Option<String>, Problem> {
+        self.slot_with(keeper::is_recovery)
+    }
+
+    /// The key slot that needs a keeper.
+    pub fn kept(&self) -> Result<Option<String>, Problem> {
+        self.slot_with(keeper::is_kept)
     }
 
     /// The part of the container that is for key slots.

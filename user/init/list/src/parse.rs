@@ -426,6 +426,7 @@ fn read_line<'a>(
                 "sessions" => Extra::Sessions,
                 "home-key" => Extra::HomeKey,
                 "virtio-interrupt" => Extra::VirtioInterrupt,
+                "tpm" => Extra::Tpm,
                 "dma" => Extra::Dma,
                 "pool" => Extra::Pool,
                 "all-memory" => Extra::AllMemory,
