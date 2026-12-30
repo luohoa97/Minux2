@@ -27,7 +27,8 @@ impl Record {
     }
 
     /// What the user said about this. A yes to a directory is one to everything in it, and
-    /// counts more than what they said about a part of it before.
+    /// counts more than what they said about a part of it before. One to only reading it is none
+    /// to changing it.
     pub fn answer(&self, want: &str) -> Option<bool> {
         if self.allowed().any(|allowed| covers(allowed, want)) {
             return Some(true);
@@ -83,10 +84,21 @@ impl Record {
 fn covers(one: &str, other: &str) -> bool {
     let inside = with_want(one, |one| {
         with_want(other, |other| match (one, other) {
-            (Want::Directory(""), Want::Directory(_)) => true,
-            (Want::Directory(one), Want::Directory(other)) => {
+            (
+                Want::Directory {
+                    path: one,
+                    only_read,
+                },
+                Want::Directory {
+                    path: other,
+                    only_read: other_only_reads,
+                },
+            ) => {
                 let rest = other.strip_prefix(one);
-                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                let is_inside = one.is_empty()
+                    || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+                // Who may only look hasn't been allowed to change anything.
+                is_inside && (!only_read || other_only_reads)
             }
             (one, other) => one == other,
         })

@@ -16,7 +16,7 @@
 
 use crate::{
     Local,
-    descriptors::{self, MAX_DESCRIPTORS, Open, ServedFile, What},
+    descriptors::{self, Open, ServedFile, What},
     downloads::{self, Hatpak, Identity},
     events::wait,
     files::{self, Failure, Kind, Name},
@@ -699,7 +699,7 @@ fn offer_wants(
                 let grant = own.and_then(|own| gpu3d::for_download(Endpoint(own)).ok());
                 (wants::GPU.into(), grant)
             }
-            Want::Directory(path) => match share_own(path, false) {
+            Want::Directory { path, only_read } => match share_own(path, only_read) {
                 Some((path, grant)) => (path, Some(grant.0)),
                 None => continue,
             },
@@ -2525,7 +2525,7 @@ unsafe extern "C" fn posix_spawn_file_actions_destroy(actions: *mut Actions) -> 
 unsafe fn add_action(actions: *mut Actions, numbers: &[i32], action: Action) -> i32 {
     if numbers
         .iter()
-        .any(|n| !(0..MAX_DESCRIPTORS as i32).contains(n))
+        .any(|n| !(0..descriptors::limit() as i32).contains(n))
     {
         return EBADF;
     }
