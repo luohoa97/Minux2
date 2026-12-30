@@ -69,3 +69,37 @@ index 12b7de2..5a261ed 100644
  
  #include <QApplication>
  #include <QDBusConnection>
+diff --git a/qt6/src/platformtheme/kiodelegate.cpp b/qt6/src/platformtheme/kiodelegate.cpp
+--- a/qt6/src/platformtheme/kiodelegate.cpp
++++ b/qt6/src/platformtheme/kiodelegate.cpp
+@@ -10,6 +10,14 @@
+ 
+ namespace
+ {
++#ifdef __minux__
++// Without a list, KIO shows its own window. The other one is in the portal, which isn't here, and
++// then a file that no program opens does nothing.
++QList<QObject *> makeOpenWithHandlerInterface(QWidget *)
++{
++    return {};
++}
++#else
+ KIO::OpenWithHandlerInterface *makeOpenWithHandlerInterface(QWidget *window)
+ {
+     // Ownership of these transfers to the caller. The caller is expected to eventually pass them into a KJob where the
+@@ -19,10 +27,15 @@
+     }
+     return new KIOOpenWith(window, nullptr);
+ }
++#endif
+ } // namespace
+ 
+ KIOUiDelegate::KIOUiDelegate(KJobUiDelegate::Flags flags, QWidget *window)
++#ifdef __minux__
++    : KIO::JobUiDelegate(flags, window, makeOpenWithHandlerInterface(window))
++#else
+     : KIO::JobUiDelegate(flags, window, {makeOpenWithHandlerInterface(window)})
++#endif
+ {
+ }
+ 

@@ -88,3 +88,190 @@ index 0000000..4a081ec
 +void KX11Extras::connectNotify(const QMetaMethod &signal) { QObject::connectNotify(signal); }
 +
 +#include "moc_kx11extras.cpp"
+diff --git a/src/platforms/wayland/plugin.cpp b/src/platforms/wayland/plugin.cpp
+index 14fa7de..a23ef70 100644
+--- a/src/platforms/wayland/plugin.cpp
++++ b/src/platforms/wayland/plugin.cpp
+@@ -24,7 +24,7 @@ KWindowEffectsPrivate *KWaylandPlugin::createEffects()
+ 
+ KWindowSystemPrivate *KWaylandPlugin::createWindowSystem()
+ {
+-    return new WindowSystem();
++    return new WaylandWindowSystem();
+ }
+ 
+ KWindowShadowTilePrivate *KWaylandPlugin::createWindowShadowTile()
+diff --git a/src/platforms/wayland/windowsystem.cpp b/src/platforms/wayland/windowsystem.cpp
+index ed4bd76..38ca00d 100644
+--- a/src/platforms/wayland/windowsystem.cpp
++++ b/src/platforms/wayland/windowsystem.cpp
+@@ -52,17 +52,17 @@ public:
+     bool showingDesktop = false;
+ };
+ 
+-WindowSystem::WindowSystem()
++WaylandWindowSystem::WaylandWindowSystem()
+ {
+     m_windowManagement = new WindowManagement;
+ }
+ 
+-WindowSystem::~WindowSystem()
++WaylandWindowSystem::~WaylandWindowSystem()
+ {
+     delete m_windowManagement;
+ }
+ 
+-void WindowSystem::activateWindow(QWindow *win, long int time)
++void WaylandWindowSystem::activateWindow(QWindow *win, long int time)
+ {
+     Q_UNUSED(time);
+     auto s = surfaceForWindow(win);
+@@ -77,7 +77,7 @@ void WindowSystem::activateWindow(QWindow *win, long int time)
+ }
+ 
+ #if KWINDOWSYSTEM_BUILD_DEPRECATED_SINCE(6, 19)
+-void WindowSystem::requestToken(QWindow *window, uint32_t serial, const QString &app_id)
++void WaylandWindowSystem::requestToken(QWindow *window, uint32_t serial, const QString &app_id)
+ {
+     if (window) {
+         window->create();
+@@ -102,12 +102,12 @@ void WindowSystem::requestToken(QWindow *window, uint32_t serial, const QString
+ }
+ #endif
+ 
+-void WindowSystem::setCurrentToken(const QString &token)
++void WaylandWindowSystem::setCurrentToken(const QString &token)
+ {
+     qputenv(c_xdgActivationTokenEnv, token.toUtf8());
+ }
+ 
+-quint32 WindowSystem::lastInputSerial(QWindow *window)
++quint32 WaylandWindowSystem::lastInputSerial(QWindow *window)
+ {
+     Q_UNUSED(window)
+     if (auto waylandApp = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
+@@ -116,7 +116,7 @@ quint32 WindowSystem::lastInputSerial(QWindow *window)
+     return 0;
+ }
+ 
+-void WindowSystem::setShowingDesktop(bool showing)
++void WaylandWindowSystem::setShowingDesktop(bool showing)
+ {
+     if (!m_windowManagement->isActive()) {
+         return;
+@@ -124,7 +124,7 @@ void WindowSystem::setShowingDesktop(bool showing)
+     m_windowManagement->show_desktop(showing ? WindowManagement::show_desktop_enabled : WindowManagement::show_desktop_disabled);
+ }
+ 
+-bool WindowSystem::showingDesktop()
++bool WaylandWindowSystem::showingDesktop()
+ {
+     if (!m_windowManagement->isActive()) {
+         return false;
+@@ -133,7 +133,7 @@ bool WindowSystem::showingDesktop()
+ }
+ 
+ #if KWINDOWSYSTEM_BUILD_DEPRECATED_SINCE(6, 28)
+-void WindowSystem::exportWindow(QWindow *window)
++void WaylandWindowSystem::exportWindow(QWindow *window)
+ {
+     if (!window) {
+         return;
+@@ -144,7 +144,7 @@ void WindowSystem::exportWindow(QWindow *window)
+ }
+ #endif
+ 
+-QFuture<QString> WindowSystem::exportToplevel(QWindow *window)
++QFuture<QString> WaylandWindowSystem::exportToplevel(QWindow *window)
+ {
+     if (!window) {
+         return QtFuture::makeReadyValueFuture(QString());
+@@ -194,13 +194,13 @@ QFuture<QString> WindowSystem::exportToplevel(QWindow *window)
+     return future;
+ }
+ #if KWINDOWSYSTEM_BUILD_DEPRECATED_SINCE(6, 28)
+-void WindowSystem::unexportWindow(QWindow *window)
++void WaylandWindowSystem::unexportWindow(QWindow *window)
+ {
+     unexportToplevel(window);
+ }
+ #endif
+ 
+-void WindowSystem::unexportToplevel(QWindow *window)
++void WaylandWindowSystem::unexportToplevel(QWindow *window)
+ {
+     auto waylandWindow = window ? window->nativeInterface<QNativeInterface::Private::QWaylandWindow>() : nullptr;
+     if (!waylandWindow) {
+@@ -212,7 +212,7 @@ void WindowSystem::unexportToplevel(QWindow *window)
+     Q_ASSERT(!waylandWindow->property(c_kdeXdgForeignExportedProperty).isValid());
+ }
+ 
+-void WindowSystem::setMainWindow(QWindow *window, const QString &handle)
++void WaylandWindowSystem::setMainWindow(QWindow *window, const QString &handle)
+ {
+     if (!window) {
+         return;
+@@ -255,7 +255,7 @@ void WindowSystem::setMainWindow(QWindow *window, const QString &handle)
+     }
+ }
+ 
+-void WindowSystem::doSetMainWindow(QWindow *window, const QString &handle)
++void WaylandWindowSystem::doSetMainWindow(QWindow *window, const QString &handle)
+ {
+     Q_ASSERT(window);
+     Q_ASSERT(!handle.isEmpty());
+@@ -304,14 +304,14 @@ void WindowSystem::doSetMainWindow(QWindow *window, const QString &handle)
+     }
+ }
+ 
+-QString WindowSystem::consumeCurrentActivationToken()
++QString WaylandWindowSystem::consumeCurrentActivationToken()
+ {
+     const auto token = qEnvironmentVariable(c_xdgActivationTokenEnv);
+     qunsetenv(c_xdgActivationTokenEnv);
+     return token;
+ }
+ 
+-QFuture<QString> WindowSystem::xdgActivationToken(QWindow *window, uint32_t serial, const QString &appId)
++QFuture<QString> WaylandWindowSystem::xdgActivationToken(QWindow *window, uint32_t serial, const QString &appId)
+ {
+     WaylandXdgActivationV1 *activation = WaylandXdgActivationV1::self();
+     if (!activation->isActive()) {
+@@ -332,7 +332,7 @@ QFuture<QString> WindowSystem::xdgActivationToken(QWindow *window, uint32_t seri
+     return token->future();
+ }
+ 
+-void WindowSystem::setXdgToplevelTag(QWindow *window, const QString &tag)
++void WaylandWindowSystem::setXdgToplevelTag(QWindow *window, const QString &tag)
+ {
+     Q_ASSERT(window);
+ 
+@@ -357,7 +357,7 @@ void WindowSystem::setXdgToplevelTag(QWindow *window, const QString &tag)
+     connect(waylandWindow, &QNativeInterface::Private::QWaylandWindow::surfaceRoleCreated, cookie, tryAssignTag);
+ }
+ 
+-void WindowSystem::setXdgToplevelDescription(QWindow *window, const QString &description)
++void WaylandWindowSystem::setXdgToplevelDescription(QWindow *window, const QString &description)
+ {
+     Q_ASSERT(window);
+ 
+diff --git a/src/platforms/wayland/windowsystem.h b/src/platforms/wayland/windowsystem.h
+index b8a8deb..2e81d45 100644
+--- a/src/platforms/wayland/windowsystem.h
++++ b/src/platforms/wayland/windowsystem.h
+@@ -12,12 +12,12 @@
+ 
+ class WindowManagement;
+ 
+-class WindowSystem : public QObject, public KWindowSystemPrivateV5
++class WaylandWindowSystem : public QObject, public KWindowSystemPrivateV5
+ {
+     Q_OBJECT
+ public:
+-    WindowSystem();
+-    ~WindowSystem() override;
++    WaylandWindowSystem();
++    ~WaylandWindowSystem() override;
+     void activateWindow(QWindow *win, long time) override;
+ #if KWINDOWSYSTEM_BUILD_DEPRECATED_SINCE(6, 19)
+     void requestToken(QWindow *win, uint32_t serial, const QString &app_id) override;

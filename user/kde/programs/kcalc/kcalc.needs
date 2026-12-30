@@ -1,0 +1,5 @@
+window
+memory
+# KDE's icons and colors, and what it has inside of its own file.
+directory /usr/share read
+directory /etc/fonts read

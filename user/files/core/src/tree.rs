@@ -20,10 +20,10 @@ use files_protocol::{Failure, HOMES, MAX_NAME, downloads, entry, node};
 use store::{Store, list};
 
 /// More than fit in a [`crate::server::Grant`] make no sense.
-pub const MAX_NODES: usize = 16384;
+pub const MAX_NODES: usize = 32768;
 
 /// How many bits the number of a node has.
-pub const NUMBER_BITS: u32 = 44;
+pub const NUMBER_BITS: u32 = 43;
 
 /// The top directory. As a link to another node, this number means that there is
 /// none, because nothing contains the top.
@@ -285,6 +285,11 @@ impl<'a, M: Memory, D: Disk> Tree<'a, M, D> {
 
     pub(crate) fn count(&self) -> u32 {
         self.nodes.len() as u32
+    }
+
+    /// How many more files and directories fit in the table.
+    pub(crate) fn count_free(&self) -> u32 {
+        self.nodes.iter().filter(|node| node.number == 0).count() as u32
     }
 
     pub(crate) fn disk(&mut self) -> &mut Ext2<'a, D> {

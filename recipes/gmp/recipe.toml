@@ -1,0 +1,26 @@
+# Large numbers, for KCalc. The system gets nothing of it.
+version = "6.3.0"
+license = "LGPL-3.0-or-later OR GPL-2.0-or-later"
+license-files = ["COPYING.LESSERv3"]
+
+[source]
+# Without its manual, which has another license.
+urls = ["http://archive.ubuntu.com/ubuntu/pool/main/g/gmp/gmp_{version}+dfsg.orig.tar.xz"]
+sha256 = "bd2966e6d277f79328e894a5a9f3ba3fbf2ed2be81def5f48623e30c23fb1572"
+
+[build]
+with = "script"
+# Its assembler code expects sections that Minux's programs don't have. And where the manual
+# was, `make` finds nothing to do.
+script = """
+if [ ! -e Makefile ]; then
+    mkdir -p doc
+    printf 'all check install clean:\\n\\t@true\\n' >doc/Makefile.in
+    # It has functions for files only if it sees that `stdio.h` was included, by a macro.
+    sed -i 's/defined (_FILE_DEFINED) /defined (EOF) /' gmp-h.in
+    ./configure --host=x86_64-unknown-linux-musl --prefix=/usr --disable-shared \\
+        --disable-assembly
+fi
+make
+make install DESTDIR="$ROOT"
+"""

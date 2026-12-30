@@ -232,7 +232,9 @@ function(minux_plugins)
             add_dependencies(${program} minux-pages)
         endif()
         target_sources(${program} PRIVATE "${source}" "${MINUX_GLUE}/bus.cpp" "${MINUX_GLUE}/../../lxqt/glue/messages.c")
-        target_link_libraries(${program} PRIVATE ${core} Qt6::DBus ${objects} ${pages}
+        # `target_link_libraries` would have to be written the way each program writes it.
+        set_property(TARGET ${program} APPEND PROPERTY LINK_LIBRARIES
+            ${core} Qt6::DBus ${objects} ${pages}
             -Wl,--wrap=_ZNK15QDBusConnection9interfaceEv
             # Two libraries of KDE carry their own copy of the same little helper.
             -Wl,-z,muldefs

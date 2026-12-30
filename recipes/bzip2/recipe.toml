@@ -1,0 +1,18 @@
+# Unpacks `.bz2` files, for KDE's Ark.
+version = "1.0.8"
+license = "bzip2-1.0.6"
+license-files = ["LICENSE"]
+
+[source]
+urls = ["http://archive.ubuntu.com/ubuntu/pool/main/b/bzip2/bzip2_{version}.orig.tar.gz"]
+sha256 = "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269"
+
+[build]
+with = "script"
+# Only the library, not the commands.
+script = """
+make libbz2.a CC="$CC" AR="$AR" RANLIB="$RANLIB" CFLAGS="-O2 -D_FILE_OFFSET_BITS=64"
+mkdir -p "$ROOT/usr/lib" "$ROOT/usr/include"
+cp libbz2.a "$ROOT/usr/lib"
+cp bzlib.h "$ROOT/usr/include"
+"""

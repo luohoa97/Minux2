@@ -1,8 +1,28 @@
+--- a/src/sycoca/kmimeassociations.cpp
++++ b/src/sycoca/kmimeassociations.cpp
+@@ -57,7 +57,9 @@
+         for (const QString &file : std::as_const(mimeappsFileNames)) {
+             const QFileInfo fileInfo(dir + QLatin1Char('/') + file);
+             const QString filePath = fileInfo.canonicalFilePath();
+-            if (!filePath.isEmpty() && !mimeappsFiles.contains(filePath)) {
++            // A file in a directory that this program may not see has a path, but it isn't there.
++            // With one in the list, the database never looks up to date.
++            if (fileInfo.exists() && !filePath.isEmpty() && !mimeappsFiles.contains(filePath)) {
+                 mimeappsFiles.append(filePath);
+             }
+         }
 diff --git a/src/sycoca/ksycoca.cpp b/src/sycoca/ksycoca.cpp
-index 4499036..c17c966 100644
+index 4499036..f428106 100644
 --- a/src/sycoca/ksycoca.cpp
 +++ b/src/sycoca/ksycoca.cpp
-@@ -26,6 +26,7 @@
+@@ -20,12 +20,14 @@
+ 
+ #include <QCoreApplication>
+ #include <QDataStream>
++#include <QDir>
+ #include <QFile>
+ #include <QFileInfo>
+ #include <QMetaMethod>
  #include <QStandardPaths>
  #include <QThread>
  #include <QThreadStorage>
@@ -10,7 +30,44 @@ index 4499036..c17c966 100644
  
  #include <QCryptographicHash>
  #include <fcntl.h>
-@@ -748,6 +749,8 @@ QDataStream *&KSycoca::stream()
+@@ -690,6 +692,27 @@ bool KSycocaPrivate::buildSycoca()
+     return true;
+ }
+ 
++// On Minux, all files of the system have the same date in every version. So what the programs of
++// this version say is part of the database's name, or an update would never change the menu.
++static QByteArray systemPrograms()
++{
++    static const QByteArray hash = [] {
++        QCryptographicHash all(QCryptographicHash::Sha1);
++        const QDir programs(QStringLiteral("/usr/share/applications"));
++        const QStringList names = programs.entryList(QDir::Files, QDir::Name);
++        for (const QString &name : names) {
++            QFile file(programs.filePath(name));
++            if (file.open(QIODevice::ReadOnly)) {
++                all.addData(name.toUtf8());
++                all.addData(QByteArray::number(file.size()));
++                all.addData(&file);
++            }
++        }
++        return all.result();
++    }();
++    return hash;
++}
++
+ QString KSycoca::absoluteFilePath()
+ {
+     const QStringList paths = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+@@ -697,7 +720,7 @@ QString KSycoca::absoluteFilePath()
+ 
+     const QByteArray ksycoca_env = qgetenv("KDESYCOCA");
+     if (ksycoca_env.isEmpty()) {
+-        const QByteArray pathHash = QCryptographicHash::hash(paths.join(QLatin1Char(':')).toUtf8(), QCryptographicHash::Sha1);
++        const QByteArray pathHash = QCryptographicHash::hash(QByteArray(paths.join(QLatin1Char(':')).toUtf8() + systemPrograms()), QCryptographicHash::Sha1);
+         suffix += QLatin1Char('_') + QString::fromLatin1(pathHash.toBase64());
+         suffix.replace(QLatin1Char('/'), QLatin1Char('_'));
+ #ifdef Q_OS_WIN
+@@ -748,6 +771,8 @@ QDataStream *&KSycoca::stream()
      return d->stream();
  }
  
@@ -19,7 +76,7 @@ index 4499036..c17c966 100644
  void KSycoca::connectNotify(const QMetaMethod &signal)
  {
      if (signal.name() == "databaseChanged" && !d->m_haveListeners) {
-@@ -757,6 +760,23 @@ void KSycoca::connectNotify(const QMetaMethod &signal)
+@@ -757,6 +782,23 @@ void KSycoca::connectNotify(const QMetaMethod &signal)
          } else if (d->m_fileWatcher) {
              d->m_fileWatcher->addFile(d->m_databasePath);
          }
@@ -43,7 +100,7 @@ index 4499036..c17c966 100644
      }
  }
  
-@@ -767,7 +787,6 @@ void KSycoca::clearCaches()
+@@ -767,7 +809,6 @@ void KSycoca::clearCaches()
      }
  }
  
