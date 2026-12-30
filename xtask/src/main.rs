@@ -111,7 +111,7 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Doom has a lot to draw for an emulated CPU.
 const DOOM_TIMEOUT: Duration = Duration::from_secs(90);
 /// The same for programs with Qt. Several desktops at once share this computer.
-const QT_TIMEOUT: Duration = Duration::from_secs(360);
+const QT_TIMEOUT: Duration = Duration::from_secs(240);
 
 /// QEMU's exit codes for the kernel's `qemu::ExitCode` values.
 const SUCCESS: i32 = 33;
@@ -2572,8 +2572,14 @@ const TESTS: &[Test] = &[
             Point(80, 403),
             Button(true),
             Button(false),
-            Pixel(640, 284, 0xd2_e6_f1),
+            // Its picture is there before the list takes clicks, so wait until the mouse lights
+            // it up.
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
             Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xbb_dd_ef),
             Button(true),
             Button(false),
             Konsole(133, 137, "> _"),
@@ -6676,7 +6682,8 @@ fn boot_test(
         .stderr(fs::File::create(&complaints)?)
         .spawn()
         .map_err(|e| format!("qemu-system-x86_64: {e}"))?;
-    let once = if test.qt_test || test.services == Some(lxqt::SERVICES) {
+    let desktops = [Some(lxqt::SERVICES), Some(kde::SERVICES)];
+    let once = if test.qt_test || desktops.contains(&test.services) {
         QT_TIMEOUT
     } else if test.doom || test.slow {
         DOOM_TIMEOUT
