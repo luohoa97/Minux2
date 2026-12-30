@@ -7,11 +7,11 @@ publish.workspace = true
 
 [features]
 # Containers in files of the file service, for programs on Minux.
-files = ["dep:rt"]
+files = ["dep:rt", "luks/aesni"]
 
 [dependencies]
 ext2 = { path = "../ext2" }
-luks = { path = "../luks" }
+luks = { path = "../luks", default-features = false }
 rt = { path = "../rt", optional = true }
 
 [dev-dependencies]

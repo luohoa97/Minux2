@@ -5216,6 +5216,8 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         println!("Leaving out the test of 3D. It needs QEMU's virtio-vga-gl, and a GPU or Xvfb.");
         tests.retain(|test| !shares(test));
     }
+    // Some of these tests have C code.
+    clang::get()?;
     check(Command::new(env!("CARGO")).current_dir(root()).args([
         "test",
         "--quiet",
