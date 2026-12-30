@@ -177,6 +177,7 @@ pub fn contents() -> Result<prebuilt::Contents> {
         place,
         files,
         programs,
+        path: vec![qt::programs()],
     })
 }
 

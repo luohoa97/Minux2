@@ -62,6 +62,8 @@ pub struct Contents {
     pub files: Vec<String>,
     /// Where the programs get installed, and the directory that Ninja builds each in.
     pub programs: Vec<(String, PathBuf)>,
+    /// Where the build finds its own programs, which come before those of this computer.
+    pub path: Vec<PathBuf>,
 }
 
 const QT: &[&str] = &[
@@ -382,7 +384,7 @@ pub fn pack(group: &Group, directory: &Path) -> Result<PathBuf> {
         let name = Path::new(path).file_name().unwrap_or_default();
         let name = name.to_str().ok_or("a program's name isn't UTF-8")?;
         println!("Collecting what {name} is linked from");
-        collect(name, build, &place)?;
+        collect(name, build, &contents.path, &place)?;
         list += &format!("{name} {path}\n");
     }
     fs::write(place.join(LIST), list)?;
@@ -432,15 +434,17 @@ fn put(path: &Path, contents: Option<&[u8]>) -> Result<()> {
 
 /// Lets Ninja link a program once more, and keeps everything that the linker read, except
 /// for the sysroot.
-fn collect(name: &str, build: &Path, place: &Path) -> Result<()> {
+fn collect(name: &str, build: &Path, path: &[PathBuf], place: &Path) -> Result<()> {
     let ninja = qt::ninja()?;
     let run = |arguments: &[&str], reproduce: Option<&Path>| -> Result<String> {
         let mut command = Command::new(&ninja);
         command.arg("-C").arg(build).args(arguments);
-        let mut path = vec![PathBuf::new()];
+        let mut path = path.to_vec();
         path.extend(tool("clang").parent().map(Path::to_path_buf));
         path.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
         command.env("PATH", env::join_paths(path)?);
+        // As in the build itself.
+        command.env("GIT_CEILING_DIRECTORIES", root());
         if let Some(file) = reproduce {
             command.env("LLD_REPRODUCE", file);
         }

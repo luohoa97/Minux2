@@ -187,6 +187,11 @@ fn find_program(name: &str) -> Option<PathBuf> {
     places.find(|path| path.is_file())
 }
 
+/// Where our own programs for builds are.
+pub fn programs() -> PathBuf {
+    directory().join("programs")
+}
+
 /// Gets what large programs are built with, without Qt itself.
 pub fn prepare() -> Result<Tools> {
     let compilers = ["c++", "g++", "clang++"];
@@ -203,7 +208,7 @@ pub fn prepare() -> Result<Tools> {
         cmake: cmake.join("cmake/data/bin/cmake"),
         ninja,
         pkg_config,
-        programs: directory().join("programs"),
+        programs: programs(),
         sysroot,
         qt: PathBuf::new(),
         host: PathBuf::new(),
@@ -388,6 +393,9 @@ impl Tools {
             .env("PATH", path)
             // Qt's tools complain about others.
             .env("LC_ALL", "C.UTF-8")
+            // Some put the version of the repository that they're in into the program, and
+            // that would be ours.
+            .env("GIT_CEILING_DIRECTORIES", root())
             .env("PKG_CONFIG", &self.pkg_config)
             .env("PKG_CONFIG_LIBDIR", packages)
             .env_remove("PKG_CONFIG_PATH")

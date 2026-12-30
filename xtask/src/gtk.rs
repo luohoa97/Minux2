@@ -374,11 +374,7 @@ impl Gtk {
     fn with_programs(&self, command: &mut Command, system: &Path) {
         let host = self.host();
         let clang = tool("clang");
-        let mut path = vec![
-            root().join("user/gtk/host/bin"),
-            host.join("usr/bin"),
-            self.tools.programs.clone(),
-        ];
+        let mut path = programs(&host, &self.tools);
         path.extend(clang.parent().map(Path::to_path_buf));
         path.extend(std::env::split_paths(
             &std::env::var_os("PATH").unwrap_or_default(),
@@ -386,6 +382,9 @@ impl Gtk {
         command
             .env("PATH", std::env::join_paths(path).unwrap_or_default())
             .env("LC_ALL", "C.UTF-8")
+            // Some put the version of the repository that they're in into the program, and
+            // that would be ours.
+            .env("GIT_CEILING_DIRECTORIES", root())
             .env("NINJA", &self.tools.ninja)
             .env("PKG_CONFIG", &self.tools.pkg_config)
             .env(
@@ -537,6 +536,15 @@ impl Gtk {
     }
 }
 
+/// Where the programs are that builds must take before those of this computer.
+fn programs(host: &Path, tools: &Tools) -> Vec<PathBuf> {
+    vec![
+        root().join("user/gtk/host/bin"),
+        host.join("usr/bin"),
+        tools.programs.clone(),
+    ]
+}
+
 const CMAKE_SETTINGS: &[&str] = &[
     "-GNinja",
     "-Wno-dev",
@@ -652,6 +660,10 @@ const ICON_THEME: &str = "hicolor.index.theme";
 
 /// Builds everything that images need, and returns the directory with it.
 fn finish() -> Result<PathBuf> {
+    Ok(finished()?.place)
+}
+
+fn finished() -> Result<Gtk> {
     let gtk = gtk(PACKAGES)?;
     let schemas = gtk.tree().join("usr/share/glib-2.0/schemas");
     let mut command = Command::new(gtk.host().join("usr/bin/glib-compile-schemas"));
@@ -660,12 +672,14 @@ fn finish() -> Result<PathBuf> {
         source(&GTK)?.join("gtk/icons/hicolor.index.theme"),
         gtk.place.join(ICON_THEME),
     )?;
-    Ok(gtk.place)
+    Ok(gtk)
 }
 
 /// Builds everything here, and says what of it images need.
 pub fn contents() -> Result<prebuilt::Contents> {
-    let place = finish()?;
+    let gtk = finished()?;
+    let path = programs(&gtk.host(), &gtk.tools);
+    let place = gtk.place;
     let shared = SHARED.iter().chain([&SCHEMAS]);
     let mut files: Vec<_> = shared
         .map(|name| format!("root/usr/share/{name}"))
@@ -687,6 +701,7 @@ pub fn contents() -> Result<prebuilt::Contents> {
         place,
         files,
         programs,
+        path,
     })
 }
 
