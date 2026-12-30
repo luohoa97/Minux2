@@ -786,7 +786,7 @@ Services have a fixed amount of memory, which the service list says. Everything 
 - `free` and `munmap` give blocks of 1 MB or more back at once. Smaller ones stay with the program, which uses them again.
 - `mmap` only reserves addresses, and memory comes page by page when the program first uses it. So a program can reserve many gigabytes, as browsers do. The kernel sends a page fault back to the thread that caused it, and the C library in the same program gets the page (`user/libc/src/lazy.rs`). Files, `malloc`, stacks and a program's own code still take everything right away.
 - If nothing is left when a program first uses a page, the program ends. `mmap` refuses what is larger than all memory that's left, except with `PROT_NONE` or `MAP_NORESERVE`.
-- `mprotect` works for memory from `mmap`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
+- `mprotect` works for memory from `mmap`, and for the program's own variables if it has `memory`. Nothing can be writable and executable at once, so a compiler such as a browser's has to switch between the two.
 - If the memory service crashes, all programs that got memory from it end, and init starts the desktop again.
 
 ## Users
