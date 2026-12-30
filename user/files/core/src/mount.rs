@@ -49,8 +49,10 @@ pub fn mount<'a, M: Memory, D: Disk>(
         }
         return Err(problem);
     }
-    let mode = disk.inode(ROOT)?.permissions();
-    tree.node_mut(var).set_mode(mode);
+    let root = disk.inode(ROOT)?;
+    let node = tree.node_mut(var);
+    node.set_mode(root.permissions());
+    node.set_old_date(root.modified());
     tree.clear(var);
     tree.disk = Some(disk);
     tree.node_mut(var).pending = true;
@@ -67,7 +69,7 @@ pub fn mount_home<'a, M: Memory, D: Disk>(
     mut disk: Ext2<'a, D>,
     mut report: impl FnMut(&[u8], LeftOut),
 ) -> Result<(), Problem> {
-    let mode = disk.inode(ROOT)?.permissions();
+    let root = disk.inode(ROOT)?;
     let mut at = TOP;
     for part in HOMES.as_bytes().split(|byte| *byte == b'/').skip(1) {
         at = match tree.child(at, part) {
@@ -83,7 +85,8 @@ pub fn mount_home<'a, M: Memory, D: Disk>(
     tree.disk = Some(disk);
     let node = tree.node_mut(home);
     node.inode = ROOT;
-    node.set_mode(mode);
+    node.set_mode(root.permissions());
+    node.set_old_date(root.modified());
     node.pending = true;
     read_directories(tree, &mut report);
     tree.count_owned();
@@ -249,6 +252,7 @@ fn read_directory<M: Memory, D: Disk>(
                 let node = tree.node_mut(i);
                 node.put_on_disk(inode, found.size());
                 node.set_mode(found.permissions());
+                node.set_old_date(found.modified());
                 node.pending = is_directory;
                 continue;
             }
@@ -261,6 +265,7 @@ fn read_directory<M: Memory, D: Disk>(
         let node = tree.node_mut(new);
         node.inode = inode;
         node.set_mode(found.permissions());
+        node.set_old_date(found.modified());
         node.has_default = default.is_some();
         node.pending = is_directory;
         if !is_directory {
