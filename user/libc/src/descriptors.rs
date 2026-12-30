@@ -285,7 +285,7 @@ pub fn open_path(name: Name, flags: i32) -> Result<i32, Failure> {
             let open = service::with(|files| files.open(at, rest.get(), flags))?;
             What::Served(ServedFile(open))
         }
-        None if flags & O_CREAT != 0 => own(files::create(name)?),
+        None if flags & O_CREAT != 0 => own(files::create(name, flags & O_EXCL != 0)?),
         None => return Err(Failure::NotFound),
     };
     let mut new = Open::new(what, access != O_WRONLY, writes);

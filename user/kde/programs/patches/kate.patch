@@ -83,3 +83,39 @@
  #if HAVE_X11
  #include <KStartupInfo>
  #include <KWindowInfo>
+--- a/apps/lib/kateurlbar.cpp
++++ b/apps/lib/kateurlbar.cpp
+@@ -1311,7 +1311,9 @@
+     connect(m_currentDoc, &KTextEditor::Document::documentNameChanged, this, &KateUrlBar::updateForDocument);
+     connect(m_currentDoc, &KTextEditor::Document::documentUrlChanged, this, &KateUrlBar::updateForDocument);
+ 
+-    if (m_currentDoc->url().isEmpty() || !m_currentDoc->url().isLocalFile()) {
++    // On Minux, the path of a file that the user picked says nothing, only its name does.
++    const bool isPicked = m_currentDoc->url().path().startsWith(QLatin1String("/picked/"));
++    if (m_currentDoc->url().isEmpty() || !m_currentDoc->url().isLocalFile() || isPicked) {
+         m_untitledDocLabel->setText(m_currentDoc->documentName());
+         m_stack->setCurrentWidget(m_untitledDocLabel);
+         return;
+--- a/apps/lib/katetabbar.cpp
++++ b/apps/lib/katetabbar.cpp
+@@ -368,7 +368,7 @@
+     tabName.replace(u'&', QLatin1String("&&"));
+     setTabText(idx, tabName);
+     if (d.doc()) {
+-        setTabToolTip(idx, doc->url().isValid() ? doc->url().toDisplayString(QUrl::PreferLocalFile) : doc->documentName());
++        setTabToolTip(idx, doc->url().isValid() && !doc->url().path().startsWith(QLatin1String("/picked/")) ? doc->url().toDisplayString(QUrl::PreferLocalFile) : doc->documentName());
+         setModifiedStateIcon(idx, doc);
+     } else {
+         setTabIcon(idx, d.widget()->windowIcon());
+--- a/apps/lib/kateviewspace.cpp
++++ b/apps/lib/kateviewspace.cpp
+@@ -828,7 +828,8 @@
+     // update tab button if available, might not be the case for tab limit set!
+     const int buttonId = m_tabBar->documentIdx(doc);
+     if (buttonId >= 0) {
+-        m_tabBar->setTabToolTip(buttonId, doc->url().toDisplayString(QUrl::PreferLocalFile));
++        const bool isPicked = doc->url().path().startsWith(QLatin1String("/picked/"));
++        m_tabBar->setTabToolTip(buttonId, isPicked ? doc->documentName() : doc->url().toDisplayString(QUrl::PreferLocalFile));
+         m_tabBar->setModifiedStateIcon(buttonId, doc);
+     }
+ 
