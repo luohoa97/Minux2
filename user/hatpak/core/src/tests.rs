@@ -227,3 +227,20 @@ fn makes_menu_entries() {
     );
     assert!(entry("cube", "", None).contains("\nName=cube\n"));
 }
+
+#[test]
+fn reads_the_first_repositories() {
+    let key = to_hex(&KEY);
+    let text = format!(
+        "# one a b\n\none {URL}/ {key}\nTwo {URL} {key}\nthree http://a.example {key}\n\
+         four {URL} ab\nfive {URL}\nsix {URL} {key} more\n"
+    );
+    let all = defaults(&text);
+    assert_eq!(all.len(), 1);
+    assert_eq!((all[0].name, all[0].url, all[0].key), ("one", URL, KEY));
+    assert_eq!(Remote::parse(&all[0].text()), Some(all[0]));
+    // What comes with the system makes sense.
+    let ours = defaults(include_str!("../../../../image/etc/hatpak/remotes"));
+    assert_eq!(ours.len(), 1);
+    assert_eq!(ours[0].name, "hatpak");
+}

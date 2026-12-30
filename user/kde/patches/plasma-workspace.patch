@@ -250,6 +250,411 @@ index 922f5473..69f93ad2 100644
  }
  }
 +#endif
+diff --git a/kcms/CMakeLists.txt b/kcms/CMakeLists.txt
+index 3e4b540b..251df4b3 100644
+--- a/kcms/CMakeLists.txt
++++ b/kcms/CMakeLists.txt
+@@ -16,10 +16,8 @@ endif()
+ 
+ if(FONTCONFIG_FOUND)
+     add_subdirectory( kfontinst )
+-    if (WITH_X11)
+-        # TODO should port away from Xcursor, maybe fork it like kwin did
+-        add_subdirectory( fonts )
+-    endif()
++    # Without X11, only the page for the pointer's look needs more work.
++    add_subdirectory( fonts )
+ endif()
+ 
+ add_subdirectory(autostart)
+diff --git a/kcms/colors/CMakeLists.txt b/kcms/colors/CMakeLists.txt
+index 1a55c53c..f2f87ee2 100644
+--- a/kcms/colors/CMakeLists.txt
++++ b/kcms/colors/CMakeLists.txt
+@@ -39,71 +39,7 @@ target_sources(kcm_colors PRIVATE
+ )
+ 
+ 
+-qt_add_dbus_adaptor(plasma-accentcolor-service_DBUS_SRCS ${CMAKE_CURRENT_BINARY_DIR}/org.kde.plasmashell.accentColor.xml
+-                     accentColorService/accentColorService.h AccentColorService
+-                     accentcolor_service_adaptor AccentColorServiceAdaptor)
+-
+-
+-add_executable(plasma-apply-colorscheme)
+-kconfig_add_kcfg_files(plasma-apply-colorscheme colorssettings.kcfgc GENERATE_MOC)
+-qt_generate_dbus_interface(
+-    accentColorService/accentColorService.h
+-    org.kde.plasmashell.accentColor.xml
+-    OPTIONS -M
+-)
+-message(WARNING "${plasma-accentcolor-service_DBUS_SRCS}")
+-target_sources(plasma-apply-colorscheme PRIVATE ${plasma-accentcolor-service_DBUS_SRCS})
+-target_sources(plasma-apply-colorscheme PRIVATE 
+-    plasma-apply-colorscheme.cpp
+-    colorsapplicator.cpp
+-    colorsmodel.cpp
+-    ../kcms-common.cpp
+-    accentColorService/accentColorService.cpp
+-)
+-target_link_libraries(plasma-apply-colorscheme
+-    Qt::Core
+-    Qt::DBus
+-    Qt::Gui
+-    Qt::GuiPrivate
+-    KF6::GuiAddons
+-    KF6::KCMUtils
+-    KF6::I18n
+-    KF6::WindowSystem
+-    KF6::DBusAddons
+-    KF6::ColorScheme
+-    PW::KWorkspace
+-    X11::X11
+-    krdb
+-)
+-
+-kcoreaddons_add_plugin(plasma_accentcolor_service INSTALL_NAMESPACE "kf6/kded")
+-
+-kconfig_add_kcfg_files(plasma_accentcolor_service colorssettings.kcfgc GENERATE_MOC)
+-target_sources(plasma_accentcolor_service PRIVATE
+-    accentColorService/accentColorService.cpp
+-    colorsapplicator.cpp
+-    ../kcms-common.cpp
+-    ${CMAKE_CURRENT_BINARY_DIR}/org.kde.plasmashell.accentColor.xml
+-    ${plasma-accentcolor-service_DBUS_SRCS}
+-)
+-target_link_libraries(plasma_accentcolor_service
+-    Qt::Core
+-    Qt::DBus
+-    Qt::GuiPrivate
+-    KF6::GuiAddons
+-    KF6::KCMUtils
+-    KF6::I18n
+-    KF6::WindowSystem
+-    KF6::ConfigCore
+-    KF6::DBusAddons
+-    KF6::ColorScheme
+-    PW::KWorkspace
+-    X11::X11
+-    krdb
+-)
+-
+ install(FILES colorssettings.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})
+-install(TARGETS plasma-apply-colorscheme DESTINATION ${KDE_INSTALL_BINDIR})
+ install(FILES colorschemes.knsrc DESTINATION ${KDE_INSTALL_KNSRCDIR})
+ 
+ add_subdirectory(editor)
+diff --git a/kcms/colors/ui/main.qml b/kcms/colors/ui/main.qml
+index 9f5d8ede..76741bf1 100644
+--- a/kcms/colors/ui/main.qml
++++ b/kcms/colors/ui/main.qml
+@@ -304,6 +304,8 @@ KCM.GridViewKCM {
+                 icon.name: "document-edit"
+                 tooltip: i18n("Edit Color Scheme…")
+                 enabled: !model.pendingDeletion
++                // Its editor is a program of its own, which isn't here.
++                visible: false
+                 onTriggered: kcm.editScheme(model.schemeName, root)
+             },
+             Kirigami.Action {
+diff --git a/kcms/desktoptheme/CMakeLists.txt b/kcms/desktoptheme/CMakeLists.txt
+index dba962f8..effd18f7 100644
+--- a/kcms/desktoptheme/CMakeLists.txt
++++ b/kcms/desktoptheme/CMakeLists.txt
+@@ -31,19 +31,5 @@ target_link_libraries(kcm_desktoptheme PRIVATE
+   KF6::ColorScheme
+ )
+ 
+-add_executable(plasma-apply-desktoptheme ${plasma-apply-desktoptheme_SRCS})
+-target_sources(plasma-apply-desktoptheme PRIVATE
+-    plasma-apply-desktoptheme.cpp
+-    themesmodel.cpp
+-)
+-target_link_libraries(plasma-apply-desktoptheme
+-    KF6::CoreAddons
+-    KF6::KCMUtils
+-    KF6::I18n
+-    KF6::ColorScheme
+-    Plasma::Plasma
+-)
+-
+ #this desktop file is installed only for retrocompatibility with sycoca
+ install(FILES plasma-themes.knsrc DESTINATION ${KDE_INSTALL_KNSRCDIR})
+-install(TARGETS plasma-apply-desktoptheme DESTINATION ${KDE_INSTALL_BINDIR})
+diff --git a/kcms/fonts/CMakeLists.txt b/kcms/fonts/CMakeLists.txt
+index 29b412a1..543e2ecb 100644
+--- a/kcms/fonts/CMakeLists.txt
++++ b/kcms/fonts/CMakeLists.txt
+@@ -3,7 +3,7 @@ add_definitions(-DTRANSLATION_DOMAIN=\"kcm_fonts\")
+ ########### next target ###############
+ 
+ add_library(kcm_fonts_static STATIC kxftconfig.cpp)
+-target_link_libraries(kcm_fonts_static Qt::Core Qt::Xml KF6::I18n KF6::WindowSystem KF6::KCMUtils KF6::KCMUtilsQuick kfontinst krdb)
++target_link_libraries(kcm_fonts_static Qt::Core Qt::Xml KF6::I18n KF6::WindowSystem KF6::KCMUtils KF6::KCMUtilsQuick krdb)
+ 
+ set_property(TARGET kcm_fonts_static PROPERTY POSITION_INDEPENDENT_CODE ON)
+ 
+@@ -13,12 +13,10 @@ endif()
+ 
+ kcmutils_add_qml_kcm(kcm_fonts)
+ target_sources(kcm_fonts PRIVATE
+-    previewrenderengine.cpp
+     previewimageprovider.cpp
+     fonts.cpp
+     fontsaasettings.cpp
+     fontinit.cpp
+-    ../kfontinst/lib/FcEngine.cpp
+     ../kcms-common.cpp
+     devicepixelratiohelper.cpp
+ )
+@@ -31,17 +29,12 @@ kcmutils_generate_module_data(kcm_fonts
+ )
+ kconfig_add_kcfg_files(kcm_fonts fontssettings.kcfgc fontsaasettingsbase.kcfgc GENERATE_MOC)
+ 
+-target_link_libraries(kcm_fonts PRIVATE Qt::Quick kcm_fonts_static)
++target_link_libraries(kcm_fonts PRIVATE Qt::DBus Qt::Quick kcm_fonts_static)
+ 
+ ########### install files ###############
+ install(FILES fontssettings.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})
+ 
+-add_custom_command(TARGET kcm_fonts POST_BUILD
+-                   COMMAND ${CMAKE_COMMAND} -E create_symlink ../kcms/systemsettings/kcm_fonts.so kcm_fonts_init.so)
+ 
+-install( FILES ${CMAKE_CURRENT_BINARY_DIR}/kcm_fonts_init.so DESTINATION ${KDE_INSTALL_PLUGINDIR}/plasma/kcminit)
+-
+-add_subdirectory(kconf_update)
+ 
+ if (BUILD_TESTING)
+    add_subdirectory(autotests)
+diff --git a/kcms/fonts/kxftconfig.cpp b/kcms/fonts/kxftconfig.cpp
+index b67d885d..e8127d53 100644
+--- a/kcms/fonts/kxftconfig.cpp
++++ b/kcms/fonts/kxftconfig.cpp
+@@ -21,7 +21,6 @@
+ #include <QFile>
+ #include <QFileInfo>
+ #include <QStandardPaths>
+-#include <private/qtx11extras_p.h>
+ 
+ #include <KLocalizedString>
+ #include <algorithm>
+@@ -33,12 +32,12 @@ using namespace Qt::StringLiterals;
+ 
+ static int point2Pixel(double point)
+ {
+-    return (int)(((point * QX11Info::appDpiY()) / 72.0) + 0.5);
++    return (int)(((point * 96.0) / 72.0) + 0.5);
+ }
+ 
+ static int pixel2Point(double pixel)
+ {
+-    return (int)(((pixel * 72.0) / (double)QX11Info::appDpiY()) + 0.5);
++    return (int)(((pixel * 72.0) / 96.0) + 0.5);
+ }
+ 
+ static bool equal(double d1, double d2)
+diff --git a/kcms/fonts/previewimageprovider.cpp b/kcms/fonts/previewimageprovider.cpp
+index 90700b35..b363c657 100644
+--- a/kcms/fonts/previewimageprovider.cpp
++++ b/kcms/fonts/previewimageprovider.cpp
+@@ -9,7 +9,9 @@
+ 
+ #include "kxftconfig.h"
+ #include "previewimageprovider.h"
+-#include "previewrenderengine.h"
++#include <QFontDatabase>
++#include <QFontMetrics>
++#include <QPainter>
+ 
+ PreviewImageProvider::PreviewImageProvider(const QFont &font)
+     : QQuickImageProvider(QQuickImageProvider::Image)
+@@ -34,40 +36,32 @@ QImage PreviewImageProvider::requestImage(const QString &id, QSize *size, const
+         return {};
+     }
+ 
+-    KXftConfig xft;
+-
+-    KXftConfig::AntiAliasing::State oldAntialiasing = xft.getAntiAliasing();
+-    double oldStart = 0;
+-    double oldEnd = 0;
+-    xft.getExcludeRange(oldStart, oldEnd);
+-    KXftConfig::SubPixel::Type oldSubPixelType = KXftConfig::SubPixel::NotSet;
+-    xft.getSubPixelType(oldSubPixelType);
+-    KXftConfig::Hint::Style oldHintStyle = KXftConfig::Hint::NotSet;
+-    xft.getHintStyle(oldHintStyle);
+-
+-    xft.setAntiAliasing(KXftConfig::AntiAliasing::Enabled);
+-    xft.setExcludeRange(0, 0);
+-
+-    auto subPixelType = (KXftConfig::SubPixel::Type)subPixelIndex;
+-    xft.setSubPixelType(subPixelType);
+-
+-    auto hintStyle = (KXftConfig::Hint::Style)hintingIndex;
+-    xft.setHintStyle(hintStyle);
+-
+-    xft.apply();
+-
+-    const QColor textColor(QApplication::palette().color(QPalette::Text));
+-    const QColor backgroundColor(QApplication::palette().color(QPalette::Window));
+-
+-    PreviewRenderEngine eng(true);
+-    QImage img = eng.drawAutoSize(m_font, dpr, textColor, backgroundColor, eng.getDefaultPreviewString());
+-
+-    xft.setAntiAliasing(oldAntialiasing);
+-    xft.setExcludeRange(oldStart, oldEnd);
+-    xft.setSubPixelType(oldSubPixelType);
+-    xft.setHintStyle(oldHintStyle);
+-
+-    xft.apply();
++    Q_UNUSED(subPixelIndex)
++
++    // Qt draws all text here, so it draws this, too. It has no colored edges.
++    QFont font = m_font;
++    font.setStyleStrategy(QFont::PreferAntialias);
++    switch (hintingIndex) {
++    case KXftConfig::Hint::None:
++        font.setHintingPreference(QFont::PreferNoHinting);
++        break;
++    case KXftConfig::Hint::Slight:
++        font.setHintingPreference(QFont::PreferVerticalHinting);
++        break;
++    default:
++        font.setHintingPreference(QFont::PreferFullHinting);
++        break;
++    }
++    const QString text = QFontDatabase::writingSystemSample(QFontDatabase::Latin);
++    const QRect box = QFontMetrics(font).boundingRect(text).adjusted(-2, -2, 2, 2);
++    QImage img(box.size() * dpr, QImage::Format_ARGB32_Premultiplied);
++    img.setDevicePixelRatio(dpr);
++    img.fill(QApplication::palette().color(QPalette::Window));
++    QPainter painter(&img);
++    painter.setPen(QApplication::palette().color(QPalette::Text));
++    painter.setFont(font);
++    painter.drawText(-box.topLeft(), text);
++    painter.end();
+ 
+     *size = img.size();
+ 
+diff --git a/kcms/icons/CMakeLists.txt b/kcms/icons/CMakeLists.txt
+index e3ba1957..f5b00a4f 100644
+--- a/kcms/icons/CMakeLists.txt
++++ b/kcms/icons/CMakeLists.txt
+@@ -26,22 +26,9 @@ target_link_libraries(kcm_icons PRIVATE
+ 
+ file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/config.h CONTENT "#define CMAKE_INSTALL_FULL_LIBEXECDIR \"${CMAKE_INSTALL_FULL_LIBEXECDIR}\"")
+ 
+-add_executable(plasma-changeicons changeicons.cpp iconssettings.cpp)
+-kconfig_add_kcfg_files(plasma-changeicons iconssettingsbase.kcfgc GENERATE_MOC)
+-target_link_libraries(plasma-changeicons PRIVATE Qt::Core KF6::KIOWidgets KF6::KCMUtils KF6::IconThemes KF6::I18n)
+-
+-ecm_qt_declare_logging_category(plasma-changeicons
+-    HEADER plasma_changeicons_debug.h
+-    IDENTIFIER PLASMA_CHANGEICONS_DEBUG
+-    CATEGORY_NAME org.kde.plasma.changeicons
+-    DESCRIPTION "kcm icons"
+-    EXPORT PLASMAWORKSPACE
+-)
+-
+ install(FILES iconssettingsbase.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})
+ 
+ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/icons.knsrc ${CMAKE_BINARY_DIR}/icons.knsrc)
+ install( FILES ${CMAKE_BINARY_DIR}/icons.knsrc DESTINATION ${KDE_INSTALL_KNSRCDIR} )
+ 
+-install(TARGETS plasma-changeicons DESTINATION ${KDE_INSTALL_LIBEXECDIR} )
+ 
+diff --git a/kcms/krdb/CMakeLists.txt b/kcms/krdb/CMakeLists.txt
+index ecb65e8c..474907f6 100644
+--- a/kcms/krdb/CMakeLists.txt
++++ b/kcms/krdb/CMakeLists.txt
+@@ -6,7 +6,7 @@ generate_export_header(krdb)
+ 
+ target_include_directories(krdb PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>" "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>" "$<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}/krdb>")
+ 
+-target_link_libraries(krdb PRIVATE Qt::Widgets Qt::DBus KF6::CoreAddons KF6::DBusAddons KF6::GuiAddons KF6::I18n KF6::WindowSystem KF6::ColorScheme X11::X11 Qt::GuiPrivate)
++target_link_libraries(krdb PRIVATE Qt::Widgets Qt::DBus KF6::CoreAddons KF6::DBusAddons KF6::GuiAddons KF6::I18n KF6::WindowSystem KF6::ColorScheme Qt::GuiPrivate)
+ 
+ if(HAVE_X11)
+   target_link_libraries(krdb PRIVATE XCB::XCB XCB::CURSOR)
+diff --git a/kcms/krdb/krdb.cpp b/kcms/krdb/krdb.cpp
+index 0a3fb446..235f8598 100644
+--- a/kcms/krdb/krdb.cpp
++++ b/kcms/krdb/krdb.cpp
+@@ -345,6 +345,11 @@ int xftDpi()
+ 
+ void runRdb(unsigned int flags)
+ {
++#ifdef __minux__
++    // This is for programs that use X11 or an old GTK.
++    Q_UNUSED(flags)
++    return;
++#endif
+     // Obtain the application palette that is about to be set.
+     bool exportQtColors = flags & KRdbExportQtColors;
+     bool exportQtSettings = flags & KRdbExportQtSettings;
+diff --git a/kcms/lookandfeel/ui/main.qml b/kcms/lookandfeel/ui/main.qml
+index 7c7eeaf1..6668b37f 100644
+--- a/kcms/lookandfeel/ui/main.qml
++++ b/kcms/lookandfeel/ui/main.qml
+@@ -19,6 +19,8 @@ KCM.AbstractKCM {
+     actions: [
+         Kirigami.Action {
+             id: automaticModeAction
++            // Nothing here watches the time of day.
++            visible: false
+             text: i18nc("@option:check", "Switch to Dark Mode at Night")
+             checkable: true
+             checked: kcm.settings.automaticLookAndFeel
+diff --git a/kcms/style/CMakeLists.txt b/kcms/style/CMakeLists.txt
+index 8de614ac..b96e01c8 100644
+--- a/kcms/style/CMakeLists.txt
++++ b/kcms/style/CMakeLists.txt
+@@ -55,7 +55,3 @@ target_link_libraries(kcm_style PRIVATE
+ install(FILES stylesettings.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})
+ install(FILES gtk_themes.knsrc DESTINATION ${KDE_INSTALL_KNSRCDIR})
+ 
+-add_custom_command(TARGET kcm_style POST_BUILD
+-                   COMMAND ${CMAKE_COMMAND} -E create_symlink ../kcms/systemsettings/kcm_style.so kcm_style_init.so)
+-
+-install( FILES ${CMAKE_CURRENT_BINARY_DIR}/kcm_style_init.so DESTINATION ${KDE_INSTALL_PLUGINDIR}/plasma/kcminit)
+diff --git a/kcms/wallpaper/wallpapermodule.cpp b/kcms/wallpaper/wallpapermodule.cpp
+index 96adb2e6..a362707b 100644
+--- a/kcms/wallpaper/wallpapermodule.cpp
++++ b/kcms/wallpaper/wallpapermodule.cpp
+@@ -71,6 +71,8 @@ WallpaperModule::WallpaperModule(QObject *parent, const KPluginMetaData &data)
+     KActivities::Consumer c(this);
+ 
+     connect(m_activityConsumer, &KActivities::Consumer::currentActivityChanged, this, &WallpaperModule::setCurrentActivity);
++    // Another page may have asked already, and then nothing changes any more.
++    setCurrentActivity(m_activityConsumer->currentActivity());
+ 
+     constexpr const char *uri = "org.kde.plasma.kcm.wallpaper";
+ 
+diff --git a/libklookandfeel/LibKLookAndFeelConfig.cmake.in b/libklookandfeel/LibKLookAndFeelConfig.cmake.in
+index dd5c10c8..97056da8 100644
+--- a/libklookandfeel/LibKLookAndFeelConfig.cmake.in
++++ b/libklookandfeel/LibKLookAndFeelConfig.cmake.in
+@@ -6,5 +6,22 @@
+ include(CMakeFindDependencyMacro)
+ find_dependency(Qt6Core "@QT_MIN_VERSION@")
+ find_dependency(Qt6Gui "@QT_MIN_VERSION@")
++if (NOT @BUILD_SHARED_LIBS@)
++    find_dependency(Qt6DBus)
++    find_dependency(Qt6Widgets)
++    find_dependency(Qt6GuiPrivate)
++    find_dependency(KF6Config)
++    find_dependency(KF6Package)
++    find_dependency(KF6Service)
++    find_dependency(KF6ColorScheme)
++    find_dependency(KF6GuiAddons)
++    find_dependency(KF6I18n)
++    find_dependency(KF6IconThemes)
++    find_dependency(KF6KIO)
++    find_dependency(KF6CoreAddons)
++    find_dependency(KF6DBusAddons)
++    find_dependency(KF6WindowSystem)
++    find_dependency(Krdb)
++endif()
+ 
+ include("${CMAKE_CURRENT_LIST_DIR}/LibKLookAndFeelLibraryTargets.cmake")
 diff --git a/libnotificationmanager/CMakeLists.txt b/libnotificationmanager/CMakeLists.txt
 index fa08a7ff..3294bb87 100644
 --- a/libnotificationmanager/CMakeLists.txt

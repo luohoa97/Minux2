@@ -2201,17 +2201,18 @@ index bb60a2b..122c0fd 100644
  
          proxyModel_ = new Fm::ProxyFolderModel();
          proxyModel_->setSourceModel(model_);
-@@ -288,7 +298,21 @@ void DesktopWindow::updateShortcutsFromSettings(Settings& settings, bool allowSh
+@@ -288,7 +298,22 @@ void DesktopWindow::updateShortcutsFromSettings(Settings& settings, bool allowSh
      }
      // Home
      if(ds.contains(QLatin1String("Home"))) {
 -        createHomeShortcut();
 +        // Minux: someone who deleted it, maybe on another desktop, doesn't want it back at the next
-+        // start. The marker says that it was there before, and Plasma sets it too.
++        // start. The marker says that it was there before. Plasma may only write one in its own place.
 +        const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
 +        const QString marker = state + QLatin1String("/home-icon-made");
 +        const bool exists = QFile::exists(XdgDir::readDesktopDir() + QLatin1String("/user-home.desktop"));
-+        if(!exists && !allowShortcutRemoval && QFile::exists(marker)) {
++        if(!exists && !allowShortcutRemoval
++           && (QFile::exists(marker) || QFile::exists(QDir::homePath() + QLatin1String("/.local/plasma/state/home-icon-made")))) {
 +            forgetHomeShortcut();
 +        }
 +        else {
@@ -2224,7 +2225,7 @@ index bb60a2b..122c0fd 100644
      }
      else if(allowShortcutRemoval) {
          QString home = XdgDir::readDesktopDir() + QLatin1String("/user-home.desktop");
-@@ -351,17 +375,19 @@ void DesktopWindow::createTrashShortcut(int items) {
+@@ -351,17 +376,19 @@ void DesktopWindow::createTrashShortcut(int items) {
      g_key_file_free(kf);
  }
  
@@ -2253,7 +2254,7 @@ index bb60a2b..122c0fd 100644
      g_key_file_set_string(kf, "Desktop Entry", "Icon", "user-home");
      g_key_file_set_string(kf, "Desktop Entry", "Name", g_get_user_name());
  
-@@ -1085,6 +1111,12 @@ void DesktopWindow::onFileClicked(int type, const std::shared_ptr<const Fm::File
+@@ -1085,6 +1112,12 @@ void DesktopWindow::onFileClicked(int type, const std::shared_ptr<const Fm::File
                              Fm::FileOperation::deleteFiles(std::move(files), settings.confirmDelete(), this);
                          });
                      }
@@ -2266,7 +2267,7 @@ index bb60a2b..122c0fd 100644
                      menu->exec(QCursor::pos());
                      delete menu;
                      return;
-@@ -1379,9 +1411,7 @@ void DesktopWindow::trustOurDesktopShortcut(std::shared_ptr<const Fm::FileInfo>
+@@ -1379,9 +1412,7 @@ void DesktopWindow::trustOurDesktopShortcut(std::shared_ptr<const Fm::FileInfo>
      const QString fileName = QString::fromStdString(file->name());
      bool isHome(fileName == QLatin1String("user-home.desktop") && ds.contains(QLatin1String("Home")));
      // we need this in advance because we get execStr with a nested ternary operator below
@@ -2277,7 +2278,7 @@ index bb60a2b..122c0fd 100644
      const char* execStr = isHome ? homeExec.get() :
                            fileName == QLatin1String("trash-can.desktop") && ds.contains(QLatin1String("Trash")) ? "pcmanfm-qt trash:///" :
                            fileName == QLatin1String("computer.desktop") && ds.contains(QLatin1String("Computer")) ? "pcmanfm-qt computer:///" :
-@@ -1390,7 +1420,7 @@ void DesktopWindow::trustOurDesktopShortcut(std::shared_ptr<const Fm::FileInfo>
+@@ -1390,7 +1421,7 @@ void DesktopWindow::trustOurDesktopShortcut(std::shared_ptr<const Fm::FileInfo>
          GKeyFile* kf = g_key_file_new();
          if(g_key_file_load_from_file(kf, file->path().toString().get(), G_KEY_FILE_NONE, nullptr)) {
              Fm::CStrPtr str{g_key_file_get_string(kf, "Desktop Entry",
@@ -2286,7 +2287,7 @@ index bb60a2b..122c0fd 100644
                                                    nullptr)};
              if(str && strcmp(str.get(), execStr) == 0) {
                  file->setTrustable(true);
-@@ -1929,25 +1959,6 @@ QModelIndex DesktopWindow::navigateWithKey(int key, Qt::KeyboardModifiers modifi
+@@ -1929,25 +1960,6 @@ QModelIndex DesktopWindow::navigateWithKey(int key, Qt::KeyboardModifiers modifi
  
  bool DesktopWindow::event(QEvent* event) {
      switch(event->type()) {
