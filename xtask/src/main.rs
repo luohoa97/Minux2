@@ -2593,7 +2593,7 @@ const TESTS: &[Test] = &[
             Point(320, 330),
             Pause(200),
             Point(330, 334),
-            Pixel(640, 335, 0xbb_dd_ef),
+            Pixel(560, 335, 0xbb_dd_ef),
             Button(true),
             Button(false),
             Konsole(133, 137, "> _"),
