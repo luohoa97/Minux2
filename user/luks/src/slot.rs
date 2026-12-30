@@ -19,7 +19,7 @@ const STRIPES: usize = 4000;
 const SPREAD: usize = KEY * STRIPES;
 const SECTOR: usize = 512;
 const HASH: usize = 32;
-const SALT: usize = 32;
+pub(crate) const SALT: usize = 32;
 const CIPHER: &str = "aes-xts-plain64";
 
 /// No header may ask for more memory than this, in KiB, or for more rounds.
@@ -45,12 +45,41 @@ impl Cost {
         time: 3,
         lanes: 4,
     };
+    /// For passwords that are random and long. Nobody can guess those anyway.
+    pub(crate) const RANDOM: Self = Self {
+        memory: 32,
+        time: 4,
+        lanes: 1,
+    };
     /// Only for tests: this protects nothing.
     pub const NONE: Self = Self {
         memory: 32,
         time: 1,
         lanes: 1,
     };
+
+    /// As the format has it.
+    pub(crate) fn write(self, salt: &[u8]) -> Value {
+        json!({
+            "type": "argon2id",
+            "time": self.time,
+            "memory": self.memory,
+            "cpus": self.lanes,
+            "salt": encode(salt),
+        })
+    }
+
+    pub(crate) fn read(from: &Value) -> Result<Self, Problem> {
+        let number = |name: &str| {
+            let number = from[name].as_u64().and_then(|n| u32::try_from(n).ok());
+            number.ok_or(Problem::Damaged)
+        };
+        Ok(Self {
+            memory: number("memory")?,
+            time: number("time")?,
+            lanes: number("cpus")?,
+        })
+    }
 }
 
 pub(crate) struct Slot {
@@ -59,7 +88,7 @@ pub(crate) struct Slot {
     salt: Vec<u8>,
 }
 
-fn derive(password: &[u8], salt: &[u8], cost: Cost) -> Result<Key, Problem> {
+pub(crate) fn derive(password: &[u8], salt: &[u8], cost: Cost) -> Result<Key, Problem> {
     if cost.memory > MAX_MEMORY || cost.time > MAX_TIME {
         return Err(Problem::Unsupported);
     }
@@ -129,13 +158,7 @@ pub(crate) fn lock(
             "encryption": CIPHER,
             "key_size": KEY,
         },
-        "kdf": {
-            "type": "argon2id",
-            "time": cost.time,
-            "memory": cost.memory,
-            "cpus": cost.lanes,
-            "salt": encode(&salt),
-        },
+        "kdf": cost.write(&salt),
     }))
 }
 
@@ -176,17 +199,9 @@ impl Slot {
         if !supported {
             return Err(Problem::Unsupported);
         }
-        let number = |name: &str| {
-            let number = kdf[name].as_u64().and_then(|n| u32::try_from(n).ok());
-            number.ok_or(Problem::Damaged)
-        };
         Ok(Self {
             area: get_number(&area["offset"])?,
-            cost: Cost {
-                memory: number("memory")?,
-                time: number("time")?,
-                lanes: number("cpus")?,
-            },
+            cost: Cost::read(kdf)?,
             salt: decode(&kdf["salt"])?,
         })
     }

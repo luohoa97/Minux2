@@ -88,6 +88,12 @@ fn check_one(services: &[Service], i: usize, service: &Service) -> Result<(), &'
                     return Err("the service with the encrypted home has to wait for a login");
                 }
             }
+            Extra::Tpm => {
+                let mut others = services[..i].iter().flat_map(|s| s.extras);
+                if others.any(|other| *other == Extra::Tpm) {
+                    return Err("two services have the TPM");
+                }
+            }
             Extra::Sessions => {
                 let mut others = services[..i].iter().flat_map(|s| s.extras);
                 if others.any(|other| *other == Extra::Sessions) {

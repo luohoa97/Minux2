@@ -36,7 +36,8 @@ pub enum Task {
         /// Let programs draw on this computer's GPU, for Weston's and labwc's desktops
         #[arg(long)]
         gpu: bool,
-        /// Start what the last `run` made, without looking for changes
+        /// Don't compile KDE, LXQt or GTK: take the last finished build from GitHub, and
+        /// everything else from here
         #[arg(long)]
         no_build: bool,
     },
@@ -101,6 +102,18 @@ pub enum Task {
         /// release on GitHub
         #[arg(long, num_args = 2, value_names = ["DIRECTORY", "URL"])]
         elsewhere: Vec<String>,
+        /// Build nothing, and only add what `prepare` put into this directory
+        #[arg(long, value_name = "DIRECTORY", value_hint = ValueHint::DirPath)]
+        prepared: Option<PathBuf>,
+    },
+    /// Build what `publish` would add, without a key. GitHub does this, and signs it later
+    Prepare {
+        /// Where the hatpaks are that people have already
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+        /// Where the new ones go
+        #[arg(value_hint = ValueHint::DirPath)]
+        prepared: PathBuf,
     },
     /// Make the finished builds of KDE, LXQt and GTK that others download. GitHub does this
     Prebuilt {

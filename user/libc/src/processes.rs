@@ -6,7 +6,8 @@
 //! One that didn't come with the system gets only the terminal, some memory, and a directory
 //! of its own to save things in. See [`downloads`]. The file of needs beside such a program
 //! is only a list of what the program can ask the user for, see [`rt::permissions`].
-//! The same goes for one that `hatpak` installed, which also gets to read its own files.
+//! The same goes for one that `hatpak` installed, which also gets to read its own files, and
+//! the one that the user opens with it, see [`start_program`].
 //! Nothing else reaches it, so what C code calls "inherited" is only that.
 //!
 //! The other program finds its open files on the start page, among the capabilities. The
@@ -427,6 +428,9 @@ struct Command<'a> {
     /// For a shell: the terminal it's in, and that one's process, unless that's this program. Any
     /// other program gets the terminal of this one.
     terminal: Option<(u64, Option<i32>)>,
+    /// A file that the user opened with this program, and what it may do with that. What else is
+    /// in the arguments is only for programs of the system.
+    opened: Option<(Name, u8)>,
 }
 
 /// What a program gets that Minux knows nothing about, besides [`UNKNOWN`].
@@ -655,6 +659,7 @@ fn start_shell(terminal: &Command, endpoint: u64, process: i32) -> Result<(), i3
         group: Some(0),
         unknown: None,
         terminal: Some((endpoint, Some(process))),
+        opened: None,
     })
     .map(|_| ())
 }
@@ -781,13 +786,18 @@ pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotS
     };
     let mut arguments = Vec::from([String::from(name)]);
     arguments.extend(file.iter().map(|(path, _)| path.clone()));
+    let mut opened = None;
     if file.is_some() {
         let words: Vec<_> = arguments.iter().map(String::as_str).collect();
-        let mut takes = false;
-        needs.files_in(&words, |_, mode| {
-            takes |= matches!(mode, Mode::Read | Mode::Write);
+        needs.files_in(&words, |word, mode| {
+            let rights = match mode {
+                Mode::Read => rights::READ,
+                Mode::Write => CHANGE,
+                _ => return,
+            };
+            opened = Name::new(word.as_bytes()).ok().map(|name| (name, rights));
         });
-        if !takes {
+        if opened.is_none() {
             return Err(NotStarted::TakesNoFile);
         }
     }
@@ -805,6 +815,7 @@ pub fn start_program(name: &str, more: &[String], with: With) -> Result<(), NotS
         group: Some(0),
         unknown: None,
         terminal: None,
+        opened,
     };
     if let Some((path, grant)) = &file {
         files::mount_again(path, *grant).map_err(|why| NotStarted::Failed(why as i32))?;
@@ -1410,7 +1421,8 @@ const MAX_GIVEN: usize = 96;
 fn files_for(needs: &Needs, command: &Command) -> Result<Vec<(Name, u8)>, i32> {
     if let Some(unknown) = &command.unknown {
         let scripts = unknown.scripts.iter();
-        return Ok(scripts.map(|name| (*name, rights::READ)).collect());
+        let scripts = scripts.map(|name| (*name, rights::READ));
+        return Ok(scripts.chain(command.opened).collect());
     }
     let mut files: Vec<(Name, u8)> = Vec::new();
     let mut add = |name: Name, rights| {
@@ -2102,6 +2114,7 @@ pub(crate) unsafe extern "C" fn posix_spawn(
                 group: attributes.map(|attributes| attributes.group),
                 unknown: None,
                 terminal: console.map(|console| (console, None)),
+                opened: None,
             });
             if let Some(console) = console {
                 let _ = delete(console);

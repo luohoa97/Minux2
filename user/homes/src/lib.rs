@@ -30,7 +30,8 @@ use core::ops::Range;
 use ext2::{Block, Broken, Disk, Ext2, Label, Room, Slot};
 use luks::{BLOCK, Contents};
 pub use luks::{
-    CONTENTS, Cost, Failure, KEY, Key, Problem, Random, Storage, change_password, destroy, unlock,
+    CONTENTS, Cost, Failure, Help, KEY, Keeper, Key, Problem, Random, SECRET, Secret, Storage,
+    change_password, destroy, unlock,
 };
 
 /// Where containers are, each called like its user with [`ENDING`] behind it.
@@ -152,10 +153,11 @@ pub fn create(
     storage: &mut impl Storage,
     password: &[u8],
     cost: Cost,
+    help: Option<Help>,
     time: u32,
     random: Random,
 ) -> Result<Key, Problem> {
-    let key = luks::create(storage, password, cost, random)?;
+    let key = luks::create(storage, password, cost, help, random)?;
     let mut disk = Container::open(Borrowed(storage), SIZE, &key)?;
     for tables in ext2::tables(BLOCKS) {
         for part in tables.start / PART..tables.end.div_ceil(PART) {

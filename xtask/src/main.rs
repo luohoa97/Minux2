@@ -21,6 +21,7 @@ mod recipes;
 mod sound;
 mod sysroot;
 mod toolchain;
+mod tpm;
 mod updates;
 mod versions;
 mod zone;
@@ -34,7 +35,7 @@ use sha2::{Digest, Sha256};
 use signed::Statement;
 use start_page::Needs;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     env, fs,
     io::{BufRead, BufReader, Read, Write},
     iter,
@@ -242,6 +243,8 @@ struct Test {
     damages_system: bool,
     /// Whether there is a disk. It starts out empty.
     disk: bool,
+    /// Whether there is a TPM. It's as empty as the disk.
+    tpm: bool,
     /// What can't be anywhere on that afterwards.
     hidden: &'static [&'static str],
     /// Whether that has a home where older versions of Minux had it.
@@ -261,6 +264,9 @@ struct Test {
     rust_example: bool,
     /// Whether the fake internet has the programs from [`hatpak::for_tests`].
     hatpaks: bool,
+    /// Which of [our own](hatpak::own_for_tests) are there too, as `https://example.com/NAME.hatpak`.
+    /// They need Qt.
+    own_hatpaks: &'static [&'static str],
     /// The image's own service list. Only for a CD.
     services: Option<&'static str>,
     /// Whether it also has the C++ test.
@@ -309,6 +315,7 @@ impl Test {
         system: false,
         damages_system: false,
         disk: false,
+        tpm: false,
         hidden: &[],
         old_home: false,
         old_icon: false,
@@ -320,6 +327,7 @@ impl Test {
         c_example: false,
         rust_example: false,
         hatpaks: false,
+        own_hatpaks: &[],
         services: None,
         cxx_test: false,
         bus_test: false,
@@ -1865,7 +1873,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(700, 500, 0xff_ff_ff),
-            // FeatherPad.
+            // One of the list, no matter which.
             Point(539, 450),
             Button(true),
             Button(false),
@@ -1878,7 +1886,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Keys("c a t spc dot c o n f i g slash m i m e a p p s dot l i s t ret"),
-            Konsole(133, 139, "\nx-scheme-handler/mailto=featherpad.desktop;\n"),
+            Konsole(133, 139, "\nx-scheme-handler/mailto="),
             // Its button to reset, which also has to write that file.
             Point(420, 784),
             Button(true),
@@ -1903,13 +1911,37 @@ const TESTS: &[Test] = &[
     Test {
         name: "lxqt-files",
         options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["featherpad"],
         absolute_mouse: true,
         slow: true,
         services: Some(lxqt::SERVICES),
         steps: &[
             Log("init: launcher is ready"),
-            // The text editor, from the list of all programs.
             Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Konsole(133, 139, "> _"),
+            // The text editor, which isn't in the image.
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash f e a t h e r p a d dot h a t p a k ret",
+            ),
+            Konsole(
+                133,
+                139,
+                "Installed featherpad 1.6.4. Type featherpad to start it",
+            ),
+            Keys("e x i t ret"),
+            Log("launcher: konsole ended"),
+            // The panel looks for new programs about once a second.
+            Pause(5000),
             Point(14, 784),
             Button(true),
             Button(false),
@@ -1918,7 +1950,7 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 320, 0x3c_8c_e6),
-            Pixel(52, 321, 0x49_76_a8),
+            Pause(1000),
             Point(108, 321),
             Button(true),
             Button(false),
@@ -2058,10 +2090,10 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Pixel(470, 284, 0x3c_8c_e6),
-            Point(380, 466),
+            Point(380, 394),
             Button(true),
             Button(false),
-            Pixel(470, 466, 0x3c_8c_e6),
+            Pixel(470, 394, 0x3c_8c_e6),
             // Only the favorites have a second line.
             Pixel(55, 320, 0xef_ef_ef),
             Point(80, 284),
@@ -2211,6 +2243,10 @@ const TESTS: &[Test] = &[
     Test {
         name: "lxqt-open",
         options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["featherpad"],
         absolute_mouse: true,
         slow: true,
         services: Some(lxqt::SERVICES),
@@ -2226,8 +2262,17 @@ const TESTS: &[Test] = &[
             Button(true),
             Button(false),
             Konsole(133, 139, "> _"),
+            // It isn't in the image. Nothing else opens text, so nobody has to choose it.
             Keys(
-                "e c h o spc o l d spc shift-dot spc shift-d e s k t o p slash n o t e s dot t x t ret",
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash f e a t h e r p a d dot h a t p a k ret",
+            ),
+            Konsole(
+                133,
+                139,
+                "Installed featherpad 1.6.4. Type featherpad to start it",
+            ),
+            Keys(
+                "c l e a r semicolon spc e c h o spc o l d spc shift-dot spc shift-d e s k t o p slash n o t e s dot t x t ret",
             ),
             Pixel(62, 160, 0xef_ef_ef),
             Point(69, 150),
@@ -2238,7 +2283,7 @@ const TESTS: &[Test] = &[
             Log("launcher: started featherpad"),
             Pixel(800, 400, 0xff_ff_ff),
             // Its button to load the file again, once it has one.
-            Pixel(474, 182, 0x00_00_00),
+            Pixel(480, 183, 0x00_00_00),
             Keys("n o t spc ctrl-s"),
             Pause(2000),
             Keys("ctrl-q"),
@@ -2256,6 +2301,7 @@ const TESTS: &[Test] = &[
         network: Wire::Fake,
         trusts_fake: true,
         hatpaks: true,
+        own_hatpaks: &["gottet"],
         absolute_mouse: true,
         slow: true,
         services: Some(lxqt::SERVICES),
@@ -2306,12 +2352,28 @@ const TESTS: &[Test] = &[
         // terminals.
         name: "lxqt-runner",
         options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["featherpad"],
         absolute_mouse: true,
         slow: true,
         services: Some(lxqt::SERVICES),
         steps: &[
             Log("init: launcher is ready"),
             Pixel(900, 790, 0xd8_d8_d8),
+            Keys("meta_l-ret"),
+            Konsole(133, 139, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash f e a t h e r p a d dot h a t p a k ret",
+            ),
+            Konsole(
+                133,
+                139,
+                "Installed featherpad 1.6.4. Type featherpad to start it",
+            ),
+            Keys("e x i t ret"),
+            Log("launcher: konsole ended"),
             // White is the field to type in.
             Keys("alt-f2"),
             Pixel(640, 384, 0xff_ff_ff),
@@ -4962,13 +5024,15 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
-        // Nothing of it can be read on the disk, and no key stays after logging out.
+        // Nothing of it can be read on the disk, not even with the password but without the TPM,
+        // and no key stays after logging out. The other tests of homes have no TPM.
         name: "home-encrypted",
         options: "exit argument=70",
         exit: 0,
         output: &[
             "init: me is logged in",
             "home-demo: added a user in ",
+            "home-demo: the recovery key is ",
             "init: me logs out",
             "accounts: wrong password for eve",
             "home-demo: unlocked in ",
@@ -4995,6 +5059,7 @@ const TESTS: &[Test] = &[
         ],
         slow: true,
         disk: true,
+        tpm: true,
         hidden: &["nobody else reads this", "a-secret-name", "correct horse"],
         ..Test::DEFAULT
     },
@@ -5586,21 +5651,25 @@ fn main() -> ExitCode {
         Task::Run {
             what,
             gpu,
-            no_build: true,
-        } => run_last(&what, (cores, gpu)),
-        Task::Run { what, gpu, .. } => match what {
-            What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Qt) => run_qt((cores, gpu)),
-            What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
-                run_desktop(&mode, (cores, gpu))
+            no_build,
+        } => {
+            if no_build {
+                prebuilt::use_last();
             }
-            What::Image(file) => run_distro(&file, (cores, gpu)),
-        },
+            match what {
+                What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Qt) => run_qt((cores, gpu)),
+                What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
+                    run_desktop(&mode, (cores, gpu))
+                }
+                What::Image(file) => run_distro(&file, (cores, gpu)),
+            }
+        }
         Task::Base => base(),
         Task::Image { file } => {
             distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
@@ -5634,8 +5703,18 @@ fn main() -> ExitCode {
             directory,
             key,
             elsewhere,
-        } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
-            .map(|path| println!("{}", path.display())),
+            prepared,
+        } => hatpak::publish(
+            &directory,
+            &key,
+            hatpak::elsewhere(&elsewhere).as_ref(),
+            prepared.as_deref(),
+        )
+        .map(|path| println!("{}", path.display())),
+        Task::Prepare {
+            directory,
+            prepared,
+        } => hatpak::prepare(&directory, &prepared),
         Task::Gtk => gtk::build(),
         Task::Prebuilt { what } => match what {
             Prebuilt::Name { group } => prebuilt::group(&group)
@@ -5898,30 +5977,6 @@ fn run_distro(file: &Path, hardware: Hardware) -> Result<()> {
     start(&system, versions, options, &disk, hardware)
 }
 
-/// Starts what is there from the last time.
-fn run_last(what: &What, hardware: Hardware) -> Result<()> {
-    let What::Mode(mode) = what else {
-        return Err("--no-build is only for what's built here, not for distros".into());
-    };
-    let (name, options) = match mode {
-        Mode::Weston => ("minux", WESTON_OPTIONS),
-        Mode::Labwc => ("minux-labwc", LABWC_OPTIONS),
-        Mode::Easton => ("minux-easton", EASTON_OPTIONS),
-        Mode::Console => ("minux-console", CONSOLE_OPTIONS),
-        Mode::Headless => ("minux-headless", HEADLESS_OPTIONS),
-        Mode::Blood => ("minux-blood", BLOOD_OPTIONS),
-        Mode::Qt => ("minux-qt", WESTON_OPTIONS),
-        Mode::Lxqt => ("minux-lxqt", WESTON_OPTIONS),
-        Mode::Gtk => ("minux-gtk", WESTON_OPTIONS),
-        Mode::Kde => ("minux-kde", WESTON_OPTIONS),
-    };
-    let system = root().join(format!("target/images/{name}.img"));
-    if !system.exists() {
-        return Err("this wasn't built yet, so run it once without --no-build".into());
-    }
-    start(&system, 1, options, &root().join("disk.img"), hardware)
-}
-
 fn start(
     system: &Path,
     versions: usize,
@@ -5955,6 +6010,16 @@ fn start(
         zone::add(&mut qemu, &zone);
     }
     network::add_real(&mut qemu);
+    let _tpm = if tpm::is_there() {
+        let socket = control_socket(system).with_extension("tpm");
+        Some(tpm::Tpm::add(&mut qemu, disk, socket)?)
+    } else {
+        println!("There is no swtpm here, so Minux has no TPM.");
+        if tpm::directory(disk).exists() {
+            println!("Encrypted homes that need it only open with their recovery keys.");
+        }
+        None
+    };
     if !sound::add_real(&mut qemu) {
         println!("QEMU can't play sound here, so Minux is silent.");
     }
@@ -6129,6 +6194,10 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         println!("Leaving out the test of 3D. It needs QEMU's virtio-vga-gl, and a GPU or Xvfb.");
         tests.retain(|test| !shares(test));
     }
+    if tests.iter().any(|test| test.tpm) && !tpm::is_there() {
+        println!("Leaving out the tests of the TPM. They need swtpm, and QEMU's tpm-crb.");
+        tests.retain(|test| !test.tpm);
+    }
     // Some of these have C code.
     clang::get()?;
     check(Command::new(env!("CARGO")).current_dir(root()).args([
@@ -6158,6 +6227,10 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "aesni",
         "--package",
         "accounts-core",
+        "--package",
+        "accounts-protocol",
+        "--package",
+        "tpm-core",
         "--package",
         "service-list",
         "--package",
@@ -6212,9 +6285,9 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
     if tests.iter().any(|test| test.hatpaks) {
         let (fish, snake) = (fs::read(built("fish"))?, fs::read(built("snake"))?);
         let mut files = hatpak::for_tests(&fish, &snake)?;
-        // That one needs Qt.
-        if tests.iter().any(|test| test.name == "lxqt-gottet") {
-            files.push(hatpak::own_for_tests("gottet")?);
+        let own = tests.iter().flat_map(|test| test.own_hatpaks);
+        for name in own.collect::<BTreeSet<_>>() {
+            files.push(hatpak::own_for_tests(name)?);
         }
         internet::add_files(files);
     }
@@ -6440,6 +6513,7 @@ fn example_distro(name: &str) -> Result<PathBuf> {
 fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> Result<()> {
     let disk = iso.with_extension("disk");
     let _ = fs::remove_file(&disk);
+    tpm::remove(&disk)?;
     let damaged = iso.with_extension("system");
     let mut disks = Vec::new();
     if test.disk {
@@ -6497,6 +6571,7 @@ fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> R
     }
     if test.disk {
         disk::check_hidden(&disk, test.hidden)?;
+        tpm::remove(&disk)?;
         fs::remove_file(&disk)?;
     }
     if test.damages_system {
@@ -6558,6 +6633,11 @@ fn boot_test(
         disks,
     );
     zone::add(&mut qemu, TEST_ZONE);
+    let socket_of_tpm = socket.with_extension("tpm");
+    let _tpm = test
+        .tpm
+        .then(|| tpm::Tpm::add(&mut qemu, &iso.with_extension("disk"), socket_of_tpm))
+        .transpose()?;
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
@@ -6937,6 +7017,7 @@ const EMBEDDED: &[&str] = &[
     "sound",
     "soundcard",
     "terminal",
+    "tpm",
     "updates",
 ];
 
@@ -7202,6 +7283,22 @@ fn blood_library() -> Result<()> {
     ])
 }
 
+/// The recovery key that the log had when the home was made. It's kept with the TPM, for the
+/// second run.
+fn recovery_key(iso: &Path) -> Result<Option<String>> {
+    let directory = tpm::directory(&iso.with_extension("disk"));
+    if !directory.exists() {
+        return Ok(None);
+    }
+    let file = directory.join("recovery-key");
+    let log = fs::read(iso.with_extension("log"))?;
+    let log = String::from_utf8_lossy(&log);
+    if let Some((_, rest)) = log.split_once("the recovery key is ") {
+        fs::write(&file, rest.lines().next().unwrap_or_default())?;
+    }
+    Ok(Some(fs::read_to_string(file)?))
+}
+
 /// See [`Step::Secrets`].
 fn look_for_secrets(
     monitor: &mut impl Write,
@@ -7210,7 +7307,17 @@ fn look_for_secrets(
     password: &str,
     expected: bool,
 ) -> Result<()> {
-    let key = disk::home_key(&iso.with_extension("disk"), user, password)?;
+    let disk = iso.with_extension("disk");
+    let key = match recovery_key(iso)? {
+        Some(recovery) => {
+            // It's right, but the disk is of no use without the TPM.
+            if disk::home_key(&disk, user, password).is_ok() {
+                return Err("the password opens the home without the TPM".into());
+            }
+            disk::home_key(&disk, user, &recovery)?
+        }
+        None => disk::home_key(&disk, user, password)?,
+    };
     let path = iso.with_extension("memory");
     let size: u64 = 1 << 30;
     fs::write(&path, "")?;

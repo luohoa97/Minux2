@@ -1,5 +1,5 @@
 //! Finds out from the firmware's ACPI tables how to turn a computer off, how to restart
-//! it, and where its power button is. The tables also have programs for harder things,
+//! it, where its power button is, and where its TPM is. The tables also have programs for harder things,
 //! which nothing here runs. This only reads numbers, and uses no hardware.
 
 #![cfg_attr(not(test), no_std)]
@@ -51,8 +51,9 @@ impl Power {
     }
 }
 
-/// Follows the tables from the address where they start.
-pub fn find(start: u64, memory: &mut impl Memory) -> Option<Power> {
+/// Follows the tables from the address where they start to the one with this name. Returns where
+/// that is, and its length.
+fn follow(start: u64, name: &[u8; 4], memory: &mut impl Memory) -> Option<(u64, u32)> {
     let mut root = [0; 36];
     memory.read(start, &mut root[..20])?;
     if root[..8] != *b"RSD PTR " || sum(&root[..20]) != 0 {
@@ -66,17 +67,37 @@ pub fn find(start: u64, memory: &mut impl Memory) -> Option<Power> {
     };
     let length = table(list, if wide { b"XSDT" } else { b"RSDT" }, memory)?;
     let size = if wide { 8 } else { 4 };
-    let mut fixed = None;
     for at in (HEADER as u64..u64::from(length)).step_by(size) {
         let mut entry = [0; 8];
         memory.read(list + at, &mut entry[..size])?;
         let entry = u64::from_le_bytes(entry);
-        if let Some(length) = table(entry, b"FACP", memory) {
-            fixed = Some((entry, length));
-            break;
+        if let Some(length) = table(entry, name, memory) {
+            return Some((entry, length));
         }
     }
-    let (address, length) = fixed?;
+    None
+}
+
+/// Finds the registers of a TPM 2.0. Nothing if there is none, or one that works in another way
+/// than with a buffer in the same page.
+pub fn find_tpm(start: u64, memory: &mut impl Memory) -> Option<u64> {
+    const HAS_BUFFER: u32 = 7;
+    /// Where the part for commands is in the page. Before that is what decides who may use it.
+    const COMMANDS: u64 = 0x40;
+    let (address, length) = follow(start, b"TPM2", memory)?;
+    let mut tpm = [0; 52];
+    if (length as usize) < tpm.len() {
+        return None;
+    }
+    memory.read(address, &mut tpm)?;
+    let registers = u64_at(&tpm, 40).checked_sub(COMMANDS)?;
+    let fits = u32_at(&tpm, 48) == HAS_BUFFER && registers.is_multiple_of(4096) && registers != 0;
+    fits.then_some(registers)
+}
+
+/// Finds out how the computer turns off, from the address where the tables start.
+pub fn find(start: u64, memory: &mut impl Memory) -> Option<Power> {
+    let (address, length) = follow(start, b"FACP", memory)?;
     // Old versions are shorter, and what they miss is zero.
     let mut fixed = [0; 148];
     let length = fixed.len().min(length as usize);
